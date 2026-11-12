@@ -48,6 +48,13 @@ function formatMoney(value: string): string {
 	return new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(parsed);
 }
 
+/** 持仓股数：整数千分位；分数股保留原有小数（禁止科学计数法直显，票 770 视觉门）。 */
+function formatQuantity(value: string): string {
+	const parsed = Number(value);
+	if (!Number.isFinite(parsed)) return value;
+	return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 }).format(parsed);
+}
+
 function errorMessage(error: unknown): string {
 	if (error instanceof ApiError) return error.detail ?? error.message;
 	return error instanceof Error ? error.message : "账户操作失败";
@@ -346,7 +353,7 @@ function PositionsTable({ snapshot }: { readonly snapshot: ManualAccountLedger["
 							>
 								<td className="px-3 py-2 font-data font-semibold">{position.instrument_id}</td>
 								<td className="px-3 py-2 font-data">
-									{position.quantity} / {position.available_quantity}
+									{formatQuantity(position.quantity)} / {formatQuantity(position.available_quantity)}
 								</td>
 								<td className="px-3 py-2 font-data">
 									{position.average_cost} / {position.last_price}
