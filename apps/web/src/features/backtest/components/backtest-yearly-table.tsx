@@ -13,9 +13,11 @@ const signedPct = (value: number) => `${value.toFixed(2)}%`;
 export function BacktestYearlyTable({
 	jobId,
 	rows,
+	droppedRows = 0,
 }: {
 	readonly jobId: string;
 	readonly rows: readonly BacktestYearlyRow[] | null;
+	readonly droppedRows?: number;
 }) {
 	if (rows === null) {
 		return (
@@ -29,7 +31,11 @@ export function BacktestYearlyTable({
 		return (
 			<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4">
 				<h3 className="text-sm font-semibold text-(--color-foreground)">年度表现</h3>
-				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">本次运行没有跨年净值点，无年度汇总行。</p>
+				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
+					{droppedRows > 0
+						? `${droppedRows} 个年度行的净值端点非正，已跳过；本次读取没有可展示的年度汇总行。`
+						: "本次运行没有跨年净值点，无年度汇总行。"}
+				</p>
 			</section>
 		);
 	}
@@ -43,8 +49,8 @@ export function BacktestYearlyTable({
 				<div>
 					<h3 className="text-sm font-semibold text-(--color-foreground)">年度表现</h3>
 					<p className="mt-0.5 text-xs text-(--color-foreground-tertiary)">
-						按日历年度派生：年内首末净值、年度收益、年内最大回撤、成交笔数与费用合计。
-						与已保存运行产物同源，读取时派生，不在本页重算。
+						按日历年度派生：期初锚点（首年为初始资金、其后为上年末净值）、年末净值、年度收益、
+						年内最大回撤、成交笔数与费用合计。与已保存运行产物同源，读取时派生，不在本页重算。
 					</p>
 				</div>
 				<Button
@@ -102,6 +108,11 @@ export function BacktestYearlyTable({
 			<p className="mt-2 text-xs text-(--color-foreground-tertiary)">
 				{rows.length} 个年度行；CSV 导出与上表同值（同一读取结果，保留原值精度）。
 			</p>
+			{droppedRows > 0 && (
+				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
+					另有 {droppedRows} 个年度行因净值端点非正（缺失或 ≤ 0）被跳过，未纳入上表与导出。
+				</p>
+			)}
 		</section>
 	);
 }

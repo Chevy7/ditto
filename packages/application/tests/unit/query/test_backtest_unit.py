@@ -692,12 +692,13 @@ class TestBacktestQueryFacadeGetYearlyPerformance:
         """nav.parquet 与报告费用账单同源输入 → 按年汇总行."""
         nav_df = pl.DataFrame(
             {
-                "trade_date": ["2014-01-02", "2014-12-31"],
-                "nav": [1.0, 1.1],
+                "trade_date": ["2014-01-02", "2014-12-31", "2015-12-31"],
+                "nav": [1_000_000.0, 1_100_000.0, 1_155_000.0],
             }
         )
         report = {
             "run_id": "run-001",
+            "initial_cash": 1_000_000,
             "fee_statement": {
                 "fills": [{"trade_date": "2014-06-30", "total_fee": 5.0}],
             },
@@ -722,16 +723,26 @@ class TestBacktestQueryFacadeGetYearlyPerformance:
         )
         result = facade.get_yearly_performance("run-001")
 
+        # 首年锚定报告 initial_cash，次年锚定上年收盘。
         assert result == [
             {
                 "year": 2014,
-                "start_nav": 1.0,
-                "end_nav": 1.1,
+                "start_nav": 1_000_000.0,
+                "end_nav": 1_100_000.0,
                 "period_return_pct": 10.0,
                 "max_drawdown_pct": 0.0,
                 "trade_count": 1,
                 "total_fees": 5.0,
-            }
+            },
+            {
+                "year": 2015,
+                "start_nav": 1_100_000.0,
+                "end_nav": 1_155_000.0,
+                "period_return_pct": 5.0,
+                "max_drawdown_pct": 0.0,
+                "trade_count": 0,
+                "total_fees": 0.0,
+            },
         ]
         artifact_reader.read_parquet.assert_called_once_with(
             "/data/artifacts/run-001/nav.parquet",

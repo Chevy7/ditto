@@ -268,7 +268,8 @@ class BacktestQueryFacade:
         读取时从已保存产物按日历年度派生表现汇总（不落盘、不重算引擎）.
 
         净值取 nav.parquet 的逐会话行；成交与费用取报告 JSON 内
-        已保存的 fee_statement 逐笔账单。产物缺失或无净值时返回空列表，
+        已保存的 fee_statement 逐笔账单；首年收益锚点取报告保存的
+        initial_cash。产物缺失或无净值时返回空列表，
         由调用方决定展示语义；不在这里编造行。
         """
         run = self._run_model.get_run(run_id)
@@ -293,7 +294,14 @@ class BacktestQueryFacade:
             report.get("fee_statement") if isinstance(report, dict) else None
         )
         fills = fee_statement.get("fills") if isinstance(fee_statement, dict) else None
-        return derive_yearly_performance(nav_frame.to_dicts(), fills)
+        initial_cash = report.get("initial_cash") if isinstance(report, dict) else None
+        return derive_yearly_performance(
+            nav_frame.to_dicts(),
+            fills,
+            initial_cash=initial_cash
+            if isinstance(initial_cash, int | float)
+            else None,
+        )
 
     def get_replay_proof(self, run_id: str) -> dict[str, Any] | None:
         """获取 replay proof 元数据 (从 replay_proof.json)."""

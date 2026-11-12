@@ -29,6 +29,7 @@ const report = (runId: string): BacktestReport => ({
 	initialCash: 1_000_000,
 	finalNav: 1_182_000,
 	yearlyPerformance: null,
+	yearlyDroppedRows: 0,
 	rebalanceFreq: "weekly",
 	alphaStats: {
 		annualizedReturn: 18.2,

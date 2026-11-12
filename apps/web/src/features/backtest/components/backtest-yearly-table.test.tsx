@@ -1,8 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { BacktestYearlyRow } from "../types";
 import { toYearlyCsv } from "../lib/yearly-csv";
+import type { BacktestYearlyRow } from "../types";
 import { BacktestYearlyTable } from "./backtest-yearly-table";
 
 const rows: BacktestYearlyRow[] = [
@@ -76,5 +76,16 @@ describe("BacktestYearlyTable", () => {
 		rerender(<BacktestYearlyTable jobId="bt-001" rows={[]} />);
 		expect(screen.getByText("本次运行没有跨年净值点，无年度汇总行。")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "导出年度 CSV" })).not.toBeInTheDocument();
+	});
+
+	it("notes degraded rows with non-positive nav endpoints while rendering the remainder", () => {
+		const { rerender } = render(<BacktestYearlyTable jobId="bt-001" rows={rows} droppedRows={1} />);
+		expect(
+			screen.getByText("另有 1 个年度行因净值端点非正（缺失或 ≤ 0）被跳过，未纳入上表与导出。"),
+		).toBeInTheDocument();
+		expect(screen.getByRole("table", { name: "年度表现" }).querySelectorAll("tbody tr")).toHaveLength(2);
+		// 全部行被降级：如实说明跳过原因，不冒充「没有跨年净值点」。
+		rerender(<BacktestYearlyTable jobId="bt-001" rows={[]} droppedRows={2} />);
+		expect(screen.getByText("2 个年度行的净值端点非正，已跳过；本次读取没有可展示的年度汇总行。")).toBeInTheDocument();
 	});
 });

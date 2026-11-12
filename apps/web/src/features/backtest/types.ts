@@ -167,6 +167,8 @@ export interface BacktestReport {
 	readonly tradeStats: BacktestTradeStats | null;
 	/** 读取时由服务端从已保存产物派生；null = 无净值产物，不在客户端重算。 */
 	readonly yearlyPerformance: readonly BacktestYearlyRow[] | null;
+	/** 年度表现中因净值端点非正被降级跳过的行数；其余行仍如实渲染。 */
+	readonly yearlyDroppedRows: number;
 	readonly usageContext: BacktestUsageContext | null;
 	readonly strategyPromotion: Readonly<Record<string, unknown>> | null;
 	readonly pitPolicy: Readonly<Record<string, unknown>> | null;

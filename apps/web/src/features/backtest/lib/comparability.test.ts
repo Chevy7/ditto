@@ -29,6 +29,7 @@ function report(overrides: Partial<BacktestReport> = {}): BacktestReport {
 		initialCash: 1_000_000,
 		finalNav: 1_120_000,
 		yearlyPerformance: null,
+		yearlyDroppedRows: 0,
 		dividendStatement: null,
 		feeStatement: null,
 		rebalanceFreq: "daily",

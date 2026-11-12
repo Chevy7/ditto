@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 9f9266515076c798403d889e488f2c9f897453c45b938cce422170582d8892d6
+ * Schema SHA-256: 04393711f547e7b0c91590096beb01e82d7afce544ccbec8826499d693d2b3d6
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -7893,7 +7893,7 @@ export interface components {
             usage_context?: components["schemas"]["BacktestUsageContextResponse"] | null;
             /**
              * Yearly Performance
-             * @description 按日历年度的派生表现汇总: 年净值端点、收益、年内最大回撤、成交笔数与费用合计。读取时从已保存产物派生且不落盘。产物缺失或旧报告无净值时为 null
+             * @description 按日历年度的派生表现汇总: 年度收益锚点(首年为报告 initial_cash、其后为上一年末净值)与年末净值、年度收益、年内最大回撤、成交笔数与费用合计。读取时从已保存产物派生且不落盘。报告路由恒返回列表: 产物缺失或无净值行时为空列表 []
              */
             yearly_performance?: components["schemas"]["YearlyPerformanceResponse"][] | null;
         } & {

@@ -233,7 +233,11 @@ export function BacktestPage() {
 									<div data-info-level="l1" data-info-unit="backtest-returns" className="flex flex-col gap-3">
 										<BacktestReturnsView jobId={runId} />
 										{reportQuery.data ? (
-											<BacktestYearlyTable jobId={runId} rows={reportQuery.data.yearlyPerformance} />
+											<BacktestYearlyTable
+												jobId={runId}
+												rows={reportQuery.data.yearlyPerformance}
+												droppedRows={reportQuery.data.yearlyDroppedRows}
+											/>
 										) : null}
 									</div>
 								</WorkbenchPanel>

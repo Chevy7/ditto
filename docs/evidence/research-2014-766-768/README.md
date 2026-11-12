@@ -7,8 +7,10 @@
 ## 交付内容
 
 - 年度表现（yearly_performance）：应用层读取时从已保存产物（nav.parquet + 报告内
-  fee_statement）按日历年度派生（年净值端点、年度收益、年内最大回撤、成交笔数、费用合计），
-  随 `GET /api/v1/backtests/runs/{id}/report` 同值透出；不落盘、不由 Web 重算。
+  fee_statement + 报告 initial_cash）按日历年度派生（年度收益锚点、年末净值、年度收益、
+  年内最大回撤、成交笔数、费用合计），随 `GET /api/v1/backtests/runs/{id}/report` 同值透出；
+  不落盘、不由 Web 重算。年度收益按基金年报口径锚定：首年锚定报告 initial_cash、其后各年
+  锚定上一年收盘，逐年收益连乘等于总收益，不丢年度首个会话盈亏。
   收益报告页新增「年度表现」表（等宽右对齐数字）与同值 CSV 导出（`{run_id}-yearly.csv`）。
 - 策略创建表单 Universe 字段接入 `GET /api/v1/universes` 声明池目录（datalist 候选，
   手动输入仍有效；目录加载失败时显式提示可手输）。
@@ -141,14 +143,18 @@
 
 ## 验证记录（本地实际执行）
 
-- 单元/集成：`backtest_yearly` 手算样例 5 项、facade 年度派生 3 项、报告路由年度透出 1 项
-  （含 mock 契约感知）；materialize `--force` 整池替换 2 项；web 年度表/CSV/映射/表单
-  datalist 单测 51 项（含 `fetchUniverseOptions` 契约感知 2 项）。
+- 单元/集成：`backtest_yearly` 手算样例 7 项（含年度收益连乘==总收益回归与缺 initial_cash
+  回落）、facade 年度派生 3 项、报告路由年度透出 1 项（含 mock 契约感知）；
+  materialize `--force` 整池替换 4 项（2 场景 × 2 池，含成分插入步注入失败的原子性）；
+  web 年度表/CSV/映射/表单 datalist 单测（含映射对净值端点非正行的逐行降级与跳过行说明）。
+- 正确性修复（#766 #767 #768）：年度收益锚定上年收盘/首年 initial_cash；web 年度映射
+  逐行降级不再因单行异常放大为整份报告失败；`--force` 整池替换单事务原子化。
 - `task type -- --tests`：0 errors。`task arch-check`：通过（arch-smells 通过）。
   biome（触及的 web 文件）：无诊断。
-- `task check-contract`：通过（v1.json 增量字段 `yearly_performance`，随后刷新 R5 preflight
-  冻结证据并复跑相关 16 项测试）。
-- `task test-system`（含本批新增 decade 车道）：见交付报告实际执行结果。
+- `task check-contract`：通过（v1.json `yearly_performance` 描述对齐锚定与空列表语义，
+  integrator lease 下再生成契约链并刷新 R5 preflight 冻结证据，相关 16 项测试复跑通过）。
+- `task test-system`（含本批新增 decade 车道，年度行费用合计改为逐年 total_fee 求和对账）：
+  见交付报告实际执行结果。
 - 真实运行：状态与产物见 [real-runs.json](real-runs.json)；本文件不冒充真人验收。
 
 ## 附录

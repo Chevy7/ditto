@@ -22,6 +22,7 @@ type Fill = {
 	trade_date: string;
 	direction: string;
 	quantity: number;
+	total_fee: number;
 };
 type YearlyRow = {
 	year: number;
@@ -151,11 +152,13 @@ test("decade ETF rotation: failed freeze, repair, yearly table, lifecycle exits"
 	const tradesByYear = new Map<number, number>();
 	for (const fill of fills) {
 		const year = Number(fill.trade_date.slice(0, 4));
-		feesByYear.set(year, (feesByYear.get(year) ?? 0) + 1);
+		feesByYear.set(year, (feesByYear.get(year) ?? 0) + fill.total_fee);
 		tradesByYear.set(year, (tradesByYear.get(year) ?? 0) + 1);
 	}
 	for (const row of yearly) {
 		expect(row.trade_count).toBe(tradesByYear.get(row.year) ?? 0);
+		// 服务端按年合计 total_fee（保留两位）：对账同源逐笔账单之和。
+		expect(row.total_fees).toBeCloseTo(feesByYear.get(row.year) ?? 0, 2);
 	}
 	const row2022 = yearly.find((row) => row.year === 2022);
 	if (!row2022) throw new Error("missing 2022 yearly row");

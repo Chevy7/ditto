@@ -285,6 +285,32 @@ class UniverseService:
         """删除证券域及其所有成分股."""
         self._universe_writer.delete_universe(universe_id)
 
+    @traced("metadata.universe.rebuild_universe")
+    def rebuild_universe(
+        self,
+        universe_id: str,
+        records: list[dict[str, Any]],
+        *,
+        name: str,
+        description: str | None = None,
+        universe_type: str = "custom",
+        source_ref: str | None = None,
+    ) -> None:
+        """
+        单事务整池替换证券域：删除旧定义与全部区间后按新定义重建.
+
+        任一步失败即整体回滚：标的池保持替换前原状或完整替换，
+        绝不留下 0 成员的半成品。供已评审的整池替换运维入口使用。
+        """
+        self._universe_writer.rebuild_universe(
+            universe_id,
+            records,
+            name=name,
+            description=description,
+            universe_type=universe_type,
+            source_ref=source_ref,
+        )
+
     @traced("metadata.universe.update_universe")
     def update_universe(
         self,

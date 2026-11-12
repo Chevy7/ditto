@@ -304,7 +304,9 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 				}
 			: null,
 		rebalanceFreq: dto.rebalance_freq,
-		yearlyPerformance: yearly,
+		yearlyPerformance: yearly?.rows ?? null,
+		// 净值端点非正而被降级跳过的年度行数：其余行仍如实渲染，由年度表说明。
+		yearlyDroppedRows: yearly?.dropped ?? 0,
 		// null = 报告未记录 usage context（旧报告）：展示层各自回落 legacy 说明，
 		// 口径核对据 null 如实判「未记录」，不以 legacy 常量冒充已记录事实。
 		usageContext: dto.usage_context
@@ -362,19 +364,22 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 	};
 }
 
+function hasInvalidNavEndpoint(row: YearlyPerformanceResponse): boolean {
+	// 净值端点非正/缺失的行是单行异常事实：跳过该行降级，不放大成整份报告不可读。
+	return !Number.isFinite(row.start_nav) || row.start_nav <= 0 || !Number.isFinite(row.end_nav) || row.end_nav <= 0;
+}
+
 function mapYearlyPerformance(
 	rows: readonly YearlyPerformanceResponse[] | null | undefined,
-): readonly BacktestYearlyRow[] | null {
+): { rows: readonly BacktestYearlyRow[]; dropped: number } | null {
 	if (!rows) return null;
+	const usable = rows.filter((row) => !hasInvalidNavEndpoint(row));
+	const dropped = rows.length - usable.length;
 	if (
-		rows.some(
+		usable.some(
 			(row) =>
 				!Number.isSafeInteger(row.year) ||
 				row.year < 1990 ||
-				!Number.isFinite(row.start_nav) ||
-				row.start_nav <= 0 ||
-				!Number.isFinite(row.end_nav) ||
-				row.end_nav <= 0 ||
 				!Number.isFinite(row.period_return_pct) ||
 				!Number.isFinite(row.max_drawdown_pct) ||
 				row.max_drawdown_pct > 0 ||
@@ -386,15 +391,18 @@ function mapYearlyPerformance(
 	) {
 		throw new Error("年度表现响应无效；请重新读取报告。");
 	}
-	return rows.map((row) => ({
-		year: row.year,
-		startNav: row.start_nav,
-		endNav: row.end_nav,
-		periodReturnPct: row.period_return_pct,
-		maxDrawdownPct: row.max_drawdown_pct,
-		tradeCount: row.trade_count,
-		totalFees: row.total_fees,
-	}));
+	return {
+		rows: usable.map((row) => ({
+			year: row.year,
+			startNav: row.start_nav,
+			endNav: row.end_nav,
+			periodReturnPct: row.period_return_pct,
+			maxDrawdownPct: row.max_drawdown_pct,
+			tradeCount: row.trade_count,
+			totalFees: row.total_fees,
+		})),
+		dropped,
+	};
 }
 
 export async function fetchBacktestReport(runId: string): Promise<BacktestReport> {
