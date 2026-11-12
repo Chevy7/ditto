@@ -83,7 +83,10 @@ def mock_resume_handler() -> MagicMock:
 
 @pytest.fixture
 def mock_query_facade() -> MagicMock:
-    return MagicMock(spec=BacktestQueryFacade)
+    facade = MagicMock(spec=BacktestQueryFacade)
+    # 报告读取路径读取时派生年度行；单测默认无产物 → 空派生。
+    facade.get_yearly_performance.return_value = []
+    return facade
 
 
 @pytest.fixture
@@ -671,6 +674,31 @@ class TestGetReport:
                 assert name not in payload["aggregated_trade_stats"]
             else:
                 assert payload["aggregated_trade_stats"][name] == ratio
+
+    async def test_report_carries_derived_yearly_performance(
+        self,
+        mock_query_facade: MagicMock,
+    ) -> None:
+        """读取时派生的年度行随报告响应同值透出，不再由客户端计算."""
+        mock_query_facade.get_report.return_value = {"run_id": "run-001"}
+        mock_query_facade.get_yearly_performance.return_value = [
+            {
+                "year": 2014,
+                "start_nav": 1.0,
+                "end_nav": 1.1,
+                "period_return_pct": 10.0,
+                "max_drawdown_pct": 0.0,
+                "trade_count": 2,
+                "total_fees": 12.5,
+            }
+        ]
+        response = await _call_report("run-001", mock_query_facade)
+        rows = response.data.yearly_performance
+        assert rows is not None
+        assert rows[0].year == 2014
+        assert rows[0].period_return_pct == 10.0
+        assert rows[0].total_fees == 12.5
+        mock_query_facade.get_yearly_performance.assert_called_once_with("run-001")
 
     async def test_report_not_found(
         self,

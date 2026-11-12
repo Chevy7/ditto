@@ -211,6 +211,43 @@ describe("backtest API view-model boundaries", () => {
 		expect(mapBacktestRun({ ...firstRun, benchmark_return: null } as RunResponse).benchmarkReturn).toBeNull();
 	});
 
+	it("maps derived yearly rows and fails closed on malformed year facts", () => {
+		const yearly = [
+			{
+				year: 2014,
+				start_nav: 1.0,
+				end_nav: 1.1,
+				period_return_pct: 10.0,
+				max_drawdown_pct: -8.33,
+				trade_count: 2,
+				total_fees: 12.5,
+			},
+		];
+		const report = mapBacktestReport({
+			...mockBacktestReport,
+			yearly_performance: yearly,
+		} as unknown as BacktestReportResponse);
+		expect(report.yearlyPerformance).toEqual([
+			{
+				year: 2014,
+				startNav: 1.0,
+				endNav: 1.1,
+				periodReturnPct: 10.0,
+				maxDrawdownPct: -8.33,
+				tradeCount: 2,
+				totalFees: 12.5,
+			},
+		]);
+		// 旧报告/无净值产物：yearly_performance 缺失映射为 null，不造行。
+		expect(mapBacktestReport(mockBacktestReport).yearlyPerformance).toBeNull();
+		expect(() =>
+			mapBacktestReport({
+				...mockBacktestReport,
+				yearly_performance: [{ ...yearly[0], start_nav: 0 }],
+			} as unknown as BacktestReportResponse),
+		).toThrow("年度表现响应无效");
+	});
+
 	it("preserves unavailable optional alpha evidence as explicit nulls", () => {
 		const report = mapBacktestReport({
 			...mockBacktestReport,

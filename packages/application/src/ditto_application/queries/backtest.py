@@ -24,6 +24,7 @@ from ditto_application.queries.backtest_trade import (
     BacktestTradeQueryFacade,
     TradeRecord,
 )
+from ditto_application.queries.backtest_yearly import derive_yearly_performance
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.run import RunReadModel
 
@@ -261,6 +262,38 @@ class BacktestQueryFacade:
 
         report_path = _build_path(record.file_path, _REPORT_FILENAME)
         return self._artifact_reader.read_json(report_path)
+
+    def get_yearly_performance(self, run_id: str) -> list[dict[str, Any]]:
+        """
+        读取时从已保存产物按日历年度派生表现汇总（不落盘、不重算引擎）.
+
+        净值取 nav.parquet 的逐会话行；成交与费用取报告 JSON 内
+        已保存的 fee_statement 逐笔账单。产物缺失或无净值时返回空列表，
+        由调用方决定展示语义；不在这里编造行。
+        """
+        run = self._run_model.get_run(run_id)
+        if run is None:
+            return []
+        record = find_artifact(
+            self._artifact_service,
+            run_id,
+            ArtifactKind.BACKTEST_REPORT,
+        )
+        if record is None:
+            return []
+        nav_frame = self._artifact_reader.read_parquet(
+            _build_path(record.file_path, "nav.parquet"),
+        )
+        report = self._artifact_reader.read_json(
+            _build_path(record.file_path, _REPORT_FILENAME),
+        )
+        if nav_frame is None or nav_frame.is_empty():
+            return []
+        fee_statement = (
+            report.get("fee_statement") if isinstance(report, dict) else None
+        )
+        fills = fee_statement.get("fills") if isinstance(fee_statement, dict) else None
+        return derive_yearly_performance(nav_frame.to_dicts(), fills)
 
     def get_replay_proof(self, run_id: str) -> dict[str, Any] | None:
         """获取 replay proof 元数据 (从 replay_proof.json)."""

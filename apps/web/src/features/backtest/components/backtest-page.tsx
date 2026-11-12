@@ -23,6 +23,7 @@ import { BacktestRequestPanel } from "./backtest-request-panel";
 import { BacktestReturnsView } from "./backtest-returns-view";
 import { BacktestTrades } from "./backtest-trades";
 import { BacktestUsage } from "./backtest-usage";
+import { BacktestYearlyTable } from "./backtest-yearly-table";
 
 type BacktestTab = "overview" | "report" | "trades" | "audit";
 
@@ -227,10 +228,13 @@ export function BacktestPage() {
 							<TabsContent value="report" className="m-0 h-full min-h-0 overflow-y-auto">
 								<WorkbenchPanel
 									title="收益与统计"
-									description="仅展示已发布 report 的元数据、Alpha 与成交汇总，不从净值曲线重算。"
+									description="仅展示已发布 report 的元数据、Alpha 与成交汇总；年度行为服务端读取时按日历年度派生，本页不重算。"
 								>
-									<div data-info-level="l1" data-info-unit="backtest-returns">
+									<div data-info-level="l1" data-info-unit="backtest-returns" className="flex flex-col gap-3">
 										<BacktestReturnsView jobId={runId} />
+										{reportQuery.data ? (
+											<BacktestYearlyTable jobId={runId} rows={reportQuery.data.yearlyPerformance} />
+										) : null}
 									</div>
 								</WorkbenchPanel>
 							</TabsContent>

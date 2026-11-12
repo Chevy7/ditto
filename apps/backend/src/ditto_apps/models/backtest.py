@@ -446,6 +446,18 @@ class DividendStatementResponse(BaseModel):
     conversions: list[DividendConversionResponse] = []
 
 
+class YearlyPerformanceResponse(BaseModel):
+    """读取时按日历年度派生的表现行；与已保存产物同源，不在客户端重算."""
+
+    year: int
+    start_nav: float
+    end_nav: float
+    period_return_pct: float
+    max_drawdown_pct: float
+    trade_count: int
+    total_fees: float
+
+
 class BacktestReportResponse(BaseModel):
     """回测报告响应 — 对应 backtest_report.json 的元数据结构."""
 
@@ -470,6 +482,12 @@ class BacktestReportResponse(BaseModel):
     rebalance_freq: str = Field(default="daily")
     nav_series: list[float] | None = Field(
         default=None, description="NAV series (float list)"
+    )
+    yearly_performance: list[YearlyPerformanceResponse] | None = Field(
+        default=None,
+        description="按日历年度的派生表现汇总: 年净值端点、收益、年内最大回撤、"
+        "成交笔数与费用合计。读取时从已保存产物派生且不落盘。"
+        "产物缺失或旧报告无净值时为 null",
     )
     usage_context: BacktestUsageContextResponse | None = Field(
         default=None, description="用途与样本限制。旧报告缺失时按未认证展示"
@@ -499,6 +517,7 @@ __all__ = [
     "RunResponse",
     "RunsQueryParams",
     "TradeResponse",
+    "YearlyPerformanceResponse",
     "to_audit_record_response",
 ]
 

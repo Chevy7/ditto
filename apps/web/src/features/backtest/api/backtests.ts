@@ -43,11 +43,13 @@ import type {
 	BacktestRequest,
 	BacktestRun,
 	BacktestTradeRecord,
+	BacktestYearlyRow,
 } from "../types";
 import { legacyBacktestUsage } from "../types";
 
 export type RunResponse = components["schemas"]["RunResponse"];
 export type BacktestReportResponse = components["schemas"]["BacktestReportResponse"];
+export type YearlyPerformanceResponse = components["schemas"]["YearlyPerformanceResponse"];
 export type NavPointResponse = components["schemas"]["NavPointResponse"];
 export type BenchmarkNavResponse = components["schemas"]["BenchmarkNavResponse"];
 export type TradeResponse = components["schemas"]["TradeResponse"];
@@ -89,6 +91,7 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 	const trades = dto.aggregated_trade_stats;
 	const bill = dto.fee_statement;
 	const dividends = dto.dividend_statement;
+	const yearly = mapYearlyPerformance(dto.yearly_performance);
 	if (
 		dividends &&
 		(dividends.currency !== "CNY" ||
@@ -301,6 +304,7 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 				}
 			: null,
 		rebalanceFreq: dto.rebalance_freq,
+		yearlyPerformance: yearly,
 		// null = 报告未记录 usage context（旧报告）：展示层各自回落 legacy 说明，
 		// 口径核对据 null 如实判「未记录」，不以 legacy 常量冒充已记录事实。
 		usageContext: dto.usage_context
@@ -356,6 +360,41 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 				}
 			: null,
 	};
+}
+
+function mapYearlyPerformance(
+	rows: readonly YearlyPerformanceResponse[] | null | undefined,
+): readonly BacktestYearlyRow[] | null {
+	if (!rows) return null;
+	if (
+		rows.some(
+			(row) =>
+				!Number.isSafeInteger(row.year) ||
+				row.year < 1990 ||
+				!Number.isFinite(row.start_nav) ||
+				row.start_nav <= 0 ||
+				!Number.isFinite(row.end_nav) ||
+				row.end_nav <= 0 ||
+				!Number.isFinite(row.period_return_pct) ||
+				!Number.isFinite(row.max_drawdown_pct) ||
+				row.max_drawdown_pct > 0 ||
+				!Number.isSafeInteger(row.trade_count) ||
+				row.trade_count < 0 ||
+				!Number.isFinite(row.total_fees) ||
+				row.total_fees < 0,
+		)
+	) {
+		throw new Error("年度表现响应无效；请重新读取报告。");
+	}
+	return rows.map((row) => ({
+		year: row.year,
+		startNav: row.start_nav,
+		endNav: row.end_nav,
+		periodReturnPct: row.period_return_pct,
+		maxDrawdownPct: row.max_drawdown_pct,
+		tradeCount: row.trade_count,
+		totalFees: row.total_fees,
+	}));
 }
 
 export async function fetchBacktestReport(runId: string): Promise<BacktestReport> {

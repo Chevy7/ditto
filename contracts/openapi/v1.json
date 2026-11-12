@@ -9881,6 +9881,21 @@
               }
             ],
             "description": "用途与样本限制。旧报告缺失时按未认证展示"
+          },
+          "yearly_performance": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/YearlyPerformanceResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "按日历年度的派生表现汇总: 年净值端点、收益、年内最大回撤、成交笔数与费用合计。读取时从已保存产物派生且不落盘。产物缺失或旧报告无净值时为 null",
+            "title": "Yearly Performance"
           }
         },
         "title": "BacktestReportResponse",
@@ -30395,6 +30410,50 @@
         ],
         "title": "VoidFillRequest",
         "type": "object"
+      },
+      "YearlyPerformanceResponse": {
+        "description": "读取时按日历年度派生的表现行；与已保存产物同源，不在客户端重算.",
+        "properties": {
+          "end_nav": {
+            "title": "End Nav",
+            "type": "number"
+          },
+          "max_drawdown_pct": {
+            "title": "Max Drawdown Pct",
+            "type": "number"
+          },
+          "period_return_pct": {
+            "title": "Period Return Pct",
+            "type": "number"
+          },
+          "start_nav": {
+            "title": "Start Nav",
+            "type": "number"
+          },
+          "total_fees": {
+            "title": "Total Fees",
+            "type": "number"
+          },
+          "trade_count": {
+            "title": "Trade Count",
+            "type": "integer"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "year",
+          "start_nav",
+          "end_nav",
+          "period_return_pct",
+          "max_drawdown_pct",
+          "trade_count",
+          "total_fees"
+        ],
+        "title": "YearlyPerformanceResponse",
+        "type": "object"
       }
     }
   },
@@ -35303,7 +35362,7 @@
     },
     "/api/v1/backtests/runs/{run_id}/report": {
       "get": {
-        "description": "获取回测报告 (backtest_report.json 元数据).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "获取回测报告 (backtest_report.json 元数据 + 年度派生汇总).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "backtests_get_report",
         "parameters": [
           {

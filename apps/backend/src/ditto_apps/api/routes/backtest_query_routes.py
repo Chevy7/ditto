@@ -465,10 +465,12 @@ async def get_report(
     run_id: str,
     facade: Annotated[BacktestQueryFacade, FromComponent()],
 ) -> APIResponse[BacktestReportResponse]:
-    """获取回测报告 (backtest_report.json 元数据)."""
+    """获取回测报告 (backtest_report.json 元数据 + 年度派生汇总)."""
     report = await run_blocking(facade.get_report, run_id)
     if report is None:
         raise NotFoundError(f"Report not found for run: {run_id}")
+    yearly = await run_blocking(facade.get_yearly_performance, run_id)
+    report["yearly_performance"] = yearly
     return APIResponse(data=BacktestReportResponse.model_validate(report))
 
 

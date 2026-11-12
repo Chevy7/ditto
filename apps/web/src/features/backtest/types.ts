@@ -144,6 +144,16 @@ export interface BacktestDividendStatement {
 	}[];
 }
 
+export interface BacktestYearlyRow {
+	readonly year: number;
+	readonly startNav: number;
+	readonly endNav: number;
+	readonly periodReturnPct: number;
+	readonly maxDrawdownPct: number;
+	readonly tradeCount: number;
+	readonly totalFees: number;
+}
+
 export interface BacktestReport {
 	readonly runId: string;
 	readonly periodStart: string;
@@ -155,6 +165,8 @@ export interface BacktestReport {
 	readonly rebalanceFreq: string;
 	readonly alphaStats: BacktestAlphaStats | null;
 	readonly tradeStats: BacktestTradeStats | null;
+	/** 读取时由服务端从已保存产物派生；null = 无净值产物，不在客户端重算。 */
+	readonly yearlyPerformance: readonly BacktestYearlyRow[] | null;
 	readonly usageContext: BacktestUsageContext | null;
 	readonly strategyPromotion: Readonly<Record<string, unknown>> | null;
 	readonly pitPolicy: Readonly<Record<string, unknown>> | null;
