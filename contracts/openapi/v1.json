@@ -1969,6 +1969,88 @@
         "title": "APIResponse[FactorDiagnosticsResponse]",
         "type": "object"
       },
+      "APIResponse_FactorEvaluationRunDetailResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FactorEvaluationRunDetailResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[FactorEvaluationRunDetailResponse]",
+        "type": "object"
+      },
+      "APIResponse_FactorEvaluationRunSummaryResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FactorEvaluationRunSummaryResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[FactorEvaluationRunSummaryResponse]",
+        "type": "object"
+      },
       "APIResponse_FactorEvaluationSeriesResponse_": {
         "properties": {
           "data": {
@@ -6203,6 +6285,51 @@
           "data"
         ],
         "title": "APIResponse[list[str]]",
+        "type": "object"
+      },
+      "APIResponse_tuple_FactorEvaluationRunSummaryResponse__________": {
+        "properties": {
+          "data": {
+            "description": "响应数据",
+            "items": {
+              "$ref": "#/components/schemas/FactorEvaluationRunSummaryResponse"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[tuple[FactorEvaluationRunSummaryResponse, ...]]",
         "type": "object"
       },
       "APIResponse_tuple_NextDayPlanSummaryResponse__________": {
@@ -11789,6 +11916,127 @@
           "end_date"
         ],
         "title": "CreateBacktestRunRequest",
+        "type": "object"
+      },
+      "CreateFactorEvaluationRunBody": {
+        "description": "Explicit evaluation-run creation body.\n\nPins the sample identity (dataset/snapshot/universe/cost) plus the\nevaluation options; the effective window and factor version come from\nthe saved run, not from this request.",
+        "properties": {
+          "adj": {
+            "default": "none",
+            "description": "复权类型",
+            "enum": [
+              "none",
+              "qfq",
+              "hfq"
+            ],
+            "title": "Adj",
+            "type": "string"
+          },
+          "asset_class": {
+            "default": "etf",
+            "description": "资产类别",
+            "enum": [
+              "stock",
+              "etf"
+            ],
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "catalog_snapshot_id": {
+            "description": "绑定的目录快照标识(样本身份)",
+            "minLength": 1,
+            "title": "Catalog Snapshot Id",
+            "type": "string"
+          },
+          "cost_bps": {
+            "default": 0.0,
+            "description": "换手成本(bps)",
+            "minimum": 0.0,
+            "title": "Cost Bps",
+            "type": "number"
+          },
+          "dataset_id": {
+            "description": "评估使用的数据集标识(样本身份)",
+            "minLength": 1,
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "评估结束日(含)",
+            "title": "End Date"
+          },
+          "holding_period": {
+            "default": 5,
+            "description": "前向收益持有期(交易日)",
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "title": "Holding Period",
+            "type": "integer"
+          },
+          "n_quantiles": {
+            "default": 5,
+            "description": "分位组数",
+            "maximum": 10.0,
+            "minimum": 2.0,
+            "title": "N Quantiles",
+            "type": "integer"
+          },
+          "rolling_ir_window": {
+            "default": 20,
+            "description": "滚动 IR 窗口(交易日)",
+            "maximum": 250.0,
+            "minimum": 2.0,
+            "title": "Rolling Ir Window",
+            "type": "integer"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "评估起始日(含)",
+            "title": "Start Date"
+          },
+          "universe": {
+            "description": "评估 universe 标识(样本身份)",
+            "minLength": 1,
+            "title": "Universe",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "衍生 artifact 版本(缺省解析离线版本)",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "catalog_snapshot_id",
+          "universe"
+        ],
+        "title": "CreateFactorEvaluationRunBody",
         "type": "object"
       },
       "CreateManualAccountBody": {
@@ -17982,8 +18230,228 @@
         "title": "FactorDiagnosticsResponse",
         "type": "object"
       },
+      "FactorEvaluationRunDetailResponse": {
+        "description": "Saved series + summary for one evaluation run, read back as stored.",
+        "properties": {
+          "adj": {
+            "enum": [
+              "none",
+              "qfq",
+              "hfq"
+            ],
+            "title": "Adj",
+            "type": "string"
+          },
+          "asset_class": {
+            "enum": [
+              "stock",
+              "etf"
+            ],
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "catalog_snapshot_id": {
+            "title": "Catalog Snapshot Id",
+            "type": "string"
+          },
+          "cost_bps": {
+            "title": "Cost Bps",
+            "type": "number"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "factor_id": {
+            "title": "Factor Id",
+            "type": "string"
+          },
+          "factor_version": {
+            "title": "Factor Version",
+            "type": "integer"
+          },
+          "holding_period": {
+            "title": "Holding Period",
+            "type": "integer"
+          },
+          "ic_summary": {
+            "$ref": "#/components/schemas/ICSummaryResponse"
+          },
+          "label_definition": {
+            "title": "Label Definition",
+            "type": "string"
+          },
+          "n_dates": {
+            "title": "N Dates",
+            "type": "integer"
+          },
+          "n_quantiles": {
+            "title": "N Quantiles",
+            "type": "integer"
+          },
+          "period_end": {
+            "format": "date",
+            "title": "Period End",
+            "type": "string"
+          },
+          "period_start": {
+            "format": "date",
+            "title": "Period Start",
+            "type": "string"
+          },
+          "rolling_ir_window": {
+            "title": "Rolling Ir Window",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "series": {
+            "$ref": "#/components/schemas/FactorEvaluationSeriesResponse"
+          },
+          "universe": {
+            "title": "Universe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "factor_id",
+          "factor_version",
+          "period_start",
+          "period_end",
+          "holding_period",
+          "n_quantiles",
+          "rolling_ir_window",
+          "asset_class",
+          "adj",
+          "dataset_id",
+          "catalog_snapshot_id",
+          "universe",
+          "cost_bps",
+          "label_definition",
+          "n_dates",
+          "created_at",
+          "ic_summary",
+          "series"
+        ],
+        "title": "FactorEvaluationRunDetailResponse",
+        "type": "object"
+      },
+      "FactorEvaluationRunSummaryResponse": {
+        "description": "API summary of one saved evaluation run (identity + saved stats).",
+        "properties": {
+          "adj": {
+            "enum": [
+              "none",
+              "qfq",
+              "hfq"
+            ],
+            "title": "Adj",
+            "type": "string"
+          },
+          "asset_class": {
+            "enum": [
+              "stock",
+              "etf"
+            ],
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "catalog_snapshot_id": {
+            "title": "Catalog Snapshot Id",
+            "type": "string"
+          },
+          "cost_bps": {
+            "title": "Cost Bps",
+            "type": "number"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "factor_id": {
+            "title": "Factor Id",
+            "type": "string"
+          },
+          "factor_version": {
+            "title": "Factor Version",
+            "type": "integer"
+          },
+          "holding_period": {
+            "title": "Holding Period",
+            "type": "integer"
+          },
+          "label_definition": {
+            "title": "Label Definition",
+            "type": "string"
+          },
+          "n_dates": {
+            "title": "N Dates",
+            "type": "integer"
+          },
+          "n_quantiles": {
+            "title": "N Quantiles",
+            "type": "integer"
+          },
+          "period_end": {
+            "format": "date",
+            "title": "Period End",
+            "type": "string"
+          },
+          "period_start": {
+            "format": "date",
+            "title": "Period Start",
+            "type": "string"
+          },
+          "rolling_ir_window": {
+            "title": "Rolling Ir Window",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "universe": {
+            "title": "Universe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "factor_id",
+          "factor_version",
+          "period_start",
+          "period_end",
+          "holding_period",
+          "n_quantiles",
+          "rolling_ir_window",
+          "asset_class",
+          "adj",
+          "dataset_id",
+          "catalog_snapshot_id",
+          "universe",
+          "cost_bps",
+          "label_definition",
+          "n_dates",
+          "created_at"
+        ],
+        "title": "FactorEvaluationRunSummaryResponse",
+        "type": "object"
+      },
       "FactorEvaluationSeriesResponse": {
-        "description": "Per-date factor evaluation series computed at read time (research only).\n\n前向收益使用 look-ahead 数据：生产环境 fail closed，仅研究/测试环境可用。",
+        "description": "Per-date factor evaluation series columns.\n\nShared by the deprecated read-time-compute endpoint and the saved\nevaluation-run artifact readback (byte-stable as stored).\n\n前向收益使用 look-ahead 数据：生产环境 fail closed，仅研究/测试环境可用。",
         "properties": {
           "dates": {
             "items": {
@@ -20180,6 +20648,45 @@
           "type": "string"
         },
         "type": "array"
+      },
+      "ICSummaryResponse": {
+        "description": "IC time-series statistical summary saved with one evaluation run.",
+        "properties": {
+          "icir": {
+            "title": "Icir",
+            "type": "number"
+          },
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "p_value": {
+            "title": "P Value",
+            "type": "number"
+          },
+          "std": {
+            "title": "Std",
+            "type": "number"
+          },
+          "t_stat": {
+            "title": "T Stat",
+            "type": "number"
+          },
+          "win_rate": {
+            "title": "Win Rate",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mean",
+          "std",
+          "icir",
+          "t_stat",
+          "p_value",
+          "win_rate"
+        ],
+        "title": "ICSummaryResponse",
+        "type": "object"
       },
       "ImpactModel": {
         "description": "冲击成本模型枚举。",
@@ -51760,9 +52267,396 @@
         "x-ditto-maturity": "experimental"
       }
     },
+    "/api/v1/research/factors/{factor_id}/evaluation-runs": {
+      "get": {
+        "description": "List saved evaluation runs for one factor; missing artifacts stay empty.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "operationId": "research_list_factor_evaluation_runs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "factor_id",
+            "required": true,
+            "schema": {
+              "title": "Factor Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_tuple_FactorEvaluationRunSummaryResponse__________"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "List Factor Evaluation Runs",
+        "tags": [
+          "research"
+        ],
+        "x-ditto-maturity": "experimental"
+      },
+      "post": {
+        "description": "Explicitly evaluate one factor once and save the complete run artifact.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "operationId": "research_create_factor_evaluation_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "factor_id",
+            "required": true,
+            "schema": {
+              "title": "Factor Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFactorEvaluationRunBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_FactorEvaluationRunSummaryResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Create Factor Evaluation Run",
+        "tags": [
+          "research"
+        ],
+        "x-ditto-maturity": "experimental"
+      }
+    },
+    "/api/v1/research/factors/{factor_id}/evaluation-runs/{run_id}": {
+      "get": {
+        "description": "Read one saved run's series and summary exactly as stored.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "operationId": "research_get_factor_evaluation_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "factor_id",
+            "required": true,
+            "schema": {
+              "title": "Factor Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_FactorEvaluationRunDetailResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get Factor Evaluation Run",
+        "tags": [
+          "research"
+        ],
+        "x-ditto-maturity": "experimental"
+      }
+    },
     "/api/v1/research/factors/{factor_id}/evaluation-series": {
       "get": {
-        "description": "Per-date factor evaluation series computed at read time (research only).\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "description": "Per-date series computed at read time (deprecated; prefer saved runs).\n\nReads still compute forward returns on demand for legacy callers. New\nconsumers must create an explicit evaluation run via\n``POST /research/factors/{factor_id}/evaluation-runs`` and read the saved\nartifact from ``GET /research/factors/{factor_id}/evaluation-runs``.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
         "operationId": "design_research_factor_evaluation_series",
         "parameters": [
           {

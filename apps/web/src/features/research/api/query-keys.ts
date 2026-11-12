@@ -23,3 +23,9 @@ export const experimentKeys = {
 	candidateEvidence: (experimentId: string, candidateId: string, resourceKind: string) =>
 		[...experimentKeys.candidateEvidenceRoot(experimentId), candidateId, resourceKind] as const,
 } as const;
+
+export const factorEvaluationRunKeys = {
+	all: ["research", "factor-evaluation-runs"] as const,
+	list: (factorId: string) => [...factorEvaluationRunKeys.all, "list", factorId] as const,
+	detail: (factorId: string, runId: string) => [...factorEvaluationRunKeys.all, "detail", factorId, runId] as const,
+} as const;

@@ -1,50 +1,31 @@
 import { useMemo } from "react";
-import { ApiError } from "@/api/errors";
+import type { components } from "@/api/generated/schema";
 import { ChartCockpit } from "@/components/chart";
-import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
-import { useFactorEvaluationSeries } from "../hooks/use-factor-detail";
 import { heatmapBucket, icSeries, monthlyIcRows, quantileSeries } from "../lib/factor-series-mapping";
 
 const MONTH_LABELS = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
 
+export type FactorEvaluationSeriesPayload = components["schemas"]["FactorEvaluationSeriesResponse"];
+
 /**
- * 因子研究图表工作台：IC/滚动 IR 双轴、Q1–QN 分位净值 + 多空 spread、月度 IC 热力图。
- * 序列由查询时计算（同一评估函数族），前向收益 look-ahead → 仅研究/测试环境。
+ * 已保存因子评价序列图表（票 749）：IC/滚动 IR 双轴、Q1–QN 分位净值 +
+ * 多空 spread、月度 IC 热力图。序列来自已保存的评价运行工件（GET 按存储
+ * 原样重读），本组件只渲染、不发起查询；前向收益 look-ahead → 仅研究/测试环境。
  */
 export function FactorSeriesCharts({
 	factorId,
-	startDate,
-	endDate,
+	series,
+	sourceNote,
 }: {
 	readonly factorId: string;
-	readonly startDate: string;
-	readonly endDate: string;
+	readonly series: FactorEvaluationSeriesPayload;
+	readonly sourceNote: string;
 }) {
-	const query = useFactorEvaluationSeries(factorId, { assetClass: "etf", endDate, startDate });
+	const icSpecs = useMemo(() => icSeries(series), [series]);
+	const quantileSpecs = useMemo(() => quantileSeries(series), [series]);
+	const heatmapRows = useMemo(() => monthlyIcRows(series), [series]);
 
-	const icSpecs = useMemo(() => (query.data ? icSeries(query.data) : []), [query.data]);
-	const quantileSpecs = useMemo(() => (query.data ? quantileSeries(query.data) : []), [query.data]);
-	const heatmapRows = useMemo(() => (query.data ? monthlyIcRows(query.data) : []), [query.data]);
-
-	if (query.isLoading) return <LoadingSkeleton variant="chart" />;
-	if (query.error) {
-		const message =
-			query.error instanceof ApiError
-				? `${query.error.status} ${query.error.errorCode ?? "FACTOR_SERIES_ERROR"}: ${query.error.message}`
-				: query.error.message;
-		return (
-			<div
-				data-state="series-unavailable"
-				className="rounded-(--radius-md) border border-(--color-border-subtle) p-4 text-xs text-(--color-foreground-tertiary)"
-			>
-				<p role="alert" className="text-(--color-led-danger)">
-					{message}
-				</p>
-				<p className="mt-1">评估序列为研究语义（前向收益 look-ahead），生产环境 fail closed。</p>
-			</div>
-		);
-	}
-	if (!query.data || query.data.n_dates === 0) {
+	if (series.n_dates === 0) {
 		return (
 			<p data-state="series-empty" className="p-4 text-xs text-(--color-foreground-tertiary)">
 				该窗口没有可评估的因子数据（分位/IC 序列为空）。
@@ -62,8 +43,8 @@ export function FactorSeriesCharts({
 					height={200}
 					series={icSpecs}
 					identity={{
-						dataSourceName: "查询时评估（derived artifact + 本地行情前向收益）",
-						knowledgeCutoff: query.data.period_end,
+						dataSourceName: sourceNote,
+						knowledgeCutoff: series.period_end,
 					}}
 					exportName={`factor-ic-${factorId}`}
 				/>
@@ -76,8 +57,8 @@ export function FactorSeriesCharts({
 					height={260}
 					series={quantileSpecs}
 					identity={{
-						dataSourceName: "查询时评估（分位组合逐日收益累计）",
-						knowledgeCutoff: query.data.period_end,
+						dataSourceName: sourceNote,
+						knowledgeCutoff: series.period_end,
 					}}
 					exportName={`factor-quantile-${factorId}`}
 				/>
@@ -123,8 +104,9 @@ export function FactorSeriesCharts({
 				</table>
 			</section>
 			<p className="text-xs text-(--color-foreground-muted)">
-				窗口 {query.data.period_start} → {query.data.period_end} · {query.data.n_dates} 个评估日 · 持有期{" "}
-				{query.data.holding_period} 日 · 分位 {query.data.n_quantiles} 组；读数与不可变诊断同源同函数族。
+				窗口 {series.period_start} → {series.period_end} · 序列 {series.dates.length} 个评估日（因子窗口{" "}
+				{series.n_dates} 日，尾部持有期无已成熟标签）· 持有期 {series.holding_period} 日 · 分位 {series.n_quantiles}{" "}
+				组；{sourceNote}。
 			</p>
 		</div>
 	);

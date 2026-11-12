@@ -1,0 +1,112 @@
+import type { components } from "@/api/generated/schema";
+import type { FactorEvaluationRunSummary } from "../api/factor-evaluation-runs";
+import { partitionRunsByComparability } from "./factor-run-comparability";
+import { factorRunMetricsRow, toFactorRunComparisonCsv } from "./factor-run-comparison-csv";
+
+type RunDetailDTO = components["schemas"]["FactorEvaluationRunDetailResponse"];
+
+function summary(overrides: Partial<FactorEvaluationRunSummary> = {}): FactorEvaluationRunSummary {
+	return {
+		runId: `factor-evaluation:sha256:${overrides.runId ?? "a".repeat(64)}`,
+		factorId: "fx-momentum-20",
+		factorVersion: 1,
+		periodStart: "2026-01-05",
+		periodEnd: "2026-02-13",
+		holdingPeriod: 5,
+		nQuantiles: 5,
+		rollingIrWindow: 20,
+		assetClass: "etf",
+		adj: "none",
+		datasetId: "dataset-fx",
+		catalogSnapshotId: "snap-fx",
+		universe: "etf-fixture",
+		costBps: 0,
+		labelDefinition: "factor-evaluation.label.forward_return.close_to_close.v1",
+		nDates: 30,
+		createdAt: "2026-11-12T09:30:00Z",
+		...overrides,
+	};
+}
+
+function detail(mean: number, seriesDates: number): RunDetailDTO {
+	return {
+		run_id: "irrelevant",
+		factor_id: "fx-momentum-20",
+		factor_version: 1,
+		period_start: "2026-01-05",
+		period_end: "2026-02-13",
+		holding_period: 5,
+		n_quantiles: 5,
+		rolling_ir_window: 20,
+		asset_class: "etf",
+		adj: "none",
+		dataset_id: "dataset-fx",
+		catalog_snapshot_id: "snap-fx",
+		universe: "etf-fixture",
+		cost_bps: 0,
+		label_definition: "factor-evaluation.label.forward_return.close_to_close.v1",
+		n_dates: 30,
+		created_at: "2026-11-12T09:30:00Z",
+		ic_summary: {
+			mean,
+			std: 0.21,
+			icir: 0.24,
+			t_stat: 0.34,
+			p_value: 0.79,
+			win_rate: 0.5,
+		},
+		series: {
+			factor_id: "fx-momentum-20",
+			factor_version: 1,
+			holding_period: 5,
+			n_quantiles: 5,
+			rolling_ir_window: 20,
+			period_start: "2026-01-05",
+			period_end: "2026-02-13",
+			n_dates: 30,
+			dates: Array.from({ length: seriesDates }, (_, index) => `2026-01-${index + 1}`),
+			ic: Array.from({ length: seriesDates }, () => 0.1),
+			rolling_ir: Array.from({ length: seriesDates }, () => null),
+			quantile_nav: [],
+			ls_nav: Array.from({ length: seriesDates }, () => 1.0),
+			monthly_ic: [],
+		},
+	};
+}
+
+describe("factor run comparison csv", () => {
+	it("exports the same strings the metrics table renders", () => {
+		const first = summary();
+		const second = summary({ runId: "b".repeat(64), holdingPeriod: 10 });
+		const details = new Map<FactorEvaluationRunSummary["runId"], RunDetailDTO>([
+			[first.runId, detail(0.1, 25)],
+			[second.runId, detail(-0.05, 20)],
+		]);
+		const partition = partitionRunsByComparability([first, second]);
+		const rows = [first, second].map((run) => factorRunMetricsRow(run, details.get(run.runId) as RunDetailDTO));
+
+		const csv = toFactorRunComparisonCsv(rows, partition);
+		const lines = csv.split("\r\n");
+		expect(lines[0]).toBe(`# factor_run_comparison=${first.runId},${second.runId}`);
+		expect(lines[4]).toContain("run_id,period,holding_period,n_quantiles,ic_mean");
+		const firstRow = lines[5]!;
+		expect(firstRow).toContain(first.runId);
+		expect(firstRow).toContain("0.1000");
+		expect(firstRow).toContain("并入比较");
+		const secondRow = lines[6]!;
+		expect(secondRow).toContain(second.runId);
+		expect(secondRow).toContain("-0.0500");
+		expect(secondRow).toContain("未并入比较");
+		expect(secondRow).toContain("收益定义");
+	});
+
+	it("carries identity, caliber conclusion, and honest metric provenance in the footer", () => {
+		const first = summary();
+		const partition = partitionRunsByComparability([first]);
+		const csv = toFactorRunComparisonCsv([factorRunMetricsRow(first, detail(0.1, 25))], partition);
+		const headerLines = csv.split("\r\n").slice(0, 4);
+		expect(headerLines[1]).toContain("池（资产类/universe）/时间样本/收益定义（持有期/分位/复权）/标签版本/成本口径");
+		expect(headerLines[2]).toBe("# label_identity=factor-evaluation.label.forward_return.close_to_close.v1");
+		expect(headerLines[3]).toContain("保存工件的 ICSummary");
+	});
+});

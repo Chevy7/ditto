@@ -1,0 +1,116 @@
+import type { components } from "@/api/generated/schema";
+import { apiClient } from "@/api/transport";
+
+type RunSummaryDTO = components["schemas"]["FactorEvaluationRunSummaryResponse"];
+type RunDetailDTO = components["schemas"]["FactorEvaluationRunDetailResponse"];
+type CreateRunBody = components["schemas"]["CreateFactorEvaluationRunBody"];
+
+export type FactorEvaluationRunSummary = {
+	readonly runId: string;
+	readonly factorId: string;
+	readonly factorVersion: number;
+	readonly periodStart: string;
+	readonly periodEnd: string;
+	readonly holdingPeriod: number;
+	readonly nQuantiles: number;
+	readonly rollingIrWindow: number;
+	readonly assetClass: "stock" | "etf";
+	readonly adj: "none" | "qfq" | "hfq";
+	readonly datasetId: string;
+	readonly catalogSnapshotId: string;
+	readonly universe: string;
+	readonly costBps: number;
+	readonly labelDefinition: string;
+	readonly nDates: number;
+	readonly createdAt: string;
+};
+
+export type FactorEvaluationRunCreateRequest = {
+	readonly version?: number;
+	readonly startDate?: string;
+	readonly endDate?: string;
+	readonly holdingPeriod?: number;
+	readonly nQuantiles?: number;
+	readonly rollingIrWindow?: number;
+	readonly assetClass?: "stock" | "etf";
+	readonly adj?: "none" | "qfq" | "hfq";
+	readonly datasetId: string;
+	readonly catalogSnapshotId: string;
+	readonly universe: string;
+	readonly costBps?: number;
+};
+
+function toSummary(value: RunSummaryDTO): FactorEvaluationRunSummary {
+	return {
+		runId: value.run_id,
+		factorId: value.factor_id,
+		factorVersion: value.factor_version,
+		periodStart: value.period_start,
+		periodEnd: value.period_end,
+		holdingPeriod: value.holding_period,
+		nQuantiles: value.n_quantiles,
+		rollingIrWindow: value.rolling_ir_window,
+		assetClass: value.asset_class,
+		adj: value.adj,
+		datasetId: value.dataset_id,
+		catalogSnapshotId: value.catalog_snapshot_id,
+		universe: value.universe,
+		costBps: value.cost_bps,
+		labelDefinition: value.label_definition,
+		nDates: value.n_dates,
+		createdAt: value.created_at,
+	};
+}
+
+/**
+ * 显式生成一次因子评价运行：真实评估 + 完整序列工件落盘。
+ * 同一 Idempotency-Key + 同一请求 → 同一 run（内容寻址收敛）。
+ */
+export async function createFactorEvaluationRun(
+	factorId: string,
+	request: FactorEvaluationRunCreateRequest,
+	idempotencyKey: string,
+): Promise<FactorEvaluationRunSummary> {
+	const body: CreateRunBody = {
+		...(request.version !== undefined ? { version: request.version } : {}),
+		...(request.startDate !== undefined ? { start_date: request.startDate } : {}),
+		...(request.endDate !== undefined ? { end_date: request.endDate } : {}),
+		holding_period: request.holdingPeriod ?? 5,
+		n_quantiles: request.nQuantiles ?? 5,
+		rolling_ir_window: request.rollingIrWindow ?? 20,
+		asset_class: request.assetClass ?? "etf",
+		adj: request.adj ?? "none",
+		dataset_id: request.datasetId,
+		catalog_snapshot_id: request.catalogSnapshotId,
+		universe: request.universe,
+		cost_bps: request.costBps ?? 0,
+	};
+	const result = await apiClient.post("/api/v1/research/factors/{factor_id}/evaluation-runs", {
+		body,
+		params: {
+			path: { factor_id: factorId },
+			header: { "Idempotency-Key": idempotencyKey },
+		},
+	});
+	if (!result.run_id.startsWith("factor-evaluation:sha256:")) {
+		throw new Error("评价运行响应身份无效");
+	}
+	return toSummary(result);
+}
+
+/** 列出已保存评价运行（只读，不触发计算）；空列表 = 无工件的诚实空态。 */
+export async function fetchFactorEvaluationRuns(factorId: string, limit = 20): Promise<FactorEvaluationRunSummary[]> {
+	const result = await apiClient.get("/api/v1/research/factors/{factor_id}/evaluation-runs", {
+		params: { path: { factor_id: factorId }, query: { limit } },
+	});
+	return result.map((item: RunSummaryDTO) => toSummary(item));
+}
+
+/** 读取单个已保存运行的序列与汇总（按存储原样，不重算）。 */
+export async function fetchFactorEvaluationRun(factorId: string, runId: string): Promise<RunDetailDTO> {
+	const result = await apiClient.get("/api/v1/research/factors/{factor_id}/evaluation-runs/{run_id}", {
+		params: { path: { factor_id: factorId, run_id: runId } },
+	});
+	if (result.run_id !== runId) throw new Error("评价运行响应身份不匹配");
+	return result;
+}

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 51fbd92ef860afc1d7423599366efb10446c0866dbbff61980b764fe5fc739a6
+ * Schema SHA-256: e4389a508056dcf40893ca6af9b2ee0b7201ada70f63c4843ff61d2d435fa50a
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -1027,6 +1027,26 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "get /api/v1/research/factors/{factor_id}/evaluation-runs": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/research/factors/{factor_id}/evaluation-runs/{run_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "get /api/v1/research/factors/{factor_id}/evaluation-series": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -1820,6 +1840,16 @@ export const operationResponseContracts = {
   },
   "post /api/v1/research/experiments/{experiment_id}/retry-fold": {
     "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/research/factors/{factor_id}/evaluation-runs": {
+    "201": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
     "404": ["application/json"],
@@ -2646,6 +2676,19 @@ export const operationRequestContracts = {
       "query": ["end_date", "registry_hash", "snapshot_id", "start_date"],
     },
   },
+  "get /api/v1/research/factors/{factor_id}/evaluation-runs": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["factor_id"],
+      "query": ["limit"],
+    },
+  },
+  "get /api/v1/research/factors/{factor_id}/evaluation-runs/{run_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["factor_id", "run_id"],
+    },
+  },
   "get /api/v1/research/factors/{factor_id}/evaluation-series": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -3100,6 +3143,12 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
       "path": ["experiment_id"],
+    },
+  },
+  "post /api/v1/research/factors/{factor_id}/evaluation-runs": {
+    parameters: {
+      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
+      "path": ["factor_id"],
     },
   },
   "post /api/v1/research/judgments": {

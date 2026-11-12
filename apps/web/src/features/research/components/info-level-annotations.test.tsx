@@ -155,11 +155,13 @@ describe("FactorPage info-level annotations", () => {
 		const l2Units = document.querySelectorAll("[data-info-level='l2']");
 		const l2UnitNames = Array.from(l2Units).map((el) => el.getAttribute("data-info-unit"));
 
+		// 票 749：序列读取已保存评价运行；默认 mock 无已存运行 → 诚实空态，
+		// factor-series-charts（运行序列图）不在空态下渲染。
 		expect(l2UnitNames).toContain("factor-series");
-		expect(l2UnitNames).toContain("factor-series-charts");
 		expect(l2UnitNames).toContain("factor-diagnostics");
 		expect(l2UnitNames).toContain("factor-provenance");
-		expect(l2Units).toHaveLength(4);
+		expect(l2Units).toHaveLength(3);
+		expect(document.querySelector("[data-state='runs-empty']")).not.toBeNull();
 	});
 
 	it("annotates server-provided L3 diagnostic items", async () => {
