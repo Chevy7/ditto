@@ -604,6 +604,63 @@ class TestReplaceConstituents:
         mock_client.commit.assert_not_called()
 
 
+class TestRebuildUniverse:
+    """测试 UniverseWriter.rebuild_universe 单事务整池替换."""
+
+    def test_rebuild_universe_atomic(self) -> None:
+        """删除旧定义/区间、重建定义与批量插入应在同一事务内一次提交."""
+        mock_client = MagicMock()
+        mock_cache = MagicMock()
+        writer = UniverseWriter(mock_client, mock_cache)
+
+        records = [
+            {"instrument_id": 10, "effective_from": "2024-01-15"},
+            {"instrument_id": 20, "effective_from": "2024-01-15"},
+        ]
+
+        writer.rebuild_universe(
+            "test_uv",
+            records,
+            name="Rebuilt",
+            description="reviewed replacement",
+            universe_type="derived",
+            source_ref="selection:sha256:abc",
+        )
+
+        executed = [call.args[0] for call in mock_client.execute.call_args_list]
+        assert any("DELETE FROM universe_constituent" in sql for sql in executed)
+        assert any("DELETE FROM universe WHERE" in sql for sql in executed)
+        assert any("INSERT INTO universe\n" in sql for sql in executed)
+        insert_calls = mock_client.executemany.call_args_list
+        assert len(insert_calls) == 1
+        assert "INSERT INTO universe_constituent" in insert_calls[0].args[0]
+        assert len(insert_calls[0].args[1]) == 2
+
+        # 只应 commit 一次（原子性），失败时无部分提交
+        assert mock_client.commit.call_count == 1
+        mock_client.rollback.assert_not_called()
+        mock_cache.invalidate_pattern.assert_any_call("universe:*")
+        mock_cache.invalidate_pattern.assert_any_call("universe:constituents:*")
+
+    def test_rebuild_universe_rolls_back_on_failure(self) -> None:
+        """任一步失败应整体回滚：不留 0 成员半成品."""
+        mock_client = MagicMock()
+        mock_client.executemany.side_effect = RuntimeError("injected add failure")
+        mock_cache = MagicMock()
+        writer = UniverseWriter(mock_client, mock_cache)
+
+        with pytest.raises(RuntimeError, match="injected add failure"):
+            writer.rebuild_universe(
+                "test_uv",
+                [{"instrument_id": 10, "effective_from": "2024-01-15"}],
+                name="Rebuilt",
+            )
+
+        mock_client.commit.assert_not_called()
+        mock_client.rollback.assert_called_once()
+        mock_cache.invalidate_pattern.assert_not_called()
+
+
 class TestUniverseSetOperations:
     """测试标的池集合运算."""
 

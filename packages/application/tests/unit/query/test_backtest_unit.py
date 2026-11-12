@@ -681,6 +681,132 @@ class TestBacktestQueryFacadeGetNavSeries:
 
 
 # =====================================================================
+# get_yearly_performance — 读取时从 nav.parquet + 报告账单派生年度行
+# =====================================================================
+
+
+class TestBacktestQueryFacadeGetYearlyPerformance:
+    """BacktestQueryFacade.get_yearly_performance — 年度派生汇总读取."""
+
+    def test_derives_rows_from_saved_artifacts(self) -> None:
+        """nav.parquet 与报告费用账单同源输入 → 按年汇总行."""
+        nav_df = pl.DataFrame(
+            {
+                "trade_date": ["2014-01-02", "2014-12-31", "2015-12-31"],
+                "nav": [1_000_000.0, 1_100_000.0, 1_155_000.0],
+            }
+        )
+        report = {
+            "run_id": "run-001",
+            "initial_cash": 1_000_000,
+            "fee_statement": {
+                "fills": [{"trade_date": "2014-06-30", "total_fee": 5.0}],
+            },
+        }
+        run = _make_run_record("run-001")
+        run_model = MagicMock(spec=["list_runs", "get_run"])
+        run_model.get_run.return_value = run
+        artifact_record = _make_artifact_record(
+            run_id="run-001",
+            file_path="/data/artifacts/run-001",
+        )
+        artifact_service = MagicMock(spec=["list_artifacts"])
+        artifact_service.list_artifacts.return_value = [artifact_record]
+        artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
+        artifact_reader.read_parquet.return_value = nav_df
+        artifact_reader.read_json.return_value = report
+
+        facade = _make_facade(
+            run_model=run_model,
+            artifact_service=artifact_service,
+            artifact_reader=artifact_reader,
+        )
+        result = facade.get_yearly_performance("run-001")
+
+        # 首年锚定报告 initial_cash，次年锚定上年收盘。
+        assert result == [
+            {
+                "year": 2014,
+                "start_nav": 1_000_000.0,
+                "end_nav": 1_100_000.0,
+                "period_return_pct": 10.0,
+                "max_drawdown_pct": 0.0,
+                "trade_count": 1,
+                "total_fees": 5.0,
+            },
+            {
+                "year": 2015,
+                "start_nav": 1_100_000.0,
+                "end_nav": 1_155_000.0,
+                "period_return_pct": 5.0,
+                "max_drawdown_pct": 0.0,
+                "trade_count": 0,
+                "total_fees": 0.0,
+            },
+        ]
+        artifact_reader.read_parquet.assert_called_once_with(
+            "/data/artifacts/run-001/nav.parquet",
+        )
+
+    def test_no_nav_rows_returns_empty(self) -> None:
+        """nav.parquet 缺失或为空时不造行."""
+        run = _make_run_record("run-001")
+        run_model = MagicMock(spec=["list_runs", "get_run"])
+        run_model.get_run.return_value = run
+        artifact_record = _make_artifact_record(
+            run_id="run-001",
+            file_path="/data/artifacts/run-001",
+        )
+        artifact_service = MagicMock(spec=["list_artifacts"])
+        artifact_service.list_artifacts.return_value = [artifact_record]
+        artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
+        artifact_reader.read_parquet.return_value = None
+
+        facade = _make_facade(
+            run_model=run_model,
+            artifact_service=artifact_service,
+            artifact_reader=artifact_reader,
+        )
+        assert facade.get_yearly_performance("run-001") == []
+
+    def test_missing_fee_statement_still_counts_years(self) -> None:
+        """旧报告无费用账单时年度行仍产出，笔数与费用为零."""
+        nav_df = pl.DataFrame(
+            {"trade_date": ["2014-01-02"], "nav": [1.0]},
+        )
+        run = _make_run_record("run-001")
+        run_model = MagicMock(spec=["list_runs", "get_run"])
+        run_model.get_run.return_value = run
+        artifact_record = _make_artifact_record(
+            run_id="run-001",
+            file_path="/data/artifacts/run-001",
+        )
+        artifact_service = MagicMock(spec=["list_artifacts"])
+        artifact_service.list_artifacts.return_value = [artifact_record]
+        artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
+        artifact_reader.read_parquet.return_value = nav_df
+        artifact_reader.read_json.return_value = {"run_id": "run-001"}
+
+        facade = _make_facade(
+            run_model=run_model,
+            artifact_service=artifact_service,
+            artifact_reader=artifact_reader,
+        )
+        result = facade.get_yearly_performance("run-001")
+        assert result == [
+            {
+                "year": 2014,
+                "start_nav": 1.0,
+                "end_nav": 1.0,
+                "period_return_pct": 0.0,
+                "max_drawdown_pct": 0.0,
+                "trade_count": 0,
+                "total_fees": 0.0,
+            }
+        ]
+
+
+# =====================================================================
 # get_benchmark_return — 从 alpha_stats 提取基准收益率
 # =====================================================================
 

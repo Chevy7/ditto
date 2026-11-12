@@ -3,6 +3,9 @@ Initialize an ordinary stock/ETF sample from a reviewed, frozen registry selecti
 
 Default is read-only. --apply uses existing domain writes, preserves all old
 intervals, and resumes an interrupted identical initialization. Conflicts reject.
+--apply --force replaces the universe from the frozen selection in a single
+transaction for a reviewed pool replacement; the old definition/intervals are not
+merged, and a failed replacement leaves the previous universe fully intact.
 The selection timestamp is evidence about today's choice, never a knowledge date.
 """
 
@@ -13,7 +16,7 @@ import hashlib
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import orjson
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
@@ -78,6 +81,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--selection", type=Path, required=True)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="with --apply: delete and rebuild the universe from this selection",
+    )
     args = parser.parse_args(argv)
     selection = ResearchSelection.model_validate_json(args.selection.read_bytes())
     frozen = selection.model_dump(mode="json")
@@ -141,20 +149,39 @@ def main(argv: list[str] | None = None) -> int:
                     f"registry conflict for {member.ticker}; frozen list unchanged"
                 )
         existing = metadata.universe.get_universe_detail(selection.universe_id)
-        if existing is not None and any(
-            existing[key] != value for key, value in definition.items()
+        if (
+            existing is not None
+            and any(existing[key] != value for key, value in definition.items())
+            and not (args.apply and args.force)
         ):
             raise ValueError("universe definition conflict; refusing replacement")
-        history = metadata.universe.get_constituent_history(selection.universe_id)
-        recorded = [{key: row[key] for key in records[0]} for row in history]
-        if any(row not in records for row in recorded):
-            raise ValueError("universe member history conflict; refusing replacement")
-        missing = [row for row in records if row not in recorded]
-        if args.apply:
-            if existing is None:
-                metadata.universe.create_universe(selection.universe_id, **definition)
-            if missing:
-                metadata.universe.add_constituents(selection.universe_id, missing)
+        missing: list[dict[str, Any]] = []
+        if args.apply and args.force and existing is not None:
+            # 已评审整池替换：单事务删除旧定义与区间后按冻结选择重建，
+            # 任一步失败整体回滚（要么原状、要么完整替换，绝不 0 成员半成品）。
+            metadata.universe.rebuild_universe(
+                selection.universe_id, records, **definition
+            )
+            missing = records
+        else:
+            history = (
+                []
+                if existing is None
+                else metadata.universe.get_constituent_history(selection.universe_id)
+            )
+            recorded = [{key: row[key] for key in records[0]} for row in history]
+            if any(row not in records for row in recorded):
+                raise ValueError(
+                    "universe member history conflict; refusing replacement"
+                )
+            missing = [row for row in records if row not in recorded]
+            if args.apply:
+                if existing is None:
+                    metadata.universe.create_universe(
+                        selection.universe_id, **definition
+                    )
+                if missing:
+                    metadata.universe.add_constituents(selection.universe_id, missing)
     sys.stdout.write(
         orjson.dumps(
             {

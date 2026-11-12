@@ -1,0 +1,134 @@
+{
+  "candidate_window": {
+    "end": "2026-11-06",
+    "start": "2014-01-01",
+    "status": "input_and_execution_validation_pending"
+  },
+  "excluded_scope": "同指数其余产品、行业/主题/Smart-Beta（红利等）、债券、商品、货币、跨境/QDII、杠杆与反向 ETF；已终止上市的 159917.SZ（中小板300成长）因注册表仅存未注日期的 list_status=D、无可核验退出日期，不进入本固定池（退市生命周期由固定样例车道覆盖，真实车道留待注册表补录退出日期）；名单外全部 ETF。",
+  "limitations": "固定样本存在选择与存活者偏差；上市/退出区间仅为业务适用区间，不代表历史成员信息当时已知；严格历史可得性未认证；不授予策略晋级、信号启用或 Paper 授权。",
+  "members": [
+    {
+      "asset_class": "etf",
+      "delist_date": null,
+      "exchange": "SSE",
+      "instrument_id": 2001606,
+      "list_date": "2005-02-23",
+      "name": "华夏上证50ETF",
+      "ticker": "510050"
+    },
+    {
+      "asset_class": "etf",
+      "delist_date": null,
+      "exchange": "SZSE",
+      "instrument_id": 2001604,
+      "list_date": "2006-04-24",
+      "name": "易方达深证100ETF",
+      "ticker": "159901"
+    },
+    {
+      "asset_class": "etf",
+      "delist_date": null,
+      "exchange": "SSE",
+      "instrument_id": 2001603,
+      "list_date": "2006-05-18",
+      "name": "华安上证180ETF",
+      "ticker": "510180"
+    },
+    {
+      "asset_class": "etf",
+      "delist_date": null,
+      "exchange": "SZSE",
+      "instrument_id": 2001602,
+      "list_date": "2006-09-05",
+      "name": "华夏中小企业100ETF",
+      "ticker": "159902"
+    },
+    {
+      "asset_class": "etf",
+      "delist_date": null,
+      "exchange": "SZSE",
+      "instrument_id": 2001595,
+      "list_date": "2010-02-02",
+      "name": "南方深证成份ETF",
+      "ticker": "159903"
+    },
+    {
+      "asset_class": "etf",
+      "delist_date": null,
+      "exchange": "SSE",
+      "instrument_id": 2001581,
+      "list_date": "2011-03-25",
+      "name": "富国上证综指ETF",
+      "ticker": "510210"
+    },
+    {
+      "asset_class": "etf",
+      "delist_date": null,
+      "exchange": "SSE",
+      "instrument_id": 2001569,
+      "list_date": "2011-11-08",
+      "name": "南方上证380ETF",
+      "ticker": "510290"
+    },
+    {
+      "asset_class": "etf",
+      "delist_date": null,
+      "exchange": "SZSE",
+      "instrument_id": 2001567,
+      "list_date": "2011-12-09",
+      "name": "易方达创业板ETF",
+      "ticker": "159915"
+    },
+    {
+      "asset_class": "etf",
+      "delist_date": null,
+      "exchange": "SSE",
+      "instrument_id": 2001562,
+      "list_date": "2012-05-28",
+      "name": "华泰柏瑞沪深300ETF",
+      "ticker": "510300"
+    },
+    {
+      "asset_class": "etf",
+      "delist_date": null,
+      "exchange": "SSE",
+      "instrument_id": 2001552,
+      "list_date": "2013-03-15",
+      "name": "南方中证500ETF",
+      "ticker": "510500"
+    },
+    {
+      "asset_class": "etf",
+      "delist_date": null,
+      "exchange": "SZSE",
+      "instrument_id": 2001466,
+      "list_date": "2016-07-22",
+      "name": "华安创业板50ETF",
+      "ticker": "159949"
+    },
+    {
+      "asset_class": "etf",
+      "delist_date": null,
+      "exchange": "SSE",
+      "instrument_id": 2001453,
+      "list_date": "2016-11-04",
+      "name": "南方中证1000ETF",
+      "ticker": "512100"
+    },
+    {
+      "asset_class": "etf",
+      "delist_date": null,
+      "exchange": "SSE",
+      "instrument_id": 2001193,
+      "list_date": "2020-11-16",
+      "name": "华夏上证科创板50成份ETF",
+      "ticker": "588000"
+    }
+  ],
+  "name": "境内股票宽基 ETF 目标品类研究样本",
+  "selected_at": "2026-11-12T11:20:16.989517+00:00",
+  "selection_rule": "事前固定：境内股票宽基指数品类各选注册表内最早上市的一只 ETF（上证50、深证100、上证180、中小企业100、深证成份、上证综指、上证380、创业板、沪深300、中证500），另纳入后期上市的三只宽基（创业板50 2016-07-22、中证1000 2016-11-04、科创50 2020-11-16）以体现 2014 起十年窗内按生命周期进入；不依据回测收益挑选成员。",
+  "source": "instrument_registry (retained etf_basic registration observed 2026-10-03..2026-11-11)",
+  "source_observed_at": "2026-11-12T11:20:16.989676+00:00",
+  "universe_id": "csi_etf_broad"
+}

@@ -13,6 +13,7 @@ import {
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { StrategyDetail, StrategyListItem, StrategySpec } from "@/types/strategy";
 import { useStrategyTemplates } from "../api/strategy-templates";
+import { useUniverseOptions } from "../api/universes";
 import { useCreateStrategy } from "../hooks";
 
 export type StrategyListOverlay = "create" | "clone" | "delete";
@@ -86,6 +87,7 @@ function StrategyDraftSheet({
 }) {
 	const create = useCreateStrategy();
 	const templates = useStrategyTemplates();
+	const universes = useUniverseOptions();
 	const attempt = useRef<{ readonly payload: string; readonly key: string } | null>(null);
 	const clone = mode === "clone";
 	const source = clone ? detail : undefined;
@@ -230,10 +232,23 @@ function StrategyDraftSheet({
 								aria-label="Universe"
 								name="universe"
 								required
+								list="strategy-universe-options"
 								defaultValue={source?.spec.universe ?? ""}
 								className={FIELD_CLASS}
 							/>
 						</label>
+						<datalist id="strategy-universe-options" data-testid="strategy-universe-options">
+							{(universes.data ?? []).map((option) => (
+								<option key={option.universeId} value={option.universeId}>
+									{option.name}
+								</option>
+							))}
+						</datalist>
+						{universes.isError ? (
+							<p className="text-xs text-(--color-foreground-tertiary)">
+								证券池目录加载失败，可手动输入 universe ID 后重试。
+							</p>
+						) : null}
 						<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 							资产类型
 							<select

@@ -1,6 +1,6 @@
 {
-  "confirmed_at": "2026-11-10",
-  "confirmed_by": "Public issuer announcements reviewed for #762; see docs/evidence/etf-share-conversions-762.md",
+  "confirmed_at": "2026-11-12",
+  "confirmed_by": "Public issuer announcements reviewed for #762; see docs/evidence/etf-share-conversions-762.md; 票 766-768 批次补宽基池三只已核验折算（159901 两次、510500 一次），核验记录见 docs/evidence/research-2014-766-768/README.md",
   "notes": "维护者确认的 ETF 份额折算（拆分/合并）声明。tushare 无折算事件接口（fund_div 明确不含折算），发行人公告是唯一权威口径；本文件不声明全域完整性——未声明的折算日仍被执行层因子跳变守卫 fail-closed 拒绝。ratio 为每 1 份旧份额折算为新份额的倍数（4.0 = 1 份折 4 份）。announcement_date 是 PIT 可知日（计划公告），effective_date 是除权日（账本事件日）。",
   "conversions": [
     {
@@ -10,6 +10,30 @@
       "effective_date": "2022-07-05",
       "basis": "广发纳斯达克100ETF（159941.SZ）实施份额拆分业务并调整最小申购赎回单位：计划公告 2022-06-29《实施份额拆分业务并调整最小申购赎回单位的公告》；结果公告 2022-07-05 http://static.cninfo.com.cn/finalpage/2022-07-05/1213942300.PDF （含 06-29/06-30 前序公告引用）。拆分实施于 2022-07-04 收盘后，除权日 2022-07-05；1:4 拆分。二级市场交易正常办理；暂停的仅申赎（06-30..07-04，07-05 恢复）；最小申赎单位 100万→130万份。生产库核验：fund_share 07-04→07-05 353705.2541→1414821.0164 万份（精确 ×4）；bars 07-04 close=2.384 → 07-05 pre_close=0.596（=2.384/4 精确）；fund_adj 1.0→4.0；07-05 volume 5.39M 正常交易。",
       "rounding_note": "1:4 整倍拆分、持有人份额恒整数、无碎份（3,537,052,541.00 → 14,148,210,164.00 份精确 ×4）"
+    },
+    {
+      "source_ticker": "159901.SZ",
+      "ratio": 0.2,
+      "announcement_date": "2014-08-28",
+      "effective_date": "2014-09-01",
+      "basis": "易方达深证100ETF（159901.SZ）实施份额合并：每 5 份合并为 1 份，权益登记日 2014-08-29，合并后首个交易日 2014-09-01 复牌；实施公告 https://www.95579.com/upload/20140828/20140828200928114.pdf ；计划报道 http://fund.sohu.com/20140822/n403668725.shtml 。生产库核验：bars 2014-08-28 close=0.566 → 2014-09-01 pre_close=2.830（=0.566/0.2 精确）；fund_adj 5.1536→1.0307（×0.2 在四位量子内）；08-29 无成交行（合并实施日）。最小申赎单位 100万→20万份。",
+      "rounding_note": "5:1 整倍合并，百份整数倍持仓恒整数（100k 份 → 20k 份），无碎份"
+    },
+    {
+      "source_ticker": "159901.SZ",
+      "ratio": 2.0,
+      "announcement_date": "2021-04-06",
+      "effective_date": "2021-04-12",
+      "basis": "易方达深证100ETF（159901.SZ）实施份额拆分：1:2.0000，拆分基准日 2021-04-09，除权日（账本事件日）2021-04-12；实施公告（2021-04-06） https://pdf.dfcfw.com/pdf/H2_AN202104061481466567_1.pdf ；结果公告 2021-04-12（理杏仁公告列表 split 类目可查）。生产库核验：bars 2021-04-09 close=7.411 → 2021-04-12 pre_close=3.706（=7.411/2 按 0.001 tick 取整）；fund_adj 1.0307→2.0612（与 ×2.0000 差 2 个四位量子，超出引擎容差 0.00015——本条如实声明公告事实，运行时由引擎fail-closed 裁决，见证据 README 缺口记录）。",
+      "rounding_note": "1:2 整倍拆分，持有人份额恒整数，无碎份"
+    },
+    {
+      "source_ticker": "510500.SH",
+      "ratio": 0.2803,
+      "announcement_date": "2015-04-09",
+      "effective_date": "2015-04-15",
+      "basis": "南方中证500ETF（510500.SH）实施份额折算：权益登记日 2015-04-13、折算日 2015-04-14（当日暂停交易/申赎）、2015-04-15 恢复交易；实施公告（2015-04-09） http://fund.eastmoney.com/gonggao/510500,AN201504090009147459.html ；结果公告（2015-04-15，上交所披露） http://www.sse.com.cn/disclosure/fund/announcement/c/2015-04-15/510500_20150415_2.pdf 。生产库核验：bars 2015-04-10 close=2.243 → 2015-04-15 pre_close=8.001（=2.243/0.2803=8.0009 按 0.001 tick 取整）；fund_adj 1.0→0.2803；04-13/04-14 无成交行（折算暂停）。折算后最小申赎单位 200万→40万份。",
+      "rounding_note": "非整倍折算：公告含零碎份额现金处理规则，引擎尚未实现碎份会计（fractional conversion requires evidence fail-closed）；持仓量×0.2803 非整数时运行如实失败，不静默取整"
     }
   ]
 }

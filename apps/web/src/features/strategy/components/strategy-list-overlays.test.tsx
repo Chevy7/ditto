@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -87,7 +87,18 @@ function renderOverlays() {
 }
 
 beforeEach(() => {
-	server.use(http.get("/api/v1/strategies/templates", () => HttpResponse.json({ data: CATALOG })));
+	server.use(
+		http.get("/api/v1/strategies/templates", () => HttpResponse.json({ data: CATALOG })),
+		http.get("/api/v1/universes", () =>
+			HttpResponse.json({
+				data: [
+					{ universe_id: "csi_a_share", name: "A股全市场(注册表PIT区间)", universe_type: "derived" },
+					{ universe_id: "csi_etf_broad", name: "境内股票宽基 ETF 固定研究样本", universe_type: "derived" },
+					{ universe_id: "ordinary_stock_acceptance", name: "普通回测主板固定验收样本", universe_type: "derived" },
+				],
+			}),
+		),
+	);
 	vi.mocked(useCreateStrategy).mockReturnValue(mockMutationState() as unknown as ReturnType<typeof useCreateStrategy>);
 });
 
@@ -117,5 +128,26 @@ describe("StrategyDraftSheet template selection", () => {
 		expect(screen.getByLabelText("Universe")).toHaveValue("");
 		// 用户仍可显式覆盖资产类别与池。
 		expect(screen.getByLabelText("资产类型")).toBeEnabled();
+	});
+
+	it("offers declared universes as datalist candidates while keeping manual input", async () => {
+		renderOverlays();
+		const user = userEvent.setup();
+
+		const input = await screen.findByLabelText("Universe");
+		expect(input).toHaveAttribute("list", "strategy-universe-options");
+		const datalist = screen.getByTestId("strategy-universe-options");
+		await waitFor(() =>
+			expect(datalist.querySelectorAll("option").length).toBeGreaterThan(0),
+		);
+		const options = Array.from(datalist.querySelectorAll("option"));
+		expect(options.map((option) => option.getAttribute("value"))).toEqual([
+			"csi_a_share",
+			"csi_etf_broad",
+			"ordinary_stock_acceptance",
+		]);
+		// 声明池可发现，但不是强制选择：手动输入自定义池 ID 仍然有效。
+		await user.type(input, "my_own_pool");
+		expect(input).toHaveValue("my_own_pool");
 	});
 });

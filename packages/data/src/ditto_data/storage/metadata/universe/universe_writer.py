@@ -13,6 +13,7 @@ class UniverseWriter:
 
     提供：
     - create_universe() - 创建新的证券域
+    - rebuild_universe() - 单事务整池替换（删除旧定义与区间后重建）
     - add_constituents() - 批量添加成分股
     - remove_constituent() - 移除成分股（设置 effective_to）
 
@@ -168,6 +169,98 @@ class UniverseWriter:
             "Universe deleted successfully",
             event="universe_delete_complete",
             universe_id=universe_id,
+        )
+
+    @traced("data.universe_rebuild")
+    def rebuild_universe(
+        self,
+        universe_id: str,
+        records: list[dict[str, Any]],
+        *,
+        name: str,
+        description: str | None = None,
+        universe_type: str = "custom",
+        source_ref: str | None = None,
+    ) -> None:
+        """
+        单事务整池替换：删除旧定义与全部区间后按新定义重建.
+
+        删除、重建定义与批量插入成分在同一事务内提交；任一步失败即
+        整体回滚，标的池要么保持替换前原状、要么完整替换，绝不留下
+        0 成员的半成品。
+
+        Args:
+            universe_id: 证券域标识符.
+            records: 新成分记录列表，每条应包含：
+                - instrument_id: 证券 ID（必需）
+                - effective_from: 生效起始日期（必需）
+                - effective_to: 生效结束日期（可选）
+                - weight: 权重（可选，默认 1.0）
+                - source: 数据源（可选）
+                - source_ticker: 源代码（可选）
+            name: 新证券域显示名称.
+            description: 可选描述.
+            universe_type: 证券域类型（custom、index、sector 等）.
+            source_ref: 可选的外部引用.
+
+        """
+        logger.info(
+            "Rebuilding universe atomically",
+            event="universe_rebuild_start",
+            universe_id=universe_id,
+            record_count=len(records),
+        )
+        try:
+            self._client.execute(
+                "DELETE FROM universe_constituent WHERE universe_id = ?",
+                [universe_id],
+            )
+            self._client.execute(
+                "DELETE FROM universe WHERE universe_id = ?",
+                [universe_id],
+            )
+            self._client.execute(
+                """INSERT INTO universe
+                (universe_id, name, description, universe_type, source_ref)
+                VALUES (?, ?, ?, ?, ?)""",
+                [universe_id, name, description, universe_type, source_ref],
+            )
+            if records:
+                params_list: list[tuple[Any, ...]] = [
+                    (
+                        universe_id,
+                        record.get("instrument_id"),
+                        record.get("effective_from"),
+                        record.get("effective_to"),
+                        record.get("weight", 1.0),
+                        record.get("source"),
+                        record.get("source_ticker"),
+                    )
+                    for record in records
+                ]
+                self._client.executemany(
+                    """INSERT INTO universe_constituent
+                    (
+                        universe_id, instrument_id, effective_from, effective_to,
+                        weight, source, source_ticker
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    params_list,
+                )
+            self._client.commit()
+        except Exception:
+            self._client.rollback()
+            raise
+
+        # 失效缓存
+        self._cache.invalidate_pattern("universe:*")
+        self._cache.invalidate_pattern("universe:constituents:*")
+
+        logger.info(
+            "Universe rebuilt atomically",
+            event="universe_rebuild_complete",
+            universe_id=universe_id,
+            count=len(records),
         )
 
     @traced("data.universe_add_constituents")

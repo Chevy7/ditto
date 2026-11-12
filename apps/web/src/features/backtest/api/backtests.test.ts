@@ -211,6 +211,75 @@ describe("backtest API view-model boundaries", () => {
 		expect(mapBacktestRun({ ...firstRun, benchmark_return: null } as RunResponse).benchmarkReturn).toBeNull();
 	});
 
+	it("maps derived yearly rows and fails closed on malformed year facts", () => {
+		const yearly = [
+			{
+				year: 2014,
+				start_nav: 1.0,
+				end_nav: 1.1,
+				period_return_pct: 10.0,
+				max_drawdown_pct: -8.33,
+				trade_count: 2,
+				total_fees: 12.5,
+			},
+		];
+		const report = mapBacktestReport({
+			...mockBacktestReport,
+			yearly_performance: yearly,
+		} as unknown as BacktestReportResponse);
+		expect(report.yearlyPerformance).toEqual([
+			{
+				year: 2014,
+				startNav: 1.0,
+				endNav: 1.1,
+				periodReturnPct: 10.0,
+				maxDrawdownPct: -8.33,
+				tradeCount: 2,
+				totalFees: 12.5,
+			},
+		]);
+		expect(report.yearlyDroppedRows).toBe(0);
+		// 旧报告/无净值产物：yearly_performance 缺失映射为 null，不造行。
+		expect(mapBacktestReport(mockBacktestReport).yearlyPerformance).toBeNull();
+		expect(mapBacktestReport(mockBacktestReport).yearlyDroppedRows).toBe(0);
+	});
+
+	it("degrades per row on non-positive yearly nav endpoints instead of failing the whole report", () => {
+		const valid = {
+			year: 2014,
+			start_nav: 1.0,
+			end_nav: 1.1,
+			period_return_pct: 10.0,
+			max_drawdown_pct: -8.33,
+			trade_count: 2,
+			total_fees: 12.5,
+		};
+		const degraded = mapBacktestReport({
+			...mockBacktestReport,
+			yearly_performance: [valid, { ...valid, year: 2015, start_nav: 0 }],
+		} as unknown as BacktestReportResponse);
+		// 单行净值端点非正：跳过该行，其余行照常映射并计数提示，不抛错。
+		expect(degraded.yearlyPerformance).toEqual([
+			{
+				year: 2014,
+				startNav: 1.0,
+				endNav: 1.1,
+				periodReturnPct: 10.0,
+				maxDrawdownPct: -8.33,
+				tradeCount: 2,
+				totalFees: 12.5,
+			},
+		]);
+		expect(degraded.yearlyDroppedRows).toBe(1);
+		// 其余畸形年度事实（非净值端点）仍整体 fail closed。
+		expect(() =>
+			mapBacktestReport({
+				...mockBacktestReport,
+				yearly_performance: [{ ...valid, max_drawdown_pct: 1.0 }],
+			} as unknown as BacktestReportResponse),
+		).toThrow("年度表现响应无效");
+	});
+
 	it("preserves unavailable optional alpha evidence as explicit nulls", () => {
 		const report = mapBacktestReport({
 			...mockBacktestReport,

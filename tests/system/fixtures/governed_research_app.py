@@ -59,6 +59,7 @@ from ditto_application.processes.strategy.promotion import StrategyPromotionProc
 from ditto_application.queries.experiments import ExperimentQueryFacade
 from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_application.queries.strategy_templates import StrategyTemplateCatalogQuery
+from ditto_application.queries.universe import UniverseQueryFacade
 from ditto_apps.api.app_metadata import BuildMetadata
 from ditto_apps.api.errors import APIError
 from ditto_apps.api.routes.research_experiment_routes import (
@@ -66,9 +67,11 @@ from ditto_apps.api.routes.research_experiment_routes import (
 )
 from ditto_apps.api.routes.strategy import router as strategy_router
 from ditto_apps.api.routes.system import router as system_router
+from ditto_apps.api.routes.universe import router as universe_router
 from ditto_apps.config.runtime import resolve_cors_origins
 from ditto_apps.middleware import api_error_handler
 from ditto_apps.openapi_contract import canonical_contract_sha256
+from ditto_apps.registry.container import make_app_container
 from ditto_platform.foundation import (
     Environment,
     ObservabilitySettings,
@@ -213,6 +216,15 @@ class _FixtureProvider(Provider):
     def reactivate_version(self) -> ReactivateStrategyHandler:
         return _reactivate_handler
 
+    @provide
+    def universe_queries(self) -> UniverseQueryFacade:
+        # 策略创建表单读取声明池目录（票 767 整合面）。经真实生产容器在
+        # 隔离 state root 上取 MetadataService（空目录是合法响应）；
+        # 容器随本 fixture 进程存活并在 lifespan 关闭。
+        return _metadata_container.get(UniverseQueryFacade)
+
+
+_metadata_container = make_app_container()
 
 _container = make_async_container(_FixtureProvider())
 
@@ -221,6 +233,7 @@ _container = make_async_container(_FixtureProvider())
 async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
     await _container.close()
+    _metadata_container.close()
     _research_database.close_all()
     _governance_pool.close_all()
 
@@ -242,6 +255,8 @@ app.state.settings = Settings(
 setup_dishka(container=_container, app=app)
 app.include_router(experiment_router, prefix="/api/v1")
 app.include_router(strategy_router, prefix="/api/v1")
+# 策略创建表单读取声明池目录（票 767 整合面）；隔离库为空目录是合法响应。
+app.include_router(universe_router, prefix="/api/v1")
 app.add_exception_handler(APIError, api_error_handler)
 
 

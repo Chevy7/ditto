@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: e4389a508056dcf40893ca6af9b2ee0b7201ada70f63c4843ff61d2d435fa50a
+ * Schema SHA-256: 04393711f547e7b0c91590096beb01e82d7afce544ccbec8826499d693d2b3d6
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -747,7 +747,7 @@ export interface paths {
         };
         /**
          * Get Report
-         * @description 获取回测报告 (backtest_report.json 元数据).
+         * @description 获取回测报告 (backtest_report.json 元数据 + 年度派生汇总).
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -7891,6 +7891,11 @@ export interface components {
             } | null;
             /** @description 用途与样本限制。旧报告缺失时按未认证展示 */
             usage_context?: components["schemas"]["BacktestUsageContextResponse"] | null;
+            /**
+             * Yearly Performance
+             * @description 按日历年度的派生表现汇总: 年度收益锚点(首年为报告 initial_cash、其后为上一年末净值)与年末净值、年度收益、年内最大回撤、成交笔数与费用合计。读取时从已保存产物派生且不落盘。报告路由恒返回列表: 产物缺失或无净值行时为空列表 []
+             */
+            yearly_performance?: components["schemas"]["YearlyPerformanceResponse"][] | null;
         } & {
             [key: string]: unknown;
         };
@@ -17764,6 +17769,26 @@ export interface components {
             adjustment_id: components["schemas"]["NonBlankStr"];
             /** @description 人工修正原因 */
             reason: components["schemas"]["NonBlankStr"];
+        };
+        /**
+         * YearlyPerformanceResponse
+         * @description 读取时按日历年度派生的表现行；与已保存产物同源，不在客户端重算.
+         */
+        YearlyPerformanceResponse: {
+            /** End Nav */
+            end_nav: number;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number;
+            /** Period Return Pct */
+            period_return_pct: number;
+            /** Start Nav */
+            start_nav: number;
+            /** Total Fees */
+            total_fees: number;
+            /** Trade Count */
+            trade_count: number;
+            /** Year */
+            year: number;
         };
     };
     responses: never;
