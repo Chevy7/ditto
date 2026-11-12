@@ -13,6 +13,7 @@ from ditto_features.evaluation.r3_diagnostics_identity import (
 from ditto_features.evaluation.run_records import (
     FactorEvaluationRunRecord,
 )
+from ditto_features.evaluation.series import FactorEvaluationSeries
 from ditto_features.storage.sqlite.evaluation_run_store import (
     EvaluationRunIntegrityError,
     SQLiteFactorEvaluationRunStore,
@@ -110,6 +111,7 @@ class CreateFactorEvaluationRun:
                     "factor_id": factor_id,
                 },
             )
+        _require_aligned_series_axes(series, factor_id=factor_id, request=request)
         try:
             provenance = R3FactorDiagnosticsProvenance(
                 factor_id=factor_id,
@@ -211,3 +213,48 @@ def _text(value: str, *, field_name: str) -> str:
     if not value or value != value.strip():
         raise AppCommandError(f"{field_name} must be a non-empty unpadded text")
     return value
+
+
+def _require_aligned_series_axes(
+    series: FactorEvaluationSeries,
+    *,
+    factor_id: str,
+    request: CreateFactorEvaluationRunRequest,
+) -> None:
+    """
+    退化窗口在构建记录前按空窗口失败（EVALUATION_WINDOW_EMPTY）。
+
+    两种退化形态：前向收益 join 为空 → ic 帧没有交易日轴；分位组缺日期 →
+    ls_nav/quantile 轴短于 ic 轴。它们不是样本身份问题，落进记录形状校验
+    会被误报为 EVALUATION_IDENTITY_INVALID——这里先按窗口问题给出明确原因，
+    记录形状校验保留为最后兜底。
+    """
+    ic_axis = series.ic.height
+    if ic_axis < 1:
+        raise AppCommandError(
+            "评估窗口内没有成熟的评价序列(前向收益连接为空): "
+            + f"factor_id={factor_id} window={request.start or 'earliest'}"
+            + f"..{request.end or 'latest'}",
+            details={
+                "code": "EVALUATION_WINDOW_EMPTY",
+                "reason": "evaluation_ic_axis_empty",
+                "factor_id": factor_id,
+            },
+        )
+    for name, axis_length in (
+        ("rolling_ir", series.rolling_ir.height),
+        ("quantile_nav", series.quantile_nav.height),
+        ("ls_nav", series.ls_nav.height),
+    ):
+        if axis_length != ic_axis:
+            raise AppCommandError(
+                "评价序列轴与 IC 交易日轴不一致, 窗口不足以保存完整序列: "
+                + f"factor_id={factor_id} series={name} "
+                + f"axis_length={axis_length} ic_axis={ic_axis}",
+                details={
+                    "code": "EVALUATION_WINDOW_EMPTY",
+                    "reason": "evaluation_series_axis_misaligned",
+                    "factor_id": factor_id,
+                    "series": name,
+                },
+            )

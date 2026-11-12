@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -22,6 +24,8 @@ from ditto_features.evaluation.run_records import (
 )
 from ditto_features.evaluation.series import FactorEvaluationSeries
 from ditto_features.storage.sqlite.evaluation_run_store import (
+    _GET_RUN,
+    _INSERT_FENCE,
     SQLiteFactorEvaluationRunStore,
 )
 from ditto_platform.foundation import SQLiteClient, SQLitePool
@@ -264,3 +268,129 @@ def test_store_idempotency_fence_binds_and_rejects_foreign_requests(
     surviving = store.find_fence("research_create_factor_evaluation_run", "keyhash-1")
     assert surviving is not None
     assert surviving.run_id == record.run_id
+
+
+# 泄漏的写事务会让第二个连接池在 busy_timeout（5s）后报 database is
+# locked；回滚及时则远快于该预算。
+_WRITE_LOCK_WAIT_BUDGET_SECONDS = 2.0
+
+
+def _save_from_second_pool_immediately(
+    db_path: Path,
+    record: FactorEvaluationRunRecord,
+    *,
+    fence: tuple[str, str, str] | None = None,
+) -> None:
+    """另一连接池立即写同一文件成功——写锁已释放、无幻影未提交行。"""
+    started = time.monotonic()
+    pool = SQLitePool(str(db_path))
+    try:
+        second = SQLiteFactorEvaluationRunStore(SQLiteClient(pool))
+        assert second.save(record, fence=fence).run_id == record.run_id
+        if fence is not None:
+            bound = second.find_fence(fence[0], fence[1])
+            assert bound is not None
+            assert bound.run_id == record.run_id
+    finally:
+        pool.close_all()
+    assert time.monotonic() - started < _WRITE_LOCK_WAIT_BUDGET_SECONDS
+
+
+def test_store_invalid_json_payload_fails_closed_as_integrity_error(
+    store: SQLiteFactorEvaluationRunStore,
+) -> None:
+    record = store.save(_record())
+    client = store._sqlite_client
+    # 未闭合字符串字面量——真正的非法 JSON：重哈希处的 orjson.loads 直接
+    # 抛 JSONDecodeError（ValueError 族），必须收敛为完整性拒绝而不是裸 500。
+    client.execute(
+        "UPDATE factor_evaluation_run SET payload_json = ? WHERE run_id = ?",
+        ('"{oops', record.run_id),
+    )
+    client.commit()
+    with pytest.raises(EvaluationRunIntegrityError):
+        store.get(record.run_id)
+
+
+def test_save_verify_read_failure_rolls_back_and_releases_write_lock(
+    store: SQLiteFactorEvaluationRunStore,
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    record = _record()
+    client = store._sqlite_client
+    original = client.fetchone
+    run_reads = {"count": 0}
+
+    def fetchone_locked_on_verify(
+        sql: str, params: list[object] | tuple[object, ...] | None = None
+    ) -> object:
+        if sql == _GET_RUN:
+            run_reads["count"] += 1
+            if run_reads["count"] == 2:
+                # save() 内 INSERT 之后的核对读：此处 database is locked。
+                raise sqlite3.OperationalError("database is locked")
+        return original(sql, params)
+
+    monkeypatch.setattr(client, "fetchone", fetchone_locked_on_verify)
+    with pytest.raises(sqlite3.OperationalError):
+        store.save(record)
+    assert client.conn.in_transaction is False
+    # 幻影 run 已随回滚消失。
+    assert store.get(record.run_id) is None
+    _save_from_second_pool_immediately(db_path, record)
+
+
+def test_save_fence_insert_failure_rolls_back_and_releases_write_lock(
+    store: SQLiteFactorEvaluationRunStore,
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    record = _record()
+    client = store._sqlite_client
+    original = client.execute
+
+    def execute_locked_on_fence_insert(
+        sql: str, params: list[object] | tuple[object, ...] | None = None
+    ) -> object:
+        if sql == _INSERT_FENCE:
+            raise sqlite3.OperationalError("database is locked")
+        return original(sql, params)
+
+    monkeypatch.setattr(client, "execute", execute_locked_on_fence_insert)
+    fence = ("research_create_factor_evaluation_run", "keyhash-x", "reqhash-x")
+    with pytest.raises(sqlite3.OperationalError):
+        store.save(record, fence=fence)
+    assert client.conn.in_transaction is False
+    assert store.get(record.run_id) is None
+    assert store.find_fence(fence[0], fence[1]) is None
+    _save_from_second_pool_immediately(db_path, record, fence=fence)
+
+
+def test_replay_fence_bind_failure_rolls_back_and_releases_write_lock(
+    store: SQLiteFactorEvaluationRunStore,
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    record = store.save(_record())
+    client = store._sqlite_client
+    original = client.execute
+
+    def execute_fails_after_fence_insert(
+        sql: str, params: list[object] | tuple[object, ...] | None = None
+    ) -> object:
+        # 围栏 INSERT 真实执行（写事务已打开），随后报 database is locked——
+        # 失败落在突变中途，回滚必须把已插的围栏行一并撤销。
+        result = original(sql, params)
+        if sql == _INSERT_FENCE:
+            raise sqlite3.OperationalError("database is locked")
+        return result
+
+    monkeypatch.setattr(client, "execute", execute_fails_after_fence_insert)
+    fence = ("research_create_factor_evaluation_run", "keyhash-replay", "reqhash-r")
+    with pytest.raises(sqlite3.OperationalError):
+        # 已存 run 的重试路径：只补绑围栏，其突变中途失败同样不得泄漏写事务。
+        store.save(record, fence=fence)
+    assert client.conn.in_transaction is False
+    assert store.find_fence(fence[0], fence[1]) is None
+    _save_from_second_pool_immediately(db_path, record, fence=fence)

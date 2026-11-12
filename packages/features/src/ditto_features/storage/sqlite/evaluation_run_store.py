@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import NamedTuple
 
@@ -95,12 +97,14 @@ def _decode(
     expected_run_id: str,
 ) -> FactorEvaluationRunRecord:
     """Rebuild one record and refuse payloads that break their identity."""
-    if record_payload_hash_of_json(payload_json) != payload_hash:
-        raise EvaluationRunIntegrityError(
-            "persisted factor evaluation run payload does not match its hash",
-            run_id=expected_run_id,
-        )
     try:
+        # 重哈希先解析存储字节：篡改成非法 JSON 时 orjson.JSONDecodeError
+        # （ValueError 族）也必须收敛为完整性拒绝，而不是裸 500。
+        if record_payload_hash_of_json(payload_json) != payload_hash:
+            raise EvaluationRunIntegrityError(
+                "persisted factor evaluation run payload does not match its hash",
+                run_id=expected_run_id,
+            )
         record = FactorEvaluationRunRecord.from_payload(orjson.loads(payload_json))
     except ValueError as exc:
         raise EvaluationRunIntegrityError(
@@ -135,6 +139,24 @@ class SQLiteFactorEvaluationRunStore:
         )
         self._sqlite_client.commit()
 
+    @contextmanager
+    def _write_transaction(self) -> Iterator[None]:
+        """
+        Run one immediate write transaction over the pooled connection.
+
+        突变中途的任何失败（含 ``sqlite3.OperationalError``，如 database is
+        locked）都回滚后原样上抛：把线程本地池化连接留在打开的写事务里会
+        造成 store 级写中断，并让已插入的 run 以未提交幻影行存在。
+        """
+        conn = self._sqlite_client.conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+
     def save(
         self,
         record: FactorEvaluationRunRecord,
@@ -163,45 +185,38 @@ class SQLiteFactorEvaluationRunStore:
             if fence is not None and self.find_fence(fence[0], fence[1]) is None:
                 # The run predates this key: bind the fence to the stored run
                 # so the retry contract still holds, without rewriting content.
-                # 提交释放写锁——不提交会把该连接的写事务泄漏回连接池。
-                self._bind_fence(*fence, record.run_id)
-                self._sqlite_client.commit()
+                with self._write_transaction():
+                    self._bind_fence(*fence, record.run_id)
             return existing
-        self._sqlite_client.execute(
-            _INSERT_RUN,
-            (
-                record.run_id,
-                record.provenance.factor_id,
-                _timestamp(record.created_at),
-                payload_hash,
-                payload_json,
-            ),
-        )
-        row = self._sqlite_client.fetchone(_GET_RUN, (record.run_id,))
-        if row is None:
-            self._sqlite_client.rollback()
-            raise EvaluationRunIntegrityError(
-                "factor evaluation run row vanished before verification",
-                run_id=record.run_id,
+        with self._write_transaction():
+            self._sqlite_client.execute(
+                _INSERT_RUN,
+                (
+                    record.run_id,
+                    record.provenance.factor_id,
+                    _timestamp(record.created_at),
+                    payload_hash,
+                    payload_json,
+                ),
             )
-        try:
+            row = self._sqlite_client.fetchone(_GET_RUN, (record.run_id,))
+            if row is None:
+                raise EvaluationRunIntegrityError(
+                    "factor evaluation run row vanished before verification",
+                    run_id=record.run_id,
+                )
             stored = _decode(
                 str(row["payload_json"]),
                 payload_hash=str(row["payload_hash"]),
                 expected_run_id=record.run_id,
             )
-        except EvaluationRunIntegrityError:
-            self._sqlite_client.rollback()
-            raise
-        if stored.identity_payload != record.identity_payload:
-            self._sqlite_client.rollback()
-            raise EvaluationRunIntegrityError(
-                "factor evaluation run identity already owns different content",
-                run_id=record.run_id,
-            )
-        if fence is not None:
-            self._bind_fence(*fence, record.run_id)
-        self._sqlite_client.commit()
+            if stored.identity_payload != record.identity_payload:
+                raise EvaluationRunIntegrityError(
+                    "factor evaluation run identity already owns different content",
+                    run_id=record.run_id,
+                )
+            if fence is not None:
+                self._bind_fence(*fence, record.run_id)
         return stored
 
     def get(self, run_id: str) -> FactorEvaluationRunRecord | None:
@@ -256,7 +271,12 @@ class SQLiteFactorEvaluationRunStore:
         request_hash: str,
         run_id: str,
     ) -> None:
-        """Bind one idempotency key to its run; a foreign binding fails closed."""
+        """
+        Bind one idempotency key to its run; a foreign binding fails closed.
+
+        调用方（``save``）持有 ``_write_transaction`` 显式事务；本方法只做
+        突变与校验，任何失败（包括 IntegrityError）由调用方统一回滚后上抛。
+        """
         self._sqlite_client.execute(
             _INSERT_FENCE,
             (operation_id, key_hash, request_hash, run_id),
@@ -267,7 +287,6 @@ class SQLiteFactorEvaluationRunStore:
             or str(stored["request_hash"]) != request_hash
             or str(stored["run_id"]) != run_id
         ):
-            self._sqlite_client.rollback()
             raise EvaluationRunIntegrityError(
                 "idempotency fence already binds a different request",
                 run_id=run_id,

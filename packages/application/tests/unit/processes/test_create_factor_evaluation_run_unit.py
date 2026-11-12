@@ -160,6 +160,48 @@ def test_empty_evaluation_window_fails_closed(
     assert store.list_for_factor("fx-momentum-20") == ()
 
 
+def test_empty_ic_axis_fails_as_window_empty(
+    store: SQLiteFactorEvaluationRunStore,
+) -> None:
+    # n_dates>=1 但前向收益 join 为空 → ic 帧没有交易日轴：退化窗口须按
+    # EVALUATION_WINDOW_EMPTY 分类，而不是落进记录形状校验误报身份不完整。
+    facade = MagicMock(spec=FactorEvaluationFacade)
+    facade.evaluate_series.return_value = replace(
+        _series(n_dates=3),
+        ic=pl.DataFrame(schema={"trade_date": pl.String, "ic": pl.Float64}),
+    )
+    process = CreateFactorEvaluationRun(
+        facade=facade, store=store, clock=lambda: datetime(2026, 11, 12, tzinfo=UTC)
+    )
+    with pytest.raises(AppCommandError) as excinfo:
+        process.create(_request())
+    assert excinfo.value.details["code"] == "EVALUATION_WINDOW_EMPTY"
+    assert excinfo.value.details["reason"] == "evaluation_ic_axis_empty"
+    assert store.list_for_factor("fx-momentum-20") == ()
+
+
+def test_short_ls_nav_axis_fails_as_window_empty(
+    store: SQLiteFactorEvaluationRunStore,
+) -> None:
+    # 分位组缺日期 → ls_nav 轴短于 ic 轴：同样是窗口退化，不落盘。
+    facade = MagicMock(spec=FactorEvaluationFacade)
+    facade.evaluate_series.return_value = replace(
+        _series(n_dates=3),
+        ls_nav=pl.DataFrame(
+            {"trade_date": ["2026-01-01", "2026-01-02"], "ls_nav": [1.0, 1.02]}
+        ),
+    )
+    process = CreateFactorEvaluationRun(
+        facade=facade, store=store, clock=lambda: datetime(2026, 11, 12, tzinfo=UTC)
+    )
+    with pytest.raises(AppCommandError) as excinfo:
+        process.create(_request())
+    assert excinfo.value.details["code"] == "EVALUATION_WINDOW_EMPTY"
+    assert excinfo.value.details["reason"] == "evaluation_series_axis_misaligned"
+    assert excinfo.value.details["series"] == "ls_nav"
+    assert store.list_for_factor("fx-momentum-20") == ()
+
+
 def test_incomplete_sample_identity_fails_closed(
     process: CreateFactorEvaluationRun,
     store: SQLiteFactorEvaluationRunStore,
