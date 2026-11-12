@@ -242,7 +242,8 @@ function CreateAccountForm({
 					<input
 						aria-label="系统身份（自动生成，无需填写）"
 						readOnly
-						className={`${INPUT_CLASS} text-(--color-foreground-tertiary)`}
+						title={accountId}
+						className={`${INPUT_CLASS} text-ellipsis text-(--color-foreground-tertiary)`}
 						value={accountId}
 					/>
 				</label>
@@ -310,7 +311,9 @@ function SnapshotSummary({ snapshot }: { readonly snapshot: ManualAccountLedger[
 					className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-panel-base) px-3 py-2.5"
 				>
 					<p className="text-[11px] text-(--color-foreground-tertiary)">{label}</p>
-					<p className="mt-1 font-data text-base font-semibold tabular-nums text-(--color-foreground)">{value}</p>
+					<p className="mt-1 text-right font-data text-base font-semibold tabular-nums text-(--color-foreground)">
+						{value}
+					</p>
 				</div>
 			))}
 		</section>
@@ -465,7 +468,8 @@ function LedgerPanel({
 									</div>
 									<p className="mt-1 text-xs text-(--color-foreground-secondary)">{event.note || "无备注"}</p>
 									<p className="mt-1 font-data text-xs text-(--color-foreground-tertiary)">
-										{event.trade_date} · 净现金 {event.net_cash} · 数量 {event.quantity} · 费用 {event.fees}
+										{event.trade_date} · 净现金 {formatMoney(event.net_cash)} · 数量 {event.quantity} ·
+										费用 {formatMoney(event.fees)}
 									</p>
 									{event.attachment_refs.length > 0 && (
 										<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
