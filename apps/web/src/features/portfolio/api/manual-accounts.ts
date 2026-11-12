@@ -19,6 +19,7 @@ import {
 
 export type {
 	AccountCatalogEntry,
+	AccountPositionSnapshot,
 	CorrectManualEventBody,
 	CreateManualAccountBody,
 	ManualAccount,

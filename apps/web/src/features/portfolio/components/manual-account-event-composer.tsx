@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type {
+	AccountPositionSnapshot,
 	ManualAccountEvent,
 	ManualBusinessEventType,
 	ManualEventBody,
@@ -106,7 +107,7 @@ function idempotencyKey(prefix: string): string {
 	return `${prefix}:${crypto.randomUUID()}`;
 }
 
-function toBody(form: EventFormState, prefix: string): ManualEventBody {
+function toBody(form: EventFormState, key: string): ManualEventBody {
 	return {
 		actor: "local-user",
 		attachment_refs: form.attachmentRefs
@@ -117,7 +118,7 @@ function toBody(form: EventFormState, prefix: string): ManualEventBody {
 		external_reference: form.externalReference.trim() || null,
 		fees: form.fees || "0",
 		gross_amount: form.grossAmount || "0",
-		idempotency_key: idempotencyKey(prefix),
+		idempotency_key: key,
 		instrument_id: form.instrumentId ? Number(form.instrumentId) : null,
 		net_cash: null,
 		note: form.note.trim(),
@@ -137,11 +138,13 @@ function Field({
 	label,
 	value,
 	type = "text",
+	hint,
 	onChange,
 }: {
 	readonly label: string;
 	readonly value: string;
 	readonly type?: "text" | "date" | "number";
+	readonly hint?: string | undefined;
 	readonly onChange: (value: string) => void;
 }) {
 	return (
@@ -155,28 +158,65 @@ function Field({
 				value={value}
 				onChange={(event) => onChange(event.currentTarget.value)}
 			/>
+			{hint && <span className="text-[11px] text-(--color-foreground-tertiary)">{hint}</span>}
 		</label>
 	);
 }
 
+/** 会减少可用持仓的事件类型：与账本按 available_quantity 拒绝的口径一致（票 770）。 */
+const OUTFLOW_EVENT_TYPES: readonly ManualBusinessEventType[] = ["sell", "transfer_out"];
+
 export function ManualAccountEventComposer({
 	asOf,
 	busy,
+	positions,
 	correctionTarget,
 	onSubmit,
 	onCancelCorrection,
 }: {
 	readonly asOf: string;
 	readonly busy: boolean;
+	/** 当前账本快照持仓：卖出/转出前核对可用数量，服务端重建仍是最终裁决。 */
+	readonly positions: readonly AccountPositionSnapshot[];
 	readonly correctionTarget?: ManualAccountEvent | undefined;
 	readonly onSubmit: (body: ManualEventBody) => Promise<void> | void;
 	readonly onCancelCorrection?: () => void;
 }) {
 	const [form, setForm] = useState<EventFormState>(() => emptyForm(asOf, correctionTarget));
-	const change = <K extends keyof EventFormState>(key: K, value: EventFormState[K]) =>
-		setForm((current) => ({ ...current, [key]: value }));
-	const estimate = useMemo(() => preview(form), [form]);
 	const isCorrection = Boolean(correctionTarget);
+	const keyPrefix = isCorrection ? "manual-correction" : "manual-event";
+	// 幂等键绑定草稿：同一份未修改的草稿重试复用同一键，服务端精确重放，
+	// 响应丢失后的重试或重复点击不会重复入账；修改任一字段即视为新草稿换新键，
+	// 避免同键不同载荷撞服务端 payload 冲突（票 770）。
+	const [draftKey, setDraftKey] = useState<string>(() => idempotencyKey(keyPrefix));
+	const change = <K extends keyof EventFormState>(key: K, value: EventFormState[K]) => {
+		setForm((current) => ({ ...current, [key]: value }));
+		setDraftKey(idempotencyKey(keyPrefix));
+	};
+	const estimate = useMemo(() => preview(form), [form]);
+
+	// 卖出/转出可用数量核对：无持仓时如实提示，超量时警告但不拦提交，账本为准（票 770）。
+	const instrumentNumber = form.instrumentId.trim() === "" ? null : Number(form.instrumentId.trim());
+	const instrumentHeld =
+		instrumentNumber !== null && Number.isFinite(instrumentNumber)
+			? positions.find((position) => position.instrument_id === instrumentNumber)
+			: undefined;
+	const availableQuantityText = instrumentHeld?.available_quantity ?? null;
+	// 账本数量字符串是规范化科学计数（如 2E+2）；对用户以数值呈现（票 770）。
+	const availableQuantityDisplay = availableQuantityText === null ? "0" : String(numberValue(availableQuantityText));
+	const isOutflow = OUTFLOW_EVENT_TYPES.includes(form.eventType);
+	const exceedsAvailable =
+		isOutflow &&
+		instrumentNumber !== null &&
+		Number.isFinite(instrumentNumber) &&
+		numberValue(form.quantity) > 0 &&
+		(availableQuantityText === null || numberValue(form.quantity) > numberValue(availableQuantityText));
+	const quantityHint =
+		isOutflow && instrumentNumber !== null && Number.isFinite(instrumentNumber)
+			? availableQuantityText === null
+				? `Instrument ${form.instrumentId.trim()} 当前无持仓`
+				: `当前可用 ${availableQuantityDisplay}`
+			: undefined;
 
 	return (
 		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
@@ -217,7 +257,13 @@ export function ManualAccountEventComposer({
 					value={form.instrumentId}
 					onChange={(value) => change("instrumentId", value)}
 				/>
-				<Field label="数量" type="number" value={form.quantity} onChange={(value) => change("quantity", value)} />
+				<Field
+					label="数量"
+					type="number"
+					hint={quantityHint}
+					value={form.quantity}
+					onChange={(value) => change("quantity", value)}
+				/>
 				<Field label="价格" type="number" value={form.price} onChange={(value) => change("price", value)} />
 				<Field label="总额" type="number" value={form.grossAmount} onChange={(value) => change("grossAmount", value)} />
 				<Field label="费用" type="number" value={form.fees} onChange={(value) => change("fees", value)} />
@@ -264,6 +310,15 @@ export function ManualAccountEventComposer({
 					/>
 				</label>
 			</div>
+			{exceedsAvailable && (
+				<p
+					role="alert"
+					className="border-t border-(--color-border-subtle) bg-(--color-risk-warning-bg) px-4 py-2 text-xs text-(--color-risk-warning-fg)"
+				>
+					数量 {form.quantity.trim()} 超过可用 {availableQuantityDisplay}；这只是提交前核对，
+					服务端账本重建仍会拒绝超量卖出。
+				</p>
+			)}
 			<div className="flex flex-wrap items-center gap-4 border-t border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-3">
 				<div>
 					<p className="text-[11px] text-(--color-foreground-tertiary)">预计净现金变化</p>
@@ -285,14 +340,14 @@ export function ManualAccountEventComposer({
 					<Button
 						type="button"
 						disabled={busy || !form.tradeDate || !form.settlementDate}
-						onClick={() => void onSubmit(toBody(form, isCorrection ? "manual-correction" : "manual-event"))}
+						onClick={() => void onSubmit(toBody(form, draftKey))}
 					>
 						{busy ? "提交中…" : isCorrection ? "追加更正事件" : "记入不可变流水"}
 					</Button>
 				</div>
 			</div>
 			<p className="border-t border-(--color-border-subtle) px-4 py-2 text-[11px] text-(--color-foreground-tertiary)">
-				备注和附件引用只进入本地账户账本，默认不提供给云模型。
+				未修改的草稿重试会复用同一幂等键，服务端精确重放，不会重复入账。备注和附件引用只进入本地账户账本，默认不提供给云模型。
 			</p>
 		</section>
 	);
