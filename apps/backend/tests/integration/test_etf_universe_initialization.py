@@ -123,3 +123,15 @@ def test_frozen_etf_initialization_is_repeatable_and_preserves_history(
         main([*args, "--apply"])
     with create_universe_write_context() as metadata:
         assert metadata.get_universe(universe_id, "2019-12-31") == [2000001]
+    # --apply --force 是已评审的整池替换：重建定义与区间，不合并旧行。
+    replacement = {**plan, "name": "Frozen sample v2", "members": plan["members"][:1]}
+    replacement_path = tmp_path / "replacement.json"
+    replacement_path.write_text(json.dumps(replacement))
+    force_args = ["--selection", str(replacement_path), "--apply", "--force"]
+    assert main(force_args) == 0
+    with create_universe_write_context() as metadata:
+        detail = metadata.universe.get_universe_detail(universe_id)
+        assert detail is not None
+        assert detail["name"] == "Frozen sample v2"
+        assert metadata.get_universe(universe_id, "2020-01-03") == [2000001]
+        assert metadata.get_universe("unrelated", "2019-12-31") == [2000001]

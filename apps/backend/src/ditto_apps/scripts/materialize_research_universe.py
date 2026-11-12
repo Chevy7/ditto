@@ -3,6 +3,8 @@ Initialize an ordinary stock/ETF sample from a reviewed, frozen registry selecti
 
 Default is read-only. --apply uses existing domain writes, preserves all old
 intervals, and resumes an interrupted identical initialization. Conflicts reject.
+--apply --force deletes and rebuilds the universe from the frozen selection for a
+reviewed pool replacement; the old definition/intervals are not merged.
 The selection timestamp is evidence about today's choice, never a knowledge date.
 """
 
@@ -78,6 +80,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--selection", type=Path, required=True)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="with --apply: delete and rebuild the universe from this selection",
+    )
     args = parser.parse_args(argv)
     selection = ResearchSelection.model_validate_json(args.selection.read_bytes())
     frozen = selection.model_dump(mode="json")
@@ -141,11 +148,20 @@ def main(argv: list[str] | None = None) -> int:
                     f"registry conflict for {member.ticker}; frozen list unchanged"
                 )
         existing = metadata.universe.get_universe_detail(selection.universe_id)
-        if existing is not None and any(
-            existing[key] != value for key, value in definition.items()
+        if (
+            existing is not None
+            and any(existing[key] != value for key, value in definition.items())
+            and not (args.apply and args.force)
         ):
             raise ValueError("universe definition conflict; refusing replacement")
-        history = metadata.universe.get_constituent_history(selection.universe_id)
+        if args.apply and args.force and existing is not None:
+            metadata.universe.delete_universe(selection.universe_id)
+            existing = None
+        history = (
+            []
+            if existing is None
+            else metadata.universe.get_constituent_history(selection.universe_id)
+        )
         recorded = [{key: row[key] for key in records[0]} for row in history]
         if any(row not in records for row in recorded):
             raise ValueError("universe member history conflict; refusing replacement")
