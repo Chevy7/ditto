@@ -482,434 +482,13 @@ def main() -> int:
             _write_runtime_config(web_root, api_port)
             _run_primary_cohort(root, web_root, node, api_port, web_port, environment)
 
-            _run_fixture_acceptance(
+            _run_fixture_lanes(
                 root,
                 node,
                 api_port,
                 environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.portfolio_agent_app:app", api_port
-                    ),
-                    prefix="ditto-system-portfolio-agent-",
-                    spec="portfolio-agent.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # The same three-portfolio fixture drives the single-as_of drift
-            # matrix (#215 ①, CR-narrowed delivery) through the production
-            # comparison query.
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.portfolio_agent_app:app", api_port
-                    ),
-                    prefix="ditto-system-portfolio-drift-",
-                    spec="portfolio-comparison-drift.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # The three-leg history comparison (#263) drives the production
-            # common-window query with catalog pickers, a gap-limited window,
-            # one-shot retry recovery, and identity-stamped exports.
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.portfolio_history_app:app", api_port
-                    ),
-                    prefix="ditto-system-portfolio-history-",
-                    spec="portfolio-history-comparison.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # The normal product profile keeps Agent disabled. This fixture
-            # mounts the production router over real SQLite and pre-issued,
-            # fictional actions without a model, credentials, or write tool.
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_acceptance_api_command(api_port),
-                    prefix="ditto-system-agent-",
-                    spec="agent-approval.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # Certified research inputs are deterministic test evidence, while
-            # the routers, application handlers, governance state machine, and
-            # both persistence stores are the production implementations.
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_research_acceptance_api_command(api_port),
-                    prefix="ditto-system-research-",
-                    spec="research-governance.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # Real market parquet over a seeded isolated store drives the
-            # instrument candlestick chart through the production API.
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.instrument_chart_app:app", api_port
-                    ),
-                    prefix="ditto-system-instrument-chart-",
-                    spec="instrument-chart.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # A seeded 120-row instrument catalog drives name/code search,
-            # durable watchlist reopen, and explicit unknown/delisted states
-            # through the production UI, API, and browser persistence.
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.watchlist_journey_app:app", api_port
-                    ),
-                    prefix="ditto-system-watchlist-journey-",
-                    spec="watchlist-journey.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # The post-market workspace journey (#739) and the visual
-            # screener journey (#740) run back to back over their own
-            # isolated fixtures: observation anchor/watchlist/chart and the
-            # factor catalog/condition groups/fixed-run evidence chain.
-            for acceptance in (
-                _market_workspace_acceptance(api_port, web_root, web_port),
-                _selection_screener_acceptance(api_port, web_root, web_port),
-            ):
-                _run_fixture_acceptance(
-                    root, node, api_port, environment, acceptance=acceptance
-                )
-
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.etf_paper_app:app", api_port
-                    ),
-                    prefix="ditto-system-etf-paper-",
-                    spec="etf-paper-journey.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # A real engine backtest run (persisted through the production
-            # artifact/audit path) drives the NAV vs benchmark cockpit.
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.backtest_nav_app:app", api_port
-                    ),
-                    prefix="ditto-system-backtest-nav-",
-                    spec="backtest-nav.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.mainboard_backtest_app:app", api_port
-                    ),
-                    prefix="ditto-system-historical-request-",
-                    spec="backtest-historical-request.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.chinext_backtest_app:app", api_port
-                    ),
-                    prefix="ditto-system-chinext-",
-                    spec="backtest-chinext.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.star_backtest_app:app", api_port
-                    ),
-                    prefix="ditto-system-star-",
-                    spec="backtest-star.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.status_backtest_app:app", api_port
-                    ),
-                    prefix="ditto-system-status-",
-                    spec="backtest-status.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.etf_history_backtest_app:app", api_port
-                    ),
-                    prefix="ditto-system-etf-history-",
-                    spec="backtest-etf-history.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.fees_backtest_app:app", api_port
-                    ),
-                    prefix="ditto-system-historical-fees-",
-                    spec="backtest-historical-fees.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.dividends_backtest_app:app", api_port
-                    ),
-                    prefix="ditto-system-dividends-",
-                    spec="backtest-dividends.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.distributions_backtest_app:app", api_port
-                    ),
-                    prefix="ditto-system-distributions-",
-                    spec="backtest-distributions.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # A declared 1:4 ETF split with a zero-volume session and the
-            # resumed quote (#762).
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.share_conversions_backtest_app:app",
-                        api_port,
-                    ),
-                    prefix="ditto-system-share-conversions-",
-                    spec="backtest-share-conversions.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # A delisted holding keeps its position and exit facts; missing
-            # final-status evidence and a missing exit fact both recover (#763).
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.delisting_backtest_app:app",
-                        api_port,
-                    ),
-                    prefix="ditto-system-delisting-",
-                    spec="backtest-delisting.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # Ordinary stock multi-factor selection consumes financial
-            # disclosures by publication time inside one frozen run (#765).
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.financial_factors_backtest_app:app",
-                        api_port,
-                    ),
-                    prefix="ditto-system-financial-factors-",
-                    spec="backtest-financial-factors.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # A terminated ETF keeps its holdings and exit facts; a missing
-            # exit fact recovers through a new request identity (#764).
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.etf_delisting_backtest_app:app",
-                        api_port,
-                    ),
-                    prefix="ditto-system-etf-delisting-",
-                    spec="backtest-etf-delisting.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # The same two completed engine runs drive the catalog multi-run
-            # NAV overlay with legend toggles and the metrics diff table
-            # (#215 ②).
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.backtest_nav_app:app", api_port
-                    ),
-                    prefix="ditto-system-backtest-multi-run-",
-                    spec="backtest-multi-run.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # The real evaluation stack (derived artifact + bars through the
-            # production query path) drives the factor research charts.
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.factor_series_app:app", api_port
-                    ),
-                    prefix="ditto-system-factor-charts-",
-                    spec="factor-charts.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
-            )
-
-            # The same engine run also drives the trade drill-down chain
-            # (report row → evidence drawer → instrument chart focus).
-            _run_fixture_acceptance(
-                root,
-                node,
-                api_port,
-                environment,
-                acceptance=_FixtureAcceptance(
-                    command=_fixture_api_command(
-                        "tests.system.fixtures.backtest_nav_app:app", api_port
-                    ),
-                    prefix="ditto-system-backtest-drill-",
-                    spec="backtest-trade-drill.spec.ts",
-                    web_root=web_root,
-                    web_port=web_port,
-                ),
+                web_root,
+                web_port,
             )
     except (OSError, RuntimeError, TimeoutError, ValueError) as error:
         print(f"System tests failed: {error}", file=sys.stderr)
@@ -919,3 +498,465 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def _run_fixture_lanes(
+    root: Path,
+    node: str,
+    api_port: int,
+    environment: dict[str, str],
+    web_root: Path,
+    web_port: int,
+) -> None:
+    """Run every per-lane fixture acceptance after the primary cohort."""
+
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.portfolio_agent_app:app", api_port
+            ),
+            prefix="ditto-system-portfolio-agent-",
+            spec="portfolio-agent.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # The same three-portfolio fixture drives the single-as_of drift
+    # matrix (#215 ①, CR-narrowed delivery) through the production
+    # comparison query.
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.portfolio_agent_app:app", api_port
+            ),
+            prefix="ditto-system-portfolio-drift-",
+            spec="portfolio-comparison-drift.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # The three-leg history comparison (#263) drives the production
+    # common-window query with catalog pickers, a gap-limited window,
+    # one-shot retry recovery, and identity-stamped exports.
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.portfolio_history_app:app", api_port
+            ),
+            prefix="ditto-system-portfolio-history-",
+            spec="portfolio-history-comparison.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # The normal product profile keeps Agent disabled. This fixture
+    # mounts the production router over real SQLite and pre-issued,
+    # fictional actions without a model, credentials, or write tool.
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_acceptance_api_command(api_port),
+            prefix="ditto-system-agent-",
+            spec="agent-approval.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # Certified research inputs are deterministic test evidence, while
+    # the routers, application handlers, governance state machine, and
+    # both persistence stores are the production implementations.
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_research_acceptance_api_command(api_port),
+            prefix="ditto-system-research-",
+            spec="research-governance.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # Real market parquet over a seeded isolated store drives the
+    # instrument candlestick chart through the production API.
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.instrument_chart_app:app", api_port
+            ),
+            prefix="ditto-system-instrument-chart-",
+            spec="instrument-chart.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # A seeded 120-row instrument catalog drives name/code search,
+    # durable watchlist reopen, and explicit unknown/delisted states
+    # through the production UI, API, and browser persistence.
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.watchlist_journey_app:app", api_port
+            ),
+            prefix="ditto-system-watchlist-journey-",
+            spec="watchlist-journey.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # The post-market workspace journey (#739) and the visual
+    # screener journey (#740) run back to back over their own
+    # isolated fixtures: observation anchor/watchlist/chart and the
+    # factor catalog/condition groups/fixed-run evidence chain.
+    for acceptance in (
+        _market_workspace_acceptance(api_port, web_root, web_port),
+        _selection_screener_acceptance(api_port, web_root, web_port),
+    ):
+        _run_fixture_acceptance(
+            root, node, api_port, environment, acceptance=acceptance
+        )
+
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.etf_paper_app:app", api_port
+            ),
+            prefix="ditto-system-etf-paper-",
+            spec="etf-paper-journey.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # A real engine backtest run (persisted through the production
+    # artifact/audit path) drives the NAV vs benchmark cockpit.
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.backtest_nav_app:app", api_port
+            ),
+            prefix="ditto-system-backtest-nav-",
+            spec="backtest-nav.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.mainboard_backtest_app:app", api_port
+            ),
+            prefix="ditto-system-historical-request-",
+            spec="backtest-historical-request.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.chinext_backtest_app:app", api_port
+            ),
+            prefix="ditto-system-chinext-",
+            spec="backtest-chinext.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.star_backtest_app:app", api_port
+            ),
+            prefix="ditto-system-star-",
+            spec="backtest-star.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.status_backtest_app:app", api_port
+            ),
+            prefix="ditto-system-status-",
+            spec="backtest-status.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.etf_history_backtest_app:app", api_port
+            ),
+            prefix="ditto-system-etf-history-",
+            spec="backtest-etf-history.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.fees_backtest_app:app", api_port
+            ),
+            prefix="ditto-system-historical-fees-",
+            spec="backtest-historical-fees.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.dividends_backtest_app:app", api_port
+            ),
+            prefix="ditto-system-dividends-",
+            spec="backtest-dividends.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.distributions_backtest_app:app", api_port
+            ),
+            prefix="ditto-system-distributions-",
+            spec="backtest-distributions.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # A declared 1:4 ETF split with a zero-volume session and the
+    # resumed quote (#762).
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.share_conversions_backtest_app:app",
+                api_port,
+            ),
+            prefix="ditto-system-share-conversions-",
+            spec="backtest-share-conversions.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # A delisted holding keeps its position and exit facts; missing
+    # final-status evidence and a missing exit fact both recover (#763).
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.delisting_backtest_app:app",
+                api_port,
+            ),
+            prefix="ditto-system-delisting-",
+            spec="backtest-delisting.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # Ordinary stock multi-factor selection consumes financial
+    # disclosures by publication time inside one frozen run (#765).
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.financial_factors_backtest_app:app",
+                api_port,
+            ),
+            prefix="ditto-system-financial-factors-",
+            spec="backtest-financial-factors.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # A terminated ETF keeps its holdings and exit facts; a missing
+    # exit fact recovers through a new request identity (#764).
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.etf_delisting_backtest_app:app",
+                api_port,
+            ),
+            prefix="ditto-system-etf-delisting-",
+            spec="backtest-etf-delisting.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # A 2014-2026 twelve-ETF pool with staggered listings, one frozen
+    # termination, dividends, a 1:4 conversion, a zero-volume session
+    # and a declared-band limit day drives the decade page journeys
+    # for all three research tickets (#766/#767/#768).
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.decade_backtest_app:app",
+                api_port,
+            ),
+            prefix="ditto-system-backtest-decade-",
+            spec="backtest-decade.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # The same two completed engine runs drive the catalog multi-run
+    # NAV overlay with legend toggles and the metrics diff table
+    # (#215 ②).
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.backtest_nav_app:app", api_port
+            ),
+            prefix="ditto-system-backtest-multi-run-",
+            spec="backtest-multi-run.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # The real evaluation stack (derived artifact + bars through the
+    # production query path) drives the factor research charts.
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.factor_series_app:app", api_port
+            ),
+            prefix="ditto-system-factor-charts-",
+            spec="factor-charts.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
+    # The same engine run also drives the trade drill-down chain
+    # (report row → evidence drawer → instrument chart focus).
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.backtest_nav_app:app", api_port
+            ),
+            prefix="ditto-system-backtest-drill-",
+            spec="backtest-trade-drill.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
