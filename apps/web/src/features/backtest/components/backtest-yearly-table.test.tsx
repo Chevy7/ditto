@@ -51,7 +51,7 @@ describe("BacktestYearlyTable", () => {
 			"10.00%",
 			"-8.33%",
 			"2",
-			"12.5",
+			"12.50",
 		]);
 		for (const cell of firstCells.slice(1)) {
 			expect(cell.className).toContain("text-right");

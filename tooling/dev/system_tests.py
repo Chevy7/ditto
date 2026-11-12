@@ -957,6 +957,26 @@ def _run_fixture_lanes(
         ),
     )
 
+    # An isolated MANUAL ledger with one pre-seeded account drives the
+    # independent workspace journey: entry selector, no hand-typed
+    # internal id, mid-way failure replay, leave/find-back and refresh
+    # (ticket 769).
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.portfolio_manual_app:app", api_port
+            ),
+            prefix="ditto-system-portfolio-manual-",
+            spec="portfolio-manual.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

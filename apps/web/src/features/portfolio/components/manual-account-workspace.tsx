@@ -7,6 +7,7 @@ import {
 	correctManualAccountEvent,
 	createManualAccount,
 	fetchManualAccountLedger,
+	fetchManualAccounts,
 	type ManualAccountEvent,
 	type ManualAccountLedger,
 	type ManualEventBody,
@@ -58,41 +59,124 @@ function localIsoDate(): string {
 	return local.toISOString().slice(0, 10);
 }
 
-function Onboarding({
+/** 系统身份与业务名称分离：正常路径由系统生成，用户不手填内部 ID（票 769）。 */
+function nextManualAccountId(): string {
+	return `manual-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+}
+
+function ManualAccountSelector({
+	onAccountSelected,
+}: {
+	readonly onAccountSelected?: ((accountId: string) => void) | undefined;
+}) {
+	const accountsQuery = useQuery({
+		queryKey: tradingKeys.manualAccounts(),
+		queryFn: fetchManualAccounts,
+	});
+	return (
+		<section
+			aria-label="选择 MANUAL 账户"
+			className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5"
+		>
+			<h1 className="text-sm font-semibold text-(--color-foreground)">选择我的 MANUAL 账户</h1>
+			<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
+				离开或刷新后从这里找回已有账户；账户事实始终从服务端账本重建。
+			</p>
+			{accountsQuery.isLoading && (
+				<div className="mt-4">
+					<LoadingSkeleton variant="table" rows={3} />
+				</div>
+			)}
+			{accountsQuery.isError && (
+				<div
+					role="alert"
+					className="mt-4 flex items-center justify-between rounded-(--radius-sm) border border-(--color-risk-critical-fg) px-3 py-2 text-xs"
+				>
+					<span>MANUAL 账户列表加载失败：{errorMessage(accountsQuery.error)}</span>
+					<Button type="button" variant="outline" size="sm" onClick={() => void accountsQuery.refetch()}>
+						重试
+					</Button>
+				</div>
+			)}
+			{accountsQuery.data && accountsQuery.data.length === 0 && (
+				<p className="mt-4 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-4 text-xs text-(--color-foreground-secondary)">
+					还没有 MANUAL 账户；可在下方创建第一个。
+				</p>
+			)}
+			{accountsQuery.data && accountsQuery.data.length > 0 && (
+				<ul className="mt-4 divide-y divide-(--color-border-subtle)">
+					{accountsQuery.data.map((account) => (
+						<li key={account.account_id} className="flex items-center justify-between gap-3 py-2.5">
+							<div className="min-w-0">
+								<p className="truncate text-sm font-medium text-(--color-foreground)">{account.account_name}</p>
+								<p className="mt-0.5 truncate font-data text-xs text-(--color-foreground-tertiary)">
+									{account.account_id} · 开户 {account.opened_at.slice(0, 10)} · {account.currency}
+								</p>
+							</div>
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								aria-label={`打开 ${account.account_name}`}
+								onClick={() => onAccountSelected?.(account.account_id)}
+							>
+								打开
+							</Button>
+						</li>
+					))}
+				</ul>
+			)}
+		</section>
+	);
+}
+
+function CreateAccountForm({
 	asOf,
 	onAccountSelected,
 }: {
 	readonly asOf: string;
 	readonly onAccountSelected?: ((accountId: string) => void) | undefined;
 }) {
-	const [accountId, setAccountId] = useState("");
+	const queryClient = useQueryClient();
+	// 身份在表单挂载时生成一次；中途失败重试复用同一身份与幂等键，
+	// 服务端精确重放，不会重复建账（票 769）。
+	const [accountId] = useState(nextManualAccountId);
 	const [name, setName] = useState("");
 	const [openedAt, setOpenedAt] = useState(asOf);
 	const [openingCash, setOpeningCash] = useState("");
 	const [status, setStatus] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
+	// 身份定义（名称/开户日期）一旦在服务端落账即不可变：中途失败后
+	// 锁定这两个字段，防止改后重试撞不可变身份 409 而卡死（票 769 正确性轴）。
+	const [identityCommitted, setIdentityCommitted] = useState(false);
 
 	async function create(): Promise<void> {
-		if (!accountId.trim() || !name.trim() || !openedAt) return;
+		if (!name.trim() || !openedAt) return;
+		const cashText = openingCash.trim();
+		const cash = cashText === "" ? 0 : Number(cashText);
+		if (cashText !== "" && (!Number.isFinite(cash) || cash < 0)) {
+			setStatus("期初现金需为非负数字");
+			return;
+		}
 		setBusy(true);
 		setStatus(null);
 		try {
-			const normalizedId = accountId.trim();
 			await createManualAccount({
-				account_id: normalizedId,
+				account_id: accountId,
 				currency: "CNY",
 				name: name.trim(),
 				opened_at: `${openedAt}T00:00:00+08:00`,
 			});
-			if (Number(openingCash) > 0) {
-				await recordManualAccountEvent(normalizedId, {
+			setIdentityCommitted(true);
+			if (cash > 0) {
+				await recordManualAccountEvent(accountId, {
 					actor: "local-user",
 					attachment_refs: [],
 					event_type: "opening_cash",
 					external_reference: null,
 					fees: "0",
-					gross_amount: openingCash,
-					idempotency_key: `${normalizedId}:opening-cash:v1`,
+					gross_amount: cashText,
+					idempotency_key: `${accountId}:opening-cash:v1`,
 					instrument_id: null,
 					net_cash: null,
 					note: "账户创建时录入的期初现金",
@@ -103,8 +187,10 @@ function Onboarding({
 					trade_date: openedAt,
 				});
 			}
-			setStatus("账户已创建，期初现金已写入不可变账本");
-			onAccountSelected?.(normalizedId);
+			// 切换账户回选择器时立即能看到新账户（60s staleTime 内旧列表不含它）。
+			void queryClient.invalidateQueries({ queryKey: tradingKeys.manualAccounts() });
+			setStatus(cash > 0 ? "账户已创建，期初现金已写入不可变账本" : "账户已创建");
+			onAccountSelected?.(accountId);
 		} catch (error) {
 			setStatus(errorMessage(error));
 		} finally {
@@ -113,70 +199,88 @@ function Onboarding({
 	}
 
 	return (
+		<section className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5">
+			<p className="text-xs font-semibold tracking-[0.16em] text-(--color-status-healthy-fg)">MANUAL ACCOUNT</p>
+			<h2 className="mt-2 text-xl font-semibold text-(--color-foreground)">创建我的实际账户记录</h2>
+			<p className="mt-2 max-w-2xl text-sm leading-6 text-(--color-foreground-secondary)">
+				这里只保存你确认的实际账户事实。Ditto 不连接券商，不会把 Manual 记录当成 Paper 成交，也不会替你下单。
+			</p>
+			<div className="mt-5 grid gap-3 sm:grid-cols-2">
+				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+					账户名称
+					<input
+						aria-label="账户名称"
+						className={INPUT_CLASS}
+						value={name}
+						disabled={identityCommitted}
+						onChange={(event) => setName(event.currentTarget.value)}
+					/>
+				</label>
+				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+					开户日期{identityCommitted ? "（身份已落账，不可再改）" : ""}
+					<input
+						aria-label="开户日期"
+						type="date"
+						className={INPUT_CLASS}
+						value={openedAt}
+						disabled={identityCommitted}
+						onChange={(event) => setOpenedAt(event.currentTarget.value)}
+					/>
+				</label>
+				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+					期初现金
+					<input
+						aria-label="期初现金"
+						inputMode="decimal"
+						className={INPUT_CLASS}
+						value={openingCash}
+						onChange={(event) => setOpeningCash(event.currentTarget.value)}
+					/>
+				</label>
+				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+					系统身份（自动生成，无需填写）
+					<input
+						aria-label="系统身份（自动生成，无需填写）"
+						readOnly
+						title={accountId}
+						className={`${INPUT_CLASS} text-ellipsis text-(--color-foreground-tertiary)`}
+						value={accountId}
+					/>
+				</label>
+			</div>
+			<div className="mt-5 flex items-center gap-3">
+				<Button type="button" disabled={busy || !name.trim() || !openedAt} onClick={() => void create()}>
+					{busy ? "创建并入账中…" : "创建 MANUAL 账户并入账"}
+				</Button>
+				{status && (
+					<span role="status" className="text-xs text-(--color-foreground-secondary)">
+						{status}
+					</span>
+				)}
+			</div>
+			<p className="mt-3 text-xs text-(--color-foreground-tertiary)">
+				期初现金即刻写入不可变账本；期初持仓进入账户后以“期初持仓”事件逐只录入。创建或期初写入中途失败时，
+				重试会复用同一系统身份与幂等键精确重放，不会重复建账。
+			</p>
+		</section>
+	);
+}
+
+function WorkspaceEntry({
+	asOf,
+	onAccountSelected,
+}: {
+	readonly asOf: string;
+	readonly onAccountSelected?: ((accountId: string) => void) | undefined;
+}) {
+	return (
 		<div className="min-h-full bg-(--color-surface-canvas)">
 			<AccountIdentityStrip kind="manual" />
 			<div className="mx-auto grid max-w-5xl gap-6 p-6 lg:grid-cols-[1fr_22rem]">
-				<section className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5">
-					<p className="text-xs font-semibold tracking-[0.16em] text-(--color-status-healthy-fg)">MANUAL ACCOUNT</p>
-					<h1 className="mt-2 text-xl font-semibold text-(--color-foreground)">创建我的实际账户记录</h1>
-					<p className="mt-2 max-w-2xl text-sm leading-6 text-(--color-foreground-secondary)">
-						这里只保存你确认的实际账户事实。Ditto 不连接券商，不会把 Manual 记录当成 Paper 成交，也不会替你下单。
-					</p>
-					<div className="mt-5 grid gap-3 sm:grid-cols-2">
-						<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-							账户 ID
-							<input
-								aria-label="账户 ID"
-								className={INPUT_CLASS}
-								value={accountId}
-								onChange={(event) => setAccountId(event.currentTarget.value)}
-							/>
-						</label>
-						<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-							账户名称
-							<input
-								aria-label="账户名称"
-								className={INPUT_CLASS}
-								value={name}
-								onChange={(event) => setName(event.currentTarget.value)}
-							/>
-						</label>
-						<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-							开户日期
-							<input
-								aria-label="开户日期"
-								type="date"
-								className={INPUT_CLASS}
-								value={openedAt}
-								onChange={(event) => setOpenedAt(event.currentTarget.value)}
-							/>
-						</label>
-						<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-							期初现金
-							<input
-								aria-label="期初现金"
-								inputMode="decimal"
-								className={INPUT_CLASS}
-								value={openingCash}
-								onChange={(event) => setOpeningCash(event.currentTarget.value)}
-							/>
-						</label>
-					</div>
-					<div className="mt-5 flex items-center gap-3">
-						<Button
-							type="button"
-							disabled={busy || !accountId.trim() || !name.trim() || !openedAt}
-							onClick={() => void create()}
-						>
-							{busy ? "创建并入账中…" : "创建 MANUAL 账户并入账"}
-						</Button>
-						{status && (
-							<span role="status" className="text-xs text-(--color-foreground-secondary)">
-								{status}
-							</span>
-						)}
-					</div>
-				</section>
+				<div className="grid content-start gap-6">
+					<ManualAccountSelector onAccountSelected={onAccountSelected} />
+					<CreateAccountForm asOf={asOf} onAccountSelected={onAccountSelected} />
+				</div>
 				<aside className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-strip) p-5">
 					<h2 className="text-sm font-semibold text-(--color-foreground)">边界确认</h2>
 					<ul className="mt-3 space-y-3 text-xs leading-5 text-(--color-foreground-secondary)">
@@ -207,7 +311,9 @@ function SnapshotSummary({ snapshot }: { readonly snapshot: ManualAccountLedger[
 					className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-panel-base) px-3 py-2.5"
 				>
 					<p className="text-[11px] text-(--color-foreground-tertiary)">{label}</p>
-					<p className="mt-1 font-data text-base font-semibold tabular-nums text-(--color-foreground)">{value}</p>
+					<p className="mt-1 text-right font-data text-base font-semibold tabular-nums text-(--color-foreground)">
+						{value}
+					</p>
 				</div>
 			))}
 		</section>
@@ -362,7 +468,8 @@ function LedgerPanel({
 									</div>
 									<p className="mt-1 text-xs text-(--color-foreground-secondary)">{event.note || "无备注"}</p>
 									<p className="mt-1 font-data text-xs text-(--color-foreground-tertiary)">
-										{event.trade_date} · 净现金 {event.net_cash} · 数量 {event.quantity} · 费用 {event.fees}
+										{event.trade_date} · 净现金 {formatMoney(event.net_cash)} · 数量 {event.quantity} ·
+										费用 {formatMoney(event.fees)}
 									</p>
 									{event.attachment_refs.length > 0 && (
 										<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
@@ -414,10 +521,13 @@ export function ManualAccountWorkspace({
 	accountId,
 	asOf,
 	onAccountSelected,
+	onSwitchAccount,
 }: {
 	readonly accountId?: string | undefined;
 	readonly asOf?: string | undefined;
 	readonly onAccountSelected?: ((accountId: string) => void) | undefined;
+	/** 回到账户选择入口；离开后凭选择器找回（票 769）。 */
+	readonly onSwitchAccount?: (() => void) | undefined;
 }) {
 	const effectiveAsOf = asOf ?? localIsoDate();
 	const queryClient = useQueryClient();
@@ -453,7 +563,7 @@ export function ManualAccountWorkspace({
 	});
 	const busy = recordMutation.isPending || correctionMutation.isPending || reversalMutation.isPending;
 
-	if (!accountId) return <Onboarding asOf={effectiveAsOf} onAccountSelected={onAccountSelected} />;
+	if (!accountId) return <WorkspaceEntry asOf={effectiveAsOf} onAccountSelected={onAccountSelected} />;
 	if (ledgerQuery.isLoading)
 		return (
 			<div className="p-6">
@@ -466,12 +576,19 @@ export function ManualAccountWorkspace({
 				<AccountIdentityStrip kind="manual" accountId={accountId} />
 				<div
 					role="alert"
-					className="m-6 flex items-center justify-between rounded-(--radius-md) border border-(--color-risk-critical-fg) p-4 text-sm"
+					className="m-6 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-md) border border-(--color-risk-critical-fg) p-4 text-sm"
 				>
 					<span>MANUAL 账本加载失败：{errorMessage(ledgerQuery.error)}</span>
-					<Button type="button" variant="outline" onClick={() => void ledgerQuery.refetch()}>
-						重试
-					</Button>
+					<div className="flex gap-2">
+						<Button type="button" variant="outline" onClick={() => void ledgerQuery.refetch()}>
+							重试
+						</Button>
+						{onSwitchAccount && (
+							<Button type="button" variant="outline" onClick={onSwitchAccount}>
+								返回选择账户
+							</Button>
+						)}
+					</div>
 				</div>
 			</div>
 		);
@@ -508,6 +625,19 @@ export function ManualAccountWorkspace({
 	return (
 		<div className="min-h-full bg-(--color-surface-canvas)">
 			<AccountIdentityStrip kind="manual" accountId={account.account_id} accountName={account.name} />
+			{onSwitchAccount && (
+				<div className="flex justify-end px-4 pt-3">
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						aria-label={`切换账户（当前 ${account.name}）`}
+						onClick={onSwitchAccount}
+					>
+						切换账户
+					</Button>
+				</div>
+			)}
 			<div className="grid gap-4 p-4">
 				<SnapshotSummary snapshot={snapshot} />
 				{message && (
