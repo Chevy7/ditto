@@ -176,6 +176,77 @@ describe("ManualAccountWorkspace", () => {
 		expect(screen.getByText("事件已追加；原记录保持不变")).toBeInTheDocument();
 	});
 
+	it("surfaces the replay status when an unchanged draft is resubmitted", async () => {
+		const user = userEvent.setup();
+		let attempts = 0;
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
+				const body = (await request.json()) as ManualEventBody;
+				attempts += 1;
+				return HttpResponse.json(
+					{
+						data: {
+							account: ledger.account,
+							event: responseEvent({ event_type: body.event_type, idempotency_key: body.idempotency_key }),
+							status: attempts > 1 ? "replayed" : "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await screen.findByText("流水与数据完整性");
+		await user.selectOptions(screen.getByLabelText("事件类型"), "buy");
+		await user.clear(screen.getByLabelText("Instrument ID"));
+		await user.type(screen.getByLabelText("Instrument ID"), "42");
+		await user.clear(screen.getByLabelText("数量"));
+		await user.type(screen.getByLabelText("数量"), "100");
+		await user.clear(screen.getByLabelText("价格"));
+		await user.type(screen.getByLabelText("价格"), "10.00");
+		await user.click(screen.getByRole("button", { name: "记入不可变流水" }));
+		await waitFor(() => expect(screen.getByText("事件已追加；原记录保持不变")).toBeInTheDocument());
+
+		// 未改草稿重复提交=服务端重放（无新事件）：状态如实区分，不让用户误以为记了两笔。
+		await user.click(screen.getByRole("button", { name: "记入不可变流水" }));
+		await waitFor(() =>
+			expect(screen.getByText("事件已重放（未重复入账）；原记录保持不变")).toBeInTheDocument(),
+		);
+	});
+
+	it("refreshes the ledger after a failed submit so a committed-but-errored event is visible", async () => {
+		const user = userEvent.setup();
+		let ledgerReads = 0;
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () => {
+				ledgerReads += 1;
+				return HttpResponse.json({ data: ledger });
+			}),
+			http.post("/api/v1/manual/accounts/manual-a/events", () =>
+				HttpResponse.json({ error: "Internal Server Error", detail: "响应丢失" }, { status: 500 }),
+			),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await screen.findByText("流水与数据完整性");
+		const readsAfterLoad = ledgerReads;
+
+		await user.selectOptions(screen.getByLabelText("事件类型"), "buy");
+		await user.clear(screen.getByLabelText("Instrument ID"));
+		await user.type(screen.getByLabelText("Instrument ID"), "42");
+		await user.clear(screen.getByLabelText("数量"));
+		await user.type(screen.getByLabelText("数量"), "100");
+		await user.clear(screen.getByLabelText("价格"));
+		await user.type(screen.getByLabelText("价格"), "10.00");
+		await user.click(screen.getByRole("button", { name: "记入不可变流水" }));
+
+		await waitFor(() => expect(screen.getByText(/响应丢失/)).toBeInTheDocument());
+		// 失败后账本被重读：已落账但响应丢失的事件立即可见，防不可见双记。
+		await waitFor(() => expect(ledgerReads).toBeGreaterThan(readsAfterLoad));
+	});
+
 	it("reuses the draft idempotency key on retry and mints a new key only when the draft changes", async () => {
 		const user = userEvent.setup();
 		const postedKeys: string[] = [];

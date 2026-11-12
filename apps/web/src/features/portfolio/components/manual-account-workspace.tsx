@@ -598,16 +598,27 @@ export function ManualAccountWorkspace({
 	async function submitEvent(body: ManualEventBody): Promise<void> {
 		try {
 			if (correctionTarget) {
-				await correctionMutation.mutateAsync({ targetId: correctionTarget.event_id, body });
+				const receipt = await correctionMutation.mutateAsync({ targetId: correctionTarget.event_id, body });
 				setCorrectionTarget(undefined);
-				setMessage("更正事件已追加；原记录保持不变");
+				setMessage(
+					receipt.status === "replayed"
+						? "更正事件已重放（未重复入账）；原记录保持不变"
+						: "更正事件已追加；原记录保持不变",
+				);
 			} else {
-				await recordMutation.mutateAsync(body);
-				setMessage("事件已追加；原记录保持不变");
+				const receipt = await recordMutation.mutateAsync(body);
+				setMessage(
+					receipt.status === "replayed"
+						? "事件已重放（未重复入账）；原记录保持不变"
+						: "事件已追加；原记录保持不变",
+				);
 			}
 			await refresh();
 		} catch (error) {
 			setMessage(errorMessage(error));
+			// 失败也可能发生在服务端已落账之后（响应丢失）：重读账本，
+			// 让已入账事件立即可见，避免编辑后重试造成不可见双记。
+			await refresh();
 		}
 	}
 
@@ -619,6 +630,7 @@ export function ManualAccountWorkspace({
 			await refresh();
 		} catch (error) {
 			setMessage(errorMessage(error));
+			await refresh();
 		}
 	}
 
