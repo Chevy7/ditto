@@ -82,10 +82,6 @@ export function FactorDiagnosticsView({ factorId, scope }: FactorDiagnosticsView
 	return (
 		<div className="flex flex-col gap-(--section-gap) p-(--density-panel-padding)">
 			<ContextSection title="评价运行" count={3}>
-				<p className="mb-3 text-xs text-(--color-foreground-tertiary)">
-					IC/滚动 IR、分位分层与多空 spread、月度 IC 热力图——读取已保存的评价运行工件 （票 749
-					起不再读时计算）；不可变诊断制品仅含窗口级标量。
-				</p>
 				<FactorEvaluationWorkbench factorId={factorId} scope={scope} />
 			</ContextSection>
 			{artifactSection}

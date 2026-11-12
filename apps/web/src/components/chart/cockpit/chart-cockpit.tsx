@@ -397,6 +397,11 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				vertLine: { color: theme.crosshair, style: LineStyle.Dashed, labelBackgroundColor: theme.axisLine },
 				horzLine: { color: theme.crosshair, style: LineStyle.Dashed, labelBackgroundColor: theme.axisLine },
 			},
+			// 左轴默认不可见（LWC 把显式 left 序列当 overlay 渲染、无刻度）；
+			// 有序列声明左轴时启用，保证数值参照系（12_ditto_data_views_spec §15.3）。
+			...(series.some((spec) => spec.priceScaleId === "left")
+				? { leftPriceScale: { borderColor: theme.axisLine, visible: true } }
+				: {}),
 			rightPriceScale: { borderColor: theme.axisLine },
 			timeScale: {
 				borderColor: theme.axisLine,

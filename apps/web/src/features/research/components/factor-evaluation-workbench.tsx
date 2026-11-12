@@ -604,7 +604,7 @@ export function FactorEvaluationWorkbench({
 										<td className="px-2 py-1.5 font-data text-(--color-foreground-tertiary)">
 											{run.universe} · {run.catalogSnapshotId}
 										</td>
-										<td className="px-2 py-1.5 font-data text-(--color-foreground-tertiary)">{run.createdAt}</td>
+										<td className="break-all px-2 py-1.5 font-data text-(--color-foreground-tertiary)">{run.createdAt}</td>
 									</tr>
 								))}
 							</tbody>
