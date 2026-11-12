@@ -1,0 +1,151 @@
+{
+  "recorded_at": "2026-11-12T13:55:00Z",
+  "backend": {
+    "code": "worktree issue-766-768-research-2014 (uncommitted batch E changes; yearly rollup read path included)",
+    "command": "python -m ditto_apps.server ditto_apps.main:app (granian, 127.0.0.1:18990)",
+    "state_root": "/Users/chevy/Desktop/code/ditto/data (验收真实根：来源数据与运行记录同根)",
+    "cache_root": "worktree .cache/real-run-cache (隔离)",
+    "config_root": "worktree (config/default 声明文件即本批扩展版)"
+  },
+  "submission": {
+    "endpoint": "POST /api/v1/backtests/runs",
+    "payload": {
+      "strategy_version": 1,
+      "start_date": "2014-01-01",
+      "end_date": "2026-11-11",
+      "initial_cash": 1000000,
+      "historical_reconstruction": true
+    },
+    "note": "逐条顺序提交、轮询至终态；Idempotency-Key 前缀 zcode-766-768-*。"
+  },
+  "runs": [
+    {
+      "ticket": "766",
+      "strategy_id": "seed_stock_selection_rotation",
+      "universe": "csi_a_share (5,929 只注册表 PIT 区间)",
+      "run_id": "7c48126f7581ae7f407bb5f79e8fb39de6c3a83c6e9b9d8ece8ab21663210126",
+      "status": "cancelled",
+      "note": "上一会话中断遗留的孤儿运行（进程随会话终止，冻结扫描未完成、无产物）；本会话经正式 cancel 端点留下诚实状态后重新提交"
+    },
+    {
+      "ticket": "766",
+      "strategy_id": "seed_stock_selection_rotation",
+      "run_id": "a1dc0e4fb05b9b5d9e8f69bad56c091d61335bb2f2949ff2976764bf97af5e58",
+      "status": "cancelled",
+      "note": "第二次尝试：服务进程在与系统测试套件并行时被静默终止（资源竞争），冻结扫描未完成；经 cancel 留态后重提"
+    },
+    {
+      "ticket": "766",
+      "strategy_id": "seed_stock_selection_rotation",
+      "run_id": "d3ccefa9f62143df4b577743dd41ae179896b5d34a33f5ae55136877b6d0d534",
+      "status": "cancelled",
+      "note": "第三次尝试：worker 与并行的 web 构建共存时再次静默退出；经 cancel 留态后做第四次纯独占尝试"
+    },
+    {
+      "ticket": "766",
+      "strategy_id": "seed_stock_selection_rotation",
+      "run_id": "92ce5bf8ccb98fea9c01eed32db531bfba1c8c679fa4a3cebe07885d87d4ec85",
+      "status": "cancelled",
+      "started_at": "2026-11-12T17:40:53Z",
+      "note": "第四次尝试（独占运行，无其他进程）：冻结扫描 98% CPU 单线程推进，内存 9 分 52 秒时 ~7.6GB(47.7%)、10-17 分钟间 worker 被静默终止（无 traceback），与前三次的死亡形态一致。全市场池(5,929 只×约 3,100 会话×多数据集)冻结的常驻帧总量超出本机 16GB 的进程内存包络。终态经 cancel 留痕；见 blockers.stock_freeze_memory"
+    },
+    {
+      "ticket": "767",
+      "strategy_id": "seed_etf_industry_rotation",
+      "run_id": "ba7ef9eead782c7c6f01846c3509be4eb3468f26937446358eff6a0378d818ed",
+      "status": "failed",
+      "reason": "incomplete retained etf_dividend coverage: 2005-02-23..2026-11-11",
+      "note": "补证前首请求：冻结层要求全池自最早成员上市日(510050 2005-02-23)逐格留存覆盖；晚上市成员自上市日起的请求窗在上市前留空格。随后按下述 backfill 补齐"
+    },
+    {
+      "ticket": "767",
+      "strategy_id": "seed_etf_industry_rotation",
+      "run_id": "f294f12e534c58f244c6c0129cda29a4f60d76de3e6f44fae75a11bb9c8a9733",
+      "status": "failed",
+      "reason": "unknown/invalid distribution facts or tax regime",
+      "input_status": "blocked",
+      "frozen": { "members": 13, "verified_sources": 431 },
+      "note": "补证后：全部 431 个来源快照验证通过，13 名成员冻结成功；失败定位到唯一一行留存分红事实 159902.SZ 2014-03-13（权益登记日==除息日，发行人公告口径），见 blockers.szse_record_eq_ex"
+    },
+    {
+      "ticket": "768",
+      "strategy_id": "seed_etf_trend_swing",
+      "run_id": "70fa6b07309610de60fbda59d23c92cd08348bd9c66074f50de34a148a4b52ca",
+      "status": "failed",
+      "reason": "unknown/invalid distribution facts or tax regime",
+      "input_status": "blocked",
+      "frozen": { "members": 13, "verified_sources": 443 },
+      "note": "同上：同池同因，与轮动运行不互相依赖"
+    }
+  ],
+  "backfill_this_session": {
+    "etf_dividend_windows": [
+      "9 名有分红成员：整只重采自 2004-01-01（宽于全池最早上市日），使上市前网格格位可解析（510050 18 条/510180 18 条/510300 14 条/510500 4 条/159901 2/159902 2/512100 2/510210 3 条，159903 空）",
+      "4 名无分红成员（510290/159915/159949/588000）：源空响应经真实调用留存为 [2004-01-01, 上市前日] 空窗（同窗空载荷在快照身份层去重为一份，故按成员分别请求至各自上市前夜）",
+      "执行路径：CLIExecutor.ingest_by_instrument（production 按标的摄取链），脚本 scripts/evidence/research_2014_etf_dividend_backfill.py --start 2004-01-01"
+    ],
+    "etf_reference": [
+      "config/default/etf_reference.json 扩展 7 名缺失成员（510180/159902/159903/510210/510290/512100/159949；159949 与 159915 同日 10%→20% 分段），池内既有成员引擎事实确认地平延至 2026-11-12（账户级费率事实不动）",
+      "经正式 config 摄取链留存 source=config 快照（ingest_daily etf_reference 2026-11-12，123 行）"
+    ],
+    "etf_share_conversions": [
+      "声明文件补 3 只已核验折算：159901 ×0.2（2014-09-01，5:1 合并）、159901 ×2.0（2021-04-12，1:2 拆分）、510500 ×0.2803（2015-04-15，份额折算）；公告 URL 与生产库 bars/fund_adj/fund_share 交叉核验见声明 basis 字段",
+      "夜间 config 摄取未接线，按 #762 既定维护者手动留存路径（ProviderPayloadWriter+ProviderSnapshotWriter，scripts/evidence/research_2014_retain_config_declarations.py）留存 source=config 快照 4 行"
+    ]
+  },
+  "blockers": {
+    "szse_record_eq_ex": {
+      "fact": "159902.SZ 2014-03-13 每份 0.02 元：发行人公告（华夏基金 2014-03-06 利润分配公告）权益登记日 2014-03-13、除息日 2014-03-13（同日）、发放日 2014-03-17；且『权益登记日买入不享有、卖出享有』",
+      "evidence": "https://basic.10jqka.com.cn/api/pdf/9201b6b7fe39d4a4.pdf",
+      "engine_rule": "ditto_portfolio.accounting.dividends.Distribution 要求 announcement < record < ex（登记先于除息），深市基金同日口径被拒：unknown/invalid distribution facts or tax regime",
+      "recovery": "需要按公告语义设计 ETF 登记日==除息日的登记时点（持有人集合=登记日开盘前持仓）后放宽不变量并补账本测试；属引擎语义票，不在本整合批内擅自放宽。修复后沿原配置新建运行即可越过本行"
+    },
+    "factor_vs_announcement_ratio": [
+      {
+        "ticker": "510210.SH",
+        "date": "2021-01-25",
+        "announcement": "1:5.0000（天天基金拆分记录；fund_share 2021-01-21 8063.85 → 01-22 40319.26 万份 = 精确 ×5）",
+        "provider": "fund_adj 1.0→5.024；bars 01-25 pre_close 0.999 = 5.019/5.024",
+        "conflict": "无任何单一声明比例能同时满足公告事实与源数据（5.0000 违反源因子/除权参考价校验；5.024 与公告/份额序列矛盾且会计失真 0.48%）",
+        "recovery": "源数据更正（tushare fund_adj/参考价）或引入按公告比例的权威裁决策略；在此之前引擎 fail-closed 是正确行为"
+      },
+      {
+        "ticker": "512100.SH",
+        "date": "2022-09-05",
+        "announcement": "1:0.3656（南方基金 2022-08-26 合并公告；fund_share 09-01 1,020,709.2 → 09-02 373,121.7646 万份 ≈ ×0.3656）",
+        "provider": "fund_adj 1.0→0.3622；bars pre_close 2.711 = 0.982/0.3622",
+        "conflict": "同上（0.3656 与源数据矛盾；0.3622 与公告/份额序列矛盾）",
+        "recovery": "同上"
+      },
+      {
+        "ticker": "159901.SZ",
+        "date": "2021-04-12",
+        "announcement": "1:2.0000（易方达 2021-04-06 实施公告）",
+        "provider": "fund_adj 1.0307→2.0612（与 ×2 差 2 个四位量子，超出引擎容差 quantum×(1+ratio)/2=0.00015）",
+        "conflict": "声明真实比例 2.0 也会被因子一致性校验拒绝；已如实声明（声明是事实清单而非放行钥匙）",
+        "recovery": "源因子精度修正，或对/provider 因子序列的漂移容差单独裁决"
+      }
+    ],
+    "fractional_conversion_accounting": {
+      "ticker": "510500.SH",
+      "date": "2015-04-15",
+      "fact": "×0.2803 份额折算已按公告声明；百份整数倍持仓 ×0.2803 非整数，公告含零碎份额现金处理而引擎只实现整倍语义（fractional conversion requires evidence）",
+      "recovery": "碎份现金处理会计票；到达该日且持有时运行如实失败（未持有时不触发）"
+    },
+    "stock_status_pre_2016": {
+      "scope": "#766 股票池 2014-01-01..2016-01-03 会话",
+      "fact": "留存 stock_status 快照自 2016-01-04 起（readiness 台账：此前 24 个日期尝试已保留拒绝、8,931 个缺状态会话已探测无源覆盖）",
+      "recovery": "官方源补齐后沿原配置新建运行；不以缩区间/缩池结案"
+    },
+    "stock_freeze_memory": {
+      "scope": "#766 真实运行（csi_a_share 5,929 只 × 2014-01-01..2026-11-11）的冻结扫描阶段",
+      "fact": "四次提交（7c48126f/a1dc0e4f/d3ccefa9/92ce5bf8，最后一次独占运行）均在冻结扫描 10-25 分钟内被静默终止：worker 单线程 98% CPU、内存至 ~7.6GB(47.7%) 后消失，无 Python traceback（granian 仅报 worker 意外退出）。对照组：同代码 13 成员 ETF 池冻结秒级完成、2026-11-08 的 22 会话股票窗（issue711-limited）冻结完整通过——仅全市场×十年窗的冻结常驻帧总量超限。",
+      "recovery": "工程票：FrozenHistoryProvider 逐数据集 cross-grid/lineage 帧改分块或流式（当前 _frames 全程驻留）；或换更大内存机器后按原配置新建运行。不缩池、不缩区间。"
+    }
+  },
+  "honesty": [
+    "三条运行全部经正式 POST /api/v1/backtests/runs 提交于本机真实根；无缩区间、无缩池、无 mock。",
+    "失败原因逐条定位到留存事实行或源-公告冲突；修复路径全部为『补证/修源/引擎语义票 + 沿原配置新建运行』。",
+    "本文件不冒充真人验收；固定样例车道（tests/system/backtest-decade.spec.ts）覆盖三票页面旅程。"
+  ]
+}
