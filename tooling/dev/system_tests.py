@@ -496,10 +496,6 @@ def main() -> int:
     return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
-
-
 def _run_fixture_lanes(
     root: Path,
     node: str,
@@ -960,3 +956,7 @@ def _run_fixture_lanes(
             web_port=web_port,
         ),
     )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
