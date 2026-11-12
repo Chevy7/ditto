@@ -176,6 +176,98 @@ describe("ManualAccountWorkspace", () => {
 		expect(screen.getByText("事件已追加；原记录保持不变")).toBeInTheDocument();
 	});
 
+	it("reuses the draft idempotency key on retry and mints a new key only when the draft changes", async () => {
+		const user = userEvent.setup();
+		const postedKeys: string[] = [];
+		let attempts = 0;
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
+				const body = (await request.json()) as ManualEventBody;
+				postedKeys.push(body.idempotency_key);
+				attempts += 1;
+				if (attempts === 1) {
+					return HttpResponse.json({ error: "Internal Server Error", detail: "写入中途失败" }, { status: 500 });
+				}
+				return HttpResponse.json(
+					{
+						data: {
+							account: ledger.account,
+							event: responseEvent({
+								event_type: body.event_type,
+								idempotency_key: body.idempotency_key,
+							}),
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await screen.findByText("流水与数据完整性");
+
+		await user.selectOptions(screen.getByLabelText("事件类型"), "buy");
+		await user.type(screen.getByLabelText("Instrument ID"), "42");
+		await user.type(screen.getByLabelText("数量"), "100");
+		await user.type(screen.getByLabelText("价格"), "10.00");
+		await user.click(screen.getByRole("button", { name: "记入不可变流水" }));
+
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("写入中途失败"));
+
+		// 同一草稿重试：复用同一幂等键，服务端精确重放，不重复入账（票 770）。
+		await user.click(screen.getByRole("button", { name: "记入不可变流水" }));
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("事件已追加"));
+		expect(postedKeys).toHaveLength(2);
+		expect(new Set(postedKeys).size).toBe(1);
+
+		// 修改任一字段即新草稿：换新键，避免同键不同载荷撞服务端 payload 冲突 409（票 770）。
+		await user.clear(screen.getByLabelText("数量"));
+		await user.type(screen.getByLabelText("数量"), "200");
+		await user.click(screen.getByRole("button", { name: "记入不可变流水" }));
+		await waitFor(() => expect(postedKeys).toHaveLength(3));
+		expect(postedKeys[2]).not.toBe(postedKeys[1]);
+	});
+
+	it("shows available quantity beside sells, warns before an oversell, and still lets the ledger decide", async () => {
+		const user = userEvent.setup();
+		const posted: ManualEventBody[] = [];
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
+				const body = (await request.json()) as ManualEventBody;
+				posted.push(body);
+				return HttpResponse.json(
+					{ error: "Bad Request", detail: "insufficient available position for sell: 42" },
+					{ status: 400 },
+				);
+			}),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await screen.findByText("流水与数据完整性");
+
+		await user.selectOptions(screen.getByLabelText("事件类型"), "sell");
+		await user.type(screen.getByLabelText("Instrument ID"), "42");
+		// 数量旁如实展示账本快照的可用数量（票 770）。
+		expect(screen.getByText("当前可用 100")).toBeInTheDocument();
+		await user.type(screen.getByLabelText("数量"), "100");
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+		await user.clear(screen.getByLabelText("数量"));
+		await user.type(screen.getByLabelText("数量"), "150");
+		const warning = screen.getByRole("alert");
+		expect(warning.textContent).toContain("超过可用 100");
+
+		// 预警不拦截提交：服务端账本重建是裁决者，拒绝原因如实上屏（票 770）。
+		await user.click(screen.getByRole("button", { name: "记入不可变流水" }));
+		expect(posted).toHaveLength(1);
+		await waitFor(() =>
+			expect(screen.getByRole("status").textContent).toContain("insufficient available position for sell: 42"),
+		);
+	});
+
 	it("requires a reason and appends a reversal instead of editing the original event", async () => {
 		const user = userEvent.setup();
 		const reverseRequest = vi.fn();

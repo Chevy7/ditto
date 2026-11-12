@@ -659,6 +659,7 @@ export function ManualAccountWorkspace({
 							key={correctionTarget?.event_id ?? "new-event"}
 							asOf={effectiveAsOf}
 							busy={busy}
+							positions={snapshot.positions}
 							correctionTarget={correctionTarget}
 							onSubmit={submitEvent}
 							onCancelCorrection={() => setCorrectionTarget(undefined)}
