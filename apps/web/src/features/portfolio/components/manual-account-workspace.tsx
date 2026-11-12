@@ -137,6 +137,7 @@ function CreateAccountForm({
 	readonly asOf: string;
 	readonly onAccountSelected?: ((accountId: string) => void) | undefined;
 }) {
+	const queryClient = useQueryClient();
 	// 身份在表单挂载时生成一次；中途失败重试复用同一身份与幂等键，
 	// 服务端精确重放，不会重复建账（票 769）。
 	const [accountId] = useState(nextManualAccountId);
@@ -145,6 +146,9 @@ function CreateAccountForm({
 	const [openingCash, setOpeningCash] = useState("");
 	const [status, setStatus] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
+	// 身份定义（名称/开户日期）一旦在服务端落账即不可变：中途失败后
+	// 锁定这两个字段，防止改后重试撞不可变身份 409 而卡死（票 769 正确性轴）。
+	const [identityCommitted, setIdentityCommitted] = useState(false);
 
 	async function create(): Promise<void> {
 		if (!name.trim() || !openedAt) return;
@@ -163,6 +167,7 @@ function CreateAccountForm({
 				name: name.trim(),
 				opened_at: `${openedAt}T00:00:00+08:00`,
 			});
+			setIdentityCommitted(true);
 			if (cash > 0) {
 				await recordManualAccountEvent(accountId, {
 					actor: "local-user",
@@ -182,7 +187,9 @@ function CreateAccountForm({
 					trade_date: openedAt,
 				});
 			}
-			setStatus("账户已创建，期初现金已写入不可变账本");
+			// 切换账户回选择器时立即能看到新账户（60s staleTime 内旧列表不含它）。
+			void queryClient.invalidateQueries({ queryKey: tradingKeys.manualAccounts() });
+			setStatus(cash > 0 ? "账户已创建，期初现金已写入不可变账本" : "账户已创建");
 			onAccountSelected?.(accountId);
 		} catch (error) {
 			setStatus(errorMessage(error));
@@ -205,16 +212,18 @@ function CreateAccountForm({
 						aria-label="账户名称"
 						className={INPUT_CLASS}
 						value={name}
+						disabled={identityCommitted}
 						onChange={(event) => setName(event.currentTarget.value)}
 					/>
 				</label>
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-					开户日期
+					开户日期{identityCommitted ? "（身份已落账，不可再改）" : ""}
 					<input
 						aria-label="开户日期"
 						type="date"
 						className={INPUT_CLASS}
 						value={openedAt}
+						disabled={identityCommitted}
 						onChange={(event) => setOpenedAt(event.currentTarget.value)}
 					/>
 				</label>

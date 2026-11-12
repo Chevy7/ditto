@@ -397,6 +397,120 @@ describe("ManualAccountWorkspace", () => {
 		expect(new Set(eventKeys).size).toBe(1);
 	});
 
+	it("locks identity fields once the account has committed so an edited retry cannot diverge the identity", async () => {
+		const user = userEvent.setup();
+		let eventAttempts = 0;
+		server.use(
+			http.get("/api/v1/manual/accounts", () => HttpResponse.json({ data: { accounts: [] } })),
+			http.post("/api/v1/manual/accounts", async ({ request }) => {
+				const body = (await request.json()) as { account_id: string };
+				return HttpResponse.json(
+					{ data: { account: receiptAccount(body.account_id), event: null, status: "created" } },
+					{ status: 201 },
+				);
+			}),
+			http.post(/\/api\/v1\/manual\/accounts\/[^/]+\/events$/, async ({ request }) => {
+				eventAttempts += 1;
+				if (eventAttempts === 1) {
+					return HttpResponse.json({ error: "Internal Server Error", detail: "写入中途失败" }, { status: 500 });
+				}
+				const postedAccount = accountIdFromUrl(request.url);
+				const body = (await request.json()) as ManualEventBody;
+				return HttpResponse.json(
+					{
+						data: {
+							account: receiptAccount(postedAccount),
+							event: responseEvent({
+								account_id: postedAccount,
+								event_type: body.event_type,
+								idempotency_key: body.idempotency_key,
+							}),
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<ManualAccountWorkspace asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await user.type(screen.getByLabelText("账户名称"), "身份锁定验收");
+		await user.type(screen.getByLabelText("期初现金"), "100000");
+		await user.click(screen.getByRole("button", { name: "创建 MANUAL 账户并入账" }));
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("写入中途失败"));
+
+		// 账户身份已在服务端落账：名称/开户日期锁定，改名重试不可能撞不可变身份 409。
+		expect(screen.getByLabelText("账户名称")).toBeDisabled();
+		expect(screen.getByLabelText("开户日期")).toBeDisabled();
+	});
+
+	it("does not claim an opening-cash write when the opening cash is empty", async () => {
+		const user = userEvent.setup();
+		const eventPosts: unknown[] = [];
+		server.use(
+			http.get("/api/v1/manual/accounts", () => HttpResponse.json({ data: { accounts: [] } })),
+			http.post("/api/v1/manual/accounts", async ({ request }) => {
+				const body = (await request.json()) as { account_id: string };
+				return HttpResponse.json(
+					{ data: { account: receiptAccount(body.account_id), event: null, status: "created" } },
+					{ status: 201 },
+				);
+			}),
+			http.post(/\/api\/v1\/manual\/accounts\/[^/]+\/events$/, async ({ request }) => {
+				eventPosts.push(await request.json());
+				return HttpResponse.json({ error: "unexpected" }, { status: 500 });
+			}),
+		);
+
+		render(<ManualAccountWorkspace asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await user.type(screen.getByLabelText("账户名称"), "零期初验收");
+		await user.click(screen.getByRole("button", { name: "创建 MANUAL 账户并入账" }));
+
+		await waitFor(() => expect(screen.getByRole("status").textContent).toBe("账户已创建"));
+		expect(eventPosts).toHaveLength(0);
+	});
+
+	it("refetches the selector list after create so switching back finds the new account without a reload", async () => {
+		const user = userEvent.setup();
+		const selected = vi.fn();
+		const createdNames: string[] = [];
+		server.use(
+			http.get("/api/v1/manual/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: createdNames.map((name, index) => ({
+							account_id: `manual-created-${index}`,
+							account_kind: "manual",
+							account_name: name,
+							currency: "CNY",
+							opened_at: "2026-08-01T00:00:00+08:00",
+						})),
+					},
+				}),
+			),
+			http.post("/api/v1/manual/accounts", async ({ request }) => {
+				const body = (await request.json()) as { account_id: string; name: string };
+				createdNames.push(body.name);
+				return HttpResponse.json(
+					{ data: { account: receiptAccount(body.account_id), event: null, status: "created" } },
+					{ status: 201 },
+				);
+			}),
+		);
+
+		const wrapper = createWrapper();
+		const { rerender } = render(<ManualAccountWorkspace asOf="2026-08-31" onAccountSelected={selected} />, {
+			wrapper,
+		});
+		await user.type(screen.getByLabelText("账户名称"), "切换找回验收");
+		await user.click(screen.getByRole("button", { name: "创建 MANUAL 账户并入账" }));
+		await waitFor(() => expect(selected).toHaveBeenCalledTimes(1));
+
+		// 模拟「切换账户」回到选择器：不整页刷新，新账户必须立即可见。
+		rerender(<ManualAccountWorkspace asOf="2026-08-31" onAccountSelected={selected} />);
+		expect(await screen.findByText("切换找回验收")).toBeInTheDocument();
+	});
+
 	it("lists existing accounts in the entry selector and opens the chosen one", async () => {
 		const user = userEvent.setup();
 		const selected = vi.fn();

@@ -117,6 +117,14 @@ test("manual journey: select an existing account, create one without an internal
 	expect(ledgerData.data.events).toHaveLength(1);
 	expect(ledgerData.data.events[0]?.event_type).toBe("opening_cash");
 
+	// 同会话内切换账户（不整页刷新）：新建账户必须立即可见（正确性轴：60s 缓存失效）。
+	await page.getByRole("button", { name: /切换账户/ }).click();
+	const inSessionEntry = page.getByRole("region", { name: "选择 MANUAL 账户" });
+	await expect(inSessionEntry.getByText("浏览器建户验收")).toBeVisible();
+	await inSessionEntry.getByRole("button", { name: "打开 浏览器建户验收" }).focus();
+	await page.keyboard.press("Enter");
+	await expect(page.locator('[data-account-kind="manual"]')).toContainText(accountId);
+
 	// 离开应用后不带任何 URL 身份重新进入：仅凭选择器找回同一账户与事实。
 	await page.goto("about:blank");
 	await page.goto(`/portfolio/manual?as_of=${asOf}`, { waitUntil: "networkidle" });
