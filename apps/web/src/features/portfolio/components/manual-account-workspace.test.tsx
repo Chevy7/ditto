@@ -95,6 +95,14 @@ function responseEvent(overrides: Partial<Ledger["events"][number]>): Ledger["ev
 	};
 }
 
+function receiptAccount(accountId: string): Ledger["account"] {
+	return { ...ledger.account, account_id: accountId };
+}
+
+function accountIdFromUrl(url: string): string {
+	return new URL(url).pathname.split("/")[5] ?? "";
+}
+
 function createWrapper() {
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false }, mutations: { retry: false } },
@@ -249,26 +257,47 @@ describe("ManualAccountWorkspace", () => {
 		);
 	});
 
-	it("creates the account and records opening cash during onboarding", async () => {
+	it("creates the account with a system-generated identity and records opening cash", async () => {
 		const user = userEvent.setup();
 		const selected = vi.fn();
 		const createdBodies: unknown[] = [];
 		server.use(
+			http.get("/api/v1/manual/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [
+							{
+								account_id: "manual-existing",
+								account_kind: "manual",
+								account_name: "存量实际账户",
+								currency: "CNY",
+								opened_at: "2026-01-05T00:00:00+08:00",
+							},
+						],
+					},
+				}),
+			),
 			http.post("/api/v1/manual/accounts", async ({ request }) => {
-				createdBodies.push(await request.json());
+				const body = (await request.json()) as { account_id: string };
+				createdBodies.push(body);
 				return HttpResponse.json(
-					{ data: { account: ledger.account, event: null, status: "created" } },
+					{ data: { account: receiptAccount(body.account_id), event: null, status: "created" } },
 					{ status: 201 },
 				);
 			}),
-			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
+			http.post(/\/api\/v1\/manual\/accounts\/[^/]+\/events$/, async ({ request }) => {
 				const body = (await request.json()) as ManualEventBody;
 				createdBodies.push(body);
+				const postedAccount = accountIdFromUrl(request.url);
 				return HttpResponse.json(
 					{
 						data: {
-							account: ledger.account,
-							event: responseEvent({ event_type: body.event_type, idempotency_key: body.idempotency_key }),
+							account: receiptAccount(postedAccount),
+							event: responseEvent({
+								account_id: postedAccount,
+								event_type: body.event_type,
+								idempotency_key: body.idempotency_key,
+							}),
 							status: "created",
 						},
 					},
@@ -278,15 +307,169 @@ describe("ManualAccountWorkspace", () => {
 		);
 
 		render(<ManualAccountWorkspace asOf="2026-08-31" onAccountSelected={selected} />, { wrapper: createWrapper() });
-		await user.type(screen.getByLabelText("账户 ID"), "manual-a");
+		// 正常路径不出现手填内部 ID 的输入；系统身份只读展示（票 769）。
+		expect(screen.queryByLabelText("账户 ID")).not.toBeInTheDocument();
+		const identity = screen.getByLabelText("系统身份（自动生成，无需填写）") as HTMLInputElement;
+		expect(identity.value).toMatch(/^manual-/u);
+		expect(identity).toHaveAttribute("readonly");
+
 		await user.type(screen.getByLabelText("账户名称"), "我的实盘记录");
 		await user.clear(screen.getByLabelText("开户日期"));
 		await user.type(screen.getByLabelText("开户日期"), "2026-08-01");
 		await user.type(screen.getByLabelText("期初现金"), "100000");
 		await user.click(screen.getByRole("button", { name: "创建 MANUAL 账户并入账" }));
 
-		await waitFor(() => expect(createdBodies).toHaveLength(2));
-		expect(createdBodies[1]).toMatchObject({ event_type: "opening_cash", gross_amount: "100000" });
-		expect(selected).toHaveBeenCalledWith("manual-a");
+		const generatedId = await waitFor(() => {
+			expect(createdBodies).toHaveLength(2);
+			return (createdBodies[0] as { account_id: string }).account_id;
+		});
+		expect(generatedId).toMatch(/^manual-/u);
+		expect(createdBodies[1]).toMatchObject({
+			event_type: "opening_cash",
+			gross_amount: "100000",
+			idempotency_key: `${generatedId}:opening-cash:v1`,
+		});
+		await waitFor(() => expect(selected).toHaveBeenCalledWith(generatedId));
+	});
+
+	it("reuses the same identity and idempotency key when the opening write fails mid-way", async () => {
+		const user = userEvent.setup();
+		const selected = vi.fn();
+		const accountPosts: string[] = [];
+		const eventKeys: string[] = [];
+		let openingAttempts = 0;
+		server.use(
+			http.get("/api/v1/manual/accounts", () => HttpResponse.json({ data: { accounts: [] } })),
+			http.post("/api/v1/manual/accounts", async ({ request }) => {
+				const body = (await request.json()) as { account_id: string };
+				accountPosts.push(body.account_id);
+				return HttpResponse.json(
+					{
+						data: {
+							account: receiptAccount(body.account_id),
+							event: null,
+							status: accountPosts.length > 1 ? "replayed" : "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+			http.post(/\/api\/v1\/manual\/accounts\/[^/]+\/events$/, async ({ request }) => {
+				const body = (await request.json()) as ManualEventBody;
+				eventKeys.push(body.idempotency_key);
+				openingAttempts += 1;
+				if (openingAttempts === 1) {
+					return HttpResponse.json({ error: "Internal Server Error", detail: "写入中途失败" }, { status: 500 });
+				}
+				const postedAccount = accountIdFromUrl(request.url);
+				return HttpResponse.json(
+					{
+						data: {
+							account: receiptAccount(postedAccount),
+							event: responseEvent({
+								account_id: postedAccount,
+								event_type: "opening_cash",
+								idempotency_key: body.idempotency_key,
+							}),
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<ManualAccountWorkspace asOf="2026-08-31" onAccountSelected={selected} />, { wrapper: createWrapper() });
+		await user.type(screen.getByLabelText("账户名称"), "中途失败验收");
+		await user.type(screen.getByLabelText("期初现金"), "100000");
+		await user.click(screen.getByRole("button", { name: "创建 MANUAL 账户并入账" }));
+
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("写入中途失败"));
+
+		// 同一表单重试：复用同一系统身份与幂等键，服务端精确重放，不重复建账。
+		await user.click(screen.getByRole("button", { name: "创建 MANUAL 账户并入账" }));
+		await waitFor(() => expect(selected).toHaveBeenCalledTimes(1));
+
+		expect(accountPosts).toHaveLength(2);
+		expect(new Set(accountPosts).size).toBe(1);
+		expect(accountPosts[0]).toMatch(/^manual-/u);
+		expect(eventKeys).toHaveLength(2);
+		expect(new Set(eventKeys).size).toBe(1);
+	});
+
+	it("lists existing accounts in the entry selector and opens the chosen one", async () => {
+		const user = userEvent.setup();
+		const selected = vi.fn();
+		server.use(
+			http.get("/api/v1/manual/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [
+							{
+								account_id: "manual-stock",
+								account_kind: "manual",
+								account_name: "存量实际账户",
+								currency: "CNY",
+								opened_at: "2026-01-05T00:00:00+08:00",
+							},
+							{
+								account_id: "manual-etf",
+								account_kind: "manual",
+								account_name: "ETF 实际账户",
+								currency: "CNY",
+								opened_at: "2026-02-01T00:00:00+08:00",
+							},
+						],
+					},
+				}),
+			),
+		);
+
+		render(<ManualAccountWorkspace asOf="2026-08-31" onAccountSelected={selected} />, { wrapper: createWrapper() });
+
+		expect(await screen.findByText("存量实际账户")).toBeInTheDocument();
+		expect(screen.getByText("ETF 实际账户")).toBeInTheDocument();
+		expect(screen.getByText(/manual-stock · 开户 2026-01-05 · CNY/u)).toBeInTheDocument();
+		expect(screen.queryByText(/还没有 MANUAL 账户/u)).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "打开 存量实际账户" }));
+		expect(selected).toHaveBeenCalledWith("manual-stock");
+	});
+
+	it("shows an honest empty state and a recoverable error state in the selector", async () => {
+		const user = userEvent.setup();
+		server.use(
+			http.get("/api/v1/manual/accounts", () =>
+				HttpResponse.json({ error: "Internal Server Error", detail: "列表暂不可用" }, { status: 500 }),
+			),
+		);
+
+		render(<ManualAccountWorkspace asOf="2026-08-31" />, { wrapper: createWrapper() });
+		const alert = await screen.findByRole("alert");
+		expect(alert.textContent).toContain("MANUAL 账户列表加载失败");
+		expect(alert.textContent).toContain("列表暂不可用");
+		expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+
+		server.use(http.get("/api/v1/manual/accounts", () => HttpResponse.json({ data: { accounts: [] } })));
+		await user.click(screen.getByRole("button", { name: "重试" }));
+		expect(await screen.findByText("还没有 MANUAL 账户；可在下方创建第一个。")).toBeInTheDocument();
+	});
+
+	it("offers returning to the selector when the selected ledger fails to load", async () => {
+		const user = userEvent.setup();
+		const switchAccount = vi.fn();
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () =>
+				HttpResponse.json({ error: "Not Found", detail: "account not found: manual-a" }, { status: 404 }),
+			),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" onSwitchAccount={switchAccount} />, {
+			wrapper: createWrapper(),
+		});
+
+		const alert = await screen.findByRole("alert");
+		expect(alert.textContent).toContain("MANUAL 账本加载失败");
+		await user.click(screen.getByRole("button", { name: "返回选择账户" }));
+		expect(switchAccount).toHaveBeenCalledTimes(1);
 	});
 });

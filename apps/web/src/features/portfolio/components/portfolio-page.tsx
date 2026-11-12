@@ -164,6 +164,13 @@ export function PortfolioPage({ comparisonRunId, mode, resolveInstrument }: Port
 					window.history.replaceState(window.history.state, "", next);
 					setManualAccountId(accountId);
 				}}
+				onSwitchAccount={() => {
+					const next = new URL(window.location.href);
+					next.searchParams.set("mode", "manual");
+					next.searchParams.delete("account_id");
+					window.history.replaceState(window.history.state, "", next);
+					setManualAccountId(undefined);
+				}}
 			/>
 		);
 	}
