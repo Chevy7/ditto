@@ -20,13 +20,20 @@ interface CatalogPayload {
 	data: { accounts: Array<{ account_id: string; account_name: string }> };
 }
 
+interface PositionPayload {
+	available_quantity: string;
+	average_cost: string;
+	instrument_id: number;
+	quantity: string;
+}
+
 interface LedgerPayload {
 	data: {
 		account: { account_id: string; name: string };
 		events: Array<{ event_type: string; idempotency_key: string }>;
 		snapshot: {
 			cash: { available: string | number };
-			positions: unknown[];
+			positions: PositionPayload[];
 		};
 	};
 }
@@ -206,5 +213,156 @@ test("a mid-way opening write failure replays the same identity without duplicat
 
 	// 唯一允许的控制台错误是注入的那一次 500（真实失败，非静默假成功）。
 	const unexpected = errors.filter((line) => !line.includes("status of 500"));
+	expect(unexpected).toEqual([]);
+});
+
+test("trade journey: buy with fee, partial sell with fee and tax, honest oversell rejection, retry without duplication", async ({
+	page,
+	request,
+}) => {
+	const errors = captureBrowserErrors(page);
+	const fixture = await loadFixture(request);
+	const asOf = fixture.as_of;
+	const accountId = fixture.existing_account_id;
+	// 旅程内的账本复核：UI 数字必须与真实 API 同值，准备数据不代替被验收操作。
+	const readLedger = async () => {
+		const response = await request.get(`${apiOrigin}/api/v1/manual/accounts/${accountId}/ledger?as_of=${asOf}`, {
+			headers: contractHeaders,
+		});
+		expect(response.ok()).toBe(true);
+		return (await response.json()) as LedgerPayload;
+	};
+
+	await page.goto(`/portfolio/manual?as_of=${asOf}`, { waitUntil: "networkidle" });
+	// 键盘打开存量账户：真实键盘操作进入交易工作面。
+	const entry = page.getByRole("region", { name: "选择 MANUAL 账户" });
+	await entry.getByRole("button", { name: `打开 ${fixture.existing_account_name}` }).focus();
+	await page.keyboard.press("Enter");
+	await expect(page.locator('[data-account-kind="manual"]')).toContainText(accountId);
+	await expect(page.getByText("250,000.00").first()).toBeVisible();
+
+	// 买入：费用进入预览与净现金；日期预填验收口径（票 770）。
+	await expect(page.getByLabel("交易日期", { exact: true })).toHaveValue(asOf);
+	await expect(page.getByLabel("结算日期", { exact: true })).toHaveValue(asOf);
+	await page.getByLabel("Instrument ID", { exact: true }).fill("42");
+	await page.getByLabel("数量", { exact: true }).fill("200");
+	await page.getByLabel("价格", { exact: true }).fill("100");
+	await page.getByLabel("费用", { exact: true }).fill("18");
+	await expect(page.getByText("-20,018.00 CNY")).toBeVisible();
+	await expect(page.getByText("+200")).toBeVisible();
+
+	const buyPosted = page.waitForResponse(
+		(response) =>
+			response.request().method() === "POST" &&
+			response.url() === `${apiOrigin}/api/v1/manual/accounts/${accountId}/events`,
+	);
+	await page.getByRole("button", { name: "记入不可变流水" }).focus();
+	await page.keyboard.press("Enter");
+	expect((await buyPosted).status()).toBe(201);
+
+	// 持仓与现金核对：UI 展示真实重建值（成本含费用）。
+	await expect(page.getByText("229,982.00").first()).toBeVisible();
+	const afterBuy = await readLedger();
+	expect(Number(afterBuy.data.snapshot.cash.available)).toBe(229_982);
+	expect(afterBuy.data.snapshot.positions).toHaveLength(1);
+	expect(afterBuy.data.events).toHaveLength(2);
+	const boughtPosition = afterBuy.data.snapshot.positions[0];
+	expect(boughtPosition?.instrument_id).toBe(42);
+	// UI 与 API 同值：持仓表按服务端返回的数量/可用/成本字符串呈现（票 770；
+	// 账本数量是规范化科学计数，如 200 → 2E+2，表内不另行换算）。
+	await expect(page.locator("tbody")).toContainText(
+		`${boughtPosition?.quantity} / ${boughtPosition?.available_quantity}`,
+	);
+	await expect(page.locator("tbody")).toContainText(boughtPosition?.average_cost ?? "");
+
+	// 卖出：费用与税费同时入账；数量旁如实展示可用数量（票 770）。
+	await page.getByLabel("事件类型", { exact: true }).selectOption("sell");
+	await expect(page.getByText("当前可用 200")).toBeVisible();
+	await page.getByLabel("数量", { exact: true }).fill("120");
+	await page.getByLabel("价格", { exact: true }).fill("101");
+	await page.getByLabel("费用", { exact: true }).fill("5");
+	await page.getByLabel("税费", { exact: true }).fill("10");
+	await expect(page.getByText("+12,105.00 CNY")).toBeVisible();
+	await expect(page.getByText("-120")).toBeVisible();
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+
+	await expect(page.getByText("242,087.00").first()).toBeVisible();
+	await expect(page.getByText("94.20").first()).toBeVisible();
+	const afterSell = await readLedger();
+	expect(Number(afterSell.data.snapshot.cash.available)).toBe(242_087);
+	expect(afterSell.data.events).toHaveLength(3);
+	expect(afterSell.data.snapshot.positions).toHaveLength(1);
+	const soldPosition = afterSell.data.snapshot.positions[0];
+	await expect(page.locator("tbody")).toContainText(
+		`${soldPosition?.quantity} / ${soldPosition?.available_quantity}`,
+	);
+
+	// 不合法卖出：预提交警告如实呈现，但不拦截提交；服务端账本拒绝且原因上屏。
+	await page.getByLabel("数量", { exact: true }).fill("81");
+	const oversellWarning = page.getByRole("alert");
+	await expect(oversellWarning).toContainText("超过可用 80");
+	const oversellPosted = page.waitForResponse(
+		(response) =>
+			response.request().method() === "POST" &&
+			response.url() === `${apiOrigin}/api/v1/manual/accounts/${accountId}/events`,
+	);
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+	expect((await oversellPosted).status()).toBe(422);
+	await expect(page.getByRole("status")).toContainText("insufficient available position for sell: 42");
+	const afterOversell = await readLedger();
+	expect(afterOversell.data.events).toHaveLength(3);
+	expect(Number(afterOversell.data.snapshot.cash.available)).toBe(242_087);
+
+	// 失败重试：注入一次 500 后同一草稿重试，两次请求必须携带同一幂等键（票 770）。
+	const arm = await request.post(`${apiOrigin}/system-fixture/portfolio-manual/arm-opening-failure`);
+	expect(arm.ok()).toBe(true);
+	await page.getByLabel("事件类型", { exact: true }).selectOption("buy");
+	await page.getByLabel("数量", { exact: true }).fill("10");
+	await page.getByLabel("价格", { exact: true }).fill("5");
+	await page.getByLabel("费用", { exact: true }).fill("0");
+	await page.getByLabel("税费", { exact: true }).fill("0");
+	const firstAttempt = page.waitForResponse(
+		(response) =>
+			response.request().method() === "POST" &&
+			response.url() === `${apiOrigin}/api/v1/manual/accounts/${accountId}/events`,
+	);
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+	const failed = await firstAttempt;
+	expect(failed.status()).toBe(500);
+	const firstKey = (failed.request().postDataJSON() as { idempotency_key: string }).idempotency_key;
+	await expect(page.getByRole("status")).toContainText("fixture injected opening write failure");
+
+	const retryAttempt = page.waitForResponse(
+		(response) =>
+			response.request().method() === "POST" &&
+			response.url() === `${apiOrigin}/api/v1/manual/accounts/${accountId}/events`,
+	);
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+	const retried = await retryAttempt;
+	expect(retried.status()).toBe(201);
+	const retryKey = (retried.request().postDataJSON() as { idempotency_key: string }).idempotency_key;
+	expect(retryKey).toBe(firstKey);
+
+	// 服务端事实：同一笔买入只入账一次，无重复事件；刷新也不重复入账。
+	const afterRetry = await readLedger();
+	expect(afterRetry.data.events).toHaveLength(4);
+	const retryEvents = afterRetry.data.events.filter(
+		(event) => event.event_type === "buy" && event.idempotency_key === retryKey,
+	);
+	expect(retryEvents).toHaveLength(1);
+	await page.reload({ waitUntil: "networkidle" });
+	await expect(page.locator('[data-account-kind="manual"]')).toContainText(accountId);
+	await expect(page.getByText("242,037.00").first()).toBeVisible();
+	const afterReload = await readLedger();
+	expect(afterReload.data.events).toHaveLength(4);
+
+	const journeyAccessibility = await new AxeBuilder({ page }).analyze();
+	expect(
+		journeyAccessibility.violations.filter((violation) =>
+			["critical", "serious"].includes(violation.impact ?? ""),
+		),
+	).toEqual([]);
+	// 允许的控制台错误只有注入的 500 与被账本拒绝的 422（真实失败，非静默假成功）。
+	const unexpected = errors.filter((line) => !line.includes("status of 500") && !line.includes("status of 422"));
 	expect(unexpected).toEqual([]);
 });
