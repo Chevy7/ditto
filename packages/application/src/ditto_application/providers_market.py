@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 from dishka import Provider, Scope, provide
@@ -26,8 +27,14 @@ from ditto_features.services import (
     DerivedCatalogService,
     DerivedQueryService,
 )
+from ditto_features.storage.sqlite.evaluation_run_store import (
+    SQLiteFactorEvaluationRunStore,
+)
 from ditto_features.technical_analysis.service import TechnicalAnalysisService
 
+from ditto_application.processes.research.create_factor_evaluation_run import (
+    CreateFactorEvaluationRun,
+)
 from ditto_application.queries.capital import CapitalQueryFacade
 from ditto_application.queries.capital_profile import CapitalProfileQueryFacade
 from ditto_application.queries.catalog import CatalogQueryFacade
@@ -35,6 +42,9 @@ from ditto_application.queries.commodity import CommodityQueryFacade
 from ditto_application.queries.dataset_coverage import DatasetCoverageQueryFacade
 from ditto_application.queries.derived import DerivedQueryFacade
 from ditto_application.queries.evaluation import FactorEvaluationFacade
+from ditto_application.queries.factor_evaluation_runs import (
+    FactorEvaluationRunQueryService,
+)
 from ditto_application.queries.forward_return_service import ForwardReturnService
 from ditto_application.queries.fundamental import FundamentalQueryFacade
 from ditto_application.queries.futures import FuturesQueryFacade
@@ -200,6 +210,27 @@ class AppMarketQueryProvider(Provider):
                 artifact_root=Path(settings.data_root),
             ),
             forward_return_service=forward_return_service,
+        )
+
+    @provide
+    def factor_evaluation_run_query(
+        self,
+        store: SQLiteFactorEvaluationRunStore,
+    ) -> FactorEvaluationRunQueryService:
+        """已保存评价运行的精确读取（不触发计算）."""
+        return FactorEvaluationRunQueryService(store)
+
+    @provide
+    def create_factor_evaluation_run(
+        self,
+        facade: FactorEvaluationFacade,
+        store: SQLiteFactorEvaluationRunStore,
+    ) -> CreateFactorEvaluationRun:
+        """显式评价运行创建进程 — 真实评估 + 失败不留假工件."""
+        return CreateFactorEvaluationRun(
+            facade=facade,
+            store=store,
+            clock=lambda: datetime.now(UTC),
         )
 
     @provide

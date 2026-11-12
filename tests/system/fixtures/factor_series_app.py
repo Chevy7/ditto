@@ -1,10 +1,12 @@
 """Real evaluation-stack factor chart fixture over a seeded isolated store.
 
-Charts under test are computed at read time by the production query path:
-derived factor artifact (seeded through the production catalog/persistence
-services) + ETF bars (seeded parquet) feed ``FactorEvaluator.evaluate_series``
-over ``ForwardReturnService``. Prices are engineered so the factor rank
-predicts forward returns (positive IC with quantile monotonicity).
+Charts under test read saved evaluation-run artifacts created by the real
+POST path: derived factor artifact (seeded through the production
+catalog/persistence services) + ETF bars (seeded parquet) feed
+``FactorEvaluator.evaluate_series`` over ``ForwardReturnService``. Prices are
+engineered so the factor rank predicts forward returns (positive IC with
+quantile monotonicity). A second catalog-only factor (no materialized
+partitions) exercises the MATERIALIZED_INPUT_MISSING fail-closed journey.
 """
 
 from __future__ import annotations
@@ -52,6 +54,7 @@ os.environ.update(
 )
 
 FACTOR_ID = "fx-momentum-20"
+EMPTY_FACTOR_ID = "fx-empty-window"
 START_DATE = "2026-01-05"
 END_DATE = "2026-04-24"
 
@@ -122,6 +125,81 @@ def _factor_frame() -> pl.DataFrame:
     return pl.DataFrame(rows).sort(["instrument_id", "trade_date"])
 
 
+def _seed_factor(
+    catalog: DerivedCatalogService,
+    persistence: ArtifactPersistenceService,
+    *,
+    derived_id: str,
+    with_partitions: bool,
+) -> None:
+    """Seed one published factor; catalog-only factors keep zero partitions."""
+    spec = DerivedSpecRecord(
+        derived_id=derived_id,
+        version=1,
+        role="factor",
+        materialization_profile="series",
+        spec_hash="f" * 64,
+        spec_json={
+            "factor_id": derived_id,
+            "description": "fixture momentum-like rank factor",
+        },
+        created_at="2026-04-25T00:00:00Z",
+    )
+    catalog.save_spec(spec)
+    catalog.save_version(
+        DerivedVersionRecord(
+            derived_id=derived_id,
+            version=1,
+            status="published",
+            engine_version="fixture-v1",
+            is_online=False,
+            is_primary=True,
+            created_at="2026-04-25T00:00:00Z",
+            updated_at=None,
+        ),
+    )
+    factor_frame = _factor_frame()
+    catalog.save_state(
+        DerivedStateRecord(
+            derived_id=derived_id,
+            active_version=1,
+            coverage_start=START_DATE,
+            coverage_end=END_DATE,
+            watermark=END_DATE,
+            latest_run_id="fx-seed-run-1",
+            latest_run_status="succeeded",
+            total_rows=factor_frame.height if with_partitions else 0,
+            updated_at="2026-04-25T00:00:00Z",
+        ),
+    )
+    if not with_partitions:
+        return
+    partitions = persistence.write_durable_partitions(
+        spec=spec,
+        time_key="trade_date",
+        run_id="fx-seed-run-1",
+        frame=factor_frame,
+        request_start=START_DATE,
+        request_end=END_DATE,
+    )
+    catalog.save_checkpoints(
+        tuple(
+            DerivedCheckpointRecord(
+                derived_id=derived_id,
+                version=1,
+                partition_key=partition.partition_key,
+                status=DerivedCheckpointStatus.COMPLETE,
+                rows_written=partition.row_count,
+                checksum=partition.checksum,
+                error_message=None,
+                started_at="2026-04-25T00:00:00Z",
+                completed_at="2026-04-25T00:00:00Z",
+            )
+            for partition in partitions
+        )
+    )
+
+
 def _seed() -> None:
     create_fresh_runtime(_state)
     pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
@@ -163,69 +241,10 @@ def _seed() -> None:
         catalog = container.get(DerivedCatalogService)
     finally:
         container.close()
-    spec = DerivedSpecRecord(
-        derived_id=FACTOR_ID,
-        version=1,
-        role="factor",
-        materialization_profile="series",
-        spec_hash="f" * 64,
-        spec_json={
-            "factor_id": FACTOR_ID,
-            "description": "fixture momentum-like rank factor",
-        },
-        created_at="2026-04-25T00:00:00Z",
-    )
-    catalog.save_spec(spec)
-    catalog.save_version(
-        DerivedVersionRecord(
-            derived_id=FACTOR_ID,
-            version=1,
-            status="published",
-            engine_version="fixture-v1",
-            is_online=False,
-            is_primary=True,
-            created_at="2026-04-25T00:00:00Z",
-            updated_at=None,
-        ),
-    )
-    factor_frame = _factor_frame()
-    catalog.save_state(
-        DerivedStateRecord(
-            derived_id=FACTOR_ID,
-            active_version=1,
-            coverage_start=START_DATE,
-            coverage_end=END_DATE,
-            watermark=END_DATE,
-            latest_run_id="fx-seed-run-1",
-            latest_run_status="succeeded",
-            total_rows=factor_frame.height,
-            updated_at="2026-04-25T00:00:00Z",
-        ),
-    )
     persistence = ArtifactPersistenceService(artifact_root=_state)
-    partitions = persistence.write_durable_partitions(
-        spec=spec,
-        time_key="trade_date",
-        run_id="fx-seed-run-1",
-        frame=factor_frame,
-        request_start=START_DATE,
-        request_end=END_DATE,
-    )
-    catalog.save_checkpoints(
-        tuple(
-            DerivedCheckpointRecord(
-                derived_id=FACTOR_ID,
-                version=1,
-                partition_key=partition.partition_key,
-                status=DerivedCheckpointStatus.COMPLETE,
-                rows_written=partition.row_count,
-                checksum=partition.checksum,
-                error_message=None,
-                started_at="2026-04-25T00:00:00Z",
-                completed_at="2026-04-25T00:00:00Z",
-            )
-            for partition in partitions
-        )
+    _seed_factor(catalog, persistence, derived_id=FACTOR_ID, with_partitions=True)
+    _seed_factor(
+        catalog, persistence, derived_id=EMPTY_FACTOR_ID, with_partitions=False
     )
 
 

@@ -12,6 +12,7 @@ __all__ = [
     "DerivedValidationError",
     "DerivedVersionError",
     "EvaluationError",
+    "EvaluationRunIntegrityError",
     "FactorValidationError",
     "FeatureStorageError",
     "FeaturesError",
@@ -33,6 +34,17 @@ class MaterializationError(FeaturesError):
 
 class EvaluationError(FeaturesError):
     """因子评估失败."""
+
+
+class EvaluationRunIntegrityError(EvaluationError):
+    """已保存评价运行工件不可解码或内容寻址被破坏（fail closed）."""
+
+    def __init__(self, message: str, *, run_id: str | None = None) -> None:
+        self.run_id = run_id
+        details: dict[str, object] | None = (
+            {"run_id": run_id} if run_id is not None else None
+        )
+        super().__init__(message, details=details)
 
 
 class FactorValidationError(FeaturesError):

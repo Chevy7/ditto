@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { FactorEvaluationSeriesResponse } from "../api/factor-series";
+import type { FactorEvaluationSeriesResponse } from "./factor-series-mapping";
 import { heatmapBucket, icSeries, monthlyIcRows, quantileSeries } from "./factor-series-mapping";
 
 const RESPONSE: FactorEvaluationSeriesResponse = {

@@ -222,6 +222,7 @@ class TestStorageProviderWiring:
             "derived_catalog_writer",
             "derived_catalog_service",
             "derived_query_service",
+            "factor_evaluation_run_store",
         }
         assert expected == provide_methods
 

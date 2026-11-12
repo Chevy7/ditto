@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 51fbd92ef860afc1d7423599366efb10446c0866dbbff61980b764fe5fc739a6
+ * Schema SHA-256: e4389a508056dcf40893ca6af9b2ee0b7201ada70f63c4843ff61d2d435fa50a
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -3437,6 +3437,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/research/factors/{factor_id}/evaluation-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Factor Evaluation Runs
+         * @description List saved evaluation runs for one factor; missing artifacts stay empty.
+         *
+         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
+         */
+        get: operations["research_list_factor_evaluation_runs"];
+        put?: never;
+        /**
+         * Create Factor Evaluation Run
+         * @description Explicitly evaluate one factor once and save the complete run artifact.
+         *
+         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
+         */
+        post: operations["research_create_factor_evaluation_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/factors/{factor_id}/evaluation-runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Factor Evaluation Run
+         * @description Read one saved run's series and summary exactly as stored.
+         *
+         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
+         */
+        get: operations["research_get_factor_evaluation_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/research/factors/{factor_id}/evaluation-series": {
         parameters: {
             query?: never;
@@ -3446,7 +3496,12 @@ export interface paths {
         };
         /**
          * Get Research Factor Evaluation Series
-         * @description Per-date factor evaluation series computed at read time (research only).
+         * @description Per-date series computed at read time (deprecated; prefer saved runs).
+         *
+         *     Reads still compute forward returns on demand for legacy callers. New
+         *     consumers must create an explicit evaluation run via
+         *     ``POST /research/factors/{factor_id}/evaluation-runs`` and read the saved
+         *     artifact from ``GET /research/factors/{factor_id}/evaluation-runs``.
          *
          *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
          */
@@ -4976,6 +5031,30 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[FactorEvaluationRunDetailResponse] */
+        APIResponse_FactorEvaluationRunDetailResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["FactorEvaluationRunDetailResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[FactorEvaluationRunSummaryResponse] */
+        APIResponse_FactorEvaluationRunSummaryResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["FactorEvaluationRunSummaryResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[FactorEvaluationSeriesResponse] */
         APIResponse_FactorEvaluationSeriesResponse_: {
             /** @description 响应数据 */
@@ -6287,6 +6366,21 @@ export interface components {
              * @description 响应数据
              */
             data: string[];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[tuple[FactorEvaluationRunSummaryResponse, ...]] */
+        APIResponse_tuple_FactorEvaluationRunSummaryResponse__________: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["FactorEvaluationRunSummaryResponse"][];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -9007,6 +9101,84 @@ export interface components {
             strategy_version?: number | null;
         };
         /**
+         * CreateFactorEvaluationRunBody
+         * @description Explicit evaluation-run creation body.
+         *
+         *     Pins the sample identity (dataset/snapshot/universe/cost) plus the
+         *     evaluation options; the effective window and factor version come from
+         *     the saved run, not from this request.
+         */
+        CreateFactorEvaluationRunBody: {
+            /**
+             * Adj
+             * @description 复权类型
+             * @default none
+             * @enum {string}
+             */
+            adj: "none" | "qfq" | "hfq";
+            /**
+             * Asset Class
+             * @description 资产类别
+             * @default etf
+             * @enum {string}
+             */
+            asset_class: "stock" | "etf";
+            /**
+             * Catalog Snapshot Id
+             * @description 绑定的目录快照标识(样本身份)
+             */
+            catalog_snapshot_id: string;
+            /**
+             * Cost Bps
+             * @description 换手成本(bps)
+             * @default 0
+             */
+            cost_bps: number;
+            /**
+             * Dataset Id
+             * @description 评估使用的数据集标识(样本身份)
+             */
+            dataset_id: string;
+            /**
+             * End Date
+             * @description 评估结束日(含)
+             */
+            end_date?: string | null;
+            /**
+             * Holding Period
+             * @description 前向收益持有期(交易日)
+             * @default 5
+             */
+            holding_period: number;
+            /**
+             * N Quantiles
+             * @description 分位组数
+             * @default 5
+             */
+            n_quantiles: number;
+            /**
+             * Rolling Ir Window
+             * @description 滚动 IR 窗口(交易日)
+             * @default 20
+             */
+            rolling_ir_window: number;
+            /**
+             * Start Date
+             * @description 评估起始日(含)
+             */
+            start_date?: string | null;
+            /**
+             * Universe
+             * @description 评估 universe 标识(样本身份)
+             */
+            universe: string;
+            /**
+             * Version
+             * @description 衍生 artifact 版本(缺省解析离线版本)
+             */
+            version?: number | null;
+        };
+        /**
          * CreateManualAccountBody
          * @description Create one permanently MANUAL account identity.
          */
@@ -11671,8 +11843,123 @@ export interface components {
             start_date: string;
         };
         /**
+         * FactorEvaluationRunDetailResponse
+         * @description Saved series + summary for one evaluation run, read back as stored.
+         */
+        FactorEvaluationRunDetailResponse: {
+            /**
+             * Adj
+             * @enum {string}
+             */
+            adj: "none" | "qfq" | "hfq";
+            /**
+             * Asset Class
+             * @enum {string}
+             */
+            asset_class: "stock" | "etf";
+            /** Catalog Snapshot Id */
+            catalog_snapshot_id: string;
+            /** Cost Bps */
+            cost_bps: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Dataset Id */
+            dataset_id: string;
+            /** Factor Id */
+            factor_id: string;
+            /** Factor Version */
+            factor_version: number;
+            /** Holding Period */
+            holding_period: number;
+            ic_summary: components["schemas"]["ICSummaryResponse"];
+            /** Label Definition */
+            label_definition: string;
+            /** N Dates */
+            n_dates: number;
+            /** N Quantiles */
+            n_quantiles: number;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /** Rolling Ir Window */
+            rolling_ir_window: number;
+            /** Run Id */
+            run_id: string;
+            series: components["schemas"]["FactorEvaluationSeriesResponse"];
+            /** Universe */
+            universe: string;
+        };
+        /**
+         * FactorEvaluationRunSummaryResponse
+         * @description API summary of one saved evaluation run (identity + saved stats).
+         */
+        FactorEvaluationRunSummaryResponse: {
+            /**
+             * Adj
+             * @enum {string}
+             */
+            adj: "none" | "qfq" | "hfq";
+            /**
+             * Asset Class
+             * @enum {string}
+             */
+            asset_class: "stock" | "etf";
+            /** Catalog Snapshot Id */
+            catalog_snapshot_id: string;
+            /** Cost Bps */
+            cost_bps: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Dataset Id */
+            dataset_id: string;
+            /** Factor Id */
+            factor_id: string;
+            /** Factor Version */
+            factor_version: number;
+            /** Holding Period */
+            holding_period: number;
+            /** Label Definition */
+            label_definition: string;
+            /** N Dates */
+            n_dates: number;
+            /** N Quantiles */
+            n_quantiles: number;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /** Rolling Ir Window */
+            rolling_ir_window: number;
+            /** Run Id */
+            run_id: string;
+            /** Universe */
+            universe: string;
+        };
+        /**
          * FactorEvaluationSeriesResponse
-         * @description Per-date factor evaluation series computed at read time (research only).
+         * @description Per-date factor evaluation series columns.
+         *
+         *     Shared by the deprecated read-time-compute endpoint and the saved
+         *     evaluation-run artifact readback (byte-stable as stored).
          *
          *     前向收益使用 look-ahead 数据：生产环境 fail closed，仅研究/测试环境可用。
          */
@@ -12768,6 +13055,24 @@ export interface components {
         HttpTuple_SelectionFieldRequirementBody_: components["schemas"]["SelectionFieldRequirementBody"][];
         HttpTuple_SelectionInstrumentRequest_: components["schemas"]["SelectionInstrumentRequest"][];
         HttpTuple_str_: string[];
+        /**
+         * ICSummaryResponse
+         * @description IC time-series statistical summary saved with one evaluation run.
+         */
+        ICSummaryResponse: {
+            /** Icir */
+            icir: number;
+            /** Mean */
+            mean: number;
+            /** P Value */
+            p_value: number;
+            /** Std */
+            std: number;
+            /** T Stat */
+            t_stat: number;
+            /** Win Rate */
+            win_rate: number;
+        };
         /**
          * ImpactModel
          * @description 冲击成本模型枚举。
@@ -31505,6 +31810,278 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_FactorDiagnosticsResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_list_factor_evaluation_runs: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                factor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_tuple_FactorEvaluationRunSummaryResponse__________"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_create_factor_evaluation_run: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                factor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFactorEvaluationRunBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_FactorEvaluationRunSummaryResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_get_factor_evaluation_run: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                factor_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_FactorEvaluationRunDetailResponse_"];
                 };
             };
             /** @description Bad request */

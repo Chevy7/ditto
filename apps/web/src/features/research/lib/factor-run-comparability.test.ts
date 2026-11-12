@@ -1,0 +1,75 @@
+import type { FactorEvaluationRunSummary } from "../api/factor-evaluation-runs";
+import { partitionRunsByComparability, RUN_CALIBER_AXES, runCaliberFacts } from "./factor-run-comparability";
+
+function run(overrides: Partial<FactorEvaluationRunSummary> = {}): FactorEvaluationRunSummary {
+	return {
+		runId: `factor-evaluation:sha256:${overrides.runId ?? "a".repeat(64)}`,
+		factorId: "fx-momentum-20",
+		factorVersion: 1,
+		periodStart: "2026-01-05",
+		periodEnd: "2026-02-13",
+		holdingPeriod: 5,
+		nQuantiles: 5,
+		rollingIrWindow: 20,
+		assetClass: "etf",
+		adj: "none",
+		datasetId: "dataset-fx",
+		catalogSnapshotId: "snap-fx",
+		universe: "etf-fixture",
+		costBps: 0,
+		labelDefinition: "factor-evaluation.label.forward_return.close_to_close.v1",
+		nDates: 30,
+		createdAt: "2026-11-12T09:30:00Z",
+		...overrides,
+	};
+}
+
+describe("factor run comparability", () => {
+	it("exposes the ticket 750 caliber axes", () => {
+		expect(RUN_CALIBER_AXES).toEqual(["assetPool", "timeSample", "returnDefinition", "labelVersion", "costPolicy"]);
+	});
+
+	it("keeps five-axis identical runs as members anchored on selection order", () => {
+		const first = run();
+		const second = run({ runId: "b".repeat(64) });
+		const partition = partitionRunsByComparability([first, second]);
+		expect(partition.anchorRunId).toBe(first.runId);
+		expect(partition.members).toEqual([first.runId, second.runId]);
+		expect(partition.excluded).toEqual([]);
+	});
+
+	it("splits runs differing on return definition and pool with per-axis reasons", () => {
+		const anchor = run();
+		const otherHolding = run({ runId: "b".repeat(64), holdingPeriod: 10 });
+		const otherUniverse = run({ runId: "c".repeat(64), universe: "etf-other" });
+		const partition = partitionRunsByComparability([anchor, otherHolding, otherUniverse]);
+		expect(partition.members).toEqual([anchor.runId]);
+		expect(partition.excluded).toHaveLength(2);
+		const holdingExcluded = partition.excluded[0]!;
+		expect(holdingExcluded.runId).toBe(otherHolding.runId);
+		expect(holdingExcluded.reasons[0]).toContain("收益定义");
+		expect(partition.excluded[1]?.reasons[0]).toContain("池");
+	});
+
+	it("treats different evaluation windows as incompatible time samples", () => {
+		const anchor = run();
+		const later = run({ runId: "b".repeat(64), periodStart: "2026-03-02", periodEnd: "2026-04-10" });
+		const partition = partitionRunsByComparability([anchor, later]);
+		expect(partition.members).toEqual([anchor.runId]);
+		expect(partition.excluded[0]?.reasons[0]).toContain("时间样本");
+	});
+
+	it("returns an honest empty partition without an anchor", () => {
+		const partition = partitionRunsByComparability([]);
+		expect(partition.anchorRunId).toBeNull();
+		expect(partition.members).toEqual([]);
+		expect(partition.facts).toEqual([]);
+	});
+
+	it("carries the label version axis explicitly from the saved identity", () => {
+		const facts = runCaliberFacts(run());
+		expect(facts.values.labelVersion).toBe("factor-evaluation.label.forward_return.close_to_close.v1");
+		expect(facts.values.assetPool).toBe("etf · etf-fixture");
+		expect(facts.values.costPolicy).toBe("0 bps");
+	});
+});

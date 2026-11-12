@@ -188,7 +188,14 @@ async def get_research_factor_evaluation_series(
     facade: Annotated[FactorEvaluationFacade, FromComponent()],
     query: Annotated[EvaluationSeriesQuery, Query()],
 ) -> APIResponse[FactorEvaluationSeriesResponse]:
-    """Per-date factor evaluation series computed at read time (research only)."""
+    """
+    Per-date series computed at read time (deprecated; prefer saved runs).
+
+    Reads still compute forward returns on demand for legacy callers. New
+    consumers must create an explicit evaluation run via
+    ``POST /research/factors/{factor_id}/evaluation-runs`` and read the saved
+    artifact from ``GET /research/factors/{factor_id}/evaluation-runs``.
+    """
     series = await run_blocking(
         facade.evaluate_series,
         factor_id,

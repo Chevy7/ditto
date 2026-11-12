@@ -16,7 +16,7 @@
   "counts": {
     "DEFER/PLANNED": 1,
     "EQUIVALENT/IMPLEMENTED": 6,
-    "IMPLEMENT/IMPLEMENTED": 39
+    "IMPLEMENT/IMPLEMENTED": 42
   },
   "approval_required": {
     "status": "APPROVED",
@@ -1482,6 +1482,204 @@
             "minLength": 64,
             "maxLength": 64,
             "title": "Registry Hash"
+          }
+        },
+        {
+          "name": "X-Ditto-API-Contract-Version",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "const": "v1",
+            "type": "string",
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "title": "X-Ditto-Api-Contract-Version"
+          }
+        }
+      ],
+      "maturity": "experimental"
+    },
+    {
+      "operation_id": "research_list_factor_evaluation_runs",
+      "method": "GET",
+      "path": "/api/v1/research/factors/{factor_id}/evaluation-runs",
+      "request_body_schema": null,
+      "responses": {
+        "200": {
+          "$ref": "#/components/schemas/APIResponse_tuple_FactorEvaluationRunSummaryResponse__________"
+        },
+        "400": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "403": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "404": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "409": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "422": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "500": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "default": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        }
+      },
+      "parameters": [
+        {
+          "name": "factor_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Factor Id"
+          }
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "maximum": 100,
+            "minimum": 1,
+            "default": 20,
+            "title": "Limit"
+          }
+        },
+        {
+          "name": "X-Ditto-API-Contract-Version",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "const": "v1",
+            "type": "string",
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "title": "X-Ditto-Api-Contract-Version"
+          }
+        }
+      ],
+      "maturity": "experimental"
+    },
+    {
+      "operation_id": "research_create_factor_evaluation_run",
+      "method": "POST",
+      "path": "/api/v1/research/factors/{factor_id}/evaluation-runs",
+      "request_body_schema": {
+        "$ref": "#/components/schemas/CreateFactorEvaluationRunBody"
+      },
+      "responses": {
+        "201": {
+          "$ref": "#/components/schemas/APIResponse_FactorEvaluationRunSummaryResponse_"
+        },
+        "400": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "403": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "404": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "409": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "422": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "500": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "default": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        }
+      },
+      "parameters": [
+        {
+          "name": "factor_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Factor Id"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Idempotency-Key"
+          }
+        },
+        {
+          "name": "X-Ditto-API-Contract-Version",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "const": "v1",
+            "type": "string",
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "title": "X-Ditto-Api-Contract-Version"
+          }
+        }
+      ],
+      "maturity": "experimental"
+    },
+    {
+      "operation_id": "research_get_factor_evaluation_run",
+      "method": "GET",
+      "path": "/api/v1/research/factors/{factor_id}/evaluation-runs/{run_id}",
+      "request_body_schema": null,
+      "responses": {
+        "200": {
+          "$ref": "#/components/schemas/APIResponse_FactorEvaluationRunDetailResponse_"
+        },
+        "400": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "403": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "404": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "409": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "422": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "500": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "default": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        }
+      },
+      "parameters": [
+        {
+          "name": "factor_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Factor Id"
+          }
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Run Id"
           }
         },
         {
@@ -3898,6 +4096,38 @@
       "controversy_topic": null
     },
     {
+      "operation_id": "research_create_factor_evaluation_run",
+      "design_method": "POST",
+      "design_path": "/api/v1/research/factors/{factor_id}/evaluation-runs",
+      "disposition": "IMPLEMENT",
+      "runtime_method": "POST",
+      "runtime_path": "/api/v1/research/factors/{factor_id}/evaluation-runs",
+      "equivalent_operation_id": null,
+      "implementation_state": "IMPLEMENTED",
+      "closing_task": null,
+      "dod": [
+        10,
+        17
+      ],
+      "reason": "Runtime-only personal-workstation addition (ticket 749): explicitly evaluate one materialized factor once and save the complete content-addressed run artifact; no new research platform.",
+      "origins": [
+        "PERSONAL_QUANT_WORKSTATION",
+        "RUNTIME_ONLY"
+      ],
+      "contracts": {
+        "request_identity": "CreateFactorEvaluationRunBody with evaluation window, holding_period/n_quantiles/rolling_ir_window/asset_class/adj, and non-empty dataset_id, catalog_snapshot_id, universe plus cost_bps; factor version resolves server-side when omitted.",
+        "response_dto": "APIResponse[FactorEvaluationRunSummaryResponse] with run_id factor-evaluation:sha256:{hash}, effective period, return definition, sample identity, n_dates, and created_at.",
+        "error_codes": "201 on create and exact replay; 422 MATERIALIZED_INPUT_MISSING, ARTIFACT_READ_REFUSED, EVALUATION_WINDOW_EMPTY, EVALUATION_IDENTITY_INVALID, IDEMPOTENCY_KEY_INVALID, IDEMPOTENCY_KEY_REUSED.",
+        "idempotency": "Required Idempotency-Key header via mutation_idempotency plus content-addressed run identity; duplicate identical submissions converge on the same run.",
+        "revision_etag": "run_id is the SHA-256 of the canonical request identity; saved runs are immutable, no ETag.",
+        "maturity": "experimental"
+      },
+      "page_consumers": [
+        "Factor detail evaluation run workbench"
+      ],
+      "controversy_topic": null
+    },
+    {
       "operation_id": "research_get_experiment",
       "design_method": "GET",
       "design_path": "/api/v1/research/experiments/{experiment_id}",
@@ -4007,6 +4237,38 @@
         "Review selection/exposure evidence"
       ],
       "controversy_topic": "aggregate-selection-evidence"
+    },
+    {
+      "operation_id": "research_get_factor_evaluation_run",
+      "design_method": "GET",
+      "design_path": "/api/v1/research/factors/{factor_id}/evaluation-runs/{run_id}",
+      "disposition": "IMPLEMENT",
+      "runtime_method": "GET",
+      "runtime_path": "/api/v1/research/factors/{factor_id}/evaluation-runs/{run_id}",
+      "equivalent_operation_id": null,
+      "implementation_state": "IMPLEMENTED",
+      "closing_task": null,
+      "dod": [
+        10,
+        17
+      ],
+      "reason": "Runtime-only personal-workstation addition (ticket 749): read one saved run's series and summary exactly as stored (byte-stable readback of the persisted artifact).",
+      "origins": [
+        "PERSONAL_QUANT_WORKSTATION",
+        "RUNTIME_ONLY"
+      ],
+      "contracts": {
+        "request_identity": "factor_id plus run_id path parameters.",
+        "response_dto": "APIResponse[FactorEvaluationRunDetailResponse] with identity summary, ICSummaryResponse, and FactorEvaluationSeriesResponse series columns as stored.",
+        "error_codes": "404 for unknown or cross-factor run ids; read-only otherwise.",
+        "idempotency": "Read-only; no mutation key.",
+        "revision_etag": "run_id plus stored payload hash pin content; immutable, no ETag.",
+        "maturity": "experimental"
+      },
+      "page_consumers": [
+        "Factor detail evaluation run workbench"
+      ],
+      "controversy_topic": null
     },
     {
       "operation_id": "research_get_research_judgment",
@@ -4181,6 +4443,38 @@
       "page_consumers": [
         "Experiment validation",
         "Review hard gates"
+      ],
+      "controversy_topic": null
+    },
+    {
+      "operation_id": "research_list_factor_evaluation_runs",
+      "design_method": "GET",
+      "design_path": "/api/v1/research/factors/{factor_id}/evaluation-runs",
+      "disposition": "IMPLEMENT",
+      "runtime_method": "GET",
+      "runtime_path": "/api/v1/research/factors/{factor_id}/evaluation-runs",
+      "equivalent_operation_id": null,
+      "implementation_state": "IMPLEMENTED",
+      "closing_task": null,
+      "dod": [
+        10,
+        17
+      ],
+      "reason": "Runtime-only personal-workstation addition (ticket 749): list one factor's saved evaluation runs newest first; reads saved artifacts only and never computes forward returns.",
+      "origins": [
+        "PERSONAL_QUANT_WORKSTATION",
+        "RUNTIME_ONLY"
+      ],
+      "contracts": {
+        "request_identity": "factor_id path plus optional limit 1..100.",
+        "response_dto": "APIResponse[tuple[FactorEvaluationRunSummaryResponse, ...]]; empty list is the honest no-artifact state.",
+        "error_codes": "200 always for a known factor; read-only.",
+        "idempotency": "Read-only; no mutation key.",
+        "revision_etag": "Each row carries its immutable run_id; no collection ETag.",
+        "maturity": "experimental"
+      },
+      "page_consumers": [
+        "Factor detail evaluation run workbench"
       ],
       "controversy_topic": null
     },

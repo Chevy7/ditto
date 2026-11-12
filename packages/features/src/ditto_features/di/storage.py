@@ -12,6 +12,9 @@ from ditto_features.storage.sqlite.derived import (
     SQLiteDerivedCatalogReader,
     SQLiteDerivedCatalogWriter,
 )
+from ditto_features.storage.sqlite.evaluation_run_store import (
+    SQLiteFactorEvaluationRunStore,
+)
 
 __all__ = ["FeaturesStorageProvider"]
 
@@ -63,3 +66,13 @@ class FeaturesStorageProvider(Provider):
                 artifact_root=data_root,
             ),
         )
+
+    @provide
+    def factor_evaluation_run_store(
+        self,
+        sqlite_client: SQLiteClient,
+    ) -> SQLiteFactorEvaluationRunStore:
+        """Provide append-only factor evaluation run persistence."""
+        store = SQLiteFactorEvaluationRunStore(sqlite_client)
+        store.init_schema()
+        return store

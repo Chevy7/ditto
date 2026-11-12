@@ -17,6 +17,7 @@ __all__ = [
     "CandidateSelectionPageResponse",
     "CandidateSelectionReceiptResponse",
     "CandidateSelectionRequest",
+    "CreateFactorEvaluationRunBody",
     "ExperimentArtifactResponse",
     "ExperimentCandidateResponse",
     "ExperimentComparisonResponse",
@@ -38,9 +39,12 @@ __all__ = [
     "ExperimentSummaryResponse",
     "FactorDescriptorResponse",
     "FactorDiagnosticsResponse",
+    "FactorEvaluationRunDetailResponse",
+    "FactorEvaluationRunSummaryResponse",
     "FactorEvaluationSeriesResponse",
     "HoldoutEvaluationReceiptResponse",
     "HoldoutEvaluationRequest",
+    "ICSummaryResponse",
     "MonthlyIcCell",
     "NodeDescriptorResponse",
     "QuantileNavColumn",
@@ -521,7 +525,10 @@ class FactorDiagnosticsResponse(BaseModel):
 
 class FactorEvaluationSeriesResponse(BaseModel):
     """
-    Per-date factor evaluation series computed at read time (research only).
+    Per-date factor evaluation series columns.
+
+    Shared by the deprecated read-time-compute endpoint and the saved
+    evaluation-run artifact readback (byte-stable as stored).
 
     前向收益使用 look-ahead 数据：生产环境 fail closed，仅研究/测试环境可用。
     """
@@ -562,6 +569,102 @@ class MonthlyIcCell(BaseModel):
     month: int
     mean_ic: float | None
     days: int
+
+
+class CreateFactorEvaluationRunBody(BaseModel):
+    """
+    Explicit evaluation-run creation body.
+
+    Pins the sample identity (dataset/snapshot/universe/cost) plus the
+    evaluation options; the effective window and factor version come from
+    the saved run, not from this request.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    version: int | None = Field(
+        default=None, ge=1, description="衍生 artifact 版本(缺省解析离线版本)"
+    )
+    start_date: date | None = Field(default=None, description="评估起始日(含)")
+    end_date: date | None = Field(default=None, description="评估结束日(含)")
+    holding_period: int = Field(
+        default=5, ge=1, le=60, description="前向收益持有期(交易日)"
+    )
+    n_quantiles: int = Field(default=5, ge=2, le=10, description="分位组数")
+    rolling_ir_window: int = Field(
+        default=20, ge=2, le=250, description="滚动 IR 窗口(交易日)"
+    )
+    asset_class: Literal["stock", "etf"] = Field(default="etf", description="资产类别")
+    adj: Literal["none", "qfq", "hfq"] = Field(default="none", description="复权类型")
+    dataset_id: str = Field(min_length=1, description="评估使用的数据集标识(样本身份)")
+    catalog_snapshot_id: str = Field(
+        min_length=1, description="绑定的目录快照标识(样本身份)"
+    )
+    universe: str = Field(min_length=1, description="评估 universe 标识(样本身份)")
+    cost_bps: float = Field(default=0.0, ge=0.0, description="换手成本(bps)")
+
+
+class ICSummaryResponse(BaseModel):
+    """IC time-series statistical summary saved with one evaluation run."""
+
+    model_config = ConfigDict(frozen=True)
+
+    mean: float
+    std: float
+    icir: float
+    t_stat: float
+    p_value: float
+    win_rate: float
+
+
+class FactorEvaluationRunSummaryResponse(BaseModel):
+    """API summary of one saved evaluation run (identity + saved stats)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    run_id: str
+    factor_id: str
+    factor_version: int
+    period_start: date
+    period_end: date
+    holding_period: int
+    n_quantiles: int
+    rolling_ir_window: int
+    asset_class: Literal["stock", "etf"]
+    adj: Literal["none", "qfq", "hfq"]
+    dataset_id: str
+    catalog_snapshot_id: str
+    universe: str
+    cost_bps: float
+    label_definition: str
+    n_dates: int
+    created_at: datetime
+
+
+class FactorEvaluationRunDetailResponse(BaseModel):
+    """Saved series + summary for one evaluation run, read back as stored."""
+
+    model_config = ConfigDict(frozen=True)
+
+    run_id: str
+    factor_id: str
+    factor_version: int
+    period_start: date
+    period_end: date
+    holding_period: int
+    n_quantiles: int
+    rolling_ir_window: int
+    asset_class: Literal["stock", "etf"]
+    adj: Literal["none", "qfq", "hfq"]
+    dataset_id: str
+    catalog_snapshot_id: str
+    universe: str
+    cost_bps: float
+    label_definition: str
+    n_dates: int
+    created_at: datetime
+    ic_summary: ICSummaryResponse
+    series: FactorEvaluationSeriesResponse
 
 
 class CandidateSelectionRequest(BaseModel):

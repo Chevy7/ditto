@@ -1,0 +1,432 @@
+"""
+Immutable content-addressed factor evaluation run records.
+
+One saved evaluation run pins the exact identity that produced its series
+(factor artifact version, effective evaluation window, data sample identity,
+and return definition) plus the complete per-date series the evaluator
+already computed. Reopening a run later never re-evaluates: the stored
+payload is the artifact.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import cast
+
+import orjson
+import polars as pl
+
+from ditto_features.evaluation.r3_diagnostics_identity import (
+    R3FactorDiagnosticsProvenance,
+)
+from ditto_features.evaluation.report import ICSummary
+from ditto_features.evaluation.series import FactorEvaluationSeries
+
+__all__ = [
+    "FACTOR_EVALUATION_LABEL_DEFINITION_V1",
+    "FactorEvaluationRunRecord",
+    "MonthlyIcObservation",
+    "QuantileNavPath",
+]
+
+FACTOR_EVALUATION_LABEL_DEFINITION_V1 = (
+    "factor-evaluation.label.forward_return.close_to_close.v1"
+)
+"""Label identity of the ``evaluate_series`` forward-return producer.
+
+Versioned semantics: the forward return at session ``D`` is
+``close[D + holding_period] / close[D] - 1`` computed by the app-layer
+forward-return service (asset class and adjustment carried by the run's
+return definition). Bumping this string is a label-semantics change and
+therefore a comparability break against older runs.
+"""
+
+_SCHEMA_VERSION = 1
+_RUN_ID_PREFIX = "factor-evaluation:sha256:"
+_MONTHS_PER_YEAR = 12
+
+
+def _text(value: object, *, field_name: str) -> str:
+    if type(value) is not str or not value or value != value.strip():
+        raise ValueError(f"{field_name} must be a non-empty unpadded string")
+    return value
+
+
+def _bounded_int(value: object, *, field_name: str, minimum: int) -> int:
+    if type(value) is not int or value < minimum:
+        raise ValueError(f"{field_name} must be an integer >= {minimum}")
+    return value
+
+
+def _float_series(
+    value: object,
+    *,
+    field_name: str,
+    expected_length: int,
+) -> tuple[float | None, ...]:
+    if not isinstance(value, tuple):
+        raise ValueError(f"{field_name} must be a tuple of floats or nulls")
+    items = tuple(cast("tuple[object, ...]", value))
+    if len(items) != expected_length:
+        raise ValueError(
+            f"{field_name} must align with the trade-date axis length",
+        )
+    typed: list[float | None] = []
+    for item in items:
+        if item is None:
+            typed.append(None)
+        elif type(item) is float:
+            typed.append(item)
+        elif type(item) is int and not isinstance(item, bool):
+            typed.append(float(item))
+        else:
+            raise ValueError(f"{field_name} must contain only floats or nulls")
+    return tuple(typed)
+
+
+@dataclass(frozen=True, slots=True)
+class QuantileNavPath:
+    """Cumulative NAV path for one quantile group on the shared date axis."""
+
+    quantile: int
+    nav: tuple[float | None, ...]
+
+    def __post_init__(self) -> None:
+        """Validate the quantile ordinal (NAV alignment checked by owner)."""
+        _bounded_int(self.quantile, field_name="quantile", minimum=1)
+
+
+@dataclass(frozen=True, slots=True)
+class MonthlyIcObservation:
+    """Monthly IC aggregation cell (year, month, mean IC, observation days)."""
+
+    year: int
+    month: int
+    mean_ic: float | None
+    days: int
+
+    def __post_init__(self) -> None:
+        """Validate the calendar cell shape."""
+        _bounded_int(self.year, field_name="year", minimum=1)
+        if type(self.month) is not int or not 1 <= self.month <= _MONTHS_PER_YEAR:
+            raise ValueError("month must be within 1..12")
+        _bounded_int(self.days, field_name="days", minimum=0)
+
+
+@dataclass(frozen=True, slots=True)
+class FactorEvaluationRunRecord:
+    """
+    One saved evaluation run: exact identity + complete series artifact.
+
+    ``run_id`` is content-addressed over the request identity (provenance +
+    return definition + schema version). The series arrays and summary ride
+    in the stored payload but stay outside the identity preimage so retries
+    converge on one run; a stored payload hash pins their integrity instead.
+    ``created_at`` is display-only and never joins the identity.
+    """
+
+    provenance: R3FactorDiagnosticsProvenance
+    asset_class: str
+    adj: str
+    holding_period: int
+    n_quantiles: int
+    rolling_ir_window: int
+    label_definition: str
+    n_dates: int
+    dates: tuple[str, ...]
+    ic: tuple[float | None, ...]
+    rolling_ir: tuple[float | None, ...]
+    quantile_nav: tuple[QuantileNavPath, ...]
+    ls_nav: tuple[float | None, ...]
+    monthly_ic: tuple[MonthlyIcObservation, ...]
+    ic_summary: ICSummary
+    created_at: datetime
+    schema_version: int = field(default=_SCHEMA_VERSION)
+
+    def __post_init__(self) -> None:
+        """Fail closed on partial identity or inconsistent series shapes."""
+        if (
+            type(self.schema_version) is not int
+            or self.schema_version != _SCHEMA_VERSION
+        ):
+            raise ValueError("unsupported factor evaluation run schema_version")
+        if type(self.provenance) is not R3FactorDiagnosticsProvenance:
+            raise ValueError("provenance must be an R3FactorDiagnosticsProvenance")
+        for name, allowed in (
+            ("asset_class", ("stock", "etf")),
+            ("adj", ("none", "qfq", "hfq")),
+        ):
+            value = _text(getattr(self, name), field_name=name)
+            if value not in allowed:
+                raise ValueError(f"{name} must be one of {allowed}")
+        _bounded_int(self.holding_period, field_name="holding_period", minimum=1)
+        _bounded_int(self.n_quantiles, field_name="n_quantiles", minimum=2)
+        _bounded_int(self.rolling_ir_window, field_name="rolling_ir_window", minimum=2)
+        _text(self.label_definition, field_name="label_definition")
+        self._validate_series_shapes()
+        if type(self.ic_summary) is not ICSummary:
+            raise ValueError("ic_summary must be an ICSummary")
+        monthly = self.monthly_ic
+        if not isinstance(monthly, tuple) or any(
+            type(cell) is not MonthlyIcObservation for cell in monthly
+        ):
+            raise ValueError("monthly_ic must be a tuple of MonthlyIcObservation")
+        if not isinstance(self.created_at, datetime) or self.created_at.tzinfo is None:
+            raise ValueError("created_at must be a timezone-aware datetime")
+        object.__setattr__(self, "created_at", self.created_at.astimezone(UTC))
+
+    def _validate_series_shapes(self) -> None:
+        """Align every series column onto the shared IC trade-date axis."""
+        if type(self.n_dates) is not int or self.n_dates < 1:
+            raise ValueError("a saved run must contain at least one evaluation date")
+        # 序列共享 ic 帧的交易日轴；n_dates 是窗口内因子日期数——尾部持有期
+        # 内无已成熟前向收益的日期不进入序列轴，两数允许不相等。
+        if not isinstance(self.dates, tuple) or not self.dates:
+            raise ValueError("dates must be a non-empty tuple")
+        for trade_date in self.dates:
+            _text(trade_date, field_name="trade_date")
+        axis_length = len(self.dates)
+        for name in ("ic", "rolling_ir", "ls_nav"):
+            object.__setattr__(
+                self,
+                name,
+                _float_series(
+                    getattr(self, name),
+                    field_name=name,
+                    expected_length=axis_length,
+                ),
+            )
+        self._validate_quantile_paths(axis_length)
+
+    def _validate_quantile_paths(self, axis_length: int) -> None:
+        """Require complete, unique, ordered quantile NAV paths."""
+        quantiles = self.quantile_nav
+        if not isinstance(quantiles, tuple) or not quantiles:
+            raise ValueError("quantile_nav must be a non-empty tuple")
+        ords: list[int] = []
+        for column in quantiles:
+            if type(column) is not QuantileNavPath:
+                raise ValueError("quantile_nav entries must be QuantileNavPath")
+            _float_series(
+                column.nav,
+                field_name=f"quantile_nav[{column.quantile}]",
+                expected_length=axis_length,
+            )
+            ords.append(column.quantile)
+        if ords != sorted(set(ords)):
+            raise ValueError("quantile_nav must be unique and ordered by quantile")
+
+    @classmethod
+    def from_series(
+        cls,
+        series: FactorEvaluationSeries,
+        *,
+        provenance: R3FactorDiagnosticsProvenance,
+        asset_class: str,
+        adj: str,
+        rolling_ir_window: int,
+        ic_summary_value: ICSummary,
+        created_at: datetime,
+    ) -> FactorEvaluationRunRecord:
+        """
+        Freeze one evaluated series into an immutable run record.
+
+        The label identity is fixed to this module's versioned forward-return
+        definition — the only label producer behind ``evaluate_series``.
+        """
+        dates = tuple(
+            str(value) for value in series.ic["trade_date"].cast(pl.String).to_list()
+        )
+        quantile_nav = tuple(
+            QuantileNavPath(
+                quantile=quantile,
+                nav=tuple(
+                    None if value is None else float(value)
+                    for value in series.quantile_nav[f"q_{quantile}"].to_list()
+                ),
+            )
+            for quantile in range(1, series.n_quantiles + 1)
+            if f"q_{quantile}" in series.quantile_nav.columns
+        )
+        monthly = tuple(
+            MonthlyIcObservation(
+                year=int(row["year"]),
+                month=int(row["month"]),
+                mean_ic=(None if row["mean_ic"] is None else float(row["mean_ic"])),
+                days=int(row["days"]),
+            )
+            for row in series.monthly_ic.to_dicts()
+        )
+        return cls(
+            provenance=provenance,
+            asset_class=asset_class,
+            adj=adj,
+            holding_period=series.holding_period,
+            n_quantiles=series.n_quantiles,
+            rolling_ir_window=rolling_ir_window,
+            label_definition=FACTOR_EVALUATION_LABEL_DEFINITION_V1,
+            n_dates=series.n_dates,
+            dates=dates,
+            ic=tuple(
+                None if value is None else float(value)
+                for value in series.ic["ic"].to_list()
+            ),
+            rolling_ir=tuple(
+                None if value is None else float(value)
+                for value in series.rolling_ir["rolling_ir"].to_list()
+            ),
+            quantile_nav=quantile_nav,
+            ls_nav=tuple(
+                None if value is None else float(value)
+                for value in series.ls_nav["ls_nav"].to_list()
+            ),
+            monthly_ic=monthly,
+            ic_summary=ic_summary_value,
+            created_at=created_at,
+        )
+
+    @property
+    def run_id(self) -> str:
+        """Return the stable content-addressed evaluation run identity."""
+        return f"{_RUN_ID_PREFIX}{self.content_hash}"
+
+    @property
+    def content_hash(self) -> str:
+        """Return the SHA-256 of the canonical request-identity preimage."""
+        encoded = orjson.dumps(self.identity_payload, option=orjson.OPT_SORT_KEYS)
+        return hashlib.sha256(encoded).hexdigest()
+
+    @property
+    def identity_payload(self) -> dict[str, object]:
+        """
+        Return the deterministic request identity preimage.
+
+        Series values, summary, and ``created_at`` are excluded: identical
+        request identity converges on one run, and payload integrity is
+        pinned separately by the store's payload hash.
+        """
+        return {
+            "schema_version": self.schema_version,
+            "provenance": self.provenance.canonical_payload(),
+            "return_definition": {
+                "adj": self.adj,
+                "asset_class": self.asset_class,
+                "holding_period": self.holding_period,
+                "label_definition": self.label_definition,
+                "n_quantiles": self.n_quantiles,
+                "rolling_ir_window": self.rolling_ir_window,
+            },
+        }
+
+    @property
+    def payload(self) -> dict[str, object]:
+        """Return the complete stored payload (identity + series + summary)."""
+        return {
+            **self.identity_payload,
+            "created_at": _timestamp(self.created_at),
+            "n_dates": self.n_dates,
+            "dates": list(self.dates),
+            "ic": list(self.ic),
+            "rolling_ir": list(self.rolling_ir),
+            "quantile_nav": [
+                {"quantile": column.quantile, "nav": list(column.nav)}
+                for column in self.quantile_nav
+            ],
+            "ls_nav": list(self.ls_nav),
+            "monthly_ic": [
+                {
+                    "year": cell.year,
+                    "month": cell.month,
+                    "mean_ic": cell.mean_ic,
+                    "days": cell.days,
+                }
+                for cell in self.monthly_ic
+            ],
+            "ic_summary": {
+                "mean": self.ic_summary.mean,
+                "std": self.ic_summary.std,
+                "icir": self.ic_summary.icir,
+                "t_stat": self.ic_summary.t_stat,
+                "p_value": self.ic_summary.p_value,
+                "win_rate": self.ic_summary.win_rate,
+            },
+        }
+
+    @classmethod
+    def from_payload(cls, payload: object) -> FactorEvaluationRunRecord:
+        """Rebuild one record from its stored canonical payload."""
+        if not isinstance(payload, dict):
+            raise ValueError("factor evaluation run payload must be an object")
+        data = cast("dict[str, object]", payload)
+        try:
+            provenance_data = cast("dict[str, object]", data["provenance"])
+            return_definition = cast("dict[str, object]", data["return_definition"])
+            summary = cast("dict[str, object]", data["ic_summary"])
+            record = cls(
+                provenance=R3FactorDiagnosticsProvenance(
+                    factor_id=provenance_data["factor_id"],
+                    factor_version=int(provenance_data["factor_version"]),
+                    evaluation_period=(
+                        str(provenance_data["evaluation_period"][0]),
+                        str(provenance_data["evaluation_period"][1]),
+                    ),
+                    dataset_id=str(provenance_data["dataset_id"]),
+                    catalog_snapshot_id=str(provenance_data["catalog_snapshot_id"]),
+                    universe=str(provenance_data["universe"]),
+                    cost_bps=float(provenance_data["cost_bps"]),
+                ),
+                asset_class=str(return_definition["asset_class"]),
+                adj=str(return_definition["adj"]),
+                holding_period=int(return_definition["holding_period"]),
+                n_quantiles=int(return_definition["n_quantiles"]),
+                rolling_ir_window=int(return_definition["rolling_ir_window"]),
+                label_definition=str(return_definition["label_definition"]),
+                n_dates=int(cast("int", data["n_dates"])),
+                dates=tuple(str(item) for item in cast("list[object]", data["dates"])),
+                ic=tuple(cast("list[float | None]", data["ic"])),
+                rolling_ir=tuple(cast("list[float | None]", data["rolling_ir"])),
+                quantile_nav=tuple(
+                    QuantileNavPath(
+                        quantile=int(column["quantile"]),
+                        nav=tuple(cast("list[float | None]", column["nav"])),
+                    )
+                    for column in cast("list[dict[str, object]]", data["quantile_nav"])
+                ),
+                ls_nav=tuple(cast("list[float | None]", data["ls_nav"])),
+                monthly_ic=tuple(
+                    MonthlyIcObservation(
+                        year=int(cell["year"]),
+                        month=int(cell["month"]),
+                        mean_ic=cast("float | None", cell["mean_ic"]),
+                        days=int(cell["days"]),
+                    )
+                    for cell in cast("list[dict[str, object]]", data["monthly_ic"])
+                ),
+                ic_summary=ICSummary(
+                    mean=float(summary["mean"]),
+                    std=float(summary["std"]),
+                    icir=float(summary["icir"]),
+                    t_stat=float(summary["t_stat"]),
+                    p_value=float(summary["p_value"]),
+                    win_rate=float(summary["win_rate"]),
+                ),
+                created_at=datetime.fromisoformat(str(data["created_at"])),
+                schema_version=int(cast("int", data["schema_version"])),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(
+                "persisted factor evaluation run payload is not decodable"
+            ) from exc
+        return record
+
+
+def _timestamp(value: datetime) -> str:
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def record_payload_hash(record: FactorEvaluationRunRecord) -> str:
+    """Hash the complete stored payload (series included) for tamper detection."""
+    encoded = orjson.dumps(record.payload, option=orjson.OPT_SORT_KEYS)
+    return hashlib.sha256(encoded).hexdigest()

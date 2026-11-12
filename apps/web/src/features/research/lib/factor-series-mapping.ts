@@ -1,5 +1,7 @@
+import type { components } from "@/api/generated/schema";
 import type { CockpitBar, CockpitSeriesSpec } from "@/components/chart";
-import type { FactorEvaluationSeriesResponse } from "../api/factor-series";
+
+export type FactorEvaluationSeriesResponse = components["schemas"]["FactorEvaluationSeriesResponse"];
 
 /**
  * 因子评估序列视图模型：列式响应 → Cockpit 序列与热力图模型的纯函数映射。
