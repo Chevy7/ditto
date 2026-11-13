@@ -99,11 +99,13 @@ _identity = _seed()
 app = importlib.import_module("ditto_apps.main").app
 
 _failure_armed = {"active": False}
+# 冲正专用一次性失败（票 773）：证明同一冲正草稿重试复用同一幂等键。
+_reversal_failure_armed = {"active": False}
 
 
 @app.middleware("http")
 async def _one_shot_opening_failure(request, call_next):
-    """Serve exactly one injected 500 on the opening event write when armed."""
+    """Serve exactly one injected 500 on an armed manual write path."""
     path = request.url.path
     if (
         _failure_armed["active"]
@@ -119,6 +121,18 @@ async def _one_shot_opening_failure(request, call_next):
             status_code=500,
             headers={"Access-Control-Allow-Origin": request.headers.get("origin", "*")},
         )
+    if (
+        _reversal_failure_armed["active"]
+        and request.method == "POST"
+        and path.startswith("/api/v1/manual/accounts/")
+        and path.endswith("/reversals")
+    ):
+        _reversal_failure_armed["active"] = False
+        return JSONResponse(
+            {"detail": "fixture injected reversal write failure"},
+            status_code=500,
+            headers={"Access-Control-Allow-Origin": request.headers.get("origin", "*")},
+        )
     return await call_next(request)
 
 
@@ -126,6 +140,13 @@ async def _one_shot_opening_failure(request, call_next):
 async def arm_opening_failure() -> dict[str, bool]:
     """Arm the next manual event POST to fail once."""
     _failure_armed["active"] = True
+    return {"armed": True}
+
+
+@app.post("/system-fixture/portfolio-manual/arm-reversal-failure")
+async def arm_reversal_failure() -> dict[str, bool]:
+    """Arm the next manual reversal POST to fail once."""
+    _reversal_failure_armed["active"] = True
     return {"armed": True}
 
 

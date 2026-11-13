@@ -57,6 +57,164 @@ function formatQuantity(value: string): string {
 	return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 }).format(parsed);
 }
 
+/** 带符号差值（呈现两次服务端读数之差，非前端重算金融规则，票 773）。 */
+function formatSignedDelta(value: number): string {
+	const formatted = new Intl.NumberFormat("zh-CN", {
+		minimumFractionDigits: 2,
+		maximumFractionDigits: 2,
+	}).format(Math.abs(value));
+	return `${value < 0 ? "-" : "+"}${formatted}`;
+}
+
+/** 冲正幂等键：绑定冲正草稿（对话框+原因），与录入/更正草稿同一生命周期规则（票 773）。 */
+function newReversalIdempotencyKey(): string {
+	return `manual-reversal:${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+}
+
+/** 资金构成分解的金额桶（与 ManualCashFlowPanel 行标签同源，票 773）。 */
+type MoneyBucketKey =
+	| "opening_cash"
+	| "external_inflows"
+	| "external_outflows"
+	| "fees"
+	| "taxes"
+	| "interest"
+	| "dividends"
+	| "trade_net_cash";
+
+type CountBucketKey = "security_transfer_count" | "corporate_action_count";
+
+const MONEY_BUCKETS: readonly { readonly key: MoneyBucketKey; readonly label: string }[] = [
+	{ key: "opening_cash", label: "期初现金" },
+	{ key: "external_inflows", label: "外部资金流入（存入）" },
+	{ key: "external_outflows", label: "外部资金流出（取出）" },
+	{ key: "fees", label: "独立费用事件" },
+	{ key: "taxes", label: "独立税费事件" },
+	{ key: "interest", label: "利息" },
+	{ key: "dividends", label: "分红" },
+	{ key: "trade_net_cash", label: "交易净现金流（买入-卖出）" },
+];
+
+const COUNT_BUCKETS: readonly { readonly key: CountBucketKey; readonly label: string }[] = [
+	{ key: "security_transfer_count", label: "证券过户" },
+	{ key: "corporate_action_count", label: "公司行动" },
+];
+
+interface BucketChange {
+	readonly label: string;
+	readonly before: string;
+	readonly after: string;
+	readonly delta: number;
+}
+
+interface CountChange {
+	readonly label: string;
+	readonly before: number;
+	readonly after: number;
+}
+
+/**
+ * 更正/冲正后的账本变化说明（票 773）：全部字段来自提交前与刷新后两次服务端
+ * 账本读数的逐字段对比，前端只呈现差值，不重算任何金融规则。
+ */
+interface LedgerChangeExplanation {
+	readonly action: "correction" | "reversal";
+	readonly targetEventId: string;
+	readonly eventCountBefore: number;
+	readonly eventCountAfter: number;
+	readonly ledgerHashChanged: boolean;
+	readonly bucketChanges: readonly BucketChange[];
+	readonly countChanges: readonly CountChange[];
+	readonly cashBefore: string;
+	readonly cashAfter: string;
+}
+
+function buildLedgerChangeExplanation(
+	action: "correction" | "reversal",
+	targetEventId: string,
+	before: ManualAccountLedger,
+	after: ManualAccountLedger,
+): LedgerChangeExplanation {
+	const bucketChanges = MONEY_BUCKETS.flatMap(({ key, label }) => {
+		const beforeValue = Number(before.cash_flow[key]);
+		const afterValue = Number(after.cash_flow[key]);
+		if (!Number.isFinite(beforeValue) || !Number.isFinite(afterValue)) return [];
+		if (beforeValue === afterValue) return [];
+		return [
+			{
+				label,
+				before: before.cash_flow[key],
+				after: after.cash_flow[key],
+				delta: afterValue - beforeValue,
+			},
+		];
+	});
+	const countChanges = COUNT_BUCKETS.flatMap(({ key, label }) => {
+		if (before.cash_flow[key] === after.cash_flow[key]) return [];
+		return [{ label, before: before.cash_flow[key], after: after.cash_flow[key] }];
+	});
+	return {
+		action,
+		targetEventId,
+		eventCountBefore: before.ledger_revision.event_count,
+		eventCountAfter: after.ledger_revision.event_count,
+		ledgerHashChanged: before.ledger_revision.ledger_hash !== after.ledger_revision.ledger_hash,
+		bucketChanges,
+		countChanges,
+		cashBefore: before.snapshot.cash.available,
+		cashAfter: after.snapshot.cash.available,
+	};
+}
+
+/** 冲正草稿：目标 + 原因 + 幂等键一体；改原因即新草稿换新键（票 773，沿票 770 草稿绑定键）。 */
+interface ReversalDraft {
+	readonly target: ManualAccountEvent;
+	readonly reason: string;
+	readonly key: string;
+}
+
+/** 解释条与其所属账户绑定：切换账户后旧账户的解释不再生效（票 773）。 */
+interface ExplanationState {
+	readonly accountId: string;
+	readonly value: LedgerChangeExplanation;
+}
+
+function LedgerChangeExplanationStrip({ explanation }: { readonly explanation: LedgerChangeExplanation }) {
+	const actionLabel = explanation.action === "correction" ? "更正" : "冲正";
+	return (
+		<section
+			aria-label={`本次${actionLabel}影响`}
+			className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs text-(--color-foreground-secondary)"
+		>
+			<p className="font-medium text-(--color-foreground)">本次{actionLabel}影响（服务端两次账本读数对比）</p>
+			<p className="mt-1">
+				已{actionLabel}事件 <span className="font-data">{explanation.targetEventId}</span>
+				；原事件保留可审计，账本按重放结果重建。
+			</p>
+			<p className="mt-1 font-data tabular-nums">
+				账本事件 {explanation.eventCountBefore} → {explanation.eventCountAfter}
+				{explanation.ledgerHashChanged ? "；账本哈希已更新" : ""}
+			</p>
+			{explanation.bucketChanges.map((change) => (
+				<p key={change.label} className="mt-1 font-data tabular-nums">
+					{change.label} {formatMoney(change.before)} → {formatMoney(change.after)}（{formatSignedDelta(change.delta)}）
+				</p>
+			))}
+			{explanation.countChanges.map((change) => (
+				<p key={change.label} className="mt-1 font-data tabular-nums">
+					{change.label} {change.before} → {change.after} 笔
+				</p>
+			))}
+			<p className="mt-1 font-data tabular-nums">
+				账面现金 {formatMoney(explanation.cashBefore)} → {formatMoney(explanation.cashAfter)}
+			</p>
+			<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+				余额、成本与收益以重建后的快照与资金构成分解为准；本条只对比两次服务端读数，不在前端重算金融规则。
+			</p>
+		</section>
+	);
+}
+
 function errorMessage(error: unknown): string {
 	if (error instanceof ApiError) return error.detail ?? error.message;
 	return error instanceof Error ? error.message : "账户操作失败";
@@ -388,7 +546,9 @@ function LedgerPanel({
 	valuationComplete,
 	busy,
 	reversalTarget,
-	onReverse,
+	reversalReason,
+	onConfirmReversal,
+	onReversalReasonChange,
 	onStartReversal,
 	onCancelReversal,
 	onStartCorrection,
@@ -399,21 +559,30 @@ function LedgerPanel({
 	readonly valuationComplete: boolean;
 	readonly busy: boolean;
 	readonly reversalTarget?: ManualAccountEvent | undefined;
-	readonly onReverse: (target: ManualAccountEvent, reason: string) => Promise<void> | void;
+	/** 冲正原因提升到工作面：与目标、幂等键构成同一份草稿（票 773）。 */
+	readonly reversalReason: string;
+	readonly onConfirmReversal: () => Promise<void> | void;
+	readonly onReversalReasonChange: (value: string) => void;
 	readonly onStartReversal: (event: ManualAccountEvent) => void;
 	readonly onCancelReversal: () => void;
 	readonly onStartCorrection: (event: ManualAccountEvent) => void;
 }) {
-	const [reason, setReason] = useState("");
-	const controlledIds = useMemo(
-		() =>
-			new Set(
-				events.flatMap((event) =>
-					[event.reverses_event_id, event.corrects_event_id].filter((value): value is string => Boolean(value)),
-				),
-			),
-		[events],
-	);
+	const { controlledIds, reversedIds, correctedIds } = useMemo(() => {
+		const controlled = new Set<string>();
+		const reversed = new Set<string>();
+		const corrected = new Set<string>();
+		for (const event of events) {
+			if (event.reverses_event_id) {
+				controlled.add(event.reverses_event_id);
+				reversed.add(event.reverses_event_id);
+			}
+			if (event.corrects_event_id) {
+				controlled.add(event.corrects_event_id);
+				corrected.add(event.corrects_event_id);
+			}
+		}
+		return { controlledIds: controlled, reversedIds: reversed, correctedIds: corrected };
+	}, [events]);
 	return (
 		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
 			<header className="border-b border-(--color-border-subtle) px-4 py-3">
@@ -434,31 +603,25 @@ function LedgerPanel({
 					<textarea
 						aria-label="冲正原因"
 						className={`${INPUT_CLASS} mt-2 min-h-16 w-full resize-y font-sans`}
-						value={reason}
-						onChange={(event) => setReason(event.currentTarget.value)}
+						value={reversalReason}
+						onChange={(event) => onReversalReasonChange(event.currentTarget.value)}
 					/>
 					<div className="mt-2 flex justify-end gap-2">
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							disabled={busy}
-							onClick={() => {
-								setReason("");
-								onCancelReversal();
-							}}
-						>
+						<Button type="button" variant="outline" size="sm" disabled={busy} onClick={onCancelReversal}>
 							取消
 						</Button>
 						<Button
 							type="button"
 							size="sm"
-							disabled={busy || !reason.trim()}
-							onClick={() => void onReverse(reversalTarget, reason.trim())}
+							disabled={busy || !reversalReason.trim()}
+							onClick={() => void onConfirmReversal()}
 						>
 							确认追加冲正
 						</Button>
 					</div>
+					<p className="mt-2 text-[11px] text-(--color-risk-warning-fg)">
+						同一冲正草稿重试复用同一幂等键，服务端精确重放不重复入账；修改原因视为新草稿（票 773）。
+					</p>
 				</div>
 			)}
 			<div className="max-h-[520px] overflow-y-auto">
@@ -477,10 +640,30 @@ function LedgerPanel({
 									</div>
 									<p className="mt-1 text-xs text-(--color-foreground-secondary)">{event.note || "无备注"}</p>
 									<p className="mt-1 font-data text-xs text-(--color-foreground-tertiary)">
-										{event.trade_date} · 净现金 {formatMoney(event.net_cash)} · 数量 {formatQuantity(event.quantity)}{" "}
-									· 费用{" "}
-										{formatMoney(event.fees)}
+										{event.trade_date} · 净现金 {formatMoney(event.net_cash)} · 数量 {formatQuantity(event.quantity)} ·
+										费用 {formatMoney(event.fees)}
 									</p>
+									{/* 追溯链可见：控制事件指向原事件，原事件标注生效状态（票 773）。 */}
+									{event.corrects_event_id && (
+										<p className="mt-1 font-data text-xs text-(--color-foreground-tertiary)">
+											更正自 {event.corrects_event_id}
+										</p>
+									)}
+									{event.reverses_event_id && (
+										<p className="mt-1 font-data text-xs text-(--color-foreground-tertiary)">
+											冲正 {event.reverses_event_id}
+										</p>
+									)}
+									{reversedIds.has(event.event_id) && (
+										<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+											已冲正：不再参与重建，原文保留可审计
+										</p>
+									)}
+									{!reversedIds.has(event.event_id) && correctedIds.has(event.event_id) && (
+										<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+											已更正：按更正事件重建，原文保留可审计
+										</p>
+									)}
 									{event.attachment_refs.length > 0 && (
 										<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 											附件：{event.attachment_refs.join("、")}
@@ -503,10 +686,7 @@ function LedgerPanel({
 											variant="ghost"
 											size="sm"
 											aria-label={`冲正 ${event.event_id}`}
-											onClick={() => {
-												setReason("");
-												onStartReversal(event);
-											}}
+											onClick={() => onStartReversal(event)}
 										>
 											冲正
 										</Button>
@@ -542,8 +722,13 @@ export function ManualAccountWorkspace({
 	const effectiveAsOf = asOf ?? localIsoDate();
 	const queryClient = useQueryClient();
 	const [message, setMessage] = useState<string | null>(null);
+	const [explanation, setExplanation] = useState<ExplanationState>();
 	const [correctionTarget, setCorrectionTarget] = useState<ManualAccountEvent>();
-	const [reversalTarget, setReversalTarget] = useState<ManualAccountEvent>();
+	const [reversalDraft, setReversalDraft] = useState<ReversalDraft>();
+	// 切换账户后旧账户的解释条/草稿不再成立：按 account_id 失效（票 773）。
+	const activeExplanation = explanation?.accountId === accountId ? explanation?.value : undefined;
+	const activeCorrectionTarget = correctionTarget?.account_id === accountId ? correctionTarget : undefined;
+	const activeReversalDraft = reversalDraft?.target.account_id === accountId ? reversalDraft : undefined;
 	const ledgerQuery = useQuery({
 		queryKey: tradingKeys.manualLedger(accountId ?? "unselected", effectiveAsOf),
 		queryFn: () => fetchManualAccountLedger(accountId ?? "", effectiveAsOf),
@@ -561,12 +746,22 @@ export function ManualAccountWorkspace({
 			correctManualAccountEvent(accountId ?? "", { corrects_event_id: targetId, replacement: body }),
 	});
 	const reversalMutation = useMutation({
-		mutationFn: ({ target, reason }: { readonly target: ManualAccountEvent; readonly reason: string }) =>
+		mutationFn: ({
+			targetId,
+			reason,
+			key,
+		}: {
+			readonly targetId: string;
+			readonly reason: string;
+			readonly key: string;
+		}) =>
+			// 幂等键随草稿传入而非每次尝试现铸：同一冲正草稿重试=同键=服务端
+			// 精确重放，响应丢失后重试不会重复冲正（票 773）。
 			reverseManualAccountEvent(accountId ?? "", {
 				actor: "local-user",
-				idempotency_key: `manual-reversal:${crypto.randomUUID()}`,
+				idempotency_key: key,
 				note: reason,
-				reverses_event_id: target.event_id,
+				reverses_event_id: targetId,
 				settlement_date: effectiveAsOf,
 				trade_date: effectiveAsOf,
 			}),
@@ -605,23 +800,45 @@ export function ManualAccountWorkspace({
 	}
 
 	const { account, events, snapshot } = ledgerQuery.data;
+	/** 更正/冲正成功后，用提交前与刷新后两次服务端读数生成解释条（票 773）。 */
+	function recordExplanation(
+		action: "correction" | "reversal",
+		targetEventId: string,
+		before: ManualAccountLedger | undefined,
+		status: "created" | "replayed",
+	): void {
+		if (status !== "created" || !before || !accountId) {
+			setExplanation(undefined);
+			return;
+		}
+		const after = queryClient.getQueryData<ManualAccountLedger>(tradingKeys.manualLedger(accountId, effectiveAsOf));
+		setExplanation(
+			after ? { accountId, value: buildLedgerChangeExplanation(action, targetEventId, before, after) } : undefined,
+		);
+	}
+
 	async function submitEvent(body: ManualEventBody): Promise<void> {
+		const before = ledgerQuery.data;
+		const correction = activeCorrectionTarget;
 		try {
-			if (correctionTarget) {
-				const receipt = await correctionMutation.mutateAsync({ targetId: correctionTarget.event_id, body });
+			if (correction) {
+				const receipt = await correctionMutation.mutateAsync({ targetId: correction.event_id, body });
 				setCorrectionTarget(undefined);
 				setMessage(
 					receipt.status === "replayed"
 						? "更正事件已重放（未重复入账）；原记录保持不变"
 						: "更正事件已追加；原记录保持不变",
 				);
+				await refresh();
+				recordExplanation("correction", correction.event_id, before, receipt.status);
 			} else {
 				const receipt = await recordMutation.mutateAsync(body);
 				setMessage(
 					receipt.status === "replayed" ? "事件已重放（未重复入账）；原记录保持不变" : "事件已追加；原记录保持不变",
 				);
+				await refresh();
+				setExplanation(undefined);
 			}
-			await refresh();
 		} catch (error) {
 			setMessage(errorMessage(error));
 			// 失败也可能发生在服务端已落账之后（响应丢失）：重读账本，
@@ -630,12 +847,24 @@ export function ManualAccountWorkspace({
 		}
 	}
 
-	async function reverse(target: ManualAccountEvent, reason: string): Promise<void> {
+	async function reverse(): Promise<void> {
+		const draft = activeReversalDraft;
+		if (!draft) return;
+		const before = ledgerQuery.data;
 		try {
-			await reversalMutation.mutateAsync({ target, reason });
-			setReversalTarget(undefined);
-			setMessage("冲正事件已追加；原记录仍可审计");
+			const receipt = await reversalMutation.mutateAsync({
+				targetId: draft.target.event_id,
+				reason: draft.reason.trim(),
+				key: draft.key,
+			});
+			setReversalDraft(undefined);
+			setMessage(
+				receipt.status === "replayed"
+					? "冲正事件已重放（未重复入账）；原记录仍可审计"
+					: "冲正事件已追加；原记录仍可审计",
+			);
 			await refresh();
+			recordExplanation("reversal", draft.target.event_id, before, receipt.status);
 		} catch (error) {
 			setMessage(errorMessage(error));
 			await refresh();
@@ -673,6 +902,7 @@ export function ManualAccountWorkspace({
 						{message}
 					</div>
 				)}
+				{activeExplanation && <LedgerChangeExplanationStrip explanation={activeExplanation} />}
 				<ManualHistoryPanel
 					accountId={account.account_id}
 					asOf={effectiveAsOf}
@@ -681,11 +911,11 @@ export function ManualAccountWorkspace({
 				<div className="grid min-h-0 gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.75fr)]">
 					<div className="grid content-start gap-4">
 						<ManualAccountEventComposer
-							key={correctionTarget?.event_id ?? "new-event"}
+							key={activeCorrectionTarget?.event_id ?? "new-event"}
 							asOf={effectiveAsOf}
 							busy={busy}
 							positions={snapshot.positions}
-							correctionTarget={correctionTarget}
+							correctionTarget={activeCorrectionTarget}
 							onSubmit={submitEvent}
 							onCancelCorrection={() => setCorrectionTarget(undefined)}
 						/>
@@ -704,12 +934,23 @@ export function ManualAccountWorkspace({
 						ledgerHash={snapshot.ledger_hash}
 						valuationComplete={snapshot.valuation_complete}
 						busy={busy}
-						reversalTarget={reversalTarget}
-						onReverse={reverse}
-						onStartReversal={setReversalTarget}
-						onCancelReversal={() => setReversalTarget(undefined)}
+						reversalTarget={activeReversalDraft?.target}
+						reversalReason={activeReversalDraft?.reason ?? ""}
+						onConfirmReversal={reverse}
+						onReversalReasonChange={(value) =>
+							// 原因是冲正载荷的一部分：改原因即新草稿换新键，
+							// 避免同键不同载荷撞服务端 payload 冲突（票 773，沿票 770）。
+							setReversalDraft((current) =>
+								current ? { ...current, reason: value, key: newReversalIdempotencyKey() } : current,
+							)
+						}
+						onStartReversal={(event) =>
+							// 每次打开冲正对话框=新草稿=新键；同对话框重试复用同键（票 773）。
+							setReversalDraft({ target: event, reason: "", key: newReversalIdempotencyKey() })
+						}
+						onCancelReversal={() => setReversalDraft(undefined)}
 						onStartCorrection={(event) => {
-							setReversalTarget(undefined);
+							setReversalDraft(undefined);
 							setCorrectionTarget(event);
 						}}
 					/>

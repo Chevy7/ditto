@@ -49,6 +49,9 @@ interface LedgerPayload {
 		account: { account_id: string; name: string };
 		events: Array<{
 			event_type: string;
+			event_id: string;
+			corrects_event_id: string | null;
+			reverses_event_id: string | null;
 			idempotency_key: string;
 			instrument_id: number | null;
 			quantity: string;
@@ -66,6 +69,8 @@ interface LedgerPayload {
 			realized_pnl: string;
 			unrealized_pnl: string;
 			positions: PositionPayload[];
+			event_count: number;
+			ledger_hash: string;
 		};
 	};
 }
@@ -568,7 +573,10 @@ const IMPORT_CSV_HEADER =
 	"event_type,trade_date,settlement_date,instrument_id,quantity,price,gross_amount,fees,tax,flow_position,external_reference,note,attachment_refs";
 
 function statementFileHash(content: string): string {
-	return createHash("sha256").update(content, "utf8").digest("hex");
+	// 与实现侧 hashStatementContent 同一规范化（CRLF→LF、去 BOM、去尾换行）：
+	// 幂等键按逻辑内容而非原始字节派生，同一账单跨行尾风格仍精确重放（票 772 语义，票 773 复核对齐）。
+	const normalized = content.replace(/\r\n?/g, "\n").replace(/^\uFEFF/u, "").replace(/\n+$/u, "");
+	return createHash("sha256").update(normalized, "utf8").digest("hex");
 }
 
 test("statement import: preview with per-row validation and duplicate marks, confirm posts once, same file replays", async ({
@@ -732,4 +740,257 @@ test("statement import: preview with per-row validation and duplicate marks, con
 		),
 	).toEqual([]);
 	expect(errors).toEqual([]);
+});
+
+// 更正与冲正旅程（票 773）：原事件与追溯链保留、提交前载荷对比、
+// 事后解释条与资金构成分解如实反映更正/冲正后的重建结果。
+test("correction journey: preview payload deltas, keep the original, and explain the rebuilt result", async ({
+	page,
+	request,
+}) => {
+	const errors = captureBrowserErrors(page);
+	const fixture = await loadFixture(request);
+	const asOf = fixture.as_of;
+
+	// 全新账户：旅程从零开始，准备数据不代替被验收操作。
+	await page.goto(`/portfolio/manual?as_of=${asOf}`, { waitUntil: "networkidle" });
+	await page.getByLabel("账户名称").fill("更正旅程验收");
+	await page.getByLabel("期初现金").fill("100000");
+	await page.getByRole("button", { name: "创建 MANUAL 账户并入账" }).click();
+	await expect
+		.poll(() => new URL(page.url()).searchParams.get("account_id"))
+		.toMatch(/^manual-/u);
+	const accountId = new URL(page.url()).searchParams.get("account_id") ?? "";
+	const readLedger = async () => {
+		const response = await request.get(
+			`${apiOrigin}/api/v1/manual/accounts/${accountId}/ledger?as_of=${asOf}`,
+			{ headers: contractHeaders },
+		);
+		expect(response.ok()).toBe(true);
+		return (await response.json()) as LedgerPayload;
+	};
+	const cashCard = page.getByRole("region", { name: "资金构成与来源" });
+	const flowRow = (label: string) => cashCard.getByText(label, { exact: true }).locator("xpath=..");
+
+	// 记一笔买入：100 股 @10，费用 5 → 现金 98,995，交易净现金流 -1,005。
+	await page.getByLabel("Instrument ID", { exact: true }).fill("42");
+	await page.getByLabel("数量", { exact: true }).fill("100");
+	await page.getByLabel("价格", { exact: true }).fill("10");
+	await page.getByLabel("费用", { exact: true }).fill("5");
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+	await expect(page.getByText("98,995.00").first()).toBeVisible();
+	await expect(flowRow("交易净现金流（买入-卖出）")).toContainText("-1,005.00");
+	const afterBuy = await readLedger();
+	expect(afterBuy.data.events).toHaveLength(2);
+	const buyEventId = afterBuy.data.events.find((event) => event.event_type === "buy")?.event_id ?? "";
+
+	// 打开更正：载荷对比预览原事件 vs 替换草稿的字段差值（非余额影响）。
+	await page.getByRole("button", { name: `更正 ${buyEventId}` }).click();
+	await expect(page.getByText(`更正 ${buyEventId}`)).toBeVisible();
+	const payloadCard = page.getByText("更正载荷对比（字段差值，非余额影响）").locator("xpath=..");
+	await expect(payloadCard).toContainText("数量");
+	await expect(payloadCard).toContainText("100 → 100");
+	// 改价格与总额（账本以显式总额优先，只改价格不改总额不改变金额口径）：
+	// 预览行如实给出两行差值。
+	await page.getByLabel("价格", { exact: true }).fill("12");
+	await page.getByLabel("总额", { exact: true }).fill("1200");
+	await expect(payloadCard).toContainText("价格");
+	await expect(payloadCard).toContainText("10.00 → 12.00（+2.00）");
+	await expect(payloadCard).toContainText("总额");
+	await expect(payloadCard).toContainText("1,000.00 → 1,200.00（+200.00）");
+
+	// 键盘提交更正：追加替换事件，原事件保留。
+	const correctionPosted = page.waitForResponse(
+		(response) =>
+			response.request().method() === "POST" &&
+			response.url() === `${apiOrigin}/api/v1/manual/accounts/${accountId}/corrections`,
+	);
+	await page.getByRole("button", { name: "追加更正事件" }).focus();
+	await page.keyboard.press("Enter");
+	expect((await correctionPosted).status()).toBe(201);
+
+	// 现金反映更正值：100000 - 100×12 - 5 = 98,795。
+	await expect(page.getByText("98,795.00").first()).toBeVisible();
+	// 追溯链可见：原事件仍在流水且标注已更正；更正事件指向原事件。
+	await expect(page.getByText(`更正自 ${buyEventId}`)).toBeVisible();
+	await expect(page.getByText("已更正：按更正事件重建，原文保留可审计")).toBeVisible();
+
+	// 解释条：目标、账本修订前进、资金构成桶变化与账面现金前后读数。
+	const impact = page.getByRole("region", { name: "本次更正影响" });
+	await expect(impact).toContainText(buyEventId);
+	await expect(impact).toContainText("账本事件 2 → 3");
+	await expect(impact).toContainText("交易净现金流（买入-卖出） -1,005.00 → -1,205.00（-200.00）");
+	await expect(impact).toContainText("账面现金 98,995.00 → 98,795.00");
+	// 分解卡片同步为更正后读数（服务端重建，非前端重算）。
+	await expect(flowRow("交易净现金流（买入-卖出）")).toContainText("-1,205.00");
+
+	// API 复核：原事件+更正事件共 3 条，链字段与现金同值。
+	const afterCorrection = await readLedger();
+	expect(afterCorrection.data.events).toHaveLength(3);
+	const correctionEvent = afterCorrection.data.events.find((event) => event.event_type === "correction");
+	expect(correctionEvent?.corrects_event_id).toBe(buyEventId);
+	expect(Number(afterCorrection.data.snapshot.cash.available)).toBe(98_795);
+	expect(Number(afterCorrection.data.cash_flow.trade_net_cash)).toBe(-1_205);
+
+	const journeyAccessibility = await new AxeBuilder({ page }).analyze();
+	expect(
+		journeyAccessibility.violations.filter((violation) =>
+			["critical", "serious"].includes(violation.impact ?? ""),
+		),
+	).toEqual([]);
+	expect(errors).toEqual([]);
+});
+
+// 冲正旅程（票 773）：理由必填、原事件保留、分解桶反映移除、账本修订与哈希前进。
+test("reversal journey: require a reason, remove the effect, advance the ledger revision", async ({
+	page,
+	request,
+}) => {
+	const errors = captureBrowserErrors(page);
+	const fixture = await loadFixture(request);
+	const asOf = fixture.as_of;
+
+	await page.goto(`/portfolio/manual?as_of=${asOf}`, { waitUntil: "networkidle" });
+	await page.getByLabel("账户名称").fill("冲正旅程验收");
+	await page.getByLabel("期初现金").fill("100000");
+	await page.getByRole("button", { name: "创建 MANUAL 账户并入账" }).click();
+	await expect
+		.poll(() => new URL(page.url()).searchParams.get("account_id"))
+		.toMatch(/^manual-/u);
+	const accountId = new URL(page.url()).searchParams.get("account_id") ?? "";
+	const readLedger = async () => {
+		const response = await request.get(
+			`${apiOrigin}/api/v1/manual/accounts/${accountId}/ledger?as_of=${asOf}`,
+			{ headers: contractHeaders },
+		);
+		expect(response.ok()).toBe(true);
+		return (await response.json()) as LedgerPayload;
+	};
+	const cashCard = page.getByRole("region", { name: "资金构成与来源" });
+	const flowRow = (label: string) => cashCard.getByText(label, { exact: true }).locator("xpath=..");
+
+	// 记一笔入金 500（开盘前时点）：现金 100,500。
+	await page.getByLabel("事件类型", { exact: true }).selectOption("deposit");
+	await page.getByLabel("总额", { exact: true }).fill("500");
+	await page.getByLabel("资金流时点").selectOption("start_of_day");
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+	await expect(page.getByText("100,500.00").first()).toBeVisible();
+	await expect(flowRow("外部资金流入（存入）")).toContainText("+500.00");
+	const afterDeposit = await readLedger();
+	expect(afterDeposit.data.events).toHaveLength(2);
+	const depositEventId = afterDeposit.data.events.find((event) => event.event_type === "deposit")?.event_id ?? "";
+
+	// 冲正：理由必填（空理由按钮禁用），确认追加。
+	await page.getByRole("button", { name: `冲正 ${depositEventId}` }).click();
+	await expect(page.getByRole("button", { name: "确认追加冲正" })).toBeDisabled();
+	await page.getByLabel("冲正原因").fill("重复入账，冲正移除");
+	const reversalPosted = page.waitForResponse(
+		(response) =>
+			response.request().method() === "POST" &&
+			response.url() === `${apiOrigin}/api/v1/manual/accounts/${accountId}/reversals`,
+	);
+	await page.getByRole("button", { name: "确认追加冲正" }).click();
+	expect((await reversalPosted).status()).toBe(201);
+
+	// 解释条：目标、修订 2 → 3、外部流入桶移除、账面现金回落。
+	const impact = page.getByRole("region", { name: "本次冲正影响" });
+	await expect(impact).toContainText(depositEventId);
+	await expect(impact).toContainText("账本事件 2 → 3");
+	await expect(impact).toContainText("外部资金流入（存入） 500.00 → 0.00（-500.00）");
+	await expect(impact).toContainText("账面现金 100,500.00 → 100,000.00");
+	// 追溯链可见：冲正事件指向原事件；原事件标注已冲正。
+	await expect(page.getByText(`冲正 ${depositEventId}`).first()).toBeVisible();
+	await expect(page.getByText("已冲正：不再参与重建，原文保留可审计")).toBeVisible();
+	// 分解桶反映移除（服务端重建）。
+	await expect(flowRow("外部资金流入（存入）")).toContainText("0.00");
+
+	// API 复核：账本哈希与修订前进，原事件保留，现金恢复。
+	const afterReversal = await readLedger();
+	expect(afterReversal.data.events).toHaveLength(3);
+	const reversalEvent = afterReversal.data.events.find((event) => event.event_type === "reversal");
+	expect(reversalEvent?.reverses_event_id).toBe(depositEventId);
+	expect(afterReversal.data.events.some((event) => event.event_id === depositEventId)).toBe(true);
+	expect(Number(afterReversal.data.cash_flow.external_inflows)).toBe(0);
+	expect(Number(afterReversal.data.snapshot.cash.available)).toBe(100_000);
+	expect(afterReversal.data.snapshot.event_count).toBe(3);
+	expect(afterReversal.data.snapshot.ledger_hash).not.toBe(afterDeposit.data.snapshot.ledger_hash);
+
+	const journeyAccessibility = await new AxeBuilder({ page }).analyze();
+	expect(
+		journeyAccessibility.violations.filter((violation) =>
+			["critical", "serious"].includes(violation.impact ?? ""),
+		),
+	).toEqual([]);
+	expect(errors).toEqual([]);
+});
+
+// 冲正重试旅程（票 773）：注入一次冲正 500 后，同一对话框重试必须携带同一幂等键，
+// 服务端只追加一条冲正事件，无重复。
+test("a lost reversal response retries the same idempotency key without duplicating the reversal", async ({
+	page,
+	request,
+}) => {
+	const errors = captureBrowserErrors(page);
+	const fixture = await loadFixture(request);
+	const asOf = fixture.as_of;
+
+	await page.goto(`/portfolio/manual?as_of=${asOf}`, { waitUntil: "networkidle" });
+	await page.getByLabel("账户名称").fill("冲正重试验收");
+	await page.getByLabel("期初现金").fill("100000");
+	await page.getByRole("button", { name: "创建 MANUAL 账户并入账" }).click();
+	await expect
+		.poll(() => new URL(page.url()).searchParams.get("account_id"))
+		.toMatch(/^manual-/u);
+	const accountId = new URL(page.url()).searchParams.get("account_id") ?? "";
+	const readLedger = async () => {
+		const response = await request.get(
+			`${apiOrigin}/api/v1/manual/accounts/${accountId}/ledger?as_of=${asOf}`,
+			{ headers: contractHeaders },
+		);
+		expect(response.ok()).toBe(true);
+		return (await response.json()) as LedgerPayload;
+	};
+
+	// 记一笔独立费用 30 → 现金 99,970。
+	await page.getByLabel("事件类型", { exact: true }).selectOption("fee");
+	await page.getByLabel("总额", { exact: true }).fill("30");
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+	await expect(page.getByText("99,970.00").first()).toBeVisible();
+	const afterFee = await readLedger();
+	const feeEventId = afterFee.data.events.find((event) => event.event_type === "fee")?.event_id ?? "";
+
+	// 注入一次冲正 500：界面如实报错；同一对话框重试复用同一幂等键。
+	const arm = await request.post(`${apiOrigin}/system-fixture/portfolio-manual/arm-reversal-failure`);
+	expect(arm.ok()).toBe(true);
+	const reversalKeys: string[] = [];
+	page.on("request", (requestEvent) => {
+		if (
+			requestEvent.method() === "POST" &&
+			requestEvent.url() === `${apiOrigin}/api/v1/manual/accounts/${accountId}/reversals`
+		) {
+			reversalKeys.push((requestEvent.postDataJSON() as { idempotency_key: string }).idempotency_key);
+		}
+	});
+	await page.getByRole("button", { name: `冲正 ${feeEventId}` }).click();
+	await page.getByLabel("冲正原因").fill("费用金额记错");
+	await page.getByRole("button", { name: "确认追加冲正" }).click();
+	await expect(page.getByRole("status").first()).toContainText("fixture injected reversal write failure");
+	await page.getByRole("button", { name: "确认追加冲正" }).focus();
+	await page.keyboard.press("Enter");
+	await expect(page.getByRole("status").first()).toContainText("冲正事件已追加");
+	expect(reversalKeys).toHaveLength(2);
+	expect(reversalKeys[1]).toBe(reversalKeys[0]);
+
+	// 服务端事实：只有一条冲正事件（同键），账本只前进一格，费用桶移除。
+	const afterReversal = await readLedger();
+	const reversals = afterReversal.data.events.filter((event) => event.event_type === "reversal");
+	expect(reversals).toHaveLength(1);
+	expect(reversals[0]?.idempotency_key).toBe(reversalKeys[0]);
+	expect(afterReversal.data.events).toHaveLength(3);
+	expect(Number(afterReversal.data.cash_flow.fees)).toBe(0);
+	expect(Number(afterReversal.data.snapshot.cash.available)).toBe(100_000);
+
+	// 唯一允许的控制台错误是注入的那一次 500（真实失败，非静默假成功）。
+	const unexpected = errors.filter((line) => !line.includes("status of 500"));
+	expect(unexpected).toEqual([]);
 });
