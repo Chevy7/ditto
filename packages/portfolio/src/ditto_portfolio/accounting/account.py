@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
+from decimal import ROUND_FLOOR
 from types import MappingProxyType
 
 from ditto_kernel.events import EventBus
@@ -17,12 +18,61 @@ from ditto_portfolio.accounting.dividends import (
     Distribution,
     DividendBook,
     DividendEntry,
+    DividendLot,
 )
 from ditto_portfolio.accounting.fills import FillEvent
 from ditto_portfolio.accounting.position import Position
 from ditto_portfolio.events import PositionChanged
 
 __all__ = ["Account", "AccountView"]
+
+
+def _converted_lots(
+    lots: list[DividendLot], conversion: ShareConversion
+) -> list[DividendLot]:
+    """
+    Rescale one instrument's lots to the converted share scale.
+
+    Lots keep their real acquisition dates; only their quantity scales, so
+    the daily close never fabricates a phantom lot for the conversion delta.
+    Under an announced floor rule the holder's TOTAL is floored once (the
+    registrar converts the holder, not each tax lot), so per-lot floors are
+    reconciled back to that total by the largest-remainder method — ties
+    broken toward the earlier acquisition. Without a rule the historical
+    whole-multiple semantics (and its fail-closed refusal) are unchanged.
+    """
+    if not conversion.floors_odd_lots:
+        return [
+            replace(lot, quantity=conversion.converted(lot.quantity))
+            if lot.instrument_id == conversion.instrument_id
+            else lot
+            for lot in lots
+        ]
+    selected = [
+        (index, lot)
+        for index, lot in enumerate(lots)
+        if lot.instrument_id == conversion.instrument_id
+    ]
+    if not selected:
+        return lots
+    exact = [conversion.exact_shares(lot.quantity) for _, lot in selected]
+    floors = [int(value.to_integral_value(rounding=ROUND_FLOOR)) for value in exact]
+    target = conversion.converted(sum(lot.quantity for _, lot in selected))
+    residual = target - sum(floors)
+    if not 0 <= residual < len(selected):
+        raise ValueError("inconsistent conversion lot rounding: " + conversion.identity)
+    result = list(lots)
+    for i, (index, _) in enumerate(selected):
+        result[index] = replace(result[index], quantity=floors[i])
+    order = sorted(
+        range(len(selected)),
+        key=lambda i: (-(exact[i] - floors[i]), selected[i][1].acquired),
+    )
+    for i in order[:residual]:
+        index = selected[i][0]
+        result[index] = replace(result[index], quantity=floors[i] + 1)
+    # 取整归零的 lot 无剩余线索且会被 checkpoint 校验拒绝，如实移除。
+    return [lot for lot in result if lot.quantity > 0]
 
 
 @dataclass(frozen=True)
@@ -235,6 +285,10 @@ class Account:
         ratio, so net assets are unchanged. No cash and no tax move. The
         conversion is recorded even without holdings: shares acquired later
         are already post-conversion shares.
+
+        票 local-003：带公告碎份规则（floor_to_integer/fund_property）的非整倍
+        折算按持有人总份额向下取整，舍去零头按公告计入基金财产——持有人无
+        现金腿，净资产如实减少（不超过 1 份新份额的除权参考价）。
         """
         book = self._dividends
         if not book.conversions:
@@ -269,16 +323,12 @@ class Account:
                     quantity - (held.quantity if held else 0),
                 )
             )
-            # Lots keep their real acquisition dates; only their quantity
-            # scales, so the daily close never fabricates a phantom lot for
-            # the conversion delta.
-            lots = [
-                replace(lot, quantity=conversion.converted(lot.quantity))
-                if lot.instrument_id == conversion.instrument_id
-                else lot
-                for lot in lots
-            ]
-            if held is not None:
+            lots = _converted_lots(lots, conversion)
+            if held is not None and quantity == 0:
+                # 折算后整仓不足 1 份：全部舍去归基金财产（公告规则），
+                # 持仓如实移除——与全额卖出同构，不留零份额幻影仓位。
+                del positions[conversion.instrument_id]
+            elif held is not None:
                 positions[conversion.instrument_id] = replace(
                     held,
                     quantity=quantity,

@@ -1,7 +1,7 @@
 # 架构决策记录 (Architecture Decision Records)
 
-**版本**: v0.4.0
-**最后更新**: 2026-09-20
+**版本**: v0.5.0
+**最后更新**: 2026-11-14
 **状态**: ✅ 稳定
 
 ## 概要
@@ -36,6 +36,9 @@ ADR 记录项目中的重要架构决策，每个 ADR 包含：
 | [0013](0013-repository-knowledge-lifecycle.md) | 仓库知识归属与生命周期 | Accepted | 2026-09-08 | GitHub 管任务，仓库保存长期知识 |
 | [0014](0014-agent-sdk-agui-goalx-alignment.md) | 研究 Agent SDK 与 AG-UI 对齐 GoalX | Accepted | 2026-09-20 | 沿用 Python SDK，统一交互栈，保留 Ditto 状态、审批和恢复边界 |
 | [0015](0015-main-push-evidence-verification.md) | main push 收窄选择的机器证据核验 | Accepted | 2026-09-29 | 三腿身份链（合并关联/head CI gate 成功/树同一）；存疑退全量 |
+| [0016](0016-etf-conversion-source-conflict-adjudication.md) | ETF 折算源-公告矛盾裁决（510210/512100） | Accepted | 2026-11-14 | 公告+fund_share 为份额权威；源因子编码价格连续性比例、内嵌溢价/折价楔子（240/33.5 量子），无单一比例双口径满足，维持 fail-closed |
+| [0017](0017-etf-share-conversion-drift-and-odd-lot-accounting.md) | 折算声明逐条漂移容差与碎份会计规则 | Accepted | 2026-11-14 | ShareConversion 增 factor_drift_quanta（159901 2 量子逐条放宽）与 odd_lot floor 规则（510500 公告「舍去计入基金财产」、无现金腿）；默认行为不变 |
+| [0018](0018-pre-2016-stock-status-coverage-adjudication.md) | 2016 前 stock_status 覆盖裁决 | Accepted | 2026-11-14 | 旧「源无覆盖」结论被实测推翻（#791 后源可服务，采样 2,4xx-2,8xx 行/日）；缺口=留存快照，补数属真实根写入（local-012） |
 
 ## ADR 编号规则
 

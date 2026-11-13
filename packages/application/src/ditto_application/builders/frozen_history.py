@@ -24,7 +24,7 @@ from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_status import stock_execution_bars
 from ditto_data.services.market_types import AdjType
 from ditto_data.sources.etf_share_conversions import (
-    ETF_SHARE_CONVERSION_FRAME_COLUMNS,
+    ETF_SHARE_CONVERSION_RETAINED_REQUIRED_COLUMNS,
 )
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.accounting.conversions import (
@@ -322,6 +322,18 @@ class FrozenHistoryProvider:
             for identity, tickers in selected.items()
         }
 
+    def _declared_int(self, row: dict[str, object], key: str) -> int:
+        """Optional declared integer column: absent → 0, non-integer → fail."""
+        value = row.get(key)
+        if value is None:
+            return 0
+        if type(value) is not int:
+            raise AppBuilderError(
+                f"etf_share_conversions retained payload has non-integer {key}: "
+                + f"{value!r}"
+            )
+        return value
+
     def freeze_share_conversions(self, *, start: str, end: str) -> None:
         """
         Pin maintainer-declared conversions effective inside the run window.
@@ -337,7 +349,8 @@ class FrozenHistoryProvider:
         conversions: list[ShareConversion] = []
         for identity, (snapshot, tickers) in selected.items():
             frame = self._read_verified_snapshot(snapshot)
-            required = set(ETF_SHARE_CONVERSION_FRAME_COLUMNS)
+            # 留存载荷最低列集（票 local-003 的可选列缺省向后兼容）。
+            required = set(ETF_SHARE_CONVERSION_RETAINED_REQUIRED_COLUMNS)
             if not required.issubset(frame.columns):
                 raise AppBuilderError(
                     "etf_share_conversions retained payload lacks "
@@ -370,6 +383,15 @@ class FrozenHistoryProvider:
                             source_snapshot_id=identity,
                             source_ticker=str(row["source_ticker"]),
                             rounding_note=str(row["rounding_note"]),
+                            # 票 local-003 可选声明字段：存量留存快照无这些
+                            # 列时按缺省（0/无规则）构造，行为与旧声明一致；
+                            # 声明文件写入侧 schema 钉 Int64/Utf8，非整数
+                            # 值在此 fail-closed（与持久化边界强度对齐）。
+                            factor_drift_quanta=self._declared_int(
+                                row, "factor_drift_quanta"
+                            ),
+                            odd_lot_rounding=str(row.get("odd_lot_rounding") or ""),
+                            odd_lot_remainder=str(row.get("odd_lot_remainder") or ""),
                         )
                     )
                 except ValueError as exc:

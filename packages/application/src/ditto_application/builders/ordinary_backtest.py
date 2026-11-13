@@ -230,6 +230,15 @@ def ordinary_market_transform(
                     execution_dates is None or (int(iid), day) in execution_dates
                 )
                 if day >= start_date and available:
+                    conversion = next(
+                        (
+                            declared
+                            for declared in share_conversions
+                            if declared.instrument_id == iid
+                            and declared.effective_date.isoformat() == day
+                        ),
+                        None,
+                    )
                     row.update(
                         ordinary_execution_fields(
                             row,
@@ -253,14 +262,13 @@ def ordinary_market_transform(
                                 ),
                                 None,
                             ),
-                            conversion_ratio=next(
-                                (
-                                    conversion.ratio
-                                    for conversion in share_conversions
-                                    if conversion.instrument_id == iid
-                                    and conversion.effective_date.isoformat() == day
-                                ),
-                                0.0,
+                            conversion_ratio=conversion.ratio
+                            if conversion is not None
+                            else 0.0,
+                            factor_drift_quanta=(
+                                conversion.factor_drift_quanta
+                                if conversion is not None
+                                else 0
                             ),
                         )
                     )

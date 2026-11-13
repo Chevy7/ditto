@@ -314,3 +314,91 @@ def test_same_day_conversion_and_cash_distribution_aborts_honestly():
             cash_dividend=0.02,
             conversion_ratio=4.0,
         )
+
+
+# -- 票 local-003：按声明逐条的因子漂移容差 ------------------------------------
+
+
+def _drift_row(**overrides: object) -> dict[str, object]:
+    """159901.SZ 2021-04-12 1:2 split session as retained by the store."""
+    row: dict[str, object] = {
+        "trade_date": "2021-04-12",
+        "_previous_close": 7.411,
+        "_previous_adj": 1.0307,
+        "adj_factor": 2.0612,
+        "pre_close": 3.706,
+        "volume": 454_479.52,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_declared_drift_quanta_widen_tolerance_per_declaration_only():
+    """|2.0612 − 1.0307×2| = 2 quanta；逐条声明 2 量子后通过，缺省仍拒绝。"""
+    rules = _history(_facts("equity"), ["2021-04-12"])[0]
+    with pytest.raises(ValueError, match="corporate action"):
+        ordinary_execution_fields(
+            _drift_row(), rules, start_date="2021-04-12", conversion_ratio=2.0
+        )
+    fields = ordinary_execution_fields(
+        _drift_row(),
+        rules,
+        start_date="2021-04-12",
+        conversion_ratio=2.0,
+        factor_drift_quanta=2,
+    )
+    assert fields["is_suspended"] is False
+    assert fields["limit_up"] == pytest.approx(3.706 * 1.1, abs=0.0005)
+    # 缺省容差边界不因新参数改变：1 量子（159941 口径）缺省可通过。
+    assert (
+        ordinary_execution_fields(
+            _conversion_row(adj_factor=3.9999),
+            _history(_facts("equity"), ["2022-07-05"])[0],
+            start_date="2022-07-05",
+            conversion_ratio=4.0,
+        )["limit_up"]
+        == 0.656
+    )
+
+
+def test_source_announcement_conflict_magnitudes_stay_refused_with_drift():
+    """源-公告矛盾是百分位楔子（240/33.5 量子），非量子级漂移，仍 fail-closed。"""
+    rules = _history(_facts("equity"), ["2021-04-12"])[0]
+    # 510210.SH 2021-01-25：公告 1:5.0000，源 fund_adj 5.024（差 240 量子）。
+    split510210 = _drift_row(
+        trade_date="2021-01-25",
+        _previous_close=5.019,
+        _previous_adj=1.0,
+        adj_factor=5.024,
+        pre_close=0.999,
+    )
+    # 512100.SH 2022-09-05：公告 0.36555，源 fund_adj 0.3622（差 33.5 量子）。
+    merge512100 = _drift_row(
+        trade_date="2022-09-05",
+        _previous_close=0.982,
+        _previous_adj=1.0,
+        adj_factor=0.3622,
+        pre_close=2.711,
+    )
+    for row, ratio in ((split510210, 5.0), (merge512100, 0.36555)):
+        with pytest.raises(ValueError, match=r"corporate action|conversion reference"):
+            ordinary_execution_fields(
+                row,
+                rules,
+                start_date=str(row["trade_date"]),
+                conversion_ratio=ratio,
+                factor_drift_quanta=2,
+            )
+
+
+def test_negative_drift_never_explains_a_jump():
+    """负漂移不是合法声明：守卫拒绝后跳变保持无解释（fail-closed）。"""
+    rules = _history(_facts("equity"), ["2021-04-12"])[0]
+    with pytest.raises(ValueError, match="corporate action"):
+        ordinary_execution_fields(
+            _drift_row(),
+            rules,
+            start_date="2021-04-12",
+            conversion_ratio=2.0,
+            factor_drift_quanta=-1,
+        )

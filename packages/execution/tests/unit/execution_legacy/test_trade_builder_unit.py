@@ -1152,3 +1152,139 @@ class TestShareConversionSync:
         restored.restore_state(snapshot)
         restored.apply_conversions((conversion,), day="2026-03-04")
         assert restored.get_open_trades()[0].quantity == 400
+
+
+def _floor_conversion():
+    """510500 式公告碎份规则：折后取整，舍去部分计入基金财产。"""
+    from datetime import date
+
+    from ditto_portfolio.accounting.conversions import ShareConversion
+
+    return ShareConversion(
+        InstrumentId(1),
+        date(2026, 3, 3),
+        0.28032483,
+        date(2026, 2, 28),
+        "snap",
+        odd_lot_rounding="floor_to_integer",
+        odd_lot_remainder="fund_property",
+    )
+
+
+def _buy_100_sell_99(builder, account_view: AccountView) -> None:
+    builder.on_fill(_fill("f1", quantity=100, price=2.243, fee=2.0), account_view)
+    builder.on_fill(
+        _fill(
+            "f2",
+            order_id="sell-1",
+            direction=OrderSide.SELL,
+            quantity=99,
+            price=2.25,
+            fee=1.0,
+            event_time=datetime(2026, 3, 2, 9, 30),
+        ),
+        account_view,
+    )
+
+
+class TestFloorConversionZeroQuantity:
+    """折后不足 1 份的残仓按公告归基金财产，匹配状态不留零数量残骸。"""
+
+    def test_fifo_drops_entries_floored_to_zero(
+        self, account_view: AccountView
+    ) -> None:
+        builder = FifoTradeBuilder()
+        _buy_100_sell_99(builder, account_view)  # 剩 1 份 → floor(0.28) == 0
+        builder.apply_conversions((_floor_conversion(),), day="2026-03-03")
+        assert builder.get_open_trades() == ()
+        # checkpoint 往返不再因零数量 entry 被拒。
+        resumed = FifoTradeBuilder()
+        resumed.restore_state(builder.snapshot_state())
+        assert resumed.get_open_trades() == ()
+        # 折算后的新一轮买卖正常匹配，不产生零数量成交也不除零。
+        closed_before = len(builder.get_closed_trades())
+        builder.on_fill(
+            _fill(
+                "f3",
+                order_id="order-3",
+                quantity=28,
+                price=8.0,
+                event_time=datetime(2026, 3, 4, 9, 30),
+            ),
+            account_view,
+        )
+        builder.on_fill(
+            _fill(
+                "f4",
+                order_id="sell-2",
+                direction=OrderSide.SELL,
+                quantity=28,
+                price=8.1,
+                event_time=datetime(2026, 3, 5, 9, 30),
+            ),
+            account_view,
+        )
+        new_trades = builder.get_closed_trades()[closed_before:]
+        assert [t.quantity for t in new_trades] == [28]
+        assert new_trades[0].entry_price == pytest.approx(8.0)
+
+    def test_fifo_keeps_surviving_entries_on_the_floored_scale(
+        self, account_view: AccountView
+    ) -> None:
+        builder = FifoTradeBuilder()
+        builder.on_fill(_fill("f1", quantity=100, price=2.243), account_view)
+        builder.apply_conversions((_floor_conversion(),), day="2026-03-03")
+        (trade,) = builder.get_open_trades()
+        assert trade.quantity == 28
+        resumed = FifoTradeBuilder()
+        resumed.restore_state(builder.snapshot_state())
+        assert resumed.get_open_trades()[0].quantity == 28
+
+    def test_flat_to_flat_closes_a_cycle_floored_to_zero(
+        self, account_view: AccountView
+    ) -> None:
+        builder = FlatToFlatTradeBuilder()
+        _buy_100_sell_99(builder, account_view)
+        builder.apply_conversions((_floor_conversion(),), day="2026-03-03")
+        assert builder.get_open_trades() == ()
+        resumed = FlatToFlatTradeBuilder()
+        resumed.restore_state(builder.snapshot_state())
+        # 新周期不继承旧周期的份额与买入成本。
+        builder.on_fill(
+            _fill(
+                "f3",
+                order_id="order-3",
+                quantity=28,
+                price=8.0,
+                event_time=datetime(2026, 3, 4, 9, 30),
+            ),
+            account_view,
+        )
+        (open_trade,) = builder.get_open_trades()
+        assert open_trade.quantity == 28
+        assert open_trade.entry_price == pytest.approx(8.0)
+
+    def test_flat_to_flat_keeps_net_equal_to_buy_minus_sell(
+        self, account_view: AccountView
+    ) -> None:
+        builder = FlatToFlatTradeBuilder()
+        builder.on_fill(_fill("f1", quantity=1000, price=2.243), account_view)
+        builder.on_fill(
+            _fill(
+                "f2",
+                order_id="sell-1",
+                direction=OrderSide.SELL,
+                quantity=333,
+                price=2.25,
+                event_time=datetime(2026, 3, 2, 9, 30),
+            ),
+            account_view,
+        )
+        builder.apply_conversions((_floor_conversion(),), day="2026-03-03")
+        (acc,) = builder.snapshot_state().flat_to_flat_accumulators
+        # 667 × 0.28032483 = 186.97 → 186；三量独立 floor 会得 280−93=187。
+        assert acc.net_quantity == 186
+        assert acc.net_quantity == acc.buy_quantity - acc.sell_quantity
+        resumed = FlatToFlatTradeBuilder()
+        resumed.restore_state(builder.snapshot_state())
+        assert resumed.get_open_trades()[0].quantity == 186

@@ -999,6 +999,135 @@ def test_future_share_conversion_declaration_receipt_is_invisible():
     assert provider.share_conversions == ()
 
 
+# -- 票 local-003：声明可选字段（漂移容差/碎份规则）的冻结与消费 ----------------
+
+
+def test_adjudication_fields_freeze_from_the_retained_declaration():
+    provider, _, _ = _provider(
+        etf_share_conversions=_conversion_frame(
+            ratio=2.0,
+            factor_drift_quanta=2,
+            odd_lot_rounding="floor_to_integer",
+            odd_lot_remainder="fund_property",
+        )
+    )
+    provider.freeze_share_conversions(start="2024-06-30", end="2024-07-05")
+    (conversion,) = provider.share_conversions
+    assert conversion.factor_drift_quanta == 2
+    assert conversion.odd_lot_rounding == "floor_to_integer"
+    assert conversion.odd_lot_remainder == "fund_property"
+
+
+def test_legacy_declaration_snapshots_without_optional_columns_freeze_with_defaults():
+    """存量留存快照（六列）在新增可选列后行为不变（缺省=严格容差/无规则）。"""
+    provider, _, _ = _provider(etf_share_conversions=_conversion_frame())
+    provider.freeze_share_conversions(start="2024-06-30", end="2024-07-05")
+    (conversion,) = provider.share_conversions
+    assert conversion.factor_drift_quanta == 0
+    assert conversion.odd_lot_rounding == ""
+    assert conversion.odd_lot_remainder == ""
+
+
+@pytest.mark.parametrize("drift", [2.9, "2"])
+def test_non_integer_declared_drift_fails_closed_at_the_freeze_boundary(drift):
+    """留存快照里的漂移量子不是整数时拒绝，不静默截断（与 checkpoint 边界同强度）。"""
+    frame = _conversion_frame(ratio=2.0).with_columns(
+        pl.lit(drift).alias("factor_drift_quanta")
+    )
+    provider, _, _ = _provider(etf_share_conversions=frame)
+    with pytest.raises(AppBuilderError, match="non-integer factor_drift_quanta"):
+        provider.freeze_share_conversions(start="2024-06-30", end="2024-07-05")
+
+
+def test_declared_drift_reaches_the_execution_factor_guard():
+    """声明帧（factor_drift_quanta=2）→ 冻结 → ordinary_market_transform 生效。
+
+    使用 159901.SZ 2021-04-12 留存真实数字：fund_adj 1.0307→2.0612（与 ×2
+    差 2 个四位量子），bars 04-09 close 7.411 → 04-12 pre_close 3.706。
+    """
+    from ditto_application.builders.ordinary_backtest import ordinary_market_transform
+    from ditto_execution.reality.ordinary_equity import CashEquityListing
+    from ditto_execution.reality.ordinary_etf import etf_rule_history
+    from ditto_execution.rules import InMemoryRuleProvider
+
+    provider, _, _ = _provider(
+        etf_share_conversions=_conversion_frame(
+            announcement_date="2021-04-06",
+            effective_date="2021-04-12",
+            ratio=2.0,
+            factor_drift_quanta=2,
+        )
+    )
+    provider.freeze_share_conversions(start="2021-04-09", end="2021-04-12")
+    (declared,) = provider.share_conversions
+    assert declared.factor_drift_quanta == 2
+
+    facts = [
+        {
+            "field": field,
+            "value": value,
+            "unit": unit,
+            "effective_from": "2014-01-01",
+            "effective_to": "2026-11-10",
+            "basis": "synthetic dated exchange declaration",
+        }
+        for field, value, unit in [
+            ("trading_category", "equity", "text"),
+            ("trading_currency", "CNY", "text"),
+            ("lot_size", "100", "count"),
+            ("tick_size", "0.001", "price"),
+            ("settlement_cycle", "1", "days"),
+            ("price_limit_pct", "0.1", "ratio"),
+        ]
+    ]
+    (definition, trading_rule, fee) = etf_rule_history(
+        CashEquityListing(
+            InstrumentId(2_000_001), "159901", "etf", "SZSE", "2006-04-24", None
+        ),
+        facts=facts,
+        commission_rate=0.0003,
+        start="2021-04-09",
+        end="2021-04-12",
+        trading_days=["2021-04-09", "2021-04-12"],
+    )[0]
+    rules = InMemoryRuleProvider(
+        definitions={InstrumentId(2_000_001): definition},
+        trading_rules={InstrumentId(2_000_001): [trading_rule]},
+        fee_schedules={InstrumentId(2_000_001): [fee]},
+    )
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [2_000_001, 2_000_001],
+            "trade_date": ["2021-04-09", "2021-04-12"],
+            "knowledge_date": ["2021-04-12", "2021-04-13"],
+            "open": [7.45, 3.71],
+            "high": [7.5, 3.73],
+            "low": [7.38, 3.66],
+            "close": [7.411, 3.629],
+            "pre_close": [7.544, 3.706],
+            "volume": [106_266.09, 454_479.52],
+            "amount": [79_160.0, 168_640.0],
+            "adj_factor": [1.0307, 2.0612],
+            "source": ["tushare", "tushare"],
+            "source_ticker": ["159901.SZ", "159901.SZ"],
+            "source_snapshot_id": ["synthetic:1", "synthetic:1"],
+        }
+    )
+    transformed = ordinary_market_transform(
+        rules, start_date="2021-04-09", share_conversions=(declared,)
+    )(frame)
+    assert transformed["limit_up"].to_list()[1] == pytest.approx(
+        round(3.706 * 1.1, 3), abs=0.0005
+    )
+    # 同一声明去掉裁决漂移（缺省严格容差）即被因子守卫拒绝：漂移确实
+    # 从声明帧一路传播到执行校验消费点，而非全局放宽。
+    strict = replace(declared, factor_drift_quanta=0)
+    with pytest.raises(AppBuilderError, match="corporate action"):
+        ordinary_market_transform(
+            rules, start_date="2021-04-09", share_conversions=(strict,)
+        )(frame)
+
+
 # ---------------------------------------------------------------------------
 # #765 历史财务因子按公开时间参与选股：同一冻结（代表运行）内的
 # 公告门控、报告期对照、晚修订切换与未来哨兵矩阵。
