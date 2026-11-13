@@ -109,7 +109,13 @@ def _conform_frame_schema(
         frame = frame.with_columns(
             [pl.lit(None, dtype=schema[name]).alias(name) for name in missing]
         )
-    return frame.cast(schema).select(list(schema)), schema
+    try:
+        return frame.cast(schema).select(list(schema)), schema
+    except pl.exceptions.PolarsError as exc:
+        # dtype 漂移在落盘车道必须以结构化错误落地（票 local-002 正确性
+        # F1）：polars 异常若逃逸，构建层 except (AppError, ...) 不捕获，
+        # 会跳过 scratch 回收与失败证据落盘。
+        raise AppBuilderError(f"freeze spill schema conformance failed: {exc}") from exc
 
 
 @dataclass
@@ -156,6 +162,10 @@ class FrozenHistoryProvider:
         self._spill_parts: dict[str, list[Path]] = {}
         self._spill_schema: dict[str, pl.Schema] = {}
         self._scratch_root = Path(scratch_root) if scratch_root is not None else None
+        # ru_maxrss 是进程单调峰值：以构造时点为基线、只对本 provider 生命周期
+        # 内的增长计数，长寿命进程里前序运行的峰值不会误杀本次冻结（票
+        # local-002 正确性 F3）。
+        self._rss_baseline_bytes = peak_rss_bytes()
         self._rss_budget_bytes = rss_budget_bytes
         self._ticker_ids: dict[str, InstrumentId] = {}
         self._asset_class = ""
@@ -173,11 +183,13 @@ class FrozenHistoryProvider:
     ) -> None:
         """Fail closed at the RSS watermark before the OS terminates the worker."""
         peak = peak_rss_bytes()
-        if peak <= self._rss_budget_bytes:
+        growth = peak - self._rss_baseline_bytes
+        if growth <= self._rss_budget_bytes:
             return
         raise AppBuilderError(
             "freeze memory watermark exceeded before OS termination: "
             + f"dataset={dataset} progress={progress} rows_frozen={rows_frozen} "
+            + f"rss_growth_gib={growth / 1024**3:.2f} "
             + f"rss_peak_gib={peak / 1024**3:.2f} "
             + f"budget_gib={self._rss_budget_bytes / 1024**3:.2f}"
         )
@@ -813,7 +825,13 @@ class FrozenHistoryProvider:
                     f"payload {snapshot.snapshot_id[:12]}",
                     selection.total_rows,
                 )
-                covered = pl.read_parquet(parts)
+                try:
+                    covered = pl.read_parquet(parts)
+                except pl.exceptions.PolarsError as exc:
+                    raise AppBuilderError(
+                        f"freeze spill selected-rows unreadable for "
+                        f"{snapshot.snapshot_id}: {exc}"
+                    ) from exc
                 frame = self._read_selected_snapshot(
                     snapshot, covered, scope, date_column
                 )

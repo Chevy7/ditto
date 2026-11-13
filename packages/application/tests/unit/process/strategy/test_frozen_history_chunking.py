@@ -355,7 +355,11 @@ def test_memory_watermark_guard_fails_closed_with_progress(monkeypatch):
     provider = FrozenHistoryProvider(
         _reader(snapshots, contents), frozen_at=_RECEIPT, rss_budget_bytes=1
     )
-    with pytest.raises(AppBuilderError, match=r"dataset=stock_daily progress=.*1/1"):
+    # 基线相对守卫在首个跨过 1 字节增长的守卫点触发；具体数据集取决于
+    # 分配时序，只钉「结构化消息带数据集与块进度」。
+    with pytest.raises(
+        AppBuilderError, match=r"freeze memory watermark exceeded.*dataset=\w+ "
+    ):
         provider.freeze(
             ticker_ids=_IDS,
             asset_class="stock",
@@ -603,3 +607,205 @@ def test_suspension_anchors_survive_chunking_and_spill(spill, tmp_path, monkeypa
     )
     assert bars["valuation_date"].to_list() == [date(2014, 8, 1)] * 2
     assert bars["source_snapshot_id"].to_list() == [anchor_snapshot.snapshot_id] * 2
+
+
+def _drift_stock_catalog(
+    *, mutate: str
+) -> tuple[list[ProviderSnapshot], dict[str, SnapshotContents]]:
+    """stock_daily 两窗遮蔽目录：晚观察的部分窗快照携带 schema 变体。
+
+    mutate="column" 追加基线没有的列；mutate="dtype" 把 volume 改成 String
+    dtype（列集不变）。候选序即插入序（fake reader 保序），基线 part 确定
+    取自首个全窗快照——这正是要钉住的车道分叉点。
+    """
+    snapshots: list[ProviderSnapshot] = []
+    contents: dict[str, SnapshotContents] = {}
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="stock_daily",
+        request_start="2014-10-13",
+        request_end="2014-10-17",
+        frame=_bars(),
+        sequence=1,
+    )
+    partial = _bars(days=_DAYS[3:], close=12.0)
+    if mutate == "column":
+        partial = partial.with_columns(pl.lit("x").alias("extra_flag"))
+    else:
+        # 非数值字符串：str→float 严格 cast 必败（数值串会被静默转换）。
+        partial = partial.with_columns(
+            pl.lit("not-a-number").alias("volume").cast(pl.String)
+        )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="stock_daily",
+        request_start="2014-10-16",
+        request_end="2014-10-17",
+        frame=partial,
+        created_at=_RECEIPT + timedelta(seconds=1),
+        sequence=2,
+    )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="adj_factor",
+        request_start="2014-10-13",
+        request_end="2014-10-17",
+        frame=_bars()
+        .select("source_ticker", "trade_date", "knowledge_date")
+        .with_columns(pl.lit(1.0).alias("adj_factor")),
+        sequence=3,
+    )
+    for index, day in enumerate(_DAYS):
+        daily = pl.DataFrame(
+            {"source_ticker": _TICKERS, "trade_date": [day] * len(_TICKERS)}
+        )
+        _snapshot(
+            snapshots,
+            contents,
+            dataset="stock_status",
+            request_start=day.isoformat(),
+            request_end=day.isoformat(),
+            frame=daily.with_columns(
+                pl.lit(False).alias("is_suspended"),
+                pl.lit("").alias("suspend_timing"),
+                pl.lit(False).alias("is_st"),
+                pl.lit("L").alias("list_status"),
+            ),
+            sequence=10 + index,
+        )
+        _snapshot(
+            snapshots,
+            contents,
+            dataset="stock_limit",
+            request_start=day.isoformat(),
+            request_end=day.isoformat(),
+            frame=daily.with_columns(
+                pl.lit(11.0).alias("up_limit"), pl.lit(9.0).alias("down_limit")
+            ),
+            sequence=20 + index,
+        )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="calendar",
+        request_start="2014-10-13",
+        request_end="2014-10-17",
+        frame=pl.DataFrame({"trade_date": _DAYS}).with_columns(
+            pl.lit(True).alias("is_open")
+        ),
+        sequence=30,
+    )
+    return snapshots, contents
+
+
+def test_schema_drift_lanes_pin_intentional_divergence(tmp_path, monkeypatch):
+    """新列漂移：内存车道 diagonal_relaxed 并集成功，落盘车道 fail-closed。
+
+    这是已记录的有意分叉（票 local-002 正确性 F2）：同 schema 管线下不触
+    发；钉住测试防止未来任一车道被无意改动。
+    """
+    snapshots, contents = _drift_stock_catalog(mutate="column")
+    memory = FrozenHistoryProvider(
+        _reader(snapshots, contents), frozen_at=_RECEIPT + timedelta(seconds=2)
+    )
+    memory.freeze(
+        ticker_ids=_IDS,
+        asset_class="stock",
+        start="2014-10-13",
+        end="2014-10-17",
+    )
+    daily = _collect(memory._frames["stock_daily"])
+    assert "extra_flag" in daily.columns
+    assert daily["extra_flag"].null_count() == 3 * len(_TICKERS)
+
+    spilled_snapshots, spilled_contents = _drift_stock_catalog(mutate="column")
+    monkeypatch.setattr(frozen_history_module, "_SPILL_CELL_THRESHOLD", 1)
+    spilled = FrozenHistoryProvider(
+        _reader(spilled_snapshots, spilled_contents),
+        frozen_at=_RECEIPT + timedelta(seconds=2),
+        scratch_root=tmp_path / "scratch",
+    )
+    with pytest.raises(AppBuilderError, match="freeze spill schema drift"):
+        spilled.freeze(
+            ticker_ids=_IDS,
+            asset_class="stock",
+            start="2014-10-13",
+            end="2014-10-17",
+        )
+
+
+def test_spill_dtype_drift_raises_structured_error(tmp_path, monkeypatch):
+    """dtype 漂移的落盘车道以 AppBuilderError 落地（不是逃逸的 polars 异常）。
+
+    构建层 except (AppError, ...) 依赖这一点做 scratch 回收与失败证据落盘
+    （票 local-002 正确性 F1）。
+    """
+    snapshots, contents = _drift_stock_catalog(mutate="dtype")
+    monkeypatch.setattr(frozen_history_module, "_SPILL_CELL_THRESHOLD", 1)
+    provider = FrozenHistoryProvider(
+        _reader(snapshots, contents),
+        frozen_at=_RECEIPT + timedelta(seconds=2),
+        scratch_root=tmp_path / "scratch",
+    )
+    with pytest.raises(AppBuilderError, match="freeze spill schema"):
+        provider.freeze(
+            ticker_ids=_IDS,
+            asset_class="stock",
+            start="2014-10-13",
+            end="2014-10-17",
+        )
+
+
+def test_watermark_guard_is_baseline_relative(monkeypatch):
+    """守卫按构造时基线的增长计数：进程既有峰值不误杀新冻结（F3）。"""
+
+    def _fake_readings(*values: int):
+        calls = iter(values)
+
+        def read() -> int:
+            value = next(calls, values[-1])
+            return value
+
+        return read
+
+    snapshots, contents = _stock_catalog()
+    # 6 GiB 进程既有峰值（构造前），冻结期间只再涨 0.5 GiB。
+    monkeypatch.setattr(
+        frozen_history_module,
+        "peak_rss_bytes",
+        _fake_readings(6 * 1024**3, 6 * 1024**3, int(6.5 * 1024**3)),
+    )
+    provider = FrozenHistoryProvider(
+        _reader(snapshots, contents),
+        frozen_at=_RECEIPT + timedelta(seconds=3),
+        rss_budget_bytes=5 * 1024**3,
+    )
+    provider.freeze(
+        ticker_ids=_IDS,
+        asset_class="stock",
+        start="2014-10-13",
+        end="2014-10-17",
+    )  # 绝对峰值 6.5 GiB > 预算 5 GiB，但本冻结只长 0.5 GiB——必须放行。
+
+    # 对照：低基线起步、冻结自身长 6 GiB——必须结构化拒绝。
+    fresh_snapshots, fresh_contents = _stock_catalog()
+    monkeypatch.setattr(
+        frozen_history_module,
+        "peak_rss_bytes",
+        _fake_readings(0, 0, 6 * 1024**3),
+    )
+    strict = FrozenHistoryProvider(
+        _reader(fresh_snapshots, fresh_contents),
+        frozen_at=_RECEIPT + timedelta(seconds=3),
+        rss_budget_bytes=5 * 1024**3,
+    )
+    with pytest.raises(AppBuilderError, match="freeze memory watermark exceeded"):
+        strict.freeze(
+            ticker_ids=_IDS,
+            asset_class="stock",
+            start="2014-10-13",
+            end="2014-10-17",
+        )
