@@ -64,6 +64,7 @@ class TestMainRoutesAssembly:
         """验证 __all__ 包含所有路由模块."""
         expected = {
             "account_ledger",
+            "account_review_routes",
             "agent_routes",
             "backtest",
             "capital",

@@ -3,6 +3,7 @@
 from ditto_kernel.exceptions import DittoError
 
 __all__ = [
+    "AccountPeriodReviewIntegrityError",
     "AnalysisError",
     "ExperimentConflictError",
     "ExperimentDatabaseClosedError",
@@ -38,6 +39,10 @@ class NextDayPlanIntegrityError(AnalysisError):
 
 class ResearchJudgmentIntegrityError(AnalysisError):
     """持久化研究判断的身份与载荷不一致（append-only 记录被破坏）。"""
+
+
+class AccountPeriodReviewIntegrityError(AnalysisError):
+    """持久化账户期间复盘的身份与载荷不一致（append-only 记录被破坏）。"""
 
 
 class ExperimentIdentityError(AnalysisError):

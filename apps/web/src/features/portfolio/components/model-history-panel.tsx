@@ -180,7 +180,10 @@ export function ModelHistoryPanel({ strategyId, asOf }: { readonly strategyId: s
 							</p>
 						)}
 					</div>
-					<AccountHistoryResult history={historyQuery.data} />
+					<AccountHistoryResult
+						history={historyQuery.data}
+						reviewContext={{ accountKind: "model", accountId: strategyId }}
+					/>
 				</div>
 			)}
 		</section>

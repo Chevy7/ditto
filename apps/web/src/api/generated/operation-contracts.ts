@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 121780974c35d0039dd4002f348e1b23f7ba988072b18661290737199de14e9e
+ * Schema SHA-256: 778635943003498633f7a9f708e3d880c4fdc9558c904624a3cd3f08f4daff60
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -897,6 +897,26 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "get /api/v1/portfolio/reviews": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/portfolio/reviews/{review_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "get /api/v1/research/candidates/{candidate_id}/exclusions": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -1750,6 +1770,16 @@ export const operationResponseContracts = {
   },
   "post /api/v1/portfolio/etf-allocations/{allocation_id}/versions/{version_id}/review": {
     "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/portfolio/reviews": {
+    "201": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
     "404": ["application/json"],
@@ -2616,6 +2646,18 @@ export const operationRequestContracts = {
       "query": ["artifact_ids", "end_date", "initial_capital", "knowledge_cutoff", "publication_cutoff", "start_date", "strategy_id"],
     },
   },
+  "get /api/v1/portfolio/reviews": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["limit"],
+    },
+  },
+  "get /api/v1/portfolio/reviews/{review_id}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["review_id"],
+    },
+  },
   "get /api/v1/research/candidates/{candidate_id}/exclusions": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -3111,6 +3153,11 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
       "path": ["allocation_id", "version_id"],
+    },
+  },
+  "post /api/v1/portfolio/reviews": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
     },
   },
   "post /api/v1/portfolio/scenario-previews": {

@@ -44,6 +44,7 @@
     "note": "Gate score and release UX score are separate. Do not compare manifest near-10 scores with release UX heuristic score. Numeric page scores were not manually inflated after remediation."
   },
   "reactOnlyRoutes": [
+    { "route": "/portfolio/reviews" },
     { "route": "/research/cases" },
     { "route": "/research/cases/$id" }
   ],

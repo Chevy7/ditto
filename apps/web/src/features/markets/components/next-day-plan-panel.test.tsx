@@ -326,3 +326,52 @@ it("omits the source key when no judgment hand-off is present", async () => {
 	await screen.findByText(/next-day-plan:sha256:first/);
 	expect("source_judgment_id" in (posted[0] as object)).toBe(false);
 });
+
+it("carries the review return trip (票 778): save the plan, then return to the original review", async () => {
+	const user = userEvent.setup();
+	const reviewId = `account-review:sha256:${"7".repeat(64)}`;
+	server.use(
+		http.get("/api/v1/market/next-day-plans", () => HttpResponse.json({ data: [] })),
+		http.post("/api/v1/market/next-day-plans", async () =>
+			HttpResponse.json({ data: storedPlan }, { status: 201 }),
+		),
+	);
+	render(
+		<NextDayPlanPanel
+			ids={[600779]}
+			resolveEntry={resolveEntry}
+			defaultObservationDate="2026-11-10"
+			returnReviewId={reviewId}
+		/>,
+		{ wrapper: wrapper() },
+	);
+	// 复盘回程条如实展示来源身份并提供返回原复盘的链接。
+	const returnStrip = screen.getByTestId("plan-return-review");
+	expect(returnStrip).toHaveTextContent(reviewId);
+	expect(screen.getByRole("link", { name: "返回复盘" })).toHaveAttribute(
+		"href",
+		`/portfolio/reviews?id=${encodeURIComponent(reviewId)}`,
+	);
+	await user.click(await screen.findByRole("checkbox", { name: /标的600779/ }));
+	await user.type(screen.getByLabelText("600779 候选理由"), "复盘后继续观察");
+	await user.type(screen.getByLabelText("次日计划", { exact: true }), "次日按复盘改进核对快照覆盖");
+	await user.click(screen.getByRole("button", { name: "保存理由与次日计划" }));
+	await screen.findByText(/next-day-plan:sha256:first/);
+	// 保存后回程条仍在：计划沿用本入口保存，返回路径不丢。
+	expect(screen.getByRole("link", { name: "返回复盘" })).toBeVisible();
+});
+
+it("treats a malformed fromReview query param as absent: no fabricated return link", () => {
+	server.use(http.get("/api/v1/market/next-day-plans", () => HttpResponse.json({ data: [] })));
+	render(
+		<NextDayPlanPanel
+			ids={[600779]}
+			resolveEntry={resolveEntry}
+			defaultObservationDate="2026-11-10"
+			returnReviewId="not-a-review"
+		/>,
+		{ wrapper: wrapper() },
+	);
+	expect(screen.queryByTestId("plan-return-review")).toBeNull();
+	expect(screen.queryByRole("link", { name: "返回复盘" })).toBeNull();
+});

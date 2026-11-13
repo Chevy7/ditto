@@ -1015,6 +1015,25 @@ def _run_fixture_lanes(
         ),
     )
 
+    # 票 778 事后复盘闭环：真实引擎双 run + Paper/Manual 账户与价格快照
+    # 驱动「复盘本期间→保存→重开→研究验证保存明确版本→回程→复用 #743
+    # 创建计划→回程→历史不被覆盖」全程生产 API 与生产 store。
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.portfolio_review_app:app", api_port
+            ),
+            prefix="ditto-system-portfolio-review-",
+            spec="portfolio-review-journey.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

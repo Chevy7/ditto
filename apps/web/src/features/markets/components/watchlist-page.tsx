@@ -39,6 +39,7 @@ export function WatchlistPage({
 	observationQuery,
 	quote,
 	sourceJudgmentId = "",
+	returnReviewId = "",
 }: {
 	readonly resolveEntry: WatchlistEntryFn;
 	readonly searchCatalog: WatchlistSearchFn;
@@ -52,6 +53,8 @@ export function WatchlistPage({
 	};
 	/** 研究判断来源（票 748）：从判断「转入次日计划」链接进入时携带。 */
 	readonly sourceJudgmentId?: string;
+	/** 复盘回程身份（票 778）：从复盘「创建次日计划」进入时携带。 */
+	readonly returnReviewId?: string;
 }) {
 	const [ids, setIds] = useState<number[]>(readLocalWatchlist);
 	const [activeOverlay, setActiveOverlay] = useState<WatchlistOverlayId | null>(null);
@@ -146,6 +149,7 @@ export function WatchlistPage({
 										resolveEntry={resolveEntry}
 										defaultObservationDate={quote.anchorDate}
 										sourceJudgmentId={sourceJudgmentId}
+										returnReviewId={returnReviewId}
 									/>
 								</PanelBody>
 							</Panel>

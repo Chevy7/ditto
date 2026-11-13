@@ -25,6 +25,7 @@ export function ManualHistoryPanel({
 			queryKeyFor={(identity: ManualHistoryQueryIdentity) => tradingKeys.manualHistory(accountId, identity)}
 			fetchHistory={(identity: ManualHistoryQueryIdentity) => fetchManualAccountHistory(accountId, identity)}
 			comparisonEntry={{ kind: "manual", accountId }}
+			reviewContext={{ accountKind: "manual", accountId }}
 		/>
 	);
 }
