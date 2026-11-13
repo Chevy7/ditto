@@ -198,7 +198,7 @@ function Metric({
 	);
 }
 
-function SessionHealth({ data }: { readonly data: PaperSessionRead }) {
+function SessionHealth({ data, governedEtf }: { readonly data: PaperSessionRead; readonly governedEtf: boolean }) {
 	const reconciliation = data.latest_reconciliation;
 	const filled = data.executions.filter((execution) => execution.fill).length;
 	return (
@@ -211,9 +211,12 @@ function SessionHealth({ data }: { readonly data: PaperSessionRead }) {
 				detail={reconciliation?.checksum ? compactHash(reconciliation.checksum) : "需要显式运行"}
 			/>
 			<Metric label="策略" value={data.session.strategy_id} detail={data.session.session_id} />
-			{/* 会话健康只呈现如实的策略身份与运行状态，不声称任何未验证的资格（票 774）。 */}
+			{/* 会话健康只呈现如实的策略身份与运行状态，不声称任何未验证的资格（票 774）。
+			    ETF 受管会话的人工/行情来源声明按会话身份区分，不做工作台级全称断言。 */}
 			<p className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs leading-5 text-(--color-foreground-secondary) sm:col-span-2 xl:col-span-4">
-				全部订单为人工条件模拟，成交与账本读数是模拟撮合产物，未经行情核验。
+				{governedEtf
+					? "本会话由 ETF 配置交接链创建，执行由受管复核以行情快照写入；人工条件模拟订单对其 fail-closed。"
+					: "全部订单为人工条件模拟，成交与账本读数是模拟撮合产物，未经行情核验。"}
 			</p>
 		</section>
 	);
@@ -222,10 +225,12 @@ function SessionHealth({ data }: { readonly data: PaperSessionRead }) {
 function OrderComposer({
 	tradeDate,
 	busy,
+	governedEtf,
 	onSubmit,
 }: {
 	readonly tradeDate: string;
 	readonly busy: boolean;
+	readonly governedEtf: boolean;
 	readonly onSubmit: (body: Parameters<typeof operatePaperOrder>[1]) => Promise<void>;
 }) {
 	const [assetClass, setAssetClass] = useState<"stock" | "etf">("stock");
@@ -312,13 +317,20 @@ function OrderComposer({
 			<header className="border-b border-(--color-border-subtle) px-4 py-3">
 				<div className="flex items-center gap-2">
 					<h2 className="text-sm font-semibold text-(--color-foreground)">模拟订单</h2>
-					<span className="rounded-full border border-(--color-risk-warning-fg) px-2 py-0.5 text-xs text-(--color-risk-warning-fg)">
-						人工条件模拟
-					</span>
+					{governedEtf ? (
+						<span className="rounded-full border border-(--color-border-subtle) px-2 py-0.5 text-xs text-(--color-foreground-secondary)">
+							ETF 受管交接
+						</span>
+					) : (
+						<span className="rounded-full border border-(--color-risk-warning-fg) px-2 py-0.5 text-xs text-(--color-risk-warning-fg)">
+							人工条件模拟
+						</span>
+					)}
 				</div>
 				<p className="mt-1 text-xs leading-5 text-(--color-foreground-tertiary)">
-					收盘价、昨收、涨跌停、费用规则与行情快照 ID 全部由人工给定，作为撮合的确定输入；Ditto
-					不读取行情源，成交与账本是模拟撮合产物，未经行情核验。
+					{governedEtf
+						? "本会话由 ETF 配置交接链创建，人工条件模拟订单被服务端拒绝（fail-closed）；请回 ETF 配置复盘执行。"
+						: "收盘价、昨收、涨跌停、费用规则与行情快照 ID 全部由人工给定，作为撮合的确定输入；Ditto 不读取行情源，成交与账本是模拟撮合产物，未经行情核验。"}
 				</p>
 				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 					现金与持仓由账本投影推导，撮合结果可能成交、推迟或拒绝。
@@ -484,25 +496,29 @@ function OrderComposer({
 				</span>
 				<Button
 					type="button"
-					disabled={busy || !instrumentId || !quantity || !close || !prevClose}
+					disabled={busy || governedEtf || !instrumentId || !quantity || !close || !prevClose}
 					onClick={() => void submit()}
 				>
 					提交模拟订单
 				</Button>
 			</footer>
-			<p className="border-t border-(--color-border-subtle) px-4 py-2 text-[11px] leading-5 text-(--color-foreground-tertiary)">
-				同一草稿重复提交或响应丢失后重试会复用同一订单号与幂等键，服务端按既有回执精确重放，不重复写入；修改任一字段或成功提交后启用新草稿。
-			</p>
+			{governedEtf ? null : (
+				<p className="border-t border-(--color-border-subtle) px-4 py-2 text-[11px] leading-5 text-(--color-foreground-tertiary)">
+					同一草稿重复提交或响应丢失后重试会复用同一订单号与幂等键，服务端按既有回执精确重放，不重复写入；修改任一字段或成功提交后启用新草稿。
+				</p>
+			)}
 		</section>
 	);
 }
 
 function ExecutionList({
 	executions,
+	governedEtf,
 	selectedId,
 	onSelect,
 }: {
 	readonly executions: readonly PaperExecutionReceipt[];
+	readonly governedEtf: boolean;
 	readonly selectedId?: string | undefined;
 	readonly onSelect: (id: string) => void;
 }) {
@@ -512,14 +528,22 @@ function ExecutionList({
 				<div className="flex items-center justify-between">
 					<div className="flex items-center gap-2">
 						<h2 className="text-sm font-semibold text-(--color-foreground)">订单与成交</h2>
-						<span className="rounded-full border border-(--color-risk-warning-fg) px-2 py-0.5 text-xs text-(--color-risk-warning-fg)">
-							人工条件模拟
-						</span>
+						{governedEtf ? (
+							<span className="rounded-full border border-(--color-border-subtle) px-2 py-0.5 text-xs text-(--color-foreground-secondary)">
+								ETF 受管交接
+							</span>
+						) : (
+							<span className="rounded-full border border-(--color-risk-warning-fg) px-2 py-0.5 text-xs text-(--color-risk-warning-fg)">
+								人工条件模拟
+							</span>
+						)}
 					</div>
 					<span className="font-data text-xs text-(--color-foreground-tertiary)">{executions.length}</span>
 				</div>
 				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
-					成交与账本事实为模拟撮合产物，未经行情核验。
+					{governedEtf
+						? "执行由 ETF 交接链以行情快照写入；来源与口径见各执行证据哈希。"
+						: "成交与账本事实为模拟撮合产物，未经行情核验。"}
 				</p>
 			</header>
 			<div className="divide-y divide-(--color-border-subtle)">
@@ -553,7 +577,13 @@ function ExecutionList({
 	);
 }
 
-function FillInspector({ execution }: { readonly execution?: PaperExecutionReceipt | undefined }) {
+function FillInspector({
+	execution,
+	governedEtf,
+}: {
+	readonly execution?: PaperExecutionReceipt | undefined;
+	readonly governedEtf: boolean;
+}) {
 	if (!execution)
 		return (
 			<section className="rounded-(--radius-md) border border-(--color-border-subtle) p-5 text-xs text-(--color-foreground-tertiary)">
@@ -567,7 +597,9 @@ function FillInspector({ execution }: { readonly execution?: PaperExecutionRecei
 				<h2 className="text-sm font-semibold text-(--color-foreground)">成交假设与快照血缘</h2>
 				<p className="mt-1 break-all font-data text-xs text-(--color-foreground-tertiary)">{execution.request_hash}</p>
 				<p className="mt-1 text-[11px] leading-5 text-(--color-foreground-tertiary)">
-					快照与规则为人工给定（operator-snapshot · 人工条件模拟）；以下哈希是模拟撮合证据，未经行情核验。
+					{governedEtf
+						? "本会话执行由 ETF 交接链写入，快照与规则来自受管行情快照（非人工给定）；以下哈希是撮合证据。"
+						: "快照与规则为人工给定（operator-snapshot · 人工条件模拟）；以下哈希是模拟撮合证据，未经行情核验。"}
 				</p>
 			</header>
 			{fill ? (
@@ -602,7 +634,8 @@ function FillInspector({ execution }: { readonly execution?: PaperExecutionRecei
 						{execution.reason ?? "撮合未成交"}
 					</p>
 					<p className="mt-3 text-xs text-(--color-foreground-tertiary)">
-						失败或推迟会保留执行记录，但不会伪造 Fill 或账本事件；结果未经行情核验。
+						失败或推迟会保留执行记录，但不会伪造 Fill 或账本事件
+						{governedEtf ? "。" : "；结果未经行情核验。"}
 					</p>
 				</div>
 			)}
@@ -784,6 +817,9 @@ export function PaperAccountWorkspace({
 
 	const session = sessionQuery.data;
 	const ledger = ledgerQuery.data;
+	// 与服务端守卫同一标记（operate_paper_session 按该前缀拒绝人工订单）：
+	// ETF 受管交接会话的执行来自行情快照，人工/行情来源声明必须按会话身份区分。
+	const governedEtf = session.session.strategy_id.startsWith("etf-allocation:");
 	const selectedExecution =
 		session.executions.find((item) => item.execution_id === selectedExecutionId) ?? session.executions[0];
 
@@ -791,7 +827,7 @@ export function PaperAccountWorkspace({
 		<div className="min-h-full bg-(--color-surface-canvas)">
 			<AccountIdentityStrip kind="paper" accountId={ledger.account.account_id} accountName={ledger.account.name} />
 			<div className="grid gap-4 p-4">
-				<SessionHealth data={session} />
+				<SessionHealth data={session} governedEtf={governedEtf} />
 				<section className="flex flex-wrap items-center justify-between gap-3 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2">
 					<div>
 						<h2 className="text-xs font-semibold text-(--color-foreground)">会话控制</h2>
@@ -830,19 +866,21 @@ export function PaperAccountWorkspace({
 						<OrderComposer
 							tradeDate={session.session.trade_date}
 							busy={busy || session.session.status !== "running"}
+							governedEtf={governedEtf}
 							onSubmit={operate}
 						/>
 						<ExecutionList
 							executions={session.executions}
+							governedEtf={governedEtf}
 							selectedId={selectedExecution?.execution_id}
 							onSelect={setSelectedExecutionId}
 						/>
 					</div>
 					<div className="grid content-start gap-4">
-						<FillInspector execution={selectedExecution} />
+						<FillInspector execution={selectedExecution} governedEtf={governedEtf} />
 						<AccountHistoryPanel
 							scopeLabel="模拟成交（Paper）"
-							scopeNote={`只读重放：模拟账本修订 ${ledger.snapshot.event_count} 条事件；会话 ${selectedSessionId} 已绑定账户，不读取实盘账本；全部为模拟撮合产物，未经行情核验`}
+							scopeNote={`只读重放：模拟账本修订 ${ledger.snapshot.event_count} 条事件；会话 ${selectedSessionId} 已绑定账户，不读取实盘账本${governedEtf ? "" : "；全部为模拟撮合产物，未经行情核验"}`}
 							asOf={session.session.trade_date}
 							ledgerRevision={{
 								event_count: ledger.snapshot.event_count,

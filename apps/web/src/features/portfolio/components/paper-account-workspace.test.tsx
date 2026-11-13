@@ -385,6 +385,33 @@ describe("PaperAccountWorkspace", () => {
 		expect(screen.queryAllByText(/行情认证|已认证|已核验/u)).toHaveLength(0);
 	});
 
+	it("labels governed ETF handoff sessions as market-snapshot sourced, never operator-snapshot", async () => {
+		// ETF 交接会话可经配置复盘编辑器深链进入同一工作台；其执行来自行情快照，
+		// 对它声明「人工给定 operator-snapshot」是虚假血统（票 774 correctness）。
+		const governedRead: PaperSessionRead = {
+			...sessionRead,
+			session: { ...sessionRead.session, strategy_id: "etf-allocation:alloc-1:v1" },
+		};
+		server.use(
+			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: governedRead })),
+			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+		);
+		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
+			wrapper: createWrapper(),
+		});
+
+		await screen.findByText("PAPER 模拟账户");
+		expect(screen.queryAllByText("人工条件模拟")).toHaveLength(0);
+		expect(screen.queryAllByText(/operator-snapshot/u)).toHaveLength(0);
+		expect(screen.getAllByText("ETF 受管交接").length).toBeGreaterThanOrEqual(2);
+		expect(screen.getAllByText(/本会话由 ETF 配置交接链创建/u).length).toBeGreaterThanOrEqual(2);
+		expect(screen.getByText(/快照与规则来自受管行情快照（非人工给定）/u)).toBeInTheDocument();
+		// 人工模拟订单对受管会话 fail-closed：提交入口禁用并说明原因。
+		const submit = screen.getByRole("button", { name: "提交模拟订单" });
+		expect(submit).toBeDisabled();
+		expect(screen.getByText(/人工条件模拟订单被服务端拒绝（fail-closed）/u)).toBeInTheDocument();
+	});
+
 	it("binds the order id and idempotency key to the draft lifecycle", async () => {
 		const user = userEvent.setup();
 		const postedKeys: { idempotency_key: string; order_id: string }[] = [];

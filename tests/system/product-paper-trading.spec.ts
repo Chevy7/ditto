@@ -186,8 +186,11 @@ test.describe("real product flow: paper onboarding, order, and readback", () => 
 			ledgerPayload.data.events.filter((event) => event.event_id === ledgerEventId),
 		).toHaveLength(1);
 
-		// The staged connection reset is the only tolerated browser error; any
-		// other page or console error fails the journey.
+		// Exactly one connection reset is tolerated — the staged one — and any
+		// other page or console error fails the journey, so a regression that
+		// resets secondary connections cannot hide behind the staged fault.
+		const resetErrors = errors.filter((message) => message.includes("net::ERR_CONNECTION_RESET"));
+		expect(resetErrors).toHaveLength(1);
 		expect(errors.filter((message) => !message.includes("net::ERR_CONNECTION_RESET"))).toEqual(
 			[],
 		);
