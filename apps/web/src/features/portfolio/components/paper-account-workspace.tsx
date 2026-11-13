@@ -1204,6 +1204,7 @@ export function PaperAccountWorkspace({
 	const [refusal, setRefusal] = useState<PaperRefusalEvidence | null>(null);
 	const info = (text: string) => setMessage({ kind: "info", text });
 	const failure = (error: unknown) => setMessage({ kind: "error", text: errorMessage(error) });
+	const failureMessage = (text: string) => setMessage({ kind: "error", text });
 	const sessionQuery = useQuery({
 		queryKey: tradingKeys.paperSession(sessionId ?? "unselected"),
 		queryFn: () => fetchPaperSession(sessionId ?? ""),
@@ -1259,16 +1260,19 @@ export function PaperAccountWorkspace({
 			);
 			await refresh();
 		} catch (error) {
-			failure(error);
-			// 服务端明确拒绝（4xx）且未写入执行记录时，把结构化证据留给分诊面板；
-			// 网络层失败（响应丢失）不是拒绝，仍走同键重放路径（票 774 / 票 776）。
+			// 服务端明确拒绝（4xx）且未写入执行记录时，消息条带中文事件标签、
+			// 结构化证据留给分诊面板；网络层失败（响应丢失）不是拒绝，仍走同键
+			// 重放路径（票 774 / 票 776）。
 			if (error instanceof ApiError && error.status < 500) {
+				failureMessage(`服务端拒绝：${refusalMessage(error)}`);
 				setRefusal({
 					sessionId: selectedSessionId,
 					orderId: body.order_id,
 					code: error.errorCode ?? `HTTP ${error.status}`,
 					detail: error.detail ?? error.message,
 				});
+			} else {
+				failure(error);
 			}
 			// 失败信号传回订单草稿：保持原订单号与幂等键，重试按同键精确重放（票 774）。
 			throw error;

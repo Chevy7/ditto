@@ -830,6 +830,10 @@ describe("PaperAccountWorkspace", () => {
 		await user.click(screen.getByRole("button", { name: "提交模拟订单" }));
 
 		await screen.findByText("服务端拒绝");
+		// 消息条带中文事件标签前缀，不裸露服务端 detail（票 776 视觉门）。
+		expect(screen.getByRole("alert").textContent).toContain(
+			"服务端拒绝：［PAPER_CONFLICT］paper session must be running to execute orders",
+		);
 		expect(screen.getByText(/未执行 1 · 回执丢失 0 · 已入账 1 · 服务端拒绝 1 · 日终对账：平衡/u)).toBeInTheDocument();
 		// 拒绝证据不吞结构化码：代码与服务端 detail 一并呈现（票 775 词汇）。
 		expect(
