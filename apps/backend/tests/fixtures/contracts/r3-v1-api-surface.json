@@ -16,7 +16,7 @@
   "counts": {
     "DEFER/PLANNED": 1,
     "EQUIVALENT/IMPLEMENTED": 6,
-    "IMPLEMENT/IMPLEMENTED": 42
+    "IMPLEMENT/IMPLEMENTED": 44
   },
   "approval_required": {
     "status": "APPROVED",
@@ -2963,6 +2963,156 @@
       "maturity": "initial-focus"
     },
     {
+      "operation_id": "strategies_authorize_strategy_paper",
+      "method": "POST",
+      "path": "/api/v1/strategies/{strategy_id}/versions/{version}/paper-authorizations",
+      "request_body_schema": {
+        "$ref": "#/components/schemas/StrategyPaperAuthorizeBody"
+      },
+      "responses": {
+        "201": {
+          "$ref": "#/components/schemas/APIResponse_StrategyPaperAuthorizeResponse_"
+        },
+        "400": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "403": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "404": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "409": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "422": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "500": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "default": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        }
+      },
+      "parameters": [
+        {
+          "name": "strategy_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Strategy Id"
+          }
+        },
+        {
+          "name": "version",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "title": "Version"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Idempotency-Key"
+          }
+        },
+        {
+          "name": "X-Ditto-API-Contract-Version",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "const": "v1",
+            "type": "string",
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "title": "X-Ditto-Api-Contract-Version"
+          }
+        }
+      ],
+      "maturity": "initial-focus"
+    },
+    {
+      "operation_id": "strategies_handoff_strategy_paper",
+      "method": "POST",
+      "path": "/api/v1/strategies/{strategy_id}/versions/{version}/paper-handoffs",
+      "request_body_schema": {
+        "$ref": "#/components/schemas/StrategyPaperHandoffBody"
+      },
+      "responses": {
+        "201": {
+          "$ref": "#/components/schemas/APIResponse_PaperSessionCommandResponse_"
+        },
+        "400": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "403": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "404": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "409": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "422": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "500": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "default": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        }
+      },
+      "parameters": [
+        {
+          "name": "strategy_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Strategy Id"
+          }
+        },
+        {
+          "name": "version",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "title": "Version"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Idempotency-Key"
+          }
+        },
+        {
+          "name": "X-Ditto-API-Contract-Version",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "const": "v1",
+            "type": "string",
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "title": "X-Ditto-Api-Contract-Version"
+          }
+        }
+      ],
+      "maturity": "initial-focus"
+    },
+    {
       "operation_id": "strategies_publish_strategy_version",
       "method": "POST",
       "path": "/api/v1/strategies/{strategy_id}/versions/{version}/publish",
@@ -5104,6 +5254,74 @@
       },
       "page_consumers": [
         "Review publish dialog"
+      ],
+      "controversy_topic": null
+    },
+    {
+      "operation_id": "strategies_authorize_strategy_paper",
+      "design_method": "POST",
+      "design_path": "/api/v1/strategies/{strategy_id}/versions/{version}/paper-authorizations",
+      "disposition": "IMPLEMENT",
+      "runtime_method": "POST",
+      "runtime_path": "/api/v1/strategies/{strategy_id}/versions/{version}/paper-authorizations",
+      "equivalent_operation_id": null,
+      "implementation_state": "IMPLEMENTED",
+      "closing_task": null,
+      "dod": [
+        11,
+        12,
+        14,
+        17
+      ],
+      "reason": "Runtime-only personal-workstation addition (ticket 775): authorize one published+approved strategy version for an explicit Paper handoff scope; research review or backtest success never substitutes for this consent.",
+      "origins": [
+        "PERSONAL_QUANT_WORKSTATION",
+        "RUNTIME_ONLY"
+      ],
+      "contracts": {
+        "request_identity": "strategy_id/version path plus actor, reason, account_id, session_id, intended_trade_date, and required Idempotency-Key header.",
+        "response_dto": "APIResponse[StrategyPaperAuthorizeResponse] with strategy_id, version, and authorization_id strategy:{id}:v{version}:paper:{hash}.",
+        "error_codes": "409 STRATEGY_PAPER_CONFLICT when the (version, account, trade_date) scope is bound to another session; 422 STRATEGY_VERSION_NOT_FOUND / STRATEGY_VERSION_NOT_PUBLISHED / STRATEGY_PAPER_INPUT_INVALID / IDEMPOTENCY_KEY_INVALID.",
+        "idempotency": "Required Idempotency-Key header plus deterministic scope claim; same key and payload replay the first durable receipt.",
+        "revision_etag": "Authorization artifact is append-only and content-scoped; no mutable ETag.",
+        "maturity": "initial-focus"
+      },
+      "page_consumers": [
+        "Paper onboarding strategy handoff tab"
+      ],
+      "controversy_topic": null
+    },
+    {
+      "operation_id": "strategies_handoff_strategy_paper",
+      "design_method": "POST",
+      "design_path": "/api/v1/strategies/{strategy_id}/versions/{version}/paper-handoffs",
+      "disposition": "IMPLEMENT",
+      "runtime_method": "POST",
+      "runtime_path": "/api/v1/strategies/{strategy_id}/versions/{version}/paper-handoffs",
+      "equivalent_operation_id": null,
+      "implementation_state": "IMPLEMENTED",
+      "closing_task": null,
+      "dod": [
+        11,
+        12,
+        14,
+        17
+      ],
+      "reason": "Runtime-only personal-workstation addition (ticket 775): hand one authorized published strategy version into a bound running Paper session with durable idempotent replay; authorization cannot be replaced by backtest success.",
+      "origins": [
+        "PERSONAL_QUANT_WORKSTATION",
+        "RUNTIME_ONLY"
+      ],
+      "contracts": {
+        "request_identity": "strategy_id/version path plus authorization_id, account_id, session_id, intended_trade_date, and required Idempotency-Key header.",
+        "response_dto": "APIResponse[PaperSessionCommandResponse]; the created session carries strategy identity strategy:{id}:v{version}.",
+        "error_codes": "409 STRATEGY_PAPER_CONFLICT for missing or mismatched authorization; 422 STRATEGY_VERSION_NOT_FOUND / STRATEGY_VERSION_NOT_PUBLISHED / STRATEGY_PAPER_INPUT_INVALID.",
+        "idempotency": "Required Idempotency-Key header; identical retries replay the persisted session mutations without rebuild.",
+        "revision_etag": "Session revision advances on real transitions only; handoff replay returns the first receipt.",
+        "maturity": "initial-focus"
+      },
+      "page_consumers": [
+        "Paper onboarding strategy handoff tab"
       ],
       "controversy_topic": null
     },
