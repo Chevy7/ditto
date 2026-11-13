@@ -64,7 +64,10 @@
       "status": "failed",
       "reason": "unknown/invalid distribution facts or tax regime",
       "input_status": "blocked",
-      "frozen": { "members": 13, "verified_sources": 431 },
+      "frozen": {
+        "members": 13,
+        "verified_sources": 431
+      },
       "note": "补证后：全部 431 个来源快照验证通过，13 名成员冻结成功；失败定位到唯一一行留存分红事实 159902.SZ 2014-03-13（权益登记日==除息日，发行人公告口径），见 blockers.szse_record_eq_ex"
     },
     {
@@ -74,7 +77,10 @@
       "status": "failed",
       "reason": "unknown/invalid distribution facts or tax regime",
       "input_status": "blocked",
-      "frozen": { "members": 13, "verified_sources": 443 },
+      "frozen": {
+        "members": 13,
+        "verified_sources": 443
+      },
       "note": "同上：同池同因，与轮动运行不互相依赖"
     },
     {
@@ -96,6 +102,17 @@
       "submitted_at": "2026-11-13T14:13:57Z",
       "completed_at": "2026-11-13T14:15:00Z",
       "note": "同上：同池同因；szse_record_eq_ex 阻断对两票均已解除"
+    },
+    {
+      "ticket": "766",
+      "strategy_id": "seed_stock_selection_rotation",
+      "run_id": "3f7d56ab370a31d0dff94cd9a357b72cd603c54690febb5afd7492e327560671",
+      "status": "failed",
+      "reason": "incomplete retained dividend coverage: 1990-12-01..2026-11-11",
+      "submitted_at": "2026-11-13T18:21:27Z",
+      "started_at": "2026-11-13T18:21:39Z",
+      "completed_at": "2026-11-13T18:40:36Z",
+      "note": "第五次尝试（票 local-002 冻结内存工程后首提）：worker 存活 19 分钟完整走完 grid 冻结（stock_daily 25,564,558 行 / adj_factor 25,564,558 / stock_status 20,314,850 / stock_limit 25,441,792 / index_daily 4,696，58 条 freeze_progress 逐块日志可见，scratch 物化 0.4GB 级、run 后回收），未被 OS 终止；终态为分红申报史缺证的结构化 fail-closed（与票 767 ETF 首请求 ba7ef9ee 同族）。对照前四次：同窗 10-25 分钟内静默终止（~7.6GB 后消失、无 traceback）。内存静默终止阻断解除；恢复路径=dividend 整池申报史补证后新建运行，见 blockers.stock_freeze_memory_resolution 与 freeze-memory-benchmark-2026-11-14.json"
     }
   ],
   "backfill_this_session": {
@@ -167,6 +184,16 @@
       "scope": "#766 真实运行（csi_a_share 5,929 只 × 2014-01-01..2026-11-11）的冻结扫描阶段",
       "fact": "四次提交（7c48126f/a1dc0e4f/d3ccefa9/92ce5bf8，最后一次独占运行）均在冻结扫描 10-25 分钟内被静默终止：worker 单线程 98% CPU、内存至 ~7.6GB(47.7%) 后消失，无 Python traceback（granian 仅报 worker 意外退出）。对照组：同代码 13 成员 ETF 池冻结秒级完成、2026-11-08 的 22 会话股票窗（issue711-limited）冻结完整通过——仅全市场×十年窗的冻结常驻帧总量超限。",
       "recovery": "工程票：FrozenHistoryProvider 逐数据集 cross-grid/lineage 帧改分块或流式（当前 _frames 全程驻留）；或换更大内存机器后按原配置新建运行。不缩池、不缩区间。"
+    },
+    "stock_freeze_memory_resolution": {
+      "scope": "blockers.stock_freeze_memory 的工程票处置记录（票 local-002，2026-11-14）",
+      "fact": "FrozenHistoryProvider 改为按标的分块 lineage（块格点预算 2M）+ 大数据集结果物化到 cache root 下 run 专属 scratch（pl.scan_parquet 句柄）+ 进程高水位 RSS 守卫（默认 12GiB，超限先以 AppBuilderError 落地）+ 逐块结构化进度日志。真实根基准：csi_a_share 5,846 有效成员 × 2014-01-01..2026-11-11 grid 冻结峰值 RSS 2.28GiB（前值 ~7.6GB 被杀）、1056.65s、96.9M 行、scratch 0.37GB run 后回收、get_bars 抽查可服务；13 成员 ETF 对照车道 20.39s/0.37GB（与基线代码同耗时，非本票回归）。另：payload 未留存快照窗对齐活车道 consumable 语义（真实根 stock_status 2016-01 空响应快照不再在冻结读取时炸掉 run，格子由引擎侧 unknown stock status fail-closed）。",
+      "recovery": "已解除静默终止；当前阻断移交 blockers.stock_dividend_coverage"
+    },
+    "stock_dividend_coverage": {
+      "scope": "#766 真实运行的 dividend 申报史完整覆盖（run 3f7d56ab 终态）",
+      "fact": "股票池 dividend 冻结以全池最早上市日 1990-12-01 为下界逐格校验，留存申报史不覆盖（csi_a_share 池从未做过等价于票 767 ETF 分红补证的整池重采）；运行以结构化错误 incomplete retained dividend coverage 落地，不再是内存静默终止",
+      "recovery": "生产摄取路径整池补证 dividend 申报史（参照 research_2014_etf_dividend_backfill.py 形态、以早于 1990-12-01 的统一起点）后沿原配置新建运行；真实根写入需维护者授权，本票未执行"
     }
   },
   "honesty": [

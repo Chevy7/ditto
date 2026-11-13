@@ -1,0 +1,89 @@
+{
+  "benchmark": "research_2014_stock_freeze_memory",
+  "ticket": "local-002",
+  "recorded_at": "2026-11-13T18:20:05.613503+00:00",
+  "lanes": [
+    {
+      "universe": "csi_a_share",
+      "asset_class": "stock",
+      "members": 5846,
+      "window": "2014-01-01..2026-11-11",
+      "scratch_bytes": 401075130,
+      "peak_rss_bytes": 2452783104,
+      "elapsed_s": {
+        "calendar": 0.54,
+        "freeze_grid_datasets": 1056.65,
+        "dividends": 1059.47,
+        "queries": 1059.56
+      },
+      "query_samples": [
+        {
+          "ticker": "000001.SZ",
+          "rows": 8,
+          "close_last": 11.71
+        },
+        {
+          "ticker": "000002.SZ",
+          "rows": 8,
+          "close_last": 3.2
+        },
+        {
+          "ticker": "000004.SZ",
+          "rows": 0,
+          "close_last": null
+        },
+        {
+          "ticker": "000005.SZ",
+          "rows": 0,
+          "close_last": null
+        },
+        {
+          "ticker": "000006.SZ",
+          "rows": 8,
+          "close_last": 6.32
+        }
+      ],
+      "sources_verified": 1049,
+      "dividends_error": "incomplete retained dividend coverage: 1990-12-01..2026-11-11"
+    },
+    {
+      "universe": "csi_etf_broad",
+      "asset_class": "etf",
+      "members": 13,
+      "window": "2014-01-01..2026-11-11",
+      "scratch_bytes": 0,
+      "peak_rss_bytes": 398999552,
+      "elapsed_s": {
+        "calendar": 0.43,
+        "freeze_grid_datasets": 20.39,
+        "dividends": 20.98,
+        "queries": 20.99
+      },
+      "sources_verified": 394,
+      "dividends_error": null,
+      "note": "独立进程对照车道（2026-11-14 01:16Z）；基线代码（改动前 stash 实测）同车道 freeze=20.85s，非本票回归；README 早期「秒级」为快照较少时的事实"
+    }
+  ],
+  "environment": {
+    "machine": "macOS arm64, 16GB（本机包络）",
+    "state_root": "/Users/chevy/Desktop/code/ditto/data（验收真实根）",
+    "cache_root": "worktree .cache/bench-cache（隔离）",
+    "scratch_root": "worktree .cache/freeze-benchmark/freeze-bench（run 后回收）",
+    "code": "worktree local-002-freeze-memory（基于 main 80e23428e）"
+  },
+  "real_run_766": {
+    "run_id": "3f7d56ab370a31d0dff94cd9a357b72cd603c54690febb5afd7492e327560671",
+    "status": "failed",
+    "reason": "incomplete retained dividend coverage: 1990-12-01..2026-11-11",
+    "submitted_at": "2026-11-13T18:21:27Z",
+    "started_at": "2026-11-13T18:21:39Z",
+    "final_poll": "2026-11-13T18:40:36Z（约 19 分钟达终态，worker 全程存活，58 条逐块进度日志）",
+    "grid_datasets_frozen": {
+      "stock_daily": 25564558,
+      "adj_factor": 25564558,
+      "stock_status": 20314850,
+      "stock_limit": 25441792,
+      "index_daily": 4696
+    }
+  }
+}
