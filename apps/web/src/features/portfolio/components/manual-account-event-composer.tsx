@@ -133,10 +133,13 @@ function preview(form: EventFormState): { readonly netCash: number; readonly pos
 	}
 	if (Object.is(netCash, -0)) netCash = 0;
 	let positionDelta = "0";
+	// 数量按数值格式化（票 773 视觉门）：服务端规范化串（如 1E+2）不得原样拼接。
 	if (quantity > 0 && ["opening_position", "buy", "transfer_in"].includes(form.eventType)) {
-		positionDelta = `+${form.quantity}`;
+		positionDelta = `+${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 }).format(quantity)}`;
 	}
-	if (quantity > 0 && ["sell", "transfer_out"].includes(form.eventType)) positionDelta = `-${form.quantity}`;
+	if (quantity > 0 && ["sell", "transfer_out"].includes(form.eventType)) {
+		positionDelta = `-${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 }).format(quantity)}`;
+	}
 	if (["split", "merge", "other_corporate_action"].includes(form.eventType)) positionDelta = "按公司行动规则";
 	return { netCash, positionDelta };
 }
