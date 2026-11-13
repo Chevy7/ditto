@@ -59,20 +59,21 @@ GitHub 账号封禁期间的本地交付模式交接：所有合并走本地 mai
 
 1. **补推**：本地 main 领先远端多个合并提交（自 8228d9ae 后），直接 push。
 2. **关票决策**：#748/#749/#750/#280/#766-#773 代码已本地合并——恢复后逐票补交接评论+关闭（决策权在用户）。
-3. **立票清单（已全量落本地票 `local-tickets/`，GitHub 恢复后逐张转录正式 issue）**：
-   - [local-001](local-tickets/local-001.md) 深市基金登记日==除息日语义（159902.SZ；阻断 #767/#768 真实运行）
-   - [local-002](local-tickets/local-002.md) 全市场×十年冻结内存工程票（>16GB 包络，#766 四次静默终止）
-   - [local-003](local-tickets/local-003.md) 数据缺口四项（510210/512100、159901 容差、510500 碎份、2016 前 stock_status）
-   - [local-004](local-tickets/local-004.md) 已更正原事件的再冲正 UI 入口（#773）
-   - [local-005](local-tickets/local-005.md) Paper 执行回执补 market.source 逐单来源标注（#774）
-   - [local-006](local-tickets/local-006.md) 策略信号自动下单执行引擎（#775，**裁决票 HITL**）
-   - [local-007](local-tickets/local-007.md) Paper 拒绝证据持久化（#776，含裁决）
-   - [local-008](local-tickets/local-008.md) 同日快照部分腿服务端权威端点（#777，含裁决）
-   - [local-009](local-tickets/local-009.md) 复盘↔计划持久化引用（#778，含裁决）
-   - [local-010](local-tickets/local-010.md) 复盘证据身份类型校验（#778）
-   - [local-011](local-tickets/local-011.md) 波动率 Decimal 口径（#777，**记录型裁决票，默认维持现状**）
-4. 旁支开放票照旧：#808/#810 Trivy 深门、#819 instrument-chart 本机失败、#814 noConsole、#797 净值图、#806 金样漂移、#799/#800/#805 裁决、spec v2 #707/#709/#710/#711（#711 阻塞 #780）、#821 体验对齐线（#822-#835 子票+KovaView 落地五步待裁决，调研报告在主仓未跟踪文件待提交决策）。
+3. **立票清单（已全量落本地票 `local-tickets/`；2026-11-13 用户批量裁决已写入票内，GitHub 恢复后转录时裁决随票携带——裁决关闭项转录为带裁决记录的已关票或不立）**：
+   - [local-001](local-tickets/local-001.md) 深市登记日==除息日 · **已裁决：引擎支持同日语义**（待实施·高，解除 #767/#768 阻断）
+   - [local-002](local-tickets/local-002.md) 全市场×十年冻结内存工程（待实施·中）
+   - [local-003](local-tickets/local-003.md) 数据缺口四项（待实施·中；第 4 项 2016 前 stock_status 先探源定量级再定）
+   - [local-004](local-tickets/local-004.md) 已更正原事件再冲正 UI 入口 · **已裁决：UI 入口+守卫**（待实施·中）
+   - [local-005](local-tickets/local-005.md) Paper 回执补 market.source 逐单来源（待实施·低）
+   - [local-006](local-tickets/local-006.md) 策略信号建议面板 · **已裁决：信号建议面板（人工逐笔确认），不做全自动**（待实施·大；日用频率 #779 复核）
+   - [local-007](local-tickets/local-007.md) Paper 拒绝证据持久化 · **已裁决关闭：不持久化**
+   - [local-008](local-tickets/local-008.md) 同日快照部分腿服务端权威 · **已裁决关闭：维持客户端推导**
+   - [local-009](local-tickets/local-009.md) 复盘↔计划持久引用 · **已裁决：做 source_review_id**（待实施·低，可攒批）
+   - [local-010](local-tickets/local-010.md) 复盘证据身份类型校验（待实施·低）
+   - [local-011](local-tickets/local-011.md) 波动率 Decimal 口径 · **已裁决关闭：维持现状**（重开触发条件在票内）
+4. 旁支开放票照旧：#808/#810 Trivy 深门、#819 instrument-chart 本机失败、#814 noConsole、#797 净值图、#806 金样漂移、#799/#800/#805 裁决（**GitHub 封禁中无法翻票面，恢复后处理**）、spec v2 #707/#709/#710/#711（#711 阻塞 #780）、#821 体验对齐线（#822-#835 子票+KovaView 落地五步待裁决，调研报告在主仓未跟踪文件待提交决策）。
 5. 2026-11-13 深夜补修：R3 API surface 盘点补录 #775 双路由（原 2 例红已清，合并于 fix-r3-surface-ticket-775）。
+6. **待实施队列（2026-11-13 裁决后）**：local-001（高，解阻断）→ local-002/local-003（探源先行）→ local-004/local-009（可同批）→ local-006（大，独立排期）→ local-005/local-010（低）。
 
 ## 已知环境事实
 
