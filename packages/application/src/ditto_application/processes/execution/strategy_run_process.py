@@ -435,4 +435,9 @@ class StrategyFacade:
             options=options,
             source=source,
         )
-        return service.run()
+        try:
+            return service.run()
+        finally:
+            # 运行结束（完成/失败/取消）后回收冻结中间产物物化（票
+            # local-002）；构建失败的清理由 runtime builder 自身负责。
+            service.release_frozen_inputs()

@@ -15,6 +15,7 @@ from ditto_application.builders import (
     StrategyServiceFactory,
     StrategySliceBuilder,
 )
+from ditto_application.builders.frozen_history import FreezeScratchLayout
 from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
 from ditto_application.builders.research_executor_probe import (
     BuilderBackedResearchExecutorProbe,
@@ -171,6 +172,11 @@ class _TestConfigProvider(Provider):
     def trading_settings(self) -> TradingSettings:
         """提供测试用交易配置."""
         return TradingSettings()
+
+    @provide
+    def freeze_scratch_layout(self) -> FreezeScratchLayout:
+        """提供测试用冻结 scratch 布局（票 local-002，隔离在 data root 下）。"""
+        return FreezeScratchLayout(self._data_root / "freeze-scratch")
 
     @provide
     def research_execution_settings(self) -> ResearchExecutionSettings:

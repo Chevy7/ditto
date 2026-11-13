@@ -65,7 +65,10 @@
 - 固定样例：见「多年窗固定样例」一节（页面旅程与缺证恢复在共享车道覆盖）。
 - 真实运行：`seed_stock_selection_rotation@1`（universe=`csi_a_share`），
   2014-01-01 → 2026-11-11，`historical_reconstruction=true`，经 `POST /api/v1/backtests/runs`
-  共四次提交；全部在冻结扫描阶段被进程内存包络终止（详见「真实运行阻断」第 6 条）。
+  共五次提交。前四次在冻结扫描阶段被进程内存包络静默终止（详见「真实运行阻断」第 6 条）；
+  票 local-002 冻结内存工程（2026-11-14，见[基准证据](freeze-memory-benchmark-2026-11-14.md)）
+  后第五次（run `3f7d56ab…`）完整走完 grid 冻结（峰值 RSS 2.28GiB、19 分钟、96.9M 行、
+  逐块进度日志），终态为分红申报史缺证的结构化 fail-closed（见阻断第 7 条）。
 - 已知缺口（诚实缺证）：`stock_status` 留存起点 2016-08-09（另一留存批次自 2016-01-04 起），
   官方源 2016 年前不覆盖（readiness 台账：此前 24 个 2016 前日期尝试已保留拒绝；8931 个
   缺状态会话已探测、源未返回）。2014-2016 段冻结 fail-closed 于 `unknown stock status`，
@@ -96,6 +99,7 @@
 | 766 | seed_stock_selection_rotation | `7c48126f…` | cancelled（上一会话进程中断遗留孤儿，本会话经正式 cancel 留态后重提） |
 | 766 | seed_stock_selection_rotation | `a1dc0e4f…` / `d3ccefa9…` | cancelled（第二、三次尝试：worker 与并行负载共存时被静默终止） |
 | 766 | seed_stock_selection_rotation | `92ce5bf8…` | cancelled（第四次独占尝试同样死于冻结扫描内存包络，见阻断第 6 条） |
+| 766 | seed_stock_selection_rotation | `3f7d56ab…` | failed：`incomplete retained dividend coverage: 1990-12-01..2026-11-11`（票 local-002 冻结内存工程后首提：grid 冻结完整完成、worker 全程存活，见阻断第 7 条） |
 | 767 | seed_etf_industry_rotation | `ba7ef9ee…` | failed：`incomplete retained etf_dividend coverage: 2005-02-23..2026-11-11`（补证前首请求，随后完成分红补证） |
 | 767 | seed_etf_industry_rotation | `f294f12e…` | failed：`unknown/invalid distribution facts or tax regime`（补证后；13 成员+431 来源已冻结，阻断于下述单行事实） |
 | 768 | seed_etf_trend_swing | `70fa6b07…` | failed：同上（443 来源已冻结） |
@@ -117,10 +121,16 @@
 4. **碎份会计（条件性，2015-04-15）**：510500 ×0.2803 折算已声明；百份整数倍持仓
    ×0.2803 非整数，公告零碎份额现金处理未实现（引擎只实现整倍语义）。
 5. **2016 前股票状态（#766，来源缺证）**：见上节已知缺口。
-6. **全市场池冻结扫描内存包络（#766 真实运行基础设施阻断）**：四次提交均在冻结扫描
-   10-25 分钟内被静默终止（独占运行时 worker 单线程 98% CPU、~7.6GB/47.7% 内存后消失，
-   无 traceback）；对照组同代码 13 成员 ETF 池冻结秒级完成、22 会话股票窗冻结完整通过。
-   恢复路径 = FrozenHistoryProvider 帧分块/流式工程票，或更大内存机器后原配置重提。
+6. **全市场池冻结扫描内存包络（#766 真实运行基础设施阻断；已由票 local-002 解除）**：
+   四次提交均在冻结扫描 10-25 分钟内被静默终止（独占运行时 worker 单线程 98% CPU、
+   ~7.6GB/47.7% 内存后消失，无 traceback）；对照组同代码 13 成员 ETF 池冻结秒级完成、
+   22 会话股票窗冻结完整通过。2026-11-14 票 local-002（grid 分块 lineage + 结果物化 +
+   水位守卫 + 逐块进度日志）落地后：全市场 grid 冻结峰值 RSS 2.28GiB、约 17.6 分钟完整
+   完成、`get_bars` 可服务，第五次提交不再静默终止（实测与数字见
+   [freeze-memory-benchmark-2026-11-14.md](freeze-memory-benchmark-2026-11-14.md)）。
+7. **股票池 dividend 申报史完整覆盖（#766 当前阻断）**：dividend 冻结以全池最早上市日
+   1990-12-01 为下界逐格校验，留存申报史不覆盖——股票池从未做过等价于 #767 ETF 分红
+   补证的整池重采。恢复 = 生产摄取路径补证后沿原配置新建运行（真实根写入需维护者授权）。
 
 以上阻断均为「目标所需来源与会计缺证」，按总规格属于未完成项，不以缩区间/缩池关闭
 三类 2014 起目标；每条的恢复路径在 [real-runs.json](real-runs.json) blockers 节。

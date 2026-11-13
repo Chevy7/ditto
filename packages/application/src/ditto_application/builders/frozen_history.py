@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import resource
+import shutil
+import sys
+import time
 from collections.abc import Iterable
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import polars as pl
 from ditto_backtest.provenance import aggregate_source_snapshot_id
@@ -27,14 +32,100 @@ from ditto_portfolio.accounting.conversions import (
     validate_share_conversions,
 )
 from ditto_portfolio.accounting.dividends import Distribution
+from loguru import logger
 
 from ditto_application.builders.data_provider import resolve_frozen_snapshot_rows
 from ditto_application.catalog_freshness import observed_at
 from ditto_application.exceptions import AppBuilderError
 
 # 财务披露数据集：披露锚（公告日）与快照拉取窗是两个时间轴，冻结按披露键
-# 直接归并全部可见 payload（#765 F1），不随其余数据集走拉取窗格子 lineage。
+# 直接归并全部可见 payload（票 765 F1），不随其余数据集走拉取窗格子 lineage。
 _FINANCIAL_DATASETS = frozenset({"income_statement", "balance_sheet"})
+
+# 票 local-002：cross-grid lineage 按标的分块解析。块预算是「日历日 × 标的」
+# 格点数；lineage 逐行独立（_apply_exact 走 join、_apply_ranged 逐窗 mask 均
+# 无跨行依赖），分块不改变解析结果（不变量测试排序后逐位守卫）。
+_CHUNK_CELL_BUDGET = 2_000_000
+# 估计格点数超过该阈值的数据集把冻结结果物化到 run scratch 目录，帧句柄
+# 换成 parquet lazy scan；低于阈值维持内存帧（小池、日历、财务等）。
+_SPILL_CELL_THRESHOLD = 4_000_000
+# 进程高水位 RSS 默认预算：超过即在下一块前主动 fail-closed，把「将被 OS
+# 终止」变成「先以结构化错误落地」；小池冻结永远够不到该水位。
+_DEFAULT_RSS_BUDGET_BYTES = 12 * 1024**3
+
+
+@dataclass(frozen=True)
+class FreezeScratchLayout:
+    """
+    大池冻结中间产物物化布局（cache root 下 per-run 可回收子目录）。
+
+    显式定位（票 local-002）：由部署层从 cache root 派生注入，不使用临时
+    目录黑箱。run 结束由 provider ``release`` 清理；崩溃残留按 run 目录名
+    可回收，并发运行互不污染。
+    """
+
+    root: Path
+
+    def run_dir(self, run_id: str) -> Path:
+        """Per-run scratch directory; run_id identity keeps runs isolated."""
+        return self.root / f"freeze-{run_id}"
+
+
+def peak_rss_bytes() -> int:
+    """进程高水位 RSS（字节）；macOS ru_maxrss 单位是字节，Linux 是 KB."""
+    raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return raw if sys.platform == "darwin" else raw * 1024
+
+
+def _ticker_chunks(scope: dict[str, InstrumentId], cells: int) -> list[tuple[str, ...]]:
+    """Split the member scope into chunks bounded by the grid-cell budget."""
+    per_chunk = max(1, _CHUNK_CELL_BUDGET // max(cells, 1))
+    tickers = sorted(scope)
+    return [
+        tuple(tickers[index : index + per_chunk])
+        for index in range(0, len(tickers), per_chunk)
+    ]
+
+
+def _conform_frame_schema(
+    frame: pl.DataFrame, schema: pl.Schema | None
+) -> tuple[pl.DataFrame, pl.Schema]:
+    """
+    Materialize one spill part onto the dataset's unified parquet schema.
+
+    与内存车道 ``pl.concat(how="diagonal_relaxed")`` 的对齐策略：以首个
+    part 的列为基线，缺失列补 null、列序对齐；出现基线之外的新列属于
+    payload schema 漂移，fail-closed 而不是静默改变合并语义。
+    """
+    if schema is None:
+        return frame, frame.schema
+    extra = [name for name in frame.columns if name not in schema]
+    if extra:
+        raise AppBuilderError(
+            "freeze spill schema drift: unexpected columns " + f"{extra}"
+        )
+    missing = [name for name in schema if name not in frame.columns]
+    if missing:
+        frame = frame.with_columns(
+            [pl.lit(None, dtype=schema[name]).alias(name) for name in missing]
+        )
+    try:
+        return frame.cast(schema).select(list(schema)), schema
+    except pl.exceptions.PolarsError as exc:
+        # dtype 漂移在落盘车道必须以结构化错误落地（票 local-002 正确性
+        # F1）：polars 异常若逃逸，构建层 except (AppError, ...) 不捕获，
+        # 会跳过 scratch 回收与失败证据落盘。
+        raise AppBuilderError(f"freeze spill schema conformance failed: {exc}") from exc
+
+
+@dataclass
+class _LineageSelection:
+    """Pass 1 产物：每快照的命中行（内存帧列表或落盘 part 路径）。"""
+
+    selected_parts: dict[str, list[Path]] = field(default_factory=dict)
+    covered_frames: dict[str, list[pl.DataFrame]] = field(default_factory=dict)
+    total_rows: int = 0
+    chunk_count: int = 0
 
 
 class FrozenHistoryProvider:
@@ -52,6 +143,8 @@ class FrozenHistoryProvider:
         *,
         frozen_at: datetime,
         source: str = "tushare",
+        scratch_root: Path | None = None,
+        rss_budget_bytes: int = _DEFAULT_RSS_BUDGET_BYTES,
     ) -> None:
         if frozen_at.tzinfo is None:
             raise AppBuilderError("history freeze requires an aware receipt cutoff")
@@ -63,12 +156,57 @@ class FrozenHistoryProvider:
         self.roster: list[dict[str, object]] = []
         self.membership_intervals: list[dict[str, object]] = []
         self.participation: list[dict[str, object]] = []
-        self._frames: dict[str, pl.DataFrame] = {}
+        # 票 local-002：大池数据集的帧句柄是 parquet lazy scan，小数据集与
+        # 日历保持内存 DataFrame；消费者经 _frame_view 统一按查询收集。
+        self._frames: dict[str, pl.DataFrame | pl.LazyFrame] = {}
+        self._spill_parts: dict[str, list[Path]] = {}
+        self._spill_schema: dict[str, pl.Schema] = {}
+        self._scratch_root = Path(scratch_root) if scratch_root is not None else None
+        # ru_maxrss 是进程单调峰值：以构造时点为基线、只对本 provider 生命周期
+        # 内的增长计数，长寿命进程里前序运行的峰值不会误杀本次冻结（票
+        # local-002 正确性 F3）。
+        self._rss_baseline_bytes = peak_rss_bytes()
+        self._rss_budget_bytes = rss_budget_bytes
         self._ticker_ids: dict[str, InstrumentId] = {}
         self._asset_class = ""
         self._etf_reference: pl.DataFrame | None = None
         self.cash_dividends: tuple[Distribution, ...] = ()
         self.share_conversions: tuple[ShareConversion, ...] = ()
+
+    def release(self) -> None:
+        """删除本 run 的冻结 scratch 物化；幂等，纯内存冻结是 no-op。"""
+        if self._scratch_root is not None:
+            shutil.rmtree(self._scratch_root, ignore_errors=True)
+
+    def _guard_freeze_memory(
+        self, dataset: str, progress: str, rows_frozen: int
+    ) -> None:
+        """Fail closed at the RSS watermark before the OS terminates the worker."""
+        peak = peak_rss_bytes()
+        growth = peak - self._rss_baseline_bytes
+        if growth <= self._rss_budget_bytes:
+            return
+        raise AppBuilderError(
+            "freeze memory watermark exceeded before OS termination: "
+            + f"dataset={dataset} progress={progress} rows_frozen={rows_frozen} "
+            + f"rss_growth_gib={growth / 1024**3:.2f} "
+            + f"rss_peak_gib={peak / 1024**3:.2f} "
+            + f"budget_gib={self._rss_budget_bytes / 1024**3:.2f}"
+        )
+
+    def _frame_view(self, dataset: str) -> pl.LazyFrame:
+        """Uniform lazy view over in-memory and parquet-backed frozen frames."""
+        frame = self._frames.get(dataset)
+        if frame is None:
+            raise AppBuilderError(f"dataset not frozen: {dataset}")
+        return frame.lazy() if isinstance(frame, pl.DataFrame) else frame
+
+    def _frame_columns(self, dataset: str) -> list[str]:
+        """Column names without the eager-schema resolution warning on lazy frames."""
+        frame = self._frames[dataset]
+        if isinstance(frame, pl.DataFrame):
+            return frame.columns
+        return frame.collect_schema().names()
 
     def freeze_cash_dividends(self, *, start: str, end: str) -> None:
         """Pin implementation facts selected by the raw announcement date."""
@@ -91,6 +229,9 @@ class FrozenHistoryProvider:
             date_column="knowledge_date",
             coverage_start=coverage_start,
         )
+        if isinstance(frame, pl.LazyFrame):
+            # 大池 dividend 帧落盘物化；分红事实行数有界，按查询整体收集。
+            frame = frame.collect()
         try:
             selected = implemented_cash_dividends(frame, start=start, end=end)
         except ValueError as exc:
@@ -351,14 +492,13 @@ class FrozenHistoryProvider:
 
     def _freeze_suspension_anchors(self, start: str) -> None:
         """Retain a past quote for halts already in progress at the warmup start."""
-        bars = self._frames["stock_daily"]
         missing = (
-            self._frames["stock_status"]
+            self._frame_view("stock_status")
             .filter(pl.col("is_suspended"))
             .join(
-                bars.group_by("instrument_id").agg(
-                    pl.col("trade_date").min().alias("_first_quote")
-                ),
+                self._frame_view("stock_daily")
+                .group_by("instrument_id")
+                .agg(pl.col("trade_date").min().alias("_first_quote")),
                 on="instrument_id",
                 how="left",
             )
@@ -366,6 +506,7 @@ class FrozenHistoryProvider:
                 pl.col("_first_quote").is_null()
                 | (pl.col("trade_date") < pl.col("_first_quote"))
             )
+            .collect()
         )
         scope = {
             ticker: self._ticker_ids[ticker]
@@ -397,13 +538,22 @@ class FrozenHistoryProvider:
                 )
                 for s in candidates
             ):
+                tag = f"anchor-{first}"
                 quotes = self._freeze_dataset(
-                    "stock_daily", scope, start=first, end=end, date_column="trade_date"
+                    "stock_daily",
+                    scope,
+                    start=first,
+                    end=end,
+                    date_column="trade_date",
+                    spill_tag=tag,
                 )
                 anchors = quotes.sort("trade_date").group_by("source_ticker").tail(1)
-                self._frames["stock_daily"] = pl.concat(
-                    [self._frames["stock_daily"], anchors], how="diagonal_relaxed"
-                )
+                if isinstance(anchors, pl.LazyFrame):
+                    anchors = anchors.collect()
+                self._append_stock_daily_anchors(anchors)
+                if self._scratch_root is not None:
+                    # 锚点搜索轮的物化已收敛为帧，目录即时回收。
+                    shutil.rmtree(self._scratch_root / tag, ignore_errors=True)
                 found = set(anchors["source_ticker"])
                 scope = {
                     ticker: iid for ticker, iid in scope.items() if ticker not in found
@@ -411,6 +561,29 @@ class FrozenHistoryProvider:
             if first == earliest:
                 break
             span *= 2
+
+    def _append_stock_daily_anchors(self, anchors: pl.DataFrame) -> None:
+        """Append suspension anchor rows to the frozen stock_daily frame."""
+        current = self._frames["stock_daily"]
+        if isinstance(current, pl.LazyFrame):
+            self._guard_freeze_memory("stock_daily", "suspension anchors", 0)
+            schema = self._spill_schema.get("stock_daily")
+            anchors, resolved = _conform_frame_schema(anchors, schema)
+            self._spill_schema["stock_daily"] = resolved
+            parts = self._spill_parts.setdefault("stock_daily", [])
+            path = (
+                self._scratch_root
+                / "main"
+                / "stock_daily"
+                / (f"part-{len(parts):05d}.parquet")
+            )
+            anchors.write_parquet(path)
+            parts.append(path)
+            self._frames["stock_daily"] = pl.scan_parquet(parts)
+        else:
+            self._frames["stock_daily"] = pl.concat(
+                [current, anchors], how="diagonal_relaxed"
+            )
 
     def prepare_calendar(self, *, start: str, end: str, warmup: int, lag: int) -> str:
         """Expand verified calendar coverage until the required sessions exist."""
@@ -456,19 +629,17 @@ class FrozenHistoryProvider:
         end: str,
         date_column: str,
         coverage_start: str | None = None,
-    ) -> pl.DataFrame:
-        candidates = tuple(
-            replace(
-                s, observations=tuple(t for t in s.observations if t <= self.frozen_at)
-            )
-            for s in self._reader.list_snapshots(
-                dataset_id=dataset, source=self._source
-            )
-            if s.created_at <= self.frozen_at
-            and s.request_start <= end
-            and (start is None or s.request_end >= start)
-            and (not s.source_ticker_scope or s.source_ticker_scope.intersection(scope))
-        )
+        spill_tag: str = "main",
+    ) -> pl.DataFrame | pl.LazyFrame:
+        """
+        Resolve the pull-window grid to verified payload rows, chunk by members.
+
+        票 local-002：grid 与 lineage 按标的分块（lineage 逐行独立，分块不
+        改变解析结果），消除对整 selected 的逐快照全扫；超过落盘阈值的
+        数据集把结果按快照序物化到 run scratch 目录并返回 lazy 句柄。
+        ``spill_tag`` 隔离主冻结与停牌锚点搜索的临时物化目录。
+        """
+        candidates = self._dataset_candidates(dataset, scope, start=start, end=end)
         if not candidates:
             if date_column == "knowledge_date":
                 return pl.DataFrame()
@@ -483,35 +654,232 @@ class FrozenHistoryProvider:
         dates = pl.date_range(first, date.fromisoformat(end), eager=True)
         # ponytail: daily scope grid; replace with interval joins if large pools
         # make this measured cost material. No date/member is silently omitted.
-        grid = (
-            pl.DataFrame({"trade_date": dates})
-            .join(pl.DataFrame({"source_ticker": sorted(scope)}), how="cross")
-            .with_columns(pl.lit(self._source).alias("source"))
+        spill_dir = self._spill_directory(dataset, len(dates) * len(scope), spill_tag)
+        started = time.monotonic()
+        selection = self._resolve_lineage_chunks(
+            dataset,
+            dates,
+            scope,
+            candidates,
+            coverage_start=coverage_start,
+            end=end,
+            spill_dir=spill_dir,
+            started=started,
         )
-        selected = resolve_frozen_snapshot_rows(grid, candidates)
-        if (
-            coverage_start is not None
-            and selected.filter(
-                (pl.col("trade_date") >= date.fromisoformat(coverage_start))
-                & pl.col("source_snapshot_id").is_null()
-            ).height
-        ):
-            raise AppBuilderError(
-                f"incomplete retained {dataset} coverage: {coverage_start}..{end}"
+        frame = self._materialize_payload_frames(
+            dataset,
+            scope,
+            candidates,
+            selection,
+            start=start,
+            end=end,
+            date_column=date_column,
+            spill_dir=spill_dir,
+            spill_tag=spill_tag,
+        )
+        logger.info(
+            "freeze_done dataset={} rows_frozen={} parts_or_frames={} chunks={} "
+            "elapsed_s={:.1f} spill={}",
+            dataset,
+            selection.total_rows,
+            frame.height
+            if isinstance(frame, pl.DataFrame)
+            else len(selection.selected_parts),
+            selection.chunk_count,
+            time.monotonic() - started,
+            str(spill_dir is not None).lower(),
+        )
+        return frame
+
+    def _dataset_candidates(
+        self,
+        dataset: str,
+        scope: dict[str, InstrumentId],
+        *,
+        start: str | None,
+        end: str,
+    ) -> tuple[ProviderSnapshot, ...]:
+        """Retained snapshots observable at the freeze cutoff, window-intersecting."""
+        return tuple(
+            replace(
+                s, observations=tuple(t for t in s.observations if t <= self.frozen_at)
             )
-        frames: list[pl.DataFrame] = []
+            for s in self._reader.list_snapshots(
+                dataset_id=dataset, source=self._source
+            )
+            if s.created_at <= self.frozen_at
+            and s.request_start <= end
+            and (start is None or s.request_end >= start)
+            and (not s.source_ticker_scope or s.source_ticker_scope.intersection(scope))
+        )
+
+    def _resolve_lineage_chunks(  # noqa: PLR0913 - pass-stage orchestration shape (ticket local-002)
+        self,
+        dataset: str,
+        dates: pl.Series,
+        scope: dict[str, InstrumentId],
+        candidates: tuple[ProviderSnapshot, ...],
+        *,
+        coverage_start: str | None,
+        end: str,
+        spill_dir: Path | None,
+        started: float,
+    ) -> _LineageSelection:
+        """Pass 1：分块解析 lineage，把每快照命中行分组（内存帧或落盘 part）。"""
+        # 与活车道 ``_catalog_windows`` 的 consumable 语义对齐（票
+        # local-002）：全部窗参与遮蔽解析，归属 payload 未留存快照的格子
+        # 保持不可消费（不回落到被遮蔽的旧版本——那是 PIT 违例），由引
+        # 擎消费侧 fail-closed；被消费的快照仍全过验证门。
+        consumable_ids = [
+            snapshot.snapshot_id for snapshot in candidates if snapshot.payload_retained
+        ]
+        chunks = _ticker_chunks(scope, len(dates))
+        selection = _LineageSelection(chunk_count=len(chunks))
+        for index, tickers in enumerate(chunks):
+            self._guard_freeze_memory(
+                dataset,
+                f"lineage chunk {index + 1}/{len(chunks)}",
+                selection.total_rows,
+            )
+            grid = (
+                pl.DataFrame({"trade_date": dates})
+                .join(pl.DataFrame({"source_ticker": list(tickers)}), how="cross")
+                .with_columns(pl.lit(self._source).alias("source"))
+            )
+            selected = resolve_frozen_snapshot_rows(grid, candidates)
+            if (
+                coverage_start is not None
+                and selected.filter(
+                    (pl.col("trade_date") >= date.fromisoformat(coverage_start))
+                    & (
+                        pl.col("source_snapshot_id").is_null()
+                        | ~pl.col("source_snapshot_id").is_in(consumable_ids)
+                    )
+                ).height
+            ):
+                raise AppBuilderError(
+                    f"incomplete retained {dataset} coverage: {coverage_start}..{end}"
+                )
+            resolved = selected.filter(
+                pl.col("source_snapshot_id").is_not_null()
+                & pl.col("source_snapshot_id").is_in(consumable_ids)
+            )
+            selection.total_rows += resolved.height
+            for (snapshot_id,), covered in resolved.partition_by(
+                "source_snapshot_id", as_dict=True
+            ).items():
+                if spill_dir is not None:
+                    # Pass 1：lineage 只依赖快照元数据；selected 行按快照分目
+                    # 录落盘，pass 2 每快照只读一次自己的相交行。
+                    target = spill_dir / "selected" / str(snapshot_id)
+                    target.mkdir(parents=True, exist_ok=True)
+                    path = target / f"chunk-{index:04d}.parquet"
+                    covered.select(
+                        "source_ticker", "trade_date", "source_snapshot_id"
+                    ).write_parquet(path)
+                    selection.selected_parts.setdefault(str(snapshot_id), []).append(
+                        path
+                    )
+                else:
+                    selection.covered_frames.setdefault(str(snapshot_id), []).append(
+                        covered
+                    )
+            logger.info(
+                "freeze_progress dataset={} phase=lineage chunk={}/{} cells={} "
+                "covered_rows={} elapsed_s={:.1f} rss_peak_gib={:.2f} spill={}",
+                dataset,
+                index + 1,
+                len(chunks),
+                grid.height,
+                resolved.height,
+                time.monotonic() - started,
+                peak_rss_bytes() / 1024**3,
+                str(spill_dir is not None).lower(),
+            )
+        return selection
+
+    def _materialize_payload_frames(  # noqa: PLR0913 - pass-stage orchestration shape (ticket local-002)
+        self,
+        dataset: str,
+        scope: dict[str, InstrumentId],
+        candidates: tuple[ProviderSnapshot, ...],
+        selection: _LineageSelection,
+        *,
+        start: str | None,
+        end: str,
+        date_column: str,
+        spill_dir: Path | None,
+        spill_tag: str,
+    ) -> pl.DataFrame | pl.LazyFrame:
+        """Pass 2：每快照只读一次已验证 payload，与命中行 join 出结果行。"""
+        part_paths: list[Path] = []
+        results: list[pl.DataFrame] = []
+        schema: pl.Schema | None = self._spill_schema.get(dataset)
         for snapshot in candidates:
-            covered = selected.filter(
-                pl.col("source_snapshot_id") == snapshot.snapshot_id
-            )
-            if covered.is_empty():
-                continue
-            frames.append(
-                self._read_selected_snapshot(snapshot, covered, scope, date_column)
-            )
-        if not frames:
+            if spill_dir is not None:
+                parts = selection.selected_parts.get(snapshot.snapshot_id)
+                if not parts:
+                    continue
+                self._guard_freeze_memory(
+                    dataset,
+                    f"payload {snapshot.snapshot_id[:12]}",
+                    selection.total_rows,
+                )
+                try:
+                    covered = pl.read_parquet(parts)
+                except pl.exceptions.PolarsError as exc:
+                    raise AppBuilderError(
+                        f"freeze spill selected-rows unreadable for "
+                        f"{snapshot.snapshot_id}: {exc}"
+                    ) from exc
+                frame = self._read_selected_snapshot(
+                    snapshot, covered, scope, date_column
+                )
+                frame, schema = _conform_frame_schema(frame, schema)
+                # 查询侧按 instrument+日期过滤是主消费形态，写出前排序让
+                # parquet row-group 统计支持谓词剪枝（calendar 无标的列）。
+                frame = frame.sort(
+                    ["instrument_id", "trade_date"]
+                    if "instrument_id" in frame.columns
+                    else "trade_date"
+                )
+                path = spill_dir / f"part-{len(part_paths):05d}.parquet"
+                frame.write_parquet(path)
+                part_paths.append(path)
+            else:
+                frames = selection.covered_frames.get(snapshot.snapshot_id)
+                if not frames:
+                    continue
+                covered = frames[0] if len(frames) == 1 else pl.concat(frames)
+                results.append(
+                    self._read_selected_snapshot(snapshot, covered, scope, date_column)
+                )
+        if spill_dir is not None:
+            if not part_paths:
+                raise AppBuilderError(
+                    f"no consumable retained {dataset}: {start}..{end}"
+                )
+            shutil.rmtree(spill_dir / "selected", ignore_errors=True)
+            if spill_tag == "main":
+                self._spill_schema[dataset] = schema
+                self._spill_parts.setdefault(dataset, []).extend(part_paths)
+            return pl.scan_parquet(part_paths)
+        if not results:
             raise AppBuilderError(f"no consumable retained {dataset}: {start}..{end}")
-        return pl.concat(frames, how="diagonal_relaxed")
+        return pl.concat(results, how="diagonal_relaxed")
+
+    def _spill_directory(self, dataset: str, cells: int, spill_tag: str) -> Path | None:
+        """Locate (or decline) the run-scoped scratch directory for one dataset."""
+        if cells <= _SPILL_CELL_THRESHOLD:
+            return None
+        if self._scratch_root is None:
+            raise AppBuilderError(
+                f"freeze scratch root required: {dataset} grid of {cells} cells "
+                + "exceeds the in-memory freeze envelope (ticket local-002)"
+            )
+        directory = self._scratch_root / spill_tag / dataset
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
 
     def _merge_financial_payloads(
         self,
@@ -718,11 +1086,15 @@ class FrozenHistoryProvider:
         if self._asset_class == "stock":
             try:
                 # The pre-start slice feeds suspension anchoring; a conflicting
-                # post-exit quote must fail closed here too, not only inside
-                # the queried window (get_bars runs the same guard).
-                valuation_history = self._frames["stock_daily"].filter(
-                    pl.col("source_ticker").is_in(query.instruments)
-                    & (pl.col("trade_date") < date.fromisoformat(query.start))
+                # post-exit quote must fail closed here too, not only inside the
+                # queried window (get_bars runs the same guard).
+                valuation_history = (
+                    self._frame_view("stock_daily")
+                    .filter(
+                        pl.col("source_ticker").is_in(query.instruments)
+                        & (pl.col("trade_date") < date.fromisoformat(query.start))
+                    )
+                    .collect()
                 )
                 self._reject_post_exit_quotes(valuation_history, asset_class="stock")
                 bars = stock_execution_bars(
@@ -829,17 +1201,28 @@ class FrozenHistoryProvider:
         frame = self._frames.get(dataset)
         if frame is None:
             raise AppBuilderError(f"dataset not frozen: {dataset}")
-        return frame.filter(
-            pl.col("source_ticker").is_in(query.instruments)
-            & pl.col("trade_date")
-            .cast(pl.Date)
-            .is_between(date.fromisoformat(query.start), date.fromisoformat(query.end))
-        ).sort(
-            [
-                "instrument_id",
-                "trade_date",
-                *(["knowledge_date"] if "knowledge_date" in frame.columns else []),
-            ]
+        return (
+            self._frame_view(dataset)
+            .filter(
+                pl.col("source_ticker").is_in(query.instruments)
+                & pl.col("trade_date")
+                .cast(pl.Date)
+                .is_between(
+                    date.fromisoformat(query.start), date.fromisoformat(query.end)
+                )
+            )
+            .sort(
+                [
+                    "instrument_id",
+                    "trade_date",
+                    *(
+                        ["knowledge_date"]
+                        if "knowledge_date" in self._frame_columns(dataset)
+                        else []
+                    ),
+                ]
+            )
+            .collect()
         )
 
     def get_schedule(self, start: str, end: str) -> pl.DataFrame:
@@ -863,24 +1246,28 @@ class FrozenHistoryProvider:
     def _financial(
         self, dataset: str, instrument_id: int, asof: date
     ) -> pl.DataFrame | None:
-        frame = self._frames.get(dataset)
-        if frame is None or frame.is_empty():
+        if self._frames.get(dataset) is None:
             return None
-        if "effective_from" in frame.columns:
-            frame = frame.filter(pl.col("effective_from").cast(pl.Date) <= asof)
-        if "effective_to" in frame.columns:
-            frame = frame.filter(
+        view = self._frame_view(dataset)
+        columns = self._frame_columns(dataset)
+        if view.select(pl.len()).collect().item() == 0:
+            return None
+        if "effective_from" in columns:
+            view = view.filter(pl.col("effective_from").cast(pl.Date) <= asof)
+        if "effective_to" in columns:
+            view = view.filter(
                 pl.col("effective_to").is_null()
                 | (pl.col("effective_to").cast(pl.Date) > asof)
             )
         return (
-            frame.filter(
+            view.filter(
                 (pl.col("instrument_id") == instrument_id)
                 & (pl.col("knowledge_date") <= asof)
                 & (pl.col("report_date").cast(pl.Date) <= asof)
             )
             .sort(["report_date", "knowledge_date"], descending=True)
             .head(1)
+            .collect()
         )
 
     def get_income_statement(

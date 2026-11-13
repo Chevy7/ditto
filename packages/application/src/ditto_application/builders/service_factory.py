@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 
@@ -79,7 +80,10 @@ from ditto_application.builders._resolution import (
     resolve_instrument_display,
 )
 from ditto_application.builders.exit_valuation import exit_held_valuation_notes
-from ditto_application.builders.frozen_history import FrozenHistoryProvider
+from ditto_application.builders.frozen_history import (
+    FreezeScratchLayout,
+    FrozenHistoryProvider,
+)
 from ditto_application.builders.historical_members import (
     freeze_membership_intervals,
     freeze_roster,
@@ -485,6 +489,7 @@ class PublishedBacktestRuntime:
     compiled_expressions: CompiledExpressions | None = None
     rule_provider: InstrumentRuleProvider | None = None
     slippage_model: SlippageModel | None = None
+    frozen_inputs_release: Callable[[], None] | None = None
 
 
 def _resolve_backtest_catalog_request(
@@ -593,7 +598,7 @@ def _settlement_calendar(
 class BacktestRuntimeBuilder:
     """为 published strategy 组装最小可运行回测依赖。"""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - constructor injection shape (ticket local-002)
         self,
         *,
         strategy_runtime_builder: StrategyRuntimeBuilder,
@@ -603,6 +608,7 @@ class BacktestRuntimeBuilder:
         classification_read_facade: ClassificationReadFacade | None = None,
         snapshot_read_service: SnapshotReadService | None = None,
         artifact_service: StrategyArtifactService | None = None,
+        freeze_scratch_layout: FreezeScratchLayout | None = None,
     ) -> None:
         self._strategy_runtime_builder = strategy_runtime_builder
         self._metadata_service = metadata_service
@@ -611,6 +617,7 @@ class BacktestRuntimeBuilder:
         self._classification_read_facade = classification_read_facade
         self._snapshot_read_service = snapshot_read_service
         self._artifact_service = artifact_service
+        self._freeze_scratch_layout = freeze_scratch_layout
 
     def build_published_runtime(
         self,
@@ -652,6 +659,11 @@ class BacktestRuntimeBuilder:
                 self._snapshot_read_service,
                 frozen_at=datetime.now(UTC),
                 source=source,
+                scratch_root=(
+                    self._freeze_scratch_layout.run_dir(config.run_id)
+                    if self._freeze_scratch_layout is not None
+                    else None
+                ),
             )
             evidence = {
                 "purpose": "historical_reconstruction",
@@ -682,6 +694,9 @@ class BacktestRuntimeBuilder:
             return runtime
         except (AppError, ValueError, OSError) as exc:
             evidence["reason"] = str(exc)
+            # 构建失败的 provider 不再进入执行；立即回收 scratch 物化。
+            if historical is not None:
+                historical.release()
             raise
         finally:
             if historical is not None and self._artifact_service is not None:
@@ -890,6 +905,9 @@ class BacktestRuntimeBuilder:
             compiled_expressions=runtime.compiled_expressions,
             rule_provider=rule_provider,
             slippage_model=resolved_slippage,
+            frozen_inputs_release=historical_provider.release
+            if historical_provider is not None
+            else None,
         )
 
     def _resolve_historical_members(
@@ -1296,6 +1314,7 @@ class StrategyServiceFactory:
             resolved_options,
             rule_provider=runtime.rule_provider,
             slippage_model=runtime.slippage_model or resolved_options.slippage_model,
+            frozen_inputs_release=runtime.frozen_inputs_release,
         )
         if resolved_options.fee_model is None:
             resolved_options = replace(
@@ -1370,6 +1389,7 @@ class StrategyServiceFactory:
             lineage_recorder=options.lineage_recorder or self._lineage_recorder,
             allow_experimental_data=options.allow_experimental_data,
             restore_runtime_state=options.restore_runtime_state,
+            frozen_inputs_release=options.frozen_inputs_release,
         )
 
     @staticmethod

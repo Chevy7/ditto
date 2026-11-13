@@ -37,6 +37,7 @@ from ditto_application.builders import (
     StrategySliceBuilder,
 )
 from ditto_application.builders.data_provider import ServiceBackedDataProvider
+from ditto_application.builders.frozen_history import FreezeScratchLayout
 from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
 from ditto_application.processes.execution.strategy_run_process import StrategyFacade
 from ditto_application.queries.fundamental import FundamentalQueryFacade
@@ -158,6 +159,7 @@ class AppBuilderFactory(Provider):
         fundamental_query_facade: FundamentalQueryFacade,
         snapshot_read_service: SnapshotReadService,
         artifacts: StrategyArtifactService,
+        freeze_scratch_layout: FreezeScratchLayout,
     ) -> BacktestRuntimeBuilder:
         """回测运行时构建器."""
         return BacktestRuntimeBuilder(
@@ -167,6 +169,7 @@ class AppBuilderFactory(Provider):
             fundamental_read_facade=fundamental_query_facade,
             snapshot_read_service=snapshot_read_service,
             artifact_service=artifacts,
+            freeze_scratch_layout=freeze_scratch_layout,
             # InstrumentService 满足 ClassificationReadFacade Protocol(其
             # get_stock_industry 委托 IndustryMappingReader 做 PIT 行业查询)。
             classification_read_facade=metadata_service.instrument,
