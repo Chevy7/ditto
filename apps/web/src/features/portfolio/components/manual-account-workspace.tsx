@@ -19,6 +19,7 @@ import { AccountIdentityStrip } from "./account-identity-strip";
 import { ManualAccountEventComposer } from "./manual-account-event-composer";
 import { ManualCashFlowPanel } from "./manual-cash-flow-panel";
 import { ManualHistoryPanel } from "./manual-history-panel";
+import { ManualStatementImportPanel } from "./manual-statement-import-panel";
 
 const INPUT_CLASS =
 	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1.5 font-data text-sm text-(--color-foreground) disabled:opacity-60";
@@ -353,17 +354,17 @@ function PositionsTable({ snapshot }: { readonly snapshot: ManualAccountLedger["
 								className="border-t border-(--color-border-subtle) text-(--color-foreground)"
 							>
 								<td className="px-3 py-2 font-data font-semibold">{position.instrument_id}</td>
-								<td className="px-3 py-2 font-data">
+								<td className="px-3 py-2 text-right font-data">
 									{formatQuantity(position.quantity)} / {formatQuantity(position.available_quantity)}
 								</td>
-								<td className="px-3 py-2 font-data">
+								<td className="px-3 py-2 text-right font-data">
 									{position.average_cost} / {position.last_price}
 								</td>
-								<td className="px-3 py-2 font-data">{formatMoney(position.market_value)}</td>
-								<td className="px-3 py-2 font-data">
+								<td className="px-3 py-2 text-right font-data">{formatMoney(position.market_value)}</td>
+								<td className="px-3 py-2 text-right font-data">
 									{formatMoney(position.realized_pnl)} / {formatMoney(position.unrealized_pnl)}
 								</td>
-								<td className="px-3 py-2 font-data">{formatMoney(position.total_fees)}</td>
+								<td className="px-3 py-2 text-right font-data">{formatMoney(position.total_fees)}</td>
 							</tr>
 						))}
 						{snapshot.positions.length === 0 && (
@@ -476,8 +477,9 @@ function LedgerPanel({
 									</div>
 									<p className="mt-1 text-xs text-(--color-foreground-secondary)">{event.note || "无备注"}</p>
 									<p className="mt-1 font-data text-xs text-(--color-foreground-tertiary)">
-										{event.trade_date} · 净现金 {formatMoney(event.net_cash)} · 数量 {event.quantity} ·
-										费用 {formatMoney(event.fees)}
+										{event.trade_date} · 净现金 {formatMoney(event.net_cash)} · 数量 {formatQuantity(event.quantity)}{" "}
+									· 费用{" "}
+										{formatMoney(event.fees)}
 									</p>
 									{event.attachment_refs.length > 0 && (
 										<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
@@ -616,9 +618,7 @@ export function ManualAccountWorkspace({
 			} else {
 				const receipt = await recordMutation.mutateAsync(body);
 				setMessage(
-					receipt.status === "replayed"
-						? "事件已重放（未重复入账）；原记录保持不变"
-						: "事件已追加；原记录保持不变",
+					receipt.status === "replayed" ? "事件已重放（未重复入账）；原记录保持不变" : "事件已追加；原记录保持不变",
 				);
 			}
 			await refresh();
@@ -688,6 +688,13 @@ export function ManualAccountWorkspace({
 							correctionTarget={correctionTarget}
 							onSubmit={submitEvent}
 							onCancelCorrection={() => setCorrectionTarget(undefined)}
+						/>
+						{/* 对账单流水导入（票 772）：与单笔录入同一事件端点与幂等语义。 */}
+						<ManualStatementImportPanel
+							key={account.account_id}
+							accountId={account.account_id}
+							events={events}
+							onImported={refresh}
 						/>
 						<PositionsTable snapshot={snapshot} />
 					</div>

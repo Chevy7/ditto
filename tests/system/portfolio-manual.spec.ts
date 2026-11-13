@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
 
 function requiredEnvironment(name: string): string {
 	const value = process.env[name]?.trim();
@@ -46,7 +47,19 @@ interface CashFlowPayload {
 interface LedgerPayload {
 	data: {
 		account: { account_id: string; name: string };
-		events: Array<{ event_type: string; idempotency_key: string }>;
+		events: Array<{
+			event_type: string;
+			idempotency_key: string;
+			instrument_id: number | null;
+			quantity: string;
+			price: string;
+			gross_amount: string;
+			fees: string;
+			tax: string;
+			trade_date: string;
+			settlement_date: string;
+			flow_position: string | null;
+		}>;
 		cash_flow: CashFlowPayload;
 		snapshot: {
 			cash: { available: string | number; total: string | number };
@@ -541,6 +554,176 @@ test("non-trade journey: funding, income, fees, transfers, and a split decompose
 	// 持仓表以千分位数值呈现同一数量（票 770 视觉门口径），88 已随转出离开。
 	await expect(page.locator("tbody")).toContainText("180 / 180");
 	expect(page.getByRole("cell", { name: "88", exact: true })).toHaveCount(0);
+
+	const journeyAccessibility = await new AxeBuilder({ page }).analyze();
+	expect(
+		journeyAccessibility.violations.filter((violation) =>
+			["critical", "serious"].includes(violation.impact ?? ""),
+		),
+	).toEqual([]);
+	expect(errors).toEqual([]);
+});
+
+const IMPORT_CSV_HEADER =
+	"event_type,trade_date,settlement_date,instrument_id,quantity,price,gross_amount,fees,tax,flow_position,external_reference,note,attachment_refs";
+
+function statementFileHash(content: string): string {
+	return createHash("sha256").update(content, "utf8").digest("hex");
+}
+
+test("statement import: preview with per-row validation and duplicate marks, confirm posts once, same file replays", async ({
+	page,
+	request,
+}) => {
+	const errors = captureBrowserErrors(page);
+	const fixture = await loadFixture(request);
+	const asOf = fixture.as_of;
+
+	// 全新账户：导入旅程从零开始，准备数据不代替被验收操作。
+	await page.goto(`/portfolio/manual?as_of=${asOf}`, { waitUntil: "networkidle" });
+	await page.getByLabel("账户名称").fill("流水导入验收");
+	await page.getByLabel("期初现金").fill("100000");
+	await page.getByRole("button", { name: "创建 MANUAL 账户并入账" }).click();
+	const importPanel = page.getByRole("region", { name: "对账单流水导入" });
+	await expect(importPanel).toBeVisible();
+	await expect
+		.poll(() => new URL(page.url()).searchParams.get("account_id"))
+		.toMatch(/^manual-/u);
+	const accountId = new URL(page.url()).searchParams.get("account_id") ?? "";
+	const readLedger = async () => {
+		const response = await request.get(
+			`${apiOrigin}/api/v1/manual/accounts/${accountId}/ledger?as_of=${asOf}`,
+			{ headers: contractHeaders },
+		);
+		expect(response.ok()).toBe(true);
+		return (await response.json()) as LedgerPayload;
+	};
+
+	// 4 行对账单：买入/入金/分红 + 1 行未知类型（解析错误）。
+	const importCsv = [
+		IMPORT_CSV_HEADER,
+		"buy,2026-06-10,2026-06-10,42,100,10.00,1000.00,5.00,0,,,STMT-BUY,stmt.pdf",
+		"deposit,2026-06-11,2026-06-11,,,,20000.00,0,0,start_of_day,,STMT-DEP,",
+		"dividend,2026-06-12,,77,,,500.00,0,0,,,STMT-DIV,",
+		"wire_transfer,2026-06-13,,,,,999.00,0,0,,,,",
+	].join("\r\n");
+
+	// 上传 → 预览：3 行可入账、1 行解析错误明确标错（不静默丢弃），错误行没有入账勾选。
+	await page.getByLabel("选择对账单 CSV 文件").setInputFiles({
+		name: "statement-import.csv",
+		mimeType: "text/csv",
+		buffer: Buffer.from(importCsv, "utf8"),
+	});
+	await page.getByRole("button", { name: "解析预览" }).click();
+	await expect(importPanel.getByText(/共 4 行：3 行可入账、1 行解析错误/)).toBeVisible();
+	await expect(importPanel.getByText("解析失败：未知事件类型「wire_transfer」")).toBeVisible();
+	expect(await importPanel.getByLabel("排除第 5 行").count()).toBe(0);
+	const templateDownload = importPanel.getByRole("button", { name: "下载模板 CSV" });
+	await expect(templateDownload).toBeVisible();
+
+	// 键盘旅程：焦点 + Enter 确认入账（真实键盘操作，非截图代验）。
+	const postedBodies: Array<{ idempotency_key: string; event_type: string }> = [];
+	page.on("request", (requestEvent) => {
+		if (
+			requestEvent.method() === "POST" &&
+			requestEvent.url() === `${apiOrigin}/api/v1/manual/accounts/${accountId}/events`
+		) {
+			postedBodies.push(requestEvent.postDataJSON() as { idempotency_key: string; event_type: string });
+		}
+	});
+	await page.getByRole("button", { name: "确认入账（3 行）" }).focus();
+	await page.keyboard.press("Enter");
+	await expect(importPanel.getByText(/导入完成：新入账 3 行、重放 0 行。/)).toBeVisible();
+
+	// API 复核：只有 3 条新事件，值与导入行一致；解析错误行从未提交。
+	const fileHash = statementFileHash(importCsv);
+	const afterImport = await readLedger();
+	expect(afterImport.data.events).toHaveLength(4);
+	const importedKeys = afterImport.data.events
+		.map((event) => event.idempotency_key)
+		.filter((key) => key.startsWith(`import:${fileHash}:`));
+	expect(importedKeys).toEqual([`import:${fileHash}:0`, `import:${fileHash}:1`, `import:${fileHash}:2`]);
+	const buyEvent = afterImport.data.events.find((event) => event.idempotency_key === `import:${fileHash}:0`);
+	expect(buyEvent).toMatchObject({
+		event_type: "buy",
+		instrument_id: 42,
+		trade_date: "2026-06-10",
+		gross_amount: "1000.00",
+		fees: "5.00",
+	});
+	expect(Number(buyEvent?.quantity)).toBe(100);
+	expect(Number(buyEvent?.price)).toBe(10);
+	const depositEvent = afterImport.data.events.find(
+		(event) => event.idempotency_key === `import:${fileHash}:1`,
+	);
+	expect(depositEvent).toMatchObject({ event_type: "deposit", flow_position: "start_of_day" });
+	// 结算日期缺省回填交易日（票 772 格式规则）。
+	const dividendEvent = afterImport.data.events.find(
+		(event) => event.idempotency_key === `import:${fileHash}:2`,
+	);
+	expect(dividendEvent).toMatchObject({
+		event_type: "dividend",
+		instrument_id: 77,
+		settlement_date: "2026-06-12",
+	});
+	// 现金核对：期初 100000 - 买入净额 1005 + 入金 20000 + 分红 500 = 119495。
+	expect(Number(afterImport.data.snapshot.cash.available)).toBe(119_495);
+	expect(postedBodies.map((body) => body.idempotency_key)).toEqual([
+		`import:${fileHash}:0`,
+		`import:${fileHash}:1`,
+		`import:${fileHash}:2`,
+	]);
+
+	// 同一文件重复导入：先回到上传入口再传同一份文件；预览对照账本把 3 行全部标
+	// 「疑似重复」；确认后精确重放零双记。
+	await importPanel.getByRole("button", { name: "再导入一份" }).click();
+	await page.getByLabel("选择对账单 CSV 文件").setInputFiles({
+		name: "statement-import.csv",
+		mimeType: "text/csv",
+		buffer: Buffer.from(importCsv, "utf8"),
+	});
+	await page.getByRole("button", { name: "解析预览" }).click();
+	await expect(
+		importPanel.getByText(/共 4 行：3 行可入账（其中 3 行疑似重复）、1 行解析错误/),
+	).toBeVisible();
+	await expect(importPanel.getByText("疑似重复（与账本已有事件一致）").first()).toBeVisible();
+	// 重复标记状态下无障碍不回退（票 772 视觉面：预览态 + 疑似重复态）。
+	const duplicateAccessibility = await new AxeBuilder({ page }).analyze();
+	expect(
+		duplicateAccessibility.violations.filter((violation) =>
+			["critical", "serious"].includes(violation.impact ?? ""),
+		),
+	).toEqual([]);
+	await page.getByRole("button", { name: "确认入账（3 行）" }).click();
+	await expect(importPanel.getByText(/导入完成：新入账 0 行、重放 3 行。/)).toBeVisible();
+	const afterReimport = await readLedger();
+	expect(afterReimport.data.events).toHaveLength(4);
+	expect(Number(afterReimport.data.snapshot.cash.available)).toBe(119_495);
+
+	// 错误修正后重新预览：只修未知类型行的新文件（内容不同=新哈希=新键）→ 1 行新入账。
+	const correctedCsv = [
+		IMPORT_CSV_HEADER,
+		"deposit,2026-06-13,2026-06-13,,,,999.00,0,0,,STMT-FIX,,",
+	].join("\r\n");
+	await page.getByRole("button", { name: "重新选择文件" }).click();
+	await page.getByLabel("选择对账单 CSV 文件").setInputFiles({
+		name: "statement-corrected.csv",
+		mimeType: "text/csv",
+		buffer: Buffer.from(correctedCsv, "utf8"),
+	});
+	await page.getByRole("button", { name: "解析预览" }).click();
+	await expect(importPanel.getByText(/共 1 行：1 行可入账、0 行解析错误/)).toBeVisible();
+	await page.getByRole("button", { name: "确认入账（1 行）" }).click();
+	await expect(importPanel.getByText(/导入完成：新入账 1 行、重放 0 行。/)).toBeVisible();
+	const afterFix = await readLedger();
+	expect(afterFix.data.events).toHaveLength(5);
+	const correctedHash = statementFileHash(correctedCsv);
+	expect(
+		afterFix.data.events.some(
+			(event) => event.idempotency_key === `import:${correctedHash}:0`,
+		),
+	).toBe(true);
+	expect(Number(afterFix.data.snapshot.cash.available)).toBe(120_494);
 
 	const journeyAccessibility = await new AxeBuilder({ page }).analyze();
 	expect(
