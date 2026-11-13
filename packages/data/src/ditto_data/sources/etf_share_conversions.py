@@ -22,19 +22,30 @@ from ditto_platform.foundation import logger
 
 __all__ = [
     "ETF_SHARE_CONVERSION_FRAME_COLUMNS",
+    "ETF_SHARE_CONVERSION_RETAINED_REQUIRED_COLUMNS",
     "EtfShareConversionsConfigError",
     "EtfShareConversionsConfigSource",
     "get_default_etf_share_conversions_config_path",
 ]
 
-# 冻结侧按同一集合校验留存快照载荷，schema 身份单点维护。
-ETF_SHARE_CONVERSION_FRAME_COLUMNS: tuple[str, ...] = (
+# schema 身份单点维护：FRAME_COLUMNS 是声明文件读出的完整帧列；冻结侧对
+# 留存快照载荷只要求 REQUIRED 子集——票 local-003 追加的三个可选声明字段
+# （factor_drift_quanta：按声明逐条的因子漂移容差，0=缺省严格容差；
+# odd_lot_rounding/odd_lot_remainder：公告碎份规则，空=无规则、非整倍
+# fail-closed 不变）对存量留存快照向后兼容，缺列按默认值构造。
+ETF_SHARE_CONVERSION_RETAINED_REQUIRED_COLUMNS: tuple[str, ...] = (
     "source_ticker",
     "ratio",
     "announcement_date",
     "effective_date",
     "basis",
     "rounding_note",
+)
+ETF_SHARE_CONVERSION_FRAME_COLUMNS: tuple[str, ...] = (
+    *ETF_SHARE_CONVERSION_RETAINED_REQUIRED_COLUMNS,
+    "factor_drift_quanta",
+    "odd_lot_rounding",
+    "odd_lot_remainder",
 )
 
 _FRAME_SCHEMA: dict[str, type[pl.DataType]] = {
@@ -44,6 +55,9 @@ _FRAME_SCHEMA: dict[str, type[pl.DataType]] = {
     "effective_date": pl.String,
     "basis": pl.String,
     "rounding_note": pl.String,
+    "factor_drift_quanta": pl.Int64,
+    "odd_lot_rounding": pl.String,
+    "odd_lot_remainder": pl.String,
 }
 
 
@@ -61,6 +75,9 @@ class _DeclaredConversion:
     effective_date: str
     basis: str
     rounding_note: str
+    factor_drift_quanta: int = 0
+    odd_lot_rounding: str = ""
+    odd_lot_remainder: str = ""
 
 
 def get_default_etf_share_conversions_config_path(config_root: Path) -> Path:
@@ -202,6 +219,9 @@ def _parse_conversion(entry: object) -> _DeclaredConversion:
             f"ETF share conversions config {source_ticker} requires "
             + "rounding_note about fractional-share handling"
         )
+    factor_drift_quanta, odd_lot_rounding, odd_lot_remainder = (
+        _parse_adjudication_fields(typed, source_ticker)
+    )
     return _DeclaredConversion(
         source_ticker=source_ticker,
         ratio=float(ratio),
@@ -209,7 +229,46 @@ def _parse_conversion(entry: object) -> _DeclaredConversion:
         effective_date=effective_date,
         basis=basis,
         rounding_note=rounding_note,
+        factor_drift_quanta=factor_drift_quanta,
+        odd_lot_rounding=odd_lot_rounding,
+        odd_lot_remainder=odd_lot_remainder,
     )
+
+
+def _parse_adjudication_fields(
+    typed: dict[str, object], source_ticker: str
+) -> tuple[int, str, str]:
+    """解析票 local-003 的可选裁决字段（漂移容差与碎份规则）。"""
+    factor_drift_quanta = typed.get("factor_drift_quanta", 0)
+    if (
+        isinstance(factor_drift_quanta, bool)
+        or not isinstance(factor_drift_quanta, int)
+        or factor_drift_quanta < 0
+    ):
+        raise EtfShareConversionsConfigError(
+            f"ETF share conversions config {source_ticker} requires "
+            + "factor_drift_quanta as a non-negative integer (declared "
+            + "source-factor rounding quanta; 0 = strict tolerance)"
+        )
+    odd_lot_rounding = typed.get("odd_lot_rounding", "")
+    odd_lot_remainder = typed.get("odd_lot_remainder", "")
+    if not isinstance(odd_lot_rounding, str) or not isinstance(odd_lot_remainder, str):
+        raise EtfShareConversionsConfigError(
+            f"ETF share conversions config {source_ticker} requires "
+            + "odd_lot_rounding/odd_lot_remainder as strings"
+        )
+    # 碎份规则按公告原文逐条声明；语义权威在引擎侧 ShareConversion，
+    # 此处只允许已实现的规则组合（票 local-003：510500 结果公告的
+    # 「折算后份额取整至整数位、小数部分舍去、舍去部分计入基金财产」）。
+    if (odd_lot_rounding or odd_lot_remainder) and (
+        odd_lot_rounding != "floor_to_integer" or odd_lot_remainder != "fund_property"
+    ):
+        raise EtfShareConversionsConfigError(
+            f"ETF share conversions config {source_ticker} declares an "
+            + "unimplemented odd-lot rule: "
+            + f"{odd_lot_rounding}/{odd_lot_remainder}"
+        )
+    return factor_drift_quanta, odd_lot_rounding, odd_lot_remainder
 
 
 def _require_iso_date(label: str, value: str) -> None:

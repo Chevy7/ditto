@@ -364,6 +364,75 @@ def test_share_conversion_checkpoint_resume_never_converts_twice():
     assert resumed.positions[InstrumentId(1)].quantity == 400
 
 
+def test_floor_conversion_checkpoint_round_trip_and_legacy_payload_stability():
+    """票 local-003：碎份规则折算可恢复；升级前载荷往返哈希不漂移。"""
+    from ditto_backtest._dividend_checkpoint import (
+        dividend_from_payload,
+        dividend_payload,
+    )
+    from ditto_portfolio.accounting.conversions import ShareConversion
+
+    conversion = ShareConversion(
+        InstrumentId(1),
+        date(2020, 6, 3),
+        0.28032483,
+        date(2020, 5, 28),
+        "config:etf-share-conversions:snap",
+        odd_lot_rounding="floor_to_integer",
+        odd_lot_remainder="fund_property",
+        factor_drift_quanta=2,
+    )
+    account = Account(
+        cash=CashBook(5000, 5000, 0),
+        positions={
+            InstrumentId(1): Position(InstrumentId(1), 100, 100, 2.243, 224.3, 0, 0, 0)
+        },
+        conversions=(conversion,),
+    )
+    account.settle_dividends("2020-06-03")
+    account.apply_share_conversions("2020-06-03")
+    assert account.positions[InstrumentId(1)].quantity == 28
+
+    snapshot = BacktestAccountStateSnapshot.from_account_view(account.get_view())
+    restored = BacktestAccountStateSnapshot.from_json(snapshot.to_json())
+    assert restored.state_hash == snapshot.state_hash
+    assert restored.dividends.conversions == (conversion,)
+
+    # 升级前的存量载荷（无 local-003 可选键）：解码按缺省恢复，再序列化
+    # 省略缺省键——同键载荷往返逐字节一致，state_hash 不因新增字段漂移。
+    legacy_conversion = {
+        "instrument_id": 1,
+        "effective_date": "2020-06-03",
+        "ratio": 4.0,
+        "announcement_date": "2020-05-28",
+        "source_snapshot_id": "config:etf-share-conversions:snap",
+        "source_ticker": "159941.SZ",
+        "rounding_note": "1:4 whole-split",
+    }
+    legacy_payload = {
+        "events": [],
+        "lots": [],
+        "rights": [],
+        "entries": [],
+        "conversions": [dict(legacy_conversion)],
+        "tax_payable": 0.0,
+        "closed_day": "",
+        "settled_day": "",
+    }
+    book = dividend_from_payload(legacy_payload)
+    assert book.conversions[0].factor_drift_quanta == 0
+    assert book.conversions[0].odd_lot_rounding == ""
+    assert dividend_payload(book)["conversions"] == [legacy_conversion]
+    with pytest.raises(ValueError):
+        dividend_from_payload(
+            {
+                "conversions": [
+                    {**legacy_conversion, "factor_drift_quanta": -1},
+                ]
+            }
+        )
+
+
 def test_conflicting_conversion_checkpoint_fails_closed():
     from ditto_portfolio.accounting.conversions import ShareConversion
 

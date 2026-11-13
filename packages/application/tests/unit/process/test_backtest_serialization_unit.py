@@ -454,6 +454,10 @@ class TestShareConversionStatement:
                 "source_snapshot_id": "config:etf-share-conversions:snap1",
                 "source_ticker": "159941.SZ",
                 "rounding_note": "",
+                # 票 local-003 可选声明字段随报告透出（缺省=严格容差/无碎份规则）。
+                "factor_drift_quanta": 0,
+                "odd_lot_rounding": "",
+                "odd_lot_remainder": "",
                 "event_id": "2000941:2022-07-05",
             }
         ]

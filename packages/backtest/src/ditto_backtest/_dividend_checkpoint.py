@@ -1,5 +1,6 @@
 """Validated checkpoint representation for cash dividend accounting."""
 
+from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import date
 from typing import cast
@@ -29,7 +30,17 @@ from ditto_backtest._checkpoint_codec import (
 
 def dividend_payload(book: DividendBook) -> dict[str, object]:
     """Use the same JSON primitive representation before and after persistence."""
-    return cast(dict[str, object], orjson.loads(orjson.dumps(asdict(book))))
+    payload = cast(dict[str, object], orjson.loads(orjson.dumps(asdict(book))))
+    # 票 local-003 的可选折算字段在缺省值时省略，升级前的存量 checkpoint
+    # 往返序列化保持逐字节一致（state_hash 不漂移）。
+    for conversion in cast("list[dict[str, object]]", payload.get("conversions", [])):
+        if conversion.get("factor_drift_quanta", 0) == 0:
+            conversion.pop("factor_drift_quanta", None)
+        if not conversion.get("odd_lot_rounding"):
+            conversion.pop("odd_lot_rounding", None)
+        if not conversion.get("odd_lot_remainder"):
+            conversion.pop("odd_lot_remainder", None)
+    return payload
 
 
 def _event(payload: object) -> Distribution:
@@ -71,7 +82,25 @@ def _conversion(payload: object) -> ShareConversion:
         source_snapshot_id=payload_str(row, "source_snapshot_id"),
         source_ticker=payload_str(row, "source_ticker"),
         rounding_note=payload_str(row, "rounding_note"),
+        # 票 local-003 可选字段：存量 checkpoint 缺列时按缺省值恢复。
+        factor_drift_quanta=_optional_int(row, "factor_drift_quanta"),
+        odd_lot_rounding=_optional_str(row, "odd_lot_rounding"),
+        odd_lot_remainder=_optional_str(row, "odd_lot_remainder"),
     )
+
+
+def _optional_int(row: Mapping[str, object], key: str) -> int:
+    """Read an optional non-negative integer checkpoint field."""
+    if key not in row:
+        return 0
+    return payload_int(row, key)
+
+
+def _optional_str(row: Mapping[str, object], key: str) -> str:
+    """Read an optional string checkpoint field."""
+    if key not in row:
+        return ""
+    return payload_str(row, key)
 
 
 def dividend_from_payload(payload: object) -> DividendBook:
