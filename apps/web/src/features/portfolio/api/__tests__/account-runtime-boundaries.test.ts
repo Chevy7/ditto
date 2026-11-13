@@ -52,6 +52,22 @@ const incompleteManualEvent = {
 	event_hash: "account-event:sha256:event-1",
 };
 
+const cashFlowDecomposition = {
+	corporate_action_count: 0,
+	derived_cash_total: "90000.00",
+	dividends: "0",
+	external_inflows: "0",
+	external_outflows: "0",
+	fees: "0",
+	interest: "0",
+	opening_cash: "100000.00",
+	reconciles: true,
+	security_transfer_count: 0,
+	snapshot_cash_total: "90000.00",
+	taxes: "0",
+	trade_net_cash: "-10000.00",
+} as const;
+
 const manualEventBody = {
 	actor: "local-user",
 	attachment_refs: [],
@@ -224,6 +240,7 @@ describe("manual account runtime boundary", () => {
 			"fetch",
 			respondWith({
 				account: manualAccount,
+				cash_flow: cashFlowDecomposition,
 				events: [],
 				ledger_revision: { event_count: 0, ledger_hash: "account-ledger:sha256:x" },
 				snapshot: { account_kind: "manual" },
@@ -231,6 +248,20 @@ describe("manual account runtime boundary", () => {
 		);
 
 		await expect(fetchManualAccountLedger("manual-a", "2026-09-04")).rejects.toThrow(/snapshot/u);
+	});
+
+	it("rejects a ledger without the cash-flow decomposition", async () => {
+		vi.stubGlobal(
+			"fetch",
+			respondWith({
+				account: manualAccount,
+				events: [],
+				ledger_revision: { event_count: 0, ledger_hash: "account-ledger:sha256:x" },
+				snapshot: { account_kind: "manual" },
+			}),
+		);
+
+		await expect(fetchManualAccountLedger("manual-a", "2026-09-04")).rejects.toThrow(/cash_flow/u);
 	});
 
 	it.each([

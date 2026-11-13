@@ -17,6 +17,7 @@ import {
 import { tradingKeys } from "../api/query-keys";
 import { AccountIdentityStrip } from "./account-identity-strip";
 import { ManualAccountEventComposer } from "./manual-account-event-composer";
+import { ManualCashFlowPanel } from "./manual-cash-flow-panel";
 import { ManualHistoryPanel } from "./manual-history-panel";
 
 const INPUT_CLASS =
@@ -659,6 +660,11 @@ export function ManualAccountWorkspace({
 			)}
 			<div className="grid gap-4 p-4">
 				<SnapshotSummary snapshot={snapshot} />
+				<ManualCashFlowPanel
+					decomposition={ledgerQuery.data.cash_flow}
+					realizedPnl={snapshot.realized_pnl}
+					unrealizedPnl={snapshot.unrealized_pnl}
+				/>
 				{message && (
 					<div
 						role="status"

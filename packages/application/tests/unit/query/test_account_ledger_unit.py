@@ -133,6 +133,27 @@ def test_query_returns_exact_as_of_events_and_rebuilt_snapshot() -> None:
     assert after_buy.snapshot.valuation_complete is True
 
 
+def test_read_model_carries_cash_flow_decomposition_of_the_visible_events() -> None:
+    """票 771: the read model explains cash sources from the same events."""
+    account, events = _fixture()
+    query = AccountLedgerQuery(journal=_Journal(account, events))
+
+    before_buy = query.get(account_id=account.account_id, as_of="2026-08-30")
+    after_buy = query.get(account_id=account.account_id, as_of="2026-08-31")
+
+    # Before the buy: only the opening cash funds the account.
+    assert before_buy.cash_flow.opening_cash == Decimal("100000")
+    assert before_buy.cash_flow.derived_cash_total == Decimal("100000")
+    assert before_buy.cash_flow.reconciles is True
+    # After the buy (gross 10000, no fees): the trade bucket carries -10000
+    # and the tie-out still holds; investment P&L stays on the snapshot.
+    assert after_buy.cash_flow.trade_net_cash == Decimal("-10000")
+    assert after_buy.cash_flow.derived_cash_total == Decimal("90000")
+    assert after_buy.cash_flow.snapshot_cash_total == Decimal("90000.00")
+    assert after_buy.cash_flow.reconciles is True
+    assert after_buy.snapshot.realized_pnl == Decimal("0.00")
+
+
 def test_query_fails_closed_for_unknown_account_and_invalid_as_of() -> None:
     account, events = _fixture()
     query = AccountLedgerQuery(journal=_Journal(account, events))

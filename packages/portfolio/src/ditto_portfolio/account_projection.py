@@ -63,9 +63,11 @@ from ditto_portfolio.account_ledger import (
 
 __all__ = [
     "AccountLedgerRebuilder",
+    "CashFlowDecomposition",
     "CashSnapshot",
     "PortfolioPositionSnapshot",
     "PortfolioSnapshot",
+    "decompose_cash_flow",
     "resolve_control_state",
     "resolve_effective_events",
 ]
@@ -124,6 +126,35 @@ class PortfolioSnapshot:
             if position.instrument_id == instrument_id:
                 return position
         raise AccountLedgerError(f"position not found: {instrument_id}")
+
+
+@dataclass(frozen=True, kw_only=True)
+class CashFlowDecomposition:
+    """
+    Cash-source decomposition of one ledger replay, tied to its snapshot.
+
+    External funding (deposits/withdrawals), standalone fee/tax events,
+    interest/dividend income, and trade net cash are summed per bucket so a
+    surface can explain where the ending cash came from.  Security transfers
+    and corporate actions move no cash and book no trading P&L, so they
+    surface as counts only.  Investment P&L is deliberately NOT part of this
+    decomposition: it stays on the snapshot (票 771 — deposits and dividends
+    must never be double-counted as investment returns).
+    """
+
+    opening_cash: Decimal
+    external_inflows: Decimal
+    external_outflows: Decimal
+    fees: Decimal
+    taxes: Decimal
+    interest: Decimal
+    dividends: Decimal
+    trade_net_cash: Decimal
+    security_transfer_count: int
+    corporate_action_count: int
+    derived_cash_total: Decimal
+    snapshot_cash_total: Decimal
+    reconciles: bool
 
 
 @dataclass
@@ -484,3 +515,66 @@ def resolve_effective_events(
         elif event.event_id in active:
             effective.append(event)
     return tuple(effective)
+
+
+# Effective event type -> cash-source bucket in the decomposition.  Types
+# absent here move no cash: security legs and corporate actions surface as
+# counts, mirroring the replay's cash semantics exactly (票 771).
+_CASH_FLOW_BUCKETS: Mapping[AccountEventType, str] = {
+    AccountEventType.OPENING_CASH: "opening_cash",
+    AccountEventType.DEPOSIT: "external_inflows",
+    AccountEventType.WITHDRAWAL: "external_outflows",
+    AccountEventType.FEE: "fees",
+    AccountEventType.TAX: "taxes",
+    AccountEventType.INTEREST: "interest",
+    AccountEventType.DIVIDEND: "dividends",
+    AccountEventType.BUY: "trade_net_cash",
+    AccountEventType.SELL: "trade_net_cash",
+}
+
+
+def decompose_cash_flow(
+    events: Iterable[AccountEvent],
+    snapshot: PortfolioSnapshot,
+) -> CashFlowDecomposition:
+    """
+    Decompose one exact ledger replay into cash sources and tie it out.
+
+    ``events`` must be the same trade-date-filtered stream that produced
+    ``snapshot``.  Corrections apply their replacement payload and reversals
+    disappear — exactly like :meth:`AccountLedgerRebuilder.rebuild` — so the
+    derived cash total must equal the replayed snapshot cash.  ``reconciles``
+    guards that identity: a False flag means the decomposition and the replay
+    disagree and the numbers must not be presented as tied out.
+    """
+    buckets = dict.fromkeys(_CASH_FLOW_BUCKETS.values(), _ZERO)
+    security_transfers = 0
+    corporate_actions = 0
+    for event in resolve_effective_events(events):
+        effective_type = event.replacement_event_type or event.event_type
+        bucket = _CASH_FLOW_BUCKETS.get(effective_type)
+        if bucket is not None:
+            buckets[bucket] = _money(buckets[bucket] + event.net_cash)
+        elif effective_type in _POSITION_IN_TYPES | _POSITION_OUT_TYPES:
+            # Opening positions and security transfers move shares, not cash;
+            # the replay ignores any net_cash field on them, and so does this.
+            security_transfers += 1
+        elif effective_type in _CORPORATE_ACTION_TYPES:
+            corporate_actions += 1
+    derived_cash_total = _money(sum(buckets.values(), _ZERO))
+    snapshot_cash_total = snapshot.cash.total
+    return CashFlowDecomposition(
+        opening_cash=buckets["opening_cash"],
+        external_inflows=buckets["external_inflows"],
+        external_outflows=buckets["external_outflows"],
+        fees=buckets["fees"],
+        taxes=buckets["taxes"],
+        interest=buckets["interest"],
+        dividends=buckets["dividends"],
+        trade_net_cash=buckets["trade_net_cash"],
+        security_transfer_count=security_transfers,
+        corporate_action_count=corporate_actions,
+        derived_cash_total=derived_cash_total,
+        snapshot_cash_total=snapshot_cash_total,
+        reconciles=derived_cash_total == snapshot_cash_total,
+    )

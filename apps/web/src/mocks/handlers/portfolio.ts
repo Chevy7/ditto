@@ -32,6 +32,22 @@ const manualAccountLedger: ManualAccountLedger = {
 		name: "我的实盘记录",
 		opened_at: "2026-08-01T00:00:00+08:00",
 	},
+	// 期初 100000 + 交易净现金流（买入 19110 + 费用 5）= 80885.00（票 771）。
+	cash_flow: {
+		opening_cash: "100000.00",
+		external_inflows: "0",
+		external_outflows: "0",
+		fees: "0",
+		taxes: "0",
+		interest: "0",
+		dividends: "0",
+		trade_net_cash: "-19115.00",
+		security_transfer_count: 0,
+		corporate_action_count: 0,
+		derived_cash_total: "80885.00",
+		snapshot_cash_total: "80885.00",
+		reconciles: true,
+	},
 	events: [
 		{
 			account_id: "manual-a",

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 04393711f547e7b0c91590096beb01e82d7afce544ccbec8826499d693d2b3d6
+ * Schema SHA-256: 7f9f6352f07126f62d1f40f63113b022acc729b35eedd67395773835fda33106
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -6598,6 +6598,7 @@ export interface components {
          */
         AccountLedgerResponse: {
             account: components["schemas"]["AccountResponse"];
+            cash_flow: components["schemas"]["CashFlowDecompositionResponse"];
             /** Events */
             events: components["schemas"]["AccountEventResponse"][];
             ledger_revision: components["schemas"]["LedgerRevisionResponse"];
@@ -8374,6 +8375,42 @@ export interface components {
             window: {
                 [key: string]: string;
             };
+        };
+        /**
+         * CashFlowDecompositionResponse
+         * @description Cash-source decomposition of one exact ledger replay (票 771).
+         *
+         *     External funding, standalone fee/tax events, interest/dividend income,
+         *     and trade net cash are bucketed separately and tied out against the
+         *     snapshot cash; investment P&L is intentionally not part of any bucket.
+         */
+        CashFlowDecompositionResponse: {
+            /** Corporate Action Count */
+            corporate_action_count: number;
+            /** Derived Cash Total */
+            derived_cash_total: string;
+            /** Dividends */
+            dividends: string;
+            /** External Inflows */
+            external_inflows: string;
+            /** External Outflows */
+            external_outflows: string;
+            /** Fees */
+            fees: string;
+            /** Interest */
+            interest: string;
+            /** Opening Cash */
+            opening_cash: string;
+            /** Reconciles */
+            reconciles: boolean;
+            /** Security Transfer Count */
+            security_transfer_count: number;
+            /** Snapshot Cash Total */
+            snapshot_cash_total: string;
+            /** Taxes */
+            taxes: string;
+            /** Trade Net Cash */
+            trade_net_cash: string;
         };
         /**
          * CashSnapshotResponse

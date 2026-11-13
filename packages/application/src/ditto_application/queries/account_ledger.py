@@ -17,7 +17,9 @@ from ditto_portfolio.account_ledger import (
 )
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
+    CashFlowDecomposition,
     PortfolioSnapshot,
+    decompose_cash_flow,
 )
 
 from ditto_application.exceptions import AppQueryError
@@ -45,6 +47,10 @@ class AccountLedgerReadModel:
     events: tuple[AccountEvent, ...]
     snapshot: PortfolioSnapshot
     ledger_revision: LedgerRevision
+    # Cash-source decomposition over the same visible events, so surfaces can
+    # explain external funding vs fees vs investment P&L without recomputing
+    # financial rules in the UI (票 771).
+    cash_flow: CashFlowDecomposition
 
 
 class AccountLedgerQuery:
@@ -141,6 +147,7 @@ class AccountLedgerQuery:
                 event_count=len(full_stream),
                 ledger_hash=ledger_hash(full_stream),
             ),
+            cash_flow=decompose_cash_flow(events, snapshot),
         )
 
     def get_manual(

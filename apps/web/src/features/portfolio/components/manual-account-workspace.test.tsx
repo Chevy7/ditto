@@ -55,6 +55,22 @@ const ledger: Ledger = {
 		event_count: 3,
 		ledger_hash: "account-ledger:sha256:ledger-001",
 	},
+	// 期初 100000 + 交易净现金流（买入 19110 + 费用 5）= 80885.00（票 771）。
+	cash_flow: {
+		opening_cash: "100000.00",
+		external_inflows: "0",
+		external_outflows: "0",
+		fees: "0",
+		taxes: "0",
+		interest: "0",
+		dividends: "0",
+		trade_net_cash: "-19115.00",
+		security_transfer_count: 0,
+		corporate_action_count: 0,
+		derived_cash_total: "80885.00",
+		snapshot_cash_total: "80885.00",
+		reconciles: true,
+	},
 	snapshot: {
 		account_id: "manual-a",
 		account_kind: "manual",
@@ -120,7 +136,10 @@ describe("ManualAccountWorkspace", () => {
 
 		await screen.findByText("MANUAL 手工实际账户");
 		expect(screen.getByText("只记录用户确认的实际账户事实")).toBeInTheDocument();
-		expect(screen.getByText("80,885.00")).toBeInTheDocument();
+		// 快照可用现金与资金构成分解（推导期末/账面现金）三处同值（票 771）。
+		expect(screen.getAllByText("80,885.00")).toHaveLength(3);
+		expect(screen.getByText("资金构成与来源")).toBeInTheDocument();
+		expect(screen.getByText("现金构成对平")).toBeInTheDocument();
 		expect(screen.getByText("42")).toBeInTheDocument();
 		expect(screen.getByText("account-ledger:sha256:ledger-001")).toBeInTheDocument();
 		expect(screen.getByText("不可直接编辑；冲正和更正会追加新事件")).toBeInTheDocument();

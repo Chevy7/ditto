@@ -20,6 +20,7 @@ import {
 export type {
 	AccountCatalogEntry,
 	AccountPositionSnapshot,
+	CashFlowDecomposition,
 	CorrectManualEventBody,
 	CreateManualAccountBody,
 	ManualAccount,
