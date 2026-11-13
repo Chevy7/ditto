@@ -477,7 +477,8 @@ function LedgerPanel({
 									</div>
 									<p className="mt-1 text-xs text-(--color-foreground-secondary)">{event.note || "无备注"}</p>
 									<p className="mt-1 font-data text-xs text-(--color-foreground-tertiary)">
-										{event.trade_date} · 净现金 {formatMoney(event.net_cash)} · 数量 {event.quantity} · 费用{" "}
+										{event.trade_date} · 净现金 {formatMoney(event.net_cash)} · 数量 {formatQuantity(event.quantity)}{" "}
+									· 费用{" "}
 										{formatMoney(event.fees)}
 									</p>
 									{event.attachment_refs.length > 0 && (
