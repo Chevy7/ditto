@@ -267,6 +267,20 @@ export function parseStatementCsv(rawText: string): StatementParseResult {
 	const text = rawText.startsWith("\ufeff") ? rawText.slice(1) : rawText;
 	const { records, unterminatedQuoteLine } = lexStatementCsv(text);
 	const dataRecords = records.filter((record) => !(record.cells.length === 1 && record.cells[0] === ""));
+	if (dataRecords.length === 0 && unterminatedQuoteLine !== null) {
+		// 表头即未闭合引号会吞掉整个文件：如实报引号问题，不误报「文件为空」（票 772 correctness）。
+		return {
+			rows: [
+				{
+					kind: "error",
+					rowIndex: 0,
+					lineNumber: unterminatedQuoteLine,
+					message: "字段引号未闭合：该行起的剩余内容无法解析，请修复后重新预览",
+				},
+			],
+			truncated: true,
+		};
+	}
 	if (dataRecords.length === 0) {
 		return {
 			rows: [{ kind: "error", rowIndex: 0, lineNumber: 1, message: "文件为空：请上传或粘贴含表头的 CSV" }],
@@ -465,9 +479,14 @@ export function findDuplicateRows(
 	return duplicates;
 }
 
-/** 内容身份：SHA-256 十六进制。同内容（无论上传还是粘贴）= 同身份 = 同幂等键。 */
+/**
+ * 内容身份：SHA-256 十六进制。同内容（无论上传还是粘贴）= 同身份 = 同幂等键。
+ * 哈希前规范化行尾/首尾空白：同一份对账单被编辑器重存（CRLF↔LF、尾换行、BOM）
+ * 仍是同一内容，必须重放而不是换键重记（票 772 correctness）。
+ */
 export async function hashStatementContent(text: string): Promise<string> {
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+	const normalized = text.replace(/\r\n?/gu, "\n").replace(/^\uFEFF/u, "").replace(/\n+$/u, "");
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 

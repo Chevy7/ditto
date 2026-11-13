@@ -345,10 +345,29 @@ describe("content identity and idempotency keys", () => {
 		expect(await hashStatementContent(`${text}x`)).not.toBe(await hashStatementContent(text));
 	});
 
+	it("hashes logical content: line-ending, BOM and trailing-newline re-saves replay, not re-post", async () => {
+		const lf = `${HEADER}\n${csvRow({ event_type: "deposit", trade_date: "2026-06-11", gross_amount: "20000.00" })}\n`;
+		const crlf = lf.replace(/\n/g, "\r\n");
+		const bom = `\uFEFF${lf}`;
+		const noTrailing = lf.trimEnd();
+		const base = await hashStatementContent(lf);
+		expect(await hashStatementContent(crlf)).toBe(base);
+		expect(await hashStatementContent(bom)).toBe(base);
+		expect(await hashStatementContent(noTrailing)).toBe(base);
+	});
+
 	it("derives per-row keys from file hash and row index", () => {
 		const hash = "a".repeat(64);
 		expect(importIdempotencyKey(hash, 0)).toBe(`import:${hash}:0`);
 		expect(importIdempotencyKey(hash, 12)).toBe(`import:${hash}:12`);
+	});
+
+	it("reports an unterminated header quote as a quote error, not an empty file", () => {
+		const result = parseStatementCsv(`${HEADER},"oops\ndoesn't matter`);
+		const row = result.rows[0];
+		if (row?.kind !== "error") throw new Error("expected error row");
+		expect(row.message).toContain("字段引号未闭合");
+		expect(result.truncated).toBe(true);
 	});
 });
 
