@@ -604,6 +604,7 @@ function LedgerPanel({
 						aria-label="冲正原因"
 						className={`${INPUT_CLASS} mt-2 min-h-16 w-full resize-y font-sans`}
 						value={reversalReason}
+						disabled={busy}
 						onChange={(event) => onReversalReasonChange(event.currentTarget.value)}
 					/>
 					<div className="mt-2 flex justify-end gap-2">
@@ -818,8 +819,17 @@ export function ManualAccountWorkspace({
 	}
 
 	async function submitEvent(body: ManualEventBody): Promise<void> {
-		const before = ledgerQuery.data;
+		// 提交时刻强制服务端重读作为 before（票 773 correctness）：缓存读数会把
+		// 并发写入者的变化误归因到本次更正/冲正；本地重读把窗口缩到毫秒级。
+		let before = ledgerQuery.data;
 		const correction = activeCorrectionTarget;
+		if (correction && accountId) {
+			before = await queryClient.fetchQuery({
+				queryKey: tradingKeys.manualLedger(accountId, effectiveAsOf),
+				queryFn: () => fetchManualAccountLedger(accountId, effectiveAsOf),
+				staleTime: 0,
+			});
+		}
 		try {
 			if (correction) {
 				const receipt = await correctionMutation.mutateAsync({ targetId: correction.event_id, body });
@@ -850,7 +860,15 @@ export function ManualAccountWorkspace({
 	async function reverse(): Promise<void> {
 		const draft = activeReversalDraft;
 		if (!draft) return;
-		const before = ledgerQuery.data;
+		// 同 submitEvent：提交时刻强制服务端重读作为 before（票 773 correctness）。
+		let before = ledgerQuery.data;
+		if (accountId) {
+			before = await queryClient.fetchQuery({
+				queryKey: tradingKeys.manualLedger(accountId, effectiveAsOf),
+				queryFn: () => fetchManualAccountLedger(accountId, effectiveAsOf),
+				staleTime: 0,
+			});
+		}
 		try {
 			const receipt = await reversalMutation.mutateAsync({
 				targetId: draft.target.event_id,
