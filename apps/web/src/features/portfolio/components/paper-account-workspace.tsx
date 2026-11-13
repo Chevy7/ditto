@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import {
 	fetchPaperAccountLedger,
 	fetchPaperAccounts,
 	fetchPaperSession,
+	fetchPaperSessions,
 	operatePaperOrder,
 	type PaperExecutionReceipt,
 	type PaperSessionRead,
@@ -28,6 +29,7 @@ import {
 } from "../api/strategy-paper";
 import { AccountHistoryPanel } from "./account-history-panel";
 import { AccountIdentityStrip } from "./account-identity-strip";
+import { type PaperRefusalEvidence, SessionTriagePanel } from "./session-triage-panel";
 
 const INPUT_CLASS =
 	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1.5 font-data text-sm text-(--color-foreground) disabled:opacity-60";
@@ -504,16 +506,147 @@ function ManualOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
 	);
 }
 
+const SESSION_STATUS_LABEL: Record<string, string> = {
+	created: "已创建",
+	running: "运行中",
+	paused: "已暂停",
+};
+
+// 重启找回：重启/刷新后按账户→会话目录回到既有工作台，不靠手填内部 ID（票 776）。
+// 与 Manual 账户选择器同构；全部读数来自服务端目录端点。
+function SessionResumeCard({
+	onWorkspaceSelected,
+}: {
+	readonly onWorkspaceSelected?: ((accountId: string, sessionId: string) => void) | undefined;
+}) {
+	const [expandedAccountId, setExpandedAccountId] = useState<string | null>(null);
+	const accountsQuery = useQuery({
+		queryKey: tradingKeys.paperAccounts(),
+		queryFn: fetchPaperAccounts,
+	});
+	const sessionsQuery = useQuery({
+		queryKey: tradingKeys.paperSessions(expandedAccountId ?? "unselected"),
+		queryFn: () => fetchPaperSessions(expandedAccountId ?? ""),
+		enabled: expandedAccountId !== null,
+	});
+	const accounts = accountsQuery.data ?? [];
+	return (
+		<section
+			aria-label="找回已有 Paper 会话"
+			className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5"
+		>
+			<p className="font-data text-xs font-semibold tracking-[0.16em] text-(--color-foreground-tertiary)">
+				SESSION RESUME
+			</p>
+			<h2 className="mt-2 text-sm font-semibold text-(--color-foreground)">重启后找回已有会话</h2>
+			<p className="mt-1 text-xs leading-5 text-(--color-foreground-tertiary)">
+				离开或刷新后，从账户目录找回既有会话并回到工作台；账户与会话事实始终从服务端读取。
+			</p>
+			{accountsQuery.isLoading && (
+				<div className="mt-4">
+					<LoadingSkeleton variant="table" rows={3} />
+				</div>
+			)}
+			{accountsQuery.isError && (
+				<div
+					role="alert"
+					className="mt-4 flex items-center justify-between rounded-(--radius-sm) border border-(--color-risk-critical-fg) px-3 py-2 text-xs"
+				>
+					<span>PAPER 账户目录读取失败：{errorMessage(accountsQuery.error)}</span>
+					<Button type="button" variant="outline" size="sm" onClick={() => void accountsQuery.refetch()}>
+						重试
+					</Button>
+				</div>
+			)}
+			{accountsQuery.data && accounts.length === 0 && (
+				<p className="mt-4 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-4 text-xs text-(--color-foreground-secondary)">
+					还没有 PAPER 账户；可在下方创建第一个，之后重启也能从这里找回。
+				</p>
+			)}
+			{accounts.length > 0 && (
+				<ul className="mt-4 divide-y divide-(--color-border-subtle)">
+					{accounts.map((account) => {
+						const expanded = expandedAccountId === account.account_id;
+						return (
+							<Fragment key={account.account_id}>
+								<li className="flex items-center justify-between gap-3 py-2.5">
+									<div className="min-w-0">
+										<p className="truncate text-sm font-medium text-(--color-foreground)">{account.account_name}</p>
+										<p className="mt-0.5 truncate font-data text-xs text-(--color-foreground-tertiary)">
+											{account.account_id} · 开户 {account.opened_at.slice(0, 10)} · {account.currency}
+										</p>
+									</div>
+									<Button
+										type="button"
+										variant="outline"
+										size="sm"
+										aria-expanded={expanded}
+										aria-label={`查看会话 ${account.account_id}`}
+										onClick={() => setExpandedAccountId(expanded ? null : account.account_id)}
+									>
+										{expanded ? "收起" : "查看会话"}
+									</Button>
+								</li>
+								{expanded && (
+									<li className="bg-(--color-surface-strip) px-3 py-2">
+										{sessionsQuery.isLoading && <LoadingSkeleton variant="table" rows={2} />}
+										{sessionsQuery.isError && (
+											<p role="alert" className="py-2 text-xs text-(--color-risk-critical-fg)">
+												会话目录读取失败：{errorMessage(sessionsQuery.error)}
+											</p>
+										)}
+										{sessionsQuery.data && sessionsQuery.data.length === 0 && (
+											<p className="py-2 text-xs text-(--color-foreground-tertiary)">
+												该账户暂无会话；可从上方入口创建。
+											</p>
+										)}
+										{sessionsQuery.data && sessionsQuery.data.length > 0 && (
+											<ul className="divide-y divide-(--color-border-subtle)">
+												{sessionsQuery.data.map((session) => (
+													<li key={session.session_id} className="flex items-center justify-between gap-3 py-2">
+														<div className="min-w-0">
+															<p className="truncate font-data text-xs text-(--color-foreground)">
+																{session.session_id}
+															</p>
+															<p className="mt-0.5 truncate text-[11px] text-(--color-foreground-tertiary)">
+																{session.trade_date} · {SESSION_STATUS_LABEL[session.status] ?? session.status} ·{" "}
+																{session.strategy_id}
+															</p>
+														</div>
+														<Button
+															type="button"
+															size="sm"
+															aria-label={`进入 ${session.session_id}`}
+															onClick={() => onWorkspaceSelected?.(account.account_id, session.session_id)}
+														>
+															进入工作台
+														</Button>
+													</li>
+												))}
+											</ul>
+										)}
+									</li>
+								)}
+							</Fragment>
+						);
+					})}
+				</ul>
+			)}
+		</section>
+	);
+}
+
 function PaperOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
 	const [mode, setMode] = useState<"manual" | "strategy">("manual");
 	return (
 		<div className="min-h-full bg-(--color-surface-canvas)">
 			<AccountIdentityStrip kind="paper" />
 			<div className="mx-auto max-w-6xl p-6">
+				<SessionResumeCard onWorkspaceSelected={onWorkspaceSelected} />
 				<div
 					role="tablist"
 					aria-label="Paper 会话模式"
-					className="inline-flex gap-1 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-strip) p-1"
+					className="mt-5 inline-flex gap-1 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-strip) p-1"
 				>
 					{(
 						[
@@ -1066,8 +1199,12 @@ export function PaperAccountWorkspace({
 	const queryClient = useQueryClient();
 	const [selectedExecutionId, setSelectedExecutionId] = useState<string>();
 	const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+	// 最近一次提交被服务端拒绝的证据（HTTP 4xx，未写入执行记录）；会话分诊
+	// 面板用它呈现「服务端拒绝」的原因与下一步（票 776）。成功提交即清除。
+	const [refusal, setRefusal] = useState<PaperRefusalEvidence | null>(null);
 	const info = (text: string) => setMessage({ kind: "info", text });
 	const failure = (error: unknown) => setMessage({ kind: "error", text: errorMessage(error) });
+	const failureMessage = (text: string) => setMessage({ kind: "error", text });
 	const sessionQuery = useQuery({
 		queryKey: tradingKeys.paperSession(sessionId ?? "unselected"),
 		queryFn: () => fetchPaperSession(sessionId ?? ""),
@@ -1110,6 +1247,7 @@ export function PaperAccountWorkspace({
 	}
 
 	async function operate(body: Parameters<typeof operatePaperOrder>[1]): Promise<void> {
+		setRefusal(null);
 		try {
 			const receipt = await operateMutation.mutateAsync(body);
 			setSelectedExecutionId(receipt.execution_id);
@@ -1122,7 +1260,20 @@ export function PaperAccountWorkspace({
 			);
 			await refresh();
 		} catch (error) {
-			failure(error);
+			// 服务端明确拒绝（4xx）且未写入执行记录时，消息条带中文事件标签、
+			// 结构化证据留给分诊面板；网络层失败（响应丢失）不是拒绝，仍走同键
+			// 重放路径（票 774 / 票 776）。
+			if (error instanceof ApiError && error.status < 500) {
+				failureMessage(`服务端拒绝：${refusalMessage(error)}`);
+				setRefusal({
+					sessionId: selectedSessionId,
+					orderId: body.order_id,
+					code: error.errorCode ?? `HTTP ${error.status}`,
+					detail: error.detail ?? error.message,
+				});
+			} else {
+				failure(error);
+			}
 			// 失败信号传回订单草稿：保持原订单号与幂等键，重试按同键精确重放（票 774）。
 			throw error;
 		}
@@ -1262,6 +1413,13 @@ export function PaperAccountWorkspace({
 						/>
 					</div>
 					<div className="grid content-start gap-4">
+						<SessionTriagePanel
+							executions={session.executions}
+							reconciliation={session.latest_reconciliation}
+							refusal={refusal !== null && refusal.sessionId === selectedSessionId ? refusal : null}
+							sessionStatus={session.session.status}
+							governedEtf={governedEtf}
+						/>
 						<FillInspector execution={selectedExecution} governedEtf={governedEtf} />
 						<AccountHistoryPanel
 							scopeLabel="模拟成交（Paper）"

@@ -397,6 +397,12 @@ function correctionConflict(fillId: string) {
 }
 
 export const portfolioHandlers: RequestHandler[] = [
+	// Onboarding 的「重启找回」卡每次渲染都读取 PAPER 账户目录（票 776）；
+	// 默认提供诚实的空目录，需要具体账户的测试自行覆盖。
+	http.get("/api/v1/paper/accounts", () => {
+		return HttpResponse.json({ data: { accounts: [] } });
+	}),
+
 	http.get("/api/v1/manual/accounts/:accountId/ledger", () => {
 		return HttpResponse.json({ data: manualAccountLedger });
 	}),
