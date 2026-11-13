@@ -16,6 +16,13 @@ import {
 const INPUT_CLASS =
 	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1.5 font-data text-sm text-(--color-foreground) disabled:opacity-60";
 
+// 展示层千分位（票 772 视觉门）：与账本/快照同 Intl 口径；非数字原样显示。
+const money = (value: string): string => {
+	const parsed = Number(value);
+	if (value.trim() === "" || !Number.isFinite(parsed)) return value;
+	return new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(parsed);
+};
+
 const EVENT_LABELS: Readonly<Record<string, string>> = {
 	opening_cash: "期初现金",
 	opening_position: "期初持仓",
@@ -282,9 +289,11 @@ export function ManualStatementImportPanel({
 												<>
 													<td className="px-2 py-2 font-semibold">{EVENT_LABELS[row.eventType] ?? row.eventType}</td>
 													<td className="px-2 py-2 font-data">{row.tradeDate}</td>
-													<td className="px-2 py-2 text-right font-data tabular-nums">{row.grossAmount}</td>
 													<td className="px-2 py-2 text-right font-data tabular-nums">
-														{row.fees} / {row.tax}
+														{money(row.grossAmount)}
+													</td>
+													<td className="px-2 py-2 text-right font-data tabular-nums">
+														{money(row.fees)} / {money(row.tax)}
 													</td>
 													<td className="px-2 py-2 text-right font-data tabular-nums">{row.quantity}</td>
 													<td className="px-2 py-2 font-data">{row.instrumentId === null ? "—" : row.instrumentId}</td>

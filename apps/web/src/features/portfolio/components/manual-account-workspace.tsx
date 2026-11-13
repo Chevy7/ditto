@@ -354,17 +354,17 @@ function PositionsTable({ snapshot }: { readonly snapshot: ManualAccountLedger["
 								className="border-t border-(--color-border-subtle) text-(--color-foreground)"
 							>
 								<td className="px-3 py-2 font-data font-semibold">{position.instrument_id}</td>
-								<td className="px-3 py-2 font-data">
+								<td className="px-3 py-2 text-right font-data">
 									{formatQuantity(position.quantity)} / {formatQuantity(position.available_quantity)}
 								</td>
-								<td className="px-3 py-2 font-data">
+								<td className="px-3 py-2 text-right font-data">
 									{position.average_cost} / {position.last_price}
 								</td>
-								<td className="px-3 py-2 font-data">{formatMoney(position.market_value)}</td>
-								<td className="px-3 py-2 font-data">
+								<td className="px-3 py-2 text-right font-data">{formatMoney(position.market_value)}</td>
+								<td className="px-3 py-2 text-right font-data">
 									{formatMoney(position.realized_pnl)} / {formatMoney(position.unrealized_pnl)}
 								</td>
-								<td className="px-3 py-2 font-data">{formatMoney(position.total_fees)}</td>
+								<td className="px-3 py-2 text-right font-data">{formatMoney(position.total_fees)}</td>
 							</tr>
 						))}
 						{snapshot.positions.length === 0 && (
