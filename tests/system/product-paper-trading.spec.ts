@@ -67,31 +67,89 @@ test.describe("real product flow: paper onboarding, order, and readback", () => 
 		expect(workspace.searchParams.get("account_id")).toBe(accountId);
 		expect(workspace.searchParams.get("session_id")).toBe(sessionId);
 
-		const orderPosted = page.waitForResponse(
+		// The manual-condition simulation mode must be the visible operating
+		// contract (composer and execution area), and no market-verification
+		// claim may appear anywhere in the workspace.
+		await expect(page.getByText("人工条件模拟", { exact: true })).toHaveCount(2);
+		await expect(
+			page.getByText(/全部由人工给定，作为撮合的确定输入/u).first(),
+		).toBeVisible();
+		await expect(page.getByText(/未经行情核验/u).first()).toBeVisible();
+		expect(await page.getByText(/行情认证|已认证/u).count()).toBe(0);
+
+		// Stage one lost response: the server persists the first submission,
+		// but the browser never sees the receipt, exactly like a dropped
+		// connection after commit.
+		const submittedOrders: Record<string, unknown>[] = [];
+		let dropNextOrderResponse = true;
+		await page.route(
+			`**/api/v1/paper/sessions/${sessionId}/orders`,
+			async (route) => {
+				const request = route.request();
+				if (request.method() !== "POST") {
+					await route.continue();
+					return;
+				}
+				const response = await route.fetch();
+				submittedOrders.push(request.postDataJSON() as Record<string, unknown>);
+				if (dropNextOrderResponse) {
+					dropNextOrderResponse = false;
+					await route.abort("connectionreset");
+					return;
+				}
+				await route.fulfill({ response });
+			},
+		);
+
+		await page.getByRole("button", { name: "提交模拟订单" }).click();
+		await expect.poll(() => submittedOrders.length).toBe(1);
+		// The dropped receipt must not be reported as a persisted fill.
+		await expect(page.getByText(/模拟成交已持久化/u)).toHaveCount(0);
+
+		// Retrying the unchanged draft reuses the same order id and
+		// idempotency key, so the server replays the existing receipt instead
+		// of writing a second execution.
+		const retryPosted = page.waitForResponse(
 			(response) =>
 				response.request().method() === "POST" &&
 				response.url() ===
 					`${apiOrigin}/api/v1/paper/sessions/${sessionId}/orders`,
 		);
 		await page.getByRole("button", { name: "提交模拟订单" }).click();
-		const orderResponse = await orderPosted;
-		expect(orderResponse.status()).toBe(201);
-		const receipt = await jsonObject(orderResponse);
+		const retryResponse = await retryPosted;
+		expect(retryResponse.status()).toBe(201);
+		const receipt = await jsonObject(retryResponse);
 		const receiptData = receipt["data"] as Record<string, unknown>;
 		expect(receiptData).toMatchObject({
 			order_status: "filled",
 			ledger_event_id: expect.any(String),
+			status: "replayed",
 		});
 		const orderId = receiptData["order_id"] as string;
 		const ledgerEventId = receiptData["ledger_event_id"] as string;
-		await expect(page.getByText(/模拟成交已持久化/u).first()).toBeVisible();
+		expect(submittedOrders).toHaveLength(2);
+		expect(submittedOrders[1]?.["order_id"]).toBe(orderId);
+		expect(submittedOrders[1]?.["idempotency_key"]).toBe(
+			submittedOrders[0]?.["idempotency_key"],
+		);
+		await expect(
+			page.getByText(/模拟订单已重放（未重复写入）/u).first(),
+		).toBeVisible();
 		await expect(page.getByText("1 / 1", { exact: true }).first()).toBeVisible();
+		// The selected execution's lineage view names the operator-snapshot source.
+		await expect(
+			page.getByText(/快照与规则为人工给定（operator-snapshot/u).first(),
+		).toBeVisible();
 
 		await page.reload({ waitUntil: "networkidle" });
 		await expect(page.getByText("PAPER 模拟账户")).toBeVisible();
 		await expect(page.getByText("RUNNING", { exact: true }).first()).toBeVisible();
 		await expect(page.getByText("1 / 1", { exact: true }).first()).toBeVisible();
 		await expect(page.getByText(orderId, { exact: true }).first()).toBeVisible();
+		// The manual-condition labels survive the reload with the read-back state.
+		await expect(page.getByText("人工条件模拟", { exact: true })).toHaveCount(2);
+		await expect(page.getByText(/未经行情核验/u).first()).toBeVisible();
+		expect(await page.getByText(/行情认证|已认证/u).count()).toBe(0);
 
 		const persisted = await request.get(
 			`${apiOrigin}/api/v1/paper/sessions/${sessionId}`,
@@ -110,6 +168,8 @@ test.describe("real product flow: paper onboarding, order, and readback", () => 
 				}),
 			]),
 		});
+		// The dropped-response retry must not have written a second execution.
+		expect(sessionData["executions"]).toHaveLength(1);
 		const tradeDate = (sessionData["session"] as Record<string, unknown>)["trade_date"] as string;
 
 		const ledger = await request.get(
@@ -117,15 +177,19 @@ test.describe("real product flow: paper onboarding, order, and readback", () => 
 			{ headers: contractHeaders },
 		);
 		expect(ledger.status()).toBe(200);
-		await expect(ledger.json()).resolves.toMatchObject({
-			data: {
-				account: { account_id: accountId },
-				events: expect.arrayContaining([
-					expect.objectContaining({ event_id: ledgerEventId }),
-				]),
-			},
-		});
+		const ledgerPayload = (await ledger.json()) as {
+			data: { account: { account_id: string }; events: { event_id: string }[] };
+		};
+		expect(ledgerPayload.data.account).toMatchObject({ account_id: accountId });
+		// Exactly one ledger event backs the replayed fill: no duplicate write.
+		expect(
+			ledgerPayload.data.events.filter((event) => event.event_id === ledgerEventId),
+		).toHaveLength(1);
 
-		expect(errors).toEqual([]);
+		// The staged connection reset is the only tolerated browser error; any
+		// other page or console error fails the journey.
+		expect(errors.filter((message) => !message.includes("net::ERR_CONNECTION_RESET"))).toEqual(
+			[],
+		);
 	});
 });
