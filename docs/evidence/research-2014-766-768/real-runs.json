@@ -76,6 +76,26 @@
       "input_status": "blocked",
       "frozen": { "members": 13, "verified_sources": 443 },
       "note": "同上：同池同因，与轮动运行不互相依赖"
+    },
+    {
+      "ticket": "767",
+      "strategy_id": "seed_etf_industry_rotation",
+      "run_id": "806e18545c519b528dc309c569aca093026a4a81835372ecf513378b7e3b37c9",
+      "status": "failed",
+      "reason": "etf_share_conversions snapshot:config:etf_share_conversions:sha256:2de2edd751f41583d20131cf466aa4ad601467c6c7c58bcdd55d25e9cf4abf71: provider snapshot has no COMPLETE checkpoint",
+      "submitted_at": "2026-11-13T14:09:01Z",
+      "completed_at": "2026-11-13T14:10:08Z",
+      "note": "local-001 引擎修复后沿原配置重提：record==ex 分红事实已越过（freeze_cash_dividends 全段通过，含 159902.SZ 2014-03-13 行的 Distribution 构造），失败推进到下一冻结阶段 freeze_share_conversions 的存量证据缺口（见 blockers.config_declaration_lifecycle_evidence）"
+    },
+    {
+      "ticket": "768",
+      "strategy_id": "seed_etf_trend_swing",
+      "run_id": "9f304c6cf700b04a73e8b4418716e2b4770a41c79b31067d96e48b1a7597d2eb",
+      "status": "failed",
+      "reason": "etf_share_conversions snapshot:config:etf_share_conversions:sha256:2de2edd751f41583d20131cf466aa4ad601467c6c7c58bcdd55d25e9cf4abf71: provider snapshot has no COMPLETE checkpoint",
+      "submitted_at": "2026-11-13T14:13:57Z",
+      "completed_at": "2026-11-13T14:15:00Z",
+      "note": "同上：同池同因；szse_record_eq_ex 阻断对两票均已解除"
     }
   ],
   "backfill_this_session": {
@@ -98,7 +118,13 @@
       "fact": "159902.SZ 2014-03-13 每份 0.02 元：发行人公告（华夏基金 2014-03-06 利润分配公告）权益登记日 2014-03-13、除息日 2014-03-13（同日）、发放日 2014-03-17；且『权益登记日买入不享有、卖出享有』",
       "evidence": "https://basic.10jqka.com.cn/api/pdf/9201b6b7fe39d4a4.pdf",
       "engine_rule": "ditto_portfolio.accounting.dividends.Distribution 要求 announcement < record < ex（登记先于除息），深市基金同日口径被拒：unknown/invalid distribution facts or tax regime",
+      "resolved": "local-001 已实施（2026-11-13，分支 engine-sz-same-day-dividend）：不变量放宽为 record<=ex 仅 etf；登记集=登记日开盘前持仓，权利与除息同日落账。重提 806e1854…/9f304c6c… 均越过本行",
       "recovery": "需要按公告语义设计 ETF 登记日==除息日的登记时点（持有人集合=登记日开盘前持仓）后放宽不变量并补账本测试；属引擎语义票，不在本整合批内擅自放宽。修复后沿原配置新建运行即可越过本行"
+    },
+    "config_declaration_lifecycle_evidence": {
+      "fact": "批次 E 手动留存路径（research_2014_retain_config_declarations.py，ProviderPayloadWriter+ProviderSnapshotWriter）只写快照与载荷，未写 ingestion_partition_checkpoints 的 COMPLETE 证据行；SnapshotReadService.read 对该快照 fail-closed（no COMPLETE checkpoint）。对照 etf_reference 走正式 config 摄取链有 COMPLETE 行",
+      "evidence": "真实根 snapshot:config:etf_share_conversions:sha256:2de2edd7…（created 2026-11-12T13:35:57Z）在 ingestion_partition_checkpoints 无任何行；错误于 run 806e1854…/9f304c6c… 冻结 freeze_share_conversions 阶段复现",
+      "recovery": "留档票 local-012：补齐留存路径的 lifecycle 证据写入（或改走正式 config 摄取链）后重提；修复涉及真实根生产写入，需明确授权"
     },
     "factor_vs_announcement_ratio": [
       {
