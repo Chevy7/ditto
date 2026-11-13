@@ -19,6 +19,9 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
 from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
+from ditto_strategy.storage.sqlite.strategy_governance_store import (
+    SQLiteStrategyGovernanceStore,
+)
 
 from ditto_application.commands.paper_session import PaperSessionCommandHandler
 from ditto_application.etf_paper_execution import ETFPaperExecution
@@ -70,6 +73,10 @@ from ditto_application.queries.technical_analysis_source import (
     ProviderPayloadTechnicalAnalysisSource,
 )
 from ditto_application.queries.trade import TradeQueryFacade
+from ditto_application.strategy_paper_handoff import (
+    StrategyPaperAuthorization,
+    StrategyPaperHandoff,
+)
 
 __all__ = ["AppPortfolioQueryProvider"]
 
@@ -176,6 +183,30 @@ class AppPortfolioQueryProvider(Provider):
             sessions=sessions,
             facts=facts,
             operator=operator,
+        )
+
+    @provide
+    def strategy_paper_authorization(
+        self,
+        governance: SQLiteStrategyGovernanceStore,
+        artifacts: StrategyArtifactService,
+    ) -> StrategyPaperAuthorization:
+        """Gate Paper consent on the published governance projection."""
+        return StrategyPaperAuthorization(
+            governance=governance,
+            artifacts=artifacts,
+        )
+
+    @provide
+    def strategy_paper_handoff(
+        self,
+        authorizations: StrategyPaperAuthorization,
+        sessions: PaperSessionCommandHandler,
+    ) -> StrategyPaperHandoff:
+        """Bind one authorized published version to an idempotent session."""
+        return StrategyPaperHandoff(
+            authorizations=authorizations,
+            sessions=sessions,
         )
 
     @provide

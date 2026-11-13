@@ -594,6 +594,26 @@ def _run_fixture_lanes(
         ),
     )
 
+    # The strategy→Paper handoff journey (issue #775) drives the
+    # production authorization/handoff routes over a real governance
+    # seed: draft refusal, published handoff, session read-back, and
+    # idempotent replay all use the production implementations.
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.strategy_paper_app:app", api_port
+            ),
+            prefix="ditto-system-strategy-paper-",
+            spec="strategy-paper-journey.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
     # Real market parquet over a seeded isolated store drives the
     # instrument candlestick chart through the production API.
     _run_fixture_acceptance(

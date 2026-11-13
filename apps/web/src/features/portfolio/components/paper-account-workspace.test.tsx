@@ -516,4 +516,184 @@ describe("PaperAccountWorkspace", () => {
 		expect(bodies[1]).toMatchObject({ account_id: "paper-a", session_id: "paper-s-1", start_immediately: true });
 		expect(selected).toHaveBeenCalledWith("paper-a", "paper-s-1");
 	});
+
+	it("hands off a published strategy version into a bound running session", async () => {
+		const user = userEvent.setup();
+		const selected = vi.fn();
+		const posted: { url: string; body: Record<string, unknown> }[] = [];
+		server.use(
+			http.get("/api/v1/paper/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [
+							{
+								account_id: "paper-a",
+								account_kind: "paper",
+								account_name: "主 Paper 账户",
+								currency: "CNY",
+								opened_at: "2026-08-31T09:00:00+08:00",
+							},
+						],
+					},
+				}),
+			),
+			http.post("/api/v1/strategies/:id/versions/:version/paper-authorizations", async ({ request }) => {
+				posted.push({
+					url: "/paper-authorizations",
+					body: (await request.json()) as Record<string, unknown>,
+				});
+				return HttpResponse.json(
+					{
+						data: {
+							strategy_id: "seed_etf_industry_rotation",
+							version: 3,
+							authorization_id:
+								"strategy:seed_etf_industry_rotation:v3:paper:test-key-hash",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+			http.post("/api/v1/strategies/:id/versions/:version/paper-handoffs", async ({ request }) => {
+				const body = (await request.json()) as Record<string, unknown>;
+				posted.push({ url: "/paper-handoffs", body });
+				return HttpResponse.json(
+					{
+						data: {
+							status: "created",
+							action: "start",
+							session: {
+								session_id: body["session_id"],
+								account_id: body["account_id"],
+								strategy_id: "strategy:seed_etf_industry_rotation:v3",
+								trade_date: body["intended_trade_date"],
+								status: "running",
+								revision: 1,
+								created_at: "2026-09-02T09:00:00+08:00",
+								updated_at: "2026-09-02T09:00:00+08:00",
+								pause_reason: null,
+							},
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<PaperAccountWorkspace asOf="2026-09-02" onWorkspaceSelected={selected} />, {
+			wrapper: createWrapper(),
+		});
+		await user.click(screen.getByRole("tab", { name: "策略交接会话" }));
+		const strategySelect = await screen.findByLabelText("交接策略");
+		await waitFor(() =>
+			expect(strategySelect.querySelector('option[value="seed_etf_industry_rotation"]')).not.toBeNull(),
+		);
+		await user.selectOptions(strategySelect, "seed_etf_industry_rotation");
+		const versionSelect = screen.getByLabelText("交接版本");
+		await waitFor(() => expect(versionSelect.querySelector('option[value="4"]')).not.toBeNull());
+		// 未发布版本禁选并在选项中说明原因（review/deprecated 均不可交接）。
+		expect(
+			(versionSelect.querySelector('option[value="4"]') as HTMLOptionElement).disabled,
+		).toBe(true);
+		expect(versionSelect.querySelector('option[value="4"]')?.textContent).toContain("未发布不可交接");
+		await user.selectOptions(versionSelect, "3");
+		const accountSelect = screen.getByLabelText("交接 Paper 账户");
+		await waitFor(() =>
+			expect(accountSelect.querySelector('option[value="paper-a"]')).not.toBeNull(),
+		);
+		await user.selectOptions(accountSelect, "paper-a");
+		await user.type(screen.getByLabelText("策略 Paper 授权人"), "browser operator");
+		await user.type(screen.getByLabelText("策略 Paper 授权理由"), "hand off published version");
+		await user.click(screen.getByRole("button", { name: "授权此版本进入 Paper" }));
+
+		await screen.findByText(/已授权，授权工件 strategy:seed_etf_industry_rotation:v3:paper:/);
+		await user.click(screen.getByRole("button", { name: "创建策略 Paper 会话" }));
+
+		await screen.findByText("策略 Paper 会话已创建并启动");
+		expect(screen.getByText(/会话身份：/u)).toBeInTheDocument();
+		expect(screen.getByText("strategy:seed_etf_industry_rotation:v3")).toBeInTheDocument();
+		const sessionId = (posted.find((item) => item.url === "/paper-handoffs")?.body["session_id"] ??
+			"") as string;
+		expect(sessionId).toMatch(/^strategy-session-/);
+		await user.click(screen.getByRole("button", { name: "进入 Paper 工作台" }));
+		expect(selected).toHaveBeenCalledWith("paper-a", sessionId);
+	});
+
+	it("surfaces the structured refusal evidence without swallowing the detail", async () => {
+		const user = userEvent.setup();
+		server.use(
+			http.get("/api/v1/paper/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [
+							{
+								account_id: "paper-a",
+								account_kind: "paper",
+								account_name: "主 Paper 账户",
+								currency: "CNY",
+								opened_at: "2026-08-31T09:00:00+08:00",
+							},
+						],
+					},
+				}),
+			),
+			// 服务端拒绝证据：版本状态在读取后被治理面改动（并发 deprecate 等）。
+			http.post("/api/v1/strategies/:id/versions/:version/paper-authorizations", () =>
+				HttpResponse.json(
+					{
+						success: false,
+						error_code: "STRATEGY_VERSION_NOT_PUBLISHED",
+						detail:
+							"Strategy version is not published for Paper handoff: seed_etf_industry_rotation v3 is deprecated/approved",
+					},
+					{ status: 422 },
+				),
+			),
+		);
+
+		render(<PaperAccountWorkspace asOf="2026-09-02" />, { wrapper: createWrapper() });
+		await user.click(screen.getByRole("tab", { name: "策略交接会话" }));
+		const strategySelect = await screen.findByLabelText("交接策略");
+		await waitFor(() =>
+			expect(strategySelect.querySelector('option[value="seed_etf_industry_rotation"]')).not.toBeNull(),
+		);
+		await user.selectOptions(strategySelect, "seed_etf_industry_rotation");
+		const versionSelect = screen.getByLabelText("交接版本");
+		await waitFor(() => expect(versionSelect.querySelector('option[value="3"]')).not.toBeNull());
+		await user.selectOptions(versionSelect, "3");
+		const accountSelect = screen.getByLabelText("交接 Paper 账户");
+		await waitFor(() =>
+			expect(accountSelect.querySelector('option[value="paper-a"]')).not.toBeNull(),
+		);
+		await user.selectOptions(accountSelect, "paper-a");
+		await user.type(screen.getByLabelText("策略 Paper 授权人"), "browser operator");
+		await user.type(screen.getByLabelText("策略 Paper 授权理由"), "authorize now");
+		await user.click(screen.getByRole("button", { name: "授权此版本进入 Paper" }));
+
+		const alert = await screen.findByRole("alert");
+		expect(alert.textContent).toContain("STRATEGY_VERSION_NOT_PUBLISHED");
+		expect(alert.textContent).toContain("not published for Paper handoff");
+	});
+
+	it("labels strategy handoff sessions with honest manual-simulation semantics", async () => {
+		const strategyRead: PaperSessionRead = {
+			...sessionRead,
+			session: { ...sessionRead.session, strategy_id: "strategy:momentum:v3" },
+		};
+		server.use(
+			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: strategyRead })),
+			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+		);
+		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
+			wrapper: createWrapper(),
+		});
+
+		await screen.findByText("PAPER 模拟账户");
+		expect(screen.getByText(/本会话由策略交接链创建并绑定已发布策略版本/u)).toBeInTheDocument();
+		// 策略交接会话沿用人工条件模拟路径：不声称行情核验，也不冒充 ETF 受管执行。
+		expect(screen.queryAllByText(/ETF 受管交接/u)).toHaveLength(0);
+		expect(screen.getAllByText("人工条件模拟").length).toBeGreaterThanOrEqual(2);
+		expect(screen.getAllByText(/未经行情核验/u).length).toBeGreaterThanOrEqual(3);
+		expect(screen.getByRole("button", { name: "提交模拟订单" })).toBeEnabled();
+	});
 });

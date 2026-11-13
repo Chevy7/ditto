@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 7f9f6352f07126f62d1f40f63113b022acc729b35eedd67395773835fda33106
+ * Schema SHA-256: 13708de8d38c6b07c43fead8e3ff62690f205566a1239967cc7ec7e288fdf393
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -1948,6 +1948,26 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "post /api/v1/strategies/{strategy_id}/versions/{version}/paper-authorizations": {
+    "201": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/strategies/{strategy_id}/versions/{version}/paper-handoffs": {
+    "201": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "post /api/v1/strategies/{strategy_id}/versions/{version}/publish": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -3196,6 +3216,18 @@ export const operationRequestContracts = {
     },
   },
   "post /api/v1/strategies/{strategy_id}/versions/{version}/deprecate": {
+    parameters: {
+      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
+      "path": ["strategy_id", "version"],
+    },
+  },
+  "post /api/v1/strategies/{strategy_id}/versions/{version}/paper-authorizations": {
+    parameters: {
+      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
+      "path": ["strategy_id", "version"],
+    },
+  },
+  "post /api/v1/strategies/{strategy_id}/versions/{version}/paper-handoffs": {
     parameters: {
       "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
       "path": ["strategy_id", "version"],
