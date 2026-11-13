@@ -32,6 +32,11 @@ _RECEIPT = datetime(2026, 11, 9, tzinfo=UTC)
 _IID = InstrumentId(2_000_001)
 
 
+def _eager(frame: pl.DataFrame | pl.LazyFrame) -> pl.DataFrame:
+    """Narrow a frozen frame handle to its in-memory DataFrame form (local-002)."""
+    return frame.collect() if isinstance(frame, pl.LazyFrame) else frame
+
+
 def _provider(
     *,
     future_close: float = 999.0,
@@ -1257,7 +1262,7 @@ def test_future_disclosure_sentinel_never_enters_any_run_session():
         assert visible.height == 1
         assert visible["net_profit"].to_list() == [20.0]
     # 哨兵行从未进入冻结帧：冻结网格止于运行终点。
-    frozen = provider._frames["income_statement"]
+    frozen = _eager(provider._frames["income_statement"])
     assert frozen.filter(pl.col("knowledge_date") == date(2026, 12, 31)).is_empty()
 
 
@@ -1336,7 +1341,7 @@ def test_cross_weekend_disclosure_in_pull_only_snapshots_enters_freeze():
             ),
         ],
     )
-    frozen = provider._frames["income_statement"]
+    frozen = _eager(provider._frames["income_statement"])
     # Q3 行必须进入冻结帧（当前窗 lineage 剔除 → 红）。
     q3_rows = frozen.filter(pl.col("report_date") == date(2026, 9, 30))
     assert q3_rows.height == 1

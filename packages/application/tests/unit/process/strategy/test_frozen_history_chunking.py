@@ -1,0 +1,605 @@
+"""Chunked and spilled freeze invariants（票 local-002）。
+
+lineage 逐行独立（_apply_exact 走 join、_apply_ranged 逐窗 mask 均无跨行
+依赖），因此按标的分块与落盘物化不得改变冻结输出——这里用同一 synthetic
+目录在「单块内存 / 多块内存 / 多块落盘」三种形态间做排序后逐位比较。
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import polars as pl
+import pytest
+from ditto_application.builders import frozen_history as frozen_history_module
+from ditto_application.builders.frozen_history import FrozenHistoryProvider
+from ditto_application.exceptions import AppBuilderError
+from ditto_data.catalog.contracts import DataAssetRef
+from ditto_data.catalog.snapshot_reader import SnapshotContents, SnapshotReadService
+from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
+from ditto_data.provider import BarQuery
+from ditto_kernel.identity import InstrumentId
+
+pytestmark = pytest.mark.pit
+
+_RECEIPT = datetime(2026, 11, 9, tzinfo=UTC)
+_DAYS = [date(2014, 10, 13) + timedelta(days=i) for i in range(5)]
+_TICKERS = [f"00000{i}.SZ" for i in range(1, 6)]
+_IDS = {
+    ticker: InstrumentId(2_000_000 + index) for index, ticker in enumerate(_TICKERS)
+}
+
+
+def _snapshot(
+    snapshots: list[ProviderSnapshot],
+    contents: dict[str, SnapshotContents],
+    *,
+    dataset: str,
+    request_start: str,
+    request_end: str,
+    frame: pl.DataFrame,
+    created_at: datetime = _RECEIPT,
+    sequence: int = 0,
+) -> None:
+    """Retain one tushare snapshot the way ingestion would (ticket local-002)."""
+    snapshot = ProviderSnapshot.create(
+        ProviderSnapshotDraft(
+            dataset_id=dataset,
+            source="tushare",
+            request_start=request_start,
+            request_end=request_end,
+            schema_version=f"{dataset}.v1",
+            checksum=f"{(0x9E3779B9 * (sequence + 1)) % 16**32:032x}",
+            canonical_asset=DataAssetRef(dataset, "market"),
+            request_parameters_hash=f"{'a' * 31}{sequence % 16:x}",
+            response_metadata=(),
+            row_count=frame.height,
+            payload_uri=f"{dataset}-{sequence}.parquet",
+            payload_retained=True,
+            created_at=created_at,
+        )
+    )
+    snapshots.append(snapshot)
+    contents[snapshot.snapshot_id] = SnapshotContents(snapshot, None, created_at, frame)
+
+
+def _bars(
+    tickers: list[str] = _TICKERS,
+    days: list[date] = _DAYS,
+    close: float = 10.0,
+) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "source_ticker": [ticker for ticker in tickers for _ in days],
+            "trade_date": days * len(tickers),
+            "knowledge_date": [day + timedelta(days=1) for day in days] * len(tickers),
+            "open": [close] * (len(tickers) * len(days)),
+            "high": [close + 1] * (len(tickers) * len(days)),
+            "low": [close - 1] * (len(tickers) * len(days)),
+            "close": [close] * (len(tickers) * len(days)),
+            "pre_close": [close] * (len(tickers) * len(days)),
+            "volume": [1000.0] * (len(tickers) * len(days)),
+            "amount": [100.0] * (len(tickers) * len(days)),
+        }
+    )
+
+
+def _stock_catalog() -> tuple[list[ProviderSnapshot], dict[str, SnapshotContents]]:
+    """A five-member stock catalog with overlapping lineage windows."""
+    snapshots: list[ProviderSnapshot] = []
+    contents: dict[str, SnapshotContents] = {}
+    # stock_daily：全窗快照（close=10）被同窗更晚观察快照（close=11）遮蔽，
+    # 最新观察的部分窗快照（close=12）再遮蔽 10-16..10-17 两天。
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="stock_daily",
+        request_start="2014-10-13",
+        request_end="2014-10-17",
+        frame=_bars(close=10.0),
+        sequence=1,
+    )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="stock_daily",
+        request_start="2014-10-13",
+        request_end="2014-10-17",
+        frame=_bars(close=11.0),
+        created_at=_RECEIPT + timedelta(seconds=1),
+        sequence=2,
+    )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="stock_daily",
+        request_start="2014-10-16",
+        request_end="2014-10-17",
+        frame=_bars(days=_DAYS[3:], close=12.0),
+        created_at=_RECEIPT + timedelta(seconds=2),
+        sequence=3,
+    )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="adj_factor",
+        request_start="2014-10-13",
+        request_end="2014-10-17",
+        frame=_bars()
+        .select("source_ticker", "trade_date", "knowledge_date")
+        .with_columns(pl.lit(1.0).alias("adj_factor")),
+        sequence=4,
+    )
+    # stock_status/stock_limit：单日窗快照序列（exact lineage 主形态），无
+    # knowledge_date 列（realized execution facts）。
+    for index, day in enumerate(_DAYS):
+        daily = pl.DataFrame(
+            {
+                "source_ticker": _TICKERS,
+                "trade_date": [day] * len(_TICKERS),
+            }
+        )
+        _snapshot(
+            snapshots,
+            contents,
+            dataset="stock_status",
+            request_start=day.isoformat(),
+            request_end=day.isoformat(),
+            frame=daily.with_columns(
+                pl.lit(day == _DAYS[1]).alias("is_suspended"),
+                pl.lit("").alias("suspend_timing"),
+                pl.lit(False).alias("is_st"),
+                pl.lit("L").alias("list_status"),
+            ),
+            sequence=10 + index,
+        )
+        _snapshot(
+            snapshots,
+            contents,
+            dataset="stock_limit",
+            request_start=day.isoformat(),
+            request_end=day.isoformat(),
+            frame=daily.with_columns(
+                pl.lit(11.0).alias("up_limit"), pl.lit(9.0).alias("down_limit")
+            ),
+            sequence=20 + index,
+        )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="calendar",
+        request_start="2014-10-13",
+        request_end="2014-10-17",
+        frame=pl.DataFrame({"trade_date": _DAYS}).with_columns(
+            pl.lit(True).alias("is_open")
+        ),
+        sequence=30,
+    )
+    income = pl.DataFrame(
+        {
+            "source_ticker": _TICKERS,
+            "report_date": [date(2014, 6, 30)] * len(_TICKERS),
+            "knowledge_date": [_DAYS[0]] * len(_TICKERS),
+            "net_profit": [10.0] * len(_TICKERS),
+            "revenue": [100.0] * len(_TICKERS),
+            "eps": [1.0] * len(_TICKERS),
+        }
+    )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="income_statement",
+        request_start="2014-10-13",
+        request_end="2014-10-17",
+        frame=income,
+        sequence=31,
+    )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="balance_sheet",
+        request_start="2014-10-13",
+        request_end="2014-10-17",
+        frame=income.select(
+            "source_ticker", "report_date", "knowledge_date"
+        ).with_columns(pl.lit(100.0).alias("net_assets")),
+        sequence=32,
+    )
+    return snapshots, contents
+
+
+def _reader(
+    snapshots: list[ProviderSnapshot], contents: dict[str, SnapshotContents]
+) -> MagicMock:
+    reader = MagicMock(spec=SnapshotReadService)
+    reader.list_snapshots.side_effect = lambda **kw: tuple(
+        s for s in snapshots if s.dataset_id == kw.get("dataset_id", s.dataset_id)
+    )
+    reader.read.side_effect = lambda identity, **_: contents[identity]
+    return reader
+
+
+def _collect(frame: pl.DataFrame | pl.LazyFrame) -> pl.DataFrame:
+    """Narrow a frozen frame handle to its eager form (ticket local-002)."""
+    return frame.collect() if isinstance(frame, pl.LazyFrame) else frame
+
+
+def _canonical(frame: pl.DataFrame) -> tuple:
+    """Order-independent fingerprint: schema, columns, then sorted rows."""
+    keys = [
+        name
+        for name in ("instrument_id", "source_ticker", "trade_date", "knowledge_date")
+        if name in frame.columns
+    ]
+    return (tuple(frame.columns), frame.schema, tuple(sorted(frame.sort(keys).rows())))
+
+
+def _frozen_frames(provider: FrozenHistoryProvider) -> dict[str, tuple]:
+    return {
+        dataset: _canonical(_collect(frame))
+        for dataset, frame in provider._frames.items()
+    }
+
+
+def _freeze_stock_catalog(
+    snapshots: list[ProviderSnapshot],
+    contents: dict[str, SnapshotContents],
+    *,
+    scratch_root: Path | None,
+    monkeypatch: pytest.MonkeyPatch,
+    chunk_budget: int = 10**12,
+    spill_threshold: int = 10**12,
+) -> FrozenHistoryProvider:
+    monkeypatch.setattr(frozen_history_module, "_CHUNK_CELL_BUDGET", chunk_budget)
+    monkeypatch.setattr(frozen_history_module, "_SPILL_CELL_THRESHOLD", spill_threshold)
+    provider = FrozenHistoryProvider(
+        _reader(snapshots, contents),
+        frozen_at=_RECEIPT + timedelta(seconds=3),
+        scratch_root=scratch_root,
+    )
+    provider.freeze(
+        ticker_ids=_IDS,
+        asset_class="stock",
+        start="2014-10-13",
+        end="2014-10-17",
+        include_fundamentals=True,
+    )
+    return provider
+
+
+def test_chunked_and_spilled_freeze_match_single_chunk_bit_for_bit(
+    tmp_path, monkeypatch
+):
+    """I1：多块内存与多块落盘的冻结输出排序后与单块逐位相等。"""
+    snapshots, contents = _stock_catalog()
+    baseline = _freeze_stock_catalog(
+        snapshots, contents, scratch_root=None, monkeypatch=monkeypatch
+    )
+    baseline_frames = _frozen_frames(baseline)
+    baseline_daily = _collect(baseline._frames["stock_daily"])
+    # sanity：同窗遮蔽 + 部分窗再遮蔽的 lineage 语义生效。
+    daily_by_day = {
+        str(row["trade_date"]): row["close"]
+        for row in baseline_daily.filter(pl.col("source_ticker") == "000001.SZ")
+        .sort("trade_date")
+        .to_dicts()
+    }
+    assert daily_by_day == {
+        "2014-10-13": 11.0,
+        "2014-10-14": 11.0,
+        "2014-10-15": 11.0,
+        "2014-10-16": 12.0,
+        "2014-10-17": 12.0,
+    }
+
+    fresh, fresh_contents = _stock_catalog()
+    chunked = _freeze_stock_catalog(
+        fresh,
+        fresh_contents,
+        scratch_root=None,
+        monkeypatch=monkeypatch,
+        chunk_budget=12,  # 5 天 × 每块 2 只 = 3 块
+    )
+    assert _frozen_frames(chunked) == baseline_frames
+
+    spilled_snapshots, spilled_contents = _stock_catalog()
+    spilled = _freeze_stock_catalog(
+        spilled_snapshots,
+        spilled_contents,
+        scratch_root=tmp_path / "scratch",
+        monkeypatch=monkeypatch,
+        chunk_budget=12,
+        spill_threshold=1,  # 全部 grid 数据集走落盘
+    )
+    assert _frozen_frames(spilled) == baseline_frames
+    assert isinstance(spilled._frames["stock_daily"], pl.LazyFrame)
+    # 财务披露不走拉取窗格子（票 765 F1），永远保持内存帧。
+    assert isinstance(spilled._frames["income_statement"], pl.DataFrame)
+    # I2：消费的快照证据（含遮蔽落选者）与内存车道一致。
+    assert {
+        (s["dataset"], s["snapshot_id"], s["verified"]) for s in spilled.sources
+    } == {(s["dataset"], s["snapshot_id"], s["verified"]) for s in baseline.sources}
+    # 落盘句柄可直接服务行查询（带 execution 状态的消费形态）。
+    bars = spilled.get_bars(
+        BarQuery(
+            instruments=("000001.SZ",),
+            start="2014-10-13",
+            end="2014-10-17",
+            with_execution_state=True,
+        )
+    )
+    assert bars.height == 5
+    assert bars["close"].to_list() == [11.0, 11.0, 11.0, 12.0, 12.0]
+
+
+def test_spilled_freeze_requires_explicit_scratch_root(monkeypatch):
+    """大格点无 scratch root 时结构化失败，而不是静默超内存包络。"""
+    snapshots, contents = _stock_catalog()
+    monkeypatch.setattr(frozen_history_module, "_SPILL_CELL_THRESHOLD", 1)
+    provider = FrozenHistoryProvider(_reader(snapshots, contents), frozen_at=_RECEIPT)
+    with pytest.raises(AppBuilderError, match="freeze scratch root required"):
+        provider.freeze(
+            ticker_ids=_IDS,
+            asset_class="stock",
+            start="2014-10-13",
+            end="2014-10-17",
+            include_fundamentals=True,
+        )
+
+
+def test_memory_watermark_guard_fails_closed_with_progress(monkeypatch):
+    """RSS 预算越界先于 OS 终止触发结构化错误，消息带数据集与块进度。"""
+    snapshots, contents = _stock_catalog()
+    provider = FrozenHistoryProvider(
+        _reader(snapshots, contents), frozen_at=_RECEIPT, rss_budget_bytes=1
+    )
+    with pytest.raises(AppBuilderError, match=r"dataset=stock_daily progress=.*1/1"):
+        provider.freeze(
+            ticker_ids=_IDS,
+            asset_class="stock",
+            start="2014-10-13",
+            end="2014-10-17",
+            include_fundamentals=True,
+        )
+
+
+def test_freeze_emits_structured_progress_logs(monkeypatch):
+    """每数据集每块一条进度、每数据集一条完成汇总（进度可见）。"""
+    from loguru import logger as loguru_logger
+
+    messages: list[str] = []
+    sink = loguru_logger.add(lambda record: messages.append(str(record)), level="INFO")
+    try:
+        snapshots, contents = _stock_catalog()
+        provider = FrozenHistoryProvider(
+            _reader(snapshots, contents),
+            frozen_at=_RECEIPT + timedelta(seconds=3),
+            scratch_root=None,
+        )
+        provider.freeze(
+            ticker_ids=_IDS,
+            asset_class="stock",
+            start="2014-10-13",
+            end="2014-10-17",
+            include_fundamentals=True,
+        )
+    finally:
+        loguru_logger.remove(sink)
+    progress = [m for m in messages if "freeze_progress" in m]
+    done = [m for m in messages if "freeze_done" in m]
+    assert any("dataset=stock_daily" in m and "chunk=1/1" in m for m in progress)
+    assert any("dataset=stock_status" in m for m in progress)
+    assert any("dataset=stock_daily" in m and "spill=false" in m for m in done)
+
+
+def test_release_recovers_scratch_directory_idempotently(tmp_path, monkeypatch):
+    """I5：run 结束清理 scratch 物化，重复 release 幂等。"""
+    snapshots, contents = _stock_catalog()
+    scratch = tmp_path / "freeze-run-42"
+    provider = FrozenHistoryProvider(
+        _reader(snapshots, contents),
+        frozen_at=_RECEIPT + timedelta(seconds=3),
+        scratch_root=scratch,
+    )
+    monkeypatch.setattr(frozen_history_module, "_SPILL_CELL_THRESHOLD", 1)
+    provider.freeze(
+        ticker_ids=_IDS,
+        asset_class="stock",
+        start="2014-10-13",
+        end="2014-10-17",
+        include_fundamentals=True,
+    )
+    assert scratch.exists()
+    provider.release()
+    assert not scratch.exists()
+    provider.release()
+    assert not scratch.exists()
+
+
+def _halted_stock_catalog() -> tuple[
+    list[ProviderSnapshot], dict[str, SnapshotContents]
+]:
+    """One halted member whose pre-warmup anchor lives in an earlier snapshot."""
+    snapshots: list[ProviderSnapshot] = []
+    contents: dict[str, SnapshotContents] = {}
+    # 000003.SZ 冻结窗首日即停牌中：剔除 10-13..10-15 行，迫使锚点搜索
+    # 回溯到 2014-08-01 的更早快照（warmup 前行情锚）。
+    quote = _bars().filter(
+        ~(
+            (pl.col("source_ticker") == "000003.SZ")
+            & pl.col("trade_date").is_in(_DAYS[0:3])
+        )
+    )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="stock_daily",
+        request_start="2014-10-13",
+        request_end="2014-10-17",
+        frame=quote,
+        sequence=1,
+    )
+    anchor = _bars(tickers=["000003.SZ"], days=[date(2014, 8, 1)], close=9.0)
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="stock_daily",
+        request_start="2014-08-01",
+        request_end="2014-08-01",
+        frame=anchor,
+        sequence=2,
+    )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="adj_factor",
+        request_start="2014-10-13",
+        request_end="2014-10-17",
+        frame=_bars()
+        .select("source_ticker", "trade_date", "knowledge_date")
+        .with_columns(pl.lit(1.0).alias("adj_factor")),
+        sequence=3,
+    )
+    for index, day in enumerate(_DAYS):
+        daily = pl.DataFrame(
+            {"source_ticker": _TICKERS, "trade_date": [day] * len(_TICKERS)}
+        )
+        _snapshot(
+            snapshots,
+            contents,
+            dataset="stock_status",
+            request_start=day.isoformat(),
+            request_end=day.isoformat(),
+            frame=daily.with_columns(
+                pl.lit(day in _DAYS[1:3]).alias("is_suspended"),
+                pl.lit("").alias("suspend_timing"),
+                pl.lit(False).alias("is_st"),
+                pl.lit("L").alias("list_status"),
+            ),
+            sequence=10 + index,
+        )
+        _snapshot(
+            snapshots,
+            contents,
+            dataset="stock_limit",
+            request_start=day.isoformat(),
+            request_end=day.isoformat(),
+            frame=daily.with_columns(
+                pl.lit(11.0).alias("up_limit"), pl.lit(9.0).alias("down_limit")
+            ),
+            sequence=20 + index,
+        )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="calendar",
+        request_start="2014-10-13",
+        request_end="2014-10-17",
+        frame=pl.DataFrame({"trade_date": _DAYS}).with_columns(
+            pl.lit(True).alias("is_open")
+        ),
+        sequence=30,
+    )
+    return snapshots, contents
+
+
+def test_unretained_payload_snapshot_window_falls_to_engine_fail_closed():
+    """payload 未留存的快照窗不参与 lineage，格子由引擎消费 fail-closed。
+
+    对齐活车道 ``_catalog_windows`` 的 consumable 语义（票 local-002）：
+    完成登记但 payload 未留存的遗留窗（真实根 stock_status 2016-01 空
+    响应快照）不得在冻结读取时炸掉整个 run；该窗格子保持 null，引擎在
+    消费侧以 unknown stock status 诚实失败。
+    """
+    snapshots, contents = _stock_catalog()
+    # 最新观察的单日窗遮蔽 10-16 的正常 status 快照，但 payload 未留存。
+    unretained = ProviderSnapshot.create(
+        ProviderSnapshotDraft(
+            dataset_id="stock_status",
+            source="tushare",
+            request_start="2014-10-16",
+            request_end="2014-10-16",
+            schema_version="stock_status.v1",
+            checksum="9" * 32,
+            canonical_asset=DataAssetRef("stock_status", "market"),
+            request_parameters_hash="8" * 32,
+            response_metadata=(),
+            row_count=0,
+            payload_uri=None,
+            payload_retained=False,
+            created_at=_RECEIPT + timedelta(days=1),
+        )
+    )
+    snapshots.append(unretained)
+    provider = FrozenHistoryProvider(
+        _reader(snapshots, contents), frozen_at=_RECEIPT + timedelta(days=2)
+    )
+    provider.freeze(
+        ticker_ids=_IDS,
+        asset_class="stock",
+        start="2014-10-13",
+        end="2014-10-17",
+        include_fundamentals=True,
+    )
+    # 冻结完成；unretained 快照从未进入消费证据（I2 门对被消费者不弱化）。
+    assert all(
+        entry["snapshot_id"] != unretained.snapshot_id for entry in provider.sources
+    )
+    covered = provider.get_bars(
+        BarQuery(
+            instruments=("000001.SZ",),
+            start="2014-10-13",
+            end="2014-10-14",
+            with_execution_state=True,
+        )
+    )
+    assert covered.height == 2
+    with pytest.raises(AppBuilderError, match="unknown stock status"):
+        provider.get_bars(
+            BarQuery(
+                instruments=("000001.SZ",),
+                start="2014-10-13",
+                end="2014-10-17",
+                with_execution_state=True,
+            )
+        )
+
+
+@pytest.mark.parametrize("spill", [False, True])
+def test_suspension_anchors_survive_chunking_and_spill(spill, tmp_path, monkeypatch):
+    """停牌锚点在多块/落盘车道把 warmup 前行情追加进冻结帧（语义不变）。"""
+    snapshots, contents = _halted_stock_catalog()
+    scratch = tmp_path / "scratch" if spill else None
+    provider = FrozenHistoryProvider(
+        _reader(snapshots, contents),
+        frozen_at=_RECEIPT + timedelta(seconds=3),
+        scratch_root=scratch,
+    )
+    provider.freeze(
+        ticker_ids=_IDS,
+        asset_class="stock",
+        start="2014-10-14",
+        end="2014-10-17",
+        include_fundamentals=False,
+    )
+    anchor_snapshot = next(s for s in snapshots if s.request_start == "2014-08-01")
+    valuation = (
+        provider._frame_view("stock_daily")
+        .filter(pl.col("source_ticker") == "000003.SZ")
+        .collect()
+    )
+    anchor_rows = valuation.filter(pl.col("trade_date") == date(2014, 8, 1))
+    assert anchor_rows.height == 1
+    assert anchor_rows["source_snapshot_id"].to_list() == [anchor_snapshot.snapshot_id]
+    bars = provider.get_bars(
+        BarQuery(
+            instruments=("000003.SZ",),
+            start="2014-10-14",
+            end="2014-10-15",
+            with_execution_state=True,
+        )
+    )
+    assert bars["valuation_date"].to_list() == [date(2014, 8, 1)] * 2
+    assert bars["source_snapshot_id"].to_list() == [anchor_snapshot.snapshot_id] * 2

@@ -377,6 +377,13 @@ class BacktestService:
         """Report whether the most recent engine run stopped cooperatively."""
         return self._last_run_cancelled is True
 
+    def release_frozen_inputs(self) -> None:
+        """运行结束后释放冻结 provider 的 scratch 物化（幂等，无则 no-op）。"""
+        provider = getattr(self._data_feed, "provider", None)
+        release = getattr(provider, "release", None)
+        if release is not None:
+            release()
+
     def run(self) -> BacktestReport:
         """
         执行完整回测流程: 运行引擎 → 生成报告 → 持久化结果.

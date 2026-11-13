@@ -366,6 +366,11 @@ class ProviderBackedDataFeed:
         self._trading_days_cache: list[str] | None = None
         self._source_snapshot_ids_cache: dict[InstrumentId, str] | None = None
 
+    @property
+    def provider(self) -> DataProvider:
+        """Backing provider; exposed for run-end resource lifecycle handoff."""
+        return self._provider
+
     def _load_bars(self) -> pl.DataFrame:
         """Lazy-load all bar data via DataProvider.get_bars()."""
         if self._bars_df is not None:

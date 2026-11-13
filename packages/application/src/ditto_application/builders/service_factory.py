@@ -79,7 +79,10 @@ from ditto_application.builders._resolution import (
     resolve_instrument_display,
 )
 from ditto_application.builders.exit_valuation import exit_held_valuation_notes
-from ditto_application.builders.frozen_history import FrozenHistoryProvider
+from ditto_application.builders.frozen_history import (
+    FreezeScratchLayout,
+    FrozenHistoryProvider,
+)
 from ditto_application.builders.historical_members import (
     freeze_membership_intervals,
     freeze_roster,
@@ -593,7 +596,7 @@ def _settlement_calendar(
 class BacktestRuntimeBuilder:
     """为 published strategy 组装最小可运行回测依赖。"""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - constructor injection shape (ticket local-002)
         self,
         *,
         strategy_runtime_builder: StrategyRuntimeBuilder,
@@ -603,6 +606,7 @@ class BacktestRuntimeBuilder:
         classification_read_facade: ClassificationReadFacade | None = None,
         snapshot_read_service: SnapshotReadService | None = None,
         artifact_service: StrategyArtifactService | None = None,
+        freeze_scratch_layout: FreezeScratchLayout | None = None,
     ) -> None:
         self._strategy_runtime_builder = strategy_runtime_builder
         self._metadata_service = metadata_service
@@ -611,6 +615,7 @@ class BacktestRuntimeBuilder:
         self._classification_read_facade = classification_read_facade
         self._snapshot_read_service = snapshot_read_service
         self._artifact_service = artifact_service
+        self._freeze_scratch_layout = freeze_scratch_layout
 
     def build_published_runtime(
         self,
@@ -652,6 +657,11 @@ class BacktestRuntimeBuilder:
                 self._snapshot_read_service,
                 frozen_at=datetime.now(UTC),
                 source=source,
+                scratch_root=(
+                    self._freeze_scratch_layout.run_dir(config.run_id)
+                    if self._freeze_scratch_layout is not None
+                    else None
+                ),
             )
             evidence = {
                 "purpose": "historical_reconstruction",
@@ -682,6 +692,9 @@ class BacktestRuntimeBuilder:
             return runtime
         except (AppError, ValueError, OSError) as exc:
             evidence["reason"] = str(exc)
+            # 构建失败的 provider 不再进入执行；立即回收 scratch 物化。
+            if historical is not None:
+                historical.release()
             raise
         finally:
             if historical is not None and self._artifact_service is not None:
