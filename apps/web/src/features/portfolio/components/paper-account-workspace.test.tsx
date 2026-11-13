@@ -357,6 +357,7 @@ describe("PaperAccountWorkspace", () => {
 									start_date: "2026-08-31",
 									end_date: "2026-08-31",
 									point_count: 1,
+									chain_point_count: 1,
 									return_count: 0,
 									annualized_volatility: null,
 									max_drawdown: null,

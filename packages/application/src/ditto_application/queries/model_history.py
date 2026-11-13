@@ -43,6 +43,7 @@ from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.account_risk import (
+    RISK_POLICY_VERSION,
     AccountRiskView,
     build_account_risk_view,
 )
@@ -743,6 +744,8 @@ class GetModelHistoryQuery:
             ],
             "method": series.method,
             "policy": VALUATION_POLICY_VERSION,
+            # 风险派生口径版本入身份（票 777 对抗轴）。
+            "risk_policy": RISK_POLICY_VERSION,
             "priced_dates": [
                 (
                     on_date,

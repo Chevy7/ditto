@@ -7077,6 +7077,10 @@
             ],
             "title": "Annualized Volatility"
           },
+          "chain_point_count": {
+            "title": "Chain Point Count",
+            "type": "integer"
+          },
           "end_date": {
             "title": "End Date",
             "type": "string"
@@ -7149,6 +7153,7 @@
           "start_date",
           "end_date",
           "point_count",
+          "chain_point_count",
           "return_count",
           "annualized_volatility",
           "max_drawdown",

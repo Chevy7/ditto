@@ -84,6 +84,7 @@ function historyPayload() {
 					start_date: "2026-03-02",
 					end_date: "2026-03-04",
 					point_count: 3,
+					chain_point_count: 3,
 					return_count: 2,
 					annualized_volatility: "0.5344",
 					max_drawdown: "0",

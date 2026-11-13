@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: b47d0df4de1c9d67ad0e96b27109beb44f6bc4e3879e6e34148b888f50911731
+ * Schema SHA-256: 2565d2726f54d09d361ed71b36bedf4d6d13648151a66a3178d0d2abe11b18ba
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -6664,6 +6664,8 @@ export interface components {
         AccountRiskSegmentResponse: {
             /** Annualized Volatility */
             annualized_volatility: string | null;
+            /** Chain Point Count */
+            chain_point_count: number;
             /** End Date */
             end_date: string;
             /** Max Drawdown */

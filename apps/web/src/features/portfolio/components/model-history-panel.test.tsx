@@ -91,6 +91,7 @@ describe("ModelHistoryPanel", () => {
 										start_date: "2026-03-02",
 										end_date: "2026-03-02",
 										point_count: 1,
+										chain_point_count: 1,
 										return_count: 0,
 										annualized_volatility: null,
 										max_drawdown: null,

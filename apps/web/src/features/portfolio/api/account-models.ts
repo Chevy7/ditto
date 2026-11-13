@@ -241,6 +241,8 @@ export interface AccountRiskSegment {
 	readonly start_date: string;
 	readonly end_date: string;
 	readonly point_count: number;
+	/** Length of the initial contiguous known chain that index metrics cover. */
+	readonly chain_point_count: number;
 	readonly return_count: number;
 	readonly annualized_volatility: string | null;
 	readonly max_drawdown: string | null;

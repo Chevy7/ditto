@@ -66,7 +66,8 @@ class AccountRiskSegmentView:
 
     ``annualized_volatility``/``max_drawdown`` are decimal fractions (0.05 =
     5%); ``max_drawdown`` is zero-or-negative with its peak/trough dates.
-    Index metrics cover only the segment's initial contiguous known chain;
+    Index metrics cover only the segment's initial contiguous known chain,
+    whose length ``chain_point_count`` discloses against ``point_count``;
     ``window_return`` mirrors the calculator's own ``linked_return``.
     """
 
@@ -74,6 +75,7 @@ class AccountRiskSegmentView:
     start_date: str
     end_date: str
     point_count: int
+    chain_point_count: int
     return_count: int
     annualized_volatility: Decimal | None
     max_drawdown: Decimal | None
@@ -117,12 +119,13 @@ def _segment_view(
         if point.period_return is not None
     ]
     volatility = None if len(returns) < MIN_VOLATILITY_RETURNS else _volatility(returns)
-    drawdown, peak_date, trough_date = _max_drawdown(segment_points)
+    drawdown, peak_date, trough_date, chain_points = _max_drawdown(segment_points)
     return AccountRiskSegmentView(
         segment_id=segment.segment_id,
         start_date=segment.start_date,
         end_date=segment.end_date,
         point_count=len(segment_points),
+        chain_point_count=chain_points,
         return_count=len(returns),
         annualized_volatility=volatility,
         max_drawdown=drawdown,
@@ -140,7 +143,7 @@ def _volatility(returns: Sequence[Decimal]) -> Decimal:
 
 def _max_drawdown(
     segment_points: Sequence[HistoryPointView],
-) -> tuple[Decimal | None, str | None, str | None]:
+) -> tuple[Decimal | None, str | None, str | None, int]:
     """
     Max drawdown with dates over the initial contiguous known chain.
 
@@ -148,9 +151,10 @@ def _max_drawdown(
     unknown return, so an unknown-timing break never joins levels across it.
     A zero drawdown (monotonic chain) is a computed answer, reported at the
     chain's base date; fewer than two chain points are not computable.
+    Returns the chain length alongside so the UI can disclose coverage.
     """
     if not segment_points:
-        return None, None, None
+        return None, None, None, 0
     chain: list[tuple[str, Decimal]] = [(segment_points[0].on_date, _ONE)]
     for point in segment_points[1:]:
         if point.period_return is None:
@@ -158,7 +162,7 @@ def _max_drawdown(
         previous = chain[-1][1]
         chain.append((point.on_date, previous * (_ONE + point.period_return)))
     if len(chain) < MIN_DRAWDOWN_CHAIN_POINTS:
-        return None, None, None
+        return None, None, None, len(chain)
     peak = chain[0][1]
     peak_date = chain[0][0]
     best_drawdown = _ZERO
@@ -174,7 +178,7 @@ def _max_drawdown(
             best_drawdown = drawdown
             best_peak_date = peak_date
             best_trough_date = on_date
-    return best_drawdown, best_peak_date, best_trough_date
+    return best_drawdown, best_peak_date, best_trough_date, len(chain)
 
 
 def build_account_risk_view(

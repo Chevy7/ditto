@@ -414,6 +414,7 @@ function parseAccountRisk(value: unknown, boundary: string): AccountRisk {
 				start_date: stringValue(segmentRecord, "start_date", segmentBoundary),
 				end_date: stringValue(segmentRecord, "end_date", segmentBoundary),
 				point_count: finiteNumberValue(segmentRecord, "point_count", segmentBoundary),
+				chain_point_count: finiteNumberValue(segmentRecord, "chain_point_count", segmentBoundary),
 				return_count: finiteNumberValue(segmentRecord, "return_count", segmentBoundary),
 				annualized_volatility: nullableDecimal(segmentRecord, "annualized_volatility", segmentBoundary),
 				max_drawdown: nullableDecimal(segmentRecord, "max_drawdown", segmentBoundary),

@@ -9,6 +9,7 @@ function segment(overrides?: Partial<AccountRisk["segments"][number]>): AccountR
 		start_date: "2026-03-02",
 		end_date: "2026-03-05",
 		point_count: 4,
+		chain_point_count: 4,
 		return_count: 3,
 		annualized_volatility: "1.3971",
 		max_drawdown: "-0.05",
@@ -63,6 +64,7 @@ describe("AccountHistoryRiskPanel（票 777）", () => {
 						segment({
 							segment_id: 1,
 							point_count: 1,
+							chain_point_count: 1,
 							return_count: 0,
 							annualized_volatility: null,
 							max_drawdown: null,
@@ -100,6 +102,7 @@ describe("AccountHistoryRiskPanel（票 777）", () => {
 					segments: [
 						segment({
 							point_count: 1,
+							chain_point_count: 1,
 							return_count: 0,
 							annualized_volatility: null,
 							max_drawdown: null,
@@ -116,5 +119,38 @@ describe("AccountHistoryRiskPanel（票 777）", () => {
 		expect(screen.getByTestId("account-risk-drawdown")).toHaveTextContent("不可计算");
 		expect(screen.getByTestId("account-risk-insufficient-note")).toHaveTextContent("序列不足");
 		expect(screen.getByTestId("account-risk-insufficient-note")).toHaveTextContent("不以 0 冒充");
+		// 单点段与资金流时点无关：中断原因不得误归因到资金流时点（票 777 对抗轴 F3）。
+		expect(screen.getByTestId("account-risk-window-twr")).toHaveTextContent("该段没有可链接的日收益");
+		expect(screen.getByTestId("account-risk-window-twr")).not.toHaveTextContent("资金流时点未知");
+	});
+
+	it("discloses chain coverage when a segment breaks mid-window", () => {
+		render(
+			<AccountHistoryRiskPanel
+				risk={{
+					risk_policy_version: "account-history-risk-v1",
+					point_count: 4,
+					valued_point_count: 4,
+					gap_day_count: 0,
+					gap_day_ratio: "0",
+					segment_count: 1,
+					window_twr: null,
+					window_twr_reason: "return_unknown",
+					segments: [
+						segment({
+							point_count: 4,
+							chain_point_count: 2,
+							return_count: 2,
+							max_drawdown: "-0.05",
+							window_return: null,
+						}),
+					],
+				}}
+			/>,
+		);
+
+		// 断链段：回撤只算首个连续已知链，覆盖范围必须披露（票 777 对抗轴 F2）。
+		expect(screen.getByTestId("account-risk-drawdown")).toHaveTextContent("仅覆盖断链前 2/4 点");
+		expect(screen.getByTestId("account-risk-window-twr")).toHaveTextContent("资金流时点未知");
 	});
 });

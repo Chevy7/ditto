@@ -217,6 +217,9 @@ def test_unknown_break_limits_index_metrics_to_initial_known_chain() -> None:
     assert leg.max_drawdown_peak_date == "2026-03-03"
     assert leg.max_drawdown_trough_date == "2026-03-04"
     assert leg.window_return is None
+    # 链覆盖披露（票 777 对抗轴）：指数口径只覆盖断链前 3/5 点。
+    assert leg.point_count == 5
+    assert leg.chain_point_count == 3
     assert risk.window_twr is None
     assert risk.window_twr_reason == "return_unknown"
 

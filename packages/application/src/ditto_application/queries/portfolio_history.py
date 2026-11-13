@@ -59,6 +59,7 @@ from ditto_portfolio.errors import PortfolioError
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.account_ledger import LedgerRevision
 from ditto_application.queries.account_risk import (
+    RISK_POLICY_VERSION,
     AccountRiskView,
     build_account_risk_view,
 )
@@ -390,6 +391,8 @@ def _result_id(
         },
         "method": series.method,
         "policy": VALUATION_POLICY_VERSION,
+        # 风险口径版本入身份：口径升级后同请求换 result_id（票 777 对抗轴）。
+        "risk_policy": RISK_POLICY_VERSION,
         "priced_dates": [
             (
                 on_date,

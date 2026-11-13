@@ -398,6 +398,24 @@ def test_result_identity_binds_full_request_and_is_replayable() -> None:
     assert first.knowledge_cutoff == _KNOWLEDGE
 
 
+def test_result_identity_binds_risk_policy_version(monkeypatch) -> None:
+    """风险口径版本入 result_id：口径升级后同请求换身份（票 777 对抗轴）。"""
+    from ditto_application.queries import portfolio_history as portfolio_history_module
+
+    events = _base_events()
+    bars = _base_bars()
+    before = _run(events, bars)
+    monkeypatch.setattr(
+        portfolio_history_module, "RISK_POLICY_VERSION", "account-history-risk-v2"
+    )
+    after = _run(events, bars)
+    assert after.result_id != before.result_id
+    # 数字本身不变：只有身份随口径版本换新。
+    assert [str(point.total_value) for point in after.points] == [
+        str(point.total_value) for point in before.points
+    ]
+
+
 def test_future_ledger_writes_do_not_change_old_revision_results() -> None:
     events = _base_events()
     bars = _base_bars()

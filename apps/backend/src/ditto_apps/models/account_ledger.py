@@ -380,6 +380,7 @@ class AccountRiskSegmentResponse(BaseModel):
     start_date: str
     end_date: str
     point_count: int
+    chain_point_count: int
     return_count: int
     annualized_volatility: Decimal | None
     max_drawdown: Decimal | None
