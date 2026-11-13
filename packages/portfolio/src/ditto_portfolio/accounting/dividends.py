@@ -280,8 +280,7 @@ class DividendBook:
             right
             for event in self.events
             if event.record_date == event.ex_date == current
-            and not any(existing.event == event for existing in self.rights)
-            for right in _record_rights(event, self.lots)
+            for right in _record_day_rights(event, self.lots, self.lots, self.rights)
         ]
         rights: list[DividendRight] = []
         for original in [*same_day, *self.rights]:

@@ -253,6 +253,8 @@ def test_sz_fund_same_day_record_ex_row_freezes_as_a_distribution():
 
     Real source facts: knowledge/implementation 2014-03-06, record=ex=2014-03-13,
     pay 2014-03-17, 0.02/share (local-001; unblocks the #767/#768 freeze stage).
+    Ticker is the fixture member (510300.SH); the 159902.SZ identity is carried
+    by the portfolio accounting regression test.
     """
     provider, snapshots, contents = _provider()
     provider.roster.append({"source_ticker": "510300.SH", "list_date": "2014-01-01"})
