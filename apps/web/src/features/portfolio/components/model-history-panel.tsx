@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { fetchModelHistory, type ModelHistoryIdentity } from "../api/portfolio-comparison";
 import { tradingKeys } from "../api/query-keys";
+import { AccountComparisonEntry } from "./account-comparison-entry";
 import { AccountHistoryResult } from "./account-history-panel";
 
 const INPUT_CLASS =
@@ -62,6 +63,9 @@ export function ModelHistoryPanel({ strategyId, asOf }: { readonly strategyId: s
 					<h2 className="text-sm font-semibold text-(--color-foreground)">历史收益（保存目标重放）</h2>
 					<span className="rounded-full bg-(--color-surface-strip) px-2 py-0.5 text-xs text-(--color-foreground-secondary)">
 						模型目标（Model）
+					</span>
+					<span className="ml-auto">
+						<AccountComparisonEntry kind="model" identity={{ strategyId }} />
 					</span>
 				</div>
 				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">

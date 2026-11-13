@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { capturedRequest } from "@/test/request";
+import { singleSegmentRiskPayload } from "../account-risk.fixture";
 import { fetchPaperAccountHistory, type PaperHistoryQueryIdentity } from "../paper-accounts";
 
 const identity: PaperHistoryQueryIdentity = {
@@ -71,6 +72,7 @@ function historyPayload(overrides?: Record<string, unknown>) {
 				quality: [],
 			},
 		],
+		risk: singleSegmentRiskPayload("0.09"),
 		...overrides,
 	};
 }

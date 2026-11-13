@@ -24,6 +24,7 @@ export function ManualHistoryPanel({
 			ledgerRevision={ledgerRevision}
 			queryKeyFor={(identity: ManualHistoryQueryIdentity) => tradingKeys.manualHistory(accountId, identity)}
 			fetchHistory={(identity: ManualHistoryQueryIdentity) => fetchManualAccountHistory(accountId, identity)}
+			comparisonEntry={{ kind: "manual", accountId }}
 		/>
 	);
 }

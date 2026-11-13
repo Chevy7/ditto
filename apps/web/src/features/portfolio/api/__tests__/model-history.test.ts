@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { capturedRequest } from "@/test/request";
+import { emptyAccountRiskPayload, singleSegmentRiskPayload } from "../account-risk.fixture";
 import { fetchModelHistory, type ModelHistoryIdentity } from "../portfolio-comparison";
 
 const identity: ModelHistoryIdentity = {
@@ -78,6 +79,7 @@ function historyPayload(overrides?: Record<string, unknown>) {
 				quality: [],
 			},
 		],
+		risk: singleSegmentRiskPayload("0.1"),
 		...overrides,
 	};
 }
@@ -153,7 +155,13 @@ describe("model history API", () => {
 	it("parses the machine-readable empty reason", async () => {
 		vi.stubGlobal(
 			"fetch",
-			stubFetch(historyPayload({ empty_reason: "no_visible_targets", targets: [], points: [], segments: [] })),
+			stubFetch(historyPayload({
+				empty_reason: "no_visible_targets",
+				targets: [],
+				points: [],
+				segments: [],
+				risk: emptyAccountRiskPayload(),
+			})),
 		);
 		const history = await fetchModelHistory(identity);
 		expect(history.empty_reason).toBe("no_visible_targets");

@@ -521,4 +521,99 @@ describe("HistoryComparisonPanel", () => {
 		expect(lastUrl.searchParams.has("paper_ledger_event_count")).toBe(false);
 		expect(screen.queryByTestId("history-comparison-pin-chips")).not.toBeInTheDocument();
 	});
+
+	it("compares the remaining legs when the MANUAL catalog is empty（票 777）", async () => {
+		const user = userEvent.setup();
+		const payload = {
+			...COMPARISON_PAYLOAD,
+			manual_account_id: "",
+			runs: [
+				{
+					...COMPARISON_PAYLOAD.runs[0],
+					points: (COMPARISON_PAYLOAD.runs[0]?.points ?? []).map((point) => ({
+						on_date: point.on_date,
+						growth: { model: point.growth.model, paper: point.growth.paper },
+						assets: { model: point.assets.model, paper: point.assets.paper },
+					})),
+					window_returns: { model: "0.21", paper: "0.105" },
+				},
+			],
+			legs: [
+				COMPARISON_PAYLOAD.legs[0],
+				COMPARISON_PAYLOAD.legs[1],
+				{
+					kind: "manual",
+					result_id: "",
+					currency: "CNY",
+					empty_reason: "leg_not_declared",
+					point_count: 0,
+					valued_point_count: 0,
+					gap_count: 0,
+					segment_count: 0,
+					first_valued_date: null,
+					last_valued_date: null,
+					ledger_revision: null,
+					target_count: null,
+				},
+			],
+		};
+		const base = stubApi(payload);
+		const fetchMock = vi.fn<typeof fetch>(async (input) => {
+			const href = input instanceof Request ? input.url : String(input);
+			const url = new URL(href);
+			// 该环境没有任何实盘账户：Manual 目录为空，其余目录照常。
+			if (url.pathname === "/api/v1/manual/accounts") {
+				return jsonResponse({ accounts: [] });
+			}
+			return base.fetchMock(input);
+		});
+		vi.stubGlobal("fetch", fetchMock);
+		renderPanel();
+
+		await screen.findByText("（暂无实盘账户）");
+		await screen.findByText(/2026-03-02 · paper-session-1/);
+		await user.clear(screen.getByLabelText("比较开始日期"));
+		await user.type(screen.getByLabelText("比较开始日期"), "2026-03-02");
+		await user.clear(screen.getByLabelText("比较结束日期"));
+		await user.type(screen.getByLabelText("比较结束日期"), "2026-03-04");
+		await user.clear(screen.getByLabelText("比较知识截止"));
+		await user.type(screen.getByLabelText("比较知识截止"), "2026-03-04T08:00:00Z");
+		await user.clear(screen.getByLabelText("比较价格快照"));
+		await user.type(screen.getByLabelText("比较价格快照"), "snapshot:stock_daily:1");
+		await user.click(screen.getByTestId("history-comparison-submit"));
+
+		await screen.findByTestId("history-comparison-result");
+		const requestUrl = new URL(
+			base.requests.find((href) => href.includes("/portfolio/history-comparison")) ?? "",
+		);
+		expect(requestUrl.searchParams.get("manual_account_id")).toBe("");
+		// 已有腿照常展示，缺腿解释成占位卡，不整面阻塞。
+		expect(screen.getByTestId("history-comparison-window-return-model")).toHaveTextContent("+21.00%");
+		expect(screen.getByTestId("history-comparison-window-return-paper")).toHaveTextContent("+10.50%");
+		expect(screen.queryByTestId("history-comparison-window-return-manual")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("history-comparison-line-manual")).not.toBeInTheDocument();
+		const absentCard = screen.getByTestId("history-comparison-leg-absent-manual");
+		expect(absentCard).toHaveTextContent("未选择 Manual 账户");
+		expect(absentCard).toHaveTextContent("不参与共同窗口计算");
+		expect(screen.getByTestId("history-comparison-leg-model")).toHaveTextContent("model-history:sha256:leg-1");
+	});
+
+	it("prefills the focused leg from the workspace entry param and explains a stale focus", async () => {
+		window.history.replaceState(null, "", "/portfolio/?mode=comparison&comparisonFocus=manual:manual-1");
+		const { fetchMock } = stubApi();
+		vi.stubGlobal("fetch", fetchMock);
+		renderPanel();
+
+		await screen.findByText("实盘甲");
+		expect(screen.getByLabelText("Manual 账户")).toHaveValue("manual-1");
+		expect(screen.queryByTestId("history-comparison-focus-mismatch")).not.toBeInTheDocument();
+
+		// 身份不符：预填的账户不在目录里时明确解释，不静默换选。
+		window.history.replaceState(null, "", "/portfolio/?mode=comparison&comparisonFocus=manual:manual-gone");
+		const rerender = renderPanel();
+		const mismatch = await screen.findByTestId("history-comparison-focus-mismatch");
+		expect(mismatch).toHaveTextContent("manual-gone");
+		expect(mismatch).toHaveTextContent("不存在于当前目录");
+		rerender.unmount();
+	});
 });

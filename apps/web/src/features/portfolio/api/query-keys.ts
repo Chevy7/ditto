@@ -114,10 +114,10 @@ export const tradingKeys = {
 	paperSessions: (accountId: string) => [...tradingKeys.all, "paper-sessions", accountId] as const,
 	strategyOptions: () => [...tradingKeys.all, "strategy-options"] as const,
 	historyComparison: (identity: {
-		readonly strategy_id: string;
-		readonly paper_account_id: string;
-		readonly paper_session_id: string;
-		readonly manual_account_id: string;
+		readonly strategy_id?: string | undefined;
+		readonly paper_account_id?: string | undefined;
+		readonly paper_session_id?: string | undefined;
+		readonly manual_account_id?: string | undefined;
 		readonly start_date: string;
 		readonly end_date: string;
 		readonly model_initial_capital: number | string;
@@ -136,10 +136,10 @@ export const tradingKeys = {
 		[
 			...tradingKeys.all,
 			"history-comparison",
-			identity.strategy_id,
-			identity.paper_account_id,
-			identity.paper_session_id,
-			identity.manual_account_id,
+			identity.strategy_id ?? "",
+			identity.paper_account_id ?? "",
+			identity.paper_session_id ?? "",
+			identity.manual_account_id ?? "",
 			identity.start_date,
 			identity.end_date,
 			String(identity.model_initial_capital),

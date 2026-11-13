@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { emptyAccountRiskPayload, singleSegmentRiskPayload } from "../api/account-risk.fixture";
 import { ModelHistoryPanel } from "./model-history-panel";
 
 function renderPanel() {
@@ -80,6 +81,26 @@ describe("ModelHistoryPanel", () => {
 									quality: [],
 								},
 							],
+							risk: singleSegmentRiskPayload("0", {
+								point_count: 1,
+								window_twr: null,
+								window_twr_reason: "return_unknown",
+								segments: [
+									{
+										segment_id: 0,
+										start_date: "2026-03-02",
+										end_date: "2026-03-02",
+										point_count: 1,
+										chain_point_count: 1,
+										return_count: 0,
+										annualized_volatility: null,
+										max_drawdown: null,
+										max_drawdown_peak_date: null,
+										max_drawdown_trough_date: null,
+										window_return: null,
+									},
+								],
+							}),
 						},
 					}),
 					{ status: 200, headers: { "Content-Type": "application/json" } },
@@ -145,6 +166,7 @@ describe("ModelHistoryPanel", () => {
 									},
 								],
 								segments: [],
+								risk: emptyAccountRiskPayload(),
 							},
 						}),
 						{ status: 200, headers: { "Content-Type": "application/json" } },

@@ -216,6 +216,7 @@ export interface ManualAccountHistory {
 	readonly valuation_policy_version: string;
 	readonly points: readonly ManualHistoryPoint[];
 	readonly segments: readonly ManualHistorySegment[];
+	readonly risk: AccountRisk;
 }
 
 export interface ManualHistoryQueryIdentity {
@@ -233,6 +234,35 @@ export type PaperAccountHistory = ManualAccountHistory;
 export type PaperHistoryQueryIdentity = ManualHistoryQueryIdentity & {
 	readonly session_id: string;
 };
+
+/** One segment's server-derived risk metrics; null means not computable（票 777）. */
+export interface AccountRiskSegment {
+	readonly segment_id: number;
+	readonly start_date: string;
+	readonly end_date: string;
+	readonly point_count: number;
+	/** Length of the initial contiguous known chain that index metrics cover. */
+	readonly chain_point_count: number;
+	readonly return_count: number;
+	readonly annualized_volatility: string | null;
+	readonly max_drawdown: string | null;
+	readonly max_drawdown_peak_date: string | null;
+	readonly max_drawdown_trough_date: string | null;
+	readonly window_return: string | null;
+}
+
+/** Honest risk summary over one history window（票 777）; decimal fractions. */
+export interface AccountRisk {
+	readonly risk_policy_version: string;
+	readonly point_count: number;
+	readonly valued_point_count: number;
+	readonly gap_day_count: number;
+	readonly gap_day_ratio: string | null;
+	readonly segment_count: number;
+	readonly window_twr: string | null;
+	readonly window_twr_reason: string | null;
+	readonly segments: readonly AccountRiskSegment[];
+}
 
 export interface ModelHistoryTarget {
 	readonly signal_date: string;
@@ -255,9 +285,16 @@ export interface ModelHistory {
 	readonly valuation_policy_version: string;
 	readonly points: readonly ManualHistoryPoint[];
 	readonly segments: readonly ManualHistorySegment[];
+	readonly risk: AccountRisk;
 }
 
 export type ComparisonLegKind = "model" | "paper" | "manual";
+
+/** Leg kinds carrying values; since 票 777 absent legs stay out of run rows. */
+export type PartialLegRecord<Value> = Readonly<Partial<Record<ComparisonLegKind, Value>>>;
+
+/** Leg-card empty_reason marking a kind the request left out（票 777）. */
+export const LEG_ABSENT_REASON = "leg_not_declared";
 
 export interface AccountCatalogEntry {
 	readonly account_id: string;
@@ -295,8 +332,8 @@ export interface HistoryComparisonLeg {
 
 export interface HistoryComparisonRunPoint {
 	readonly on_date: string;
-	readonly growth: Readonly<Record<ComparisonLegKind, string>>;
-	readonly assets: Readonly<Record<ComparisonLegKind, string>>;
+	readonly growth: PartialLegRecord<string>;
+	readonly assets: PartialLegRecord<string>;
 }
 
 export interface HistoryComparisonRun {
@@ -304,7 +341,7 @@ export interface HistoryComparisonRun {
 	readonly end_date: string;
 	readonly point_count: number;
 	readonly points: readonly HistoryComparisonRunPoint[];
-	readonly window_returns: Readonly<Record<ComparisonLegKind, string | null>>;
+	readonly window_returns: PartialLegRecord<string | null>;
 }
 
 export type HistoryComparisonStatus = "comparable" | "single_common_point" | "incomparable";

@@ -1438,6 +1438,11 @@ export function PaperAccountWorkspace({
 									session_id: selectedSessionId,
 								})
 							}
+							comparisonEntry={{
+								kind: "paper",
+								accountId: ledger.account.account_id,
+								sessionId: selectedSessionId,
+							}}
 						/>
 						<DriftAttribution executions={session.executions} />
 						<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-4">

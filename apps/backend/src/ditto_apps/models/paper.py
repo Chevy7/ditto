@@ -11,6 +11,7 @@ from ditto_kernel.identity import InstrumentId
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ditto_apps.models.account_ledger import (
+    AccountRiskResponse,
     CashSnapshotResponse,
     HistoryPointResponse,
     HistorySegmentResponse,
@@ -488,3 +489,4 @@ class PaperHistoryResponse(BaseModel):
     valuation_policy_version: str
     points: tuple[HistoryPointResponse, ...]
     segments: tuple[HistorySegmentResponse, ...]
+    risk: AccountRiskResponse

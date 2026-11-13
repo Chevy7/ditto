@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type {
-	ComparisonLegKind,
-	HistoryComparison,
-	HistoryComparisonBenchmarkRun,
-	HistoryComparisonRun,
+import {
+	type ComparisonLegKind,
+	type HistoryComparison,
+	type HistoryComparisonBenchmarkRun,
+	type HistoryComparisonRun,
+	LEG_ABSENT_REASON,
 } from "../api/account-models";
 import { fetchManualAccounts } from "../api/manual-accounts";
 import { fetchPaperAccounts, fetchPaperSessions } from "../api/paper-accounts";
@@ -46,6 +47,33 @@ const STATUS_LABELS: Readonly<Record<HistoryComparison["status"], string>> = {
 	single_common_point: "仅单点共同资产",
 	incomparable: "不可比",
 };
+
+const ABSENT_LEG_NOTES: Readonly<Record<ComparisonLegKind, string>> = {
+	model: "未选择 Model 策略：该腿无保存目标可重放，不参与共同窗口计算。",
+	paper: "未选择 Paper 账户：该腿无模拟账本可重放，不参与共同窗口计算。",
+	manual: "未选择 Manual 账户：该腿无实盘账本可重放，不参与共同窗口计算。",
+};
+
+const KIND_SELECTORS: Readonly<Record<ComparisonLegKind, string>> = {
+	model: "Model 策略",
+	paper: "Paper 账户",
+	manual: "Manual 账户",
+};
+
+/**
+ * Entry focus prefill（票 777）：`comparisonFocus=model:<strategy>` /
+ * `paper:<account>` / `manual:<account>`，从账户工作面的入口链接带入。
+ */
+function comparisonFocusPrefill(): { kind: ComparisonLegKind; id: string } | null {
+	const raw = new URLSearchParams(window.location.search).get("comparisonFocus") ?? "";
+	for (const kind of Object.keys(KIND_SELECTORS) as readonly ComparisonLegKind[]) {
+		const prefix = `${kind}:`;
+		if (raw.startsWith(prefix) && raw.slice(prefix.length).trim() !== "") {
+			return { kind, id: raw.slice(prefix.length) };
+		}
+	}
+	return null;
+}
 
 type PinnedLedgerRevision = { readonly event_count: number; readonly ledger_hash: string };
 
@@ -175,8 +203,10 @@ function buildComparisonCsv(
 	comparison: HistoryComparison,
 	run: HistoryComparisonRun,
 	benchmarkRun: HistoryComparisonBenchmarkRun | null,
+	kinds: readonly ComparisonLegKind[],
 ): string {
 	const benchmarkGrowthByDate = new Map(benchmarkRun?.points.map((point) => [point.on_date, point.growth]) ?? []);
+	const header = (field: string) => kinds.map((kind) => `${kind}_${field}`);
 	const lines = [
 		`# result_id=${comparison.result_id}`,
 		`# method=${comparison.method} valuation=${comparison.valuation_policy_version} comparison=${comparison.comparison_policy_version}`,
@@ -184,32 +214,26 @@ function buildComparisonCsv(
 		...(comparison.benchmark !== null
 			? [`# benchmark=${comparison.benchmark.symbol} type=${comparison.benchmark.type}`]
 			: []),
-		"date,model_growth,paper_growth,manual_growth,benchmark_growth,model_assets,paper_assets,manual_assets",
+		// The benchmark column keeps its fixed middle position; an undeclared
+		// benchmark leaves it empty rather than shifting leg columns.
+		["date", ...header("growth"), "benchmark_growth", ...header("assets")].join(","),
 	];
 	for (const point of run.points) {
 		lines.push(
 			[
 				point.on_date,
-				point.growth.model,
-				point.growth.paper,
-				point.growth.manual,
+				...kinds.map((kind) => point.growth[kind] ?? ""),
 				benchmarkGrowthByDate.get(point.on_date) ?? "",
-				point.assets.model,
-				point.assets.paper,
-				point.assets.manual,
+				...kinds.map((kind) => point.assets[kind] ?? ""),
 			].join(","),
 		);
 	}
 	lines.push(
 		[
 			"window_return",
-			run.window_returns.model ?? "",
-			run.window_returns.paper ?? "",
-			run.window_returns.manual ?? "",
+			...kinds.map((kind) => run.window_returns[kind] ?? ""),
 			benchmarkRun?.window_return ?? "",
-			"",
-			"",
-			"",
+			...kinds.map(() => ""),
 		].join(","),
 	);
 	return `${lines.join("\n")}\n`;
@@ -220,6 +244,7 @@ async function exportChartPng(
 	comparison: HistoryComparison,
 	run: HistoryComparisonRun,
 	benchmarkRun: HistoryComparisonBenchmarkRun | null,
+	kinds: readonly ComparisonLegKind[],
 ): Promise<void> {
 	const canvas = document.createElement("canvas");
 	const context = canvas.getContext("2d");
@@ -239,7 +264,9 @@ async function exportChartPng(
 	const footerLines = [
 		comparison.result_id,
 		`${comparison.method} · ${comparison.valuation_policy_version} · ${comparison.comparison_policy_version} · ${comparison.currency}`,
-		`共同段 ${run.start_date} ~ ${run.end_date} · MODEL ${formatWindowReturn(run.window_returns.model)} · PAPER ${formatWindowReturn(run.window_returns.paper)} · MANUAL ${formatWindowReturn(run.window_returns.manual)}`,
+		`共同段 ${run.start_date} ~ ${run.end_date} · ${kinds
+			.map((kind) => `${LEG_LABELS[kind]} ${formatWindowReturn(run.window_returns[kind] ?? null)}`)
+			.join(" · ")}`,
 		...(comparison.benchmark !== null
 			? [
 					`基准 ${comparison.benchmark.symbol}（${comparison.benchmark.type}）${formatWindowReturn(benchmarkRun?.window_return ?? null)}`,
@@ -275,16 +302,16 @@ function ComparisonRunChart({
 	run,
 	benchmarkRun,
 	svgRef,
+	kinds,
 }: {
 	readonly run: HistoryComparisonRun;
 	readonly benchmarkRun: HistoryComparisonBenchmarkRun | null;
 	readonly svgRef: React.RefObject<SVGSVGElement | null>;
+	readonly kinds: readonly ComparisonLegKind[];
 }) {
 	// One shared y scale across all legs (anchored at 1) so the normalized
 	// lines stay visually comparable; per-leg scaling would erase the signal.
-	const allValues = (Object.keys(LEG_LABELS) as readonly ComparisonLegKind[]).flatMap((kind) =>
-		run.points.map((point) => Number(point.growth[kind])),
-	);
+	const allValues = kinds.flatMap((kind) => run.points.map((point) => Number(point.growth[kind])));
 	// The benchmark joins the shared scale only where it actually has prices;
 	// missing-price days stay explicit gaps instead of being interpolated.
 	const benchmarkValues = (benchmarkRun?.points ?? [])
@@ -329,6 +356,7 @@ function ComparisonRunChart({
 	return (
 		<svg
 			ref={svgRef}
+			className="h-auto w-full"
 			data-testid="history-comparison-chart"
 			role="img"
 			aria-label={`共同段 ${run.start_date} 至 ${run.end_date} 的归一曲线`}
@@ -338,7 +366,7 @@ function ComparisonRunChart({
 			fontFamily="monospace"
 		>
 			<rect x={0} y={0} width={CHART_WIDTH} height={CHART_HEIGHT} fill="var(--color-surface-1)" />
-			{(Object.keys(LEG_LABELS) as readonly ComparisonLegKind[]).map((kind) => (
+			{kinds.map((kind) => (
 				<polyline
 					key={kind}
 					data-testid={`history-comparison-line-${kind}`}
@@ -366,13 +394,13 @@ function ComparisonRunChart({
 			<text x={CHART_WIDTH - CHART_PADDING} y={18} fontSize={11} fill="var(--chart-series-neutral)" textAnchor="end">
 				{dateLabels[1] ?? ""}
 			</text>
-			{(Object.keys(LEG_LABELS) as readonly ComparisonLegKind[]).map((kind, index) => (
+			{kinds.map((kind, index) => (
 				<text key={kind} x={CHART_PADDING + index * 96} y={CHART_HEIGHT - 8} fontSize={11} fill={LEG_COLORS[kind]}>
 					■ {LEG_LABELS[kind]}
 				</text>
 			))}
 			{benchmarkRun !== null && (
-				<text x={CHART_PADDING + 96 * 3} y={CHART_HEIGHT - 8} fontSize={11} fill={BENCHMARK_COLOR}>
+				<text x={CHART_PADDING + 96 * kinds.length} y={CHART_HEIGHT - 8} fontSize={11} fill={BENCHMARK_COLOR}>
 					■ {BENCHMARK_LABEL}
 				</text>
 			)}
@@ -390,6 +418,7 @@ function ComparisonRunChart({
 export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAllocationId?: string | undefined } = {}) {
 	const [restored] = useState(restoredIdentity);
 	const accountFromETF = new URLSearchParams(window.location.search).get("etfReviewAccount") ?? "";
+	const focus = useState(comparisonFocusPrefill)[0];
 	const strategiesQuery = useQuery({
 		queryKey: tradingKeys.strategyOptions(),
 		queryFn: fetchStrategyOptions,
@@ -403,15 +432,19 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 		queryFn: fetchPaperAccounts,
 	});
 	const etfStrategyId = etfAllocationId ? `etf-allocation:${etfAllocationId}` : "";
-	const [strategyId, setStrategyId] = useState(restored?.strategy_id ?? etfStrategyId);
+	const [strategyId, setStrategyId] = useState(
+		restored?.strategy_id ?? (etfStrategyId !== "" ? etfStrategyId : focus?.kind === "model" ? focus.id : ""),
+	);
 	const [paperAccountId, setPaperAccountId] = useState(
-		restored?.paper_account_id ?? (accountFromETF.startsWith("paper:") ? accountFromETF.slice(6) : ""),
+		restored?.paper_account_id ??
+			(accountFromETF.startsWith("paper:") ? accountFromETF.slice(6) : focus?.kind === "paper" ? focus.id : ""),
 	);
 	const [paperSessionId, setPaperSessionId] = useState(
 		restored?.paper_session_id ?? new URLSearchParams(window.location.search).get("paperSession") ?? "",
 	);
 	const [manualAccountId, setManualAccountId] = useState(
-		restored?.manual_account_id ?? (accountFromETF.startsWith("manual:") ? accountFromETF.slice(7) : ""),
+		restored?.manual_account_id ??
+			(accountFromETF.startsWith("manual:") ? accountFromETF.slice(7) : focus?.kind === "manual" ? focus.id : ""),
 	);
 	const sessionsQuery = useQuery({
 		queryKey: tradingKeys.paperSessions(paperAccountId || "unselected"),
@@ -435,6 +468,8 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 	);
 	const [selectedRunIndex, setSelectedRunIndex] = useState(0);
 	const [exportError, setExportError] = useState<string | null>(null);
+	// 显式「不参与比较」的腿：阻止目录到达时的自动首选项回填。
+	const [excludedLegs, setExcludedLegs] = useState<ReadonlySet<ComparisonLegKind>>(() => new Set());
 	const chartRef = useRef<SVGSVGElement | null>(null);
 
 	const strategies = strategiesQuery.data ?? [];
@@ -450,33 +485,48 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 	const artifactIds = splitList(artifactsText);
 
 	// Auto-select the first option once catalogs arrive; still user-changeable.
+	// An explicit「不参与比较」selection wins over the auto-fill（票 777）.
 	useEffect(() => {
-		if (strategyId === "" && strategyOptions.length > 0) {
+		if (strategyId === "" && strategyOptions.length > 0 && !excludedLegs.has("model")) {
 			setStrategyId((strategyOptions[0] as StrategyOption).strategy_id);
 		}
-	}, [strategyOptions, strategyId]);
+	}, [strategyOptions, strategyId, excludedLegs]);
 	useEffect(() => {
-		if (paperAccountId === "" && paperAccounts.length > 0) {
+		if (paperAccountId === "" && paperAccounts.length > 0 && !excludedLegs.has("paper")) {
 			setPaperAccountId(paperAccounts[0]?.account_id ?? "");
 		}
-	}, [paperAccounts, paperAccountId]);
+	}, [paperAccounts, paperAccountId, excludedLegs]);
 	useEffect(() => {
-		if (manualAccountId === "" && manualAccounts.length > 0) {
+		if (manualAccountId === "" && manualAccounts.length > 0 && !excludedLegs.has("manual")) {
 			setManualAccountId(manualAccounts[0]?.account_id ?? "");
 		}
-	}, [manualAccounts, manualAccountId]);
+	}, [manualAccounts, manualAccountId, excludedLegs]);
 	useEffect(() => {
 		if (paperSessionId === "" && sessions.length > 0) {
 			setPaperSessionId(sessions[0]?.session_id ?? "");
 		}
 	}, [sessions, paperSessionId]);
 
+	const toggleExcludedLeg = (kind: ComparisonLegKind, excluded: boolean) => {
+		setExcludedLegs((current) => {
+			const next = new Set(current);
+			if (excluded) {
+				next.add(kind);
+			} else {
+				next.delete(kind);
+			}
+			return next;
+		});
+	};
+
+	// 缺腿不阻断（票 777）：至少声明一条腿即可提交；Paper 账户一旦声明，
+	// 会话仍须选齐（服务端同口径校验）。缺哪类腿由结果区的占位卡解释。
+	const paperDeclared = paperAccountId !== "";
+	const anyLegDeclared = strategyId !== "" || paperDeclared || manualAccountId !== "";
 	const canSubmit =
-		strategyId !== "" &&
+		anyLegDeclared &&
+		(!paperDeclared || paperSessionId !== "") &&
 		(!etfAllocationId || Boolean(new URLSearchParams(window.location.search).get("etfVersion"))) &&
-		paperAccountId !== "" &&
-		paperSessionId !== "" &&
-		manualAccountId !== "" &&
 		startDate !== "" &&
 		endDate !== "" &&
 		startDate <= endDate &&
@@ -484,6 +534,19 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 		Number.isFinite(capital) &&
 		capital > 0 &&
 		snapshots.length > 0;
+
+	// 入口预填身份与目录核对：预填的账户/策略不存在时明确解释，不静默换选。
+	const focusMismatch =
+		focus !== null &&
+		((focus.kind === "model" &&
+			strategiesQuery.isSuccess &&
+			!strategyOptions.some((option) => option.strategy_id === focus.id)) ||
+			(focus.kind === "paper" &&
+				paperAccountsQuery.isSuccess &&
+				!paperAccounts.some((account) => account.account_id === focus.id)) ||
+			(focus.kind === "manual" &&
+				manualAccountsQuery.isSuccess &&
+				!manualAccounts.some((account) => account.account_id === focus.id)));
 
 	const comparisonQuery = useQuery({
 		queryKey: tradingKeys.historyComparison(
@@ -509,13 +572,18 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 	const runIndex = Math.min(selectedRunIndex, Math.max(runs.length - 1, 0));
 	const selectedRun = runs[runIndex] ?? null;
 	const selectedBenchmarkRun = comparison?.benchmark?.runs[runIndex] ?? null;
+	// 参与腿来自服务端腿卡：缺失腿（leg_not_declared）不进曲线、表格与汇总。
+	const legsByKind = new Map((comparison?.legs ?? []).map((leg) => [leg.kind, leg]));
+	const presentKinds = (Object.keys(LEG_LABELS) as readonly ComparisonLegKind[]).filter(
+		(kind) => (legsByKind.get(kind)?.empty_reason ?? null) !== LEG_ABSENT_REASON,
+	);
 
 	const csvText = useMemo(
 		() =>
 			comparison !== null && selectedRun !== null
-				? buildComparisonCsv(comparison, selectedRun, selectedBenchmarkRun)
+				? buildComparisonCsv(comparison, selectedRun, selectedBenchmarkRun, presentKinds)
 				: "",
-		[comparison, selectedRun, selectedBenchmarkRun],
+		[comparison, selectedRun, selectedBenchmarkRun, presentKinds],
 	);
 
 	// Backfill the displayed leg revision as a pin (or clear it) and replay
@@ -545,9 +613,20 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 					</span>
 				</div>
 				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
-					从首个共同有效估值点归一比较；断口与再注资分段不连接，缺口不跨段归一。
+					从首个共同有效估值点归一比较；断口与再注资分段不连接，缺口不跨段归一。缺哪类腿都可提交：
+					已有腿照常比较，缺失腿在结果区解释为什么不可比（票 777）。
 				</p>
 			</header>
+			{focusMismatch && focus !== null && (
+				<p
+					role="alert"
+					data-testid="history-comparison-focus-mismatch"
+					className="mx-4 mt-3 rounded-(--radius-sm) border border-(--color-risk-warning-fg) bg-(--color-risk-warning-bg) px-3 py-2 text-xs text-(--color-risk-warning-fg)"
+				>
+					入口预填的{KIND_SELECTORS[focus.kind]}（{focus.id}）不存在于当前目录，可能已删除或链接过期；
+					该腿未预填，请重新选择或留空跳过。
+				</p>
+			)}
 			<div className="grid gap-2 px-4 py-3 sm:grid-cols-2 xl:grid-cols-4">
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 					Model 策略
@@ -555,9 +634,13 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 						aria-label="Model 策略"
 						className={INPUT_CLASS}
 						value={strategyId}
-						onChange={(event) => setStrategyId(event.currentTarget.value)}
+						onChange={(event) => {
+							setStrategyId(event.currentTarget.value);
+							toggleExcludedLeg("model", event.currentTarget.value === "");
+						}}
 					>
 						{strategyOptions.length === 0 && <option value="">（暂无策略）</option>}
+						{strategyOptions.length > 0 && <option value="">（不参与比较）</option>}
 						{strategyOptions.map((strategy) => (
 							<option key={strategy.strategy_id} value={strategy.strategy_id}>
 								{strategy.name}
@@ -576,9 +659,11 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 							setPaperSessionId("");
 							// A pin belongs to one account's ledger stream.
 							setPinnedPaper(null);
+							toggleExcludedLeg("paper", event.currentTarget.value === "");
 						}}
 					>
 						{paperAccounts.length === 0 && <option value="">（暂无模拟账户）</option>}
+						{paperAccounts.length > 0 && <option value="">（不参与比较）</option>}
 						{paperAccounts.map((account) => (
 							<option key={account.account_id} value={account.account_id}>
 								{account.account_name}
@@ -613,9 +698,11 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 							setManualAccountId(event.currentTarget.value);
 							// A pin belongs to one account's ledger stream.
 							setPinnedManual(null);
+							toggleExcludedLeg("manual", event.currentTarget.value === "");
 						}}
 					>
 						{manualAccounts.length === 0 && <option value="">（暂无实盘账户）</option>}
+						{manualAccounts.length > 0 && <option value="">（不参与比较）</option>}
 						{manualAccounts.map((account) => (
 							<option key={account.account_id} value={account.account_id}>
 								{account.account_name}
@@ -732,7 +819,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 			</div>
 			{identity === null && (
 				<p className="px-4 pb-4 text-xs text-(--color-foreground-tertiary)">
-					选择三类组合与区间后比较；Paper/Manual
+					选择要比较的腿（至少一条）与区间后提交；缺失的腿不阻止已有腿比较。 Paper/Manual
 					账本修订默认由服务端解析并绑定进结果身份，加载后可在腿卡片按显示修订钉住重放。
 				</p>
 			)}
@@ -804,7 +891,9 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 					</p>
 					{comparison.status === "incomparable" && (
 						<p className="text-xs text-(--color-foreground-secondary)">
-							三类组合在请求区间内没有共同有效估值日，仅可独立查看各自资产。
+							{comparison.empty_reason === "insufficient_legs"
+								? "只有一条腿参与：共同窗口需要至少两条腿，先在腿卡查看该腿自身事实；补齐第二类账本后即可比较。"
+								: "参与腿在请求区间内没有共同有效估值日，仅可独立查看各自资产。"}
 						</p>
 					)}
 					{comparison.benchmark !== null && (
@@ -845,7 +934,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 					{selectedRun !== null && (
 						<>
 							<div className="grid gap-2 md:grid-cols-3">
-								{(Object.keys(LEG_LABELS) as readonly ComparisonLegKind[]).map((kind) => (
+								{presentKinds.map((kind) => (
 									<div
 										key={kind}
 										className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2"
@@ -853,7 +942,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 									>
 										<p className={`text-[11px] ${LEG_TEXT_CLASSES[kind]}`}>{LEG_LABELS[kind]} 共同段收益</p>
 										<p className="mt-1 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
-											{formatWindowReturn(selectedRun.window_returns[kind])}
+											{formatWindowReturn(selectedRun.window_returns[kind] ?? null)}
 										</p>
 										<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
 											{selectedRun.start_date} ~ {selectedRun.end_date} · {selectedRun.point_count} 点
@@ -862,7 +951,12 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 								))}
 							</div>
 							{selectedRun.points.length >= 2 ? (
-								<ComparisonRunChart run={selectedRun} benchmarkRun={selectedBenchmarkRun} svgRef={chartRef} />
+								<ComparisonRunChart
+									run={selectedRun}
+									benchmarkRun={selectedBenchmarkRun}
+									svgRef={chartRef}
+									kinds={presentKinds}
+								/>
 							) : (
 								<p
 									className="text-xs text-(--color-foreground-tertiary)"
@@ -901,9 +995,11 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 											setExportError("图表尚未渲染，无法导出 PNG");
 											return;
 										}
-										void exportChartPng(svg, comparison, selectedRun, selectedBenchmarkRun).catch((error: unknown) => {
-											setExportError(String(error));
-										});
+										void exportChartPng(svg, comparison, selectedRun, selectedBenchmarkRun, presentKinds).catch(
+											(error: unknown) => {
+												setExportError(String(error));
+											},
+										);
 									}}
 								>
 									导出 PNG
@@ -916,7 +1012,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 											<th key="date" className="px-3 py-2 font-medium">
 												日期
 											</th>
-											{(Object.keys(LEG_LABELS) as readonly ComparisonLegKind[]).map((kind) => (
+											{presentKinds.map((kind) => (
 												<th key={`growth-${kind}`} className="px-3 py-2 font-medium">
 													{LEG_LABELS[kind]} 归一
 												</th>
@@ -926,7 +1022,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 													{BENCHMARK_LABEL} 归一
 												</th>
 											)}
-											{(Object.keys(LEG_LABELS) as readonly ComparisonLegKind[]).map((kind) => (
+											{presentKinds.map((kind) => (
 												<th key={`assets-${kind}`} className="px-3 py-2 font-medium">
 													{LEG_LABELS[kind]} 资产
 												</th>
@@ -940,9 +1036,9 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 												className="border-t border-(--color-border-subtle) text-(--color-foreground)"
 											>
 												<td className="px-3 py-2 font-data">{point.on_date}</td>
-												{(Object.keys(LEG_LABELS) as readonly ComparisonLegKind[]).map((kind) => (
+												{presentKinds.map((kind) => (
 													<td key={`growth-${point.on_date}-${kind}`} className="px-3 py-2 font-data tabular-nums">
-														{formatGrowth(point.growth[kind])}
+														{formatGrowth(point.growth[kind] ?? "—")}
 													</td>
 												))}
 												{comparison.benchmark !== null && (
@@ -957,9 +1053,9 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 																})()}
 													</td>
 												)}
-												{(Object.keys(LEG_LABELS) as readonly ComparisonLegKind[]).map((kind) => (
+												{presentKinds.map((kind) => (
 													<td key={`assets-${point.on_date}-${kind}`} className="px-3 py-2 font-data tabular-nums">
-														{formatMoney(point.assets[kind])}
+														{formatMoney(point.assets[kind] ?? "—")}
 													</td>
 												))}
 											</tr>
@@ -972,6 +1068,24 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 					<section aria-label="来源下钻" className="grid gap-2 md:grid-cols-3">
 						{comparison.legs.map((leg) => {
 							const pinned = leg.kind === "paper" ? pinnedPaper : leg.kind === "manual" ? pinnedManual : null;
+							if (leg.empty_reason === LEG_ABSENT_REASON) {
+								// 缺腿占位解释卡（票 777）：说明缺哪类账本、为何不可比。
+								return (
+									<div
+										key={leg.kind}
+										data-testid={`history-comparison-leg-${leg.kind}`}
+										className="rounded-(--radius-sm) border border-dashed border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2"
+									>
+										<p className={`text-[11px] font-semibold ${LEG_TEXT_CLASSES[leg.kind]}`}>{LEG_LABELS[leg.kind]}</p>
+										<p
+											data-testid={`history-comparison-leg-absent-${leg.kind}`}
+											className="mt-1 text-[11px] text-(--color-foreground-secondary)"
+										>
+											{ABSENT_LEG_NOTES[leg.kind]}（empty_reason={LEG_ABSENT_REASON}）
+										</p>
+									</div>
+								);
+							}
 							return (
 								<div
 									key={leg.kind}
@@ -982,7 +1096,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 									<p className="mt-1 break-all font-data text-[11px] text-(--color-foreground-tertiary)">
 										{leg.result_id}
 									</p>
-									<p className="mt-1 text-[11px] text-(--color-foreground-secondary)">
+									<p className="mt-1 break-all text-[11px] text-(--color-foreground-secondary)">
 										{leg.point_count} 点 · 缺口 {leg.gap_count} · 分段 {leg.segment_count}
 										{leg.ledger_revision !== null
 											? ` · 账本 ${leg.ledger_revision.event_count}@${leg.ledger_revision.ledger_hash}`
