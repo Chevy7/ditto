@@ -41,6 +41,10 @@ function requestKey(prefix: string): string {
 
 function errorMessage(error: unknown): string {
 	if (error instanceof ApiError) return error.detail ?? error.message;
+	// 网络层失败（fetch TypeError）给可行动的解释：同草稿重试按幂等键重放，不会重复写入。
+	if (error instanceof TypeError) {
+		return "提交请求未收到响应（网络错误）；同一草稿重试会按幂等键重放，不会重复写入。";
+	}
 	return error instanceof Error ? error.message : "Paper 操作失败";
 }
 
@@ -689,7 +693,9 @@ export function PaperAccountWorkspace({
 	const effectiveAsOf = asOf ?? localIsoDate();
 	const queryClient = useQueryClient();
 	const [selectedExecutionId, setSelectedExecutionId] = useState<string>();
-	const [message, setMessage] = useState<string | null>(null);
+	const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+	const info = (text: string) => setMessage({ kind: "info", text });
+	const failure = (error: unknown) => setMessage({ kind: "error", text: errorMessage(error) });
 	const sessionQuery = useQuery({
 		queryKey: tradingKeys.paperSession(sessionId ?? "unselected"),
 		queryFn: () => fetchPaperSession(sessionId ?? ""),
@@ -735,7 +741,7 @@ export function PaperAccountWorkspace({
 		try {
 			const receipt = await operateMutation.mutateAsync(body);
 			setSelectedExecutionId(receipt.execution_id);
-			setMessage(
+			info(
 				receipt.status === "replayed"
 					? `模拟订单已重放（未重复写入）：${receipt.fill ? `${receipt.fill.quantity} @ ${receipt.fill.fill_price}` : (receipt.reason ?? receipt.reality_status)}`
 					: receipt.fill
@@ -744,7 +750,7 @@ export function PaperAccountWorkspace({
 			);
 			await refresh();
 		} catch (error) {
-			setMessage(errorMessage(error));
+			failure(error);
 			// 失败信号传回订单草稿：保持原订单号与幂等键，重试按同键精确重放（票 774）。
 			throw error;
 		}
@@ -753,10 +759,10 @@ export function PaperAccountWorkspace({
 	async function pause(): Promise<void> {
 		try {
 			await pauseMutation.mutateAsync();
-			setMessage("会话已暂停；新订单将 fail closed，恢复账本缺口仍可执行");
+			info("会话已暂停；新订单将 fail closed，恢复账本缺口仍可执行");
 			await refresh();
 		} catch (error) {
-			setMessage(errorMessage(error));
+			failure(error);
 		}
 	}
 
@@ -765,22 +771,22 @@ export function PaperAccountWorkspace({
 			const receipt = await reconcileMutation.mutateAsync();
 			setMessage(
 				receipt.balanced
-					? `日终对账通过：${receipt.ledger_fill_count}/${receipt.fill_count} 笔成交已入账`
-					: `日终对账失败：${receipt.ledger_fill_count}/${receipt.fill_count}，需要先恢复`,
+					? { kind: "info", text: `日终对账通过：${receipt.ledger_fill_count}/${receipt.fill_count} 笔成交已入账` }
+					: { kind: "error", text: `日终对账失败：${receipt.ledger_fill_count}/${receipt.fill_count}，需要先恢复` },
 			);
 			await refresh();
 		} catch (error) {
-			setMessage(errorMessage(error));
+			failure(error);
 		}
 	}
 
 	async function recover(): Promise<void> {
 		try {
 			const receipt = await recoverMutation.mutateAsync();
-			setMessage(`恢复检查完成：${receipt.recovered_execution_count} 条执行记录已核验`);
+			info(`恢复检查完成：${receipt.recovered_execution_count} 条执行记录已核验`);
 			await refresh();
 		} catch (error) {
-			setMessage(errorMessage(error));
+			failure(error);
 		}
 	}
 
@@ -855,10 +861,14 @@ export function PaperAccountWorkspace({
 				</section>
 				{message && (
 					<div
-						role="status"
-						className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-panel-base) px-3 py-2 text-xs text-(--color-foreground-secondary)"
+						role={message.kind === "error" ? "alert" : "status"}
+						className={
+							message.kind === "error"
+								? "rounded-(--radius-sm) border border-(--color-risk-critical-fg) bg-(--color-risk-critical-bg) px-3 py-2 text-xs text-(--color-risk-critical-fg)"
+								: "rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-panel-base) px-3 py-2 text-xs text-(--color-foreground-secondary)"
+						}
 					>
-						{message}
+						{message.text}
 					</div>
 				)}
 				<div className="grid gap-4 xl:grid-cols-[minmax(360px,0.86fr)_minmax(0,1.14fr)]">

@@ -448,7 +448,8 @@ describe("PaperAccountWorkspace", () => {
 		await screen.findByText("模拟订单");
 
 		await user.click(screen.getByRole("button", { name: "提交模拟订单" }));
-		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("写入中途失败"));
+		// 失败消息以 alert 语义与错误样式呈现，与成功通知区分（票 774 视觉门）。
+		await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("写入中途失败"));
 
 		// 同一草稿重试：订单号与幂等键都复用，服务端按既有回执精确重放，不重复写入（票 774）。
 		await user.click(screen.getByRole("button", { name: "提交模拟订单" }));
