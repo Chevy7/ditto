@@ -68,6 +68,96 @@ def test_etf_distribution_preserves_cash_right_without_stock_withholding(year):
     assert not any(e.kind in {"tax_reserved", "tax_payment"} for e in entries)
 
 
+def test_sz_fund_same_day_record_ex_registers_open_holdings_only():
+    """159902.SZ 2014-03-13 real source row: record==ex, pay 03-17, 0.02/share.
+
+    深市基金登记持有人集合=登记日开盘前持仓：登记日买入不享有、卖出享有，
+    现金权利与除息同日落账（裁决 local-001：同日现金/份额同步变动）。
+    """
+    event = Distribution(
+        InstrumentId(1),
+        date(2014, 3, 13),  # record == ex（真实源行 159902.SZ 2014-03-13）
+        date(2014, 3, 13),
+        date(2014, 3, 17),
+        0.02,
+        date(2014, 3, 6),
+        "snapshot:etf-dividend:159902:2014-03-13",
+        source_ticker="159902.SZ",
+        asset_class="etf",
+    )
+    account = Account(cash=CashBook(4000, 4000, 0), dividends=(event,))
+    trade(account, "2014-03-12", OrderSide.BUY, 1000, 2.0)
+    account.close_dividend_day("2014-03-12")
+    account.settle_dividends("2014-03-13")
+    view = account.get_view()
+    # The right and the ex drop land on the same session: NAV is continuous.
+    assert (view.dividends.receivable, view.nav) == (pytest.approx(20.0), 4000)
+    assert sum(r.quantity for r in view.dividends.rights) == 1000
+    # 登记日买入不享有、卖出享有：日净额为卖出 200，不产生新权利也不灭失权利。
+    trade(account, "2014-03-13", OrderSide.BUY, 500, 1.98)
+    trade(account, "2014-03-13", OrderSide.SELL, 700, 1.98)
+    account.close_dividend_day("2014-03-13")
+    view = account.get_view()
+    assert sum(r.quantity for r in view.dividends.rights) == 1000
+    assert sum(r.remaining for r in view.dividends.rights) == 800
+    assert view.dividends.receivable == pytest.approx(20.0)
+    account.settle_dividends("2014-03-17")
+    account.settle_dividends("2014-03-17")
+    assert account.cash.available == pytest.approx(2416.0)
+    assert account.get_view().dividends.receivable == 0
+    payments = [
+        e for e in account.get_view().dividends.entries if e.kind == "cash_payment"
+    ]
+    assert [(e.day, e.quantity, e.amount) for e in payments] == [
+        ("2014-03-17", 1000, 20)
+    ]
+
+
+def test_same_day_record_ex_close_without_settle_still_registers_open_lots():
+    """A close-only call order must not mint rights for same-day acquisitions."""
+    event = Distribution(
+        InstrumentId(1),
+        date(2020, 6, 3),
+        date(2020, 6, 3),
+        date(2020, 6, 5),
+        0.1,
+        date(2020, 5, 28),
+        "snapshot:same-day",
+        source_ticker="159902.SZ",
+        asset_class="etf",
+    )
+    account = Account(cash=CashBook(3000, 3000, 0), dividends=(event,))
+    trade(account, "2020-06-02", OrderSide.BUY, 100, 10)
+    account.close_dividend_day("2020-06-02")
+    trade(account, "2020-06-03", OrderSide.BUY, 100, 9.9)
+    account.close_dividend_day("2020-06-03")
+    assert sum(r.quantity for r in account.get_view().dividends.rights) == 100
+    account.settle_dividends("2020-06-05")
+    assert account.cash.available == pytest.approx(1020.0)
+
+
+@pytest.mark.parametrize(
+    ("record", "ex", "asset_class"),
+    [
+        (date(2014, 3, 13), date(2014, 3, 13), "stock"),
+        (date(2014, 3, 14), date(2014, 3, 13), "etf"),
+    ],
+)
+def test_same_day_registration_stays_etf_only_and_ordered(record, ex, asset_class):
+    with pytest.raises(ValueError, match="unknown/invalid distribution facts"):
+        Distribution(
+            InstrumentId(1),
+            record,
+            ex,
+            date(2014, 3, 17),
+            0.02,
+            date(2014, 3, 6),
+            "snapshot:invalid",
+            source_ticker="159902.SZ",
+            asset_class=asset_class,
+        )
+
+
 def test_exit_registered_dividend_pays_after_termination_without_quotes():
     """A right recorded before termination pays on schedule (#763/#764).
 

@@ -38,12 +38,18 @@ class Distribution:
 
     def __post_init__(self) -> None:
         """Require complete dates, cash units and an applicable tax regime."""
+        # 深市基金 real convention: 权益登记日==除息日 (e.g. 159902.SZ 2014-03-13).
+        # Stocks keep the strict record < ex regime (local-001).
         if not (
             self.instrument_id > 0
             and self.asset_class in {"stock", "etf"}
             and (self.asset_class == "stock" or self.share_ratio == 0)
             and date(2013, 1, 1) <= self.record_date
-            and self.announcement_date < self.record_date < self.ex_date
+            and self.announcement_date < self.record_date
+            and (
+                self.record_date < self.ex_date
+                or (self.record_date == self.ex_date and self.asset_class == "etf")
+            )
             and isfinite(self.gross_per_share)
             and self.gross_per_share >= 0
             and isfinite(self.share_ratio)
@@ -266,8 +272,19 @@ class DividendBook:
         cash = -self.tax_payable
         if self.tax_payable:
             entries.append(DividendEntry("", day, "tax_payment", cash, 0))
+        # 深市基金 record==ex: the registered set is the open-of-day holdings
+        # (登记日买入不享有、卖出享有), so freeze from pre-trade lots — they are
+        # unchanged since the previous close — and accrue in this same call:
+        # the cash right and the ex drop land on one session.
+        same_day = [
+            right
+            for event in self.events
+            if event.record_date == event.ex_date == current
+            and not any(existing.event == event for existing in self.rights)
+            for right in _record_rights(event, self.lots)
+        ]
         rights: list[DividendRight] = []
-        for original in self.rights:
+        for original in [*same_day, *self.rights]:
             right = original
             event = right.event
             amount = (
@@ -370,6 +387,9 @@ class DividendBook:
             raise ValueError("dividend clock cannot move backwards")
         current = date.fromisoformat(day)
         lots, rights, entries = list(self.lots), list(self.rights), list(self.entries)
+        # 深市基金 record==ex registers the open-of-day holdings, not the
+        # post-trade lots frozen below.
+        opening = list(self.lots)
         payable = self.tax_payable
         # Conversion instruments track acquisition lots too: a later cash
         # distribution needs their record-date lineage in the post-conversion
@@ -395,13 +415,14 @@ class DividendBook:
         ]
         for event in self.events:
             if event.record_date == current:
-                rights.extend(_record_rights(event, lots))
+                rights.extend(_record_day_rights(event, lots, opening, rights))
             elif (
                 event.record_date < current
                 and (
                     not self.closed_day
                     or event.record_date.isoformat() > self.closed_day
                 )
+                and not any(right.event == event for right in rights)
                 and any(
                     lot.instrument_id == event.instrument_id
                     and lot.acquired < event.record_date
@@ -468,6 +489,20 @@ def _dispose_lots(
     if remaining:
         raise ValueError("disposed shares exceed listed tax lots")
     return payable
+
+
+def _record_day_rights(
+    event: Distribution,
+    lots: list[DividendLot],
+    opening: list[DividendLot],
+    rights: list[DividendRight],
+) -> tuple[DividendRight, ...]:
+    """Same-day record==ex registers the open lots; rights freeze exactly once."""
+    if any(right.event == event for right in rights):
+        return ()
+    return _record_rights(
+        event, opening if event.record_date == event.ex_date else lots
+    )
 
 
 def _record_rights(

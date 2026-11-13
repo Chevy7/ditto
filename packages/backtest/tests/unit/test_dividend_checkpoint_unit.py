@@ -21,6 +21,46 @@ from ditto_portfolio.accounting.dividends import Distribution
 from ditto_portfolio.accounting.position import Position
 
 
+def test_sz_same_day_record_ex_survives_checkpoint_resume_and_pays_once():
+    """Same-day record==ex (159902.SZ) keeps one payable right after restore."""
+    event = Distribution(
+        InstrumentId(1),
+        date(2020, 6, 3),
+        date(2020, 6, 3),
+        date(2020, 6, 5),
+        1,
+        date(2020, 5, 28),
+        "snapshot:same-day",
+        source_ticker="159902.SZ",
+        asset_class="etf",
+    )
+    from ditto_portfolio.accounting.dividends import DividendBook
+
+    book = DividendBook.start((event,)).close("2020-06-02", {InstrumentId(1): 100})
+    account = Account(
+        cash=CashBook(1000, 1000, 0),
+        positions={
+            InstrumentId(1): Position(InstrumentId(1), 100, 100, 10, 1000, 0, 0, 0)
+        },
+        dividend_state=book,
+    )
+    account.settle_dividends("2020-06-03")
+    assert account.get_view().dividends.receivable == 100
+    snapshot = BacktestAccountStateSnapshot.from_account_view(account.get_view())
+    restored = BacktestAccountStateSnapshot.from_json(snapshot.to_json())
+    assert restored.dividends.events[0].record_date == date(2020, 6, 3)
+    assert restored.state_hash == snapshot.state_hash
+    resumed = Account(
+        cash=account.cash,
+        positions=dict(account.positions),
+        dividend_state=restored.dividends,
+    )
+    resumed.settle_dividends("2020-06-05")
+    resumed.settle_dividends("2020-06-05")
+    assert resumed.cash.available == 1100
+    assert resumed.get_view().dividends.receivable == 0
+
+
 @pytest.mark.parametrize("asset_class", ["stock", "etf"])
 def test_saved_receivable_and_fifo_tax_resume_without_second_payment(asset_class):
     event = Distribution(

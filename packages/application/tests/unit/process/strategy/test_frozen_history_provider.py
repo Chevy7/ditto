@@ -248,6 +248,36 @@ def test_dividend_coverage_includes_listing_to_run_announcements(covered_start, 
         assert provider.cash_dividends[0].asset_class == ("stock" if stock else "etf")
 
 
+def test_sz_fund_same_day_record_ex_row_freezes_as_a_distribution():
+    """159902.SZ 2014-03-13 real retained row (record==ex) freezes, not rejects.
+
+    Real source facts: knowledge/implementation 2014-03-06, record=ex=2014-03-13,
+    pay 2014-03-17, 0.02/share (local-001; unblocks the #767/#768 freeze stage).
+    """
+    provider, snapshots, contents = _provider()
+    provider.roster.append({"source_ticker": "510300.SH", "list_date": "2014-01-01"})
+    _retained_dividend(
+        snapshots,
+        contents,
+        stock=False,
+        record=date(2014, 3, 13),
+        ex=date(2014, 3, 13),
+        pay=date(2014, 3, 17),
+        knowledge=date(2014, 3, 6),
+        gross=0.02,
+    )
+    provider.freeze_cash_dividends(start="2014-03-01", end="2014-03-31")
+    (distribution,) = provider.cash_dividends
+    assert (
+        distribution.record_date,
+        distribution.ex_date,
+        distribution.pay_date,
+    ) == (date(2014, 3, 13), date(2014, 3, 13), date(2014, 3, 17))
+    assert distribution.announcement_date == date(2014, 3, 6)
+    assert distribution.gross_per_share == 0.02
+    assert distribution.asset_class == "etf"
+
+
 def test_ordinary_history_reads_2014_with_2026_receipt_and_excludes_future():
     provider, snapshots, _ = _provider()
     feed = ProviderBackedDataFeed(
