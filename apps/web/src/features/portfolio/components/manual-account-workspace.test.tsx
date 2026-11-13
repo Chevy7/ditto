@@ -230,9 +230,7 @@ describe("ManualAccountWorkspace", () => {
 
 		// 未改草稿重复提交=服务端重放（无新事件）：状态如实区分，不让用户误以为记了两笔。
 		await user.click(screen.getByRole("button", { name: "记入不可变流水" }));
-		await waitFor(() =>
-			expect(screen.getByText("事件已重放（未重复入账）；原记录保持不变")).toBeInTheDocument(),
-		);
+		await waitFor(() => expect(screen.getByText("事件已重放（未重复入账）；原记录保持不变")).toBeInTheDocument());
 	});
 
 	it("refreshes the ledger after a failed submit so a committed-but-errored event is visible", async () => {
@@ -767,5 +765,298 @@ describe("ManualAccountWorkspace", () => {
 		expect(alert.textContent).toContain("MANUAL 账本加载失败");
 		await user.click(screen.getByRole("button", { name: "返回选择账户" }));
 		expect(switchAccount).toHaveBeenCalledTimes(1);
+	});
+
+	// 票 773：冲正幂等键绑定草稿（对话框+原因），不再按尝试现铸。
+	it("binds the reversal idempotency key to the dialog draft: same retry replays, reason edits remint", async () => {
+		const user = userEvent.setup();
+		const postedKeys: string[] = [];
+		let attempts = 0;
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/manual/accounts/manual-a/reversals", async ({ request }) => {
+				const body = (await request.json()) as ReverseManualEventBody;
+				postedKeys.push(body.idempotency_key);
+				attempts += 1;
+				if (attempts === 1) {
+					return HttpResponse.json({ error: "Internal Server Error", detail: "写入中途失败" }, { status: 500 });
+				}
+				return HttpResponse.json(
+					{
+						data: {
+							account: ledger.account,
+							event: responseEvent({
+								event_type: "reversal",
+								idempotency_key: body.idempotency_key,
+								reverses_event_id: body.reverses_event_id,
+							}),
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await screen.findByText("券商对账单期初余额");
+		await user.click(screen.getByRole("button", { name: "冲正 event-001" }));
+		await user.type(screen.getByLabelText("冲正原因"), "金额记错");
+		await user.click(screen.getByRole("button", { name: "确认追加冲正" }));
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("写入中途失败"));
+
+		// 同一对话框不改原因重试：同键=服务端精确重放，不重复冲正（票 773）。
+		await user.click(screen.getByRole("button", { name: "确认追加冲正" }));
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("冲正事件已追加"));
+		expect(postedKeys).toHaveLength(2);
+		expect(new Set(postedKeys).size).toBe(1);
+
+		// 新对话框=新草稿=新键（原因属于载荷，改原因亦换新键）。
+		await user.click(screen.getByRole("button", { name: "冲正 event-001" }));
+		await user.type(screen.getByLabelText("冲正原因"), "另一次冲正");
+		await user.click(screen.getByRole("button", { name: "确认追加冲正" }));
+		await waitFor(() => expect(postedKeys).toHaveLength(3));
+		expect(postedKeys[2]).not.toBe(postedKeys[1]);
+	});
+
+	// 票 773：更正幂等键仍绑定草稿（对话框以目标事件重挂载），失败重试同键、重开换键。
+	it("keeps the correction idempotency key draft-bound across the remounted correction composer", async () => {
+		const user = userEvent.setup();
+		const postedKeys: string[] = [];
+		let attempts = 0;
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/manual/accounts/manual-a/corrections", async ({ request }) => {
+				const body = (await request.json()) as CorrectManualEventBody;
+				postedKeys.push(body.replacement.idempotency_key);
+				attempts += 1;
+				if (attempts === 1) {
+					return HttpResponse.json({ error: "Internal Server Error", detail: "写入中途失败" }, { status: 500 });
+				}
+				return HttpResponse.json(
+					{
+						data: {
+							account: ledger.account,
+							event: responseEvent({
+								corrects_event_id: "event-001",
+								event_type: "correction",
+								idempotency_key: body.replacement.idempotency_key,
+								replacement_event_type: body.replacement.event_type,
+							}),
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await screen.findByText("券商对账单期初余额");
+		await user.click(screen.getByRole("button", { name: "更正 event-001" }));
+		await user.clear(screen.getByLabelText("总额"));
+		await user.type(screen.getByLabelText("总额"), "120000");
+		await user.click(screen.getByRole("button", { name: "追加更正事件" }));
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("写入中途失败"));
+
+		// 同一草稿重试：同键（票 770 语义在更正路径保持，票 773 复核）。
+		await user.click(screen.getByRole("button", { name: "追加更正事件" }));
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("更正事件已追加"));
+		expect(postedKeys).toHaveLength(2);
+		expect(new Set(postedKeys).size).toBe(1);
+
+		// 重开更正=新对话框（composer 以目标重挂载）=新键。
+		await user.click(screen.getByRole("button", { name: "更正 event-001" }));
+		await user.click(screen.getByRole("button", { name: "追加更正事件" }));
+		await waitFor(() => expect(postedKeys).toHaveLength(3));
+		expect(postedKeys[2]).not.toBe(postedKeys[1]);
+	});
+
+	// 票 773：更正提交前的载荷对比——原事件载荷 vs 替换草稿的逐字段差值，不宣称余额影响。
+	it("previews correction payload deltas before submit", async () => {
+		const user = userEvent.setup();
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/manual/accounts/manual-a/corrections", async ({ request }) => {
+				const body = (await request.json()) as CorrectManualEventBody;
+				return HttpResponse.json(
+					{
+						data: {
+							account: ledger.account,
+							event: responseEvent({
+								corrects_event_id: "event-001",
+								event_type: "correction",
+								idempotency_key: body.replacement.idempotency_key,
+								replacement_event_type: body.replacement.event_type,
+							}),
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await screen.findByText("券商对账单期初余额");
+		await user.click(screen.getByRole("button", { name: "更正 event-001" }));
+		expect(screen.getByText("更正载荷对比（字段差值，非余额影响）")).toBeInTheDocument();
+		// 未修改草稿：差值为零不显示差值后缀。
+		expect(screen.getByText("100,000.00 → 100,000.00")).toBeInTheDocument();
+
+		await user.clear(screen.getByLabelText("总额"));
+		await user.type(screen.getByLabelText("总额"), "120000");
+		expect(screen.getByText("100,000.00 → 120,000.00（+20,000.00）")).toBeInTheDocument();
+		expect(
+			screen.getByText("只呈现原事件载荷与替换草稿的字段差值；更正后的余额、成本与收益以提交后服务端账本重建为准。"),
+		).toBeInTheDocument();
+	});
+
+	// 票 773：更正成功后的解释条——对比提交前与刷新后两次服务端读数。
+	it("explains the rebuilt ledger after a correction with bucket deltas", async () => {
+		const user = userEvent.setup();
+		let committed = false;
+		const correctedLedger: Ledger = {
+			...ledger,
+			events: [
+				...ledger.events,
+				responseEvent({
+					corrects_event_id: "event-001",
+					event_id: "event-correction-001",
+					event_type: "correction",
+					gross_amount: "120000.00",
+					idempotency_key: "manual-correction:key",
+					net_cash: "120000.00",
+					note: "",
+					replacement_event_type: "opening_cash",
+				}),
+			],
+			ledger_revision: { event_count: 4, ledger_hash: "account-ledger:sha256:ledger-002" },
+			cash_flow: {
+				...ledger.cash_flow,
+				opening_cash: "120000.00",
+				derived_cash_total: "100885.00",
+				snapshot_cash_total: "100885.00",
+			},
+			snapshot: {
+				...ledger.snapshot,
+				cash: { ...ledger.snapshot.cash, available: "100885.00", settled: "100885.00", total: "100885.00" },
+				event_count: 4,
+				ledger_hash: "account-ledger:sha256:ledger-002",
+			},
+		};
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () =>
+				HttpResponse.json({ data: committed ? correctedLedger : ledger }),
+			),
+			http.post("/api/v1/manual/accounts/manual-a/corrections", async ({ request }) => {
+				const body = (await request.json()) as CorrectManualEventBody;
+				committed = true;
+				return HttpResponse.json(
+					{
+						data: {
+							account: ledger.account,
+							event: responseEvent({
+								corrects_event_id: "event-001",
+								event_type: "correction",
+								idempotency_key: body.replacement.idempotency_key,
+								replacement_event_type: body.replacement.event_type,
+							}),
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await screen.findByText("券商对账单期初余额");
+		await user.click(screen.getByRole("button", { name: "更正 event-001" }));
+		await user.clear(screen.getByLabelText("总额"));
+		await user.type(screen.getByLabelText("总额"), "120000");
+		await user.click(screen.getByRole("button", { name: "追加更正事件" }));
+
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("更正事件已追加"));
+		const strip = screen.getByRole("region", { name: "本次更正影响" });
+		expect(strip.textContent).toContain("event-001");
+		expect(strip.textContent).toContain("账本事件 3 → 4");
+		expect(strip.textContent).toContain("期初现金 100,000.00 → 120,000.00（+20,000.00）");
+		expect(strip.textContent).toContain("账面现金 80,885.00 → 100,885.00");
+		// 追溯链可见：更正事件指向原事件，原事件标注已更正。
+		expect(screen.getByText("更正自 event-001")).toBeInTheDocument();
+		expect(screen.getByText("已更正：按更正事件重建，原文保留可审计")).toBeInTheDocument();
+	});
+
+	// 票 773：冲正成功后的解释条——目标、修订前进、分解桶移除与账面现金回落。
+	it("explains the rebuilt ledger after a reversal with bucket deltas", async () => {
+		const user = userEvent.setup();
+		let committed = false;
+		const reversedLedger: Ledger = {
+			...ledger,
+			events: [
+				...ledger.events,
+				responseEvent({
+					event_id: "event-reversal-001",
+					event_type: "reversal",
+					idempotency_key: "manual-reversal:key",
+					net_cash: "0.00",
+					note: "期初金额录入错误",
+					reverses_event_id: "event-001",
+				}),
+			],
+			ledger_revision: { event_count: 4, ledger_hash: "account-ledger:sha256:ledger-003" },
+			cash_flow: {
+				...ledger.cash_flow,
+				opening_cash: "0.00",
+				derived_cash_total: "-19115.00",
+				snapshot_cash_total: "-19115.00",
+			},
+			snapshot: {
+				...ledger.snapshot,
+				cash: { ...ledger.snapshot.cash, available: "-19115.00", settled: "-19115.00", total: "-19115.00" },
+				event_count: 4,
+				ledger_hash: "account-ledger:sha256:ledger-003",
+			},
+		};
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () =>
+				HttpResponse.json({ data: committed ? reversedLedger : ledger }),
+			),
+			http.post("/api/v1/manual/accounts/manual-a/reversals", async ({ request }) => {
+				const body = (await request.json()) as ReverseManualEventBody;
+				committed = true;
+				return HttpResponse.json(
+					{
+						data: {
+							account: ledger.account,
+							event: responseEvent({
+								event_type: "reversal",
+								idempotency_key: body.idempotency_key,
+								reverses_event_id: body.reverses_event_id,
+							}),
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await screen.findByText("券商对账单期初余额");
+		await user.click(screen.getByRole("button", { name: "冲正 event-001" }));
+		await user.type(screen.getByLabelText("冲正原因"), "期初金额录入错误");
+		await user.click(screen.getByRole("button", { name: "确认追加冲正" }));
+
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("冲正事件已追加"));
+		const strip = screen.getByRole("region", { name: "本次冲正影响" });
+		expect(strip.textContent).toContain("event-001");
+		expect(strip.textContent).toContain("账本事件 3 → 4");
+		expect(strip.textContent).toContain("期初现金 100,000.00 → 0.00（-100,000.00）");
+		expect(strip.textContent).toContain("账面现金 80,885.00 → -19,115.00");
+		// 追溯链可见：冲正事件指向原事件，原事件标注已冲正。
+		expect(screen.getByText("冲正 event-001")).toBeInTheDocument();
+		expect(screen.getByText("已冲正：不再参与重建，原文保留可审计")).toBeInTheDocument();
 	});
 });

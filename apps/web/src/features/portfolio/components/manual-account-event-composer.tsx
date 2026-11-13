@@ -76,6 +76,50 @@ function money(value: number): string {
 	return new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
 }
 
+function quantityText(value: number): string {
+	return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 }).format(value);
+}
+
+/** 更正载荷对比的差值呈现：正负号显式（票 773）。 */
+function signedDeltaText(value: number, kind: "money" | "quantity"): string {
+	const formatted =
+		kind === "money"
+			? new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(value))
+			: quantityText(Math.abs(value));
+	return `${value < 0 ? "-" : "+"}${formatted}`;
+}
+
+/**
+ * 更正载荷对比行（票 773）：原事件载荷 vs 替换事件草稿的逐字段差值。
+ * 只是两份载荷的呈现层相减，不重算净现金/余额/收益等金融规则，
+ * 更正后的真实影响以提交后服务端账本重建为准。
+ */
+function correctionPayloadRows(
+	target: ManualAccountEvent,
+	form: EventFormState,
+): readonly { readonly label: string; readonly text: string }[] {
+	const fields: readonly {
+		readonly label: string;
+		readonly before: string;
+		readonly after: string;
+		readonly kind: "money" | "quantity";
+	}[] = [
+		{ label: "数量", before: target.quantity, after: form.quantity || "0", kind: "quantity" },
+		{ label: "价格", before: target.price, after: form.price || "0", kind: "money" },
+		{ label: "总额", before: target.gross_amount, after: form.grossAmount || "0", kind: "money" },
+		{ label: "费用", before: target.fees, after: form.fees || "0", kind: "money" },
+		{ label: "税费", before: target.tax, after: form.tax || "0", kind: "money" },
+	];
+	return fields.map(({ label, before, after, kind }) => {
+		const format = kind === "money" ? money : quantityText;
+		const beforeValue = numberValue(before);
+		const afterValue = numberValue(after);
+		const delta = afterValue - beforeValue;
+		const suffix = delta === 0 ? "" : `（${signedDeltaText(delta, kind)}）`;
+		return { label, text: `${format(beforeValue)} → ${format(afterValue)}${suffix}` };
+	});
+}
+
 function preview(form: EventFormState): { readonly netCash: number; readonly positionDelta: string } {
 	const quantity = numberValue(form.quantity);
 	const explicitGross = numberValue(form.grossAmount);
@@ -89,10 +133,13 @@ function preview(form: EventFormState): { readonly netCash: number; readonly pos
 	}
 	if (Object.is(netCash, -0)) netCash = 0;
 	let positionDelta = "0";
+	// 数量按数值格式化（票 773 视觉门）：服务端规范化串（如 1E+2）不得原样拼接。
 	if (quantity > 0 && ["opening_position", "buy", "transfer_in"].includes(form.eventType)) {
-		positionDelta = `+${form.quantity}`;
+		positionDelta = `+${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 }).format(quantity)}`;
 	}
-	if (quantity > 0 && ["sell", "transfer_out"].includes(form.eventType)) positionDelta = `-${form.quantity}`;
+	if (quantity > 0 && ["sell", "transfer_out"].includes(form.eventType)) {
+		positionDelta = `-${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 }).format(quantity)}`;
+	}
 	if (["split", "merge", "other_corporate_action"].includes(form.eventType)) positionDelta = "按公司行动规则";
 	return { netCash, positionDelta };
 }
@@ -194,6 +241,11 @@ export function ManualAccountEventComposer({
 		setDraftKey(idempotencyKey(keyPrefix));
 	};
 	const estimate = useMemo(() => preview(form), [form]);
+	const payloadRows = useMemo(
+		// 逐字段差值：原事件载荷 vs 当前草稿，呈现层相减（票 773）。
+		() => (correctionTarget ? correctionPayloadRows(correctionTarget, form) : []),
+		[correctionTarget, form],
+	);
 
 	// 卖出/转出可用数量核对：无持仓时如实提示，超量时警告但不拦提交，账本为准（票 770）。
 	const instrumentNumber = form.instrumentId.trim() === "" ? null : Number(form.instrumentId.trim());
@@ -318,6 +370,22 @@ export function ManualAccountEventComposer({
 					数量 {form.quantity.trim()} 超过可用 {availableQuantityDisplay}；这只是提交前核对，
 					服务端账本重建仍会拒绝超量卖出。
 				</p>
+			)}
+			{isCorrection && payloadRows.length > 0 && (
+				<div className="border-t border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-3">
+					<p className="text-xs font-semibold text-(--color-foreground)">更正载荷对比（字段差值，非余额影响）</p>
+					<dl className="mt-2 grid gap-2 sm:grid-cols-3 xl:grid-cols-5">
+						{payloadRows.map((row) => (
+							<div key={row.label}>
+								<dt className="text-[11px] text-(--color-foreground-tertiary)">{row.label}</dt>
+								<dd className="font-data text-xs tabular-nums text-(--color-foreground)">{row.text}</dd>
+							</div>
+						))}
+					</dl>
+					<p className="mt-2 text-[11px] leading-5 text-(--color-foreground-tertiary)">
+						只呈现原事件载荷与替换草稿的字段差值；更正后的余额、成本与收益以提交后服务端账本重建为准。
+					</p>
+				</div>
 			)}
 			<div className="flex flex-wrap items-center gap-4 border-t border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-3">
 				<div>
