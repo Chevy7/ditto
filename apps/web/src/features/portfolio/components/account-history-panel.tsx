@@ -158,20 +158,20 @@ export function AccountHistoryPanel({
 						onChange={(event) => setEndDate(event.currentTarget.value)}
 					/>
 				</label>
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary) xl:col-span-2">
 					知识/发布截止
 					<input
 						aria-label="知识截止"
-						className={INPUT_CLASS}
+						className={`${INPUT_CLASS} w-full`}
 						value={cutoff}
 						onChange={(event) => setCutoff(event.currentTarget.value)}
 					/>
 				</label>
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary) sm:col-span-2 xl:col-span-5">
 					价格快照（逗号分隔）
 					<input
 						aria-label="价格快照"
-						className={INPUT_CLASS}
+						className={`${INPUT_CLASS} w-full`}
 						placeholder="snapshot:stock_daily:…"
 						value={snapshotsText}
 						onChange={(event) => setSnapshotsText(event.currentTarget.value)}

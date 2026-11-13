@@ -14,6 +14,8 @@
 - POST   /strategies/{id}/versions/{v}/deprecate       弃用
 - POST   /strategies/{id}/versions/{v}/reactivate      重新激活（乐观 CAS）
 - POST   /strategies/{id}/versions/{v}/publish         证据门控发布
+- POST   /strategies/{id}/versions/{v}/paper-authorizations  Paper 交接授权（票 775）
+- POST   /strategies/{id}/versions/{v}/paper-handoffs        Paper 会话交接（票 775）
 - POST   /strategies/{id}/versions/{v}/validate        candidate spec pre-save 校验
 - GET    /strategies/{id}/versions/{v}/diff            版本 spec diff（vs parent）
 """
@@ -57,13 +59,21 @@ from ditto_application.contracts import (
     StrategyVersionInfo,
     StrategyVersionStateInfo,
 )
-from ditto_application.exceptions import AppError, AppQueryError
+from ditto_application.exceptions import AppConflictError, AppError, AppQueryError
 from ditto_application.mutation_idempotency import canonical_resource_id
 from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_application.queries.strategy_templates import (
     StrategyTemplateCatalogQuery,
 )
-from fastapi import APIRouter, Depends, Path, Query
+from ditto_application.strategy_paper_contracts import (
+    StrategyPaperAuthorizationRequest,
+    StrategyPaperHandoffRequest,
+)
+from ditto_application.strategy_paper_handoff import (
+    StrategyPaperAuthorization,
+    StrategyPaperHandoff,
+)
+from fastapi import APIRouter, Depends, Path, Query, status
 
 from ditto_apps.api.deps import paginate, pagination_params
 from ditto_apps.api.errors import (
@@ -83,6 +93,7 @@ from ditto_apps.api.mutation_idempotency import (
     mutation_idempotency,
 )
 from ditto_apps.models.common import APIResponse, PaginationRequest
+from ditto_apps.models.paper import PaperSessionCommandResponse
 from ditto_apps.models.strategy import (
     CreateStrategyRequest,
     GovernanceDecisionRequest,
@@ -92,6 +103,9 @@ from ditto_apps.models.strategy import (
     StrategyActivePointerResponse,
     StrategyActiveResponse,
     StrategyGovernanceEventResponse,
+    StrategyPaperAuthorizeBody,
+    StrategyPaperAuthorizeResponse,
+    StrategyPaperHandoffBody,
     StrategyResponse,
     StrategySpecValidateRequest,
     StrategySpecValidationResponse,
@@ -178,6 +192,26 @@ def _raise_reactivate_error(exc: AppError) -> Never:
     }:
         raise UnprocessableEntityError(str(exc), error_code=code) from exc
     raise_business_error(exc, conflict_keywords=_CONFLICT_KEYWORDS)
+
+
+def _raise_strategy_paper_error(exc: AppError) -> Never:
+    """
+    Preserve the typed Paper handoff refusal evidence at the boundary.
+
+    Mirrors the ETF Paper chain: scope conflicts answer 409 with the family
+    code ``STRATEGY_PAPER_CONFLICT``; every other structured evidence code
+    passes through untouched so the refusal evidence stays exact (票 775).
+    """
+    code = exc.details.get("code")
+    if isinstance(code, str) and code == "STRATEGY_REVISION_CONFLICT":
+        raise ConflictError(str(exc), error_code=code) from exc
+    if isinstance(code, str):
+        raise UnprocessableEntityError(str(exc), error_code=code) from exc
+    if isinstance(exc, AppConflictError):
+        raise ConflictError(str(exc), error_code="STRATEGY_PAPER_CONFLICT") from exc
+    raise UnprocessableEntityError(
+        str(exc), error_code="STRATEGY_PAPER_INVALID"
+    ) from exc
 
 
 async def run_blocking[**P, R](
@@ -738,6 +772,79 @@ async def publish_strategy_version(
             _raise_mutation_error(exc)
         _raise_publish_error(exc)
     return APIResponse(data=to_active_pointer_response(pointer))
+
+
+@router.post(
+    "/{strategy_id}/versions/{version}/paper-authorizations",
+    response_model=APIResponse[StrategyPaperAuthorizeResponse],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="strategies_authorize_strategy_paper",
+)
+@inject
+async def authorize_strategy_paper(
+    strategy_id: str,
+    version: int,
+    body: StrategyPaperAuthorizeBody,
+    idempotency_key: IdempotencyKeyHeader,
+    command: Annotated[StrategyPaperAuthorization, FromComponent()],
+) -> APIResponse[StrategyPaperAuthorizeResponse]:
+    """Authorize one published strategy version for an explicit Paper handoff."""
+    try:
+        receipt = await run_blocking(
+            command.authorize,
+            StrategyPaperAuthorizationRequest(
+                strategy_id=strategy_id,
+                version=version,
+                account_id=body.account_id,
+                session_id=body.session_id,
+                intended_trade_date=body.intended_trade_date.isoformat(),
+                actor=body.actor,
+                reason=body.reason,
+                idempotency_key=idempotency_key,
+            ),
+        )
+    except AppError as exc:
+        _raise_strategy_paper_error(exc)
+    return APIResponse(
+        data=StrategyPaperAuthorizeResponse(
+            strategy_id=strategy_id,
+            version=version,
+            authorization_id=receipt.artifact_id,
+        )
+    )
+
+
+@router.post(
+    "/{strategy_id}/versions/{version}/paper-handoffs",
+    response_model=APIResponse[PaperSessionCommandResponse],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="strategies_handoff_strategy_paper",
+)
+@inject
+async def handoff_strategy_paper(
+    strategy_id: str,
+    version: int,
+    body: StrategyPaperHandoffBody,
+    idempotency_key: IdempotencyKeyHeader,
+    process: Annotated[StrategyPaperHandoff, FromComponent()],
+) -> APIResponse[PaperSessionCommandResponse]:
+    """Create or replay a Paper session bound to an authorized version."""
+    try:
+        result = await run_blocking(
+            process.handoff,
+            StrategyPaperHandoffRequest(
+                strategy_id=strategy_id,
+                version=version,
+                authorization_id=body.authorization_id,
+                account_id=body.account_id,
+                session_id=body.session_id,
+                intended_trade_date=body.intended_trade_date.isoformat(),
+                idempotency_key=idempotency_key,
+            ),
+        )
+    except AppError as exc:
+        _raise_strategy_paper_error(exc)
+    return APIResponse(data=PaperSessionCommandResponse.model_validate(result))
 
 
 def to_validation_response(

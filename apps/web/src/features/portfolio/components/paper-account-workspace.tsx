@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import {
 	createPaperSession,
 	fetchPaperAccountHistory,
 	fetchPaperAccountLedger,
+	fetchPaperAccounts,
 	fetchPaperSession,
 	operatePaperOrder,
 	type PaperExecutionReceipt,
@@ -17,6 +18,14 @@ import {
 	recoverPaperSession,
 } from "../api/paper-accounts";
 import { tradingKeys } from "../api/query-keys";
+import {
+	authorizeStrategyPaper,
+	fetchStrategyHandoffOptions,
+	fetchStrategyVersionOptions,
+	handoffStrategyPaper,
+	type StrategyVersionOption,
+	strategyVersionEligible,
+} from "../api/strategy-paper";
 import { AccountHistoryPanel } from "./account-history-panel";
 import { AccountIdentityStrip } from "./account-identity-strip";
 
@@ -48,6 +57,34 @@ function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : "Paper 操作失败";
 }
 
+// 拒绝证据不吞错：结构化 error_code 与服务端 detail 一并呈现（票 775）。
+function refusalMessage(error: unknown): string {
+	if (error instanceof ApiError) {
+		const code = error.errorCode ? `［${error.errorCode}］` : "";
+		return `${code}${error.detail ?? error.message}`;
+	}
+	return errorMessage(error);
+}
+
+const VERSION_STATE_LABEL: Record<string, string> = {
+	draft: "草稿",
+	review: "审查中",
+	published: "已发布",
+	deprecated: "已弃用",
+};
+
+const REVIEW_OUTCOME_LABEL: Record<string, string> = {
+	pending: "待审查",
+	approved: "审查通过",
+	rejected: "审查驳回",
+};
+
+function versionBadge(version: StrategyVersionOption): string {
+	const state = VERSION_STATE_LABEL[version.state] ?? version.state;
+	const outcome = REVIEW_OUTCOME_LABEL[version.reviewOutcome] ?? version.reviewOutcome;
+	return `${state} · ${outcome}`;
+}
+
 function formatMoney(value: string | number): string {
 	const parsed = Number(value);
 	if (!Number.isFinite(parsed)) return String(value);
@@ -58,13 +95,299 @@ function compactHash(value: string): string {
 	return value.length > 30 ? `${value.slice(0, 18)}…${value.slice(-10)}` : value;
 }
 
-function PaperOnboarding({
-	asOf,
-	onWorkspaceSelected,
-}: {
+type OnboardingProps = {
 	readonly asOf: string;
 	readonly onWorkspaceSelected?: ((accountId: string, sessionId: string) => void) | undefined;
-}) {
+};
+
+type StrategyPaperRetry = {
+	readonly scope: string;
+	readonly sessionId: string;
+	readonly key: string;
+	authorizationId?: string;
+	handoffKey?: string;
+};
+
+type StrategyPaperResult = {
+	readonly authorizationId: string;
+	readonly accountId: string;
+	readonly sessionId: string;
+	readonly sessionStrategyId: string;
+	readonly replayed: boolean;
+};
+
+function StrategyHandoffOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
+	const [strategyId, setStrategyId] = useState("");
+	const [version, setVersion] = useState<number | null>(null);
+	const [accountId, setAccountId] = useState("");
+	const [tradeDate, setTradeDate] = useState(asOf);
+	const [actor, setActor] = useState("");
+	const [reason, setReason] = useState("");
+	const [busy, setBusy] = useState(false);
+	const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+	const [result, setResult] = useState<StrategyPaperResult | null>(null);
+	const retry = useRef<StrategyPaperRetry | null>(null);
+	const strategies = useQuery({
+		queryKey: ["strategy-paper-options"],
+		queryFn: fetchStrategyHandoffOptions,
+	});
+	const versions = useQuery({
+		queryKey: ["strategy-paper-versions", strategyId],
+		queryFn: () => fetchStrategyVersionOptions(strategyId),
+		enabled: Boolean(strategyId),
+	});
+	const paperAccounts = useQuery({
+		queryKey: tradingKeys.paperAccounts(),
+		queryFn: fetchPaperAccounts,
+	});
+	const selectedVersion = versions.data?.find((item) => item.version === version) ?? null;
+	const eligible = selectedVersion !== null && strategyVersionEligible(selectedVersion);
+	// 重试身份域与服务端授权 claim 域一致：(策略, 版本, 账户, 交易日)——不含授权人/
+	// 理由（票 775 对抗轴 F2：授权成功后改动这两项曾把已建会话变得不可达）。
+	const scope = JSON.stringify([strategyId, version, accountId, tradeDate]);
+	const authorizationId = retry.current?.scope === scope ? retry.current.authorizationId : undefined;
+
+	async function authorize(): Promise<void> {
+		if (!strategyId || version === null || !accountId || !actor.trim() || !reason.trim() || !tradeDate) return;
+		setBusy(true);
+		setMessage(null);
+		try {
+			if (retry.current?.scope !== scope) {
+				retry.current = {
+					scope,
+					sessionId: `strategy-session-${crypto.randomUUID()}`,
+					key: crypto.randomUUID(),
+				};
+			}
+			const id = await authorizeStrategyPaper(strategyId, version, retry.current.key, {
+				actor: actor.trim(),
+				reason: reason.trim(),
+				account_id: accountId,
+				session_id: retry.current.sessionId,
+				intended_trade_date: tradeDate,
+			});
+			retry.current.authorizationId = id;
+			setMessage({ kind: "info", text: `已授权，授权工件 ${id}` });
+		} catch (error) {
+			setMessage({ kind: "error", text: refusalMessage(error) });
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	async function handoff(): Promise<void> {
+		const pending = retry.current;
+		if (!pending?.authorizationId || pending.scope !== scope) {
+			setMessage({ kind: "error", text: "请先完成当前版本的 Paper 授权" });
+			return;
+		}
+		setBusy(true);
+		setMessage(null);
+		try {
+			pending.handoffKey ??= crypto.randomUUID();
+			const session = await handoffStrategyPaper(strategyId, version ?? 0, pending.handoffKey, {
+				authorization_id: pending.authorizationId,
+				account_id: accountId,
+				session_id: pending.sessionId,
+				intended_trade_date: tradeDate,
+			});
+			const sessionStrategyId = `strategy:${strategyId}:v${version}`;
+			setResult({
+				authorizationId: pending.authorizationId,
+				accountId: session.accountId,
+				sessionId: session.sessionId,
+				sessionStrategyId,
+				replayed: session.status === "replayed",
+			});
+			setMessage({
+				kind: "info",
+				text: session.status === "replayed" ? "Paper 会话已重放（未重复创建）" : "策略 Paper 会话已创建并启动",
+			});
+		} catch (error) {
+			setMessage({ kind: "error", text: refusalMessage(error) });
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	const accountOptions = paperAccounts.data ?? [];
+	const canAuthorize =
+		Boolean(strategyId && version !== null && eligible && accountId && actor.trim() && reason.trim() && tradeDate) &&
+		!busy &&
+		!result;
+
+	return (
+		<section className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5">
+			<p className="font-data text-xs font-semibold tracking-[0.16em] text-(--color-foreground-tertiary)">
+				STRATEGY HANDOFF
+			</p>
+			<h2 className="mt-2 text-lg font-semibold text-(--color-foreground)">策略交接会话</h2>
+			<p className="mt-2 max-w-2xl text-sm leading-6 text-(--color-foreground-secondary)">
+				只有已发布（published 且审查通过）的不可变策略版本可以交接。研究审查与回测成功不构成授权；
+				需要独立的授权人与理由，并按意图交易日创建受管会话。
+			</p>
+			{strategies.isError && (
+				<button
+					type="button"
+					className="mt-3 text-xs text-(--color-risk-critical-fg)"
+					onClick={() => void strategies.refetch()}
+				>
+					策略列表读取失败，重试
+				</button>
+			)}
+			<div className="mt-4 grid gap-3 sm:grid-cols-2">
+				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+					策略
+					<select
+						aria-label="交接策略"
+						className={INPUT_CLASS}
+						value={strategyId}
+						onChange={(event) => {
+							setStrategyId(event.target.value);
+							setVersion(null);
+							setResult(null);
+						}}
+					>
+						<option value="">选择策略</option>
+						{(strategies.data ?? []).map((strategy) => (
+							<option key={strategy.strategyId} value={strategy.strategyId}>
+								{strategy.strategyId} · {strategy.name}
+							</option>
+						))}
+					</select>
+				</label>
+				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+					版本（状态 · 审查结果）
+					<select
+						aria-label="交接版本"
+						className={INPUT_CLASS}
+						value={version === null ? "" : String(version)}
+						disabled={!strategyId}
+						onChange={(event) => {
+							setVersion(event.target.value === "" ? null : Number(event.target.value));
+							setResult(null);
+						}}
+					>
+						<option value="">选择版本</option>
+						{(versions.data ?? []).map((item) => (
+							<option key={item.version} value={item.version} disabled={!strategyVersionEligible(item)}>
+								v{item.version} · {versionBadge(item)}
+								{strategyVersionEligible(item) ? "" : " · 未发布不可交接"}
+							</option>
+						))}
+					</select>
+				</label>
+				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+					Paper 账户（须已存在）
+					<select
+						aria-label="交接 Paper 账户"
+						className={INPUT_CLASS}
+						value={accountId}
+						onChange={(event) => setAccountId(event.target.value)}
+					>
+						<option value="">选择账户</option>
+						{accountOptions.map((account) => (
+							<option key={account.account_id} value={account.account_id}>
+								{account.account_id} · {account.account_name}
+							</option>
+						))}
+					</select>
+				</label>
+				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+					意图交易日
+					<input
+						aria-label="交接意图交易日"
+						type="date"
+						className={INPUT_CLASS}
+						value={tradeDate}
+						onChange={(event) => setTradeDate(event.currentTarget.value)}
+					/>
+				</label>
+				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+					授权人
+					<input
+						aria-label="策略 Paper 授权人"
+						className={INPUT_CLASS}
+						value={actor}
+						disabled={Boolean(authorizationId)}
+						onChange={(event) => setActor(event.currentTarget.value)}
+					/>
+				</label>
+				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+					授权理由
+					<input
+						aria-label="策略 Paper 授权理由"
+						className={INPUT_CLASS}
+						value={reason}
+						disabled={Boolean(authorizationId)}
+						onChange={(event) => setReason(event.currentTarget.value)}
+					/>
+				</label>
+			</div>
+			{authorizationId && (
+				<p className="mt-3 text-xs leading-5 text-(--color-foreground-tertiary)">
+					授权工件已创建，授权人与理由已随工件固化不可更改；如需更换请改变策略/版本/账户/交易日。
+				</p>
+			)}
+			{versions.data && versions.data.length > 0 && !versions.data.some(strategyVersionEligible) && (
+				<p className="mt-3 text-xs leading-5 text-(--color-risk-warning-fg)">
+					该策略没有可交接的已发布版本：draft/review/deprecated 或审查未通过的版本均不能进入 Paper。
+				</p>
+			)}
+			{selectedVersion && !eligible && (
+				<p className="mt-3 text-xs leading-5 text-(--color-risk-warning-fg)">
+					所选版本 v{selectedVersion.version}（{versionBadge(selectedVersion)}）未发布，不能交接； 请在策略治理面完成
+					submit→approve→publish 后再试。
+				</p>
+			)}
+			<div className="mt-5 flex flex-wrap items-center gap-3">
+				<Button type="button" variant="outline" disabled={!canAuthorize} onClick={() => void authorize()}>
+					{busy ? "授权中…" : "授权此版本进入 Paper"}
+				</Button>
+				<Button type="button" disabled={busy || !authorizationId || Boolean(result)} onClick={() => void handoff()}>
+					{busy ? "交接中…" : "创建策略 Paper 会话"}
+				</Button>
+				{message && (
+					<span
+						role={message.kind === "error" ? "alert" : "status"}
+						className={
+							message.kind === "error"
+								? "text-xs text-(--color-risk-critical-fg)"
+								: "text-xs text-(--color-foreground-secondary)"
+						}
+					>
+						{message.text}
+					</span>
+				)}
+			</div>
+			{result && (
+				<div className="mt-4 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-3 text-xs leading-6 text-(--color-foreground-secondary)">
+					<p>
+						授权工件：<span className="break-all font-data">{result.authorizationId}</span>
+					</p>
+					<p>
+						会话身份：<span className="break-all font-data">{result.sessionStrategyId}</span>
+					</p>
+					<p>
+						账户 / 会话：<span className="font-data">{result.accountId}</span> /{" "}
+						<span className="font-data">{result.sessionId}</span>
+						{result.replayed ? "（幂等重放）" : ""}
+					</p>
+					<Button
+						className="mt-2"
+						type="button"
+						size="sm"
+						onClick={() => onWorkspaceSelected?.(result.accountId, result.sessionId)}
+					>
+						进入 Paper 工作台
+					</Button>
+				</div>
+			)}
+		</section>
+	);
+}
+
+function ManualOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
 	const [accountId, setAccountId] = useState("");
 	const [accountName, setAccountName] = useState("");
 	const [sessionId, setSessionId] = useState("");
@@ -110,75 +433,113 @@ function PaperOnboarding({
 	}
 
 	return (
+		<div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.65fr)]">
+			<section className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5">
+				<p className="font-data text-xs font-semibold tracking-[0.16em] text-(--color-risk-warning-fg)">
+					PAPER SESSION
+				</p>
+				<h1 className="mt-2 text-xl font-semibold text-(--color-foreground)">创建隔离的模拟账户</h1>
+				<p className="mt-2 max-w-2xl text-sm leading-6 text-(--color-foreground-secondary)">
+					账户只接收 Ditto 模拟撮合产生的事实。订单、成交假设、行情快照和账本事件都保留独立哈希，不连接券商。
+				</p>
+				<div className="mt-5 grid gap-3 sm:grid-cols-2">
+					{[
+						["Paper 账户 ID", accountId, setAccountId],
+						["Paper 账户名称", accountName, setAccountName],
+						["Paper 会话 ID", sessionId, setSessionId],
+						["策略 ID", strategyId, setStrategyId],
+					].map(([label, value, setter]) => (
+						<label key={label as string} className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+							{label as string}
+							<input
+								aria-label={label as string}
+								className={INPUT_CLASS}
+								value={value as string}
+								onChange={(event) => (setter as (next: string) => void)(event.currentTarget.value)}
+							/>
+						</label>
+					))}
+					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+						交易日
+						<input
+							aria-label="交易日"
+							type="date"
+							className={INPUT_CLASS}
+							value={tradeDate}
+							onChange={(event) => setTradeDate(event.currentTarget.value)}
+						/>
+					</label>
+					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+						期初现金
+						<input
+							aria-label="期初现金"
+							inputMode="decimal"
+							className={INPUT_CLASS}
+							value={initialCash}
+							onChange={(event) => setInitialCash(event.currentTarget.value)}
+						/>
+					</label>
+				</div>
+				<div className="mt-5 flex flex-wrap items-center gap-3">
+					<Button type="button" disabled={busy || !ready} onClick={() => void create()}>
+						{busy ? "创建并启动中…" : "创建 PAPER 账户并启动会话"}
+					</Button>
+					{message && (
+						<span role="status" className="text-xs text-(--color-foreground-secondary)">
+							{message}
+						</span>
+					)}
+				</div>
+			</section>
+			<aside className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-strip) p-5">
+				<h2 className="text-sm font-semibold text-(--color-foreground)">运行边界</h2>
+				<ol className="mt-3 space-y-3 text-xs leading-5 text-(--color-foreground-secondary)">
+					<li>1. 每个会话固定一个账户、策略和交易日。</li>
+					<li>2. 行情可见性、手数、T+1、涨跌停和停牌规则 fail closed。</li>
+					<li>3. 执行先持久化，再写账本；中断后由恢复入口补齐。</li>
+					<li>4. 日终必须核对成交与账本数量和哈希。</li>
+				</ol>
+			</aside>
+		</div>
+	);
+}
+
+function PaperOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
+	const [mode, setMode] = useState<"manual" | "strategy">("manual");
+	return (
 		<div className="min-h-full bg-(--color-surface-canvas)">
 			<AccountIdentityStrip kind="paper" />
-			<div className="mx-auto grid max-w-6xl gap-5 p-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.65fr)]">
-				<section className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5">
-					<p className="font-data text-xs font-semibold tracking-[0.16em] text-(--color-risk-warning-fg)">
-						PAPER SESSION
-					</p>
-					<h1 className="mt-2 text-xl font-semibold text-(--color-foreground)">创建隔离的模拟账户</h1>
-					<p className="mt-2 max-w-2xl text-sm leading-6 text-(--color-foreground-secondary)">
-						账户只接收 Ditto 模拟撮合产生的事实。订单、成交假设、行情快照和账本事件都保留独立哈希，不连接券商。
-					</p>
-					<div className="mt-5 grid gap-3 sm:grid-cols-2">
-						{[
-							["Paper 账户 ID", accountId, setAccountId],
-							["Paper 账户名称", accountName, setAccountName],
-							["Paper 会话 ID", sessionId, setSessionId],
-							["策略 ID", strategyId, setStrategyId],
-						].map(([label, value, setter]) => (
-							<label key={label as string} className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-								{label as string}
-								<input
-									aria-label={label as string}
-									className={INPUT_CLASS}
-									value={value as string}
-									onChange={(event) => (setter as (next: string) => void)(event.currentTarget.value)}
-								/>
-							</label>
-						))}
-						<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-							交易日
-							<input
-								aria-label="交易日"
-								type="date"
-								className={INPUT_CLASS}
-								value={tradeDate}
-								onChange={(event) => setTradeDate(event.currentTarget.value)}
-							/>
-						</label>
-						<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-							期初现金
-							<input
-								aria-label="期初现金"
-								inputMode="decimal"
-								className={INPUT_CLASS}
-								value={initialCash}
-								onChange={(event) => setInitialCash(event.currentTarget.value)}
-							/>
-						</label>
-					</div>
-					<div className="mt-5 flex flex-wrap items-center gap-3">
-						<Button type="button" disabled={busy || !ready} onClick={() => void create()}>
-							{busy ? "创建并启动中…" : "创建 PAPER 账户并启动会话"}
-						</Button>
-						{message && (
-							<span role="status" className="text-xs text-(--color-foreground-secondary)">
-								{message}
-							</span>
-						)}
-					</div>
-				</section>
-				<aside className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-strip) p-5">
-					<h2 className="text-sm font-semibold text-(--color-foreground)">运行边界</h2>
-					<ol className="mt-3 space-y-3 text-xs leading-5 text-(--color-foreground-secondary)">
-						<li>1. 每个会话固定一个账户、策略和交易日。</li>
-						<li>2. 行情可见性、手数、T+1、涨跌停和停牌规则 fail closed。</li>
-						<li>3. 执行先持久化，再写账本；中断后由恢复入口补齐。</li>
-						<li>4. 日终必须核对成交与账本数量和哈希。</li>
-					</ol>
-				</aside>
+			<div className="mx-auto max-w-6xl p-6">
+				<div
+					role="tablist"
+					aria-label="Paper 会话模式"
+					className="inline-flex gap-1 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-strip) p-1"
+				>
+					{(
+						[
+							["manual", "人工条件模拟会话"],
+							["strategy", "策略交接会话"],
+						] as const
+					).map(([value, label]) => (
+						<button
+							key={value}
+							type="button"
+							role="tab"
+							aria-selected={mode === value}
+							className={`rounded-(--radius-sm) px-3 py-1.5 text-xs font-medium ${mode === value ? "bg-(--color-surface-panel-base) text-(--color-foreground)" : "text-(--color-foreground-secondary)"}`}
+							onClick={() => setMode(value)}
+						>
+							{label}
+						</button>
+					))}
+				</div>
+				<div className="mt-5">
+					{mode === "manual" ? (
+						<ManualOnboarding asOf={asOf} onWorkspaceSelected={onWorkspaceSelected} />
+					) : (
+						<StrategyHandoffOnboarding asOf={asOf} onWorkspaceSelected={onWorkspaceSelected} />
+					)}
+				</div>
 			</div>
 		</div>
 	);
@@ -202,7 +563,15 @@ function Metric({
 	);
 }
 
-function SessionHealth({ data, governedEtf }: { readonly data: PaperSessionRead; readonly governedEtf: boolean }) {
+function SessionHealth({
+	data,
+	governedEtf,
+	strategyHandoff,
+}: {
+	readonly data: PaperSessionRead;
+	readonly governedEtf: boolean;
+	readonly strategyHandoff: boolean;
+}) {
 	const reconciliation = data.latest_reconciliation;
 	const filled = data.executions.filter((execution) => execution.fill).length;
 	return (
@@ -216,11 +585,14 @@ function SessionHealth({ data, governedEtf }: { readonly data: PaperSessionRead;
 			/>
 			<Metric label="策略" value={data.session.strategy_id} detail={data.session.session_id} />
 			{/* 会话健康只呈现如实的策略身份与运行状态，不声称任何未验证的资格（票 774）。
-			    ETF 受管会话的人工/行情来源声明按会话身份区分，不做工作台级全称断言。 */}
+			    ETF 受管会话的人工/行情来源声明按会话身份区分，不做工作台级全称断言。
+			    策略交接会话（strategy: 前缀）保留人工条件模拟语义：其订单仍是人工给定输入（票 775）。 */}
 			<p className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs leading-5 text-(--color-foreground-secondary) sm:col-span-2 xl:col-span-4">
 				{governedEtf
 					? "本会话由 ETF 配置交接链创建，执行由受管复核以行情快照写入；人工条件模拟订单对其 fail-closed。"
-					: "全部订单为人工条件模拟，成交与账本读数是模拟撮合产物，未经行情核验。"}
+					: strategyHandoff
+						? "本会话由策略交接链创建并绑定已发布策略版本；订单仍为人工条件模拟，成交与账本读数未经行情核验。"
+						: "全部订单为人工条件模拟，成交与账本读数是模拟撮合产物，未经行情核验。"}
 			</p>
 		</section>
 	);
@@ -826,6 +1198,9 @@ export function PaperAccountWorkspace({
 	// 与服务端守卫同一标记（operate_paper_session 按该前缀拒绝人工订单）：
 	// ETF 受管交接会话的执行来自行情快照，人工/行情来源声明必须按会话身份区分。
 	const governedEtf = session.session.strategy_id.startsWith("etf-allocation:");
+	// 策略交接会话（strategy: 前缀）沿用普通会话的人工模拟路径；只补血统说明，
+	// 不声称行情核验（票 775：人工价格模拟不计为行情核验成功）。
+	const strategyHandoff = !governedEtf && session.session.strategy_id.startsWith("strategy:");
 	const selectedExecution =
 		session.executions.find((item) => item.execution_id === selectedExecutionId) ?? session.executions[0];
 
@@ -833,7 +1208,7 @@ export function PaperAccountWorkspace({
 		<div className="min-h-full bg-(--color-surface-canvas)">
 			<AccountIdentityStrip kind="paper" accountId={ledger.account.account_id} accountName={ledger.account.name} />
 			<div className="grid gap-4 p-4">
-				<SessionHealth data={session} governedEtf={governedEtf} />
+				<SessionHealth data={session} governedEtf={governedEtf} strategyHandoff={strategyHandoff} />
 				<section className="flex flex-wrap items-center justify-between gap-3 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2">
 					<div>
 						<h2 className="text-xs font-semibold text-(--color-foreground)">会话控制</h2>

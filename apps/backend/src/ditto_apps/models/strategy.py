@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated, Literal
 
 from ditto_platform.foundation.json_types import JsonValue
@@ -302,6 +303,39 @@ class StrategyVersionDiffResponse(BaseModel):
     model_config = ConfigDict(strict=True, extra="ignore")
 
 
+class StrategyPaperAuthorizeBody(BaseModel):
+    """Separate explicit operator authorization for one published version."""
+
+    model_config = ConfigDict(frozen=True)
+
+    actor: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+    account_id: str = Field(min_length=1)
+    session_id: str = Field(min_length=1)
+    intended_trade_date: date
+
+
+class StrategyPaperAuthorizeResponse(BaseModel):
+    """Durable authorization receipt identity for retry and handoff."""
+
+    model_config = ConfigDict(frozen=True)
+
+    strategy_id: str
+    version: int
+    authorization_id: str
+
+
+class StrategyPaperHandoffBody(BaseModel):
+    """Explicit PAPER account, session and authorization identity."""
+
+    model_config = ConfigDict(frozen=True)
+
+    authorization_id: str = Field(min_length=1)
+    account_id: str = Field(min_length=1)
+    session_id: str = Field(min_length=1)
+    intended_trade_date: date
+
+
 __all__ = [
     "CreateStrategyRequest",
     "GovernanceDecisionRequest",
@@ -315,6 +349,9 @@ __all__ = [
     "StrategyAuthorPreviewResponse",
     "StrategyAuthorTestResponse",
     "StrategyGovernanceEventResponse",
+    "StrategyPaperAuthorizeBody",
+    "StrategyPaperAuthorizeResponse",
+    "StrategyPaperHandoffBody",
     "StrategyResponse",
     "StrategySpecValidateRequest",
     "StrategySpecValidationResponse",

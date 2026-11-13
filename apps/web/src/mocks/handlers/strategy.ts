@@ -181,5 +181,43 @@ export const strategyHandlers: RequestHandler[] = [
 		HttpResponse.json({ data: mockActivePointerDto }),
 	),
 
+	// === 策略版本 Paper 交接（票 775；授权工件与会话身份按请求回执）===
+	http.post("/api/v1/strategies/:id/versions/:version/paper-authorizations", async ({ params, request }) => {
+		const body = (await request.json()) as { actor: string; account_id: string; session_id: string };
+		return HttpResponse.json(
+			{
+				data: {
+					strategy_id: String(params["id"]),
+					version: Number(params["version"]),
+					authorization_id: `strategy:${String(params["id"])}:v${String(params["version"])}:paper:${body.actor}-hash`,
+				},
+			},
+			{ status: 201 },
+		);
+	}),
+	http.post("/api/v1/strategies/:id/versions/:version/paper-handoffs", async ({ params, request }) => {
+		const body = (await request.json()) as { account_id: string; session_id: string; intended_trade_date: string };
+		return HttpResponse.json(
+			{
+				data: {
+					status: "created",
+					action: "start",
+					session: {
+						session_id: body.session_id,
+						account_id: body.account_id,
+						strategy_id: `strategy:${String(params["id"])}:v${String(params["version"])}`,
+						trade_date: body.intended_trade_date,
+						status: "running",
+						revision: 1,
+						created_at: "2026-09-02T09:00:00+08:00",
+						updated_at: "2026-09-02T09:00:00+08:00",
+						pause_reason: null,
+					},
+				},
+			},
+			{ status: 201 },
+		);
+	}),
+
 	http.get("/api/v1/research/node-descriptors", () => HttpResponse.json({ data: mockNodeDescriptorList })),
 ];
