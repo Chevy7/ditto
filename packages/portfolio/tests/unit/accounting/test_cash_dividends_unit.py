@@ -158,6 +158,30 @@ def test_same_day_registration_stays_etf_only_and_ordered(record, ex, asset_clas
         )
 
 
+def test_reversed_clock_order_never_registers_same_day_buyers():
+    """close(record) before settle(record) must not pay record-day buyers."""
+    event = Distribution(
+        InstrumentId(1),
+        date(2020, 6, 3),
+        date(2020, 6, 3),
+        date(2020, 6, 5),
+        0.1,
+        date(2020, 5, 28),
+        "snapshot:same-day",
+        source_ticker="159902.SZ",
+        asset_class="etf",
+    )
+    account = Account(cash=CashBook(3000, 3000, 0), dividends=(event,))
+    trade(account, "2020-06-03", OrderSide.BUY, 100, 9.9)
+    account.close_dividend_day("2020-06-03")
+    account.settle_dividends("2020-06-03")
+    view = account.get_view()
+    assert not view.dividends.rights
+    assert view.dividends.receivable == 0
+    account.settle_dividends("2020-06-05")
+    assert account.cash.available == pytest.approx(2010.0)
+
+
 def test_exit_registered_dividend_pays_after_termination_without_quotes():
     """A right recorded before termination pays on schedule (#763/#764).
 

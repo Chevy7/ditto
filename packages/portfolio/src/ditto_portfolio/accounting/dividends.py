@@ -275,12 +275,15 @@ class DividendBook:
         # 深市基金 record==ex: the registered set is the open-of-day holdings
         # (登记日买入不享有、卖出享有), so freeze from pre-trade lots — they are
         # unchanged since the previous close — and accrue in this same call:
-        # the cash right and the ex drop land on one session.
+        # the cash right and the ex drop land on one session. Lots acquired
+        # today exist only if close ran first (clock misuse); excluding them
+        # keeps the registered set exact in any call order.
+        opening = [lot for lot in self.lots if lot.acquired < current]
         same_day = [
             right
             for event in self.events
             if event.record_date == event.ex_date == current
-            for right in _record_day_rights(event, self.lots, self.lots, self.rights)
+            for right in _record_day_rights(event, self.lots, opening, self.rights)
         ]
         rights: list[DividendRight] = []
         for original in [*same_day, *self.rights]:
