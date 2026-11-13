@@ -236,6 +236,31 @@ def test_handoff_requires_separate_exact_authorization(tmp_path: Path) -> None:
         stack.close()
 
 
+def test_deprecated_version_refuses_handoff_even_with_valid_authorization(
+    tmp_path: Path,
+) -> None:
+    """授权工件存在但版本随后被弃用：交接每次重读治理状态并 fail-closed（票 775）。"""
+    stack = _Stack(tmp_path)
+    try:
+        _publish(stack.governance, "momentum", 1)
+        receipt = stack.authorization.authorize(_authorization())
+        at = NOW + timedelta(milliseconds=5)
+        stack.governance.deprecate(
+            "momentum",
+            1,
+            event_id=f"momentum:1:deprecate:{at.isoformat()}",
+            actor="publisher",
+            reason="superseded",
+            decided_at=at.isoformat(),
+        )
+        with pytest.raises(AppCommandError) as error:
+            stack.handoff.handoff(_handoff(authorization_id=receipt.artifact_id))
+        assert _code(error.value) == "STRATEGY_VERSION_NOT_PUBLISHED"
+        assert stack.session_store.get_session("strategy-session-one") is None
+    finally:
+        stack.close()
+
+
 def test_unpublished_or_unknown_versions_cannot_authorize(tmp_path: Path) -> None:
     stack = _Stack(tmp_path)
     try:

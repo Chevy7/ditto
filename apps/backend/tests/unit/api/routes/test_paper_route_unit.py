@@ -66,6 +66,7 @@ from ditto_portfolio.account_ledger import (
     create_account_event,
     ledger_hash,
 )
+from pydantic import ValidationError
 
 NOW = datetime(2026, 8, 31, 7, 0, tzinfo=UTC)
 
@@ -163,6 +164,19 @@ def test_paper_request_models_accept_standard_json_wire_values() -> None:
         OperatePaperOrderBody.model_validate(execution.model_dump(mode="json"))
         == execution
     )
+
+
+@pytest.mark.parametrize("prefix", ["strategy:", "etf-allocation:"])
+def test_paper_session_body_rejects_governed_prefix_forgery(prefix: str) -> None:
+    """受管会话身份只能由交接端点铸造：自由文本不得伪造保留前缀（票 775 对抗轴）。"""
+    with pytest.raises(ValidationError, match="保留前缀"):
+        CreatePaperSessionBody(
+            session_id="manual-1",
+            account_id="paper-a",
+            strategy_id=f"{prefix}momentum:v1",
+            trade_date=date(2026, 9, 2),
+            idempotency_key="forgery-attempt",
+        )
 
 
 @pytest.mark.parametrize(

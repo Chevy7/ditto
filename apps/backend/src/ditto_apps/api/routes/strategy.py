@@ -199,17 +199,13 @@ def _raise_strategy_paper_error(exc: AppError) -> Never:
     Preserve the typed Paper handoff refusal evidence at the boundary.
 
     Mirrors the ETF Paper chain: scope conflicts answer 409 with the family
-    code ``STRATEGY_PAPER_CONFLICT``; eligibility and input refusals answer
-    422 with their specific evidence code (票 775).
+    code ``STRATEGY_PAPER_CONFLICT``; every other structured evidence code
+    passes through untouched so the refusal evidence stays exact (票 775).
     """
     code = exc.details.get("code")
     if isinstance(code, str) and code == "STRATEGY_REVISION_CONFLICT":
         raise ConflictError(str(exc), error_code=code) from exc
-    if isinstance(code, str) and code in {
-        "STRATEGY_VERSION_NOT_FOUND",
-        "STRATEGY_VERSION_NOT_PUBLISHED",
-        "STRATEGY_PAPER_INPUT_INVALID",
-    }:
+    if isinstance(code, str):
         raise UnprocessableEntityError(str(exc), error_code=code) from exc
     if isinstance(exc, AppConflictError):
         raise ConflictError(str(exc), error_code="STRATEGY_PAPER_CONFLICT") from exc

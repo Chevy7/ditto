@@ -547,8 +547,7 @@ describe("PaperAccountWorkspace", () => {
 						data: {
 							strategy_id: "seed_etf_industry_rotation",
 							version: 3,
-							authorization_id:
-								"strategy:seed_etf_industry_rotation:v3:paper:test-key-hash",
+							authorization_id: "strategy:seed_etf_industry_rotation:v3:paper:test-key-hash",
 						},
 					},
 					{ status: 201 },
@@ -592,15 +591,11 @@ describe("PaperAccountWorkspace", () => {
 		const versionSelect = screen.getByLabelText("交接版本");
 		await waitFor(() => expect(versionSelect.querySelector('option[value="4"]')).not.toBeNull());
 		// 未发布版本禁选并在选项中说明原因（review/deprecated 均不可交接）。
-		expect(
-			(versionSelect.querySelector('option[value="4"]') as HTMLOptionElement).disabled,
-		).toBe(true);
+		expect((versionSelect.querySelector('option[value="4"]') as HTMLOptionElement).disabled).toBe(true);
 		expect(versionSelect.querySelector('option[value="4"]')?.textContent).toContain("未发布不可交接");
 		await user.selectOptions(versionSelect, "3");
 		const accountSelect = screen.getByLabelText("交接 Paper 账户");
-		await waitFor(() =>
-			expect(accountSelect.querySelector('option[value="paper-a"]')).not.toBeNull(),
-		);
+		await waitFor(() => expect(accountSelect.querySelector('option[value="paper-a"]')).not.toBeNull());
 		await user.selectOptions(accountSelect, "paper-a");
 		await user.type(screen.getByLabelText("策略 Paper 授权人"), "browser operator");
 		await user.type(screen.getByLabelText("策略 Paper 授权理由"), "hand off published version");
@@ -612,8 +607,7 @@ describe("PaperAccountWorkspace", () => {
 		await screen.findByText("策略 Paper 会话已创建并启动");
 		expect(screen.getByText(/会话身份：/u)).toBeInTheDocument();
 		expect(screen.getByText("strategy:seed_etf_industry_rotation:v3")).toBeInTheDocument();
-		const sessionId = (posted.find((item) => item.url === "/paper-handoffs")?.body["session_id"] ??
-			"") as string;
+		const sessionId = (posted.find((item) => item.url === "/paper-handoffs")?.body["session_id"] ?? "") as string;
 		expect(sessionId).toMatch(/^strategy-session-/);
 		await user.click(screen.getByRole("button", { name: "进入 Paper 工作台" }));
 		expect(selected).toHaveBeenCalledWith("paper-a", sessionId);
@@ -662,9 +656,7 @@ describe("PaperAccountWorkspace", () => {
 		await waitFor(() => expect(versionSelect.querySelector('option[value="3"]')).not.toBeNull());
 		await user.selectOptions(versionSelect, "3");
 		const accountSelect = screen.getByLabelText("交接 Paper 账户");
-		await waitFor(() =>
-			expect(accountSelect.querySelector('option[value="paper-a"]')).not.toBeNull(),
-		);
+		await waitFor(() => expect(accountSelect.querySelector('option[value="paper-a"]')).not.toBeNull());
 		await user.selectOptions(accountSelect, "paper-a");
 		await user.type(screen.getByLabelText("策略 Paper 授权人"), "browser operator");
 		await user.type(screen.getByLabelText("策略 Paper 授权理由"), "authorize now");
@@ -673,6 +665,68 @@ describe("PaperAccountWorkspace", () => {
 		const alert = await screen.findByRole("alert");
 		expect(alert.textContent).toContain("STRATEGY_VERSION_NOT_PUBLISHED");
 		expect(alert.textContent).toContain("not published for Paper handoff");
+	});
+
+	it("freezes actor and reason once authorized so the handoff stays reachable", async () => {
+		// 票 775 对抗轴 F2：授权成功后改授权人曾把已建授权的交接入口变成不可达死区；
+		// 修复=重试域收敛为服务端 claim 域，授权人与理由随工件固化为不可变证据。
+		const user = userEvent.setup();
+		server.use(
+			http.get("/api/v1/paper/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [
+							{
+								account_id: "paper-a",
+								account_kind: "paper",
+								account_name: "主 Paper 账户",
+								currency: "CNY",
+								opened_at: "2026-08-31T09:00:00+08:00",
+							},
+						],
+					},
+				}),
+			),
+			http.post("/api/v1/strategies/:id/versions/:version/paper-authorizations", () =>
+				HttpResponse.json(
+					{
+						data: {
+							strategy_id: "seed_etf_industry_rotation",
+							version: 3,
+							authorization_id: "strategy:seed_etf_industry_rotation:v3:paper:test-key-hash",
+						},
+					},
+					{ status: 201 },
+				),
+			),
+		);
+
+		render(<PaperAccountWorkspace asOf="2026-09-02" />, { wrapper: createWrapper() });
+		await user.click(screen.getByRole("tab", { name: "策略交接会话" }));
+		const strategySelect = await screen.findByLabelText("交接策略");
+		await waitFor(() =>
+			expect(strategySelect.querySelector('option[value="seed_etf_industry_rotation"]')).not.toBeNull(),
+		);
+		await user.selectOptions(strategySelect, "seed_etf_industry_rotation");
+		const versionSelect = screen.getByLabelText("交接版本");
+		await waitFor(() => expect(versionSelect.querySelector('option[value="3"]')).not.toBeNull());
+		await user.selectOptions(versionSelect, "3");
+		const accountSelect = screen.getByLabelText("交接 Paper 账户");
+		await waitFor(() => expect(accountSelect.querySelector('option[value="paper-a"]')).not.toBeNull());
+		await user.selectOptions(accountSelect, "paper-a");
+		const actorInput = screen.getByLabelText("策略 Paper 授权人");
+		const reasonInput = screen.getByLabelText("策略 Paper 授权理由");
+		await user.type(actorInput, "browser operator");
+		await user.type(reasonInput, "hand off published version");
+		expect(actorInput).toBeEnabled();
+		await user.click(screen.getByRole("button", { name: "授权此版本进入 Paper" }));
+
+		await screen.findByText(/已授权，授权工件 strategy:seed_etf_industry_rotation:v3:paper:/);
+		// 授权工件固化后授权人与理由不可编辑，且交接入口保持可用（无死区）。
+		expect(actorInput).toBeDisabled();
+		expect(reasonInput).toBeDisabled();
+		expect(screen.getByText(/授权人与理由已随工件固化不可更改/u)).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "创建策略 Paper 会话" })).toBeEnabled();
 	});
 
 	it("labels strategy handoff sessions with honest manual-simulation semantics", async () => {

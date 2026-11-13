@@ -8,8 +8,8 @@ import {
 	createPaperSession,
 	fetchPaperAccountHistory,
 	fetchPaperAccountLedger,
-	fetchPaperSession,
 	fetchPaperAccounts,
+	fetchPaperSession,
 	operatePaperOrder,
 	type PaperExecutionReceipt,
 	type PaperSessionRead,
@@ -23,8 +23,8 @@ import {
 	fetchStrategyHandoffOptions,
 	fetchStrategyVersionOptions,
 	handoffStrategyPaper,
-	strategyVersionEligible,
 	type StrategyVersionOption,
+	strategyVersionEligible,
 } from "../api/strategy-paper";
 import { AccountHistoryPanel } from "./account-history-panel";
 import { AccountIdentityStrip } from "./account-identity-strip";
@@ -142,7 +142,9 @@ function StrategyHandoffOnboarding({ asOf, onWorkspaceSelected }: OnboardingProp
 	});
 	const selectedVersion = versions.data?.find((item) => item.version === version) ?? null;
 	const eligible = selectedVersion !== null && strategyVersionEligible(selectedVersion);
-	const scope = JSON.stringify([strategyId, version, accountId, tradeDate, actor.trim(), reason.trim()]);
+	// 重试身份域与服务端授权 claim 域一致：(策略, 版本, 账户, 交易日)——不含授权人/
+	// 理由（票 775 对抗轴 F2：授权成功后改动这两项曾把已建会话变得不可达）。
+	const scope = JSON.stringify([strategyId, version, accountId, tradeDate]);
 	const authorizationId = retry.current?.scope === scope ? retry.current.authorizationId : undefined;
 
 	async function authorize(): Promise<void> {
@@ -225,7 +227,11 @@ function StrategyHandoffOnboarding({ asOf, onWorkspaceSelected }: OnboardingProp
 				需要独立的授权人与理由，并按意图交易日创建受管会话。
 			</p>
 			{strategies.isError && (
-				<button type="button" className="mt-3 text-xs text-(--color-risk-critical-fg)" onClick={() => void strategies.refetch()}>
+				<button
+					type="button"
+					className="mt-3 text-xs text-(--color-risk-critical-fg)"
+					onClick={() => void strategies.refetch()}
+				>
 					策略列表读取失败，重试
 				</button>
 			)}
@@ -303,6 +309,7 @@ function StrategyHandoffOnboarding({ asOf, onWorkspaceSelected }: OnboardingProp
 						aria-label="策略 Paper 授权人"
 						className={INPUT_CLASS}
 						value={actor}
+						disabled={Boolean(authorizationId)}
 						onChange={(event) => setActor(event.currentTarget.value)}
 					/>
 				</label>
@@ -312,10 +319,16 @@ function StrategyHandoffOnboarding({ asOf, onWorkspaceSelected }: OnboardingProp
 						aria-label="策略 Paper 授权理由"
 						className={INPUT_CLASS}
 						value={reason}
+						disabled={Boolean(authorizationId)}
 						onChange={(event) => setReason(event.currentTarget.value)}
 					/>
 				</label>
 			</div>
+			{authorizationId && (
+				<p className="mt-3 text-xs leading-5 text-(--color-foreground-tertiary)">
+					授权工件已创建，授权人与理由已随工件固化不可更改；如需更换请改变策略/版本/账户/交易日。
+				</p>
+			)}
 			{versions.data && versions.data.length > 0 && !versions.data.some(strategyVersionEligible) && (
 				<p className="mt-3 text-xs leading-5 text-(--color-risk-warning-fg)">
 					该策略没有可交接的已发布版本：draft/review/deprecated 或审查未通过的版本均不能进入 Paper。
@@ -323,8 +336,8 @@ function StrategyHandoffOnboarding({ asOf, onWorkspaceSelected }: OnboardingProp
 			)}
 			{selectedVersion && !eligible && (
 				<p className="mt-3 text-xs leading-5 text-(--color-risk-warning-fg)">
-					所选版本 v{selectedVersion.version}（{versionBadge(selectedVersion)}）未发布，不能交接；
-					请在策略治理面完成 submit→approve→publish 后再试。
+					所选版本 v{selectedVersion.version}（{versionBadge(selectedVersion)}）未发布，不能交接； 请在策略治理面完成
+					submit→approve→publish 后再试。
 				</p>
 			)}
 			<div className="mt-5 flex flex-wrap items-center gap-3">
@@ -497,7 +510,11 @@ function PaperOnboarding({ asOf, onWorkspaceSelected }: OnboardingProps) {
 		<div className="min-h-full bg-(--color-surface-canvas)">
 			<AccountIdentityStrip kind="paper" />
 			<div className="mx-auto max-w-6xl p-6">
-				<div role="tablist" aria-label="Paper 会话模式" className="inline-flex gap-1 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-strip) p-1">
+				<div
+					role="tablist"
+					aria-label="Paper 会话模式"
+					className="inline-flex gap-1 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-strip) p-1"
+				>
 					{(
 						[
 							["manual", "人工条件模拟会话"],

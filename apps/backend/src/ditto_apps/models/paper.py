@@ -8,7 +8,7 @@ from typing import Literal, Self
 
 from ditto_application.paper_contracts import PaperExecutionInfo
 from ditto_kernel.identity import InstrumentId
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ditto_apps.models.account_ledger import (
     CashSnapshotResponse,
@@ -72,6 +72,19 @@ class CreatePaperSessionBody(BaseModel):
     trade_date: date = Field(strict=False)
     idempotency_key: str = Field(min_length=1, max_length=256)
     start_immediately: bool = True
+
+    @field_validator("strategy_id")
+    @classmethod
+    def _reject_governed_prefix(cls, value: str) -> str:
+        # 受管会话身份只能由交接端点铸造（票 775 对抗轴）：自由文本
+        # strategy_id 不得伪造 strategy:/etf-allocation: 保留前缀。
+        for prefix in ("strategy:", "etf-allocation:"):
+            if value.startswith(prefix):
+                raise ValueError(
+                    f"strategy_id 保留前缀 {prefix} 只能由合格交接链创建,"
+                    " 请使用其他标识"
+                )
+        return value
 
 
 class PausePaperSessionBody(BaseModel):

@@ -275,5 +275,14 @@ def test_http_unpublished_version_refusal_is_structured(tmp_path: Path) -> None:
             )
             assert sibling.status_code == 409
             assert sibling.json()["error_code"] == "STRATEGY_PAPER_CONFLICT"
+
+            # 边界拒绝的结构化码原样透传，不重标为家族兜底码（票 775 对抗轴 F3）。
+            overlong = web.post(
+                "/api/v1/strategies/demo-draft/versions/1/paper-authorizations",
+                json=_authorize_body(),
+                headers={"Idempotency-Key": "k" * 129},
+            )
+            assert overlong.status_code == 422, overlong.text
+            assert overlong.json()["error_code"] == "IDEMPOTENCY_KEY_INVALID"
     finally:
         harness.close()
