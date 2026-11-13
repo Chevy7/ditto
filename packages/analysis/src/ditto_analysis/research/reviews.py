@@ -1,0 +1,160 @@
+"""Immutable post-period account reviews bound to evidence identities."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from typing import cast
+
+import orjson
+
+__all__ = ["AccountPeriodReview"]
+
+_SCHEMA_VERSION = 1
+
+_ACCOUNT_KINDS = frozenset({"manual", "paper", "model"})
+
+
+def _text(value: object, *, field_name: str) -> str:
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError(f"{field_name} must be a non-empty unpadded string")
+    return value
+
+
+def _utc(value: object, *, field_name: str) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None:
+        raise ValueError(f"{field_name} must be a timezone-aware datetime")
+    return value.astimezone(UTC)
+
+
+def _plain_date(value: object, *, field_name: str) -> date:
+    if not isinstance(value, date) or isinstance(value, datetime):
+        raise ValueError(f"{field_name} must be a plain calendar date")
+    return value
+
+
+def _account_kind(value: object) -> str:
+    if not isinstance(value, str) or value not in _ACCOUNT_KINDS:
+        raise ValueError("account_kind must be one of manual, paper, model")
+    return value
+
+
+def _session_id(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError("session_id must be a non-empty unpadded string")
+    return value
+
+
+def _evidence_ids(values: object) -> tuple[str, ...]:
+    if not isinstance(values, tuple) or not values:
+        raise ValueError("evidence_ids must be a non-empty tuple")
+    raw_values = cast("tuple[object, ...]", values)
+    ids = tuple(_text(item, field_name="evidence identity") for item in raw_values)
+    if len(set(ids)) != len(ids):
+        raise ValueError("evidence_ids must reference unique evidence")
+    return ids
+
+
+@dataclass(frozen=True, slots=True)
+class AccountPeriodReview:
+    """
+    One saved post-period review of an account window.
+
+    The review pins the exact account window (kind, identity, optional paper
+    session, start/end dates) and cites evidence by its existing identity
+    strings (history result ids, run ids, judgment ids, ...). Evidence content
+    is never copied: reopening reads each identity live, so the saved texts
+    stay bound to the period while the cited sources keep their own records.
+    """
+
+    account_kind: str
+    account_id: str
+    start_date: date
+    end_date: date
+    judgment: str
+    deviation: str
+    improvement: str
+    created_at: datetime
+    evidence_ids: tuple[str, ...]
+    session_id: str | None = None
+    schema_version: int = _SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        """Fail closed on erased windows, evidence, or review texts."""
+        if (
+            type(self.schema_version) is not int
+            or self.schema_version != _SCHEMA_VERSION
+        ):
+            raise ValueError("unsupported Account Period Review schema_version")
+        object.__setattr__(self, "account_kind", _account_kind(self.account_kind))
+        object.__setattr__(
+            self, "account_id", _text(self.account_id, field_name="account_id")
+        )
+        object.__setattr__(
+            self,
+            "start_date",
+            _plain_date(self.start_date, field_name="start_date"),
+        )
+        object.__setattr__(
+            self, "end_date", _plain_date(self.end_date, field_name="end_date")
+        )
+        if self.start_date > self.end_date:
+            raise ValueError("start_date must not be after end_date")
+        object.__setattr__(self, "session_id", _session_id(self.session_id))
+        if self.session_id is not None and self.account_kind != "paper":
+            raise ValueError("session_id is only valid for paper account reviews")
+        object.__setattr__(self, "evidence_ids", _evidence_ids(self.evidence_ids))
+        object.__setattr__(
+            self, "judgment", _text(self.judgment, field_name="judgment")
+        )
+        object.__setattr__(
+            self, "deviation", _text(self.deviation, field_name="deviation")
+        )
+        object.__setattr__(
+            self,
+            "improvement",
+            _text(self.improvement, field_name="improvement"),
+        )
+        object.__setattr__(
+            self, "created_at", _utc(self.created_at, field_name="created_at")
+        )
+
+    @property
+    def canonical_payload(self) -> dict[str, object]:
+        """
+        Return the complete deterministic record preimage.
+
+        created_at stays out of the preimage: one exact user record keeps one
+        identity regardless of when the retry landed, while an edited review is
+        new content and therefore a new entry. The optional paper session rides
+        in the preimage only when present, mirroring NextDayPlan.source_judgment_id.
+        """
+        payload: dict[str, object] = {
+            "schema_version": self.schema_version,
+            "account_kind": self.account_kind,
+            "account_id": self.account_id,
+            "start_date": self.start_date.isoformat(),
+            "end_date": self.end_date.isoformat(),
+            # 证据顺序是记录者组织的举证顺序，按输入原序冻结。
+            "evidence_ids": list(self.evidence_ids),
+            "judgment": self.judgment,
+            "deviation": self.deviation,
+            "improvement": self.improvement,
+        }
+        if self.session_id is not None:
+            payload["session_id"] = self.session_id
+        return payload
+
+    @property
+    def content_hash(self) -> str:
+        """Return the full SHA-256 hash of the canonical record payload."""
+        encoded = orjson.dumps(self.canonical_payload, option=orjson.OPT_SORT_KEYS)
+        return hashlib.sha256(encoded).hexdigest()
+
+    @property
+    def review_id(self) -> str:
+        """Return the stable content-addressed Account Period Review identity."""
+        return f"account-review:sha256:{self.content_hash}"

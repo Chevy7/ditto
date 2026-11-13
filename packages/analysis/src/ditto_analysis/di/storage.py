@@ -24,6 +24,7 @@ from ditto_analysis.storage.sqlite.experiments import (
     SQLiteExperimentWriter,
 )
 from ditto_analysis.storage.sqlite.research import (
+    SQLiteAccountPeriodReviewStore,
     SQLiteNextDayPlanStore,
     SQLiteResearchCaseStore,
     SQLiteResearchCatalogReader,
@@ -160,6 +161,16 @@ class AnalysisStorageProvider(Provider):
     ) -> SQLiteResearchJudgmentStore:
         """Provide append-only Research Judgment persistence."""
         store = SQLiteResearchJudgmentStore(sqlite_client)
+        store.init_schema()
+        return store
+
+    @provide
+    def account_period_review_store(
+        self,
+        sqlite_client: SQLiteClient,
+    ) -> SQLiteAccountPeriodReviewStore:
+        """Provide append-only Account Period Review persistence."""
+        store = SQLiteAccountPeriodReviewStore(sqlite_client)
         store.init_schema()
         return store
 

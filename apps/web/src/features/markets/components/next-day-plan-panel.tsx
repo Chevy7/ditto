@@ -12,6 +12,8 @@ type Props = {
 	readonly defaultObservationDate: string | null;
 	/** 研究判断来源（票 748）：从判断「转入次日计划」链接进入时携带并随保存写入。 */
 	readonly sourceJudgmentId?: string;
+	/** 复盘回程身份（票 778）：从复盘「创建次日计划」进入时携带，保存后可返回原复盘。 */
+	readonly returnReviewId?: string;
 };
 
 const PLANS_KEY = ["next-day-plans"] as const;
@@ -24,8 +26,17 @@ const TEXTAREA_CLASS = `${FIELD_CLASS} resize-none py-2`;
 // 与服务端 DTO 同一格式合同（CreateNextDayPlanBody.source_judgment_id）：
 // 不满足该格式的 ?judgment= 参数视为无来源——不展示、不随保存提交。
 const SOURCE_JUDGMENT_PATTERN = /^research-judgment:sha256:[0-9a-f]{64}$/u;
+// 与服务端复盘身份同一格式合同（AccountReviewResponse.review_id）：
+// 不满足该格式的 ?fromReview= 参数视为无回程目标，不虚构返回链接。
+const RETURN_REVIEW_PATTERN = /^account-review:sha256:[0-9a-f]{64}$/u;
 
-export function NextDayPlanPanel({ ids, resolveEntry, defaultObservationDate, sourceJudgmentId = "" }: Props) {
+export function NextDayPlanPanel({
+	ids,
+	resolveEntry,
+	defaultObservationDate,
+	sourceJudgmentId = "",
+	returnReviewId = "",
+}: Props) {
 	const queryClient = useQueryClient();
 	const [selected, setSelected] = useState<number[]>([]);
 	const [reasons, setReasons] = useState<Record<number, string>>({});
@@ -35,6 +46,8 @@ export function NextDayPlanPanel({ ids, resolveEntry, defaultObservationDate, so
 	const [dateTouched, setDateTouched] = useState(false);
 	// 非法来源参数按缺省处理：不虚构「来源」展示，也不提交注定被拒的载荷。
 	const validSourceJudgmentId = SOURCE_JUDGMENT_PATTERN.test(sourceJudgmentId.trim()) ? sourceJudgmentId.trim() : null;
+	// 复盘回程（票 778）：同一入口与对象保存计划，保存后返回发起复盘。
+	const validReturnReviewId = RETURN_REVIEW_PATTERN.test(returnReviewId.trim()) ? returnReviewId.trim() : null;
 	useEffect(() => {
 		if (!dateTouched && defaultObservationDate) setObservationDate(defaultObservationDate);
 	}, [defaultObservationDate, dateTouched]);
@@ -106,6 +119,22 @@ export function NextDayPlanPanel({ ids, resolveEntry, defaultObservationDate, so
 				<p data-testid="plan-source-judgment" className="break-all text-xs text-(--color-foreground-tertiary)">
 					来源研究判断 <span className="font-mono">{validSourceJudgmentId}</span>
 					<span>（保存的计划将携带此来源）</span>
+				</p>
+			)}
+			{validReturnReviewId && (
+				<p
+					data-testid="plan-return-review"
+					className="flex flex-wrap items-center gap-x-2 gap-y-1 break-all text-xs text-(--color-foreground-tertiary)"
+				>
+					<span>
+						来自复盘 <span className="font-mono">{validReturnReviewId}</span>（计划沿用本入口保存）
+					</span>
+					<a
+						href={`/portfolio/reviews?id=${encodeURIComponent(validReturnReviewId)}`}
+						className="font-medium text-(--color-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
+					>
+						返回复盘
+					</a>
 				</p>
 			)}
 			<label className="block">

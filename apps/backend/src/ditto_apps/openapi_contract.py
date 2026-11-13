@@ -23,6 +23,7 @@ from ditto_apps.api.app_metadata import (
 from ditto_apps.api.maturity import OPENAPI_TAGS, build_maturity_openapi_schema
 from ditto_apps.api.routes import (
     account_ledger,
+    account_review_routes,
     agent_routes,
     backtest,
     capital,
@@ -111,6 +112,7 @@ def _include_contract_router(
 
 _V1_ROUTERS = (
     account_ledger.router,
+    account_review_routes.router,
     agent_routes.router,
     backtest.router,
     capital.router,

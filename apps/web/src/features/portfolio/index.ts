@@ -14,6 +14,8 @@ export { fetchManualAccounts } from "./api/manual-accounts";
 export { fetchPaperAccounts } from "./api/paper-accounts";
 export { tradingKeys } from "./api/query-keys";
 export { AccountIdentityStrip } from "./components/account-identity-strip";
+export { AccountReviewReturnStrip } from "./components/account-review-return-strip";
+export { AccountReviewWorkspace } from "./components/account-review-workspace";
 export { EquityPnlBlock } from "./components/equity-pnl-block";
 export { FillLedgerList } from "./components/fill-ledger-list";
 export { ManualAccountWorkspace } from "./components/manual-account-workspace";

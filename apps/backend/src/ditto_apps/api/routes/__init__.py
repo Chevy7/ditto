@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ditto_apps.api.routes import (
     account_ledger,
+    account_review_routes,
     agent_routes,
     backtest,
     capital,
@@ -35,6 +36,7 @@ from ditto_apps.api.routes import (
 
 __all__ = [
     "account_ledger",
+    "account_review_routes",
     "agent_routes",
     "backtest",
     "capital",

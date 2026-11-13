@@ -301,6 +301,23 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         ),
     ),
     CompositionImportAllowance(
+        path="apps/backend/src/ditto_apps/registry/account_review.py",
+        allowed_modules=frozenset(
+            {
+                "ditto_analysis.research.reviews",
+                "ditto_analysis.storage.sqlite.research",
+            }
+        ),
+        owner="apps AccountPeriodReview composition adapter",
+        reason=(
+            "The composition root converts an Application-owned post-period "
+            "review contract into the isolated Analysis AccountPeriodReview "
+            "domain and binds the Analysis-owned append-only review store to "
+            "the Application persistence ports; ordinary application "
+            "processes never import Analysis.",
+        ),
+    ),
+    CompositionImportAllowance(
         path="apps/backend/src/ditto_apps/registry/fresh_runtime.py",
         allowed_modules=frozenset(
             {

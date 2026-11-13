@@ -83,7 +83,14 @@ export function ASharesPage() {
 }
 
 /** Cross-feature composition for the browser-local watchlist. */
-export function WatchlistPage({ sourceJudgmentId = "" }: { readonly sourceJudgmentId?: string }) {
+export function WatchlistPage({
+	sourceJudgmentId = "",
+	returnReviewId = "",
+}: {
+	readonly sourceJudgmentId?: string;
+	/** 复盘回程身份（票 778）：从复盘「创建次日计划」进入时携带。 */
+	readonly returnReviewId?: string;
+}) {
 	// 名称/代码检索走 metadata 目录（分页拉取，UI 负责按 offset 续载）；
 	// 每个已保存对象按精确身份经现有单对象解析重开。
 	const searchCatalog = async (term: string, offset: number): Promise<MarketCatalog> => {
@@ -132,6 +139,7 @@ export function WatchlistPage({ sourceJudgmentId = "" }: { readonly sourceJudgme
 			resolveEntry={resolveEntry}
 			searchCatalog={searchCatalog}
 			sourceJudgmentId={sourceJudgmentId}
+			returnReviewId={returnReviewId}
 		/>
 	);
 }

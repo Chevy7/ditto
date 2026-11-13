@@ -83,6 +83,13 @@ const FALLBACK_IDENTITY: ManualHistoryQueryIdentity = {
 	ledger_hash: "",
 };
 
+/** 账户期间复盘入口的预填身份（票 778）：账户 + 可选会话 + 本次历史查询。 */
+export type AccountReviewEntryContext = {
+	readonly accountKind: "manual" | "paper" | "model";
+	readonly accountId: string;
+	readonly sessionId?: string | undefined;
+};
+
 /**
  * Shared read-only historical TWR panel for one exact ledger revision.
  *
@@ -97,6 +104,7 @@ export function AccountHistoryPanel({
 	queryKeyFor,
 	fetchHistory,
 	comparisonEntry,
+	reviewContext,
 }: {
 	readonly scopeLabel: string;
 	readonly scopeNote: string;
@@ -109,6 +117,8 @@ export function AccountHistoryPanel({
 		readonly accountId?: string | undefined;
 		readonly sessionId?: string | undefined;
 	} | undefined;
+	/** 提供时在历史结果上渲染「复盘本期间」入口，携带账户+期间+result_id 预填。 */
+	readonly reviewContext?: AccountReviewEntryContext | undefined;
 }) {
 	const [startDate, setStartDate] = useState(shiftDate(asOf, -30));
 	const [endDate, setEndDate] = useState(asOf);
@@ -237,7 +247,9 @@ export function AccountHistoryPanel({
 					</button>
 				</div>
 			)}
-			{historyQuery.data && <AccountHistoryResult history={historyQuery.data} />}
+			{historyQuery.data && (
+				<AccountHistoryResult history={historyQuery.data} reviewContext={reviewContext} />
+			)}
 		</section>
 	);
 }
@@ -250,18 +262,51 @@ export function AccountHistoryPanel({
  */
 export function AccountHistoryResult({
 	history,
+	reviewContext,
 }: {
 	readonly history: Pick<
 		ManualAccountHistory,
-		"result_id" | "method" | "valuation_policy_version" | "points" | "segments" | "risk"
+		| "result_id"
+		| "start_date"
+		| "end_date"
+		| "method"
+		| "valuation_policy_version"
+		| "points"
+		| "segments"
+		| "risk"
 	>;
+	/** 提供时在结果区渲染「复盘本期间」入口（票 778）：带账户+期间+result_id 预填。 */
+	readonly reviewContext?: AccountReviewEntryContext | undefined;
 }) {
 	const curve = firstSegmentCurve(history);
+	// 事后复盘入口（票 778）：本期间+本次重放 result_id 作为预填证据；与
+	// 事前信号复核（/portfolio/review）职责分开。
+	const reviewHref = reviewContext
+		? `/portfolio/reviews?account_kind=${encodeURIComponent(reviewContext.accountKind)}&account_id=${encodeURIComponent(
+				reviewContext.accountId,
+			)}${
+				reviewContext.sessionId ? `&session_id=${encodeURIComponent(reviewContext.sessionId)}` : ""
+			}&start_date=${encodeURIComponent(history.start_date)}&end_date=${encodeURIComponent(
+				history.end_date,
+			)}&evidence=${encodeURIComponent(history.result_id)}`
+		: null;
 	return (
 		<div className="grid gap-4 border-t border-(--color-border-subtle) px-4 py-4">
 			<p className="break-all font-data text-xs text-(--color-foreground-tertiary)">
 				{history.result_id} · {history.method} · {history.valuation_policy_version}
 			</p>
+			{reviewHref && (
+				<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+					<a
+						data-testid={`account-review-entry-${reviewContext?.accountKind}`}
+						href={reviewHref}
+						className="font-medium text-(--color-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
+					>
+						复盘本期间（{history.start_date} ~ {history.end_date}）
+					</a>
+					<span className="text-(--color-foreground-tertiary)">事后保存判断/偏差/改进，引用本次重放身份为证据。</span>
+				</div>
+			)}
 			<AccountHistoryRiskPanel risk={history.risk} />
 			<div className="grid gap-2 md:grid-cols-2 xl:grid-cols-4">
 				{history.segments.map((segment) => (
