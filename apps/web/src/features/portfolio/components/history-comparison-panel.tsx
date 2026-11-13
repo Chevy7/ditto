@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-	LEG_ABSENT_REASON,
 	type ComparisonLegKind,
 	type HistoryComparison,
 	type HistoryComparisonBenchmarkRun,
 	type HistoryComparisonRun,
+	LEG_ABSENT_REASON,
 } from "../api/account-models";
 import { fetchManualAccounts } from "../api/manual-accounts";
 import { fetchPaperAccounts, fetchPaperSessions } from "../api/paper-accounts";
@@ -311,9 +311,7 @@ function ComparisonRunChart({
 }) {
 	// One shared y scale across all legs (anchored at 1) so the normalized
 	// lines stay visually comparable; per-leg scaling would erase the signal.
-	const allValues = kinds.flatMap((kind) =>
-		run.points.map((point) => Number(point.growth[kind])),
-	);
+	const allValues = kinds.flatMap((kind) => run.points.map((point) => Number(point.growth[kind])));
 	// The benchmark joins the shared scale only where it actually has prices;
 	// missing-price days stay explicit gaps instead of being interpolated.
 	const benchmarkValues = (benchmarkRun?.points ?? [])
@@ -358,6 +356,7 @@ function ComparisonRunChart({
 	return (
 		<svg
 			ref={svgRef}
+			className="h-auto w-full"
 			data-testid="history-comparison-chart"
 			role="img"
 			aria-label={`共同段 ${run.start_date} 至 ${run.end_date} 的归一曲线`}
@@ -434,27 +433,18 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 	});
 	const etfStrategyId = etfAllocationId ? `etf-allocation:${etfAllocationId}` : "";
 	const [strategyId, setStrategyId] = useState(
-		restored?.strategy_id ??
-			(etfStrategyId !== "" ? etfStrategyId : focus?.kind === "model" ? focus.id : ""),
+		restored?.strategy_id ?? (etfStrategyId !== "" ? etfStrategyId : focus?.kind === "model" ? focus.id : ""),
 	);
 	const [paperAccountId, setPaperAccountId] = useState(
 		restored?.paper_account_id ??
-			(accountFromETF.startsWith("paper:")
-				? accountFromETF.slice(6)
-				: focus?.kind === "paper"
-					? focus.id
-					: ""),
+			(accountFromETF.startsWith("paper:") ? accountFromETF.slice(6) : focus?.kind === "paper" ? focus.id : ""),
 	);
 	const [paperSessionId, setPaperSessionId] = useState(
 		restored?.paper_session_id ?? new URLSearchParams(window.location.search).get("paperSession") ?? "",
 	);
 	const [manualAccountId, setManualAccountId] = useState(
 		restored?.manual_account_id ??
-			(accountFromETF.startsWith("manual:")
-				? accountFromETF.slice(7)
-				: focus?.kind === "manual"
-					? focus.id
-					: ""),
+			(accountFromETF.startsWith("manual:") ? accountFromETF.slice(7) : focus?.kind === "manual" ? focus.id : ""),
 	);
 	const sessionsQuery = useQuery({
 		queryKey: tradingKeys.paperSessions(paperAccountId || "unselected"),
@@ -829,8 +819,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 			</div>
 			{identity === null && (
 				<p className="px-4 pb-4 text-xs text-(--color-foreground-tertiary)">
-					选择要比较的腿（至少一条）与区间后提交；缺失的腿不阻止已有腿比较。
-					Paper/Manual
+					选择要比较的腿（至少一条）与区间后提交；缺失的腿不阻止已有腿比较。 Paper/Manual
 					账本修订默认由服务端解析并绑定进结果身份，加载后可在腿卡片按显示修订钉住重放。
 				</p>
 			)}
@@ -900,13 +889,13 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 						{comparison.result_id} · {comparison.method} · {comparison.valuation_policy_version} ·{" "}
 						{comparison.comparison_policy_version}
 					</p>
-				{comparison.status === "incomparable" && (
-					<p className="text-xs text-(--color-foreground-secondary)">
-						{comparison.empty_reason === "insufficient_legs"
-							? "只有一条腿参与：共同窗口需要至少两条腿，先在腿卡查看该腿自身事实；补齐第二类账本后即可比较。"
-							: "参与腿在请求区间内没有共同有效估值日，仅可独立查看各自资产。"}
-					</p>
-				)}
+					{comparison.status === "incomparable" && (
+						<p className="text-xs text-(--color-foreground-secondary)">
+							{comparison.empty_reason === "insufficient_legs"
+								? "只有一条腿参与：共同窗口需要至少两条腿，先在腿卡查看该腿自身事实；补齐第二类账本后即可比较。"
+								: "参与腿在请求区间内没有共同有效估值日，仅可独立查看各自资产。"}
+						</p>
+					)}
 					{comparison.benchmark !== null && (
 						<p
 							className="text-xs text-(--color-foreground-secondary)"
@@ -944,31 +933,31 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 					)}
 					{selectedRun !== null && (
 						<>
-						<div className="grid gap-2 md:grid-cols-3">
-							{presentKinds.map((kind) => (
-								<div
-									key={kind}
-									className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2"
-									data-testid={`history-comparison-window-return-${kind}`}
-								>
-									<p className={`text-[11px] ${LEG_TEXT_CLASSES[kind]}`}>{LEG_LABELS[kind]} 共同段收益</p>
-									<p className="mt-1 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
-										{formatWindowReturn(selectedRun.window_returns[kind] ?? null)}
-									</p>
-									<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
-										{selectedRun.start_date} ~ {selectedRun.end_date} · {selectedRun.point_count} 点
-									</p>
-								</div>
-							))}
-						</div>
-						{selectedRun.points.length >= 2 ? (
-							<ComparisonRunChart
-								run={selectedRun}
-								benchmarkRun={selectedBenchmarkRun}
-								svgRef={chartRef}
-								kinds={presentKinds}
-							/>
-						) : (
+							<div className="grid gap-2 md:grid-cols-3">
+								{presentKinds.map((kind) => (
+									<div
+										key={kind}
+										className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2"
+										data-testid={`history-comparison-window-return-${kind}`}
+									>
+										<p className={`text-[11px] ${LEG_TEXT_CLASSES[kind]}`}>{LEG_LABELS[kind]} 共同段收益</p>
+										<p className="mt-1 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
+											{formatWindowReturn(selectedRun.window_returns[kind] ?? null)}
+										</p>
+										<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+											{selectedRun.start_date} ~ {selectedRun.end_date} · {selectedRun.point_count} 点
+										</p>
+									</div>
+								))}
+							</div>
+							{selectedRun.points.length >= 2 ? (
+								<ComparisonRunChart
+									run={selectedRun}
+									benchmarkRun={selectedBenchmarkRun}
+									svgRef={chartRef}
+									kinds={presentKinds}
+								/>
+							) : (
 								<p
 									className="text-xs text-(--color-foreground-tertiary)"
 									data-testid="history-comparison-single-point-note"
@@ -1006,11 +995,11 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 											setExportError("图表尚未渲染，无法导出 PNG");
 											return;
 										}
-									void exportChartPng(svg, comparison, selectedRun, selectedBenchmarkRun, presentKinds).catch(
-										(error: unknown) => {
-											setExportError(String(error));
-										},
-									);
+										void exportChartPng(svg, comparison, selectedRun, selectedBenchmarkRun, presentKinds).catch(
+											(error: unknown) => {
+												setExportError(String(error));
+											},
+										);
 									}}
 								>
 									导出 PNG
@@ -1076,38 +1065,38 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 							</div>
 						</>
 					)}
-				<section aria-label="来源下钻" className="grid gap-2 md:grid-cols-3">
-					{comparison.legs.map((leg) => {
-						const pinned = leg.kind === "paper" ? pinnedPaper : leg.kind === "manual" ? pinnedManual : null;
-						if (leg.empty_reason === LEG_ABSENT_REASON) {
-							// 缺腿占位解释卡（票 777）：说明缺哪类账本、为何不可比。
+					<section aria-label="来源下钻" className="grid gap-2 md:grid-cols-3">
+						{comparison.legs.map((leg) => {
+							const pinned = leg.kind === "paper" ? pinnedPaper : leg.kind === "manual" ? pinnedManual : null;
+							if (leg.empty_reason === LEG_ABSENT_REASON) {
+								// 缺腿占位解释卡（票 777）：说明缺哪类账本、为何不可比。
+								return (
+									<div
+										key={leg.kind}
+										data-testid={`history-comparison-leg-${leg.kind}`}
+										className="rounded-(--radius-sm) border border-dashed border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2"
+									>
+										<p className={`text-[11px] font-semibold ${LEG_TEXT_CLASSES[leg.kind]}`}>{LEG_LABELS[leg.kind]}</p>
+										<p
+											data-testid={`history-comparison-leg-absent-${leg.kind}`}
+											className="mt-1 text-[11px] text-(--color-foreground-secondary)"
+										>
+											{ABSENT_LEG_NOTES[leg.kind]}（empty_reason={LEG_ABSENT_REASON}）
+										</p>
+									</div>
+								);
+							}
 							return (
 								<div
 									key={leg.kind}
 									data-testid={`history-comparison-leg-${leg.kind}`}
-									className="rounded-(--radius-sm) border border-dashed border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2"
+									className="rounded-(--radius-sm) border border-(--color-border-subtle) px-3 py-2"
 								>
 									<p className={`text-[11px] font-semibold ${LEG_TEXT_CLASSES[leg.kind]}`}>{LEG_LABELS[leg.kind]}</p>
-									<p
-										data-testid={`history-comparison-leg-absent-${leg.kind}`}
-										className="mt-1 text-[11px] text-(--color-foreground-secondary)"
-									>
-										{ABSENT_LEG_NOTES[leg.kind]}（empty_reason={LEG_ABSENT_REASON}）
+									<p className="mt-1 break-all font-data text-[11px] text-(--color-foreground-tertiary)">
+										{leg.result_id}
 									</p>
-								</div>
-							);
-						}
-						return (
-							<div
-								key={leg.kind}
-								data-testid={`history-comparison-leg-${leg.kind}`}
-								className="rounded-(--radius-sm) border border-(--color-border-subtle) px-3 py-2"
-							>
-								<p className={`text-[11px] font-semibold ${LEG_TEXT_CLASSES[leg.kind]}`}>{LEG_LABELS[leg.kind]}</p>
-								<p className="mt-1 break-all font-data text-[11px] text-(--color-foreground-tertiary)">
-									{leg.result_id}
-								</p>
-									<p className="mt-1 text-[11px] text-(--color-foreground-secondary)">
+									<p className="mt-1 break-all text-[11px] text-(--color-foreground-secondary)">
 										{leg.point_count} 点 · 缺口 {leg.gap_count} · 分段 {leg.segment_count}
 										{leg.ledger_revision !== null
 											? ` · 账本 ${leg.ledger_revision.event_count}@${leg.ledger_revision.ledger_hash}`

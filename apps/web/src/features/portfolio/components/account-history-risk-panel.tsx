@@ -22,7 +22,7 @@ function twrReasonNote(risk: AccountRisk, single: AccountRisk["segments"][number
 	if (single !== undefined && single.return_count === 0) {
 		return "该段没有可链接的日收益，区间 TWR 不可计算";
 	}
-	return TWR_REASON_LABELS.return_unknown ?? "";
+	return TWR_REASON_LABELS["return_unknown"] ?? "";
 }
 
 function formatPercent(value: string): string {
