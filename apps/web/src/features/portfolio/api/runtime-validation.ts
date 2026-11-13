@@ -1089,8 +1089,11 @@ function parsePaperExecutionReceiptAt(
 			sameValue(fill.trade_date, expected.tradeDate, `${boundary}.fill`, "trade_date");
 	}
 	const ledgerEventId = nullableStringValue(record, "ledger_event_id", boundary);
-	if ((fill === null) !== (ledgerEventId === null)) {
-		throw new RuntimeValidationError(boundary, "ledger_event_id", "fill and ledger event identities must agree");
+	// fill 存在而账本链接为空是服务端一等持久状态（执行已落库、账本写入中断的
+	// 恢复窗口，票 776 页内分诊的核心场景），必须可解析才能渲染「恢复账本缺口」；
+	// 反方向（fill 为空却挂着账本事件）才是真损坏，保持 fail-closed。
+	if (fill === null && ledgerEventId !== null) {
+		throw new RuntimeValidationError(boundary, "ledger_event_id", "ledger event without a fill is corrupt");
 	}
 	return {
 		execution_id: stringValue(record, "execution_id", boundary),

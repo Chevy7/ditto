@@ -759,14 +759,52 @@ describe("PaperAccountWorkspace", () => {
 
 		await screen.findByText("会话分诊");
 		// 读数来自 GET /paper/sessions/{id}：1 笔已入账 + 1 笔推迟（limit_up_no_buy）。
-		expect(screen.getByText(/未执行 1 · 回执丢失 0 · 已入账 1 · 资格拒绝 0 · 日终对账：平衡/u)).toBeInTheDocument();
+		expect(screen.getByText(/未执行 1 · 回执丢失 0 · 已入账 1 · 服务端拒绝 0 · 日终对账：平衡/u)).toBeInTheDocument();
 		expect(screen.getByText("原因：limit_up_no_buy")).toBeInTheDocument();
+		// 下一步文案与草稿键语义一致：成功（含推迟）后已换新键，再次提交是新订单。
 		expect(
 			screen.getByText(
-				/下一步：撮合条件未满足而推迟，未生成成交与账本事件；同一草稿重试按幂等键重放，或修改条件后以新草稿重新提交。/u,
+				/下一步：撮合条件未满足而推迟，未生成成交与账本事件；以相同或修正后的条件再次提交是一笔新订单（可能真实成交），仅响应丢失后的重试按幂等键重放不重复写入。/u,
 			),
 		).toBeInTheDocument();
 		expect(screen.getByText(/日终对账平衡：1\/1 笔成交已入账，账本与执行一一对应。/u)).toBeInTheDocument();
+	});
+
+	it("renders in-page recovery for a durable unledgered fill (missing receipt)", async () => {
+		// 票 776 对抗轴阻断项：fill 已持久化而账本链接为空是服务端一等持久状态，
+		// 运行时校验曾对其抛错使整页变加载失败——恢复按钮与「回执丢失」分诊行
+		// 在最需要页面内自救的状态反而不可达。
+		const filledExecution = sessionRead.executions[0];
+		const deferredExecution = sessionRead.executions[1];
+		if (!filledExecution || !deferredExecution) throw new Error("fixture executions missing");
+		const unledgered: PaperSessionRead = {
+			...sessionRead,
+			executions: [
+				{
+					...filledExecution,
+					ledger_event_id: null,
+				},
+				deferredExecution,
+			],
+			latest_reconciliation: null,
+		};
+		server.use(
+			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: unledgered })),
+			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+		);
+		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
+			wrapper: createWrapper(),
+		});
+
+		await screen.findByText("会话分诊");
+		expect(
+			screen.getByText(/未执行 1 · 回执丢失 1 · 已入账 0 · 服务端拒绝 0 · 日终对账：尚未执行/u),
+		).toBeInTheDocument();
+		expect(screen.getByText("回执丢失")).toBeInTheDocument();
+		expect(
+			screen.getByText(/执行已持久化但账本链接缺失（响应丢失或写入中断）；点上方「恢复账本缺口」补齐/u),
+		).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "恢复账本缺口" })).toBeEnabled();
 	});
 
 	it("keeps the refusal evidence of a refused submission in the triage panel", async () => {
@@ -791,8 +829,8 @@ describe("PaperAccountWorkspace", () => {
 		await screen.findByText("模拟订单");
 		await user.click(screen.getByRole("button", { name: "提交模拟订单" }));
 
-		await screen.findByText("资格拒绝");
-		expect(screen.getByText(/未执行 1 · 回执丢失 0 · 已入账 1 · 资格拒绝 1 · 日终对账：平衡/u)).toBeInTheDocument();
+		await screen.findByText("服务端拒绝");
+		expect(screen.getByText(/未执行 1 · 回执丢失 0 · 已入账 1 · 服务端拒绝 1 · 日终对账：平衡/u)).toBeInTheDocument();
 		// 拒绝证据不吞结构化码：代码与服务端 detail 一并呈现（票 775 词汇）。
 		expect(
 			screen.getByText(/证据：［PAPER_CONFLICT］paper session must be running to execute orders/u),

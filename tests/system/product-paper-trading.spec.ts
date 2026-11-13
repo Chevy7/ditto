@@ -88,11 +88,11 @@ test.describe("real product flow: paper onboarding, order, and readback", () => 
 		await page.getByRole("button", { name: "提交模拟订单" }).click();
 		await expect(page.getByText("订单未成交：limit_up_no_buy")).toBeVisible();
 		await expect(
-			page.getByText(/未执行 1 · 回执丢失 0 · 已入账 0 · 资格拒绝 0 · 日终对账：尚未执行/u),
+			page.getByText(/未执行 1 · 回执丢失 0 · 已入账 0 · 服务端拒绝 0 · 日终对账：尚未执行/u),
 		).toBeVisible();
 		await expect(page.getByText("原因：limit_up_no_buy")).toBeVisible();
 		await expect(
-			page.getByText(/撮合条件未满足而推迟，未生成成交与账本事件；同一草稿重试按幂等键重放，或修改条件后以新草稿重新提交。/u),
+			page.getByText(/撮合条件未满足而推迟，未生成成交与账本事件；以相同或修正后的条件再次提交是一笔新订单（可能真实成交），仅响应丢失后的重试按幂等键重放不重复写入。/u),
 		).toBeVisible();
 
 		// Stage one lost response: the server persists the first submission,
@@ -164,7 +164,7 @@ test.describe("real product flow: paper onboarding, order, and readback", () => 
 		// Triage reads the same server state: one ledgered fill, one deferred
 		// attempt, no missing receipts, no refusals (票 776).
 		await expect(
-			page.getByText(/未执行 1 · 回执丢失 0 · 已入账 1 · 资格拒绝 0 · 日终对账：尚未执行/u),
+			page.getByText(/未执行 1 · 回执丢失 0 · 已入账 1 · 服务端拒绝 0 · 日终对账：尚未执行/u),
 		).toBeVisible();
 
 		// Stage end-of-day reconciliation: the explicit button must reach the
@@ -176,7 +176,7 @@ test.describe("real product flow: paper onboarding, order, and readback", () => 
 			page.getByText(/日终对账平衡：1\/1 笔成交已入账，账本与执行一一对应。/u),
 		).toBeVisible();
 		await expect(
-			page.getByText(/未执行 1 · 回执丢失 0 · 已入账 1 · 资格拒绝 0 · 日终对账：平衡/u),
+			page.getByText(/未执行 1 · 回执丢失 0 · 已入账 1 · 服务端拒绝 0 · 日终对账：平衡/u),
 		).toBeVisible();
 
 		await page.reload({ waitUntil: "networkidle" });
@@ -191,7 +191,7 @@ test.describe("real product flow: paper onboarding, order, and readback", () => 
 		// The triage verdicts survive the reload too: read from the server,
 		// not from in-memory page state (票 776).
 		await expect(
-			page.getByText(/未执行 1 · 回执丢失 0 · 已入账 1 · 资格拒绝 0 · 日终对账：平衡/u),
+			page.getByText(/未执行 1 · 回执丢失 0 · 已入账 1 · 服务端拒绝 0 · 日终对账：平衡/u),
 		).toBeVisible();
 
 		// Stage restart resume: drop the URL identity and return to the
@@ -219,7 +219,7 @@ test.describe("real product flow: paper onboarding, order, and readback", () => 
 		// and its ledger event are exactly one-to-one after the restart.
 		await expect(page.getByText(orderId, { exact: true }).first()).toBeVisible();
 		await expect(
-			page.getByText(/未执行 1 · 回执丢失 0 · 已入账 1 · 资格拒绝 0 · 日终对账：平衡/u),
+			page.getByText(/未执行 1 · 回执丢失 0 · 已入账 1 · 服务端拒绝 0 · 日终对账：平衡/u),
 		).toBeVisible();
 
 		const persisted = await request.get(

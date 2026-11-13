@@ -119,7 +119,7 @@ describe("SessionTriagePanel", () => {
 			/>,
 		);
 
-		expect(screen.getByText(/未执行 2 · 回执丢失 1 · 已入账 1 · 资格拒绝 0 · 日终对账：尚未执行/u)).toBeInTheDocument();
+		expect(screen.getByText(/未执行 2 · 回执丢失 1 · 已入账 1 · 服务端拒绝 0 · 日终对账：尚未执行/u)).toBeInTheDocument();
 		// 每笔执行一行：订单号 + 原因（或成交）+ 分类徽标 + 下一步。
 		expect(screen.getByText("订单 paper-order:filled")).toBeInTheDocument();
 		expect(screen.getByText("订单 paper-order:unledgered")).toBeInTheDocument();
@@ -135,7 +135,7 @@ describe("SessionTriagePanel", () => {
 		// 下一步文案逐类给出可执行指引。
 		expect(screen.getByText(/下一步：执行与账本事件一一对应，无需恢复动作。/u)).toBeInTheDocument();
 		expect(screen.getByText(/点上方「恢复账本缺口」补齐，补齐前新订单 fail closed。/u)).toBeInTheDocument();
-		expect(screen.getByText(/同一草稿重试按幂等键重放，或修改条件后以新草稿重新提交。/u)).toBeInTheDocument();
+		expect(screen.getByText(/以相同或修正后的条件再次提交是一笔新订单（可能真实成交），仅响应丢失后的重试按幂等键重放不重复写入。/u)).toBeInTheDocument();
 		expect(screen.getByText(/按原因修正数量或持仓后，以新草稿重新提交。/u)).toBeInTheDocument();
 		// 日终对账行：未执行状态给出运行指引。
 		expect(screen.getByText(/日终对账尚未执行；收盘后点上方「日终对账」核验成交与账本一一对应。/u)).toBeInTheDocument();
@@ -167,7 +167,7 @@ describe("SessionTriagePanel", () => {
 			/>,
 		);
 
-		expect(screen.getByText(/未执行 0 · 回执丢失 0 · 已入账 1 · 资格拒绝 1 · 日终对账：平衡/u)).toBeInTheDocument();
+		expect(screen.getByText(/未执行 0 · 回执丢失 0 · 已入账 1 · 服务端拒绝 1 · 日终对账：平衡/u)).toBeInTheDocument();
 		expect(screen.getByText("订单 paper-order:refused")).toBeInTheDocument();
 		expect(screen.getByText(/证据：［PAPER_CONFLICT］/u)).toBeInTheDocument();
 		expect(
@@ -246,6 +246,6 @@ describe("SessionTriagePanel", () => {
 			/>,
 		);
 		expect(screen.getByText("尚无执行记录；分诊从第一笔提交开始。")).toBeInTheDocument();
-		expect(screen.getByText(/未执行 0 · 回执丢失 0 · 已入账 0 · 资格拒绝 0 · 日终对账：尚未执行/u)).toBeInTheDocument();
+		expect(screen.getByText(/未执行 0 · 回执丢失 0 · 已入账 0 · 服务端拒绝 0 · 日终对账：尚未执行/u)).toBeInTheDocument();
 	});
 });

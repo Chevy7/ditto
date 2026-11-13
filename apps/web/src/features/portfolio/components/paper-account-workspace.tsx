@@ -1200,7 +1200,7 @@ export function PaperAccountWorkspace({
 	const [selectedExecutionId, setSelectedExecutionId] = useState<string>();
 	const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 	// 最近一次提交被服务端拒绝的证据（HTTP 4xx，未写入执行记录）；会话分诊
-	// 面板用它呈现「资格拒绝」的原因与下一步（票 776）。成功提交即清除。
+	// 面板用它呈现「服务端拒绝」的原因与下一步（票 776）。成功提交即清除。
 	const [refusal, setRefusal] = useState<PaperRefusalEvidence | null>(null);
 	const info = (text: string) => setMessage({ kind: "info", text });
 	const failure = (error: unknown) => setMessage({ kind: "error", text: errorMessage(error) });

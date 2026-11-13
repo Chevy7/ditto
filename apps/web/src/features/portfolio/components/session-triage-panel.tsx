@@ -1,7 +1,7 @@
 import type { PaperExecutionReceipt, PaperReconciliation, PaperSessionRead } from "../api/paper-accounts";
 
 /**
- * 会话分诊：把「未执行 / 已写账但回执丢失 / 资格拒绝」三类证据在页面内
+ * 会话分诊：把「未执行 / 已写账但回执丢失 / 服务端拒绝」三类证据在页面内
  * 给出原因与下一步，不靠命令行救援（票 776）。
  *
  * 分类只读服务端字段（fill / ledger_event_id / reality_status / reason），
@@ -57,7 +57,7 @@ function executionNextStep(category: PaperTriageCategory, governedEtf: boolean):
 	}
 	return governedEtf
 		? "撮合条件未满足而推迟；执行由 ETF 交接链写入，重试与修正回 ETF 配置复盘执行。"
-		: "撮合条件未满足而推迟，未生成成交与账本事件；同一草稿重试按幂等键重放，或修改条件后以新草稿重新提交。";
+		: "撮合条件未满足而推迟，未生成成交与账本事件；以相同或修正后的条件再次提交是一笔新订单（可能真实成交），仅响应丢失后的重试按幂等键重放不重复写入。";
 }
 
 function refusalNextStep(governedEtf: boolean, sessionStatus: PaperSessionRead["session"]["status"]): string {
@@ -124,11 +124,11 @@ export function SessionTriagePanel({
 			<header className="border-b border-(--color-border-subtle) px-4 py-3">
 				<h2 className="text-sm font-semibold text-(--color-foreground)">会话分诊</h2>
 				<p className="mt-1 text-xs leading-5 text-(--color-foreground-tertiary)">
-					区分未执行、已写账但回执丢失与资格拒绝并给出下一步；读数全部来自会话读取，动作复用上方会话控制按钮。
+					区分未执行、已写账但回执丢失与服务端拒绝并给出下一步；读数全部来自会话读取，动作复用上方会话控制按钮。
 				</p>
 				{/* 摘要行不占用 status/alert 角色：操作反馈的消息条是唯一权威状态面。 */}
 				<p className="mt-2 font-data text-xs text-(--color-foreground-secondary)">
-					未执行 {notExecuted} · 回执丢失 {counts.missing} · 已入账 {counts.ledgered} · 资格拒绝{" "}
+					未执行 {notExecuted} · 回执丢失 {counts.missing} · 已入账 {counts.ledgered} · 服务端拒绝{" "}
 					{refusal === null ? 0 : 1} · 日终对账：{EOD_SUMMARY_LABEL[status]}
 				</p>
 			</header>
@@ -177,7 +177,7 @@ export function SessionTriagePanel({
 								</p>
 							</div>
 							<span className="shrink-0 rounded-full border border-(--color-risk-critical-fg) px-2 py-0.5 font-data text-xs text-(--color-risk-critical-fg)">
-								资格拒绝
+								服务端拒绝
 							</span>
 						</div>
 						<p className="mt-1.5 text-[11px] leading-5 text-(--color-foreground-secondary)">
