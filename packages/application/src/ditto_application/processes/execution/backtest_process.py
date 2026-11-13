@@ -287,6 +287,8 @@ class BacktestServiceOptions:
         restore_runtime_state: 已解析的 checkpoint runtime-state
         portfolio_constructor: 策略候选组合之后的显式组合构造 port
         risk_runtime: application 提供的连续风控运行时
+        frozen_inputs_release: 运行结束时回收冻结输入 scratch 物化的回调
+            (None = 无冻结物化)
 
     """
 
@@ -309,6 +311,7 @@ class BacktestServiceOptions:
     restore_runtime_state: BacktestRuntimeStateSnapshot | None = None
     portfolio_constructor: PortfolioConstructor | None = None
     risk_runtime: BacktestRiskRuntime | None = None
+    frozen_inputs_release: Callable[[], None] | None = None
 
 
 def _assert_resume_hash(*, label: str, expected: str, actual: str) -> None:
@@ -379,10 +382,8 @@ class BacktestService:
 
     def release_frozen_inputs(self) -> None:
         """运行结束后释放冻结 provider 的 scratch 物化（幂等，无则 no-op）。"""
-        provider = getattr(self._data_feed, "provider", None)
-        release = getattr(provider, "release", None)
-        if release is not None:
-            release()
+        if self._options.frozen_inputs_release is not None:
+            self._options.frozen_inputs_release()
 
     def run(self) -> BacktestReport:
         """

@@ -71,7 +71,7 @@ class FreezeScratchLayout:
         return self.root / f"freeze-{run_id}"
 
 
-def _peak_rss_bytes() -> int:
+def peak_rss_bytes() -> int:
     """进程高水位 RSS（字节）；macOS ru_maxrss 单位是字节，Linux 是 KB."""
     raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return raw if sys.platform == "darwin" else raw * 1024
@@ -172,7 +172,7 @@ class FrozenHistoryProvider:
         self, dataset: str, progress: str, rows_frozen: int
     ) -> None:
         """Fail closed at the RSS watermark before the OS terminates the worker."""
-        peak = _peak_rss_bytes()
+        peak = peak_rss_bytes()
         if peak <= self._rss_budget_bytes:
             return
         raise AppBuilderError(
@@ -781,7 +781,7 @@ class FrozenHistoryProvider:
                 grid.height,
                 resolved.height,
                 time.monotonic() - started,
-                _peak_rss_bytes() / 1024**3,
+                peak_rss_bytes() / 1024**3,
                 str(spill_dir is not None).lower(),
             )
         return selection

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 
@@ -488,6 +489,7 @@ class PublishedBacktestRuntime:
     compiled_expressions: CompiledExpressions | None = None
     rule_provider: InstrumentRuleProvider | None = None
     slippage_model: SlippageModel | None = None
+    frozen_inputs_release: Callable[[], None] | None = None
 
 
 def _resolve_backtest_catalog_request(
@@ -903,6 +905,9 @@ class BacktestRuntimeBuilder:
             compiled_expressions=runtime.compiled_expressions,
             rule_provider=rule_provider,
             slippage_model=resolved_slippage,
+            frozen_inputs_release=historical_provider.release
+            if historical_provider is not None
+            else None,
         )
 
     def _resolve_historical_members(
@@ -1309,6 +1314,7 @@ class StrategyServiceFactory:
             resolved_options,
             rule_provider=runtime.rule_provider,
             slippage_model=runtime.slippage_model or resolved_options.slippage_model,
+            frozen_inputs_release=runtime.frozen_inputs_release,
         )
         if resolved_options.fee_model is None:
             resolved_options = replace(
@@ -1383,6 +1389,7 @@ class StrategyServiceFactory:
             lineage_recorder=options.lineage_recorder or self._lineage_recorder,
             allow_experimental_data=options.allow_experimental_data,
             restore_runtime_state=options.restore_runtime_state,
+            frozen_inputs_release=options.frozen_inputs_release,
         )
 
     @staticmethod

@@ -17,7 +17,6 @@ cache/scratch 隔离在 worktree .cache/ 下，不动真实根内容。
 from __future__ import annotations
 
 import argparse
-import resource
 import sys
 import time
 from collections.abc import Iterator, Mapping
@@ -27,7 +26,10 @@ from typing import Protocol
 
 import orjson
 import polars as pl
-from ditto_application.builders.frozen_history import FrozenHistoryProvider
+from ditto_application.builders.frozen_history import (
+    FrozenHistoryProvider,
+    peak_rss_bytes,
+)
 from ditto_application.builders.historical_members import (
     freeze_membership_intervals,
     freeze_roster,
@@ -48,12 +50,6 @@ class _Container(Protocol):
     """The two frozen-lane dependencies this benchmark resolves from the container."""
 
     def get(self, key: type, /) -> object: ...
-
-
-def _peak_rss_bytes() -> int:
-    """进程高水位 RSS（字节）；macOS ru_maxrss 单位是字节，Linux 是 KB."""
-    raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return raw if sys.platform == "darwin" else raw * 1024
 
 
 def _roster_id_map(roster: Iterator[Mapping[str, object]]) -> dict[str, InstrumentId]:
@@ -143,7 +139,7 @@ def _freeze_lane(
         "scratch_bytes": sum(
             path.stat().st_size for path in scratch_root.rglob("*") if path.is_file()
         ),
-        "peak_rss_bytes": _peak_rss_bytes(),
+        "peak_rss_bytes": peak_rss_bytes(),
         "elapsed_s": {key: round(value, 2) for key, value in marks},
         "query_samples": sampled,
         "sources_verified": len(provider.sources),
