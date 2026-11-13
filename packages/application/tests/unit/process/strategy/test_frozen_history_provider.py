@@ -1028,6 +1028,17 @@ def test_legacy_declaration_snapshots_without_optional_columns_freeze_with_defau
     assert conversion.odd_lot_remainder == ""
 
 
+@pytest.mark.parametrize("drift", [2.9, "2"])
+def test_non_integer_declared_drift_fails_closed_at_the_freeze_boundary(drift):
+    """留存快照里的漂移量子不是整数时拒绝，不静默截断（与 checkpoint 边界同强度）。"""
+    frame = _conversion_frame(ratio=2.0).with_columns(
+        pl.lit(drift).alias("factor_drift_quanta")
+    )
+    provider, _, _ = _provider(etf_share_conversions=frame)
+    with pytest.raises(AppBuilderError, match="non-integer factor_drift_quanta"):
+        provider.freeze_share_conversions(start="2024-06-30", end="2024-07-05")
+
+
 def test_declared_drift_reaches_the_execution_factor_guard():
     """声明帧（factor_drift_quanta=2）→ 冻结 → ordinary_market_transform 生效。
 

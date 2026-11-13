@@ -433,6 +433,72 @@ def test_floor_conversion_checkpoint_round_trip_and_legacy_payload_stability():
         )
 
 
+def _floor_conversion_account(quantity: int, available: int):
+    from ditto_portfolio.accounting.conversions import ShareConversion
+
+    conversion = ShareConversion(
+        InstrumentId(1),
+        date(2020, 6, 3),
+        0.28032483,
+        date(2020, 5, 28),
+        "config:etf-share-conversions:snap",
+        odd_lot_rounding="floor_to_integer",
+        odd_lot_remainder="fund_property",
+    )
+    account = Account(
+        cash=CashBook(5000, 5000, 0),
+        positions={
+            InstrumentId(1): Position(
+                InstrumentId(1), quantity, available, 2.243, quantity * 2.243, 0, 0, 0
+            )
+        },
+        conversions=(conversion,),
+    )
+    brokerage = BacktestBrokerage(
+        account=account,
+        order_book=OrderBook(journal=InMemoryOrderEventJournal()),
+    )
+    return account, brokerage
+
+
+def test_floor_conversion_rejects_frozen_buckets_that_drift_from_the_account():
+    """跨折算晨的冻结桶逐桶 floor 与账户差额错位时 fail-closed，不锁死份额。"""
+    _, brokerage = _floor_conversion_account(quantity=100, available=60)
+    # 桶在折算次日才到期（settlement_cycle >= 2 的形态），晨间解冻不释放。
+    brokerage.restore_settlement_state(
+        BacktestSettlementStateSnapshot(
+            frozen_quantities=(
+                BacktestFrozenQuantitySnapshot(InstrumentId(1), "2020-06-04", 40),
+            )
+        )
+    )
+    # 账户：floor(28.03)=28、floor(16.82)=16 → 冻结 12；桶 floor(11.21)=11。
+    with pytest.raises(ValueError, match="frozen settlement quantities inconsistent"):
+        brokerage.settle("2020-06-03")
+
+
+def test_floor_conversion_scales_frozen_buckets_that_match_the_account():
+    """桶与账户差额一致时照常缩放（对照组）。"""
+    account, brokerage = _floor_conversion_account(quantity=200, available=100)
+    brokerage.restore_settlement_state(
+        BacktestSettlementStateSnapshot(
+            frozen_quantities=(
+                BacktestFrozenQuantitySnapshot(InstrumentId(1), "2020-06-04", 100),
+            )
+        )
+    )
+    # floor(56.06)=56、floor(28.03)=28 → 冻结 28；桶 floor(28.03)=28。
+    brokerage.settle("2020-06-03")
+    position = account.positions[InstrumentId(1)]
+    assert (position.quantity, position.available_quantity) == (56, 28)
+    snapshot = brokerage.get_settlement_state_snapshot()
+    assert [(f.settle_date, f.quantity) for f in snapshot.frozen_quantities] == [
+        ("2020-06-04", 28)
+    ]
+    brokerage.settle("2020-06-04")
+    assert account.positions[InstrumentId(1)].available_quantity == 56
+
+
 def test_conflicting_conversion_checkpoint_fails_closed():
     from ditto_portfolio.accounting.conversions import ShareConversion
 

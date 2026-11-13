@@ -272,12 +272,26 @@ class FifoTradeBuilder:
                 or current < conversion.effective_date
             ):
                 continue
-            for entry in self._open.get(conversion.instrument_id, ()):
-                entry.remaining_quantity = conversion.converted(
-                    entry.remaining_quantity
-                )
-                entry.original_quantity = conversion.converted(entry.original_quantity)
-                entry.entry_price /= conversion.ratio
+            queue = self._open.get(conversion.instrument_id)
+            if queue:
+                surviving: deque[_OpenEntry] = deque()
+                for entry in queue:
+                    entry.remaining_quantity = conversion.converted(
+                        entry.remaining_quantity
+                    )
+                    entry.original_quantity = conversion.converted(
+                        entry.original_quantity
+                    )
+                    entry.entry_price /= conversion.ratio
+                    # floor 折算把整条 entry 取整为 0：按公告归基金财产，如实
+                    # 移除（与 account 侧零 lot 移除一致）。滞留的零 entry 会
+                    # 破坏 restore 校验并让后续卖出匹配到 0 份。
+                    if entry.remaining_quantity > 0:
+                        surviving.append(entry)
+                if surviving:
+                    self._open[conversion.instrument_id] = surviving
+                else:
+                    del self._open[conversion.instrument_id]
             self._applied_conversions.add(conversion.identity)
 
     def get_open_trades(self) -> tuple[TradeRecord, ...]:
@@ -550,11 +564,20 @@ class FlatToFlatTradeBuilder:
                 continue
             acc = self._accumulators.get(conversion.instrument_id)
             if acc is not None and acc.net_quantity > 0:
-                acc.net_quantity = conversion.converted(acc.net_quantity)
-                acc.buy_quantity = conversion.converted(acc.buy_quantity)
-                # Proceeds are CNY and unchanged; scaling sold quantity keeps
-                # exit_vwap on the post-conversion share scale.
-                acc.sell_quantity = conversion.converted(acc.sell_quantity)
+                net = conversion.converted(acc.net_quantity)
+                if net == 0:
+                    # 整仓折后不足 1 份：残值按公告归基金财产，周期如实关闭。
+                    # 滞留的零净仓累计器会破坏 restore 校验，并让下一周期
+                    # 继承旧周期的买入成本与份额。
+                    del self._accumulators[conversion.instrument_id]
+                else:
+                    acc.net_quantity = net
+                    acc.buy_quantity = conversion.converted(acc.buy_quantity)
+                    # Proceeds are CNY and unchanged; the sold quantity moves
+                    # to the post-conversion share scale. It is derived, not
+                    # floored independently: three separate floors can break
+                    # net == buy - sell.
+                    acc.sell_quantity = acc.buy_quantity - net
             self._applied_conversions.add(conversion.identity)
 
     def get_open_trades(self) -> tuple[TradeRecord, ...]:

@@ -184,9 +184,31 @@ class BacktestBrokerage:
         by_date = self._frozen_quantities.get(conversion.instrument_id)
         if not by_date:
             return
-        self._frozen_quantities[conversion.instrument_id] = {
+        scaled = {
             settle_date: conversion.converted(quantity)
             for settle_date, quantity in by_date.items()
+        }
+        # 逐桶 floor 与账户 quantity/available 各自 floor 的差额可能错位
+        # （floor 只会少解锁），份额会被永久锁死。晨间解冻先于折算，桶非空
+        # 意味着 settlement_cycle >= 2，现有声明均为 0/1。
+        # shortcut: 错位即 fail-closed；出现真实 cycle>=2 声明时改为按账户
+        # 差额用最大余数分配各桶。
+        position = self._account.get_view().positions.get(conversion.instrument_id)
+        frozen = (
+            position.quantity - position.available_quantity
+            if position is not None
+            else 0
+        )
+        if sum(scaled.values()) != frozen:
+            raise ValueError(
+                "frozen settlement quantities inconsistent after conversion: "
+                + f"{conversion.identity} (buckets {sum(scaled.values())}, "
+                + f"account {frozen})"
+            )
+        self._frozen_quantities[conversion.instrument_id] = {
+            settle_date: quantity
+            for settle_date, quantity in scaled.items()
+            if quantity > 0
         }
 
     def get_order_book(self) -> OrderBookReadOnly:
