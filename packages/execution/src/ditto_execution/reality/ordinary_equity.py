@@ -516,14 +516,14 @@ def _conversion_factor_matches(
     row: Mapping[str, object],
     conversion_ratio: float,
     factor_quantum: float,
-    drift_quanta: int = 0,
+    factor_drift_quanta: int = 0,
 ) -> bool:
     """
     Reconcile a declared share conversion against the factor jump.
 
     The declared ratio is the authority; the fund_adj jump only verifies it
     within the source's four-decimal precision. Never the reverse. A
-    declaration may carry ``drift_quanta`` (票 local-003) for verified events
+    declaration may carry ``factor_drift_quanta`` (票 local-003) for verified events
     whose provider factor sequence itself embeds rounding drift — each
     declared quantum widens the envelope by exactly one source quantum, so
     an undeclared declaration keeps the strict half-quantum-per-side bound.
@@ -533,8 +533,8 @@ def _conversion_factor_matches(
         isfinite(conversion_ratio)
         and conversion_ratio > 0
         and conversion_ratio != 1
-        and type(drift_quanta) is int
-        and drift_quanta >= 0
+        and type(factor_drift_quanta) is int
+        and factor_drift_quanta >= 0
         and isinstance(previous, (int, float))
         and isfinite(previous)
         and previous > 0
@@ -544,7 +544,8 @@ def _conversion_factor_matches(
     ):
         return False
     tolerance = (
-        factor_quantum * (1 + conversion_ratio) / 2 + drift_quanta * factor_quantum
+        factor_quantum * (1 + conversion_ratio) / 2
+        + factor_drift_quanta * factor_quantum
     )
     return abs(current - previous * conversion_ratio) <= tolerance
 
@@ -557,7 +558,7 @@ def ordinary_execution_fields(
     cash_dividend: float | None = None,
     share_ratio: float = 0.0,
     conversion_ratio: float = 0.0,
-    conversion_drift_quanta: int = 0,
+    factor_drift_quanta: int = 0,
 ) -> dict[str, float | bool | None]:
     """Validate daily execution state and derive verified ETF price bands."""
     definition, rule, _ = rules
@@ -573,7 +574,7 @@ def ordinary_execution_fields(
         definition.asset_class != "stock"
         and conversion_ratio != 0
         and _conversion_factor_matches(
-            row, conversion_ratio, factor_quantum, conversion_drift_quanta
+            row, conversion_ratio, factor_quantum, factor_drift_quanta
         )
     )
     if (

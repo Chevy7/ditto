@@ -345,7 +345,7 @@ def test_declared_drift_quanta_widen_tolerance_per_declaration_only():
         rules,
         start_date="2021-04-12",
         conversion_ratio=2.0,
-        conversion_drift_quanta=2,
+        factor_drift_quanta=2,
     )
     assert fields["is_suspended"] is False
     assert fields["limit_up"] == pytest.approx(3.706 * 1.1, abs=0.0005)
@@ -387,7 +387,7 @@ def test_source_announcement_conflict_magnitudes_stay_refused_with_drift():
                 rules,
                 start_date=str(row["trade_date"]),
                 conversion_ratio=ratio,
-                conversion_drift_quanta=2,
+                factor_drift_quanta=2,
             )
 
 
@@ -400,5 +400,5 @@ def test_negative_drift_never_explains_a_jump():
             rules,
             start_date="2021-04-12",
             conversion_ratio=2.0,
-            conversion_drift_quanta=-1,
+            factor_drift_quanta=-1,
         )

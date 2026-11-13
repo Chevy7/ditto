@@ -265,7 +265,7 @@ def ordinary_market_transform(
                             conversion_ratio=conversion.ratio
                             if conversion is not None
                             else 0.0,
-                            conversion_drift_quanta=(
+                            factor_drift_quanta=(
                                 conversion.factor_drift_quanta
                                 if conversion is not None
                                 else 0

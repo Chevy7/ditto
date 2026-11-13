@@ -83,6 +83,9 @@ def _conversion(payload: object) -> ShareConversion:
         source_ticker=payload_str(row, "source_ticker"),
         rounding_note=payload_str(row, "rounding_note"),
         # 票 local-003 可选字段：存量 checkpoint 缺列时按缺省值恢复。
+        # 分界：缺省值与「字段不存在时的既有行为」逐位等价（0 漂移/无碎份
+        # 规则）且序列化端同步省略缺省值、state_hash 不漂移时才可回填；
+        # 缺省会改变语义的字段必须走 payload 版本标记（见 _event 裁决）。
         factor_drift_quanta=_optional_int(row, "factor_drift_quanta"),
         odd_lot_rounding=_optional_str(row, "odd_lot_rounding"),
         odd_lot_remainder=_optional_str(row, "odd_lot_remainder"),

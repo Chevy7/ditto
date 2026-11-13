@@ -94,6 +94,11 @@ class ShareConversion:
         return int(shares)
 
     @property
+    def floors_odd_lots(self) -> bool:
+        """The holder's total floors to whole shares (announced odd-lot rule)."""
+        return self.odd_lot_rounding in _ODD_LOT_ROUNDING_RULES
+
+    @property
     def identity(self) -> str:
         """One conversion per security and effective date; conflicts rejected."""
         return f"{self.instrument_id}:{self.effective_date.isoformat()}"

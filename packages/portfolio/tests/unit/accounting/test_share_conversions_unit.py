@@ -318,6 +318,26 @@ def test_fractional_floor_conversion_accounts_without_holder_cash() -> None:
     assert account.get_view().positions[_IID].quantity == 28
 
 
+def test_floor_conversion_below_one_share_removes_the_position() -> None:
+    """整仓折后不足 1 份：全部舍去归基金财产，持仓移除而不是除零。"""
+    account = Account(
+        cash=CashBook(10_000, 10_000, 0), conversions=(_floor_conversion(),)
+    )
+    trade(account, "2015-04-10", OrderSide.BUY, 3, 2.243)
+    cash_before = account.get_view().cash.available
+    account.settle_dividends("2015-04-15")
+    assert account.apply_share_conversions("2015-04-15") == (_floor_conversion(),)
+    view = account.get_view()
+    assert _IID not in view.positions  # floor(3 × 0.28032483) == 0
+    assert view.cash.available == cash_before  # 无现金腿
+    entry = view.dividends.entries[-1]
+    assert (entry.kind, entry.amount, entry.quantity) == ("share_conversion", 0.0, -3)
+    assert not [lot for lot in account._dividends.lots if lot.instrument_id == _IID]
+    # 账本可重放：已记账的折算不再触发，日终结账不因空仓报错。
+    assert account.apply_share_conversions("2015-04-15") == ()
+    account.close_dividend_day("2015-04-15")
+
+
 def test_floor_rule_lots_reconcile_to_the_holder_total_by_largest_remainder() -> None:
     """登记机构按持有人总额取整；lot 用最大余数法补齐，总额不变。"""
     account = Account(

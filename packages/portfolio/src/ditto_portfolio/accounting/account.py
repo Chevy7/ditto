@@ -41,7 +41,7 @@ def _converted_lots(
     broken toward the earlier acquisition. Without a rule the historical
     whole-multiple semantics (and its fail-closed refusal) are unchanged.
     """
-    if conversion.odd_lot_rounding != "floor_to_integer":
+    if not conversion.floors_odd_lots:
         return [
             replace(lot, quantity=conversion.converted(lot.quantity))
             if lot.instrument_id == conversion.instrument_id
@@ -324,7 +324,11 @@ class Account:
                 )
             )
             lots = _converted_lots(lots, conversion)
-            if held is not None:
+            if held is not None and quantity == 0:
+                # 折算后整仓不足 1 份：全部舍去归基金财产（公告规则），
+                # 持仓如实移除——与全额卖出同构，不留零份额幻影仓位。
+                del positions[conversion.instrument_id]
+            elif held is not None:
                 positions[conversion.instrument_id] = replace(
                     held,
                     quantity=quantity,
