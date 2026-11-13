@@ -282,11 +282,11 @@ export function ManualStatementImportPanel({
 												<>
 													<td className="px-2 py-2 font-semibold">{EVENT_LABELS[row.eventType] ?? row.eventType}</td>
 													<td className="px-2 py-2 font-data">{row.tradeDate}</td>
-													<td className="px-2 py-2 font-data tabular-nums">{row.grossAmount}</td>
-													<td className="px-2 py-2 font-data tabular-nums">
+													<td className="px-2 py-2 text-right font-data tabular-nums">{row.grossAmount}</td>
+													<td className="px-2 py-2 text-right font-data tabular-nums">
 														{row.fees} / {row.tax}
 													</td>
-													<td className="px-2 py-2 font-data tabular-nums">{row.quantity}</td>
+													<td className="px-2 py-2 text-right font-data tabular-nums">{row.quantity}</td>
 													<td className="px-2 py-2 font-data">{row.instrumentId === null ? "—" : row.instrumentId}</td>
 													<td className="px-2 py-2">
 														{duplicate === undefined ? (
