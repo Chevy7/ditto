@@ -62,7 +62,7 @@ GitHub 账号封禁期间的本地交付模式交接：所有合并走本地 mai
 3. **立票清单（已全量落本地票 `local-tickets/`；2026-11-13 用户批量裁决已写入票内，GitHub 恢复后转录时裁决随票携带——裁决关闭项转录为带裁决记录的已关票或不立）**：
    - [local-001](local-tickets/local-001.md) 深市登记日==除息日 · **已裁决：引擎支持同日语义**（待实施·高，解除 #767/#768 阻断）
    - [local-002](local-tickets/local-002.md) 全市场×十年冻结内存工程（已实施待验收·中，2026-11-14：真实根峰值 RSS 2.28GiB/19 分钟完整冻结、#766 第五次提交解除静默终止、阻断移交给 dividend 申报史缺证——证据见 research-2014-766-768/freeze-memory-benchmark-2026-11-14.md）
-   - [local-003](local-tickets/local-003.md) 数据缺口四项（待实施·中；第 4 项 2016 前 stock_status 先探源定量级再定）
+   - [local-003](local-tickets/local-003.md) 数据缺口四项（已实施待验收·中，2026-11-14：①521021/512100 源-公告矛盾裁决维持 fail-closed（ADR 0016，源因子=价格连续性比例、楔子=事件日溢价/折价，探源确认未更正）；②159901 漂移容差按声明逐条 factor_drift_quanta=2（ADR 0017）；③510500 碎份会计按公告「舍去计入基金财产」实现 floor 语义+无现金腿、比例改公告精确值 0.28032483（ADR 0017）；④pre-2016 stock_status 裁决改写：#791 后源实测可服务（2,4xx-2,8xx 行/日），缺口=留存快照，补数依赖 local-012（ADR 0018）——证据见 research-2014-766-768/local-003-data-gaps-2026-11-14.md）
    - [local-004](local-tickets/local-004.md) 已更正原事件再冲正 UI 入口 · **已裁决：UI 入口+守卫**（待实施·中）
    - [local-005](local-tickets/local-005.md) Paper 回执补 market.source 逐单来源（待实施·低）
    - [local-006](local-tickets/local-006.md) 策略信号建议面板 · **已裁决：信号建议面板（人工逐笔确认），不做全自动**（待实施·大；日用频率 #779 复核）
