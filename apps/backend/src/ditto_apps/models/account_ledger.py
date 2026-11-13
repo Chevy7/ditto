@@ -14,6 +14,7 @@ __all__ = [
     "AccountEventResponse",
     "AccountLedgerResponse",
     "AccountResponse",
+    "CashFlowDecompositionResponse",
     "CashSnapshotResponse",
     "CorrectManualEventBody",
     "CreateManualAccountBody",
@@ -250,6 +251,32 @@ class PortfolioSnapshotResponse(BaseModel):
     valuation_complete: bool
 
 
+class CashFlowDecompositionResponse(BaseModel):
+    """
+    Cash-source decomposition of one exact ledger replay (票 771).
+
+    External funding, standalone fee/tax events, interest/dividend income,
+    and trade net cash are bucketed separately and tied out against the
+    snapshot cash; investment P&L is intentionally not part of any bucket.
+    """
+
+    model_config = _RESPONSE_CONFIG
+
+    opening_cash: Decimal
+    external_inflows: Decimal
+    external_outflows: Decimal
+    fees: Decimal
+    taxes: Decimal
+    interest: Decimal
+    dividends: Decimal
+    trade_net_cash: Decimal
+    security_transfer_count: int
+    corporate_action_count: int
+    derived_cash_total: Decimal
+    snapshot_cash_total: Decimal
+    reconciles: bool
+
+
 class AccountLedgerResponse(BaseModel):
     """Account identity, visible immutable events, and rebuilt projection."""
 
@@ -258,6 +285,7 @@ class AccountLedgerResponse(BaseModel):
     account: AccountResponse
     events: tuple[AccountEventResponse, ...]
     snapshot: PortfolioSnapshotResponse
+    cash_flow: CashFlowDecompositionResponse
     ledger_revision: LedgerRevisionResponse
 
 

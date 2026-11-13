@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, Literal, cast
 from unittest.mock import patch
 
 import pytest
@@ -28,6 +28,7 @@ from ditto_apps.api.routes.account_ledger import (
 from ditto_apps.models.account_ledger import (
     CorrectManualEventBody,
     CreateManualAccountBody,
+    ManualBusinessEventType,
     ManualEventBody,
     ManualHistoryQueryParams,
     ReverseManualEventBody,
@@ -180,6 +181,165 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
     assert ledger.data.snapshot.cash.settled == Decimal("100000.00")
     assert ledger.data.snapshot.positions[0].available_quantity == Decimal("0")
     assert len(ledger.data.events) == 4
+    # 票 771: opening cash plus the surviving buy decompose and tie out to the
+    # replayed snapshot cash (the corrected-then-reversed chain resolves back
+    # to the original 100@100 buy with fee 5).
+    assert ledger.data.cash_flow.opening_cash == Decimal("100000")
+    assert ledger.data.cash_flow.trade_net_cash == Decimal("-10005.00")
+    assert ledger.data.cash_flow.derived_cash_total == Decimal("89995.00")
+    assert ledger.data.cash_flow.reconciles is True
+    journal.close()
+
+
+def test_manual_ledger_route_decomposes_non_trade_cash_sources(tmp_path) -> None:
+    """票 771: external funding, fees, income, and P&L explain separately."""
+    journal = SqliteAccountEventJournal(str(tmp_path / "account.sqlite"))
+    create_handler = CreateAccountHandler(journal=journal)
+    manual_handler = ManualAccountCommandHandler(journal=journal, clock=lambda: NOW)
+    query = AccountLedgerQuery(journal=journal)
+
+    def _body(
+        event_type: ManualBusinessEventType,
+        *,
+        key: str,
+        instrument_id: InstrumentId | None = None,
+        quantity: Decimal = Decimal("0"),
+        price: Decimal = Decimal("0"),
+        gross_amount: Decimal = Decimal("0"),
+        fees: Decimal = Decimal("0"),
+        tax: Decimal = Decimal("0"),
+        flow_position: Literal["start_of_day"] | None = None,
+    ) -> ManualEventBody:
+        return ManualEventBody(
+            event_type=event_type,
+            trade_date=date(2026, 8, 31),
+            settlement_date=date(2026, 8, 31),
+            idempotency_key=key,
+            actor="user:chevy",
+            instrument_id=instrument_id,
+            quantity=quantity,
+            price=price,
+            gross_amount=gross_amount,
+            fees=fees,
+            tax=tax,
+            flow_position=flow_position,
+        )
+
+    with patch(
+        "ditto_apps.api.routes.account_ledger.asyncio.to_thread",
+        side_effect=_inline,
+    ):
+        asyncio.run(
+            _original(create_manual_account)(
+                body=CreateManualAccountBody(
+                    account_id="manual-cash",
+                    name="我的账户",
+                    opened_at=NOW,
+                ),
+                handler=create_handler,
+            )
+        )
+        for body in (
+            _body("opening_cash", key="opening", gross_amount=Decimal("100000")),
+            # buy 100@10 fee 5 -> net -1005.00, average cost 10.05
+            _body(
+                "buy",
+                key="buy",
+                instrument_id=InstrumentId(42),
+                quantity=Decimal("100"),
+                price=Decimal("10"),
+                gross_amount=Decimal("1000"),
+                fees=Decimal("5"),
+            ),
+            # sell 50@12 fee 3 tax 2 -> net +595.00, realized 92.50
+            _body(
+                "sell",
+                key="sell",
+                instrument_id=InstrumentId(42),
+                quantity=Decimal("50"),
+                price=Decimal("12"),
+                gross_amount=Decimal("600"),
+                fees=Decimal("3"),
+                tax=Decimal("2"),
+            ),
+            _body(
+                "deposit",
+                key="deposit",
+                gross_amount=Decimal("50000"),
+                flow_position="start_of_day",
+            ),
+            _body("withdrawal", key="withdrawal", gross_amount=Decimal("20000")),
+            _body("fee", key="fee", gross_amount=Decimal("30")),
+            _body(
+                "dividend",
+                key="dividend",
+                instrument_id=InstrumentId(42),
+                gross_amount=Decimal("500"),
+            ),
+            _body(
+                "transfer_in",
+                key="transfer-in",
+                instrument_id=InstrumentId(43),
+                quantity=Decimal("200"),
+                price=Decimal("5"),
+                gross_amount=Decimal("1000"),
+            ),
+            _body(
+                "split",
+                key="split",
+                instrument_id=InstrumentId(42),
+                quantity=Decimal("50"),
+            ),
+            _body(
+                "transfer_out",
+                key="transfer-out",
+                instrument_id=InstrumentId(43),
+                quantity=Decimal("200"),
+                price=Decimal("5"),
+                gross_amount=Decimal("1000"),
+            ),
+        ):
+            asyncio.run(
+                _original(record_manual_event)(
+                    account_id="manual-cash",
+                    body=body,
+                    handler=manual_handler,
+                )
+            )
+        ledger = asyncio.run(
+            _original(get_manual_account_ledger)(
+                account_id="manual-cash",
+                as_of=date(2026, 8, 31),
+                query=query,
+            )
+        )
+
+    cash_flow = ledger.data.cash_flow
+    assert cash_flow.opening_cash == Decimal("100000")
+    assert cash_flow.external_inflows == Decimal("50000")
+    assert cash_flow.external_outflows == Decimal("-20000")
+    assert cash_flow.fees == Decimal("-30")
+    assert cash_flow.taxes == Decimal("0")
+    assert cash_flow.interest == Decimal("0")
+    assert cash_flow.dividends == Decimal("500")
+    assert cash_flow.trade_net_cash == Decimal("-410.00")
+    assert cash_flow.security_transfer_count == 2
+    assert cash_flow.corporate_action_count == 1
+    # 100000 + 50000 - 20000 - 30 + 500 - 410 = 130060.00, tied to snapshot.
+    assert cash_flow.derived_cash_total == Decimal("130060.00")
+    assert cash_flow.snapshot_cash_total == Decimal("130060.00")
+    assert cash_flow.reconciles is True
+    # Investment P&L lives on the snapshot only: the 50,000 deposit and the
+    # 500 dividend never enter realized/unrealized PnL, and the split moves
+    # shares without manufacturing a trade return.
+    assert ledger.data.snapshot.realized_pnl == Decimal("92.50")
+    assert ledger.data.snapshot.unrealized_pnl == Decimal("0.00")
+    positions = {
+        position.instrument_id: position for position in ledger.data.snapshot.positions
+    }
+    assert positions[InstrumentId(42)].quantity == Decimal("100")
+    assert positions[InstrumentId(42)].average_cost == Decimal("5.0250")
+    assert InstrumentId(43) not in positions
     journal.close()
 
 
@@ -563,4 +723,8 @@ def test_manual_history_openapi_declares_flow_position_and_revision() -> None:
     schemas = schema["components"]["schemas"]
     assert "flow_position" in schemas["ManualEventBody"]["properties"]
     assert "ledger_revision" in schemas["AccountLedgerResponse"]["properties"]
+    # 票 771: the ledger response carries the cash-source decomposition.
+    assert "cash_flow" in schemas["AccountLedgerResponse"]["properties"]
+    assert "external_inflows" in schemas["CashFlowDecompositionResponse"]["properties"]
+    assert "reconciles" in schemas["CashFlowDecompositionResponse"]["properties"]
     assert "ManualHistoryResponse" in schemas

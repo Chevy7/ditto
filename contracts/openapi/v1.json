@@ -6918,6 +6918,9 @@
           "account": {
             "$ref": "#/components/schemas/AccountResponse"
           },
+          "cash_flow": {
+            "$ref": "#/components/schemas/CashFlowDecompositionResponse"
+          },
           "events": {
             "items": {
               "$ref": "#/components/schemas/AccountEventResponse"
@@ -6936,6 +6939,7 @@
           "account",
           "events",
           "snapshot",
+          "cash_flow",
           "ledger_revision"
         ],
         "title": "AccountLedgerResponse",
@@ -10853,6 +10857,90 @@
           "margin_trading"
         ],
         "title": "CapitalProfileResponse",
+        "type": "object"
+      },
+      "CashFlowDecompositionResponse": {
+        "description": "Cash-source decomposition of one exact ledger replay (票 771).\n\nExternal funding, standalone fee/tax events, interest/dividend income,\nand trade net cash are bucketed separately and tied out against the\nsnapshot cash; investment P&L is intentionally not part of any bucket.",
+        "properties": {
+          "corporate_action_count": {
+            "title": "Corporate Action Count",
+            "type": "integer"
+          },
+          "derived_cash_total": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Derived Cash Total",
+            "type": "string"
+          },
+          "dividends": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Dividends",
+            "type": "string"
+          },
+          "external_inflows": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "External Inflows",
+            "type": "string"
+          },
+          "external_outflows": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "External Outflows",
+            "type": "string"
+          },
+          "fees": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Fees",
+            "type": "string"
+          },
+          "interest": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Interest",
+            "type": "string"
+          },
+          "opening_cash": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Opening Cash",
+            "type": "string"
+          },
+          "reconciles": {
+            "title": "Reconciles",
+            "type": "boolean"
+          },
+          "security_transfer_count": {
+            "title": "Security Transfer Count",
+            "type": "integer"
+          },
+          "snapshot_cash_total": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Snapshot Cash Total",
+            "type": "string"
+          },
+          "taxes": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Taxes",
+            "type": "string"
+          },
+          "trade_net_cash": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Trade Net Cash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "opening_cash",
+          "external_inflows",
+          "external_outflows",
+          "fees",
+          "taxes",
+          "interest",
+          "dividends",
+          "trade_net_cash",
+          "security_transfer_count",
+          "corporate_action_count",
+          "derived_cash_total",
+          "snapshot_cash_total",
+          "reconciles"
+        ],
+        "title": "CashFlowDecompositionResponse",
         "type": "object"
       },
       "CashSnapshotResponse": {

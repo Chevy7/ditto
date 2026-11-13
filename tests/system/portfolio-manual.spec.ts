@@ -27,12 +27,31 @@ interface PositionPayload {
 	quantity: string;
 }
 
+interface CashFlowPayload {
+	opening_cash: string;
+	external_inflows: string;
+	external_outflows: string;
+	fees: string;
+	taxes: string;
+	interest: string;
+	dividends: string;
+	trade_net_cash: string;
+	security_transfer_count: number;
+	corporate_action_count: number;
+	derived_cash_total: string;
+	snapshot_cash_total: string;
+	reconciles: boolean;
+}
+
 interface LedgerPayload {
 	data: {
 		account: { account_id: string; name: string };
 		events: Array<{ event_type: string; idempotency_key: string }>;
+		cash_flow: CashFlowPayload;
 		snapshot: {
-			cash: { available: string | number };
+			cash: { available: string | number; total: string | number };
+			realized_pnl: string;
+			unrealized_pnl: string;
 			positions: PositionPayload[];
 		};
 	};
@@ -268,11 +287,11 @@ test("trade journey: buy with fee, partial sell with fee and tax, honest oversel
 	expect(afterBuy.data.events).toHaveLength(2);
 	const boughtPosition = afterBuy.data.snapshot.positions[0];
 	expect(boughtPosition?.instrument_id).toBe(42);
-	// UI 与 API 同值：持仓表按服务端返回的数量/可用/成本字符串呈现（票 770；
-	// 账本数量是规范化科学计数，如 200 → 2E+2，表内不另行换算）。
-	await expect(page.locator("tbody")).toContainText(
-		`${boughtPosition?.quantity} / ${boughtPosition?.available_quantity}`,
-	);
+	// UI 与 API 同值：账本数量是规范化科学计数（200 → 2E+2），持仓表按票 770
+	// 视觉门以千分位数值呈现（禁止科学计数直显）；成本列保持服务端原字符串。
+	expect(Number(boughtPosition?.quantity)).toBe(200);
+	expect(Number(boughtPosition?.available_quantity)).toBe(200);
+	await expect(page.locator("tbody")).toContainText("200 / 200");
 	await expect(page.locator("tbody")).toContainText(boughtPosition?.average_cost ?? "");
 
 	// 卖出：费用与税费同时入账；数量旁如实展示可用数量（票 770）。
@@ -293,9 +312,9 @@ test("trade journey: buy with fee, partial sell with fee and tax, honest oversel
 	expect(afterSell.data.events).toHaveLength(3);
 	expect(afterSell.data.snapshot.positions).toHaveLength(1);
 	const soldPosition = afterSell.data.snapshot.positions[0];
-	await expect(page.locator("tbody")).toContainText(
-		`${soldPosition?.quantity} / ${soldPosition?.available_quantity}`,
-	);
+	expect(Number(soldPosition?.quantity)).toBe(80);
+	expect(Number(soldPosition?.available_quantity)).toBe(80);
+	await expect(page.locator("tbody")).toContainText("80 / 80");
 
 	// 不合法卖出：预提交警告如实呈现，但不拦截提交；服务端账本拒绝且原因上屏。
 	await page.getByLabel("数量", { exact: true }).fill("81");
@@ -365,4 +384,169 @@ test("trade journey: buy with fee, partial sell with fee and tax, honest oversel
 	// 允许的控制台错误只有注入的 500 与被账本拒绝的 422（真实失败，非静默假成功）。
 	const unexpected = errors.filter((line) => !line.includes("status of 500") && !line.includes("status of 422"));
 	expect(unexpected).toEqual([]);
+});
+
+test("non-trade journey: funding, income, fees, transfers, and a split decompose without faking returns", async ({
+	page,
+	request,
+}) => {
+	const errors = captureBrowserErrors(page);
+	const fixture = await loadFixture(request);
+	const asOf = fixture.as_of;
+
+	await page.goto(`/portfolio/manual?as_of=${asOf}`, { waitUntil: "networkidle" });
+	// 全新账户：旅程从零开始，准备数据不代替被验收操作。
+	await page.getByLabel("账户名称").fill("非交易事件验收");
+	await page.getByLabel("期初现金").fill("100000");
+	await page.getByRole("button", { name: "创建 MANUAL 账户并入账" }).click();
+	await expect(page.getByRole("region", { name: "资金构成与来源" })).toBeVisible();
+	await expect
+		.poll(() => new URL(page.url()).searchParams.get("account_id"))
+		.toMatch(/^manual-/u);
+	const accountId = new URL(page.url()).searchParams.get("account_id") ?? "";
+
+	// 分解卡片行级对拍辅助（票 771）：定位 dt 所属的整行（dt + dd）。
+	const cashCard = page.getByRole("region", { name: "资金构成与来源" });
+	const flowRow = (label: string) => cashCard.getByText(label, { exact: true }).locator("xpath=..");
+	const readLedger = async () => {
+		const response = await request.get(
+			`${apiOrigin}/api/v1/manual/accounts/${accountId}/ledger?as_of=${asOf}`,
+			{ headers: contractHeaders },
+		);
+		expect(response.ok()).toBe(true);
+		return (await response.json()) as LedgerPayload;
+	};
+
+	// 期初现金即入分解并立即对平。
+	await expect(flowRow("期初现金")).toContainText("100,000.00");
+	await expect(cashCard.getByText("现金构成对平")).toBeVisible();
+
+	// 期初持仓（证券过户，现金 0）：100 股 @ 成本 10。
+	await page.getByLabel("事件类型", { exact: true }).selectOption("opening_position");
+	await page.getByLabel("Instrument ID", { exact: true }).fill("77");
+	await page.getByLabel("数量", { exact: true }).fill("100");
+	await page.getByLabel("价格", { exact: true }).fill("10");
+	await page.getByLabel("总额", { exact: true }).fill("1000");
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+	await expect(flowRow("证券过户（期初持仓/转入/转出）")).toContainText("1 笔 · 现金影响 0");
+
+	// 锚定一小笔交易损益：卖出 10 股 @11，已实现 +10.00，现金 100,110.00。
+	await page.getByLabel("事件类型", { exact: true }).selectOption("sell");
+	await page.getByLabel("数量", { exact: true }).fill("10");
+	await page.getByLabel("价格", { exact: true }).fill("11");
+	await page.getByLabel("总额", { exact: true }).fill("");
+	await page.getByLabel("费用", { exact: true }).fill("0");
+	await page.getByLabel("税费", { exact: true }).fill("0");
+	await expect(page.getByText("+110.00 CNY")).toBeVisible();
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+	await expect(flowRow("交易净现金流（买入-卖出）")).toContainText("+110.00");
+	await expect(cashCard.getByText("10.00", { exact: true })).toBeVisible();
+
+	// 入金 50,000（键盘提交）：现金涨到 150,110.00，已实现损益仍是 10.00——入金不计收益。
+	await page.getByLabel("事件类型", { exact: true }).selectOption("deposit");
+	await page.getByLabel("总额", { exact: true }).fill("50000");
+	await page.getByLabel("资金流时点").selectOption("start_of_day");
+	await expect(page.getByText("+50,000.00 CNY")).toBeVisible();
+	await page.getByRole("button", { name: "记入不可变流水" }).focus();
+	await page.keyboard.press("Enter");
+	await expect(flowRow("外部资金流入（存入）")).toContainText("+50,000.00");
+	await expect(page.getByText("150,110.00").first()).toBeVisible();
+	await expect(cashCard.getByText("10.00", { exact: true })).toBeVisible();
+
+	// 出金 20,000：现金 130,110.00。
+	await page.getByLabel("事件类型", { exact: true }).selectOption("withdrawal");
+	await page.getByLabel("总额", { exact: true }).fill("20000");
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+	await expect(flowRow("外部资金流出（取出）")).toContainText("-20,000.00");
+	await expect(page.getByText("130,110.00").first()).toBeVisible();
+
+	// 分红 500（持仓 77）：现金收入单列，已实现损益不变——分红不重复计作收益。
+	await page.getByLabel("事件类型", { exact: true }).selectOption("dividend");
+	await page.getByLabel("Instrument ID", { exact: true }).fill("77");
+	await page.getByLabel("总额", { exact: true }).fill("500");
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+	await expect(flowRow("分红")).toContainText("+500.00");
+	await expect(page.getByText("130,610.00").first()).toBeVisible();
+	await expect(cashCard.getByText("10.00", { exact: true })).toBeVisible();
+
+	// 独立费用 30：现金 130,580.00。
+	await page.getByLabel("事件类型", { exact: true }).selectOption("fee");
+	await page.getByLabel("总额", { exact: true }).fill("30");
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+	await expect(flowRow("独立费用事件")).toContainText("-30.00");
+	await expect(page.getByText("130,580.00").first()).toBeVisible();
+
+	// 证券转入 88：200 股 @5，现金不动。
+	await page.getByLabel("事件类型", { exact: true }).selectOption("transfer_in");
+	await page.getByLabel("Instrument ID", { exact: true }).fill("88");
+	await page.getByLabel("数量", { exact: true }).fill("200");
+	await page.getByLabel("价格", { exact: true }).fill("5");
+	await page.getByLabel("总额", { exact: true }).fill("1000");
+	await expect(page.getByText("0.00 CNY")).toBeVisible();
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+	await expect(flowRow("证券过户（期初持仓/转入/转出）")).toContainText("2 笔 · 现金影响 0");
+
+	// 拆分 77：+90 股 → 180 股，现金与损益都不动（键盘提交）。
+	await page.getByLabel("事件类型", { exact: true }).selectOption("split");
+	await page.getByLabel("Instrument ID", { exact: true }).fill("77");
+	await page.getByLabel("数量", { exact: true }).fill("90");
+	await page.getByLabel("总额", { exact: true }).fill("");
+	await page.getByRole("button", { name: "记入不可变流水" }).focus();
+	await page.keyboard.press("Enter");
+	await expect(flowRow("公司行动（拆分/合并）")).toContainText("1 笔 · 不产生交易损益");
+	await expect(cashCard.getByText("10.00", { exact: true })).toBeVisible();
+
+	// 证券转出 88：全部 200 股离开，现金不动、不制造交易收益。
+	await page.getByLabel("事件类型", { exact: true }).selectOption("transfer_out");
+	await page.getByLabel("Instrument ID", { exact: true }).fill("88");
+	await page.getByLabel("数量", { exact: true }).fill("200");
+	await expect(page.getByText("当前可用 200")).toBeVisible();
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+	await expect(flowRow("证券过户（期初持仓/转入/转出）")).toContainText("3 笔 · 现金影响 0");
+
+	// 分解对拍：期初 + 外部流 + 费用 + 分红 + 交易净额 = 期末现金，与账面同值。
+	await expect(flowRow("推导期末现金（以上合计）")).toContainText("130,580.00");
+	await expect(flowRow("账面现金（账本快照）")).toContainText("130,580.00");
+	await expect(cashCard.getByText("现金构成对平")).toBeVisible();
+	await expect(page.getByText("投资损益（单列，不属于现金来源）")).toBeVisible();
+	await expect(page.getByText("已实现损益")).toBeVisible();
+
+	// UI 与真实 API 同值复读（票 771 最高边界）：分解、拆分后持仓、入金不计收益。
+	const finalLedger = await readLedger();
+	const cashFlow = finalLedger.data.cash_flow;
+	expect(finalLedger.data.events).toHaveLength(10);
+	expect(Number(cashFlow.opening_cash)).toBe(100_000);
+	expect(Number(cashFlow.external_inflows)).toBe(50_000);
+	expect(Number(cashFlow.external_outflows)).toBe(-20_000);
+	expect(Number(cashFlow.fees)).toBe(-30);
+	expect(Number(cashFlow.taxes)).toBe(0);
+	expect(Number(cashFlow.interest)).toBe(0);
+	expect(Number(cashFlow.dividends)).toBe(500);
+	expect(Number(cashFlow.trade_net_cash)).toBe(110);
+	expect(cashFlow.security_transfer_count).toBe(3);
+	expect(cashFlow.corporate_action_count).toBe(1);
+	expect(Number(cashFlow.derived_cash_total)).toBe(130_580);
+	expect(cashFlow.reconciles).toBe(true);
+	expect(Number(cashFlow.snapshot_cash_total)).toBe(130_580);
+	expect(Number(finalLedger.data.snapshot.cash.available)).toBe(130_580);
+	// 已实现损益只来自那笔卖出：入金与分红从未进入收益。
+	expect(Number(finalLedger.data.snapshot.realized_pnl)).toBe(10);
+	expect(Number(finalLedger.data.snapshot.unrealized_pnl)).toBe(0);
+	const positions = finalLedger.data.snapshot.positions;
+	expect(positions).toHaveLength(1);
+	expect(positions[0]?.instrument_id).toBe(77);
+	// 拆分后 90 + 90 = 180 股，成本摊薄为 5。
+	expect(Number(positions[0]?.quantity)).toBe(180);
+	expect(Number(positions[0]?.average_cost)).toBe(5);
+	// 持仓表以千分位数值呈现同一数量（票 770 视觉门口径），88 已随转出离开。
+	await expect(page.locator("tbody")).toContainText("180 / 180");
+	expect(page.getByRole("cell", { name: "88", exact: true })).toHaveCount(0);
+
+	const journeyAccessibility = await new AxeBuilder({ page }).analyze();
+	expect(
+		journeyAccessibility.violations.filter((violation) =>
+			["critical", "serious"].includes(violation.impact ?? ""),
+		),
+	).toEqual([]);
+	expect(errors).toEqual([]);
 });

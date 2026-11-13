@@ -136,8 +136,29 @@ export interface ManualLedgerRevision {
 	readonly ledger_hash: string;
 }
 
+/**
+ * 现金构成与来源分解（票 771）：外部资金流、独立费税、利息分红与交易净现金流
+ * 分列合计并与账本快照现金对拍；投资损益不属于任何现金来源桶。
+ */
+export interface CashFlowDecomposition {
+	readonly opening_cash: string;
+	readonly external_inflows: string;
+	readonly external_outflows: string;
+	readonly fees: string;
+	readonly taxes: string;
+	readonly interest: string;
+	readonly dividends: string;
+	readonly trade_net_cash: string;
+	readonly security_transfer_count: number;
+	readonly corporate_action_count: number;
+	readonly derived_cash_total: string;
+	readonly snapshot_cash_total: string;
+	readonly reconciles: boolean;
+}
+
 export interface ManualAccountLedger {
 	readonly account: ManualAccount;
+	readonly cash_flow: CashFlowDecomposition;
 	readonly events: readonly ManualAccountEvent[];
 	readonly ledger_revision: ManualLedgerRevision;
 	readonly snapshot: ManualPortfolioSnapshot;

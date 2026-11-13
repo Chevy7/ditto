@@ -12,6 +12,7 @@ import type {
 	AccountCashSnapshot,
 	AccountCatalogEntry,
 	AccountPositionSnapshot,
+	CashFlowDecomposition,
 	HistoryComparison,
 	HistoryComparisonBenchmark,
 	HistoryComparisonBenchmarkRun,
@@ -323,6 +324,7 @@ export function parseManualAccountLedger(
 	sameValue(account.account_id, expectedAccountId, `${boundary}.account`, "account_id");
 	return {
 		account,
+		cash_flow: parseCashFlowDecomposition(record["cash_flow"], `${boundary}.cash_flow`),
 		events: arrayValue(record, "events", boundary).map((event, index) =>
 			parseManualEvent(event, expectedAccountId, `${boundary}.events.${index}`),
 		),
@@ -336,6 +338,25 @@ function parseLedgerRevision(value: unknown, boundary: string): ManualLedgerRevi
 	return {
 		event_count: finiteNumberValue(record, "event_count", boundary),
 		ledger_hash: stringValue(record, "ledger_hash", boundary),
+	};
+}
+
+function parseCashFlowDecomposition(value: unknown, boundary: string): CashFlowDecomposition {
+	const record = recordValue(value, boundary);
+	return {
+		opening_cash: decimalValue(record, "opening_cash", boundary),
+		external_inflows: decimalValue(record, "external_inflows", boundary),
+		external_outflows: decimalValue(record, "external_outflows", boundary),
+		fees: decimalValue(record, "fees", boundary),
+		taxes: decimalValue(record, "taxes", boundary),
+		interest: decimalValue(record, "interest", boundary),
+		dividends: decimalValue(record, "dividends", boundary),
+		trade_net_cash: decimalValue(record, "trade_net_cash", boundary),
+		security_transfer_count: integerValue(record, "security_transfer_count", boundary, 0),
+		corporate_action_count: integerValue(record, "corporate_action_count", boundary, 0),
+		derived_cash_total: decimalValue(record, "derived_cash_total", boundary),
+		snapshot_cash_total: decimalValue(record, "snapshot_cash_total", boundary),
+		reconciles: booleanValue(record, "reconciles", boundary),
 	};
 }
 
