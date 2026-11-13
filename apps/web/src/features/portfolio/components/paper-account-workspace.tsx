@@ -41,6 +41,10 @@ function requestKey(prefix: string): string {
 
 function errorMessage(error: unknown): string {
 	if (error instanceof ApiError) return error.detail ?? error.message;
+	// 网络层失败（fetch TypeError）给可行动的解释：同草稿重试按幂等键重放，不会重复写入。
+	if (error instanceof TypeError) {
+		return "提交请求未收到响应（网络错误）；同一草稿重试会按幂等键重放，不会重复写入。";
+	}
 	return error instanceof Error ? error.message : "Paper 操作失败";
 }
 
@@ -198,7 +202,7 @@ function Metric({
 	);
 }
 
-function SessionHealth({ data }: { readonly data: PaperSessionRead }) {
+function SessionHealth({ data, governedEtf }: { readonly data: PaperSessionRead; readonly governedEtf: boolean }) {
 	const reconciliation = data.latest_reconciliation;
 	const filled = data.executions.filter((execution) => execution.fill).length;
 	return (
@@ -211,6 +215,13 @@ function SessionHealth({ data }: { readonly data: PaperSessionRead }) {
 				detail={reconciliation?.checksum ? compactHash(reconciliation.checksum) : "需要显式运行"}
 			/>
 			<Metric label="策略" value={data.session.strategy_id} detail={data.session.session_id} />
+			{/* 会话健康只呈现如实的策略身份与运行状态，不声称任何未验证的资格（票 774）。
+			    ETF 受管会话的人工/行情来源声明按会话身份区分，不做工作台级全称断言。 */}
+			<p className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs leading-5 text-(--color-foreground-secondary) sm:col-span-2 xl:col-span-4">
+				{governedEtf
+					? "本会话由 ETF 配置交接链创建，执行由受管复核以行情快照写入；人工条件模拟订单对其 fail-closed。"
+					: "全部订单为人工条件模拟，成交与账本读数是模拟撮合产物，未经行情核验。"}
+			</p>
 		</section>
 	);
 }
@@ -218,10 +229,12 @@ function SessionHealth({ data }: { readonly data: PaperSessionRead }) {
 function OrderComposer({
 	tradeDate,
 	busy,
+	governedEtf,
 	onSubmit,
 }: {
 	readonly tradeDate: string;
 	readonly busy: boolean;
+	readonly governedEtf: boolean;
 	readonly onSubmit: (body: Parameters<typeof operatePaperOrder>[1]) => Promise<void>;
 }) {
 	const [assetClass, setAssetClass] = useState<"stock" | "etf">("stock");
@@ -235,69 +248,96 @@ function OrderComposer({
 	const [prevClose, setPrevClose] = useState("9.90");
 	const [settlementDate, setSettlementDate] = useState(() => nextCalendarDate(tradeDate));
 	const [sourceSnapshotId, setSourceSnapshotId] = useState(`paper-ui:${tradeDate}:600519`);
+	// 幂等键草稿绑定：同一份未修改草稿的重复提交或响应丢失后的重试复用同一
+	// 订单号与幂等键，服务端按既有回执精确重放，不重复写入；修改任一字段或
+	// 成功提交后视为新草稿换新键，避免同键不同载荷撞服务端 payload 冲突（票 774）。
+	const [draftKey, setDraftKey] = useState(() => crypto.randomUUID());
+	const rekeyDraft = () => setDraftKey(crypto.randomUUID());
 
 	async function submit(): Promise<void> {
 		const instrument = Number(instrumentId);
 		const price = Number(close);
 		const previous = Number(prevClose);
 		const decisionAt = `${tradeDate}T15:00:00+08:00`;
-		await onSubmit({
-			assumption: { assumption_id: "paper-default-v1", reference_price_field: "close", slippage_bps: 1, version: 1 },
-			decision_at: decisionAt,
-			execution_at: decisionAt,
-			idempotency_key: requestKey("paper-operate"),
-			instrument_id: instrument,
-			market: {
-				amount: price * 1_000_000,
-				avg_volume_20d: 1_000_000,
-				close: price,
-				dataset_id: assetClass === "stock" ? "stock_daily" : "etf_daily",
-				high: price,
-				is_suspended: false,
-				limit_down: Number((previous * 0.9).toFixed(2)),
-				limit_up: Number((previous * 1.1).toFixed(2)),
-				low: price,
-				observed_at: decisionAt,
-				open: price,
-				prev_close: previous,
-				publication_cutoff: decisionAt,
-				source: "operator-snapshot",
-				source_snapshot_id: sourceSnapshotId,
-				volume: 1_000_000,
-			},
-			order_id: requestKey("paper-order"),
-			order_type: orderType,
-			price: orderType === "limit" ? Number(limitPrice) : null,
-			quantity: Number(quantity),
-			rules: {
-				asset_class: assetClass,
-				board_segment: assetClass === "stock" ? "main" : "fund",
-				commission_rate: 0.0003,
-				currency: "CNY",
-				exchange,
-				lifecycle_state: "listed",
-				lot_size: 100,
-				min_order_quantity: 1,
-				min_commission: 5,
-				multiplier: 1,
-				price_limit_pct: 0.1,
-				settlement_cycle: 1,
-				stamp_duty_rate: assetClass === "stock" ? 0.0005 : 0,
-				tick_size: 0.01,
-				transfer_fee_rate: 0.00001,
-			},
-			settlement_date: settlementDate,
-			side,
-			trade_date: tradeDate,
-		});
+		try {
+			await onSubmit({
+				assumption: { assumption_id: "paper-default-v1", reference_price_field: "close", slippage_bps: 1, version: 1 },
+				decision_at: decisionAt,
+				execution_at: decisionAt,
+				idempotency_key: `paper-operate:${draftKey}`,
+				instrument_id: instrument,
+				market: {
+					amount: price * 1_000_000,
+					avg_volume_20d: 1_000_000,
+					close: price,
+					dataset_id: assetClass === "stock" ? "stock_daily" : "etf_daily",
+					high: price,
+					is_suspended: false,
+					limit_down: Number((previous * 0.9).toFixed(2)),
+					limit_up: Number((previous * 1.1).toFixed(2)),
+					low: price,
+					observed_at: decisionAt,
+					open: price,
+					prev_close: previous,
+					publication_cutoff: decisionAt,
+					source: "operator-snapshot",
+					source_snapshot_id: sourceSnapshotId,
+					volume: 1_000_000,
+				},
+				order_id: `paper-order:${draftKey}`,
+				order_type: orderType,
+				price: orderType === "limit" ? Number(limitPrice) : null,
+				quantity: Number(quantity),
+				rules: {
+					asset_class: assetClass,
+					board_segment: assetClass === "stock" ? "main" : "fund",
+					commission_rate: 0.0003,
+					currency: "CNY",
+					exchange,
+					lifecycle_state: "listed",
+					lot_size: 100,
+					min_order_quantity: 1,
+					min_commission: 5,
+					multiplier: 1,
+					price_limit_pct: 0.1,
+					settlement_cycle: 1,
+					stamp_duty_rate: assetClass === "stock" ? 0.0005 : 0,
+					tick_size: 0.01,
+					transfer_fee_rate: 0.00001,
+				},
+				settlement_date: settlementDate,
+				side,
+				trade_date: tradeDate,
+			});
+			// 成功后启用新草稿：下一次提交是新的模拟意图，而不是重放。
+			rekeyDraft();
+		} catch {
+			// 失败（含响应丢失）保持当前草稿键：重试按同一幂等键精确重放（票 774）。
+		}
 	}
 
 	return (
 		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
 			<header className="border-b border-(--color-border-subtle) px-4 py-3">
-				<h2 className="text-sm font-semibold text-(--color-foreground)">模拟订单</h2>
+				<div className="flex items-center gap-2">
+					<h2 className="text-sm font-semibold text-(--color-foreground)">模拟订单</h2>
+					{governedEtf ? (
+						<span className="rounded-full border border-(--color-border-subtle) px-2 py-0.5 text-xs text-(--color-foreground-secondary)">
+							ETF 受管交接
+						</span>
+					) : (
+						<span className="rounded-full border border-(--color-risk-warning-fg) px-2 py-0.5 text-xs text-(--color-risk-warning-fg)">
+							人工条件模拟
+						</span>
+					)}
+				</div>
+				<p className="mt-1 text-xs leading-5 text-(--color-foreground-tertiary)">
+					{governedEtf
+						? "本会话由 ETF 配置交接链创建，人工条件模拟订单被服务端拒绝（fail-closed）；请回 ETF 配置复盘执行。"
+						: "收盘价、昨收、涨跌停、费用规则与行情快照 ID 全部由人工给定，作为撮合的确定输入；Ditto 不读取行情源，成交与账本是模拟撮合产物，未经行情核验。"}
+				</p>
 				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
-					提交完整市场快照与规则；现金与持仓由账本投影推导，撮合结果可能成交、推迟或拒绝。
+					现金与持仓由账本投影推导，撮合结果可能成交、推迟或拒绝。
 				</p>
 			</header>
 			<div className="grid gap-3 p-4 sm:grid-cols-2">
@@ -314,6 +354,7 @@ function OrderComposer({
 								setInstrumentId("510300");
 								setSourceSnapshotId(`paper-ui:${tradeDate}:510300`);
 							}
+							rekeyDraft();
 						}}
 					>
 						<option value="stock">A 股个股</option>
@@ -326,7 +367,10 @@ function OrderComposer({
 						aria-label="Paper Instrument ID"
 						className={INPUT_CLASS}
 						value={instrumentId}
-						onChange={(event) => setInstrumentId(event.currentTarget.value)}
+						onChange={(event) => {
+							setInstrumentId(event.currentTarget.value);
+							rekeyDraft();
+						}}
 					/>
 				</label>
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
@@ -335,7 +379,10 @@ function OrderComposer({
 						aria-label="Paper 交易所"
 						className={INPUT_CLASS}
 						value={exchange}
-						onChange={(event) => setExchange(event.currentTarget.value as "XSHG" | "XSHE")}
+						onChange={(event) => {
+							setExchange(event.currentTarget.value as "XSHG" | "XSHE");
+							rekeyDraft();
+						}}
 					>
 						<option value="XSHG">上海 XSHG</option>
 						<option value="XSHE">深圳 XSHE</option>
@@ -347,7 +394,10 @@ function OrderComposer({
 						aria-label="Paper 方向"
 						className={INPUT_CLASS}
 						value={side}
-						onChange={(event) => setSide(event.currentTarget.value as "buy" | "sell")}
+						onChange={(event) => {
+							setSide(event.currentTarget.value as "buy" | "sell");
+							rekeyDraft();
+						}}
 					>
 						<option value="buy">买入</option>
 						<option value="sell">卖出</option>
@@ -359,7 +409,10 @@ function OrderComposer({
 						aria-label="Paper 订单类型"
 						className={INPUT_CLASS}
 						value={orderType}
-						onChange={(event) => setOrderType(event.currentTarget.value as "market" | "limit")}
+						onChange={(event) => {
+							setOrderType(event.currentTarget.value as "market" | "limit");
+							rekeyDraft();
+						}}
 					>
 						<option value="market">市价</option>
 						<option value="limit">限价</option>
@@ -371,7 +424,10 @@ function OrderComposer({
 						aria-label="Paper 数量"
 						className={INPUT_CLASS}
 						value={quantity}
-						onChange={(event) => setQuantity(event.currentTarget.value)}
+						onChange={(event) => {
+							setQuantity(event.currentTarget.value);
+							rekeyDraft();
+						}}
 					/>
 				</label>
 				{orderType === "limit" && (
@@ -381,7 +437,10 @@ function OrderComposer({
 							aria-label="Paper 限价"
 							className={INPUT_CLASS}
 							value={limitPrice}
-							onChange={(event) => setLimitPrice(event.currentTarget.value)}
+							onChange={(event) => {
+								setLimitPrice(event.currentTarget.value);
+								rekeyDraft();
+							}}
 						/>
 					</label>
 				)}
@@ -391,7 +450,10 @@ function OrderComposer({
 						aria-label="Paper 收盘价"
 						className={INPUT_CLASS}
 						value={close}
-						onChange={(event) => setClose(event.currentTarget.value)}
+						onChange={(event) => {
+							setClose(event.currentTarget.value);
+							rekeyDraft();
+						}}
 					/>
 				</label>
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
@@ -400,7 +462,10 @@ function OrderComposer({
 						aria-label="Paper 昨收"
 						className={INPUT_CLASS}
 						value={prevClose}
-						onChange={(event) => setPrevClose(event.currentTarget.value)}
+						onChange={(event) => {
+							setPrevClose(event.currentTarget.value);
+							rekeyDraft();
+						}}
 					/>
 				</label>
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
@@ -410,16 +475,22 @@ function OrderComposer({
 						type="date"
 						className={INPUT_CLASS}
 						value={settlementDate}
-						onChange={(event) => setSettlementDate(event.currentTarget.value)}
+						onChange={(event) => {
+							setSettlementDate(event.currentTarget.value);
+							rekeyDraft();
+						}}
 					/>
 				</label>
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary) sm:col-span-2">
-					行情快照 ID
+					行情快照 ID（人工给定）
 					<input
 						aria-label="Paper 行情快照 ID"
 						className={INPUT_CLASS}
 						value={sourceSnapshotId}
-						onChange={(event) => setSourceSnapshotId(event.currentTarget.value)}
+						onChange={(event) => {
+							setSourceSnapshotId(event.currentTarget.value);
+							rekeyDraft();
+						}}
 					/>
 				</label>
 			</div>
@@ -429,30 +500,55 @@ function OrderComposer({
 				</span>
 				<Button
 					type="button"
-					disabled={busy || !instrumentId || !quantity || !close || !prevClose}
+					disabled={busy || governedEtf || !instrumentId || !quantity || !close || !prevClose}
 					onClick={() => void submit()}
 				>
 					提交模拟订单
 				</Button>
 			</footer>
+			{governedEtf ? null : (
+				<p className="border-t border-(--color-border-subtle) px-4 py-2 text-[11px] leading-5 text-(--color-foreground-tertiary)">
+					同一草稿重复提交或响应丢失后重试会复用同一订单号与幂等键，服务端按既有回执精确重放，不重复写入；修改任一字段或成功提交后启用新草稿。
+				</p>
+			)}
 		</section>
 	);
 }
 
 function ExecutionList({
 	executions,
+	governedEtf,
 	selectedId,
 	onSelect,
 }: {
 	readonly executions: readonly PaperExecutionReceipt[];
+	readonly governedEtf: boolean;
 	readonly selectedId?: string | undefined;
 	readonly onSelect: (id: string) => void;
 }) {
 	return (
 		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
-			<header className="flex items-center justify-between border-b border-(--color-border-subtle) px-4 py-3">
-				<h2 className="text-sm font-semibold text-(--color-foreground)">订单与成交</h2>
-				<span className="font-data text-xs text-(--color-foreground-tertiary)">{executions.length}</span>
+			<header className="border-b border-(--color-border-subtle) px-4 py-3">
+				<div className="flex items-center justify-between">
+					<div className="flex items-center gap-2">
+						<h2 className="text-sm font-semibold text-(--color-foreground)">订单与成交</h2>
+						{governedEtf ? (
+							<span className="rounded-full border border-(--color-border-subtle) px-2 py-0.5 text-xs text-(--color-foreground-secondary)">
+								ETF 受管交接
+							</span>
+						) : (
+							<span className="rounded-full border border-(--color-risk-warning-fg) px-2 py-0.5 text-xs text-(--color-risk-warning-fg)">
+								人工条件模拟
+							</span>
+						)}
+					</div>
+					<span className="font-data text-xs text-(--color-foreground-tertiary)">{executions.length}</span>
+				</div>
+				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+					{governedEtf
+						? "执行由 ETF 交接链以行情快照写入；来源与口径见各执行证据哈希。"
+						: "成交与账本事实为模拟撮合产物，未经行情核验。"}
+				</p>
 			</header>
 			<div className="divide-y divide-(--color-border-subtle)">
 				{executions.map((execution) => (
@@ -485,7 +581,13 @@ function ExecutionList({
 	);
 }
 
-function FillInspector({ execution }: { readonly execution?: PaperExecutionReceipt | undefined }) {
+function FillInspector({
+	execution,
+	governedEtf,
+}: {
+	readonly execution?: PaperExecutionReceipt | undefined;
+	readonly governedEtf: boolean;
+}) {
 	if (!execution)
 		return (
 			<section className="rounded-(--radius-md) border border-(--color-border-subtle) p-5 text-xs text-(--color-foreground-tertiary)">
@@ -498,6 +600,11 @@ function FillInspector({ execution }: { readonly execution?: PaperExecutionRecei
 			<header className="border-b border-(--color-border-subtle) px-4 py-3">
 				<h2 className="text-sm font-semibold text-(--color-foreground)">成交假设与快照血缘</h2>
 				<p className="mt-1 break-all font-data text-xs text-(--color-foreground-tertiary)">{execution.request_hash}</p>
+				<p className="mt-1 text-[11px] leading-5 text-(--color-foreground-tertiary)">
+					{governedEtf
+						? "本会话执行由 ETF 交接链写入，快照与规则来自受管行情快照（非人工给定）；以下哈希是撮合证据。"
+						: "快照与规则为人工给定（operator-snapshot · 人工条件模拟）；以下哈希是模拟撮合证据，未经行情核验。"}
+				</p>
 			</header>
 			{fill ? (
 				<div className="grid gap-4 p-4">
@@ -531,7 +638,8 @@ function FillInspector({ execution }: { readonly execution?: PaperExecutionRecei
 						{execution.reason ?? "撮合未成交"}
 					</p>
 					<p className="mt-3 text-xs text-(--color-foreground-tertiary)">
-						失败或推迟会保留执行记录，但不会伪造 Fill 或账本事件。
+						失败或推迟会保留执行记录，但不会伪造 Fill 或账本事件
+						{governedEtf ? "。" : "；结果未经行情核验。"}
 					</p>
 				</div>
 			)}
@@ -585,7 +693,9 @@ export function PaperAccountWorkspace({
 	const effectiveAsOf = asOf ?? localIsoDate();
 	const queryClient = useQueryClient();
 	const [selectedExecutionId, setSelectedExecutionId] = useState<string>();
-	const [message, setMessage] = useState<string | null>(null);
+	const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+	const info = (text: string) => setMessage({ kind: "info", text });
+	const failure = (error: unknown) => setMessage({ kind: "error", text: errorMessage(error) });
 	const sessionQuery = useQuery({
 		queryKey: tradingKeys.paperSession(sessionId ?? "unselected"),
 		queryFn: () => fetchPaperSession(sessionId ?? ""),
@@ -631,24 +741,28 @@ export function PaperAccountWorkspace({
 		try {
 			const receipt = await operateMutation.mutateAsync(body);
 			setSelectedExecutionId(receipt.execution_id);
-			setMessage(
-				receipt.fill
-					? `模拟成交已持久化：${receipt.fill.quantity} @ ${receipt.fill.fill_price}`
-					: `订单未成交：${receipt.reason ?? receipt.reality_status}`,
+			info(
+				receipt.status === "replayed"
+					? `模拟订单已重放（未重复写入）：${receipt.fill ? `${receipt.fill.quantity} @ ${receipt.fill.fill_price}` : (receipt.reason ?? receipt.reality_status)}`
+					: receipt.fill
+						? `模拟成交已持久化：${receipt.fill.quantity} @ ${receipt.fill.fill_price}`
+						: `订单未成交：${receipt.reason ?? receipt.reality_status}`,
 			);
 			await refresh();
 		} catch (error) {
-			setMessage(errorMessage(error));
+			failure(error);
+			// 失败信号传回订单草稿：保持原订单号与幂等键，重试按同键精确重放（票 774）。
+			throw error;
 		}
 	}
 
 	async function pause(): Promise<void> {
 		try {
 			await pauseMutation.mutateAsync();
-			setMessage("会话已暂停；新订单将 fail closed，恢复账本缺口仍可执行");
+			info("会话已暂停；新订单将 fail closed，恢复账本缺口仍可执行");
 			await refresh();
 		} catch (error) {
-			setMessage(errorMessage(error));
+			failure(error);
 		}
 	}
 
@@ -657,22 +771,22 @@ export function PaperAccountWorkspace({
 			const receipt = await reconcileMutation.mutateAsync();
 			setMessage(
 				receipt.balanced
-					? `日终对账通过：${receipt.ledger_fill_count}/${receipt.fill_count} 笔成交已入账`
-					: `日终对账失败：${receipt.ledger_fill_count}/${receipt.fill_count}，需要先恢复`,
+					? { kind: "info", text: `日终对账通过：${receipt.ledger_fill_count}/${receipt.fill_count} 笔成交已入账` }
+					: { kind: "error", text: `日终对账失败：${receipt.ledger_fill_count}/${receipt.fill_count}，需要先恢复` },
 			);
 			await refresh();
 		} catch (error) {
-			setMessage(errorMessage(error));
+			failure(error);
 		}
 	}
 
 	async function recover(): Promise<void> {
 		try {
 			const receipt = await recoverMutation.mutateAsync();
-			setMessage(`恢复检查完成：${receipt.recovered_execution_count} 条执行记录已核验`);
+			info(`恢复检查完成：${receipt.recovered_execution_count} 条执行记录已核验`);
 			await refresh();
 		} catch (error) {
-			setMessage(errorMessage(error));
+			failure(error);
 		}
 	}
 
@@ -709,6 +823,9 @@ export function PaperAccountWorkspace({
 
 	const session = sessionQuery.data;
 	const ledger = ledgerQuery.data;
+	// 与服务端守卫同一标记（operate_paper_session 按该前缀拒绝人工订单）：
+	// ETF 受管交接会话的执行来自行情快照，人工/行情来源声明必须按会话身份区分。
+	const governedEtf = session.session.strategy_id.startsWith("etf-allocation:");
 	const selectedExecution =
 		session.executions.find((item) => item.execution_id === selectedExecutionId) ?? session.executions[0];
 
@@ -716,7 +833,7 @@ export function PaperAccountWorkspace({
 		<div className="min-h-full bg-(--color-surface-canvas)">
 			<AccountIdentityStrip kind="paper" accountId={ledger.account.account_id} accountName={ledger.account.name} />
 			<div className="grid gap-4 p-4">
-				<SessionHealth data={session} />
+				<SessionHealth data={session} governedEtf={governedEtf} />
 				<section className="flex flex-wrap items-center justify-between gap-3 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2">
 					<div>
 						<h2 className="text-xs font-semibold text-(--color-foreground)">会话控制</h2>
@@ -744,10 +861,14 @@ export function PaperAccountWorkspace({
 				</section>
 				{message && (
 					<div
-						role="status"
-						className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-panel-base) px-3 py-2 text-xs text-(--color-foreground-secondary)"
+						role={message.kind === "error" ? "alert" : "status"}
+						className={
+							message.kind === "error"
+								? "rounded-(--radius-sm) border border-(--color-risk-critical-fg) bg-(--color-risk-critical-bg) px-3 py-2 text-xs text-(--color-risk-critical-fg)"
+								: "rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-panel-base) px-3 py-2 text-xs text-(--color-foreground-secondary)"
+						}
 					>
-						{message}
+						{message.text}
 					</div>
 				)}
 				<div className="grid gap-4 xl:grid-cols-[minmax(360px,0.86fr)_minmax(0,1.14fr)]">
@@ -755,19 +876,21 @@ export function PaperAccountWorkspace({
 						<OrderComposer
 							tradeDate={session.session.trade_date}
 							busy={busy || session.session.status !== "running"}
+							governedEtf={governedEtf}
 							onSubmit={operate}
 						/>
 						<ExecutionList
 							executions={session.executions}
+							governedEtf={governedEtf}
 							selectedId={selectedExecution?.execution_id}
 							onSelect={setSelectedExecutionId}
 						/>
 					</div>
 					<div className="grid content-start gap-4">
-						<FillInspector execution={selectedExecution} />
+						<FillInspector execution={selectedExecution} governedEtf={governedEtf} />
 						<AccountHistoryPanel
 							scopeLabel="模拟成交（Paper）"
-							scopeNote={`只读重放：模拟账本修订 ${ledger.snapshot.event_count} 条事件；会话 ${selectedSessionId} 已绑定账户，不读取实盘账本`}
+							scopeNote={`只读重放：模拟账本修订 ${ledger.snapshot.event_count} 条事件；会话 ${selectedSessionId} 已绑定账户，不读取实盘账本${governedEtf ? "" : "；全部为模拟撮合产物，未经行情核验"}`}
 							asOf={session.session.trade_date}
 							ledgerRevision={{
 								event_count: ledger.snapshot.event_count,

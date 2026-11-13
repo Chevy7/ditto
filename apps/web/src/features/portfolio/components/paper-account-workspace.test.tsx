@@ -368,6 +368,110 @@ describe("PaperAccountWorkspace", () => {
 		expect(url.searchParams.get("ledger_hash")).toBe("account-ledger:sha256:paper-ledger-1");
 	});
 
+	it("marks manual-condition simulation semantics without market-verification claims", async () => {
+		useReadHandlers();
+		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
+			wrapper: createWrapper(),
+		});
+
+		await screen.findByText("PAPER 模拟账户");
+		// 下单面与执行列表都以「人工条件模拟」命名当前模式（票 774）。
+		expect(screen.getAllByText("人工条件模拟").length).toBeGreaterThanOrEqual(2);
+		expect(screen.getByText(/收盘价、昨收、涨跌停、费用规则与行情快照 ID 全部由人工给定/u)).toBeInTheDocument();
+		// 成交检查器声明 operator-snapshot 血统；会话健康区与历史区声明未经行情核验。
+		expect(screen.getByText(/快照与规则为人工给定（operator-snapshot/u)).toBeInTheDocument();
+		expect(screen.getAllByText(/未经行情核验/u).length).toBeGreaterThanOrEqual(3);
+		// 全工作面不得出现行情认证类表述（票 774：不显示行情认证）。
+		expect(screen.queryAllByText(/行情认证|已认证|已核验/u)).toHaveLength(0);
+	});
+
+	it("labels governed ETF handoff sessions as market-snapshot sourced, never operator-snapshot", async () => {
+		// ETF 交接会话可经配置复盘编辑器深链进入同一工作台；其执行来自行情快照，
+		// 对它声明「人工给定 operator-snapshot」是虚假血统（票 774 correctness）。
+		const governedRead: PaperSessionRead = {
+			...sessionRead,
+			session: { ...sessionRead.session, strategy_id: "etf-allocation:alloc-1:v1" },
+		};
+		server.use(
+			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: governedRead })),
+			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+		);
+		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
+			wrapper: createWrapper(),
+		});
+
+		await screen.findByText("PAPER 模拟账户");
+		expect(screen.queryAllByText("人工条件模拟")).toHaveLength(0);
+		expect(screen.queryAllByText(/operator-snapshot/u)).toHaveLength(0);
+		expect(screen.getAllByText("ETF 受管交接").length).toBeGreaterThanOrEqual(2);
+		expect(screen.getAllByText(/本会话由 ETF 配置交接链创建/u).length).toBeGreaterThanOrEqual(2);
+		expect(screen.getByText(/快照与规则来自受管行情快照（非人工给定）/u)).toBeInTheDocument();
+		// 人工模拟订单对受管会话 fail-closed：提交入口禁用并说明原因。
+		const submit = screen.getByRole("button", { name: "提交模拟订单" });
+		expect(submit).toBeDisabled();
+		expect(screen.getByText(/人工条件模拟订单被服务端拒绝（fail-closed）/u)).toBeInTheDocument();
+	});
+
+	it("binds the order id and idempotency key to the draft lifecycle", async () => {
+		const user = userEvent.setup();
+		const postedKeys: { idempotency_key: string; order_id: string }[] = [];
+		let attempts = 0;
+		useReadHandlers();
+		server.use(
+			http.post("/api/v1/paper/sessions/paper-s-1/orders", async ({ request }) => {
+				const body = (await request.json()) as { idempotency_key: string; order_id: string };
+				postedKeys.push(body);
+				attempts += 1;
+				if (attempts === 1) {
+					return HttpResponse.json({ error: "Internal Server Error", detail: "写入中途失败" }, { status: 500 });
+				}
+				return HttpResponse.json(
+					{
+						data: {
+							...sessionRead.executions[0],
+							fill: sessionRead.executions[0]?.fill
+								? { ...sessionRead.executions[0].fill, order_id: body.order_id }
+								: null,
+							status: attempts === 2 ? "replayed" : "created",
+							idempotency_key: body.idempotency_key,
+							order_id: body.order_id,
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
+			wrapper: createWrapper(),
+		});
+		await screen.findByText("模拟订单");
+
+		await user.click(screen.getByRole("button", { name: "提交模拟订单" }));
+		// 失败消息以 alert 语义与错误样式呈现，与成功通知区分（票 774 视觉门）。
+		await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("写入中途失败"));
+
+		// 同一草稿重试：订单号与幂等键都复用，服务端按既有回执精确重放，不重复写入（票 774）。
+		await user.click(screen.getByRole("button", { name: "提交模拟订单" }));
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("模拟订单已重放（未重复写入）"));
+		expect(postedKeys).toHaveLength(2);
+		expect(postedKeys[1]?.idempotency_key).toBe(postedKeys[0]?.idempotency_key);
+		expect(postedKeys[1]?.order_id).toBe(postedKeys[0]?.order_id);
+
+		// 成功重放后启用新草稿：再次提交是新模拟意图，换新订单号与幂等键。
+		await user.click(screen.getByRole("button", { name: "提交模拟订单" }));
+		await waitFor(() => expect(postedKeys).toHaveLength(3));
+		expect(postedKeys[2]?.idempotency_key).not.toBe(postedKeys[1]?.idempotency_key);
+		expect(postedKeys[2]?.order_id).not.toBe(postedKeys[1]?.order_id);
+
+		// 修改任一字段也是新草稿：避免同键不同载荷撞服务端 payload 冲突。
+		await user.clear(screen.getByLabelText("Paper 数量"));
+		await user.type(screen.getByLabelText("Paper 数量"), "200");
+		await user.click(screen.getByRole("button", { name: "提交模拟订单" }));
+		await waitFor(() => expect(postedKeys).toHaveLength(4));
+		expect(postedKeys[3]?.order_id).not.toBe(postedKeys[2]?.order_id);
+	});
+
 	it("creates an isolated PAPER account and running session during onboarding", async () => {
 		const user = userEvent.setup();
 		const selected = vi.fn();
