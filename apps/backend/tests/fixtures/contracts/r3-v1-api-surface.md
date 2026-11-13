@@ -5,7 +5,7 @@
 > 设计事实源：R3 设计 §12.2（37 operations）与 W5 页面接线设计
 > 机器可读事实源：[`r3-v1-api-surface.json`](r3-v1-api-surface.json)
 >
-> JSON canonical SHA-256: `b889857e48ad1b8016698f8db73202f9102a5f64f52c62e4477b5f6590d72dee`
+> JSON canonical SHA-256: `9b6ccb654cb5a434e8b815022038b81261bc038323ee5a8b99352cc483ec36f3`
 
 Task 4 classification 已由用户批准；批准 reference 为
 `user-message:2026-07-31:final-task4-classification-approved`。Task 9 candidate
@@ -32,9 +32,9 @@ JSON 是规范事实源；本 Markdown 是便于审批的派生说明。上述 S
   "classification_counts": {
     "DEFER/PLANNED": 1,
     "EQUIVALENT/IMPLEMENTED": 6,
-    "IMPLEMENT/IMPLEMENTED": 42
+    "IMPLEMENT/IMPLEMENTED": 44
   },
-  "runtime_contract_count": 48,
+  "runtime_contract_count": 50,
   "defer_operation_ids": [
     "design_research_experiment_launch_alias"
   ],
@@ -256,6 +256,8 @@ cursor 还必须绑定 resource kind，不能跨三类 evidence page 复用。
 | `GET /strategies` | IMPLEMENTED | limit/offset | `list[StrategyResponse]` | 422 pagination；current version | Strategy catalog；17 |
 | `GET /strategies/{id}` | IMPLEMENTED | strategy_id | `StrategyResponse` | 404；current version/spec | Strategy detail/Studio；4,17 |
 | `POST /strategies/{id}/versions/{v}/author-preview` | IMPLEMENTED | strategy_id+immutable version+validated preview request | `StrategyAuthorPreviewResponse` | 422 validation；read-only preview evidence | Research Agent Author preview；4,14,17 |
+| `POST /strategies/{id}/versions/{v}/paper-authorizations` | IMPLEMENTED（票 775） | strategy_id/version + actor/reason/account/session/intended_trade_date + Idempotency-Key | `StrategyPaperAuthorizeResponse`（authorization_id） | 409 scope conflict；422 NOT_PUBLISHED/NOT_FOUND/INPUT_INVALID | Paper onboarding 交接；11,12,14,17 |
+| `POST /strategies/{id}/versions/{v}/paper-handoffs` | IMPLEMENTED（票 775） | strategy_id/version + authorization_id/account/session/intended_trade_date + Idempotency-Key | `PaperSessionCommandResponse`（strategy:{id}:v{v} 会话） | 409 authorization missing/mismatch；422 NOT_PUBLISHED/INPUT_INVALID | Paper onboarding 交接；11,12,14,17 |
 | `GET /research/experiments/{id}/selection-evidence` | IMPLEMENTED（Task 9） | experiment_id resolves selected/published ledger | `ExperimentSelectionEvidenceResponse`（typed payload） | 404；artifact_id/content_hash/pinned | Experiment/Review evidence；10,17,23 |
 
 这些 runtime-only operation 不是遗漏的“设计完成”：它们以 `origins` 明确标记
