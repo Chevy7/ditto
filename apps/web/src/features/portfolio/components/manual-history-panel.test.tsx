@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { singleSegmentRiskPayload } from "../api/account-risk.fixture";
 import { ManualHistoryPanel } from "./manual-history-panel";
 
 const LEDGER_REVISION = { event_count: 2, ledger_hash: "account-ledger:sha256:panel" };
@@ -75,6 +76,23 @@ function historyPayload() {
 				quality: [],
 			},
 		],
+		risk: singleSegmentRiskPayload("0.155", {
+			point_count: 3,
+			segments: [
+				{
+					segment_id: 0,
+					start_date: "2026-03-02",
+					end_date: "2026-03-04",
+					point_count: 3,
+					return_count: 2,
+					annualized_volatility: "0.5344",
+					max_drawdown: "0",
+					max_drawdown_peak_date: "2026-03-02",
+					max_drawdown_trough_date: "2026-03-02",
+					window_return: "0.155",
+				},
+			],
+		}),
 	};
 }
 

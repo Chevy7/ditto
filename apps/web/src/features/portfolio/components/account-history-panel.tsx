@@ -3,6 +3,11 @@ import { useState } from "react";
 import { LineChart } from "@/components/chart/line-chart";
 import type { SparklinePoint } from "@/types";
 import type { ManualAccountHistory, ManualHistoryQueryIdentity, ManualLedgerRevision } from "../api/manual-accounts";
+import {
+	AccountComparisonEntry,
+	type ComparisonFocusKind,
+} from "./account-comparison-entry";
+import { AccountHistoryRiskPanel } from "./account-history-risk-panel";
 
 const INPUT_CLASS =
 	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1.5 font-data text-sm text-(--color-foreground) disabled:opacity-60";
@@ -91,6 +96,7 @@ export function AccountHistoryPanel({
 	ledgerRevision,
 	queryKeyFor,
 	fetchHistory,
+	comparisonEntry,
 }: {
 	readonly scopeLabel: string;
 	readonly scopeNote: string;
@@ -98,6 +104,11 @@ export function AccountHistoryPanel({
 	readonly ledgerRevision: ManualLedgerRevision;
 	readonly queryKeyFor: (identity: ManualHistoryQueryIdentity) => readonly unknown[];
 	readonly fetchHistory: (identity: ManualHistoryQueryIdentity) => Promise<ManualAccountHistory>;
+	readonly comparisonEntry?: {
+		readonly kind: ComparisonFocusKind;
+		readonly accountId?: string | undefined;
+		readonly sessionId?: string | undefined;
+	} | undefined;
 }) {
 	const [startDate, setStartDate] = useState(shiftDate(asOf, -30));
 	const [endDate, setEndDate] = useState(asOf);
@@ -134,6 +145,17 @@ export function AccountHistoryPanel({
 					<span className="rounded-full bg-(--color-surface-strip) px-2 py-0.5 text-xs text-(--color-foreground-secondary)">
 						{scopeLabel}
 					</span>
+					{comparisonEntry && (
+						<span className="ml-auto">
+							<AccountComparisonEntry
+								kind={comparisonEntry.kind}
+								identity={{
+									accountId: comparisonEntry.accountId,
+									sessionId: comparisonEntry.sessionId,
+								}}
+							/>
+						</span>
+					)}
 				</div>
 				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">{scopeNote}</p>
 			</header>
@@ -222,15 +244,16 @@ export function AccountHistoryPanel({
 
 /**
  * Shared read-only rendering of one historical series: identity line,
- * segment cards, first-segment curve, and the per-date table.  Accepts any
- * view with these fields, so MODEL target replays reuse it unchanged.
+ * segment cards, first-segment curve, risk block, and the per-date table.
+ * Accepts any view with these fields, so MODEL target replays reuse it
+ * unchanged.
  */
 export function AccountHistoryResult({
 	history,
 }: {
 	readonly history: Pick<
 		ManualAccountHistory,
-		"result_id" | "method" | "valuation_policy_version" | "points" | "segments"
+		"result_id" | "method" | "valuation_policy_version" | "points" | "segments" | "risk"
 	>;
 }) {
 	const curve = firstSegmentCurve(history);
@@ -239,6 +262,7 @@ export function AccountHistoryResult({
 			<p className="break-all font-data text-xs text-(--color-foreground-tertiary)">
 				{history.result_id} · {history.method} · {history.valuation_policy_version}
 			</p>
+			<AccountHistoryRiskPanel risk={history.risk} />
 			<div className="grid gap-2 md:grid-cols-2 xl:grid-cols-4">
 				{history.segments.map((segment) => (
 					<div

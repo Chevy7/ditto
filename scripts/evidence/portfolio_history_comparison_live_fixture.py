@@ -170,7 +170,7 @@ def _fresh_temporary_root(raw: str) -> Path:
     return root
 
 
-def seed(root: Path) -> dict[str, object]:
+def seed(root: Path, *, include_manual: bool = True) -> dict[str, object]:
     """Write the isolated fixture and return the exact journey identities."""
     metadata = root / "metadata" / "metadata.sqlite"
     metadata.parent.mkdir(parents=True, exist_ok=True)
@@ -330,42 +330,45 @@ def seed(root: Path) -> dict[str, object]:
                 ),
             )
         )
-        journal.create_account(
-            AccountDefinition(
-                account_id=MANUAL_ACCOUNT,
-                kind=AccountKind.MANUAL,
-                name="比较实盘账户",
-                opened_at=NOW,
+        # 未声明 include_manual 时不创建实盘账户：Manual 目录为空，
+        # 两腿旅程断言「缺第三类账本不阻止已有账户比较」（票 777）。
+        if include_manual:
+            journal.create_account(
+                AccountDefinition(
+                    account_id=MANUAL_ACCOUNT,
+                    kind=AccountKind.MANUAL,
+                    name="比较实盘账户",
+                    opened_at=NOW,
+                )
             )
-        )
-        manual = journal.get_account(MANUAL_ACCOUNT)
-        assert manual is not None
-        journal.append(
-            _ledger_event(
-                manual,
-                _LedgerEventSpec(
-                    event_id="cmp-manual-opening",
-                    event_type=AccountEventType.OPENING_CASH,
-                    source=AccountEventSource.MANUAL_ENTRY,
-                    actor="user:fixture",
-                    gross_amount="100",
-                ),
+            manual = journal.get_account(MANUAL_ACCOUNT)
+            assert manual is not None
+            journal.append(
+                _ledger_event(
+                    manual,
+                    _LedgerEventSpec(
+                        event_id="cmp-manual-opening",
+                        event_type=AccountEventType.OPENING_CASH,
+                        source=AccountEventSource.MANUAL_ENTRY,
+                        actor="user:fixture",
+                        gross_amount="100",
+                    ),
+                )
             )
-        )
-        journal.append(
-            _ledger_event(
-                manual,
-                _LedgerEventSpec(
-                    event_id="cmp-manual-buy",
-                    event_type=AccountEventType.BUY,
-                    source=AccountEventSource.MANUAL_ENTRY,
-                    actor="user:fixture",
-                    instrument_id=600519,
-                    quantity="8",
-                    price="10",
-                ),
+            journal.append(
+                _ledger_event(
+                    manual,
+                    _LedgerEventSpec(
+                        event_id="cmp-manual-buy",
+                        event_type=AccountEventType.BUY,
+                        source=AccountEventSource.MANUAL_ENTRY,
+                        actor="user:fixture",
+                        instrument_id=600519,
+                        quantity="8",
+                        price="10",
+                    ),
+                )
             )
-        )
         store.close()
         journal.close()
         return {
@@ -375,7 +378,7 @@ def seed(root: Path) -> dict[str, object]:
             "paper_session_id": PAPER_SESSION,
             "gap_paper_account_id": GAP_PAPER_ACCOUNT,
             "gap_paper_session_id": GAP_PAPER_SESSION,
-            "manual_account_id": MANUAL_ACCOUNT,
+            "manual_account_id": MANUAL_ACCOUNT if include_manual else "",
             "snapshot_id": snapshot.snapshot_id,
             "start_date": "2026-03-02",
             "end_date": "2026-03-04",

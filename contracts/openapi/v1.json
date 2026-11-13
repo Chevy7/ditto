@@ -6982,6 +6982,183 @@
         "title": "AccountResponse",
         "type": "object"
       },
+      "AccountRiskResponse": {
+        "description": "Honest risk summary derived from one history series（票 777）.\n\nDecimal metrics are fractions (0.05 = 5%). ``window_twr_reason`` names\nthe blocker whenever ``window_twr`` is null; estimation-gap days are\ncounted over the whole window and never smoothed over.",
+        "properties": {
+          "gap_day_count": {
+            "title": "Gap Day Count",
+            "type": "integer"
+          },
+          "gap_day_ratio": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Day Ratio"
+          },
+          "point_count": {
+            "title": "Point Count",
+            "type": "integer"
+          },
+          "risk_policy_version": {
+            "title": "Risk Policy Version",
+            "type": "string"
+          },
+          "segment_count": {
+            "title": "Segment Count",
+            "type": "integer"
+          },
+          "segments": {
+            "items": {
+              "$ref": "#/components/schemas/AccountRiskSegmentResponse"
+            },
+            "title": "Segments",
+            "type": "array"
+          },
+          "valued_point_count": {
+            "title": "Valued Point Count",
+            "type": "integer"
+          },
+          "window_twr": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Twr"
+          },
+          "window_twr_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Twr Reason"
+          }
+        },
+        "required": [
+          "risk_policy_version",
+          "point_count",
+          "valued_point_count",
+          "gap_day_count",
+          "gap_day_ratio",
+          "segment_count",
+          "window_twr",
+          "window_twr_reason",
+          "segments"
+        ],
+        "title": "AccountRiskResponse",
+        "type": "object"
+      },
+      "AccountRiskSegmentResponse": {
+        "description": "Risk metrics for one segment; nulls mean not computable（票 777）.",
+        "properties": {
+          "annualized_volatility": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annualized Volatility"
+          },
+          "end_date": {
+            "title": "End Date",
+            "type": "string"
+          },
+          "max_drawdown": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown"
+          },
+          "max_drawdown_peak_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Peak Date"
+          },
+          "max_drawdown_trough_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Trough Date"
+          },
+          "point_count": {
+            "title": "Point Count",
+            "type": "integer"
+          },
+          "return_count": {
+            "title": "Return Count",
+            "type": "integer"
+          },
+          "segment_id": {
+            "title": "Segment Id",
+            "type": "integer"
+          },
+          "start_date": {
+            "title": "Start Date",
+            "type": "string"
+          },
+          "window_return": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Return"
+          }
+        },
+        "required": [
+          "segment_id",
+          "start_date",
+          "end_date",
+          "point_count",
+          "return_count",
+          "annualized_volatility",
+          "max_drawdown",
+          "max_drawdown_peak_date",
+          "max_drawdown_trough_date",
+          "window_return"
+        ],
+        "title": "AccountRiskSegmentResponse",
+        "type": "object"
+      },
       "AccountStateComparisonResponse": {
         "description": "Replay 账户状态对比响应.",
         "properties": {
@@ -22118,6 +22295,9 @@
             "title": "Result Id",
             "type": "string"
           },
+          "risk": {
+            "$ref": "#/components/schemas/AccountRiskResponse"
+          },
           "segments": {
             "items": {
               "$ref": "#/components/schemas/HistorySegmentResponse"
@@ -22154,7 +22334,8 @@
           "method",
           "valuation_policy_version",
           "points",
-          "segments"
+          "segments",
+          "risk"
         ],
         "title": "ManualHistoryResponse",
         "type": "object"
@@ -22932,6 +23113,9 @@
             "title": "Result Id",
             "type": "string"
           },
+          "risk": {
+            "$ref": "#/components/schemas/AccountRiskResponse"
+          },
           "segments": {
             "items": {
               "$ref": "#/components/schemas/HistorySegmentResponse"
@@ -22973,7 +23157,8 @@
           "method",
           "valuation_policy_version",
           "points",
-          "segments"
+          "segments",
+          "risk"
         ],
         "title": "ModelHistoryResponse",
         "type": "object"
@@ -24236,6 +24421,9 @@
             "title": "Result Id",
             "type": "string"
           },
+          "risk": {
+            "$ref": "#/components/schemas/AccountRiskResponse"
+          },
           "segments": {
             "items": {
               "$ref": "#/components/schemas/HistorySegmentResponse"
@@ -24272,7 +24460,8 @@
           "method",
           "valuation_policy_version",
           "points",
-          "segments"
+          "segments",
+          "risk"
         ],
         "title": "PaperHistoryResponse",
         "type": "object"
@@ -49062,9 +49251,9 @@
           {
             "in": "query",
             "name": "strategy_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "minLength": 1,
+              "default": "",
               "title": "Strategy Id",
               "type": "string"
             }
@@ -49072,9 +49261,9 @@
           {
             "in": "query",
             "name": "paper_account_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "minLength": 1,
+              "default": "",
               "title": "Paper Account Id",
               "type": "string"
             }
@@ -49082,9 +49271,9 @@
           {
             "in": "query",
             "name": "paper_session_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "minLength": 1,
+              "default": "",
               "title": "Paper Session Id",
               "type": "string"
             }
@@ -49092,9 +49281,9 @@
           {
             "in": "query",
             "name": "manual_account_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "minLength": 1,
+              "default": "",
               "title": "Manual Account Id",
               "type": "string"
             }

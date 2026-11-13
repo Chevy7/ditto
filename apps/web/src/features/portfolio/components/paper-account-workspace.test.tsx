@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { server } from "@/mocks/server";
 import type { PaperAccountLedger as PaperLedger, PaperSessionRead } from "../api/paper-accounts";
+import { singleSegmentRiskPayload } from "../api/account-risk.fixture";
 import { PaperAccountWorkspace } from "./paper-account-workspace";
 
 const sessionRead: PaperSessionRead = {
@@ -346,6 +347,25 @@ describe("PaperAccountWorkspace", () => {
 								quality: [],
 							},
 						],
+						risk: singleSegmentRiskPayload("0", {
+							point_count: 1,
+							window_twr: null,
+							window_twr_reason: "return_unknown",
+							segments: [
+								{
+									segment_id: 0,
+									start_date: "2026-08-31",
+									end_date: "2026-08-31",
+									point_count: 1,
+									return_count: 0,
+									annualized_volatility: null,
+									max_drawdown: null,
+									max_drawdown_peak_date: null,
+									max_drawdown_trough_date: null,
+									window_return: null,
+								},
+							],
+						}),
 					},
 				});
 			}),

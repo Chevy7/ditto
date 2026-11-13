@@ -85,6 +85,15 @@ _ZERO = Decimal("0")
 _BENCHMARK_TYPE_PRICE = "price"
 _BENCHMARK_CURRENCY = "CNY"
 
+LEG_ABSENT_REASON = "leg_not_declared"
+"""Leg-card empty_reason for a kind the request left out (ticket 777)."""
+
+INSUFFICIENT_LEGS_REASON = "insufficient_legs"
+"""Comparison empty_reason when fewer than two legs can join the window."""
+
+MIN_COMPARISON_LEGS = 2
+"""The pure common-window rule needs at least this many legs."""
+
 
 def _error(code: str, reason: str, **details: object) -> AppQueryError:
     return AppQueryError(
@@ -100,7 +109,13 @@ def _error(code: str, reason: str, **details: object) -> AppQueryError:
 @dataclass(frozen=True, kw_only=True)
 class HistoryComparisonRequest:
     """
-    Caller-selected identities shared by all three legs.
+    Caller-selected identities for the comparison legs.
+
+    Since 票 777 a leg id left empty means that leg stays absent: the
+    remaining legs still compare (the pure common-window rule needs at
+    least two), and with a single leg the response reports
+    ``insufficient_legs`` instead of blocking. At least one leg identity
+    is required.
 
     A ledger revision pin (``*_ledger_event_count`` + ``*_ledger_hash``,
     both or neither) replays that leg against the pinned append-order
@@ -112,10 +127,10 @@ class HistoryComparisonRequest:
     common runs; the benchmark never gates the window computation.
     """
 
-    strategy_id: str
-    paper_account_id: str
-    paper_session_id: str
-    manual_account_id: str
+    strategy_id: str = ""
+    paper_account_id: str = ""
+    paper_session_id: str = ""
+    manual_account_id: str = ""
     start_date: str
     end_date: str
     model_initial_capital: Decimal
@@ -130,6 +145,21 @@ class HistoryComparisonRequest:
     manual_ledger_hash: str | None = None
     benchmark_symbol: str | None = None
     benchmark_type: str | None = None
+
+    @property
+    def model_present(self) -> bool:
+        """Whether the MODEL leg identity was declared."""
+        return bool(self.strategy_id.strip())
+
+    @property
+    def paper_present(self) -> bool:
+        """Whether the PAPER leg identity was declared."""
+        return bool(self.paper_account_id.strip())
+
+    @property
+    def manual_present(self) -> bool:
+        """Whether the MANUAL leg identity was declared."""
+        return bool(self.manual_account_id.strip())
 
     def result_identity(self) -> dict[str, object]:
         """Request facts bound into the comparison result identity."""
@@ -256,17 +286,24 @@ def _validate_request(request: HistoryComparisonRequest) -> None:
 
 
 def _validate_entities_and_range(request: HistoryComparisonRequest) -> None:
-    for field_name in (
-        "strategy_id",
-        "paper_account_id",
-        "paper_session_id",
-        "manual_account_id",
-    ):
-        if not getattr(request, field_name).strip():
-            raise _error(
-                "REQUEST_INVALID",
-                f"{field_name} must be non-empty",
-            )
+    # 缺腿合法（票 777）：留空的腿不参与比较，但至少要有一条腿身份；
+    # Paper 会话只在 Paper 腿声明时才要求，且不能脱离账户单独声明。
+    declared = request.model_present + request.paper_present + request.manual_present
+    if declared == 0:
+        raise _error(
+            "REQUEST_INVALID",
+            "at least one leg identity (strategy/paper/manual) is required",
+        )
+    if not request.paper_present and request.paper_session_id.strip():
+        raise _error(
+            "REQUEST_INVALID",
+            "paper_session_id requires paper_account_id",
+        )
+    if request.paper_present and not request.paper_session_id.strip():
+        raise _error(
+            "REQUEST_INVALID",
+            "paper_session_id must be non-empty when the paper leg is declared",
+        )
     start = _parse_date(request.start_date, "start_date")
     end = _parse_date(request.end_date, "end_date")
     if start > end:
@@ -352,66 +389,144 @@ class GetHistoryComparisonQuery:
         self._valuation_source = valuation_source
 
     def history(self, request: HistoryComparisonRequest) -> HistoryComparisonView:
-        """Return the exact common-window comparison or fail closed."""
+        """
+        Return the exact common-window comparison or fail closed.
+
+        Declared legs replay with their own identities; a leg left out by
+        the request never blocks the others（票 777）. With fewer than two
+        declared legs no common window exists, so the response reports
+        ``insufficient_legs`` while the declared leg cards still show.
+        """
         _validate_request(request)
-        manual_revision = self._pinned_revision(
-            request.manual_ledger_event_count,
-            request.manual_ledger_hash,
-            account_id=request.manual_account_id,
-            kind=AccountKind.MANUAL,
-        )
-        paper_revision = self._pinned_revision(
-            request.paper_ledger_event_count,
-            request.paper_ledger_hash,
-            account_id=request.paper_account_id,
-            kind=AccountKind.PAPER,
-        )
-        manual = self._manual.history(
-            AccountHistoryRequest(
+        manual_revision = (
+            self._pinned_revision(
+                request.manual_ledger_event_count,
+                request.manual_ledger_hash,
                 account_id=request.manual_account_id,
-                start_date=request.start_date,
-                end_date=request.end_date,
-                knowledge_cutoff=request.knowledge_cutoff,
-                publication_cutoff=request.publication_cutoff,
-                source_snapshot_ids=request.source_snapshot_ids,
-                ledger_event_count=manual_revision.event_count,
-                ledger_hash=manual_revision.ledger_hash,
+                kind=AccountKind.MANUAL,
             )
+            if request.manual_present
+            else None
         )
-        paper = self._paper.history(
-            PaperHistoryRequest(
+        paper_revision = (
+            self._pinned_revision(
+                request.paper_ledger_event_count,
+                request.paper_ledger_hash,
                 account_id=request.paper_account_id,
-                session_id=request.paper_session_id,
-                start_date=request.start_date,
-                end_date=request.end_date,
-                knowledge_cutoff=request.knowledge_cutoff,
-                publication_cutoff=request.publication_cutoff,
-                source_snapshot_ids=request.source_snapshot_ids,
-                ledger_event_count=paper_revision.event_count,
-                ledger_hash=paper_revision.ledger_hash,
+                kind=AccountKind.PAPER,
             )
+            if request.paper_present
+            else None
         )
-        model = self._model.history(
-            ModelHistoryRequest(
-                strategy_id=request.strategy_id,
-                start_date=request.start_date,
-                end_date=request.end_date,
-                initial_capital=request.model_initial_capital,
-                knowledge_cutoff=request.knowledge_cutoff,
-                publication_cutoff=request.publication_cutoff,
-                artifact_ids=request.model_artifact_ids,
-                origin_version_id=request.origin_version_id,
+        manual: AccountHistoryView | None = None
+        if request.manual_present and manual_revision is not None:
+            manual = self._manual.history(
+                AccountHistoryRequest(
+                    account_id=request.manual_account_id,
+                    start_date=request.start_date,
+                    end_date=request.end_date,
+                    knowledge_cutoff=request.knowledge_cutoff,
+                    publication_cutoff=request.publication_cutoff,
+                    source_snapshot_ids=request.source_snapshot_ids,
+                    ledger_event_count=manual_revision.event_count,
+                    ledger_hash=manual_revision.ledger_hash,
+                )
             )
-        )
-        currency = self._shared_currency(manual, paper, model)
-        method = self._shared_method(manual, paper, model)
-        comparison = compare_common_windows(
-            (
-                _leg_input("model", model.points),
-                _leg_input("paper", paper.points),
-                _leg_input("manual", manual.points),
+        paper: AccountHistoryView | None = None
+        if request.paper_present and paper_revision is not None:
+            paper = self._paper.history(
+                PaperHistoryRequest(
+                    account_id=request.paper_account_id,
+                    session_id=request.paper_session_id,
+                    start_date=request.start_date,
+                    end_date=request.end_date,
+                    knowledge_cutoff=request.knowledge_cutoff,
+                    publication_cutoff=request.publication_cutoff,
+                    source_snapshot_ids=request.source_snapshot_ids,
+                    ledger_event_count=paper_revision.event_count,
+                    ledger_hash=paper_revision.ledger_hash,
+                )
             )
+        model: ModelHistoryView | None = None
+        if request.model_present:
+            model = self._model.history(
+                ModelHistoryRequest(
+                    strategy_id=request.strategy_id,
+                    start_date=request.start_date,
+                    end_date=request.end_date,
+                    initial_capital=request.model_initial_capital,
+                    knowledge_cutoff=request.knowledge_cutoff,
+                    publication_cutoff=request.publication_cutoff,
+                    artifact_ids=request.model_artifact_ids,
+                    origin_version_id=request.origin_version_id,
+                )
+            )
+        replays: dict[str, _LegFacts] = {
+            kind: facts
+            for kind, facts in (
+                (
+                    "model",
+                    None
+                    if model is None
+                    else _LegFacts(
+                        result_id=model.result_id,
+                        currency=model.currency,
+                        method=model.method,
+                        empty_reason=model.empty_reason,
+                        points=model.points,
+                        segment_count=len(model.segments),
+                        ledger_revision=None,
+                        target_count=len(model.targets),
+                    ),
+                ),
+                (
+                    "paper",
+                    None
+                    if paper is None
+                    else _LegFacts(
+                        result_id=paper.result_id,
+                        currency=paper.currency,
+                        method=paper.method,
+                        empty_reason=None,
+                        points=paper.points,
+                        segment_count=len(paper.segments),
+                        ledger_revision=paper.ledger_revision,
+                        target_count=None,
+                    ),
+                ),
+                (
+                    "manual",
+                    None
+                    if manual is None
+                    else _LegFacts(
+                        result_id=manual.result_id,
+                        currency=manual.currency,
+                        method=manual.method,
+                        empty_reason=None,
+                        points=manual.points,
+                        segment_count=len(manual.segments),
+                        ledger_revision=manual.ledger_revision,
+                        target_count=None,
+                    ),
+                ),
+            )
+            if facts is not None
+        }
+        leg_inputs = tuple(
+            _leg_input(kind, facts.points) for kind, facts in replays.items()
         )
+        if len(leg_inputs) >= MIN_COMPARISON_LEGS:
+            comparison = compare_common_windows(leg_inputs)
+        else:
+            comparison = WindowComparison(
+                status="incomparable",
+                empty_reason=INSUFFICIENT_LEGS_REASON,
+                runs=(),
+            )
+        currency = self._shared_currency(
+            tuple(facts.currency for facts in replays.values())
+        )
+        method = self._shared_method(tuple(facts.method for facts in replays.values()))
         benchmark_prices = self._benchmark_prices(request, comparison)
         return HistoryComparisonView(
             result_id=_result_id(
@@ -433,43 +548,11 @@ class GetHistoryComparisonQuery:
             knowledge_cutoff=request.knowledge_cutoff,
             publication_cutoff=request.publication_cutoff,
             runs=tuple(_run_view(run) for run in comparison.runs),
-            legs=(
-                _leg_view(
-                    "model",
-                    _LegFacts(
-                        result_id=model.result_id,
-                        currency=model.currency,
-                        empty_reason=model.empty_reason,
-                        points=model.points,
-                        segment_count=len(model.segments),
-                        ledger_revision=None,
-                        target_count=len(model.targets),
-                    ),
-                ),
-                _leg_view(
-                    "paper",
-                    _LegFacts(
-                        result_id=paper.result_id,
-                        currency=paper.currency,
-                        empty_reason=None,
-                        points=paper.points,
-                        segment_count=len(paper.segments),
-                        ledger_revision=paper.ledger_revision,
-                        target_count=None,
-                    ),
-                ),
-                _leg_view(
-                    "manual",
-                    _LegFacts(
-                        result_id=manual.result_id,
-                        currency=manual.currency,
-                        empty_reason=None,
-                        points=manual.points,
-                        segment_count=len(manual.segments),
-                        ledger_revision=manual.ledger_revision,
-                        target_count=None,
-                    ),
-                ),
+            legs=tuple(
+                _leg_view(kind, replays[kind])
+                if kind in replays
+                else _absent_leg_view(kind)
+                for kind in ("model", "paper", "manual")
             ),
             benchmark=(
                 _benchmark_view(request, comparison, benchmark_prices)
@@ -577,35 +660,25 @@ class GetHistoryComparisonQuery:
             )
         return events
 
-    def _shared_currency(
-        self,
-        manual: AccountHistoryView,
-        paper: AccountHistoryView,
-        model: ModelHistoryView,
-    ) -> str:
-        currencies = {manual.currency, paper.currency, model.currency}
-        if len(currencies) != 1:
+    def _shared_currency(self, currencies: tuple[str, ...]) -> str:
+        unique = set(currencies)
+        if len(unique) != 1:
             raise _error(
                 "CURRENCY_MISMATCH",
                 "legs do not share one currency",
-                currencies=sorted(currencies),
+                currencies=sorted(unique),
             )
-        return manual.currency
+        return currencies[0]
 
-    def _shared_method(
-        self,
-        manual: AccountHistoryView,
-        paper: AccountHistoryView,
-        model: ModelHistoryView,
-    ) -> str:
-        methods = {manual.method, paper.method, model.method}
-        if len(methods) != 1:
+    def _shared_method(self, methods: tuple[str, ...]) -> str:
+        unique = set(methods)
+        if len(unique) != 1:
             raise _error(
                 "METHOD_MISMATCH",
                 "legs do not share one return method",
-                methods=sorted(methods),
+                methods=sorted(unique),
             )
-        return manual.method
+        return methods[0]
 
 
 def _leg_input(
@@ -632,11 +705,30 @@ class _LegFacts:
 
     result_id: str
     currency: str
+    method: str
     empty_reason: str | None
     points: Sequence[HistoryPointView]
     segment_count: int
     ledger_revision: LedgerRevision | None
     target_count: int | None
+
+
+def _absent_leg_view(kind: str) -> HistoryComparisonLegView:
+    """Placeholder leg card for a kind the request left out（票 777）."""
+    return HistoryComparisonLegView(
+        kind=kind,
+        result_id="",
+        currency=_BENCHMARK_CURRENCY,
+        empty_reason=LEG_ABSENT_REASON,
+        point_count=0,
+        valued_point_count=0,
+        gap_count=0,
+        segment_count=0,
+        first_valued_date=None,
+        last_valued_date=None,
+        ledger_revision=None,
+        target_count=None,
+    )
 
 
 def _leg_view(kind: str, facts: _LegFacts) -> HistoryComparisonLegView:
@@ -712,27 +804,33 @@ def _benchmark_view(
 
 def _result_id(
     request: HistoryComparisonRequest,
-    manual: AccountHistoryView,
-    paper: AccountHistoryView,
-    model: ModelHistoryView,
+    manual: AccountHistoryView | None,
+    paper: AccountHistoryView | None,
+    model: ModelHistoryView | None,
     comparison: WindowComparison,
     benchmark_prices: dict[str, Decimal | None] | None,
 ) -> str:
     payload = {
         **request.result_identity(),
         "legs": [
-            {"kind": kind, "result_id": result_id}
-            for kind, result_id in (
-                ("model", model.result_id),
-                ("paper", paper.result_id),
-                ("manual", manual.result_id),
+            {
+                "kind": kind,
+                "result_id": None if view is None else view.result_id,
+            }
+            for kind, view in (
+                ("model", model),
+                ("paper", paper),
+                ("manual", manual),
             )
         ],
         "runs": [[run.start_date, run.end_date] for run in comparison.runs],
         "status": comparison.status,
         "valuation_policy": VALUATION_POLICY_VERSION,
         "comparison_policy": COMPARISON_POLICY_VERSION,
-        "method": manual.method,
+        "method": next(
+            (view.method for view in (model, paper, manual) if view is not None),
+            "",
+        ),
     }
     if benchmark_prices is not None:
         # One entry per declared benchmark; the list shape keeps the identity

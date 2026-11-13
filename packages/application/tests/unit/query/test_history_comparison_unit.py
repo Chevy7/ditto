@@ -783,7 +783,20 @@ def test_account_without_events_fails_closed() -> None:
 def test_invalid_requests_fail_closed() -> None:
     query, _ = _query()
     invalid: tuple[tuple[str, dict[str, object]], ...] = (
-        ("empty strategy", {"strategy_id": " "}),
+        # 缺腿自票 777 合法：留空一腿不再整体拒绝，但一条腿都没有仍失败。
+        (
+            "no legs at all",
+            {
+                "strategy_id": " ",
+                "paper_account_id": "",
+                "paper_session_id": "",
+                "manual_account_id": "",
+            },
+        ),
+        (
+            "session without paper account",
+            {"paper_account_id": " ", "paper_session_id": _PAPER_SESSION},
+        ),
         ("empty paper session", {"paper_session_id": ""}),
         ("start after end", {"start_date": "2026-03-05"}),
         ("bad date", {"start_date": "not-a-date"}),
@@ -812,6 +825,51 @@ def test_invalid_requests_fail_closed() -> None:
         assert raised.value.details["code"] == "HISTORY_COMPARISON_REQUEST_INVALID", (
             label
         )
+
+
+def test_missing_leg_compares_remaining_legs_without_blocking() -> None:
+    # 票 777：Manual 腿未声明 → Model+Paper 双腿照常比较，缺腿以占位卡说明。
+    query, _ = _query()
+
+    view = query.history(_request(manual_account_id=""))
+
+    assert view.status == "comparable"
+    assert view.empty_reason is None
+    assert len(view.runs) == 1
+    run = view.runs[0]
+    # 双腿共同窗口：Model 100→110→121；Paper 100→109→110.50。
+    assert run.points[-1].growth["model"] == _D("1.21")
+    assert run.points[-1].growth["paper"] == _D("1.09") * (_D("110.5") / _D("109"))
+    assert set(run.points[-1].growth) == {"model", "paper"}
+    assert set(run.window_returns) == {"model", "paper"}
+    legs = {leg.kind: leg for leg in view.legs}
+    assert len(legs) == 3
+    assert legs["manual"].empty_reason == "leg_not_declared"
+    assert legs["manual"].result_id == ""
+    assert legs["manual"].point_count == 0
+    assert legs["manual"].ledger_revision is None
+    assert legs["model"].result_id.startswith("model-history:sha256:")
+    assert legs["paper"].result_id.startswith("paper-history:sha256:")
+
+
+def test_single_leg_reports_insufficient_legs_without_fabricating_runs() -> None:
+    # 只声明 Manual 一腿：没有共同窗口可算，明确 insufficient_legs，
+    # 腿卡仍展示该腿自身事实，不整面失败。
+    query, _ = _query()
+
+    view = query.history(
+        _request(strategy_id="", paper_account_id="", paper_session_id="")
+    )
+
+    assert view.status == "incomparable"
+    assert view.empty_reason == "insufficient_legs"
+    assert view.runs == ()
+    legs = {leg.kind: leg for leg in view.legs}
+    assert legs["manual"].result_id.startswith("manual-history:sha256:")
+    assert legs["manual"].point_count > 0
+    assert legs["model"].empty_reason == "leg_not_declared"
+    assert legs["paper"].empty_reason == "leg_not_declared"
+    assert view.result_id.startswith("history-comparison:sha256:")
 
 
 def test_gap_day_in_one_leg_limits_the_common_window() -> None:

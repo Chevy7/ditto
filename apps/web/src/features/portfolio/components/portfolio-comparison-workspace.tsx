@@ -4,8 +4,11 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
 import { ContextActions } from "@/providers";
+import { fetchManualAccounts } from "../api/manual-accounts";
+import { fetchPaperAccounts } from "../api/paper-accounts";
 import {
 	fetchPortfolioComparison,
+	fetchStrategyOptions,
 	type PortfolioComparison,
 	type PortfolioComparisonIdentity,
 	type PortfolioScenarioPreview,
@@ -360,10 +363,47 @@ export function PortfolioComparisonWorkspace({ identity }: PortfolioComparisonWo
 		queryFn: () => fetchPortfolioComparison(identity as PortfolioComparisonIdentity),
 		enabled: Boolean(identity),
 	});
+	// 缺腿解释（票 777）：没有精确身份时，用真实目录核对三类账本各自
+	// 是否存在，缺哪类明说，不整面阻塞——已有账户在各自工作面照常可见。
+	const strategiesQuery = useQuery({
+		queryKey: tradingKeys.strategyOptions(),
+		queryFn: fetchStrategyOptions,
+		enabled: !identity,
+	});
+	const manualAccountsQuery = useQuery({
+		queryKey: tradingKeys.manualAccounts(),
+		queryFn: fetchManualAccounts,
+		enabled: !identity,
+	});
+	const paperAccountsQuery = useQuery({
+		queryKey: tradingKeys.paperAccounts(),
+		queryFn: fetchPaperAccounts,
+		enabled: !identity,
+	});
 
 	if (!identity) {
+		const legStatus = [
+			{
+				kind: "model" as const,
+				label: "MODEL",
+				count: strategiesQuery.data?.length ?? null,
+				note: "同日快照需要精确策略身份（含 model_portfolio_id 等 URL 参数）。",
+			},
+			{
+				kind: "paper" as const,
+				label: "PAPER",
+				count: paperAccountsQuery.data?.length ?? null,
+				note: "该腿参与同日快照需要模拟账户与绑定会话。",
+			},
+			{
+				kind: "manual" as const,
+				label: "MANUAL",
+				count: manualAccountsQuery.data?.length ?? null,
+				note: "该腿参与同日快照需要实盘账户。",
+			},
+		];
 		return (
-			<div className="p-(--density-panel-padding)">
+			<div className="grid gap-4 p-(--density-panel-padding)">
 				<div
 					role="alert"
 					className="rounded-(--radius-md) border border-(--color-risk-warning-fg) bg-(--color-surface-1) p-4 text-sm"
@@ -373,6 +413,39 @@ export function PortfolioComparisonWorkspace({ identity }: PortfolioComparisonWo
 						必须同时提供 strategy、MODEL、PAPER、MANUAL、session、as_of、cutoff 和 source snapshot；不会回退到 latest。
 					</p>
 				</div>
+				<section
+					aria-label="三账本腿状态"
+					className="grid gap-2 md:grid-cols-3"
+					data-testid="comparison-leg-status"
+				>
+					{legStatus.map((leg) => (
+						<div
+							key={leg.kind}
+							data-testid={`comparison-leg-status-${leg.kind}`}
+							className={
+								leg.count === 0
+									? "rounded-(--radius-md) border border-dashed border-(--color-border-subtle) bg-(--color-surface-strip) p-3 text-xs"
+									: "rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
+							}
+						>
+							<p className="font-data text-xs font-semibold tracking-[0.18em] text-(--color-foreground-tertiary)">
+								{leg.label}
+							</p>
+							{leg.count === null ? (
+								<p className="mt-2 text-(--color-foreground-tertiary)">目录加载中…</p>
+							) : leg.count === 0 ? (
+								<p className="mt-2 text-(--color-foreground-secondary)">
+									缺该类账本：尚未创建任何{leg.kind === "model" ? "策略" : leg.kind === "paper" ? "模拟" : "实盘"}
+									账户/策略，该腿无法参与同日快照；已有账户请在各自工作面查看。
+								</p>
+							) : (
+								<p className="mt-2 text-(--color-foreground-secondary)">
+									已有 {leg.count} 项可选。{leg.note}
+								</p>
+							)}
+						</div>
+					))}
+				</section>
 			</div>
 		);
 	}

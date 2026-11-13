@@ -58,6 +58,10 @@ from ditto_portfolio.errors import PortfolioError
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.account_ledger import LedgerRevision
+from ditto_application.queries.account_risk import (
+    AccountRiskView,
+    build_account_risk_view,
+)
 from ditto_application.queries.history_valuation import (
     VALUATION_POLICY_VERSION,
     HistoryPointView,
@@ -80,6 +84,7 @@ __all__ = [
     "VALUATION_POLICY_VERSION",
     "AccountHistoryRequest",
     "AccountHistoryView",
+    "AccountRiskView",
     "GetManualHistoryQuery",
     "GetPaperHistoryQuery",
     "HistoryPointView",
@@ -189,6 +194,7 @@ class AccountHistoryView:
     valuation_policy_version: str
     points: tuple[HistoryPointView, ...]
     segments: tuple[HistorySegmentView, ...]
+    risk: AccountRiskView
 
 
 def _error(
@@ -652,6 +658,7 @@ class _AccountHistoryEngine:
             valuation_policy_version=VALUATION_POLICY_VERSION,
             points=points,
             segments=segments,
+            risk=build_account_risk_view(points=points, segments=segments),
         )
 
     def _rebuild(

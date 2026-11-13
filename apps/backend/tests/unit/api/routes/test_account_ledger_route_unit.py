@@ -696,6 +696,18 @@ def test_manual_history_route_replays_cash_flow_adjusted_series(tmp_path) -> Non
     assert result.data.method == "twr-linked-v1"
     assert result.data.currency == "CNY"
     assert result.data.result_id.startswith("manual-history:sha256:")
+    # 票 777：同一响应携带服务端派生的风险视图，缺口与序列语义诚实。
+    risk = result.data.risk
+    assert risk.risk_policy_version == "account-history-risk-v1"
+    assert risk.point_count == 2
+    assert risk.gap_day_count == 0
+    assert risk.segment_count == 1
+    assert risk.window_twr == Decimal("0")
+    assert risk.window_twr_reason is None
+    (segment,) = risk.segments
+    assert segment.return_count == 1
+    assert segment.annualized_volatility is None
+    assert segment.max_drawdown == Decimal("0")
     journal.close()
 
 

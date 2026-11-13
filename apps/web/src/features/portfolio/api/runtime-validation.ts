@@ -12,6 +12,7 @@ import type {
 	AccountCashSnapshot,
 	AccountCatalogEntry,
 	AccountPositionSnapshot,
+	AccountRisk,
 	CashFlowDecomposition,
 	HistoryComparison,
 	HistoryComparisonBenchmark,
@@ -45,6 +46,7 @@ import type {
 	PaperSessionCommandReceipt,
 	PaperSessionRead,
 } from "./account-models";
+import { LEG_ABSENT_REASON } from "./account-models";
 
 type FillAdjustment = components["schemas"]["FillAdjustmentResponse"];
 type DailyDecisionV3 = components["schemas"]["DailyDecisionV3Response"];
@@ -391,6 +393,38 @@ function nullableDecimal(record: Readonly<Record<string, unknown>>, field: strin
 	return record[field] === null ? null : decimalValue(record, field, boundary);
 }
 
+/** Parse the server-derived risk summary（票 777）; nulls stay explicit. */
+function parseAccountRisk(value: unknown, boundary: string): AccountRisk {
+	const riskBoundary = `${boundary}.risk`;
+	const record = recordValue(value, riskBoundary);
+	return {
+		risk_policy_version: stringValue(record, "risk_policy_version", riskBoundary),
+		point_count: finiteNumberValue(record, "point_count", riskBoundary),
+		valued_point_count: finiteNumberValue(record, "valued_point_count", riskBoundary),
+		gap_day_count: finiteNumberValue(record, "gap_day_count", riskBoundary),
+		gap_day_ratio: nullableDecimal(record, "gap_day_ratio", riskBoundary),
+		segment_count: finiteNumberValue(record, "segment_count", riskBoundary),
+		window_twr: nullableDecimal(record, "window_twr", riskBoundary),
+		window_twr_reason: nullableStringValue(record, "window_twr_reason", riskBoundary),
+		segments: arrayValue(record, "segments", riskBoundary).map((segment, index) => {
+			const segmentBoundary = `${riskBoundary}.segments.${index}`;
+			const segmentRecord = recordValue(segment, segmentBoundary);
+			return {
+				segment_id: finiteNumberValue(segmentRecord, "segment_id", segmentBoundary),
+				start_date: stringValue(segmentRecord, "start_date", segmentBoundary),
+				end_date: stringValue(segmentRecord, "end_date", segmentBoundary),
+				point_count: finiteNumberValue(segmentRecord, "point_count", segmentBoundary),
+				return_count: finiteNumberValue(segmentRecord, "return_count", segmentBoundary),
+				annualized_volatility: nullableDecimal(segmentRecord, "annualized_volatility", segmentBoundary),
+				max_drawdown: nullableDecimal(segmentRecord, "max_drawdown", segmentBoundary),
+				max_drawdown_peak_date: nullableStringValue(segmentRecord, "max_drawdown_peak_date", segmentBoundary),
+				max_drawdown_trough_date: nullableStringValue(segmentRecord, "max_drawdown_trough_date", segmentBoundary),
+				window_return: nullableDecimal(segmentRecord, "window_return", segmentBoundary),
+			};
+		}),
+	};
+}
+
 function parseHistoryPoint(value: unknown, boundary: string): ManualHistoryPoint {
 	const record = recordValue(value, boundary);
 	return {
@@ -493,6 +527,7 @@ function parseAccountHistoryPayload(
 				quality: parseHistoryQualities(segmentRecord, "quality", segmentBoundary),
 			};
 		}),
+		risk: parseAccountRisk(record["risk"], boundary),
 	};
 }
 
@@ -573,6 +608,7 @@ export function parseModelHistory(
 				quality: parseHistoryQualities(segmentRecord, "quality", segmentBoundary),
 			};
 		}),
+		risk: parseAccountRisk(record["risk"], boundary),
 	};
 }
 
@@ -589,14 +625,34 @@ function parsePaperAccountIdentity(value: unknown, boundary: string): PaperAccou
 
 const COMPARISON_LEG_KINDS = ["model", "paper", "manual"] as const;
 
+type ComparisonLegKind = (typeof COMPARISON_LEG_KINDS)[number];
+
+/**
+ * Leg kinds the request declared. Since 票 777 an empty (or omitted) leg
+ * identity keeps that leg absent: run rows and window returns carry exactly
+ * the declared kinds and never fabricate values for the missing ones.
+ */
+function declaredLegKinds(identity: {
+	readonly strategy_id?: string | undefined;
+	readonly paper_account_id?: string | undefined;
+	readonly manual_account_id?: string | undefined;
+}): readonly ComparisonLegKind[] {
+	const kinds: ComparisonLegKind[] = [];
+	if ((identity.strategy_id ?? "").trim() !== "") kinds.push("model");
+	if ((identity.paper_account_id ?? "").trim() !== "") kinds.push("paper");
+	if ((identity.manual_account_id ?? "").trim() !== "") kinds.push("manual");
+	return kinds;
+}
+
 function parseLegDecimalRecord(
 	container: Readonly<Record<string, unknown>>,
 	field: "growth" | "assets",
 	boundary: string,
-): Readonly<Record<(typeof COMPARISON_LEG_KINDS)[number], string>> {
+	kinds: readonly ComparisonLegKind[],
+): Partial<Record<ComparisonLegKind, string>> {
 	const record = recordValue(container[field], `${boundary}.${field}`);
-	const result = {} as Record<(typeof COMPARISON_LEG_KINDS)[number], string>;
-	for (const kind of COMPARISON_LEG_KINDS) {
+	const result: Partial<Record<ComparisonLegKind, string>> = {};
+	for (const kind of kinds) {
 		result[kind] = decimalValue(record, kind, `${boundary}.${field}`);
 	}
 	return result;
@@ -605,10 +661,11 @@ function parseLegDecimalRecord(
 function parseLegReturnRecord(
 	container: Readonly<Record<string, unknown>>,
 	boundary: string,
-): Readonly<Record<(typeof COMPARISON_LEG_KINDS)[number], string | null>> {
+	kinds: readonly ComparisonLegKind[],
+): Partial<Record<ComparisonLegKind, string | null>> {
 	const record = recordValue(container["window_returns"], `${boundary}.window_returns`);
-	const result = {} as Record<(typeof COMPARISON_LEG_KINDS)[number], string | null>;
-	for (const kind of COMPARISON_LEG_KINDS) {
+	const result: Partial<Record<ComparisonLegKind, string | null>> = {};
+	for (const kind of kinds) {
 		result[kind] = nullableDecimal(record, kind, `${boundary}.window_returns`);
 	}
 	return result;
@@ -642,10 +699,10 @@ function assertPinnedRevision(
 export function parseHistoryComparison(
 	value: unknown,
 	identity: {
-		readonly strategy_id: string;
-		readonly paper_account_id: string;
-		readonly paper_session_id: string;
-		readonly manual_account_id: string;
+		readonly strategy_id?: string | undefined;
+		readonly paper_account_id?: string | undefined;
+		readonly paper_session_id?: string | undefined;
+		readonly manual_account_id?: string | undefined;
 		readonly start_date: string;
 		readonly end_date: string;
 		readonly model_initial_capital: number | string;
@@ -661,10 +718,11 @@ export function parseHistoryComparison(
 ): HistoryComparison {
 	const boundary = "historyComparison";
 	const record = recordValue(value, boundary);
-	sameValue(record["strategy_id"], identity.strategy_id, boundary, "strategy_id");
-	sameValue(record["paper_account_id"], identity.paper_account_id, boundary, "paper_account_id");
-	sameValue(record["paper_session_id"], identity.paper_session_id, boundary, "paper_session_id");
-	sameValue(record["manual_account_id"], identity.manual_account_id, boundary, "manual_account_id");
+	// 未声明（或省略）的腿身份按空串回显比对：服务端对缺省腿回显 ""。
+	sameValue(record["strategy_id"], identity.strategy_id ?? "", boundary, "strategy_id");
+	sameValue(record["paper_account_id"], identity.paper_account_id ?? "", boundary, "paper_account_id");
+	sameValue(record["paper_session_id"], identity.paper_session_id ?? "", boundary, "paper_session_id");
+	sameValue(record["manual_account_id"], identity.manual_account_id ?? "", boundary, "manual_account_id");
 	sameValue(record["start_date"], identity.start_date, boundary, "start_date");
 	sameValue(record["end_date"], identity.end_date, boundary, "end_date");
 	sameInstant(record["knowledge_cutoff"], identity.knowledge_cutoff, boundary, "knowledge_cutoff");
@@ -679,6 +737,10 @@ export function parseHistoryComparison(
 	}
 	const status = enumValue(record, "status", ["comparable", "single_common_point", "incomparable"] as const, boundary);
 	const emptyReason = record["empty_reason"] === null ? null : stringValue(record, "empty_reason", boundary);
+	const kinds = declaredLegKinds(identity);
+	if (kinds.length === 0) {
+		throw new RuntimeValidationError(boundary, "legs", "request declared no comparison leg");
+	}
 	const runs: HistoryComparisonRun[] = arrayValue(record, "runs", boundary).map((run, runIndex) => {
 		const runBoundary = `${boundary}.runs.${runIndex}`;
 		const runRecord = recordValue(run, runBoundary);
@@ -688,8 +750,8 @@ export function parseHistoryComparison(
 				const pointRecord = recordValue(point, pointBoundary);
 				return {
 					on_date: stringValue(pointRecord, "on_date", pointBoundary),
-					growth: parseLegDecimalRecord(pointRecord, "growth", pointBoundary),
-					assets: parseLegDecimalRecord(pointRecord, "assets", pointBoundary),
+					growth: parseLegDecimalRecord(pointRecord, "growth", pointBoundary, kinds),
+					assets: parseLegDecimalRecord(pointRecord, "assets", pointBoundary, kinds),
 				};
 			},
 		);
@@ -698,12 +760,19 @@ export function parseHistoryComparison(
 			end_date: stringValue(runRecord, "end_date", runBoundary),
 			point_count: finiteNumberValue(runRecord, "point_count", runBoundary),
 			points,
-			window_returns: parseLegReturnRecord(runRecord, runBoundary),
+			window_returns: parseLegReturnRecord(runRecord, runBoundary, kinds),
 		};
 	});
 	const legs: HistoryComparisonLeg[] = arrayValue(record, "legs", boundary).map((leg, legIndex) => {
 		const legBoundary = `${boundary}.legs.${legIndex}`;
 		const legRecord = recordValue(leg, legBoundary);
+		// 未声明腿没有重放结果：result_id 允许为空串，其余腿仍须非空身份。
+		const legAbsent = legRecord["empty_reason"] === LEG_ABSENT_REASON;
+		const resultId =
+			typeof legRecord["result_id"] === "string" ? legRecord["result_id"] : undefined;
+		if (resultId === undefined || (resultId === "" && !legAbsent)) {
+			throw new RuntimeValidationError(legBoundary, "result_id", "expected a non-empty string");
+		}
 		const revision = legRecord["ledger_revision"];
 		const ledgerRevision: ManualLedgerRevision | null =
 			revision === null
@@ -722,7 +791,7 @@ export function parseHistoryComparison(
 					};
 		return {
 			kind: enumValue(legRecord, "kind", COMPARISON_LEG_KINDS, legBoundary),
-			result_id: stringValue(legRecord, "result_id", legBoundary),
+			result_id: resultId,
 			currency: enumValue(legRecord, "currency", ["CNY"] as const, legBoundary),
 			empty_reason: nullableStringValue(legRecord, "empty_reason", legBoundary),
 			point_count: finiteNumberValue(legRecord, "point_count", legBoundary),
@@ -741,6 +810,22 @@ export function parseHistoryComparison(
 		{ event_count: identity.paper_ledger_event_count, ledger_hash: identity.paper_ledger_hash },
 		boundary,
 	);
+	// Leg cards must match the declaration exactly: a declared leg is never
+	// marked absent, and an undeclared kind always explains itself（票 777）.
+	const legsByKind = new Map(legs.map((leg) => [leg.kind, leg]));
+	for (const kind of COMPARISON_LEG_KINDS) {
+		const leg = legsByKind.get(kind);
+		if (leg === undefined) {
+			throw new RuntimeValidationError(`${boundary}.legs`, kind, "leg card is missing");
+		}
+		if (kinds.includes(kind) === (leg.empty_reason === LEG_ABSENT_REASON)) {
+			throw new RuntimeValidationError(
+				`${boundary}.legs.${kind}`,
+				"empty_reason",
+				"leg presence differs from the declared request",
+			);
+		}
+	}
 	assertPinnedRevision(
 		legs,
 		"manual",
@@ -749,10 +834,10 @@ export function parseHistoryComparison(
 	);
 	return {
 		result_id: resultId,
-		strategy_id: identity.strategy_id,
-		paper_account_id: identity.paper_account_id,
-		paper_session_id: identity.paper_session_id,
-		manual_account_id: identity.manual_account_id,
+		strategy_id: identity.strategy_id ?? "",
+		paper_account_id: identity.paper_account_id ?? "",
+		paper_session_id: identity.paper_session_id ?? "",
+		manual_account_id: identity.manual_account_id ?? "",
 		model_initial_capital: capital,
 		currency: enumValue(record, "currency", ["CNY"] as const, boundary),
 		method: stringValue(record, "method", boundary),

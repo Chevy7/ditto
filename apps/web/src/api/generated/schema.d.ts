@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 7f9f6352f07126f62d1f40f63113b022acc729b35eedd67395773835fda33106
+ * Schema SHA-256: b47d0df4de1c9d67ad0e96b27109beb44f6bc4e3879e6e34148b888f50911731
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -6628,6 +6628,60 @@ export interface components {
              * Format: date-time
              */
             opened_at: string;
+        };
+        /**
+         * AccountRiskResponse
+         * @description Honest risk summary derived from one history series（票 777）.
+         *
+         *     Decimal metrics are fractions (0.05 = 5%). ``window_twr_reason`` names
+         *     the blocker whenever ``window_twr`` is null; estimation-gap days are
+         *     counted over the whole window and never smoothed over.
+         */
+        AccountRiskResponse: {
+            /** Gap Day Count */
+            gap_day_count: number;
+            /** Gap Day Ratio */
+            gap_day_ratio: string | null;
+            /** Point Count */
+            point_count: number;
+            /** Risk Policy Version */
+            risk_policy_version: string;
+            /** Segment Count */
+            segment_count: number;
+            /** Segments */
+            segments: components["schemas"]["AccountRiskSegmentResponse"][];
+            /** Valued Point Count */
+            valued_point_count: number;
+            /** Window Twr */
+            window_twr: string | null;
+            /** Window Twr Reason */
+            window_twr_reason: string | null;
+        };
+        /**
+         * AccountRiskSegmentResponse
+         * @description Risk metrics for one segment; nulls mean not computable（票 777）.
+         */
+        AccountRiskSegmentResponse: {
+            /** Annualized Volatility */
+            annualized_volatility: string | null;
+            /** End Date */
+            end_date: string;
+            /** Max Drawdown */
+            max_drawdown: string | null;
+            /** Max Drawdown Peak Date */
+            max_drawdown_peak_date: string | null;
+            /** Max Drawdown Trough Date */
+            max_drawdown_trough_date: string | null;
+            /** Point Count */
+            point_count: number;
+            /** Return Count */
+            return_count: number;
+            /** Segment Id */
+            segment_id: number;
+            /** Start Date */
+            start_date: string;
+            /** Window Return */
+            window_return: string | null;
         };
         /**
          * AccountStateComparisonResponse
@@ -13780,6 +13834,7 @@ export interface components {
             publication_cutoff: string;
             /** Result Id */
             result_id: string;
+            risk: components["schemas"]["AccountRiskResponse"];
             /** Segments */
             segments: components["schemas"]["HistorySegmentResponse"][];
             /** Source Snapshot Ids */
@@ -14172,6 +14227,7 @@ export interface components {
             publication_cutoff: string;
             /** Result Id */
             result_id: string;
+            risk: components["schemas"]["AccountRiskResponse"];
             /** Segments */
             segments: components["schemas"]["HistorySegmentResponse"][];
             /** Start Date */
@@ -14782,6 +14838,7 @@ export interface components {
             publication_cutoff: string;
             /** Result Id */
             result_id: string;
+            risk: components["schemas"]["AccountRiskResponse"];
             /** Segments */
             segments: components["schemas"]["HistorySegmentResponse"][];
             /** Source Snapshot Ids */
@@ -29755,10 +29812,10 @@ export interface operations {
     portfolio_get_history_comparison: {
         parameters: {
             query: {
-                strategy_id: string;
-                paper_account_id: string;
-                paper_session_id: string;
-                manual_account_id: string;
+                strategy_id?: string;
+                paper_account_id?: string;
+                paper_session_id?: string;
+                manual_account_id?: string;
                 start_date: string;
                 end_date: string;
                 model_initial_capital: number | string;

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { capturedRequest } from "@/test/request";
+import { accountRiskPayload } from "../account-risk.fixture";
 import { fetchManualAccountHistory, type ManualHistoryQueryIdentity } from "../manual-accounts";
 
 const identity: ManualHistoryQueryIdentity = {
@@ -94,6 +95,7 @@ function historyPayload(overrides?: Record<string, unknown>) {
 				quality: [],
 			},
 		],
+		risk: accountRiskPayload(),
 		...overrides,
 	};
 }

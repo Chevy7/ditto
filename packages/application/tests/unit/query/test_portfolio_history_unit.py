@@ -358,6 +358,31 @@ def test_query_replays_flow_adjusted_returns_from_prices_and_ledger() -> None:
     assert view.segments[0].closed_reason == "range_end"
 
 
+def test_history_view_carries_honest_risk_summary() -> None:
+    # 票 777：重放结果携带服务端派生的风险视图——区间 TWR、波动率、
+    # 回撤（单调上行链回撤为真 0）与缺口计数同源给出。
+    view = _run(_base_events(), _base_bars())
+
+    risk = view.risk
+    assert risk.risk_policy_version == "account-history-risk-v1"
+    assert risk.point_count == 3
+    assert risk.valued_point_count == 3
+    assert risk.gap_day_count == 0
+    assert risk.gap_day_ratio == _D("0")
+    assert risk.segment_count == 1
+    assert risk.window_twr == view.segments[0].linked_return
+    assert risk.window_twr_reason is None
+    (leg,) = risk.segments
+    assert leg.point_count == 3
+    assert leg.return_count == 2
+    assert leg.annualized_volatility is not None
+    assert leg.annualized_volatility > _D("0.5")
+    assert leg.max_drawdown == _D("0")
+    assert leg.max_drawdown_peak_date == "2026-03-02"
+    assert leg.max_drawdown_trough_date == "2026-03-02"
+    assert leg.window_return == view.segments[0].linked_return
+
+
 def test_result_identity_binds_full_request_and_is_replayable() -> None:
     events = _base_events()
     bars = _base_bars()

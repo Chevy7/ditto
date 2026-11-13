@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ditto_apps.models.account_ledger import (
+    AccountRiskResponse,
     HistoryPointResponse,
     HistorySegmentResponse,
     LedgerRevisionResponse,
@@ -425,6 +426,7 @@ class ModelHistoryResponse(BaseModel):
     valuation_policy_version: str
     points: tuple[HistoryPointResponse, ...]
     segments: tuple[HistorySegmentResponse, ...]
+    risk: AccountRiskResponse
 
 
 class HistoryComparisonQueryParams(BaseModel):
@@ -433,18 +435,22 @@ class HistoryComparisonQueryParams(BaseModel):
 
     Query strings arrive as plain text, so coercion stays lax here; the
     application query still rejects every invalid identity fail-closed.
-    Optional ledger revision pins (count + hash, both or neither per leg)
-    replay that leg against a pinned append-order prefix; when omitted the
-    server resolves the current revision. An optional benchmark declaration
-    (symbol + type, both or neither) overlays one declared price series.
+    Leg identities are optional since 票 777: an empty leg id means that
+    leg stays absent (its leg card explains why it cannot join), while the
+    remaining legs still compare; the application query requires at least
+    one leg. Optional ledger revision pins (count + hash, both or neither
+    per leg) replay that leg against a pinned append-order prefix; when
+    omitted the server resolves the current revision. An optional benchmark
+    declaration (symbol + type, both or neither) overlays one declared
+    price series.
     """
 
     model_config = _QUERY_CONFIG
 
-    strategy_id: str = Field(min_length=1)
-    paper_account_id: str = Field(min_length=1)
-    paper_session_id: str = Field(min_length=1)
-    manual_account_id: str = Field(min_length=1)
+    strategy_id: str = ""
+    paper_account_id: str = ""
+    paper_session_id: str = ""
+    manual_account_id: str = ""
     start_date: date = Field(strict=False)
     end_date: date = Field(strict=False)
     model_initial_capital: Decimal = Field(gt=0, strict=False)

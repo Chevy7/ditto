@@ -18,6 +18,7 @@ from ditto_application.commands.paper_session import (
     CreatePaperSessionCommand,
     PaperSessionCommandHandler,
 )
+from ditto_application.exceptions import AppQueryError
 from ditto_application.processes.execution.reconcile_paper_account import (
     ReconcilePaperAccount,
 )
@@ -323,6 +324,7 @@ def _seed(root: Path, *, gap: bool = False, manual_start: str = "2026-03-02") ->
 def _request(
     snapshot_id: str,
     *,
+    manual_account_id: str = MANUAL_ACCOUNT,
     paper_ledger_event_count: int | None = None,
     paper_ledger_hash: str | None = None,
     manual_ledger_event_count: int | None = None,
@@ -334,7 +336,7 @@ def _request(
         strategy_id=STRATEGY_ID,
         paper_account_id=PAPER_ACCOUNT,
         paper_session_id=PAPER_SESSION,
-        manual_account_id=MANUAL_ACCOUNT,
+        manual_account_id=manual_account_id,
         start_date="2026-03-02",
         end_date="2026-03-04",
         model_initial_capital=_D("100"),
@@ -692,3 +694,120 @@ def test_history_comparison_live_fixture_no_overlap_is_incomparable(
         assert view.runs == ()
         manual_leg = next(leg for leg in view.legs if leg.kind == "manual")
         assert manual_leg.point_count == 0
+
+
+@pytest.mark.integration
+def test_history_comparison_live_fixture_missing_leg_compares_remaining(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """票 777：未声明 Manual 腿时 Model+Paper 双腿照常比较，缺腿占位解释。"""
+    with tempfile.TemporaryDirectory(
+        prefix="ditto-history-comparison-partial-"
+    ) as temporary:
+        root = Path(temporary)
+        snapshot_id = _seed(root)
+        _container_env(monkeypatch, root)
+
+        state_before = _store_state(root)
+        container = make_app_container()
+        try:
+            query = container.get(GetHistoryComparisonQuery)
+            view = query.history(_request(snapshot_id, manual_account_id=""))
+        finally:
+            container.close()
+        assert _store_state(root) == state_before
+
+        assert view.status == "comparable"
+        assert view.empty_reason is None
+        (run,) = view.runs
+        assert set(run.points[2].growth) == {"model", "paper"}
+        assert set(run.points[2].assets) == {"model", "paper"}
+        assert set(run.window_returns) == {"model", "paper"}
+        assert run.points[2].growth["model"] == _D("1.21")
+        legs = {leg.kind: leg for leg in view.legs}
+        assert set(legs) == {"model", "paper", "manual"}
+        assert legs["manual"].empty_reason == "leg_not_declared"
+        assert legs["manual"].result_id == ""
+        assert legs["manual"].point_count == 0
+        assert legs["manual"].ledger_revision is None
+        assert legs["model"].result_id.startswith("model-history:sha256:")
+        assert legs["paper"].result_id.startswith("paper-history:sha256:")
+
+
+@pytest.mark.integration
+def test_history_comparison_live_fixture_single_leg_reports_insufficient(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """票 777：仅一腿时明确 insufficient_legs，不伪造共同窗口。"""
+    with tempfile.TemporaryDirectory(
+        prefix="ditto-history-comparison-single-"
+    ) as temporary:
+        root = Path(temporary)
+        snapshot_id = _seed(root)
+        _container_env(monkeypatch, root)
+
+        container = make_app_container()
+        try:
+            query = container.get(GetHistoryComparisonQuery)
+            view = query.history(
+                HistoryComparisonRequest(
+                    strategy_id="",
+                    paper_account_id=PAPER_ACCOUNT,
+                    paper_session_id=PAPER_SESSION,
+                    manual_account_id="",
+                    start_date="2026-03-02",
+                    end_date="2026-03-04",
+                    model_initial_capital=_D("100"),
+                    knowledge_cutoff=KNOWLEDGE,
+                    publication_cutoff=KNOWLEDGE,
+                    source_snapshot_ids=(snapshot_id,),
+                )
+            )
+        finally:
+            container.close()
+
+        assert view.status == "incomparable"
+        assert view.empty_reason == "insufficient_legs"
+        assert view.runs == ()
+        legs = {leg.kind: leg for leg in view.legs}
+        assert legs["paper"].result_id.startswith("paper-history:sha256:")
+        assert legs["paper"].point_count == 3
+        assert legs["model"].empty_reason == "leg_not_declared"
+        assert legs["manual"].empty_reason == "leg_not_declared"
+        assert view.result_id.startswith("history-comparison:sha256:")
+
+
+@pytest.mark.integration
+def test_history_comparison_live_fixture_no_legs_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """票 777：一条腿都不声明仍 fail closed（422 语义）。"""
+    with tempfile.TemporaryDirectory(
+        prefix="ditto-history-comparison-nolegs-"
+    ) as temporary:
+        root = Path(temporary)
+        snapshot_id = _seed(root)
+        _container_env(monkeypatch, root)
+
+        container = make_app_container()
+        try:
+            query = container.get(GetHistoryComparisonQuery)
+            with pytest.raises(AppQueryError) as raised:
+                query.history(
+                    HistoryComparisonRequest(
+                        strategy_id=" ",
+                        paper_account_id="",
+                        paper_session_id="",
+                        manual_account_id="",
+                        start_date="2026-03-02",
+                        end_date="2026-03-04",
+                        model_initial_capital=_D("100"),
+                        knowledge_cutoff=KNOWLEDGE,
+                        publication_cutoff=KNOWLEDGE,
+                        source_snapshot_ids=(snapshot_id,),
+                    )
+                )
+        finally:
+            container.close()
+
+        assert raised.value.details["code"] == "HISTORY_COMPARISON_REQUEST_INVALID"

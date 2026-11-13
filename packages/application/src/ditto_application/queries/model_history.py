@@ -42,6 +42,10 @@ from ditto_portfolio.errors import PortfolioError
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.queries.account_risk import (
+    AccountRiskView,
+    build_account_risk_view,
+)
 from ditto_application.queries.history_valuation import (
     VALUATION_POLICY_VERSION,
     HistoryPointView,
@@ -139,6 +143,7 @@ class ModelHistoryView:
     valuation_policy_version: str
     points: tuple[HistoryPointView, ...]
     segments: tuple[HistorySegmentView, ...]
+    risk: AccountRiskView
 
 
 @dataclass(frozen=True)
@@ -689,6 +694,7 @@ class GetModelHistoryQuery:
         points: tuple[HistoryPointView, ...],
         priced_dates: tuple[tuple[str, tuple[PricedBar, ...]], ...],
     ) -> ModelHistoryView:
+        segments = build_history_segments(series)
         return ModelHistoryView(
             result_id=self._result_id(request, packages, series, priced_dates),
             strategy_id=request.strategy_id,
@@ -712,7 +718,8 @@ class GetModelHistoryQuery:
             method=series.method,
             valuation_policy_version=VALUATION_POLICY_VERSION,
             points=points,
-            segments=build_history_segments(series),
+            segments=segments,
+            risk=build_account_risk_view(points=points, segments=segments),
         )
 
     @staticmethod

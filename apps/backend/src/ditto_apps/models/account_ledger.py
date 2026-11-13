@@ -14,6 +14,8 @@ __all__ = [
     "AccountEventResponse",
     "AccountLedgerResponse",
     "AccountResponse",
+    "AccountRiskResponse",
+    "AccountRiskSegmentResponse",
     "CashFlowDecompositionResponse",
     "CashSnapshotResponse",
     "CorrectManualEventBody",
@@ -369,6 +371,45 @@ class HistorySegmentResponse(BaseModel):
     quality: tuple[HistoryQualityResponse, ...]
 
 
+class AccountRiskSegmentResponse(BaseModel):
+    """Risk metrics for one segment; nulls mean not computable（票 777）."""
+
+    model_config = _RESPONSE_CONFIG
+
+    segment_id: int
+    start_date: str
+    end_date: str
+    point_count: int
+    return_count: int
+    annualized_volatility: Decimal | None
+    max_drawdown: Decimal | None
+    max_drawdown_peak_date: str | None
+    max_drawdown_trough_date: str | None
+    window_return: Decimal | None
+
+
+class AccountRiskResponse(BaseModel):
+    """
+    Honest risk summary derived from one history series（票 777）.
+
+    Decimal metrics are fractions (0.05 = 5%). ``window_twr_reason`` names
+    the blocker whenever ``window_twr`` is null; estimation-gap days are
+    counted over the whole window and never smoothed over.
+    """
+
+    model_config = _RESPONSE_CONFIG
+
+    risk_policy_version: str
+    point_count: int
+    valued_point_count: int
+    gap_day_count: int
+    gap_day_ratio: Decimal | None
+    segment_count: int
+    window_twr: Decimal | None
+    window_twr_reason: str | None
+    segments: tuple[AccountRiskSegmentResponse, ...]
+
+
 class ManualHistoryResponse(BaseModel):
     """Complete replayable historical result for one MANUAL account."""
 
@@ -387,3 +428,4 @@ class ManualHistoryResponse(BaseModel):
     valuation_policy_version: str
     points: tuple[HistoryPointResponse, ...]
     segments: tuple[HistorySegmentResponse, ...]
+    risk: AccountRiskResponse

@@ -560,6 +560,24 @@ def _run_fixture_lanes(
         ),
     )
 
+    # 票 777 两腿旅程：无 MANUAL 账户的环境里，Paper 工作面历史/风险
+    # 照常（真实 API 值），入口带身份进入比较，已有腿比较、缺腿解释。
+    _run_fixture_acceptance(
+        root,
+        node,
+        api_port,
+        environment,
+        acceptance=_FixtureAcceptance(
+            command=_fixture_api_command(
+                "tests.system.fixtures.portfolio_history_partial_app:app", api_port
+            ),
+            prefix="ditto-system-portfolio-history-partial-",
+            spec="portfolio-history-partial.spec.ts",
+            web_root=web_root,
+            web_port=web_port,
+        ),
+    )
+
     # The normal product profile keeps Agent disabled. This fixture
     # mounts the production router over real SQLite and pre-issued,
     # fictional actions without a model, credentials, or write tool.
