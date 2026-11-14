@@ -133,6 +133,62 @@
       "submitted_at": "2026-11-14T07:45:49Z",
       "completed_at": "2026-11-14T07:46:15Z",
       "note": "同上：同池同因，freeze_share_conversions 完整通过后阻断于同一 512100 折算事实（ADR 0016 维持 fail-closed）。"
+    },
+    {
+      "ticket": "766",
+      "strategy_id": "seed_stock_selection_rotation",
+      "run_id": "d8215a1b62eb8e434f78f885f1d66e3972e85e3e10580eff2103536a0dcc39a8",
+      "status": "cancelled",
+      "submitted_at": "2026-11-14T12:32:02Z",
+      "completed_at": "2026-11-14T13:07:11Z",
+      "note": "local-013 补证后首提：grid 冻结推进至 stock_status 14 块过、stock_daily 过、进入财务数据集安静期（_merge_financial_payloads 无逐块日志）时被 operator 误判『卡死』取消——事后勘误：granian worker 子进程 argv 不含 ditto_apps.server，ps 定位错进程+安静期无日志双重误读；worker 全程存活（峰值 RSS 1.97GiB）"
+    },
+    {
+      "ticket": "766",
+      "strategy_id": "seed_stock_selection_rotation",
+      "run_id": "f0b258012d69839b55ccb6261bfcc3ab90496f86c121b44839822becf1104926",
+      "status": "cancelled",
+      "submitted_at": "2026-11-14T12:58:02Z",
+      "completed_at": "2026-11-14T14:38:53Z",
+      "note": "并线会话首提：dividend 覆盖网格首次完整进入分块冻结（61 块×12.8 分），实测锁定慢根因=polars Struct/String zip 慢路径 22×（local-026 采样实锤），为 lineage 性能根修让路取消"
+    },
+    {
+      "ticket": "766",
+      "strategy_id": "seed_stock_selection_rotation",
+      "run_id": "48866ddecf5fbf039ee3892856502c9b23089bc2647a5bf68591e77b958b7446",
+      "status": "cancelled",
+      "submitted_at": "2026-11-14T13:07:52Z",
+      "completed_at": "2026-11-14T13:30:31Z",
+      "note": "二次重提：跑至 stock_status chunk 7/14 全程健康（190% CPU/峰值 3.22GiB），用户指示资源让位（与主仓 8010 开发服务并行）正式 cancel 暂停"
+    },
+    {
+      "ticket": "766",
+      "strategy_id": "seed_stock_selection_rotation",
+      "run_id": "79ca191ad2e4a45ab374bcbd84cfa0e03f82cca496cc08e0d2ef012e12d2275c",
+      "status": "cancelled",
+      "submitted_at": "2026-11-14T15:33:35Z",
+      "completed_at": "2026-11-14T15:45:57Z",
+      "note": "并线会话（local-026 性能线期间）取消运行"
+    },
+    {
+      "ticket": "766",
+      "strategy_id": "seed_stock_selection_rotation",
+      "run_id": "9fb9b9f66f0fc3464886fdae0aea346e2b81f64241f821f0149a2f83d3622c70",
+      "status": "failed",
+      "reason": "unable to find column \"trade_date\"（dividend spill 排序轴假设）",
+      "submitted_at": "2026-11-14T15:55:42Z",
+      "completed_at": "2026-11-14T16:11:33Z",
+      "note": "local-026b 后重提：dividend 落盘物化排序轴误用 trade_date（dividend 的事实轴是 knowledge_date/ex_dividend_date）实测复现，8bbc095ad（local-026c）修复"
+    },
+    {
+      "ticket": "766",
+      "strategy_id": "seed_stock_selection_rotation",
+      "run_id": "bfbb6b626e6301f44d39195315b6efa638e04b3edb5acc136d87dfd477496493",
+      "status": "failed",
+      "reason": "implemented dividend lacks ex date",
+      "submitted_at": "2026-11-14T16:24:30Z",
+      "completed_at": "2026-11-14T17:14:12Z",
+      "note": "local-026c+local-027 引擎批后重提（约 50 分钟完整冻结）：**dividend 覆盖网格（1990-12-01..2026-11-11 全池 5,846 成员逐格）首次完整通过**——票 local-013 验收核心达成；阻断从覆盖缺证推进到事实选择层：56 笔送转『实施』行缺除息日 fail-closed（票 local-027 溯源回填域：除权日=登记日次交易日+adj_factor 交叉验证）；其后尚有 601939.SH 实施公告日双版本冲突行（票 local-028，等源方裁定）"
     }
   ],
   "backfill_this_session": {
@@ -148,6 +204,11 @@
     "etf_share_conversions": [
       "声明文件补 3 只已核验折算：159901 ×0.2（2014-09-01，5:1 合并）、159901 ×2.0（2021-04-12，1:2 拆分）、510500 ×0.2803（2015-04-15，份额折算）；公告 URL 与生产库 bars/fund_adj/fund_share 交叉核验见声明 basis 字段",
       "夜间 config 摄取未接线，按 #762 既定维护者手动留存路径（ProviderPayloadWriter+ProviderSnapshotWriter，scripts/evidence/research_2014_retain_config_declarations.py）留存 source=config 快照 4 行"
+    ],
+    "stock_dividend_backfill": [
+      "csi_a_share 全池 5,846 成员（冻结车道同源 roster）经生产按标的摄取链整池重采 dividend 申报史（scripts/evidence/research_2014_stock_dividend_backfill.py）：逐成员唯一窗起点（快照身份无 ticker 维度，同窗空载荷会去重为一份）覆盖 1990-12-01..2026-11-14，journal 断点续跑+空载荷同窗二次复核+--recheck-empty 后置复核",
+      "首轮 5,763 成功+83 DQ 拒收（同公告行仅 report_date 分歧族 82 只：DQ unique 键补 report_date 后重试全过；601939.SH 实施公告日双版本：键再补 implementation_date 放行、阻断移交消费端冲突检查=票 local-028）；33 只真空态成员双次确认（均为近年新股，无老上市可疑成员）",
+      "终态 coverage_gaps=0（冻结门谓词复验），源端起点 2000-01-01（官方文档），1990-1999 段为源端覆盖空窗如实留存"
     ]
   },
   "blockers": {
@@ -213,7 +274,8 @@
     "stock_dividend_coverage": {
       "scope": "#766 真实运行的 dividend 申报史完整覆盖（run 3f7d56ab 终态）",
       "fact": "股票池 dividend 冻结以全池最早上市日 1990-12-01 为下界逐格校验，留存申报史不覆盖（csi_a_share 池从未做过等价于票 767 ETF 分红补证的整池重采）；运行以结构化错误 incomplete retained dividend coverage 落地，不再是内存静默终止",
-      "recovery": "生产摄取路径整池补证 dividend 申报史（参照 research_2014_etf_dividend_backfill.py 形态、以早于 1990-12-01 的统一起点）后沿原配置新建运行；真实根写入需维护者授权，本票未执行"
+      "recovery": "生产摄取路径整池补证 dividend 申报史（参照 research_2014_etf_dividend_backfill.py 形态、以早于 1990-12-01 的统一起点）后沿原配置新建运行；真实根写入需维护者授权，本票未执行",
+      "resolved": "local-013 已实施（2026-11-14/15）：全池整池重采落库、覆盖缺口归零；run bfbb6b626e63 完整通过 dividend 覆盖网格。现行阻断推进到 56 笔送转缺除息日（local-027 溯源回填）→ 601939.SH 实施公告日双版本（local-028 等源方裁定）"
     },
     "manual_config_retention_lifecycle_evidence_fixed": {
       "fact": "local-012（2026-11-14）已修复并真实根补齐：手动留存脚本快照 checksum/schema 指纹改取自 ProviderPayloadArtifact（原自算 sha256 与载荷 XXH3 恒不等，read_payload 身份校验按构造永不可过——比 COMPLETE 缺行更深一层的潜伏缺陷，被防回归测试一并钉住），并补写 plan→PAYLOAD_COMMITTED→COMPLETE 三段按 checkpoint_matches_snapshot 绑定。",
