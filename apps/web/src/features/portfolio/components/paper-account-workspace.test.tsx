@@ -442,6 +442,27 @@ describe("PaperAccountWorkspace", () => {
 		expect(screen.getByText(/人工条件模拟订单被服务端拒绝（fail-closed）/u)).toBeInTheDocument();
 	});
 
+	it("uses a neutral summary for a governed session with zero executions", async () => {
+		// 空执行列表不得回退「模拟撮合产物」人工语义（对抗轴 F2）：
+		// 零回执时没有逐单事实可声明，用中性占位。
+		const emptyRead: PaperSessionRead = {
+			...sessionRead,
+			session: { ...sessionRead.session, strategy_id: "etf-allocation:alloc-1:v1" },
+			executions: [],
+		};
+		server.use(
+			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: emptyRead })),
+			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+		);
+		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
+			wrapper: createWrapper(),
+		});
+
+		await screen.findByText("PAPER 模拟账户");
+		expect(screen.getByText(/尚无执行记录；逐单来源将按回执 market\.source 标注。/u)).toBeInTheDocument();
+		expect(screen.queryByText(/模拟撮合产物/u)).not.toBeInTheDocument();
+	});
+
 	it("labels each execution by its own receipt market source in mixed-flow sessions", async () => {
 		// 混流回归（票 local-005 AC3）：逐单血统以回执 market_source 事实为准，
 		// 不再按会话 strategy_id 前缀对整列执行做同一断言。

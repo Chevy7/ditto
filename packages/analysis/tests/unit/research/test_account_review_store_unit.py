@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -194,6 +195,49 @@ def test_reopen_fails_closed_on_a_poisoned_evidence_identity(
 
     with pytest.raises(AccountPeriodReviewIntegrityError):
         store.get(review.review_id)
+    with pytest.raises(AccountPeriodReviewIntegrityError):
+        store.list_recent(limit=10)
+
+
+def test_legacy_free_text_evidence_row_fails_closed_on_decode(
+    store: SQLiteAccountPeriodReviewStore,
+) -> None:
+    """旧校验窗口（功能落地次日即收敛）写入的自洽自由文本证据行：重开拒收。
+
+    升级时点真实库零复盘行（reviews.py shortcut 留档）；本测试钉死该语义——
+    族外「历史合法」行不做静默迁移或跳行，按内容校验 fail-closed。
+    """
+    legacy_payload = {
+        "schema_version": 1,
+        "account_kind": "paper",
+        "account_id": "cmp-live-paper-main",
+        "start_date": "2026-03-02",
+        "end_date": "2026-03-04",
+        "evidence_ids": ["run-xyz"],
+        "judgment": "旧窗口写入的自由文本证据",
+        "deviation": "窗口偏差",
+        "improvement": "窗口改进",
+        "session_id": "cmp-live-paper-main-session",
+    }
+    digest = hashlib.sha256(
+        orjson.dumps(legacy_payload, option=orjson.OPT_SORT_KEYS)
+    ).hexdigest()
+    legacy_id = f"account-review:sha256:{digest}"
+    store._sqlite_client.execute(
+        "INSERT INTO account_period_review"
+        " (review_id, created_at, payload_json) VALUES (?, ?, ?)",
+        (
+            legacy_id,
+            "2026-11-13T16:05:00",
+            orjson.dumps(
+                {**legacy_payload, "created_at": "2026-11-13T16:05:00Z"}
+            ).decode(),
+        ),
+    )
+    store._sqlite_client.commit()
+
+    with pytest.raises(AccountPeriodReviewIntegrityError):
+        store.get(legacy_id)
     with pytest.raises(AccountPeriodReviewIntegrityError):
         store.list_recent(limit=10)
 

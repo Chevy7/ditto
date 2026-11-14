@@ -23,6 +23,9 @@ _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # 由保存路径额外校验；manual/paper/model-history 是确定性重放身份、无持久行
 # 可查；selection-run/research-run 的存储读取口未接入复盘链。后五族按「引用
 # 方负责真实性」保留格式校验边界（不可存在性校验）。
+# shortcut: 复盘功能 2026-11-13 落 main、次日本校验收敛；升级时点真实库
+# account_period_review 零行（已核），族外「历史合法」存量行不存在。若未来
+# 放开族清单或长时间窗口后再收紧，须先做存量迁移而非靠 decode 拒收。
 _EVIDENCE_SHA256_PREFIXES = (
     "research-judgment:sha256:",
     "manual-history:sha256:",

@@ -1244,11 +1244,13 @@ function ExecutionList({
 	// 徽标标识会话创建车道（会话身份事实）；逐单来源声明按回执 market_source 汇总（票 local-005）。
 	const operatorCount = executions.filter((execution) => isOperatorGivenSource(execution.market_source)).length;
 	const summary =
-		executions.length === 0 || operatorCount === executions.length
-			? "成交与账本事实为模拟撮合产物，未经行情核验。"
-			: operatorCount === 0
-				? "执行以受管行情快照写入；来源与口径见各执行证据哈希。"
-				: "本会话存在人工给定与受管行情快照混合来源；逐单血统见各行标注。";
+		executions.length === 0
+			? "尚无执行记录；逐单来源将按回执 market.source 标注。"
+			: operatorCount === executions.length
+				? "成交与账本事实为模拟撮合产物，未经行情核验。"
+				: operatorCount === 0
+					? "执行以受管行情快照写入；来源与口径见各执行证据哈希。"
+					: "本会话存在人工给定与受管行情快照混合来源；逐单血统见各行标注。";
 	return (
 		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
 			<header className="border-b border-(--color-border-subtle) px-4 py-3">
