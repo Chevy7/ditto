@@ -39,6 +39,8 @@ __all__ = [
     "PaperSessionCatalogResponse",
     "PaperSessionCommandResponse",
     "PaperSessionReadResponse",
+    "PaperSignalSuggestionResponse",
+    "PaperSignalSuggestionsResponse",
     "PausePaperSessionBody",
     "ReconcilePaperSessionBody",
     "RecoverPaperSessionBody",
@@ -446,6 +448,46 @@ class PaperRecoverResponse(BaseModel):
 
     idempotency_key: str
     recovered_execution_count: int
+
+
+class PaperSignalSuggestionResponse(BaseModel):
+    """One replayed signal intent as an advisory order suggestion."""
+
+    model_config = _RESPONSE_CONFIG
+
+    intent_id: str
+    instrument_id: int
+    direction: str
+    target_weight: float
+    current_weight: float
+    delta_weight: float
+    rounded_quantity: int | None
+    lot_size: int | None
+    reference_price: float | None
+    cash_impact: float | None
+    sizing_readiness: str | None
+    sizing_reason: str | None
+
+
+class PaperSignalSuggestionsResponse(BaseModel):
+    """Replayed suggestions with package evidence, or an honest empty state."""
+
+    model_config = _RESPONSE_CONFIG
+
+    session_id: str
+    strategy_id: str
+    version: int
+    signal_date: str
+    reason: Literal[
+        "ok",
+        "no_rebalance",
+        "signal_package_absent",
+        "package_integrity_invalid",
+        "package_ambiguous",
+    ]
+    package_artifact_id: str | None
+    package_checksum: str | None
+    suggestions: tuple[PaperSignalSuggestionResponse, ...]
 
 
 _QUERY_CONFIG = ConfigDict(extra="forbid")

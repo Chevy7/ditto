@@ -3281,6 +3281,47 @@
         "title": "APIResponse[PaperSessionReadResponse]",
         "type": "object"
       },
+      "APIResponse_PaperSignalSuggestionsResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PaperSignalSuggestionsResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[PaperSignalSuggestionsResponse]",
+        "type": "object"
+      },
       "APIResponse_PnlSummaryResponse_": {
         "properties": {
           "data": {
@@ -25629,6 +25670,190 @@
           "pause_reason"
         ],
         "title": "PaperSessionResponse",
+        "type": "object"
+      },
+      "PaperSignalSuggestionResponse": {
+        "description": "One replayed signal intent as an advisory order suggestion.",
+        "properties": {
+          "cash_impact": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Impact"
+          },
+          "current_weight": {
+            "title": "Current Weight",
+            "type": "number"
+          },
+          "delta_weight": {
+            "title": "Delta Weight",
+            "type": "number"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "intent_id": {
+            "title": "Intent Id",
+            "type": "string"
+          },
+          "lot_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Size"
+          },
+          "reference_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Price"
+          },
+          "rounded_quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rounded Quantity"
+          },
+          "sizing_readiness": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sizing Readiness"
+          },
+          "sizing_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sizing Reason"
+          },
+          "target_weight": {
+            "title": "Target Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "intent_id",
+          "instrument_id",
+          "direction",
+          "target_weight",
+          "current_weight",
+          "delta_weight",
+          "rounded_quantity",
+          "lot_size",
+          "reference_price",
+          "cash_impact",
+          "sizing_readiness",
+          "sizing_reason"
+        ],
+        "title": "PaperSignalSuggestionResponse",
+        "type": "object"
+      },
+      "PaperSignalSuggestionsResponse": {
+        "description": "Replayed suggestions with package evidence, or an honest empty state.",
+        "properties": {
+          "package_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Artifact Id"
+          },
+          "package_checksum": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Checksum"
+          },
+          "reason": {
+            "enum": [
+              "ok",
+              "no_rebalance",
+              "signal_package_absent",
+              "package_integrity_invalid",
+              "package_ambiguous"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "signal_date": {
+            "title": "Signal Date",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/PaperSignalSuggestionResponse"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id",
+          "strategy_id",
+          "version",
+          "signal_date",
+          "reason",
+          "package_artifact_id",
+          "package_checksum",
+          "suggestions"
+        ],
+        "title": "PaperSignalSuggestionsResponse",
         "type": "object"
       },
       "PausePaperSessionBody": {
@@ -48412,6 +48637,135 @@
           }
         },
         "summary": "Recover Paper Session",
+        "tags": [
+          "paper"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/paper/sessions/{session_id}/signal-suggestions": {
+      "get": {
+        "description": "Replay one bound strategy version's signals as advisory suggestions.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "paper_get_session_signal_suggestions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "回放信号的信号日",
+            "in": "query",
+            "name": "signal_date",
+            "required": true,
+            "schema": {
+              "description": "回放信号的信号日",
+              "format": "date",
+              "title": "Signal Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_PaperSignalSuggestionsResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get Paper Session Signal Suggestions",
         "tags": [
           "paper"
         ],

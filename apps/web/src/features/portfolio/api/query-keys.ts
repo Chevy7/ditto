@@ -109,6 +109,8 @@ export const tradingKeys = {
 			identity.ledger_hash,
 		] as const,
 	paperSession: (sessionId: string) => [...tradingKeys.all, "paper-session", sessionId] as const,
+	paperSignalSuggestions: (sessionId: string, signalDate: string) =>
+		[...tradingKeys.all, "paper-signal-suggestions", sessionId, signalDate] as const,
 	manualAccounts: () => [...tradingKeys.all, "manual-accounts"] as const,
 	paperAccounts: () => [...tradingKeys.all, "paper-accounts"] as const,
 	paperSessions: (accountId: string) => [...tradingKeys.all, "paper-sessions", accountId] as const,

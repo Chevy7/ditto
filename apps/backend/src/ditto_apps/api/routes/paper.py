@@ -45,6 +45,9 @@ from ditto_application.queries.portfolio_history import (
     GetPaperHistoryQuery,
     PaperHistoryRequest,
 )
+from ditto_application.queries.strategy_signal_suggestions import (
+    StrategySignalSuggestionQuery,
+)
 from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import (
@@ -69,6 +72,7 @@ from ditto_apps.models.paper import (
     PaperSessionCommandResponse,
     PaperSessionReadResponse,
     PaperSessionResponse,
+    PaperSignalSuggestionsResponse,
     PausePaperSessionBody,
     ReconcilePaperSessionBody,
     RecoverPaperSessionBody,
@@ -80,7 +84,8 @@ router = APIRouter(prefix="/paper", tags=["paper"])
 def _raise_error(exc: Exception) -> Never:
     if isinstance(exc, (AppNotFoundError,)) or (
         isinstance(exc, AppQueryError)
-        and exc.details.get("code") == "PAPER_SESSION_NOT_FOUND"
+        and exc.details.get("code")
+        in {"PAPER_SESSION_NOT_FOUND", "STRATEGY_VERSION_NOT_FOUND"}
     ):
         raise NotFoundError(str(exc)) from exc
     if isinstance(exc, AppConflictError):
@@ -287,6 +292,30 @@ async def get_paper_session(
             ),
         )
     )
+
+
+@router.get(
+    "/sessions/{session_id}/signal-suggestions",
+    response_model=APIResponse[PaperSignalSuggestionsResponse],
+    operation_id="paper_get_session_signal_suggestions",
+)
+@inject
+async def get_paper_session_signal_suggestions(
+    session_id: Annotated[str, Path(min_length=1)],
+    signal_date: Annotated[date, Query(description="回放信号的信号日")],
+    query: Annotated[StrategySignalSuggestionQuery, FromComponent()],
+) -> APIResponse[PaperSignalSuggestionsResponse]:
+    """Replay one bound strategy version's signals as advisory suggestions."""
+    try:
+        result = await asyncio.to_thread(
+            query.for_session,
+            session_id=session_id,
+            signal_date=signal_date.isoformat(),
+        )
+    except (AppQueryError, AppConflictError) as exc:
+        _raise_error(exc)
+    # 与既有读路由同构：from_attributes 直接从冻结 read model 校验构造。
+    return APIResponse(data=PaperSignalSuggestionsResponse.model_validate(result))
 
 
 @router.post(

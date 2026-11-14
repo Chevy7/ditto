@@ -13,6 +13,7 @@ from unittest.mock import patch
 import pytest
 from ditto_application.commands.paper_account import CreatePaperAccountHandler
 from ditto_application.commands.paper_session import PaperSessionCommandHandler
+from ditto_application.exceptions import AppConflictError, AppQueryError
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
@@ -22,6 +23,10 @@ from ditto_application.processes.execution.reconcile_paper_account import (
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.paper_session import GetPaperSessionQuery
 from ditto_application.queries.portfolio_history import GetPaperHistoryQuery
+from ditto_application.queries.strategy_signal_suggestions import (
+    StrategySignalSuggestion,
+    StrategySignalSuggestions,
+)
 from ditto_apps.api.errors import ConflictError, UnprocessableEntityError
 from ditto_apps.api.routes.paper import (
     create_paper_account,
@@ -29,6 +34,7 @@ from ditto_apps.api.routes.paper import (
     get_paper_account_history,
     get_paper_account_ledger,
     get_paper_session,
+    get_paper_session_signal_suggestions,
     operate_paper_order,
     pause_paper_session,
     reconcile_paper_session,
@@ -394,6 +400,9 @@ def test_paper_openapi_surface_has_stable_operation_ids() -> None:
         "/api/v1/paper/sessions/{session_id}/pause": "paper_pause_session",
         "/api/v1/paper/sessions/{session_id}/reconcile": "paper_reconcile_session",
         "/api/v1/paper/sessions/{session_id}/recover": "paper_recover_session",
+        "/api/v1/paper/sessions/{session_id}/signal-suggestions": (
+            "paper_get_session_signal_suggestions"
+        ),
     }
     for path, operation_id in expected.items():
         operations = schema["paths"][path]
@@ -820,3 +829,133 @@ def test_paper_catalog_routes_list_kind_filtered_accounts_and_sessions(
     assert other_sessions.data.sessions == ()
     store.close()
     journal.close()
+
+
+class _StubSuggestionQuery:
+    """Route 层只验证 DTO/错误映射；回放语义由查询单测覆盖。"""
+
+    def __init__(self, result: StrategySignalSuggestions | Exception) -> None:
+        self._result = result
+
+    def for_session(
+        self, *, session_id: str, signal_date: str
+    ) -> StrategySignalSuggestions:
+        if isinstance(self._result, Exception):
+            raise self._result
+        return self._result
+
+
+def _suggestions_read_model(reason: str = "ok") -> StrategySignalSuggestions:
+    with_package = reason != "signal_package_absent"
+    return StrategySignalSuggestions(
+        session_id="strategy-session-1",
+        strategy_id="stock-selection",
+        version=7,
+        signal_date="2026-01-30",
+        reason=reason,
+        package_artifact_id=(
+            "signal-package-stock-selection-v7-2026-01-30-eod-x"
+            if with_package
+            else None
+        ),
+        package_checksum="sha256:abc" if with_package else None,
+        suggestions=(
+            (
+                StrategySignalSuggestion(
+                    intent_id="sig-eod-2026-01-30-stock-selection-7-2026-01-30-r-3-sell",
+                    instrument_id=3,
+                    direction="sell",
+                    target_weight=0.0,
+                    current_weight=0.2,
+                    delta_weight=-0.2,
+                    rounded_quantity=2_000,
+                    lot_size=100,
+                    reference_price=10.0,
+                    cash_impact=20_000.0,
+                    sizing_readiness="ready",
+                    sizing_reason=None,
+                ),
+            )
+            if reason == "ok"
+            else ()
+        ),
+    )
+
+
+def test_signal_suggestions_route_maps_read_model_and_honest_empty() -> None:
+    with patch("ditto_apps.api.routes.paper.asyncio.to_thread", side_effect=_inline):
+        ok = asyncio.run(
+            _original(get_paper_session_signal_suggestions)(
+                session_id="strategy-session-1",
+                signal_date=date(2026, 1, 30),
+                query=_StubSuggestionQuery(_suggestions_read_model()),
+            )
+        )
+        empty = asyncio.run(
+            _original(get_paper_session_signal_suggestions)(
+                session_id="strategy-session-1",
+                signal_date=date(2026, 1, 30),
+                query=_StubSuggestionQuery(
+                    _suggestions_read_model(reason="signal_package_absent")
+                ),
+            )
+        )
+    assert ok.data.session_id == "strategy-session-1"
+    assert ok.data.strategy_id == "stock-selection"
+    assert ok.data.version == 7
+    assert ok.data.signal_date == "2026-01-30"
+    assert ok.data.reason == "ok"
+    assert ok.data.package_artifact_id is not None
+    assert ok.data.package_checksum == "sha256:abc"
+    row = ok.data.suggestions[0]
+    assert row.intent_id.endswith("3-sell")
+    assert row.instrument_id == 3
+    assert row.direction == "sell"
+    assert row.delta_weight == pytest.approx(-0.2)
+    assert row.rounded_quantity == 2_000
+    assert row.reference_price == pytest.approx(10.0)
+    assert empty.data.reason == "signal_package_absent"
+    assert empty.data.suggestions == ()
+    assert empty.data.package_artifact_id is None
+
+
+def test_signal_suggestions_route_maps_identity_errors() -> None:
+    with patch("ditto_apps.api.routes.paper.asyncio.to_thread", side_effect=_inline):
+        with pytest.raises(ConflictError):
+            asyncio.run(
+                _original(get_paper_session_signal_suggestions)(
+                    session_id="free-session",
+                    signal_date=date(2026, 1, 30),
+                    query=_StubSuggestionQuery(
+                        AppConflictError(
+                            "paper session is not bound to a strategy version",
+                            code="PAPER_SESSION_NOT_STRATEGY_BOUND",
+                        )
+                    ),
+                )
+            )
+        with pytest.raises(NotFoundError):
+            asyncio.run(
+                _original(get_paper_session_signal_suggestions)(
+                    session_id="missing",
+                    signal_date=date(2026, 1, 30),
+                    query=_StubSuggestionQuery(
+                        AppQueryError(
+                            "paper session not found",
+                            code="PAPER_SESSION_NOT_FOUND",
+                        )
+                    ),
+                )
+            )
+        with pytest.raises(UnprocessableEntityError):
+            asyncio.run(
+                _original(get_paper_session_signal_suggestions)(
+                    session_id="strategy-session-1",
+                    signal_date=date(2026, 1, 30),
+                    query=_StubSuggestionQuery(
+                        AppQueryError(
+                            "signal date is invalid", code="SIGNAL_DATE_INVALID"
+                        )
+                    ),
+                )
+            )
