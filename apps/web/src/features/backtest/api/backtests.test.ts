@@ -12,7 +12,7 @@ import {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it.each(["valid", "nav", "kind", "locked", "cost", "listing", "asset", "etfShares"])(
+it.each(["valid", "nav", "kind", "locked", "cost", "listing", "asset", "etfShares", "taxFree", "declaredNoBasis"])(
 	"validates saved distribution evidence over HTTP: %s",
 	async (field) => {
 		const statement = {
@@ -78,15 +78,27 @@ it.each(["valid", "nav", "kind", "locked", "cost", "listing", "asset", "etfShare
 		if (field === "locked") statement.balances[0]!.positions[0]!.locked_quantity = 0;
 		if (field === "cost") statement.balances[0]!.positions[0]!.total_cost = 800;
 		if (field === "listing") statement.events[0]!.listing_date = "2020-06-01";
+		// 票 local-029 裁决 A：无税假设送转（应税所得 0）可无发行商声明；
+		// 申报了应税所得则声明文本仍必须（fail-closed 方向不回退）。
+		if (field === "taxFree") statement.events[0]!.share_tax_basis = "";
+		if (field === "declaredNoBasis") {
+			statement.events[0]!.taxable_share_income = 0.1;
+			statement.events[0]!.share_tax_basis = "";
+		}
 		vi.stubGlobal(
 			"fetch",
 			vi.fn<typeof fetch>(async () =>
 				Response.json({ data: { ...mockBacktestReport, dividend_statement: statement } }),
 			),
 		);
-		if (field === "valid") {
+		if (field === "valid" || field === "taxFree") {
 			const report = await fetchBacktestReport("run-1");
-			expect(report.dividendStatement?.events[0]).toMatchObject({ pay: null, shareRatio: 0.5, listing: "2020-06-05" });
+			expect(report.dividendStatement?.events[0]).toMatchObject({
+				pay: null,
+				shareRatio: 0.5,
+				listing: "2020-06-05",
+				shareTaxBasis: field === "taxFree" ? "" : "issuer:premium-capital",
+			});
 			expect(report.dividendStatement?.balances[0]?.positions[0]).toMatchObject({
 				quantity: 150,
 				availableQuantity: 100,
