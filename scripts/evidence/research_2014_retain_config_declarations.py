@@ -79,8 +79,8 @@ def _declaration_snapshot(
                 (
                     "basis",
                     "maintainer-confirmed declarations; see "
-                    "docs/evidence/etf-share-conversions-762.md and "
-                    "docs/evidence/research-2014-766-768/README.md",
+                    + "docs/evidence/etf-share-conversions-762.md and "
+                    + "docs/evidence/research-2014-766-768/README.md",
                 ),
                 ("declaration_path", str(declaration_path)),
             ),

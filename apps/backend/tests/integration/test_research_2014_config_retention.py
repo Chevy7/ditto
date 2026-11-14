@@ -61,7 +61,9 @@ def test_manual_config_retention_snapshot_is_readable_and_idempotent(
 
     first = _run_retention(capsys)
     snapshot_id = str(first["snapshot_id"])
-    expected_rows = int(first["rows"])
+    declared_rows = first["rows"]
+    assert isinstance(declared_rows, int)
+    expected_rows = declared_rows
 
     container = make_app_container()
     try:
