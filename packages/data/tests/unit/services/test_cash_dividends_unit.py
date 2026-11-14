@@ -4,7 +4,9 @@ from datetime import date
 
 import polars as pl
 import pytest
+from ditto_data.config.data_source import DividendDistributionRuling
 from ditto_data.services.cash_dividends import (
+    apply_dividend_distribution_rulings,
     cash_adjusted_suspension_marks,
     implemented_cash_dividends,
 )
@@ -235,4 +237,153 @@ def test_completed_empty_etf_announcement_frame_selects_zero_rows_without_poison
     assert (
         implemented_cash_dividends(merged, start="2014-01-01", end="2014-12-31").height
         == 1
+    )
+
+
+def _ruling_frame(
+    ex: date | None, record: date | None = date(2016, 12, 13)
+) -> pl.DataFrame:
+    """local-027 裁决测试帧：一条带事实缺 ex 的「实施」行。"""
+    return pl.DataFrame(
+        {
+            "source_ticker": ["000155.SZ"],
+            "div_proc": ["实施"],
+            "effective_from": [date(2016, 9, 8)],
+            "record_date": [record],
+            "ex_dividend_date": [ex],
+            "pay_date": [None],
+            "implementation_date": [date(2016, 12, 10)],
+            "gross_dividend_per_share": [0.0],
+            "stock_dividend_ratio": [1.7021276],
+            "instrument_id": [1000058],
+        }
+    ).cast({"record_date": pl.Date, "ex_dividend_date": pl.Date, "pay_date": pl.Date})
+
+
+@pytest.mark.unit
+def test_ruling_backfills_ex_date_and_drop_ruling_removes_non_distribution_rows():
+    """票 local-027 数据批：裁决回填 ex / 非持有人分配剔除，未裁决行仍响亮失败。"""
+    backfill = DividendDistributionRuling(
+        source_ticker="000155.SZ",
+        announcement_date=date(2016, 9, 8),
+        record_date=date(2016, 12, 13),
+        ex_date=date(2016, 12, 14),
+        basis="adj_factor 跳变交叉验证",
+    )
+    filled = apply_dividend_distribution_rulings(_ruling_frame(None), (backfill,))
+    assert filled["ex_dividend_date"].to_list() == [date(2016, 12, 14)]
+
+    drop = DividendDistributionRuling(
+        source_ticker="000155.SZ",
+        announcement_date=date(2016, 9, 8),
+        record_date=date(2016, 12, 13),
+        basis="重整转增不向老股东除权分配(adj_factor 无跳变)",
+    )
+    assert apply_dividend_distribution_rulings(_ruling_frame(None), (drop,)).height == 0
+
+    # 未匹配任何裁决的缺 ex 行：原样保留，由门保持 fail-closed。
+    untouched = apply_dividend_distribution_rulings(
+        _ruling_frame(None),
+        (backfill.model_copy(update={"source_ticker": "600000.SH"}),),
+    )
+    assert untouched["ex_dividend_date"].null_count() == 1
+    with pytest.raises(ValueError, match="lacks ex date"):
+        implemented_cash_dividends(untouched, start="2014-01-01", end="2026-01-01")
+
+
+@pytest.mark.unit
+def test_ruling_anchor_by_announcement_when_record_missing():
+    """record 缺失的行按 (ticker, effective_from) 公告锚匹配。"""
+    ruling = DividendDistributionRuling(
+        source_ticker="000155.SZ",
+        announcement_date=date(2016, 9, 8),
+        basis="record 缺失行的公告锚裁决",
+    )
+    frame = _ruling_frame(None, record=None)
+    assert apply_dividend_distribution_rulings(frame, (ruling,)).height == 0
+    # 公告锚只作用于「实施」行：其他进度行不裁决、不剔除。
+    plan = frame.with_columns(pl.lit("预案").alias("div_proc"))
+    kept = apply_dividend_distribution_rulings(plan, (ruling,))
+    assert kept.height == 1
+
+
+@pytest.mark.unit
+def test_ruling_conflict_and_twin_semantics_against_source_ex_rows():
+    """同键行已带源 ex：回填裁决异值=真冲突；排除裁决只剔缺 ex 变体、
+    带 ex 孪生行保留（源端双变体并存形态，如 000972 实测）。"""
+    healed = _ruling_frame(date(2016, 12, 14))
+    conflict = DividendDistributionRuling(
+        source_ticker="000155.SZ",
+        announcement_date=date(2016, 9, 8),
+        record_date=date(2016, 12, 13),
+        ex_date=date(2016, 12, 15),
+        basis="异值回填",
+    )
+    with pytest.raises(ValueError, match="conflicts with source ex date"):
+        apply_dividend_distribution_rulings(healed, (conflict,))
+
+    drop = DividendDistributionRuling(
+        source_ticker="000155.SZ",
+        announcement_date=date(2016, 9, 8),
+        record_date=date(2016, 12, 13),
+        basis="非持有人分配",
+    )
+    # 排除裁决命中带源 ex 的行：孪生权威行保留，不误删真除权事实。
+    kept = apply_dividend_distribution_rulings(healed, (drop,))
+    assert kept.height == 1
+    assert kept["ex_dividend_date"].to_list() == [date(2016, 12, 14)]
+
+    # 双变体并存：缺 ex 噪声变体被剔除，带 ex 孪生行保留。
+    twins = pl.concat(
+        [_ruling_frame(None), _ruling_frame(date(2016, 12, 14))], how="vertical"
+    )
+    ruled = apply_dividend_distribution_rulings(twins, (drop,))
+    assert ruled.height == 1
+    assert ruled["ex_dividend_date"].to_list() == [date(2016, 12, 14)]
+
+
+@pytest.mark.unit
+def test_duplicate_ruling_anchors_rejected():
+    first = DividendDistributionRuling(
+        source_ticker="000155.SZ",
+        announcement_date=date(2016, 9, 8),
+        record_date=date(2016, 12, 13),
+        ex_date=date(2016, 12, 14),
+        basis="a",
+    )
+    with pytest.raises(ValueError, match="duplicate dividend distribution ruling"):
+        apply_dividend_distribution_rulings(
+            _ruling_frame(None),
+            (first, first.model_copy(update={"basis": "b"})),
+        )
+
+
+@pytest.mark.unit
+def test_drop_ruling_swallowing_distinct_events_fails_loud():
+    """对抗轴 F1：同锚两条不同事实的缺 ex 事件（年度+特别分红同登记日），
+    一条 drop 裁决不得静默吞掉两笔——响亮要求逐事件裁定。"""
+    annual = _ruling_frame(None)
+    special = _ruling_frame(None).with_columns(
+        pl.lit(0.05).alias("gross_dividend_per_share")
+    )
+    ruling = DividendDistributionRuling(
+        source_ticker="000155.SZ",
+        announcement_date=date(2016, 9, 8),
+        record_date=date(2016, 12, 13),
+        basis="粒度不足的裁决",
+    )
+    with pytest.raises(ValueError, match="multiple distinct events"):
+        apply_dividend_distribution_rulings(
+            pl.concat([annual, special], how="vertical"), (ruling,)
+        )
+    # 同事件多公告行（护栏事实列一致，仅公告日异）不受护栏误伤。
+    twin_announcements = pl.concat(
+        [
+            annual,
+            annual.with_columns(pl.lit(date(2016, 9, 9)).alias("effective_from")),
+        ],
+        how="vertical",
+    )
+    assert (
+        apply_dividend_distribution_rulings(twin_announcements, (ruling,)).height == 0
     )

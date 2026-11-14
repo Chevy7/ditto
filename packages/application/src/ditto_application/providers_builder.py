@@ -6,6 +6,7 @@ from dishka import Provider, Scope, provide
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
+from ditto_data.config import DataSourceSettings
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.lineage import DataLineageRecorder
 from ditto_data.services.market_service import MarketService
@@ -151,7 +152,7 @@ class AppBuilderFactory(Provider):
         return SnapshotReadService(snapshots, payloads, lifecycle)
 
     @provide
-    def backtest_runtime_builder(
+    def backtest_runtime_builder(  # noqa: PLR0913 - DI 装配面（票 local-027 增裁决注入）
         self,
         runtime_builder: StrategyRuntimeBuilder,
         metadata_service: MetadataService,
@@ -160,6 +161,7 @@ class AppBuilderFactory(Provider):
         snapshot_read_service: SnapshotReadService,
         artifacts: StrategyArtifactService,
         freeze_scratch_layout: FreezeScratchLayout,
+        data_source_settings: DataSourceSettings,
     ) -> BacktestRuntimeBuilder:
         """回测运行时构建器."""
         return BacktestRuntimeBuilder(
@@ -170,6 +172,8 @@ class AppBuilderFactory(Provider):
             snapshot_read_service=snapshot_read_service,
             artifact_service=artifacts,
             freeze_scratch_layout=freeze_scratch_layout,
+            # 票 local-027：dividend 缺 ex 行的裁决清单随数据源配置注入冻结。
+            dividend_rulings=data_source_settings.dividend_distribution_rulings,
             # InstrumentService 满足 ClassificationReadFacade Protocol(其
             # get_stock_industry 委托 IndustryMappingReader 做 PIT 行业查询)。
             classification_read_facade=metadata_service.instrument,

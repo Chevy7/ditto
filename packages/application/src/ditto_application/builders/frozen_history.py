@@ -16,8 +16,10 @@ import polars as pl
 from ditto_backtest.provenance import aggregate_source_snapshot_id
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
+from ditto_data.config.data_source import DividendDistributionRuling
 from ditto_data.provider import BarQuery, InstrumentQuery
 from ditto_data.services.cash_dividends import (
+    apply_dividend_distribution_rulings,
     cash_adjusted_suspension_marks,
     implemented_cash_dividends,
 )
@@ -146,10 +148,12 @@ class FrozenHistoryProvider:
         source: str = "tushare",
         scratch_root: Path | None = None,
         rss_budget_bytes: int = _DEFAULT_RSS_BUDGET_BYTES,
+        dividend_rulings: tuple[DividendDistributionRuling, ...] = (),
     ) -> None:
         if frozen_at.tzinfo is None:
             raise AppBuilderError("history freeze requires an aware receipt cutoff")
         self._reader = reader
+        self._dividend_rulings = dividend_rulings
         self.members: tuple[str, ...] = ()
         self.instrument_ids: tuple[int, ...] = ()
         self.frozen_at, self._source = frozen_at, source
@@ -233,7 +237,10 @@ class FrozenHistoryProvider:
         if isinstance(frame, pl.LazyFrame):
             # 大池 dividend 帧落盘物化；分红事实行数有界，按查询整体收集。
             frame = frame.collect()
+        # 票 local-027：裁决后的 ex 回填/非持有人分配剔除先于 fail-closed 门；
+        # 未裁决的缺 ex 行仍由门拦截（裁定清单在 config，证据随票）。
         try:
+            frame = apply_dividend_distribution_rulings(frame, self._dividend_rulings)
             selected = implemented_cash_dividends(frame, start=start, end=end)
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc

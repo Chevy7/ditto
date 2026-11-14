@@ -26,6 +26,7 @@ from ditto_backtest.simulation.fill import AShareFillModel
 from ditto_backtest.simulation.settlement import AShareSettlementModel
 from ditto_backtest.simulation.slippage import SlippageModel
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
+from ditto_data.config.data_source import DividendDistributionRuling
 from ditto_data.lineage import DataLineageRecorder
 from ditto_data.provider import BarQuery, DataProvider
 from ditto_data.services.metadata_service import MetadataService
@@ -609,6 +610,7 @@ class BacktestRuntimeBuilder:
         snapshot_read_service: SnapshotReadService | None = None,
         artifact_service: StrategyArtifactService | None = None,
         freeze_scratch_layout: FreezeScratchLayout | None = None,
+        dividend_rulings: tuple[DividendDistributionRuling, ...] = (),
     ) -> None:
         self._strategy_runtime_builder = strategy_runtime_builder
         self._metadata_service = metadata_service
@@ -618,6 +620,7 @@ class BacktestRuntimeBuilder:
         self._snapshot_read_service = snapshot_read_service
         self._artifact_service = artifact_service
         self._freeze_scratch_layout = freeze_scratch_layout
+        self._dividend_rulings = dividend_rulings
 
     def build_published_runtime(
         self,
@@ -664,6 +667,7 @@ class BacktestRuntimeBuilder:
                     if self._freeze_scratch_layout is not None
                     else None
                 ),
+                dividend_rulings=self._dividend_rulings,
             )
             evidence = {
                 "purpose": "historical_reconstruction",

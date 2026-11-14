@@ -20,6 +20,28 @@ class StockDistributionTerms(BaseModel):
     basis_url: HttpUrl
 
 
+class DividendDistributionRuling(BaseModel):
+    """
+    Adjudicated handling for one implemented dividend row lacking an ex date.
+
+    源端「实施」行缺 ex_dividend_date 的两类裁决（票 local-027）：重整/
+    定向转增、误标或未实施的事件不向老股东除权分配（``ex_date`` 留空=
+    非持有人分配，消费端剔除该行）；按公告溯源确认除权日的事件回填
+    ``ex_date``。两种裁决都以公告为知识锚，消费端 fail-closed 不放松。
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    source_ticker: str
+    announcement_date: date
+    # 行锚：record_date 非空按 (source_ticker, record_date) 匹配；record
+    # 缺失的行退回 (source_ticker, effective_from) 公告锚。
+    record_date: date | None = None
+    # None = 裁决为非持有人分配（剔除该行）；日期 = 回填除权除息日。
+    ex_date: date | None = None
+    # 证据引用（adj_factor 跳变、新浪分红配股表、年报不分配决议等）。
+    basis: str
+
+
 class DataSourceSettings(BaseModel):
     """数据源配置."""
 
@@ -47,6 +69,13 @@ class DataSourceSettings(BaseModel):
         Json[tuple[StockDistributionTerms, ...]] | tuple[StockDistributionTerms, ...]
     ) = ()
 
+    # Adjudicated rulings for implemented dividend rows lacking an ex date
+    # (票 local-027):非持有人分配剔除或按公告溯源的除权日回填。
+    dividend_distribution_rulings: (
+        Json[tuple[DividendDistributionRuling, ...]]
+        | tuple[DividendDistributionRuling, ...]
+    ) = ()
+
     # Token
     tushare_token: str = Field(default="")
 
@@ -63,4 +92,4 @@ class DataSourceSettings(BaseModel):
     sina_base_url: str = Field(default="https://stock2.finance.sina.com.cn")
 
 
-__all__ = ["DataSourceSettings"]
+__all__ = ["DataSourceSettings", "DividendDistributionRuling"]
