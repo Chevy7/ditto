@@ -1131,7 +1131,7 @@ function SignalSuggestionPanel({
 								{data.package_checksum ? ` · 包 ${compactHash(data.package_checksum)}` : ""}
 							</p>
 							{data.package_artifact_id ? (
-								<p className="break-all font-data text-[10px] leading-4 text-(--color-foreground-tertiary)">
+								<p className="break-all font-data text-xs leading-4 text-(--color-foreground-tertiary)">
 									{data.package_artifact_id}
 								</p>
 							) : null}
@@ -1175,7 +1175,7 @@ function SignalSuggestionPanel({
 												<div className="mt-2 flex flex-wrap items-center justify-between gap-2">
 													<span
 														title={row.intent_id}
-														className="min-w-0 max-w-full truncate font-data text-[10px] text-(--color-foreground-tertiary)"
+														className="min-w-0 max-w-full truncate font-data text-xs text-(--color-foreground-tertiary)"
 													>
 														{row.intent_id}
 													</span>
@@ -1222,6 +1222,14 @@ function SignalSuggestionPanel({
 	);
 }
 
+/** 人工条件模拟订单的回执行情来源（票 local-005）：操作者给定，非行情源。 */
+const OPERATOR_SNAPSHOT_SOURCE = "operator-snapshot";
+
+/** 逐单血统以回执 market_source 事实为准；会话前缀推断不用于订单血统标注。 */
+function isOperatorGivenSource(marketSource: string): boolean {
+	return marketSource === OPERATOR_SNAPSHOT_SOURCE;
+}
+
 function ExecutionList({
 	executions,
 	governedEtf,
@@ -1233,6 +1241,14 @@ function ExecutionList({
 	readonly selectedId?: string | undefined;
 	readonly onSelect: (id: string) => void;
 }) {
+	// 徽标标识会话创建车道（会话身份事实）；逐单来源声明按回执 market_source 汇总（票 local-005）。
+	const operatorCount = executions.filter((execution) => isOperatorGivenSource(execution.market_source)).length;
+	const summary =
+		executions.length === 0 || operatorCount === executions.length
+			? "成交与账本事实为模拟撮合产物，未经行情核验。"
+			: operatorCount === 0
+				? "执行以受管行情快照写入；来源与口径见各执行证据哈希。"
+				: "本会话存在人工给定与受管行情快照混合来源；逐单血统见各行标注。";
 	return (
 		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
 			<header className="border-b border-(--color-border-subtle) px-4 py-3">
@@ -1251,11 +1267,7 @@ function ExecutionList({
 					</div>
 					<span className="font-data text-xs text-(--color-foreground-tertiary)">{executions.length}</span>
 				</div>
-				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
-					{governedEtf
-						? "执行由 ETF 交接链以行情快照写入；来源与口径见各执行证据哈希。"
-						: "成交与账本事实为模拟撮合产物，未经行情核验。"}
-				</p>
+				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">{summary}</p>
 			</header>
 			<div className="divide-y divide-(--color-border-subtle)">
 				{executions.map((execution) => (
@@ -1272,6 +1284,13 @@ function ExecutionList({
 									? `${execution.fill.direction.toUpperCase()} ${execution.fill.quantity} @ ${execution.fill.fill_price}`
 									: (execution.reason ?? "无成交")}
 							</p>
+							<span
+								className={`mt-1 inline-block max-w-full rounded-full border px-2 py-0.5 font-data text-xs break-all ${isOperatorGivenSource(execution.market_source) ? "border-(--color-risk-warning-fg) text-(--color-risk-warning-fg)" : "border-(--color-border-subtle) text-(--color-foreground-secondary)"}`}
+							>
+								{isOperatorGivenSource(execution.market_source)
+									? "人工给定 operator-snapshot"
+									: `行情源 ${execution.market_source}`}
+							</span>
 						</div>
 						<span
 							className={`self-start rounded-full border px-2 py-0.5 font-data text-xs ${execution.fill ? "border-(--color-status-healthy-fg) text-(--color-status-healthy-fg)" : "border-(--color-risk-warning-fg) text-(--color-risk-warning-fg)"}`}
@@ -1288,13 +1307,7 @@ function ExecutionList({
 	);
 }
 
-function FillInspector({
-	execution,
-	governedEtf,
-}: {
-	readonly execution?: PaperExecutionReceipt | undefined;
-	readonly governedEtf: boolean;
-}) {
+function FillInspector({ execution }: { readonly execution?: PaperExecutionReceipt | undefined }) {
 	if (!execution)
 		return (
 			<section className="rounded-(--radius-md) border border-(--color-border-subtle) p-5 text-xs text-(--color-foreground-tertiary)">
@@ -1302,54 +1315,57 @@ function FillInspector({
 			</section>
 		);
 	const fill = execution.fill;
+	// 逐单血统以回执 market_source 为准（票 local-005）；不再按会话前缀推断。
+	const operatorGiven = isOperatorGivenSource(execution.market_source);
 	return (
 		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
 			<header className="border-b border-(--color-border-subtle) px-4 py-3">
 				<h2 className="text-sm font-semibold text-(--color-foreground)">成交假设与快照血缘</h2>
 				<p className="mt-1 break-all font-data text-xs text-(--color-foreground-tertiary)">{execution.request_hash}</p>
 				<p className="mt-1 text-[11px] leading-5 text-(--color-foreground-tertiary)">
-					{governedEtf
-						? "本会话执行由 ETF 交接链写入，快照与规则来自受管行情快照（非人工给定）；以下哈希是撮合证据。"
-						: "快照与规则为人工给定（operator-snapshot · 人工条件模拟）；以下哈希是模拟撮合证据，未经行情核验。"}
+					{operatorGiven
+						? "快照与规则为人工给定（operator-snapshot · 人工条件模拟）；以下哈希是模拟撮合证据，未经行情核验。"
+						: `本执行快照与规则来自受管行情源 ${execution.market_source}（非人工给定）；以下哈希是撮合证据。`}
 				</p>
 			</header>
 			{fill ? (
-				<div className="grid gap-4 p-4">
-					<div className="grid grid-cols-2 gap-2 text-xs">
-						<Metric label="参考 / 成交" value={`${fill.reference_price} / ${fill.fill_price}`} />
-						<Metric label="滑点" value={formatMoney(fill.slippage)} detail="成交价差总额" />
-						<Metric
-							label="佣金 / 过户费"
-							value={`${formatMoney(fill.commission)} / ${formatMoney(fill.transfer_fee)}`}
-						/>
-						<Metric label="税费 / 总成本" value={`${formatMoney(fill.tax)} / ${formatMoney(fill.total_cost)}`} />
+					<div className="grid gap-4 p-4">
+						<div className="grid grid-cols-2 gap-2 text-xs">
+							<Metric label="参考 / 成交" value={`${fill.reference_price} / ${fill.fill_price}`} />
+							<Metric label="滑点" value={formatMoney(fill.slippage)} detail="成交价差总额" />
+							<Metric
+								label="佣金 / 过户费"
+								value={`${formatMoney(fill.commission)} / ${formatMoney(fill.transfer_fee)}`}
+							/>
+							<Metric label="税费 / 总成本" value={`${formatMoney(fill.tax)} / ${formatMoney(fill.total_cost)}`} />
+						</div>
+						<dl className="grid gap-2 text-xs">
+							{[
+								["market source", execution.market_source],
+								["assumption", fill.assumption_hash],
+								["market snapshot", fill.market_snapshot_hash],
+								["market lineage", fill.market_lineage_hash],
+								["ledger event", execution.ledger_event_id ?? "未入账"],
+							].map(([label, value]) => (
+								<div key={label} className="grid gap-1 rounded-(--radius-sm) bg-(--color-surface-strip) px-3 py-2">
+									<dt className="uppercase tracking-wide text-(--color-foreground-tertiary)">{label}</dt>
+									<dd className="break-all font-data text-(--color-foreground-secondary)">{value}</dd>
+								</div>
+							))}
+						</dl>
 					</div>
-					<dl className="grid gap-2 text-xs">
-						{[
-							["assumption", fill.assumption_hash],
-							["market snapshot", fill.market_snapshot_hash],
-							["market lineage", fill.market_lineage_hash],
-							["ledger event", execution.ledger_event_id ?? "未入账"],
-						].map(([label, value]) => (
-							<div key={label} className="grid gap-1 rounded-(--radius-sm) bg-(--color-surface-strip) px-3 py-2">
-								<dt className="uppercase tracking-wide text-(--color-foreground-tertiary)">{label}</dt>
-								<dd className="break-all font-data text-(--color-foreground-secondary)">{value}</dd>
-							</div>
-						))}
-					</dl>
-				</div>
-			) : (
-				<div className="p-4">
-					<p className="text-sm font-medium text-(--color-risk-warning-fg)">未生成成交</p>
-					<p className="mt-2 font-data text-xs text-(--color-foreground-secondary)">
-						{execution.reason ?? "撮合未成交"}
-					</p>
-					<p className="mt-3 text-xs text-(--color-foreground-tertiary)">
-						失败或推迟会保留执行记录，但不会伪造 Fill 或账本事件
-						{governedEtf ? "。" : "；结果未经行情核验。"}
-					</p>
-				</div>
-			)}
+				) : (
+					<div className="p-4">
+						<p className="text-sm font-medium text-(--color-risk-warning-fg)">未生成成交</p>
+						<p className="mt-2 font-data text-xs text-(--color-foreground-secondary)">
+							{execution.reason ?? "撮合未成交"}
+						</p>
+						<p className="mt-3 text-xs text-(--color-foreground-tertiary)">
+							失败或推迟会保留执行记录，但不会伪造 Fill 或账本事件
+							{operatorGiven ? "；结果未经行情核验。" : "。"}
+						</p>
+					</div>
+				)}
 		</section>
 	);
 }
@@ -1557,7 +1573,7 @@ export function PaperAccountWorkspace({
 	const session = sessionQuery.data;
 	const ledger = ledgerQuery.data;
 	// 与服务端守卫同一标记（operate_paper_session 按该前缀拒绝人工订单）：
-	// ETF 受管交接会话的执行来自行情快照，人工/行情来源声明必须按会话身份区分。
+	// 会话车道事实只用于会话级声明与订单面板可用性；逐单血统以回执 market_source 为准（票 local-005）。
 	const governedEtf = session.session.strategy_id.startsWith("etf-allocation:");
 	// 策略交接会话（strategy: 前缀）沿用普通会话的人工模拟路径；只补血统说明，
 	// 不声称行情核验（票 775：人工价格模拟不计为行情核验成功）。
@@ -1655,7 +1671,7 @@ export function PaperAccountWorkspace({
 							sessionStatus={session.session.status}
 							governedEtf={governedEtf}
 						/>
-						<FillInspector execution={selectedExecution} governedEtf={governedEtf} />
+						<FillInspector execution={selectedExecution} />
 						<AccountHistoryPanel
 							scopeLabel="模拟成交（Paper）"
 							scopeNote={`只读重放：模拟账本修订 ${ledger.snapshot.event_count} 条事件；会话 ${selectedSessionId} 已绑定账户，不读取实盘账本${governedEtf ? "" : "；全部为模拟撮合产物，未经行情核验"}`}

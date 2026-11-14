@@ -137,6 +137,9 @@ class PaperExecutionInfo:
     order_status: str
     reality_status: str
     reason: str | None
+    # 逐单行情快照来源（operator-snapshot=人工给定；其余=受管行情源），
+    # 让读侧血统标注不再依赖会话前缀推断（票 local-005）。
+    market_source: str
     fill: PaperFillInfo | None
     ledger_event_id: str | None
 
@@ -206,6 +209,7 @@ def to_paper_execution_info(record: PaperExecutionRecord) -> PaperExecutionInfo:
         order_status=record.result.order.status.value,
         reality_status=record.result.status.value,
         reason=record.result.reason,
+        market_source=record.lineage.source,
         fill=fill_info,
         ledger_event_id=record.ledger_event_id,
     )

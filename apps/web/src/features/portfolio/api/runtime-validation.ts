@@ -1206,6 +1206,7 @@ function parsePaperExecutionReceiptAt(
 		fill,
 		idempotency_key: idempotencyKey,
 		ledger_event_id: ledgerEventId,
+		market_source: stringValue(record, "market_source", boundary),
 		order_id: orderId,
 		order_status: enumValue(
 			record,

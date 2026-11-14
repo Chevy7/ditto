@@ -24632,6 +24632,10 @@
             ],
             "title": "Ledger Event Id"
           },
+          "market_source": {
+            "title": "Market Source",
+            "type": "string"
+          },
           "order_id": {
             "title": "Order Id",
             "type": "string"
@@ -24677,6 +24681,7 @@
           "order_status",
           "reality_status",
           "reason",
+          "market_source",
           "fill",
           "ledger_event_id"
         ],
