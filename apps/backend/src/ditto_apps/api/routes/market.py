@@ -456,6 +456,7 @@ async def record_next_day_plan(
                 ),
                 next_day_plan=body.next_day_plan,
                 source_judgment_id=body.source_judgment_id,
+                source_review_id=body.source_review_id,
             ),
         )
     except AppCommandError as exc:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
+from ditto_application.account_review_contracts import AccountPeriodReviewReader
 from ditto_application.exceptions import AppCommandError
 from ditto_application.next_day_plan_contracts import (
     NextDayPlanFactory,
@@ -26,9 +27,11 @@ class RecordNextDayPlanRequest:
     candidate_notes: tuple[tuple[int, str], ...]
     next_day_plan: str
     source_judgment_id: str | None = None
+    source_review_id: str | None = None
 
 
 _JUDGMENT_ID_PREFIX = "research-judgment:sha256:"
+_REVIEW_ID_PREFIX = "account-review:sha256:"
 
 
 class RecordNextDayPlan:
@@ -41,11 +44,13 @@ class RecordNextDayPlan:
         recorder: NextDayPlanRecorder,
         clock: PlanClock,
         judgment_reader: ResearchJudgmentReader,
+        review_reader: AccountPeriodReviewReader,
     ) -> None:
         self._factory = factory
         self._recorder = recorder
         self._clock = clock
         self._judgment_reader = judgment_reader
+        self._review_reader = review_reader
 
     def record(self, request: RecordNextDayPlanRequest) -> NextDayPlanView:
         """Persist one immutable plan revision and return its exact view."""
@@ -55,6 +60,9 @@ class RecordNextDayPlan:
         source_judgment_id = self._existing_judgment_id(
             _source_judgment_id(request.source_judgment_id)
         )
+        source_review_id = self._existing_review_id(
+            _source_review_id(request.source_review_id)
+        )
         view = self._factory.create(
             NextDayPlanMaterial(
                 observation_date=observation_date,
@@ -62,6 +70,7 @@ class RecordNextDayPlan:
                 next_day_plan=plan_text,
                 created_at=self._clock(),
                 source_judgment_id=source_judgment_id,
+                source_review_id=source_review_id,
             )
         )
         return self._recorder.save(view)
@@ -77,6 +86,21 @@ class RecordNextDayPlan:
                     "code": "SOURCE_JUDGMENT_NOT_FOUND",
                     "reason": "source_judgment_not_found",
                     "source_judgment_id": value,
+                },
+            )
+        return value
+
+    def _existing_review_id(self, value: str | None) -> str | None:
+        """Fail closed: a cited source review must already be saved."""
+        if value is None:
+            return None
+        if self._review_reader.get(value) is None:
+            raise AppCommandError(
+                f"Source review has never been saved: {value}",
+                details={
+                    "code": "SOURCE_REVIEW_NOT_FOUND",
+                    "reason": "source_review_not_found",
+                    "source_review_id": value,
                 },
             )
         return value
@@ -119,5 +143,15 @@ def _source_judgment_id(value: str | None) -> str | None:
     if not value.startswith(_JUDGMENT_ID_PREFIX) or value != value.strip():
         raise AppCommandError(
             "source_judgment_id must follow research-judgment:sha256:{hash}"
+        )
+    return value
+
+
+def _source_review_id(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not value.startswith(_REVIEW_ID_PREFIX) or value != value.strip():
+        raise AppCommandError(
+            "source_review_id must follow account-review:sha256:{hash}"
         )
     return value

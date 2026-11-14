@@ -12756,6 +12756,19 @@
               }
             ],
             "title": "Source Judgment Id"
+          },
+          "source_review_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "^account-review:sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Review Id"
           }
         },
         "required": [
@@ -23874,6 +23887,19 @@
               }
             ],
             "title": "Source Judgment Id"
+          },
+          "source_review_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "^account-review:sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Review Id"
           }
         },
         "required": [
@@ -23928,6 +23954,19 @@
               }
             ],
             "title": "Source Judgment Id"
+          },
+          "source_review_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "^account-review:sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Review Id"
           }
         },
         "required": [

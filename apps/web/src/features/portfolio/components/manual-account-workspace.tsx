@@ -567,22 +567,30 @@ function LedgerPanel({
 	readonly onCancelReversal: () => void;
 	readonly onStartCorrection: (event: ManualAccountEvent) => void;
 }) {
-	const { controlledIds, reversedIds, correctedIds } = useMemo(() => {
-		const controlled = new Set<string>();
+	const { reversedIds, correctedIds, correctingByTarget } = useMemo(() => {
 		const reversed = new Set<string>();
 		const corrected = new Set<string>();
+		// 更正链（票 local-004）：指向同一原事件的更正事件按实际流水列出，供再冲正守卫展示。
+		const corrections = new Map<string, ManualAccountEvent[]>();
 		for (const event of events) {
 			if (event.reverses_event_id) {
-				controlled.add(event.reverses_event_id);
 				reversed.add(event.reverses_event_id);
 			}
-			if (event.corrects_event_id) {
-				controlled.add(event.corrects_event_id);
+		}
+		for (const event of events) {
+			// 更正事件自身被冲正即死亡（服务端一等支持直连冲正更正）：其更正效果
+			// 惰性、原事件按原始载荷复活（镜像 resolve_control_state 存亡，票 local-004 审查轴）。
+			if (event.corrects_event_id && !reversed.has(event.event_id)) {
 				corrected.add(event.corrects_event_id);
+				const chain = corrections.get(event.corrects_event_id);
+				if (chain) chain.push(event);
+				else corrections.set(event.corrects_event_id, [event]);
 			}
 		}
-		return { controlledIds: controlled, reversedIds: reversed, correctedIds: corrected };
+		return { reversedIds: reversed, correctedIds: corrected, correctingByTarget: corrections };
 	}, [events]);
+	// 再冲正确认条的守卫数据：目标是已更正原事件时，展示将一并废止的更正链（票 local-004）。
+	const reversalCorrections = reversalTarget ? (correctingByTarget.get(reversalTarget.event_id) ?? []) : [];
 	return (
 		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
 			<header className="border-b border-(--color-border-subtle) px-4 py-3">
@@ -600,6 +608,15 @@ function LedgerPanel({
 			{reversalTarget && (
 				<div className="border-b border-(--color-border-subtle) bg-(--color-risk-warning-bg) p-3">
 					<p className="text-xs font-medium text-(--color-risk-warning-fg)">冲正 {reversalTarget.event_id}</p>
+					{reversalCorrections.length > 0 && (
+						<div className="mt-2 text-[11px] text-(--color-risk-warning-fg)">
+							{/* 再冲正守卫（票 local-004）：目标是已更正原事件时，先看清将一并废止的更正链与影响。 */}
+							<p>本次影响：冲正将使原事件与其更正一并退出重建，原文保留可审计。</p>
+							<p className="mt-1 font-data">
+								将一并废止的更正：{reversalCorrections.map((correction) => `更正 ${correction.event_id}`).join("、")}
+							</p>
+						</div>
+					)}
 					<textarea
 						aria-label="冲正原因"
 						className={`${INPUT_CLASS} mt-2 min-h-16 w-full resize-y font-sans`}
@@ -627,8 +644,13 @@ function LedgerPanel({
 			)}
 			<div className="max-h-[520px] overflow-y-auto">
 				{events.map((event) => {
-					const controllable =
-						!["reversal", "correction"].includes(event.event_type) && !controlledIds.has(event.event_id);
+					const isBusinessEvent = !["reversal", "correction"].includes(event.event_type);
+					const reversed = reversedIds.has(event.event_id);
+					const corrected = correctedIds.has(event.event_id);
+					// 入口拆分（票 local-004）：未被控制=更正+冲正；已更正未冲正=仅冲正
+					//（服务端允许 kill chain 撤销整条更正链，但拒绝二次更正）；已冲正=无入口（死亡事件）。
+					const canCorrect = isBusinessEvent && !reversed && !corrected;
+					const canReverse = isBusinessEvent && !reversed;
 					return (
 						<article key={event.event_id} className="border-b border-(--color-border-subtle) px-4 py-3 last:border-b-0">
 							<div className="flex items-start justify-between gap-3">
@@ -655,14 +677,19 @@ function LedgerPanel({
 											冲正 {event.reverses_event_id}
 										</p>
 									)}
-									{reversedIds.has(event.event_id) && (
+									{reversed && (
 										<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
 											已冲正：不再参与重建，原文保留可审计
 										</p>
 									)}
-									{!reversedIds.has(event.event_id) && correctedIds.has(event.event_id) && (
+									{!reversed && corrected && (
 										<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
 											已更正：按更正事件重建，原文保留可审计
+										</p>
+									)}
+									{!reversed && corrected && (
+										<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">
+											可再冲正：冲正原事件将一并废止其更正，用于撤销错误更正
 										</p>
 									)}
 									{event.attachment_refs.length > 0 && (
@@ -671,26 +698,30 @@ function LedgerPanel({
 										</p>
 									)}
 								</div>
-								{controllable && (
+								{(canCorrect || canReverse) && (
 									<div className="flex shrink-0 gap-1">
-										<Button
-											type="button"
-											variant="ghost"
-											size="sm"
-											aria-label={`更正 ${event.event_id}`}
-											onClick={() => onStartCorrection(event)}
-										>
-											更正
-										</Button>
-										<Button
-											type="button"
-											variant="ghost"
-											size="sm"
-											aria-label={`冲正 ${event.event_id}`}
-											onClick={() => onStartReversal(event)}
-										>
-											冲正
-										</Button>
+										{canCorrect && (
+											<Button
+												type="button"
+												variant="ghost"
+												size="sm"
+												aria-label={`更正 ${event.event_id}`}
+												onClick={() => onStartCorrection(event)}
+											>
+												更正
+											</Button>
+										)}
+										{canReverse && (
+											<Button
+												type="button"
+												variant="ghost"
+												size="sm"
+												aria-label={`冲正 ${event.event_id}`}
+												onClick={() => onStartReversal(event)}
+											>
+												冲正
+											</Button>
+										)}
 									</div>
 								)}
 							</div>

@@ -15,6 +15,7 @@ __all__ = ["NextDayPlan", "PlanCandidateNote"]
 _SCHEMA_VERSION = 1
 
 _JUDGMENT_ID_PREFIX = "research-judgment:sha256:"
+_REVIEW_ID_PREFIX = "account-review:sha256:"
 
 
 def _text(value: object, *, field_name: str) -> str:
@@ -43,6 +44,14 @@ def _source_judgment_id(value: object) -> str | None:
             "source_judgment_id must follow research-judgment:sha256:{hash}"
         )
     return _text(value, field_name="source_judgment_id")
+
+
+def _source_review_id(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.startswith(_REVIEW_ID_PREFIX):
+        raise ValueError("source_review_id must follow account-review:sha256:{hash}")
+    return _text(value, field_name="source_review_id")
 
 
 def _candidate_notes(values: object) -> tuple[PlanCandidateNote, ...]:
@@ -99,6 +108,7 @@ class NextDayPlan:
     created_at: datetime
     schema_version: int = _SCHEMA_VERSION
     source_judgment_id: str | None = None
+    source_review_id: str | None = None
 
     def __post_init__(self) -> None:
         """Fail closed on erased dates, candidates, reasons, or plan text."""
@@ -126,6 +136,9 @@ class NextDayPlan:
             "source_judgment_id",
             _source_judgment_id(self.source_judgment_id),
         )
+        object.__setattr__(
+            self, "source_review_id", _source_review_id(self.source_review_id)
+        )
 
     @property
     def canonical_payload(self) -> dict[str, object]:
@@ -149,9 +162,12 @@ class NextDayPlan:
             ],
             "next_day_plan": self.next_day_plan,
         }
-        # 来源键只在携带时进入 preimage：#743 存量记录的字节级身份不变。
+        # 来源键只在携带时进入 preimage：存量记录的字节级身份不变。
         if self.source_judgment_id is not None:
             payload["source_judgment_id"] = self.source_judgment_id
+        # 复盘来源同策略（票 local-009）：缺省不含键，旧对象身份逐字节不变。
+        if self.source_review_id is not None:
+            payload["source_review_id"] = self.source_review_id
         return payload
 
     @property

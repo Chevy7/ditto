@@ -63,12 +63,12 @@ GitHub 账号封禁期间的本地交付模式交接：所有合并走本地 mai
    - [local-001](local-tickets/local-001.md) 深市登记日==除息日 · **已裁决：引擎支持同日语义**（待实施·高，解除 #767/#768 阻断）
    - [local-002](local-tickets/local-002.md) 全市场×十年冻结内存工程（已实施待验收·中，2026-11-14：真实根峰值 RSS 2.28GiB/19 分钟完整冻结、#766 第五次提交解除静默终止、阻断移交给 dividend 申报史缺证——证据见 research-2014-766-768/freeze-memory-benchmark-2026-11-14.md）
    - [local-003](local-tickets/local-003.md) 数据缺口四项（已实施待验收·中，2026-11-14：①521021/512100 源-公告矛盾裁决维持 fail-closed（ADR 0016，源因子=价格连续性比例、楔子=事件日溢价/折价，探源确认未更正）；②159901 漂移容差按声明逐条 factor_drift_quanta=2（ADR 0017）；③510500 碎份会计按公告「舍去计入基金财产」实现 floor 语义+无现金腿、比例改公告精确值 0.28032483（ADR 0017）；④pre-2016 stock_status 裁决改写：#791 后源实测可服务（2,4xx-2,8xx 行/日），缺口=留存快照，补数立票 local-014（ADR 0018）——证据见 research-2014-766-768/local-003-data-gaps-2026-11-14.md）
-   - [local-004](local-tickets/local-004.md) 已更正原事件再冲正 UI 入口 · **已裁决：UI 入口+守卫**（待实施·中）
+   - [local-004](local-tickets/local-004.md) 已更正原事件再冲正 UI 入口 · **已实施**（2026-11-14 本地合并：入口拆分+更正链可视+「本次影响」预览；对抗轴修「更正事件被直接冲正」复活态派生；系统 lane 真实 kill chain 旅程全绿）
    - [local-005](local-tickets/local-005.md) Paper 回执补 market.source 逐单来源（待实施·低）
    - [local-006](local-tickets/local-006.md) 策略信号建议面板 · **已裁决：信号建议面板（人工逐笔确认），不做全自动**（待实施·大；日用频率 #779 复核）
    - [local-007](local-tickets/local-007.md) Paper 拒绝证据持久化 · **已裁决关闭：不持久化**
    - [local-008](local-tickets/local-008.md) 同日快照部分腿服务端权威 · **已裁决关闭：维持客户端推导**
-   - [local-009](local-tickets/local-009.md) 复盘↔计划持久引用 · **已裁决：做 source_review_id**（待实施·低，可攒批）
+   - [local-009](local-tickets/local-009.md) 复盘↔计划持久引用 · **已实施**（2026-11-14 本地合并：source_review_id 七层镜像 748 先例+契约链四步纯加性+幽灵 422 结构化码；review 旅程第 6 步为真链验证；顺修 778 遗留 provider 枚举测试）
    - [local-010](local-tickets/local-010.md) 复盘证据身份类型校验（待实施·低）
    - [local-011](local-tickets/local-011.md) 波动率 Decimal 口径 · **已裁决关闭：维持现状**（重开触发条件在票内）
    - [local-012](local-tickets/local-012.md) config 声明留存路径缺 lifecycle 证据（待实施·高，#767/#768 及新声明真实根留存的第一阻断；真实根生产写入需授权）
@@ -77,9 +77,10 @@ GitHub 账号封禁期间的本地交付模式交接：所有合并走本地 mai
    - [local-015](local-tickets/local-015.md) 512100「上进位」碎份规则（待实施·低，**条件票**：ADR 0016 解阻（源更正）前无消费者）
    - [local-016](local-tickets/local-016.md) 折算冻结桶 cycle≥2 最大余数分配（待实施·低，**条件票**：现有声明 cycle 均 0/1 不可达，当前为 fail-closed tripwire）
    - [local-017](local-tickets/local-017.md) tushare 集成测试缺 token 时 error 而非 skip（待实施·低，测试基建；bond-yield 5 例 2026-11-14 在 main 定性：直连真实 API 的 setup error，FRED 侧有 skip 守卫可对齐）
+   - [local-018](local-tickets/local-018.md) 来源身份域校验与 DTO pattern 格式不对称（待实施·低，**条件票**：直写 store 成真实负载才实施；自 local-004/009 correctness 轴留档）
 4. 旁支开放票照旧：#808/#810 Trivy 深门、#819 instrument-chart 本机失败、#814 noConsole、#797 净值图、#806 金样漂移、#799/#800/#805 裁决（**GitHub 封禁中无法翻票面，恢复后处理**）、spec v2 #707/#709/#710/#711（#711 阻塞 #780）、#821 体验对齐线（#822-#835 子票+KovaView 落地五步待裁决，调研报告在主仓未跟踪文件待提交决策）。
 5. 2026-11-13 深夜补修：R3 API surface 盘点补录 #775 双路由（原 2 例红已清，合并于 fix-r3-surface-ticket-775）。
-6. **待实施队列（2026-11-14 更新）**：local-012（高，解锁 #767/#768 与全部新声明留存）→ local-013（高，#766 dividend 整池补证）→ local-014（中，pre-2016 status 重采）→ local-004/local-009（可同批）→ local-006（大，独立排期）→ local-005/local-010/local-017（低）；local-015/local-016 条件触发不排期。local-001/local-002/local-003 已实施待验收。**local-012/013/014 均涉及真实根生产写入，执行前需用户逐项授权。**
+6. **待实施队列（2026-11-14 更新）**：local-012（高，解锁 #767/#768 与全部新声明留存）→ local-013（高，#766 dividend 整池补证）→ local-014（中，pre-2016 status 重采）→ local-006（大，独立排期）→ local-005/local-010/local-017（低）；local-015/local-016/local-018 条件触发不排期。local-001/local-002/local-003 已实施待验收；local-004/local-009 已实施（2026-11-14 本地合并）。**local-012/013/014 均涉及真实根生产写入，执行前需用户逐项授权。**
 
 ## 已知环境事实
 

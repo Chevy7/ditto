@@ -27,7 +27,8 @@ const TEXTAREA_CLASS = `${FIELD_CLASS} resize-none py-2`;
 // 不满足该格式的 ?judgment= 参数视为无来源——不展示、不随保存提交。
 const SOURCE_JUDGMENT_PATTERN = /^research-judgment:sha256:[0-9a-f]{64}$/u;
 // 与服务端复盘身份同一格式合同（AccountReviewResponse.review_id）：
-// 不满足该格式的 ?fromReview= 参数视为无回程目标，不虚构返回链接。
+// 不满足该格式的 ?fromReview= 参数视为无回程目标，不虚构返回链接；
+// 票 local-009 起它同时是保存载荷 source_review_id 的格式合同（非法仍按无来源）。
 const RETURN_REVIEW_PATTERN = /^account-review:sha256:[0-9a-f]{64}$/u;
 
 export function NextDayPlanPanel({
@@ -66,6 +67,8 @@ export function NextDayPlanPanel({
 				// 服务端拒绝 padded 文本：提交前 trim，保证一次重试即可成功。
 				nextDayPlan: planText.trim(),
 				...(validSourceJudgmentId ? { sourceJudgmentId: validSourceJudgmentId } : {}),
+				// 复盘入口持久绑定来源（票 local-009）：合法格式才随保存提交。
+				...(validReturnReviewId ? { sourceReviewId: validReturnReviewId } : {}),
 			}),
 		onSuccess: () => {
 			void queryClient.invalidateQueries({ queryKey: PLANS_KEY });
@@ -127,7 +130,7 @@ export function NextDayPlanPanel({
 					className="flex flex-wrap items-center gap-x-2 gap-y-1 break-all text-xs text-(--color-foreground-tertiary)"
 				>
 					<span>
-						来自复盘 <span className="font-mono">{validReturnReviewId}</span>（计划沿用本入口保存）
+						来自复盘 <span className="font-mono">{validReturnReviewId}</span>（保存的计划将携带此复盘来源）
 					</span>
 					<a
 						href={`/portfolio/reviews?id=${encodeURIComponent(validReturnReviewId)}`}
@@ -266,6 +269,19 @@ function PlanEntry({
 			{summary.sourceJudgmentId && (
 				<p className="break-all text-xs text-(--color-foreground-tertiary)">
 					来源研究判断 <span className="font-mono">{summary.sourceJudgmentId}</span>
+				</p>
+			)}
+			{summary.sourceReviewId && (
+				<p className="flex flex-wrap items-center gap-x-1 break-all text-xs text-(--color-foreground-tertiary)">
+					<span>
+						来源复盘 <span className="font-mono">{summary.sourceReviewId}</span>
+					</span>
+					<a
+						href={`/portfolio/reviews?id=${encodeURIComponent(summary.sourceReviewId)}`}
+						className="font-medium text-(--color-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
+					>
+						查看复盘
+					</a>
 				</p>
 			)}
 			<button type="button" onClick={() => setOpen((current) => !current)}>

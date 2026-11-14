@@ -8,6 +8,7 @@ from typing import cast
 from dishka import Provider, Scope, provide
 from ditto_analysis.research.plans import NextDayPlan, PlanCandidateNote
 from ditto_analysis.storage.sqlite.research import SQLiteNextDayPlanStore
+from ditto_application.account_review_contracts import AccountPeriodReviewReader
 from ditto_application.next_day_plan_contracts import (
     NextDayPlanFactory,
     NextDayPlanMaterial,
@@ -44,6 +45,7 @@ class AnalysisNextDayPlanFactory:
             next_day_plan=material.next_day_plan,
             created_at=material.created_at,
             source_judgment_id=material.source_judgment_id,
+            source_review_id=material.source_review_id,
         )
 
 
@@ -105,6 +107,7 @@ class NextDayPlanCompositionProvider(Provider):
         factory: NextDayPlanFactory,
         recorder: NextDayPlanRecorder,
         judgment_reader: ResearchJudgmentReader,
+        review_reader: AccountPeriodReviewReader,
     ) -> RecordNextDayPlan:
         """Provide the recording process with the server wall clock."""
         return RecordNextDayPlan(
@@ -112,4 +115,5 @@ class NextDayPlanCompositionProvider(Provider):
             recorder=recorder,
             clock=lambda: datetime.now(UTC),
             judgment_reader=judgment_reader,
+            review_reader=review_reader,
         )

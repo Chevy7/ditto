@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 
 import pytest
+from ditto_application.account_review_contracts import AccountPeriodReviewView
 from ditto_application.exceptions import AppCommandError
 from ditto_application.next_day_plan_contracts import (
     NextDayPlanMaterial,
@@ -21,6 +22,7 @@ from ditto_application.research_judgment_contracts import ResearchJudgmentView
 
 _CREATED = datetime(2026, 11, 10, 15, 5, tzinfo=UTC)
 _SAVED_JUDGMENT_ID = "research-judgment:sha256:" + "3" * 64
+_SAVED_REVIEW_ID = "account-review:sha256:" + "5" * 64
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,10 @@ class _StubView:
     @property
     def source_judgment_id(self) -> str | None:
         return self.material.source_judgment_id
+
+    @property
+    def source_review_id(self) -> str | None:
+        return self.material.source_review_id
 
 
 class _Factory:
@@ -128,6 +134,72 @@ class _JudgmentReader:
         return tuple(self._saved.values())
 
 
+@dataclass(frozen=True)
+class _SavedReview:
+    """Minimal structural view standing in for one saved account review."""
+
+    review_id: str
+
+    @property
+    def account_kind(self) -> str:
+        return "manual"
+
+    @property
+    def account_id(self) -> str:
+        return "account-1"
+
+    @property
+    def start_date(self) -> date:
+        return date(2026, 11, 3)
+
+    @property
+    def end_date(self) -> date:
+        return date(2026, 11, 9)
+
+    @property
+    def session_id(self) -> str | None:
+        return None
+
+    @property
+    def evidence_ids(self) -> tuple[str, ...]:
+        return ()
+
+    @property
+    def judgment(self) -> str:
+        return "saved"
+
+    @property
+    def deviation(self) -> str:
+        return "saved"
+
+    @property
+    def improvement(self) -> str:
+        return "saved"
+
+    @property
+    def created_at(self) -> datetime:
+        return _CREATED
+
+    @property
+    def schema_version(self) -> int:
+        return 1
+
+
+class _ReviewReader:
+    """Reader port stub exposing exactly the given saved reviews."""
+
+    def __init__(self, *_review_ids: str) -> None:
+        self._saved = {review_id: _SavedReview(review_id) for review_id in _review_ids}
+        self.requested: list[str] = []
+
+    def get(self, review_id: str) -> AccountPeriodReviewView | None:
+        self.requested.append(review_id)
+        return self._saved.get(review_id)
+
+    def list_recent(self, *, limit: int = 20) -> tuple[AccountPeriodReviewView, ...]:
+        return tuple(self._saved.values())
+
+
 def _request() -> RecordNextDayPlanRequest:
     return RecordNextDayPlanRequest(
         observation_date="2026-11-10",
@@ -143,6 +215,7 @@ def test_record_stamps_the_server_clock_and_persists_the_view() -> None:
         recorder=recorder,
         clock=lambda: _CREATED,
         judgment_reader=_JudgmentReader(_SAVED_JUDGMENT_ID),
+        review_reader=_ReviewReader(_SAVED_REVIEW_ID),
     )
 
     view = process.record(_request())
@@ -174,6 +247,11 @@ def test_record_stamps_the_server_clock_and_persists_the_view() -> None:
         lambda r: replace(r, source_judgment_id=" "),
         # 格式合法但从未保存过的判断身份同样 fail closed（悬空来源）。
         lambda r: replace(r, source_judgment_id="research-judgment:sha256:" + "9" * 64),
+        lambda r: replace(r, source_review_id="next-day-plan:sha256:" + "1" * 64),
+        lambda r: replace(r, source_review_id="account-review:md5:" + "1" * 32),
+        lambda r: replace(r, source_review_id=" "),
+        # 格式合法但从未保存过的复盘身份同样 fail closed（悬空来源）。
+        lambda r: replace(r, source_review_id="account-review:sha256:" + "8" * 64),
     ],
 )
 def test_record_rejects_invalid_user_input(
@@ -184,6 +262,7 @@ def test_record_rejects_invalid_user_input(
         recorder=_Recorder(),
         clock=lambda: _CREATED,
         judgment_reader=_JudgmentReader(_SAVED_JUDGMENT_ID),
+        review_reader=_ReviewReader(_SAVED_REVIEW_ID),
     )
 
     with pytest.raises(AppCommandError):
@@ -198,6 +277,7 @@ def test_record_rejects_a_source_judgment_that_was_never_saved() -> None:
         recorder=recorder,
         clock=lambda: _CREATED,
         judgment_reader=reader,
+        review_reader=_ReviewReader(_SAVED_REVIEW_ID),
     )
     missing = "research-judgment:sha256:" + "4" * 64
 
@@ -218,10 +298,77 @@ def test_record_carries_the_optional_source_judgment_reference() -> None:
         recorder=recorder,
         clock=lambda: _CREATED,
         judgment_reader=_JudgmentReader(_SAVED_JUDGMENT_ID),
+        review_reader=_ReviewReader(_SAVED_REVIEW_ID),
     )
 
     view = process.record(replace(_request(), source_judgment_id=_SAVED_JUDGMENT_ID))
 
     assert view.source_judgment_id == _SAVED_JUDGMENT_ID
     assert factory.materials[0].source_judgment_id == _SAVED_JUDGMENT_ID
+    assert recorder.saved == [view]
+
+
+def test_record_rejects_a_source_review_that_was_never_saved() -> None:
+    factory, recorder = _Factory(), _Recorder()
+    reader = _ReviewReader()  # 空复盘库：任何来源身份都不可解析
+    process = RecordNextDayPlan(
+        factory=factory,
+        recorder=recorder,
+        clock=lambda: _CREATED,
+        judgment_reader=_JudgmentReader(_SAVED_JUDGMENT_ID),
+        review_reader=reader,
+    )
+    missing = "account-review:sha256:" + "4" * 64
+
+    with pytest.raises(AppCommandError, match="never been saved") as exc_info:
+        process.record(replace(_request(), source_review_id=missing))
+
+    assert exc_info.value.details["code"] == "SOURCE_REVIEW_NOT_FOUND"
+    assert exc_info.value.details["reason"] == "source_review_not_found"
+    assert exc_info.value.details["source_review_id"] == missing
+    assert reader.requested == [missing]
+    # Fail closed 发生在持久化之前：不落悬空引用。
+    assert recorder.saved == []
+    assert factory.materials == []
+
+
+def test_record_carries_the_optional_source_review_reference() -> None:
+    factory, recorder = _Factory(), _Recorder()
+    process = RecordNextDayPlan(
+        factory=factory,
+        recorder=recorder,
+        clock=lambda: _CREATED,
+        judgment_reader=_JudgmentReader(_SAVED_JUDGMENT_ID),
+        review_reader=_ReviewReader(_SAVED_REVIEW_ID),
+    )
+
+    view = process.record(replace(_request(), source_review_id=_SAVED_REVIEW_ID))
+
+    assert view.source_review_id == _SAVED_REVIEW_ID
+    assert factory.materials[0].source_review_id == _SAVED_REVIEW_ID
+    assert recorder.saved == [view]
+
+
+def test_record_carries_both_source_references_independently() -> None:
+    """两个来源字段独立校验、可同时携带（复盘入口可再引判断）。"""
+    factory, recorder = _Factory(), _Recorder()
+    process = RecordNextDayPlan(
+        factory=factory,
+        recorder=recorder,
+        clock=lambda: _CREATED,
+        judgment_reader=_JudgmentReader(_SAVED_JUDGMENT_ID),
+        review_reader=_ReviewReader(_SAVED_REVIEW_ID),
+    )
+
+    view = process.record(
+        replace(
+            _request(),
+            source_judgment_id=_SAVED_JUDGMENT_ID,
+            source_review_id=_SAVED_REVIEW_ID,
+        )
+    )
+
+    assert view.source_judgment_id == _SAVED_JUDGMENT_ID
+    assert view.source_review_id == _SAVED_REVIEW_ID
+    assert factory.materials[0].source_review_id == _SAVED_REVIEW_ID
     assert recorder.saved == [view]

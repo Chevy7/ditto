@@ -994,3 +994,114 @@ test("a lost reversal response retries the same idempotency key without duplicat
 	const unexpected = errors.filter((line) => !line.includes("status of 500"));
 	expect(unexpected).toEqual([]);
 });
+
+// 再冲正旅程（票 local-004）：已更正未冲正的原事件只开放再冲正入口；
+// 确认条展示更正链与「本次影响」预览；确认后服务端 kill chain 整条废止更正。
+test("re-reversal journey: reverse a corrected original and kill the correction chain", async ({
+	page,
+	request,
+}) => {
+	const errors = captureBrowserErrors(page);
+	const fixture = await loadFixture(request);
+	const asOf = fixture.as_of;
+
+	await page.goto(`/portfolio/manual?as_of=${asOf}`, { waitUntil: "networkidle" });
+	await page.getByLabel("账户名称").fill("再冲正旅程验收");
+	await page.getByLabel("期初现金").fill("100000");
+	await page.getByRole("button", { name: "创建 MANUAL 账户并入账" }).click();
+	await expect
+		.poll(() => new URL(page.url()).searchParams.get("account_id"))
+		.toMatch(/^manual-/u);
+	const accountId = new URL(page.url()).searchParams.get("account_id") ?? "";
+	const readLedger = async () => {
+		const response = await request.get(
+			`${apiOrigin}/api/v1/manual/accounts/${accountId}/ledger?as_of=${asOf}`,
+			{ headers: contractHeaders },
+		);
+		expect(response.ok()).toBe(true);
+		return (await response.json()) as LedgerPayload;
+	};
+	const cashCard = page.getByRole("region", { name: "资金构成与来源" });
+	const flowRow = (label: string) => cashCard.getByText(label, { exact: true }).locator("xpath=..");
+
+	// 记一笔买入：100 股 @10，费用 5 → 现金 98,995，交易净现金流 -1,005。
+	await page.getByLabel("Instrument ID", { exact: true }).fill("42");
+	await page.getByLabel("数量", { exact: true }).fill("100");
+	await page.getByLabel("价格", { exact: true }).fill("10");
+	await page.getByLabel("费用", { exact: true }).fill("5");
+	await page.getByRole("button", { name: "记入不可变流水" }).click();
+	await expect(page.getByText("98,995.00").first()).toBeVisible();
+	const afterBuy = await readLedger();
+	const buyEventId = afterBuy.data.events.find((event) => event.event_type === "buy")?.event_id ?? "";
+
+	// 更正该买入：价格 12、总额 1200 → 现金 98,795。
+	await page.getByRole("button", { name: `更正 ${buyEventId}` }).click();
+	await page.getByLabel("价格", { exact: true }).fill("12");
+	await page.getByLabel("总额", { exact: true }).fill("1200");
+	const correctionPosted = page.waitForResponse(
+		(response) =>
+			response.request().method() === "POST" &&
+			response.url() === `${apiOrigin}/api/v1/manual/accounts/${accountId}/corrections`,
+	);
+	await page.getByRole("button", { name: "追加更正事件" }).focus();
+	await page.keyboard.press("Enter");
+	expect((await correctionPosted).status()).toBe(201);
+	await expect(page.getByText("98,795.00").first()).toBeVisible();
+	const afterCorrection = await readLedger();
+	expect(afterCorrection.data.events).toHaveLength(3);
+	const correctionEventId =
+		afterCorrection.data.events.find((event) => event.event_type === "correction")?.event_id ?? "";
+
+	// 已更正未冲正：仅再冲正入口，更正入口不再出现；状态标注如实提示。
+	await expect(page.getByRole("button", { name: `冲正 ${buyEventId}` })).toBeVisible();
+	await expect(page.getByRole("button", { name: `更正 ${buyEventId}` })).toHaveCount(0);
+	await expect(page.getByText("已更正：按更正事件重建，原文保留可审计")).toBeVisible();
+	await expect(page.getByText("可再冲正：冲正原事件将一并废止其更正，用于撤销错误更正")).toBeVisible();
+
+	// 再冲正确认条守卫：更正链可视 +「本次影响」预览 + 理由必填。
+	await page.getByRole("button", { name: `冲正 ${buyEventId}` }).click();
+	const chainLine = page.getByText(/将一并废止的更正：/u);
+	await expect(chainLine).toContainText(correctionEventId);
+	await expect(
+		page.getByText("本次影响：冲正将使原事件与其更正一并退出重建，原文保留可审计。"),
+	).toBeVisible();
+	await expect(page.getByRole("button", { name: "确认追加冲正" })).toBeDisabled();
+	await page.getByLabel("冲正原因").fill("更正改错了，撤销整条更正链");
+	const reversalPosted = page.waitForResponse(
+		(response) =>
+			response.request().method() === "POST" &&
+			response.url() === `${apiOrigin}/api/v1/manual/accounts/${accountId}/reversals`,
+	);
+	await page.getByRole("button", { name: "确认追加冲正" }).click();
+	expect((await reversalPosted).status()).toBe(201);
+
+	// 解释条：更正链废止后的重建读数——交易净现金流与账面现金回到更正前口径。
+	const impact = page.getByRole("region", { name: "本次冲正影响" });
+	await expect(impact).toContainText(buyEventId);
+	await expect(impact).toContainText("账本事件 3 → 4");
+	await expect(impact).toContainText("交易净现金流（买入-卖出） -1,205.00 → 0.00（+1,205.00）");
+	await expect(impact).toContainText("账面现金 98,795.00 → 100,000.00");
+	// 原事件标注已冲正（整条链死亡），再冲正提示消失，无任何残留控制入口。
+	await expect(page.getByText("已冲正：不再参与重建，原文保留可审计")).toBeVisible();
+	await expect(page.getByText(/可再冲正/u)).toHaveCount(0);
+	await expect(page.getByRole("button", { name: `冲正 ${buyEventId}` })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: `更正 ${buyEventId}` })).toHaveCount(0);
+	await expect(flowRow("交易净现金流（买入-卖出）")).toContainText("0.00");
+
+	// API 复核：4 条事件，冲正指向原买入；更正链整体退出重建，现金恢复 100,000。
+	const afterReversal = await readLedger();
+	expect(afterReversal.data.events).toHaveLength(4);
+	const reversalEvent = afterReversal.data.events.find((event) => event.event_type === "reversal");
+	expect(reversalEvent?.reverses_event_id).toBe(buyEventId);
+	expect(Number(afterReversal.data.cash_flow.trade_net_cash)).toBe(0);
+	expect(Number(afterReversal.data.snapshot.cash.available)).toBe(100_000);
+	expect(afterReversal.data.snapshot.event_count).toBe(4);
+
+	const journeyAccessibility = await new AxeBuilder({ page }).analyze();
+	expect(
+		journeyAccessibility.violations.filter((violation) =>
+			["critical", "serious"].includes(violation.impact ?? ""),
+		),
+	).toEqual([]);
+	expect(errors).toEqual([]);
+});

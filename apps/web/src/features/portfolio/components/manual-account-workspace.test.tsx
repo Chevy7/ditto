@@ -111,6 +111,63 @@ function responseEvent(overrides: Partial<Ledger["events"][number]>): Ledger["ev
 	};
 }
 
+// 票 local-004 夹具：event-001 已被更正（未冲正）的账本读数。
+const correctedLedger: Ledger = {
+	...ledger,
+	events: [
+		...ledger.events,
+		responseEvent({
+			corrects_event_id: "event-001",
+			event_id: "event-correction-001",
+			event_type: "correction",
+			gross_amount: "120000.00",
+			idempotency_key: "manual-correction:key",
+			net_cash: "120000.00",
+			note: "",
+			replacement_event_type: "opening_cash",
+		}),
+	],
+	ledger_revision: { event_count: 4, ledger_hash: "account-ledger:sha256:ledger-002" },
+	snapshot: { ...ledger.snapshot, event_count: 4, ledger_hash: "account-ledger:sha256:ledger-002" },
+};
+
+// 票 local-004 夹具：已更正的原事件又被再冲正（kill chain 落地后）的账本读数。
+const correctedThenReversedLedger: Ledger = {
+	...correctedLedger,
+	events: [
+		...correctedLedger.events,
+		responseEvent({
+			event_id: "event-reversal-001",
+			event_type: "reversal",
+			idempotency_key: "manual-reversal:key",
+			net_cash: "0.00",
+			note: "撤销错误更正",
+			reverses_event_id: "event-001",
+		}),
+	],
+	ledger_revision: { event_count: 5, ledger_hash: "account-ledger:sha256:ledger-004" },
+	snapshot: { ...correctedLedger.snapshot, event_count: 5, ledger_hash: "account-ledger:sha256:ledger-004" },
+};
+
+// 票 local-004 审查轴夹具：更正事件自身被直接冲正（仅 API 可达）——更正惰性、
+// 原事件按原始载荷复活，派生标注不得把死更正当作生效更正。
+const correctionReversedLedger: Ledger = {
+	...correctedLedger,
+	events: [
+		...correctedLedger.events,
+		responseEvent({
+			event_id: "event-reversal-corr-001",
+			event_type: "reversal",
+			idempotency_key: "manual-reversal:corr",
+			net_cash: "0.00",
+			note: "更正本身错了",
+			reverses_event_id: "event-correction-001",
+		}),
+	],
+	ledger_revision: { event_count: 5, ledger_hash: "account-ledger:sha256:ledger-005" },
+	snapshot: { ...correctedLedger.snapshot, event_count: 5, ledger_hash: "account-ledger:sha256:ledger-005" },
+};
+
 function receiptAccount(accountId: string): Ledger["account"] {
 	return { ...ledger.account, account_id: accountId };
 }
@@ -1059,4 +1116,121 @@ describe("ManualAccountWorkspace", () => {
 		expect(screen.getByText("冲正 event-001")).toBeInTheDocument();
 		expect(screen.getByText("已冲正：不再参与重建，原文保留可审计")).toBeInTheDocument();
 	});
-});
+
+	// 票 local-004：已更正未冲正的原事件开放「冲正」入口（服务端 kill chain），不再提供「更正」入口。
+	it("offers a reverse-only entry for a corrected original", async () => {
+		server.use(http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: correctedLedger })));
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await screen.findByText("更正自 event-001");
+
+		expect(screen.getByRole("button", { name: "冲正 event-001" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "更正 event-001" })).not.toBeInTheDocument();
+		// 更正事件本身是控制事件：无任何控制入口。
+		expect(screen.queryByRole("button", { name: "更正 event-correction-001" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "冲正 event-correction-001" })).not.toBeInTheDocument();
+		// 状态标注提及可再冲正（不新增区块，一句话）。
+		expect(screen.getByText("已更正：按更正事件重建，原文保留可审计")).toBeInTheDocument();
+		expect(screen.getByText("可再冲正：冲正原事件将一并废止其更正，用于撤销错误更正")).toBeInTheDocument();
+	});
+
+	// 票 local-004 回归：已冲正的原事件（含更正后再冲正的 kill chain 终态）无任何控制入口。
+	it("keeps a reversed original free of control entries even after a prior correction", async () => {
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () =>
+				HttpResponse.json({ data: correctedThenReversedLedger }),
+			),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await screen.findByText("更正自 event-001");
+
+		expect(screen.queryByRole("button", { name: "冲正 event-001" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "更正 event-001" })).not.toBeInTheDocument();
+		// 已冲正标注优先于已更正：整条链死亡，原文保留可审计。
+		expect(screen.getByText("已冲正：不再参与重建，原文保留可审计")).toBeInTheDocument();
+		expect(screen.queryByText(/可再冲正/u)).not.toBeInTheDocument();
+	});
+
+	// 票 local-004：再冲正确认条守卫——更正链可视 +「本次影响」预览 + 理由必填回归。
+	it("previews the correction chain and impact before re-reversing a corrected original", async () => {
+		const user = userEvent.setup();
+		server.use(http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: correctedLedger })));
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await screen.findByText("更正自 event-001");
+		await user.click(screen.getByRole("button", { name: "冲正 event-001" }));
+
+		expect(screen.getByText("将一并废止的更正：更正 event-correction-001")).toBeInTheDocument();
+		expect(screen.getByText("本次影响：冲正将使原事件与其更正一并退出重建，原文保留可审计。")).toBeInTheDocument();
+		// 既有语义回归：理由为空时确认按钮禁用。
+		expect(screen.getByRole("button", { name: "确认追加冲正" })).toBeDisabled();
+	});
+
+	// 票 local-004：提交再冲正走既有 reversal 端点与草稿幂等键，不新增第二条提交路径。
+	it("submits the re-reversal through the same reversal endpoint with a draft-bound key", async () => {
+		const user = userEvent.setup();
+		const reverseRequest = vi.fn();
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: correctedLedger })),
+			http.post("/api/v1/manual/accounts/manual-a/reversals", async ({ request }) => {
+				const body = (await request.json()) as ReverseManualEventBody;
+				reverseRequest(body);
+				return HttpResponse.json(
+					{
+						data: {
+							account: ledger.account,
+							event: responseEvent({
+								event_type: "reversal",
+								idempotency_key: body.idempotency_key,
+								reverses_event_id: body.reverses_event_id,
+							}),
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await screen.findByText("更正自 event-001");
+		await user.click(screen.getByRole("button", { name: "冲正 event-001" }));
+		await user.type(screen.getByLabelText("冲正原因"), "撤销错误更正");
+		await user.click(screen.getByRole("button", { name: "确认追加冲正" }));
+
+		await waitFor(() =>
+			expect(reverseRequest).toHaveBeenCalledWith(
+				expect.objectContaining({
+					idempotency_key: expect.stringMatching(/^manual-reversal:/u),
+					note: "撤销错误更正",
+					reverses_event_id: "event-001",
+				}),
+			),
+		);
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("冲正事件已追加"));
+		});
+
+		// 票 local-004 审查轴回归：更正事件自身被直接冲正（仅 API 可达）后，
+		// 原事件按原始载荷复活——不得残留「已更正/可再冲正」标注与死更正链守卫，
+		// 且复活的原事件恢复完整更正+冲正入口（与服务端重放语义一致）。
+		it("treats a correction's own reversal as killing the correction, not the original", async () => {
+			const user = userEvent.setup();
+			server.use(
+				http.get("/api/v1/manual/accounts/manual-a/ledger", () =>
+					HttpResponse.json({ data: correctionReversedLedger }),
+				),
+			);
+
+			render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+			await screen.findByText("更正自 event-001");
+
+			expect(screen.queryByText("已更正：按更正事件重建，原文保留可审计")).not.toBeInTheDocument();
+			expect(screen.queryByText(/可再冲正/u)).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "更正 event-001" })).toBeInTheDocument();
+			await user.click(screen.getByRole("button", { name: "冲正 event-001" }));
+			expect(screen.queryByText(/将一并废止的更正/u)).not.toBeInTheDocument();
+			expect(screen.queryByText(/本次影响：冲正将使原事件与其更正一并退出重建/u)).not.toBeInTheDocument();
+			expect(screen.getByText("冲正 event-001")).toBeInTheDocument();
+		});
+	});
