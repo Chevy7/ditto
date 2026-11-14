@@ -200,6 +200,95 @@ def _ingest_with_empty_recheck(
     return outcome
 
 
+def _recheck_journal_empties(
+    journal: Path,
+    request_end: str,
+    executor: CLIExecutor,
+) -> list[dict[str, object]]:
+    """Re-request journal rows==0 successes with their recorded windows.
+
+    首轮运行由旧代码（无同窗复核）完成时，rows==0 成功会因 done 跳过
+    复核。按 journal 记录的原窗重调：真空幂等无痕；瞬态空产生更晚的
+    同窗非空快照赢得血统。同窗=同身份走修订路径，不产生新身份。
+    """
+    if not journal.exists():
+        return []
+    empty_members: dict[str, dict[str, object]] = {}
+    for line in journal.read_text().splitlines():
+        if not line.strip():
+            continue
+        record = orjson.loads(line)
+        if (
+            record.get("status") == "success"
+            and record.get("rows") == 0
+            and record.get("end") == request_end
+            and str(record.get("ticker")) not in empty_members
+        ):
+            empty_members[str(record["ticker"])] = record
+    outcomes: list[dict[str, object]] = []
+    with journal.open("a", encoding="utf-8") as stream:
+        for ticker, record in sorted(empty_members.items()):
+            result = _ingest_with_empty_recheck(
+                executor,
+                {
+                    "ticker": ticker,
+                    "instrument_id": int(record["instrument_id"]),
+                },
+                str(record["start"]),
+                request_end,
+            )
+            entry = {
+                "ticker": ticker,
+                "instrument_id": int(record["instrument_id"]),
+                "start": str(record["start"]),
+                "end": request_end,
+                "status": str(result.get("status")),
+                "rows": result.get("row_count"),
+                "message": result.get("message"),
+                "recheck_of_empty": True,
+            }
+            if result.get("verified_empty"):
+                entry["verified_empty"] = True
+            if result.get("empty_first_attempt"):
+                entry["empty_first_attempt"] = True
+            stream.write(orjson.dumps(entry).decode() + "\n")
+            stream.flush()
+            outcomes.append(entry)
+            sys.stderr.write(
+                f"[recheck] {ticker}: {entry['status']} rows={entry['rows']}\n"
+            )
+    return outcomes
+
+
+def _run_recheck_mode(journal: Path, request_end: str) -> int:
+    """--recheck-empty mode: verify journal empty successes, report, exit."""
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    with create_executor() as executor:
+        rechecks = _recheck_journal_empties(journal, request_end, executor)
+    healed = [e for e in rechecks if e.get("rows")]
+    recheck_failed = [e for e in rechecks if e["status"] not in _DONE_STATUSES]
+    sys.stderr.write(
+        f"recheck empties={len(rechecks)} healed={len(healed)} "
+        f"failed={len(recheck_failed)}\n"
+    )
+    return 1 if recheck_failed else 0
+
+
+def _filter_members(
+    members: list[dict[str, object]], args: argparse.Namespace
+) -> list[dict[str, object]]:
+    """Apply --only / --limit to the resolved roster."""
+    if args.only:
+        wanted = {item.strip() for item in args.only.split(",")}
+        missing = wanted - {str(m["ticker"]) for m in members}
+        if missing:
+            raise SystemExit(f"--only tickers not in roster: {sorted(missing)}")
+        members = [m for m in members if str(m["ticker"]) in wanted]
+    if args.limit:
+        members = members[: args.limit]
+    return members
+
+
 def main(argv: list[str] | None = None) -> int:
     """Ingest dividend per roster member; verify freeze-gate coverage after."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -223,17 +312,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--limit", type=int, default=None, help="first N roster members"
     )
+    parser.add_argument(
+        "--recheck-empty",
+        action="store_true",
+        help="only re-request journal rows==0 successes with their recorded "
+        "windows (post-pass for runs started before the empty-recheck fix)",
+    )
     args = parser.parse_args(argv)
 
-    members = _roster_members(args.universe, args.start, args.end)
-    if args.only:
-        wanted = {item.strip() for item in args.only.split(",")}
-        missing = wanted - {str(m["ticker"]) for m in members}
-        if missing:
-            raise SystemExit(f"--only tickers not in roster: {sorted(missing)}")
-        members = [m for m in members if str(m["ticker"]) in wanted]
-    if args.limit:
-        members = members[: args.limit]
+    if args.recheck_empty:
+        return _run_recheck_mode(args.journal, args.request_end)
+
+    members = _filter_members(
+        _roster_members(args.universe, args.start, args.end), args
+    )
     coverage_start = min(str(m["list_date"]) for m in members)
     last_start = _unique_start(len(members) - 1)
     if not last_start < coverage_start:
