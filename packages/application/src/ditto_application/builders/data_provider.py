@@ -173,31 +173,75 @@ def _apply_exact(
     return rewritten.drop("_lookup_snapshot", "_lookup_freshness").sort("_lineage_row")
 
 
-def _apply_ranged(
+def _apply_ranged_batch(
     lineage: pl.DataFrame,
-    window: _CatalogSnapshotWindow,
+    windows: Sequence[_CatalogSnapshotWindow],
+    on: Sequence[str],
     *,
     lineage_class: str,
 ) -> pl.DataFrame:
-    """Overlay one multi-date window within its lineage class."""
-    matches = (
-        (pl.col("_lineage_source") == window.source)
-        & (
-            pl.lit(True)
-            if window.source_ticker is None
-            else pl.col("_lineage_ticker") == window.source_ticker
-        )
-        & (pl.col("_lineage_date") >= window.start_date)
-        & (pl.col("_lineage_date") <= window.end_date)
+    """
+    Overlay the freshest covering multi-date window per row within one class.
+
+    逐窗全帧重写（原 ``_apply_ranged`` 循环）在逐成员长窗数据集（dividend
+    补证 5,896 窗）上是 O(窗×行) 的 struct/string 逐行 zip——实测 12.8 分/
+    块。批量等价：窗按原循环序（``_freshness_key`` 升序）排名，equi-join 到
+    本类的行键后取每行覆盖窗的最大 rank，整帧一次重写；语义与逐窗循环
+    收敛点逐位一致（同类内更新鲜者胜、类间 precedence 由调用序保证）。
+    """
+    if not windows:
+        return lineage
+    ordered = sorted(windows, key=_freshness_key)
+    lookup = pl.DataFrame(
+        {
+            **{
+                name: [
+                    window.source if name == "_lineage_source" else window.source_ticker
+                    for window in ordered
+                ]
+                for name in on
+            },
+            "_range_start": [window.start_date for window in ordered],
+            "_range_end": [window.end_date for window in ordered],
+            "_range_snapshot": [window.snapshot_id for window in ordered],
+            "_range_freshness": [_freshness(window) for window in ordered],
+            "_range_rank": list(range(len(ordered))),
+        },
+        schema={
+            **{name: pl.String for name in on if name != "_lineage_date"},
+            **({"_lineage_date": pl.Date} if "_lineage_date" in on else {}),
+            "_range_start": pl.Date,
+            "_range_end": pl.Date,
+            "_range_snapshot": pl.String,
+            "_range_freshness": pl.String,
+            "_range_rank": pl.UInt32,
+        },
     )
-    takes = matches & _takes(lineage, lineage_class, pl.lit(_freshness(window)))
-    return _rewrite_lineage(
-        lineage,
+    pairs = (
+        lineage.select("_lineage_row", *on, "_lineage_date")
+        .join(lookup, on=list(on), how="inner")
+        .filter(
+            pl.col("_lineage_date").is_between(
+                pl.col("_range_start"), pl.col("_range_end")
+            )
+        )
+    )
+    winners = (
+        pairs.sort("_range_rank")
+        .group_by("_lineage_row")
+        .last()
+        .select("_lineage_row", "_range_snapshot", "_range_freshness")
+    )
+    merged = lineage.join(winners, on="_lineage_row", how="left")
+    takes = _takes(merged, lineage_class, pl.col("_range_freshness"))
+    rewritten = _rewrite_lineage(
+        merged,
         takes,
-        pl.lit(window.snapshot_id),
-        pl.lit(_freshness(window)),
+        pl.col("_range_snapshot"),
+        pl.col("_range_freshness"),
         lineage_class,
     )
+    return rewritten.drop("_range_snapshot", "_range_freshness").sort("_lineage_row")
 
 
 def _takes(lineage: pl.DataFrame, lineage_class: str, freshness: pl.Expr) -> pl.Expr:
@@ -221,23 +265,21 @@ def _rewrite_lineage(
     freshness: pl.Expr,
     lineage_class: str,
 ) -> pl.DataFrame:
+    # 列式 when/then：struct 三元会退化成逐行 string zip（dividend 冻结
+    # 实测热点）；三列独立重写保持同一结果向量化。
     return lineage.with_columns(
         pl.when(takes)
-        .then(
-            pl.struct(
-                snapshot.alias("_lineage_snapshot"),
-                freshness.alias("_lineage_freshness"),
-                pl.lit(lineage_class).alias("_lineage_class"),
-            )
-        )
-        .otherwise(
-            pl.struct(
-                pl.col("_lineage_snapshot"),
-                pl.col("_lineage_freshness"),
-                pl.col("_lineage_class"),
-            )
-        )
-        .struct.field("*")
+        .then(snapshot)
+        .otherwise(pl.col("_lineage_snapshot"))
+        .alias("_lineage_snapshot"),
+        pl.when(takes)
+        .then(freshness)
+        .otherwise(pl.col("_lineage_freshness"))
+        .alias("_lineage_freshness"),
+        pl.when(takes)
+        .then(pl.lit(lineage_class))
+        .otherwise(pl.col("_lineage_class"))
+        .alias("_lineage_class"),
     )
 
 
@@ -389,10 +431,12 @@ def _resolve_snapshot_windows(
     frame: pl.DataFrame, windows: Sequence[_CatalogSnapshotWindow]
 ) -> pl.DataFrame:
     # Vectorized lineage. Exact-date windows (the common snapshot shape) resolve
-    # through joins and only the few multi-date windows iterate. Ticker-specific
-    # windows (exact or ranged) form the preferred class, wildcard windows the
-    # fallback, and within a class the most recently observed snapshot wins per
-    # row;无覆盖窗口的行保持 null lineage,由下游 PIT 边界 fail-closed。
+    # through joins; multi-date windows resolve batched per class（票
+    # local-026：逐成员长窗数据集的 ranged 窗可达数千，逐窗全帧重写不可行）.
+    # Ticker-specific windows (exact or ranged) form the preferred class,
+    # wildcard windows the fallback, and within a class the most recently
+    # observed snapshot wins per row;无覆盖窗口的行保持 null lineage,由下游
+    # PIT 边界 fail-closed。
     keyed, wildcard_date, ranged = _partition_windows(windows)
     lineage = _lineage_frame(frame)
     lineage = _apply_exact(
@@ -401,18 +445,24 @@ def _resolve_snapshot_windows(
         ["_lineage_source", "_lineage_ticker", "_lineage_date"],
         lineage_class="ticker",
     )
-    for window in sorted(ranged, key=_freshness_key):
-        if window.source_ticker is not None:
-            lineage = _apply_ranged(lineage, window, lineage_class="ticker")
+    lineage = _apply_ranged_batch(
+        lineage,
+        [window for window in ranged if window.source_ticker is not None],
+        ["_lineage_source", "_lineage_ticker"],
+        lineage_class="ticker",
+    )
     lineage = _apply_exact(
         lineage,
         tuple(wildcard_date.items()),
         ["_lineage_source", "_lineage_date"],
         lineage_class="wildcard",
     )
-    for window in sorted(ranged, key=_freshness_key):
-        if window.source_ticker is None:
-            lineage = _apply_ranged(lineage, window, lineage_class="wildcard")
+    lineage = _apply_ranged_batch(
+        lineage,
+        [window for window in ranged if window.source_ticker is None],
+        ["_lineage_source"],
+        lineage_class="wildcard",
+    )
     return lineage
 
 

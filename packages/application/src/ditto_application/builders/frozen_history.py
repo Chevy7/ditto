@@ -44,8 +44,8 @@ from ditto_application.exceptions import AppBuilderError
 _FINANCIAL_DATASETS = frozenset({"income_statement", "balance_sheet"})
 
 # 票 local-002：cross-grid lineage 按标的分块解析。块预算是「日历日 × 标的」
-# 格点数；lineage 逐行独立（_apply_exact 走 join、_apply_ranged 逐窗 mask 均
-# 无跨行依赖），分块不改变解析结果（不变量测试排序后逐位守卫）。
+# 格点数；lineage 逐行独立（exact 走 join、ranged 批量取每行覆盖窗最新者，
+# 均无跨行依赖），分块不改变解析结果（不变量测试排序后逐位守卫）。
 _CHUNK_CELL_BUDGET = 2_000_000
 # 估计格点数超过该阈值的数据集把冻结结果物化到 run scratch 目录，帧句柄
 # 换成 parquet lazy scan；低于阈值维持内存帧（小池、日历、财务等）。
