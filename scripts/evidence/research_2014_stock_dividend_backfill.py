@@ -21,6 +21,7 @@ coverage evidence. Usage::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -31,6 +32,7 @@ from ditto_application.builders.historical_members import (
     freeze_roster,
 )
 from ditto_apps.cli.context import create_executor
+from ditto_apps.cli.executor import CLIExecutor
 from ditto_apps.registry.container import make_app_container
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.services.metadata_service import MetadataService
@@ -40,7 +42,10 @@ from ditto_data.services.metadata_service import MetadataService
 # snapshot identity while its window still starts before the pool's earliest
 # listing date. shortcut: supports pools up to epoch..coverage_start days,
 # ~7,600 members for the 1990 bound; widen the epoch if the pool outgrows it.
-_UNIQUE_WINDOW_EPOCH = date(1970, 1, 1)
+# Epoch 自 1970-01-02 起：1970-01-01 的空窗身份已被冒烟运行占用（空载荷
+# 校验和恒同，快照身份无 ticker 维度），index 0 若为空载荷成员会撞
+# immutable snapshot conflict（correctness F3）。
+_UNIQUE_WINDOW_EPOCH = date(1970, 1, 2)
 _DONE_STATUSES = frozenset({"success", "skipped"})
 
 
@@ -72,7 +77,47 @@ def _unique_start(index: int) -> str:
     return (_UNIQUE_WINDOW_EPOCH + timedelta(days=index)).isoformat()
 
 
-def _journal_done(journal: Path) -> set[str]:
+def _check_roster_fingerprint(
+    journal: Path, members: list[dict[str, object]], *, subset: bool
+) -> None:
+    """Abort resume when the roster or epoch drifted between runs.
+
+    index→start 映射只在同一 roster+epoch 下确定；漂移会让另一成员复用
+    已烧毁的空窗身份（快照身份无 ticker 维度、空载荷校验和恒同），
+    deterministic 撞 immutable snapshot conflict（correctness F3）。
+    --only 冒烟子集不写不校验指纹（冒烟 journal 本就独立）。
+    """
+    if subset:
+        return
+    fingerprint = hashlib.sha256(
+        orjson.dumps(
+            {
+                "epoch": _UNIQUE_WINDOW_EPOCH.isoformat(),
+                "members": [
+                    [str(m["ticker"]), int(m["instrument_id"]), str(m["list_date"])]
+                    for m in members
+                ],
+            }
+        )
+    ).hexdigest()
+    marker = journal.with_suffix(journal.suffix + ".fingerprint")
+    if marker.exists():
+        recorded = marker.read_text().strip()
+        if recorded != fingerprint:
+            raise SystemExit(
+                "roster/epoch fingerprint drifted since first run; "
+                "use a fresh --journal to avoid snapshot identity reuse"
+            )
+    else:
+        marker.write_text(fingerprint + "\n")
+
+
+def _journal_done(journal: Path, request_end: str) -> set[str]:
+    """Done = success/skipped AND recorded window end matches this request end.
+
+    请求终点漂移（跨天重跑）后旧窗不覆盖新终点，须同轮补拉而非跳过
+    （correctness F4；_verify_coverage 的方向性要求 request_end 覆盖）。
+    """
     if not journal.exists():
         return set()
     done: set[str] = set()
@@ -80,7 +125,7 @@ def _journal_done(journal: Path) -> set[str]:
         if not line.strip():
             continue
         record = orjson.loads(line)
-        if record.get("status") in _DONE_STATUSES:
+        if record.get("status") in _DONE_STATUSES and record.get("end") == request_end:
             done.add(str(record["ticker"]))
     return done
 
@@ -99,7 +144,13 @@ def _verify_coverage(
     for snapshot in snapshots:
         if not snapshot.payload_retained:
             continue
-        for ticker in snapshot.source_ticker_scope:
+        try:
+            tickers = snapshot.source_ticker_scope
+        except ValueError:
+            # 存量快照 partition/metadata scope 不一致（correctness F5）：
+            # 计为不可覆盖，不让自检崩溃成 traceback。
+            continue
+        for ticker in tickers:
             by_ticker.setdefault(ticker, []).append(
                 (snapshot.request_start, snapshot.request_end)
             )
@@ -109,6 +160,44 @@ def _verify_coverage(
         if not any(w[0] <= coverage_start and w[1] >= request_end for w in windows):
             gaps.append(str(member["ticker"]))
     return gaps
+
+
+def _ingest_with_empty_recheck(
+    executor: CLIExecutor,
+    member: dict[str, object],
+    start: str,
+    request_end: str,
+) -> dict[str, object]:
+    """Ingest one member; a first-attempt empty is re-requested once.
+
+    代理后端池失步可对有分红标的返回 code=0 空体（#658 常态故障类）；
+    空载荷一旦留存即成为可消费的「从未分红」证据并被 newest-wins 血统
+    永久遮蔽真实分红（correctness F1）。同窗重调一次：真空态幂等无痕，
+    瞬时空在同窗产生更晚的非空快照并赢得血统，自愈。
+    """
+    result = executor.ingest_by_instrument(
+        "dividend",
+        instrument_id=int(member["instrument_id"]),
+        start_date=start,
+        end_date=request_end,
+    )
+    if result.get("status") != "success" or result.get("row_count"):
+        return result
+    second = executor.ingest_by_instrument(
+        "dividend",
+        instrument_id=int(member["instrument_id"]),
+        start_date=start,
+        end_date=request_end,
+    )
+    outcome = dict(second)
+    if second.get("row_count"):
+        outcome["message"] = (
+            f"first attempt returned empty; retry rows={second.get('row_count')}"
+        )
+        outcome["empty_first_attempt"] = True
+    else:
+        outcome["verified_empty"] = True
+    return outcome
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -154,8 +243,10 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     args.journal.parent.mkdir(parents=True, exist_ok=True)
-    done = _journal_done(args.journal)
+    _check_roster_fingerprint(args.journal, members, subset=bool(args.only))
+    done = _journal_done(args.journal, args.request_end)
     counts: dict[str, int] = {}
+    verified_empty: list[dict[str, object]] = []
     with args.journal.open("a", encoding="utf-8") as journal:
         with create_executor() as executor:
             for index, member in enumerate(members):
@@ -163,11 +254,8 @@ def main(argv: list[str] | None = None) -> int:
                 if ticker in done:
                     continue
                 start = _unique_start(index)
-                result = executor.ingest_by_instrument(
-                    "dividend",
-                    instrument_id=int(member["instrument_id"]),
-                    start_date=start,
-                    end_date=args.request_end,
+                result = _ingest_with_empty_recheck(
+                    executor, member, start, args.request_end
                 )
                 status = str(result.get("status"))
                 record = {
@@ -179,6 +267,13 @@ def main(argv: list[str] | None = None) -> int:
                     "rows": result.get("row_count"),
                     "message": result.get("message"),
                 }
+                if result.get("verified_empty") or result.get("empty_first_attempt"):
+                    record["verified_empty"] = bool(result.get("verified_empty"))
+                    record["empty_first_attempt"] = bool(
+                        result.get("empty_first_attempt")
+                    )
+                    if result.get("verified_empty"):
+                        verified_empty.append(member)
                 journal.write(orjson.dumps(record).decode() + "\n")
                 journal.flush()
                 counts[status] = counts.get(status, 0) + 1
@@ -199,6 +294,13 @@ def main(argv: list[str] | None = None) -> int:
         "counts": counts,
         "coverage_gaps": gaps[:20],
         "coverage_gap_count": len(gaps),
+        "verified_empty_members": len(verified_empty),
+        # 老上市却「从未分红」极罕见——真空调上双确认后仍须人工复核名单。
+        "suspicious_old_empties": [
+            str(m["ticker"])
+            for m in verified_empty
+            if str(m["list_date"]) < "2015-01-01"
+        ],
     }
     sys.stdout.write(orjson.dumps(summary, option=orjson.OPT_INDENT_2).decode() + "\n")
     failed = sum(

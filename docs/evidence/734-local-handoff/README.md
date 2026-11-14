@@ -78,6 +78,7 @@ GitHub 账号封禁期间的本地交付模式交接：所有合并走本地 mai
    - [local-016](local-tickets/local-016.md) 折算冻结桶 cycle≥2 最大余数分配（待实施·低，**条件票**：现有声明 cycle 均 0/1 不可达，当前为 fail-closed tripwire）
    - [local-017](local-tickets/local-017.md) tushare 集成测试缺 token 时 error 而非 skip（待实施·低，测试基建；bond-yield 5 例 2026-11-14 在 main 定性：直连真实 API 的 setup error，FRED 侧有 skip 守卫可对齐）
    - [local-018](local-tickets/local-018.md) 来源身份域校验与 DTO pattern 格式不对称（待实施·低，**条件票**：直写 store 成真实负载才实施；自 local-004/009 correctness 轴留档）
+   - [local-021](local-tickets/local-021.md) 零行载荷 artifact 与空帧 schema 演进互斥（待实施·低，**条件票**：重跑 etf_dividend 空申报史成员才触发；自 local-013 correctness 轴 F2 留档）
 4. 旁支开放票照旧：#808/#810 Trivy 深门、#819 instrument-chart 本机失败、#814 noConsole、#797 净值图、#806 金样漂移、#799/#800/#805 裁决（**GitHub 封禁中无法翻票面，恢复后处理**）、spec v2 #707/#709/#710/#711（#711 阻塞 #780）、#821 体验对齐线（#822-#835 子票+KovaView 落地五步待裁决，调研报告在主仓未跟踪文件待提交决策）。
 5. 2026-11-13 深夜补修：R3 API surface 盘点补录 #775 双路由（原 2 例红已清，合并于 fix-r3-surface-ticket-775）。
 6. **待实施队列（2026-11-14 更新）**：local-012（高，解锁 #767/#768 与全部新声明留存）→ local-013（高，#766 dividend 整池补证）→ local-014（中，pre-2016 status 重采）→ local-006（大，独立排期）→ local-017（低）；local-015/local-016/local-018 条件触发不排期。local-001/local-002/local-003 已实施待验收；local-004/local-005/local-009/local-010 已实施（2026-11-14 本地合并）。**local-012/013/014 均涉及真实根生产写入，执行前需用户逐项授权。**
