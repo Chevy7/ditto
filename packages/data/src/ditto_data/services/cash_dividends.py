@@ -3,6 +3,9 @@
 from datetime import date
 
 import polars as pl
+from ditto_platform.foundation import logger
+
+from ditto_data.config.data_source import DividendDistributionRuling
 
 _RATIO_EPSILON = 1e-10
 
@@ -60,6 +63,163 @@ def cash_adjusted_suspension_marks(
     if bars.filter(pl.col("close") <= 0).height:
         raise ValueError("cash dividend exceeds retained suspension valuation")
     return bars
+
+
+def _ruling_lookup_rows(
+    rulings: tuple[DividendDistributionRuling, ...],
+) -> tuple[list[dict[str, object | None]], list[dict[str, object | None]]]:
+    """按锚分桶成 join 查表行；同锚重复裁决响亮失败。"""
+    seen: set[tuple[str, date]] = set()
+    record_rows: list[dict[str, object | None]] = []
+    announcement_rows: list[dict[str, object | None]] = []
+    for ruling in rulings:
+        keyed = ruling.record_date or ruling.announcement_date
+        key = (ruling.source_ticker, keyed)
+        if key in seen:
+            raise ValueError(
+                "duplicate dividend distribution ruling: "
+                + f"{ruling.source_ticker} {keyed}"
+            )
+        seen.add(key)
+        rows = record_rows if ruling.record_date is not None else announcement_rows
+        anchor = "record_date" if ruling.record_date is not None else "effective_from"
+        rows.append(
+            {
+                "source_ticker": ruling.source_ticker,
+                anchor: keyed,
+                "anchor_date": keyed,
+                "ruling_ex": ruling.ex_date,
+                "is_drop": ruling.ex_date is None,
+                "basis": ruling.basis,
+            }
+        )
+    return record_rows, announcement_rows
+
+
+def apply_dividend_distribution_rulings(
+    frame: pl.DataFrame, rulings: tuple[DividendDistributionRuling, ...]
+) -> pl.DataFrame:
+    """
+    Apply adjudicated ex-date rulings before the fail-closed gate (local-027).
+
+    匹配锚：``record_date`` 非空的裁决按 (source_ticker, record_date) 命中
+    「实施」行；record 缺失的行退回 (source_ticker, effective_from)。裁决
+    逐行生效：``ex_date`` 非空=回填除权日（与行内已有源 ex 不同=真冲突
+    响亮失败）；``ex_date`` 缺空=非持有人分配（重整/定向转增/误标未实施），
+    仅剔除缺 ex 的噪声变体——同键带源 ex 的孪生行保留为权威事件行。
+    未匹配任何裁决的缺 ex 行原样保留，由 ``implemented_cash_dividends``
+    的门继续 fail-closed。
+    """
+    if not rulings:
+        return frame
+
+    record_rows, announcement_rows = _ruling_lookup_rows(rulings)
+    others = frame.filter(pl.col("div_proc") != "实施")
+    implemented = frame.filter(pl.col("div_proc") == "实施").with_row_index("_row")
+
+    def _lookup_schema(key: str) -> dict[str, type[pl.DataType]]:
+        return {
+            "source_ticker": pl.String,
+            key: pl.Date,
+            "anchor_date": pl.Date,
+            "ruling_ex": pl.Date,
+            "is_drop": pl.Boolean,
+            "basis": pl.String,
+        }
+
+    def anchored(rows: pl.DataFrame, df: pl.DataFrame, column: str) -> pl.DataFrame:
+        if rows.is_empty():
+            return df.with_columns(
+                pl.lit(False).alias("ruled"),
+                pl.lit(None, dtype=pl.Date).alias("anchor_date"),
+                pl.lit(None, dtype=pl.Date).alias("ruling_ex"),
+                pl.lit(False).alias("is_drop"),
+                pl.lit(None, dtype=pl.String).alias("basis"),
+            )
+        return df.join(rows, on=["source_ticker", column], how="left").with_columns(
+            pl.col("ruling_ex")
+            .is_not_null()
+            .or_(pl.col("is_drop"))
+            .fill_null(False)
+            .alias("ruled")
+        )
+
+    # record 锚优先；未命中再退公告锚，二者裁决不同时以 record 为准。
+    record_lookup = pl.DataFrame(record_rows, schema=_lookup_schema("record_date"))
+    announcement_lookup = pl.DataFrame(
+        announcement_rows, schema=_lookup_schema("effective_from")
+    )
+    record_matched = anchored(record_lookup, implemented, "record_date")
+    if announcement_lookup.is_empty():
+        matched = record_matched
+    else:
+        ann_matched = anchored(
+            announcement_lookup,
+            record_matched.filter(~pl.col("ruled")).drop(
+                "ruled", "anchor_date", "ruling_ex", "is_drop", "basis"
+            ),
+            "effective_from",
+        ).select(record_matched.columns)
+        matched = pl.concat(
+            [
+                record_matched.filter(pl.col("ruled")),
+                ann_matched,
+            ],
+            how="vertical_relaxed",
+        ).sort("_row")
+
+    # 同键已带源 ex 的行：与回填裁决不同=真冲突；排除裁决只剔缺 ex 的
+    # 噪声变体，带 ex 孪生行保留为权威（源端双变体并存形态，如 000972）。
+    conflicts = matched.filter(
+        pl.col("ruled")
+        & pl.col("ex_dividend_date").is_not_null()
+        & pl.col("ruling_ex").is_not_null()
+        & (pl.col("ruling_ex") != pl.col("ex_dividend_date"))
+    )
+    if conflicts.height:
+        bad = conflicts.row(0, named=True)
+        raise ValueError(
+            "dividend ruling conflicts with source ex date; re-adjudicate: "
+            + f"{bad['source_ticker']} {bad['ex_dividend_date']} != {bad['ruling_ex']}"
+        )
+    # 排除裁决不得静默吞掉同锚的**其他应付事件**（对抗轴 F1）：现金主张
+    # 不同（gross 归一 null≡0.0 后仍 distinct）=真不同应付，逐事件裁定；
+    # 送转比率/日期在同锚内的差异是公告修订形态（如 300116 双行），剔除
+    # 语义覆盖、无损放行。
+    dropped = matched.filter(pl.col("ruled") & pl.col("is_drop").fill_null(False))
+    multi_event = dropped.group_by("source_ticker", "anchor_date").agg(
+        pl.col("gross_dividend_per_share").fill_null(0.0).n_unique().alias("gross_nu")
+    )
+    if multi_event.filter(pl.col("gross_nu") > 1).height:
+        raise ValueError(
+            "drop ruling anchor covers multiple distinct events; "
+            + "adjudicate each event separately"
+        )
+    kept = (
+        matched.with_columns(
+            pl.coalesce("ex_dividend_date", "ruling_ex").alias("ex_dividend_date")
+        )
+        .filter(
+            ~(pl.col("is_drop").fill_null(False))
+            | pl.col("ex_dividend_date").is_not_null()
+        )
+        .drop("_row", "ruled", "anchor_date", "ruling_ex", "is_drop", "basis")
+    )
+    logger.info(
+        "Dividend distribution rulings applied",
+        rulings=len(rulings),
+        ex_filled=matched.filter(
+            pl.col("ruling_ex").is_not_null() & pl.col("ex_dividend_date").is_null()
+        ).height,
+        non_distribution_dropped=matched.filter(
+            pl.col("is_drop").fill_null(False) & pl.col("ex_dividend_date").is_null()
+        ).height,
+    )
+    return (
+        pl.concat([others, kept.select(frame.columns)])
+        if others.height
+        else (kept.select(frame.columns))
+    )
 
 
 def implemented_cash_dividends(
