@@ -46,8 +46,39 @@
   cap 回退后 67 项相关单测复跑全绿。
 - 生产投影：dividend lineage 61 块×12.8 分（~13h）→ 61 块×秒级（~2-3 分钟）。
 
+## 追加：local-026b pairs 预算护栏 + local-026c spill 排序轴修复（2026-11-14/15 深夜）
+
+**local-026b**（RSS 护栏）：026 的批量路径在 wildcard 月度全市场回补窗形态下
+（键内窗数=全部窗）pairs 一次物化——#766 重跑实测 stock_status 冻结峰值 RSS
+2.5→**11.2GiB**（守卫预算 12GiB 一步之遥）、每块 ~65s。修复：估算 pairs
+（行数×键内最大窗数）超 24M 预算时退化到逐窗列式重写（无 pairs 物化）；
+批量路径 pairs 只留 `(row, rank)` 整数列、字符串经 rank 回查。双路径等价
+已证（单测双路径逐位一致 + 真实 dividend A/B identical）。基准：dividend
+形态 407x 不变；stock_status 形态（376 wildcard 窗）51s/峰值 1.07GiB 有界；
+#766 实跑 stock_status 14 块 358s、RSS 峰值 ~4.2GiB。
+
+**local-026c**（首跑暴露的真 bug）：dividend pass 2 物化第一次真正执行（此前
+历次 run 都死在更早的覆盖门）即报 `unable to find column "trade_date"`——
+local-002 的 spill 排序 `sort(["instrument_id","trade_date"])` 假设行情形态的
+日期列；dividend 申报史形态日期轴是 knowledge_date。修复：排序轴用函数已在
+作用域内的 `date_column`。ETF 侧没踩过坑纯因时序：etf_dividend 成功运行都在
+local-002 落地之前。
+
+**横向排查（用户指令：同类一起修）**：struct 三元逐行 zip 模式全仓清零；
+剩余 `for window` 循环均为有界小帧/元数据级（选池按日组装、EOD readiness），
+非同类。冻结 spill 路径的其余 trade_date 引用核对为行情帧/covered 格子帧
+（构造上必有该列）。
+
+**经验沉淀（性能=系统基石）**：性能异常处理范式=①采样热点（macOS `sample`
+免装即用）→ ②真实数据 A/B 双实现逐位等价 → ③同类模式全仓横扫 → ④首跑暴露
+的未演练路径视为资产而非麻烦（每个 fail-closed 错误都在圈定从未运行过的
+代码）。已知缺口：dividend 形态的 spill 回归测试未补（需 fixture 支持
+members/_ticker_ids 直填，记入后续测试债）。
+
 ## 验收
 
-- [x] A/B 逐位一致 + 407x。
+- [x] A/B 逐位一致 + 407x（dividend 形态）。
 - [x] 全部受影响单测绿（含 bit-for-bit 不变量）。
-- [ ] #766 沿原配置重跑通过 dividend 段（合并后执行）。
+- [x] 026b：wildcard 形态 RSS 有界（1.07GiB 基准 + #766 实跑 4.2GiB）。
+- [x] 026c：dividend pass 2 排序轴修复（68 项单测绿）。
+- [ ] #766 沿原配置重跑通过 dividend 段（重跑执行中）。
