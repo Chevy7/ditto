@@ -110,12 +110,19 @@ def test_implemented_shares_require_listing_and_matched_issuer_tax_evidence():
         implemented_cash_dividends(bound, start="2020-06-01", end="2020-06-10").height
         == 1
     )
-    with pytest.raises(ValueError, match="tax evidence"):
+    # 票 local-029 裁决 A：无发行商税务证据（三字段全 NULL）= 无税假设放行。
+    assert (
         implemented_cash_dividends(
             bind_stock_distribution_terms(frame, ()),
             start="2020-06-01",
             end="2020-06-10",
-        )
+        ).height
+        == 1
+    )
+    # 半截证据（申报应税所得却缺声明文本/公告日）仍 fail-closed。
+    partial = bound.with_columns(pl.lit(None, dtype=pl.String).alias("share_tax_basis"))
+    with pytest.raises(ValueError, match="tax evidence"):
+        implemented_cash_dividends(partial, start="2020-06-01", end="2020-06-10")
     with pytest.raises(ValueError, match="conflicts"):
         bind_stock_distribution_terms(
             frame.with_columns(pl.lit(date(2020, 6, 8)).alias("share_listing_date")),

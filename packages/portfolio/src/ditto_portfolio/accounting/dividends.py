@@ -69,7 +69,9 @@ class Distribution:
                 or (
                     self.listing_date is not None
                     and self.listing_date >= self.ex_date
-                    and self.share_tax_basis
+                    # 票 local-029 裁决 A：无税假设（应税所得 0）不要求
+                    # 税务声明；申报了应税所得则必须有发行商声明文本。
+                    and (not self.taxable_share_income or self.share_tax_basis)
                 )
             )
             and (self.share_ratio > 0 or self.taxable_share_income == 0)

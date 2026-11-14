@@ -711,6 +711,7 @@ def _retained_dividend(
     knowledge: date,
     share_ratio: float = 0.0,
     gross: float = 0.1,
+    tax_evidence: bool = True,
 ) -> None:
     """Retain one implemented dividend row the way ingestion would."""
     row: dict[str, object] = {
@@ -735,6 +736,14 @@ def _retained_dividend(
                 "share_tax_knowledge_date": knowledge - timedelta(days=1),
             }
         )
+        if not tax_evidence:
+            # 票 local-029 裁决 A：生产常态=发行商税务证据全 NULL（无税假设）。
+            for field in (
+                "taxable_share_income",
+                "share_tax_basis",
+                "share_tax_knowledge_date",
+            ):
+                row[field] = None
     frame = pl.DataFrame([row])
     snapshot = ProviderSnapshot.create(
         ProviderSnapshotDraft(
@@ -801,6 +810,31 @@ def test_frozen_exit_fact_rejects_stock_share_distribution_on_or_after_it():
         AppBuilderError, match=r"delisted instrument event after exit.*2014-10-16"
     ):
         provider.freeze_cash_dividends(start="2014-10-13", end="2014-10-17")
+
+
+def test_share_distribution_without_tax_evidence_freezes_tax_free():
+    """票 local-029 裁决 A：税务证据全 NULL 的送转按无税假设冻结——
+    应税所得 0、无声明文本、公告日退回 implementation_date。"""
+    provider, snapshots, contents = _provider(stock=True)
+    provider.roster.append({"source_ticker": "000001.SZ", "list_date": "2014-01-01"})
+    _retained_dividend(
+        snapshots,
+        contents,
+        stock=True,
+        record=date(2014, 10, 13),
+        ex=date(2014, 10, 14),
+        pay=None,
+        knowledge=date(2014, 10, 10),
+        share_ratio=0.2,
+        gross=0.0,
+        tax_evidence=False,
+    )
+    provider.freeze_cash_dividends(start="2014-10-13", end="2014-10-17")
+    (distribution,) = provider.cash_dividends
+    assert distribution.share_ratio == 0.2
+    assert distribution.taxable_share_income == 0.0
+    assert distribution.share_tax_basis == ""
+    assert distribution.announcement_date == date(2014, 10, 10)
 
 
 @pytest.mark.parametrize("stock", [True, False])

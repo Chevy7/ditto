@@ -269,6 +269,8 @@ class FrozenHistoryProvider:
                     # ETF facts know implementation from max(ann, imp) upstream;
                     # stock events keep their established #759/#760 announcement
                     # semantics untouched.
+                    # 票 local-029 裁决 A：无税务证据（NULL）的送转按无税假设
+                    # 消费——公告日退回 implementation_date，应税所得 0。
                     announcement_date=max(
                         row["knowledge_date"], row["implementation_date"]
                     )
@@ -279,6 +281,7 @@ class FrozenHistoryProvider:
                             row["share_tax_knowledge_date"],
                         )
                         if row["stock_dividend_ratio"]
+                        and row["share_tax_knowledge_date"]
                         else row["implementation_date"]
                     ),
                     asset_class="etf" if etf else "stock",
@@ -288,10 +291,10 @@ class FrozenHistoryProvider:
                     listing_date=row["share_listing_date"]
                     if row["stock_dividend_ratio"]
                     else None,
-                    taxable_share_income=row["taxable_share_income"]
+                    taxable_share_income=row["taxable_share_income"] or 0
                     if row["stock_dividend_ratio"]
                     else 0,
-                    share_tax_basis=row["share_tax_basis"]
+                    share_tax_basis=row["share_tax_basis"] or ""
                     if row["stock_dividend_ratio"]
                     else "",
                 )

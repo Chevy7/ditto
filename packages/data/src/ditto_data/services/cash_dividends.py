@@ -296,7 +296,13 @@ def implemented_cash_dividends(
 
 
 def _share_facts(frame: pl.DataFrame) -> list[str]:
-    """Validate share-only requirements without inventing facts for cash events."""
+    """
+    Validate share-only requirements without inventing facts for cash events.
+
+    票 local-029 裁决 A（税会分离）：ratio/listing 是送转入账的必要事实，
+    永远强制；发行商税务证据缺省视为无税假设放行，有值时整组校验一致性
+    ——补税会计仅在证据供给（StockDistributionTerms 通道）时生效。
+    """
     shares = frame.filter(pl.col("stock_dividend_ratio") > 0)
     share_facts = [
         "bonus_ratio",
@@ -306,21 +312,23 @@ def _share_facts(frame: pl.DataFrame) -> list[str]:
         "share_tax_basis",
         "share_tax_knowledge_date",
     ]
+    listing_facts = [
+        "bonus_ratio",
+        "capitalization_ratio",
+        "share_listing_date",
+    ]
+    tax_facts = [
+        "taxable_share_income",
+        "share_tax_basis",
+        "share_tax_knowledge_date",
+    ]
     if shares.height:
         if not set(share_facts).issubset(frame.columns):
-            raise ValueError(
-                "share accounting requires listing and issuer tax evidence"
-            )
-        if shares.filter(pl.any_horizontal(pl.col(share_facts).is_null())).height:
-            raise ValueError(
-                "share accounting requires listing and issuer tax evidence"
-            )
+            raise ValueError("share accounting requires listing dates and share ratios")
+        if shares.filter(pl.any_horizontal(pl.col(listing_facts).is_null())).height:
+            raise ValueError("share accounting requires listing dates and share ratios")
         if shares.filter(
             (pl.col("share_listing_date") < pl.col("ex_dividend_date"))
-            | (pl.col("share_tax_knowledge_date") >= pl.col("record_date"))
-            | (pl.col("share_tax_basis").str.len_chars() == 0)
-            | (pl.col("taxable_share_income") < 0)
-            | ~pl.col("taxable_share_income").is_finite()
             | (pl.col("bonus_ratio") < 0)
             | ~pl.col("bonus_ratio").is_finite()
             | (pl.col("capitalization_ratio") < 0)
@@ -334,6 +342,19 @@ def _share_facts(frame: pl.DataFrame) -> list[str]:
                 > _RATIO_EPSILON
             )
         ).height:
-            raise ValueError("invalid stock distribution listing/ratios/tax evidence")
+            raise ValueError("invalid stock distribution listing/ratios")
+        # 税务证据按组供给：任一非 NULL 即视为申报，三字段必须全且一致。
+        declared = shares.filter(pl.any_horizontal(pl.col(tax_facts).is_not_null()))
+        if (
+            declared.height
+            and declared.filter(
+                pl.any_horizontal(pl.col(tax_facts).is_null())
+                | (pl.col("share_tax_basis").str.len_chars() == 0)
+                | (pl.col("share_tax_knowledge_date") >= pl.col("record_date"))
+                | (pl.col("taxable_share_income") < 0)
+                | ~pl.col("taxable_share_income").is_finite()
+            ).height
+        ):
+            raise ValueError("incomplete or invalid issuer tax evidence")
         return share_facts
     return []
