@@ -144,6 +144,59 @@ def test_implemented_shares_require_listing_and_matched_issuer_tax_evidence():
         )
 
 
+@pytest.mark.unit
+def test_fact_free_stub_rows_drop_but_fact_bearing_rows_without_ex_still_block():
+    """票 local-027：事实字段全空的「实施」占位行剔除；带任何事实
+    却缺 ex 的行仍 fail-closed。"""
+    stub = {
+        "instrument_id": [1, 2],
+        "source_snapshot_id": ["source:stub", "source:share"],
+        "div_proc": ["实施", "实施"],
+        "record_date": [None, date(2020, 6, 2)],
+        "ex_dividend_date": [None, None],
+        "pay_date": [None, None],
+        "implementation_date": [None, date(2020, 5, 28)],
+        "gross_dividend_per_share": [None, None],
+        "stock_dividend_ratio": [None, 0.6],
+        "dividend_per_share": [0.0, None],
+    }
+    frame = pl.DataFrame(stub)
+    # 占位行单独存在：剔除后为空帧，不触发 ex 门。
+    only_stub = frame.filter(pl.col("source_snapshot_id") == "source:stub")
+    assert (
+        implemented_cash_dividends(
+            only_stub, start="2014-01-01", end="2026-01-01"
+        ).height
+        == 0
+    )
+    # 混入正常行：占位行被剔除、正常行照常选出。
+    valid = {
+        "instrument_id": [3],
+        "source_snapshot_id": ["source:cash"],
+        "div_proc": ["实施"],
+        "record_date": [date(2020, 6, 2)],
+        "ex_dividend_date": [date(2020, 6, 3)],
+        "pay_date": [date(2020, 6, 5)],
+        "implementation_date": [date(2020, 5, 28)],
+        "gross_dividend_per_share": [1.0],
+        "stock_dividend_ratio": [0.0],
+        "dividend_per_share": [None],
+    }
+    mixed = pl.concat(
+        [
+            frame.filter(pl.col("source_snapshot_id") == "source:stub"),
+            pl.DataFrame(valid),
+        ],
+        how="diagonal_relaxed",
+    )
+    selected = implemented_cash_dividends(mixed, start="2020-06-01", end="2020-06-05")
+    assert selected["source_snapshot_id"].to_list() == ["source:cash"]
+    # 带送转事实（ratio>0）却缺 ex：真矛盾，仍然响亮失败。
+    share_only = frame.filter(pl.col("source_snapshot_id") == "source:share")
+    with pytest.raises(ValueError, match="lacks ex date"):
+        implemented_cash_dividends(share_only, start="2014-01-01", end="2026-01-01")
+
+
 @pytest.mark.pit
 def test_completed_empty_etf_announcement_frame_selects_zero_rows_without_poisoning():
     """空 fund_div 载荷经真实 transformer 路径保持 Float64，选出 0 行且不毒化合并。"""
