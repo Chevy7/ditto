@@ -72,7 +72,7 @@ GitHub 账号封禁期间的本地交付模式交接：所有合并走本地 mai
    - [local-010](local-tickets/local-010.md) 复盘证据身份类型校验 · **已实施**（2026-11-14 本地合并：六族格式白名单保存/重开双路径 fail-closed+逐族边界留档+毒行重开 422 映射）
    - [local-011](local-tickets/local-011.md) 波动率 Decimal 口径 · **已裁决关闭：维持现状**（重开触发条件在票内）
    - [local-012](local-tickets/local-012.md) config 声明留存路径缺 lifecycle 证据（待实施·高，#767/#768 及新声明真实根留存的第一阻断；真实根生产写入需授权）
-   - [local-013](local-tickets/local-013.md) #766 dividend 申报史整池补证（待实施·高，**#766 当前第一阻断**；真实根生产写入需授权；2026-11-14 立票自 local-002 第五次运行 3f7d56ab 终态）
+   - [local-013](local-tickets/local-013.md) #766 dividend 申报史整池补证 · **✅ 已收官**（2026-11-14/15 用户授权：全池 5,846 整采落库 coverage_gaps=0+33 真空态双确认；run bfbb6b626e63 dividend 覆盖网格首次完整通过；衍生票 local-021~024 审计族与 local-028=601939 阻断；现行 #766 阻断=56 笔送转缺除息日（local-027））
    - [local-014](local-tickets/local-014.md) pre-2016 stock_status 整窗重采 · **已实施**（2026-11-14 本地合并：生产回补 489 交易日 24/24 月块 0 失败、2014/2015 分区落库 129 万行；#766 沿原配置重跑越过 stock_status 阻断（14/14 块冻结通过、RSS 2.50GiB），现第一阻断回归 stock_dividend_coverage=local-013 收尾）
    - [local-015](local-tickets/local-015.md) 512100「上进位」碎份规则（待实施·低，**条件票**：ADR 0016 解阻（源更正）前无消费者）
    - [local-016](local-tickets/local-016.md) 折算冻结桶 cycle≥2 最大余数分配（待实施·低，**条件票**：现有声明 cycle 均 0/1 不可达，当前为 fail-closed tripwire）

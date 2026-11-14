@@ -115,6 +115,9 @@
 | 768 | seed_etf_trend_swing | `9f304c6c…` | failed：同上（同池同因） |
 | 767 | seed_etf_industry_rotation | `d82b8009…` | failed：`corporate action requires cash/share accounting: 2001453 2022-09-05`（票 local-012 修复并真实根补齐后重提：freeze_share_conversions 首次完整通过，阻断推进到回放期 512100 合并折算，见阻断第 2 条） |
 | 768 | seed_etf_trend_swing | `e697fc6b…` | failed：同上（freeze_share_conversions 完整通过后阻断于同一 512100 事实） |
+| 766 | seed_stock_selection_rotation | `d8215a1b…` / `48866dde…` / `f0b25801…` / `79ca191a…` | cancelled（local-013 补证后重提链：首提误判财务冻结安静期被 operator 取消/二次用户资源让位暂停/并线会话为 local-026 性能根修让路；详见 real-runs.json） |
+| 766 | seed_stock_selection_rotation | `9fb9b9f6…` | failed：dividend spill 排序轴误用 trade_date（local-026b 后实测复现，8bbc095ad=local-026c 修复） |
+| 766 | seed_stock_selection_rotation | `bfbb6b626e63` | failed：`implemented dividend lacks ex date`（local-026c+local-027 后约 50 分钟完整冻结：**dividend 覆盖网格 1990-12-01..2026-11-11 全池 5,846 成员首次完整通过=票 local-013 验收核心**；阻断推进到 56 笔送转『实施』行缺除息日=local-027 溯源回填域，其后 601939.SH 双版本冲突=local-028） |
 
 ### 真实运行阻断（逐条精确，非整段拒绝）
 
@@ -159,9 +162,14 @@
    水位守卫 + 逐块进度日志）落地后：全市场 grid 冻结峰值 RSS 2.28GiB、约 17.6 分钟完整
    完成、`get_bars` 可服务，第五次提交不再静默终止（实测与数字见
    [freeze-memory-benchmark-2026-11-14.md](freeze-memory-benchmark-2026-11-14.md)）。
-7. **股票池 dividend 申报史完整覆盖（#766 当前阻断）**：dividend 冻结以全池最早上市日
-   1990-12-01 为下界逐格校验，留存申报史不覆盖——股票池从未做过等价于 #767 ETF 分红
-   补证的整池重采。恢复 = 生产摄取路径补证后沿原配置新建运行（真实根写入需维护者授权）。
+7. **股票池 dividend 申报史完整覆盖（已解除）**：dividend 冻结以全池最早上市日
+   1990-12-01 为下界逐格校验，留存申报史不覆盖——票 local-013（2026-11-14/15 用户授权）
+   经生产按标的摄取链整池重采 5,846 成员（唯一窗起点+journal 断点续跑+空载荷双确认，
+   83 只 DQ 拒收族=同公告行仅分红年度/实施公告日一列分歧，DQ unique 键补
+   report_date+implementation_date 放行），覆盖缺口归零；run `bfbb6b626e63` 完整通过
+   覆盖网格。现行阻断推进到：56 笔送转『实施』行缺除息日（票 local-027 溯源回填：
+   除权日=登记日次交易日+adj_factor 交叉验证）→ 601939.SH 实施公告日双版本冲突
+   （票 local-028，waditu/tushare#1957 语义等源方裁定）。
 
 以上阻断均为「目标所需来源与会计缺证」，按总规格属于未完成项，不以缩区间/缩池关闭
 三类 2014 起目标；每条的恢复路径在 [real-runs.json](real-runs.json) blockers 节。

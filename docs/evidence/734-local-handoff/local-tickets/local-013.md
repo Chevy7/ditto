@@ -1,6 +1,14 @@
 # 本地票 local-013：#766 dividend 申报史整池补证
 
-状态：**部分交付**（2026-11-14 用户授权实施；代码/审计四提交已合并 main，全池补证后台运行中——#766 重提与运行证据待补证完成后追加）｜来源：local-002 第五次运行 3f7d56ab 终态 + real-runs.json blockers.stock_dividend_coverage｜优先级：高（#766 当前第一阻断）
+状态：**✅ 已收官**（2026-11-14/15 用户授权实施；代码批 736e3d2b 已合并+DQ 键补 implementation_date 由后续会话落 main；运行证据补录见下与 real-runs.json）｜来源：local-002 第五次运行 3f7d56ab 终态 + real-runs.json blockers.stock_dividend_coverage｜优先级：高（#766 当前第一阻断）
+
+## 验收判定（2026-11-15 收口）
+
+- [x] **全池 dividend 申报史留存覆盖 1990-12-01..运行终点，冻结逐格校验通过**：5,846 成员整池重采落库（首轮 5,763+重试 82+601939 三轮），`coverage_gaps=0`（冻结门谓词复验）；33 只真空态成员双次确认（均为近年新股，无老上市可疑成员）。
+- [x] **#766 新建运行越过 dividend 冻结阶段**：run `bfbb6b626e63`（local-026c+local-027 后，约 50 分钟完整冻结）**dividend 覆盖网格首次完整通过**，终态推进到事实层 `implemented dividend lacks ex date`。注：票面预期的「下一阻断=pre-2016 stock_status」已被 local-014 提前清偿；现行阻断链=56 笔送转缺除息日（local-027 溯源回填）→ 601939.SH 实施公告日双版本（local-028，等源方裁定）。
+- [x] **补证经正式生产路径（COMPLETE 生命周期证据）**：CLIExecutor.ingest_by_instrument 全链（R2 evidence committer），非手动留存路径。
+
+运行链（详 real-runs.json）：d8215a1b（operator 误判财务安静期取消）/48866dde（用户资源让位暂停）/f0b25801（为 local-026 性能根修让路）/79ca191a→9fb9b9f6（spill 排序轴 bug 实测复现）→ **bfbb6b626e63 越过覆盖门**。
 
 ## 交付记录（2026-11-14 代码批）
 
