@@ -13,6 +13,8 @@
 
 B 不选原因：送转个税推导规则（面值计税/转增不征/持有期税率）本身是又一层政策裁决，且与门「without inventing facts」设计哲学冲突。C 未选但留通道：tushare 若证实有送转个税接口，未来可反哺 `StockDistributionTerms` 逐事件供给。
 
+对抗轴（correctness-review，fresh subagent）：Python 三层迁移与裁决语义一致、六轴 probed clean（NULL 组校验/双版本冲突门/幂等重冻/身份/PIT 回退无前视/资金一致性含 2015-09-08 税制断代）。**1 条 error 已修（51c5ad04）**：Web transport 镜像旧不变量（share_ratio>0 必须非空 basis），无税送转报告在 Web 端整份不可读——mapBacktestReport 子句对齐新规则+空 basis 隐藏声明行+taxFree/declaredNoBasis 两例回归（指纹 9459e9949c358113）。留档：#766 全池真实 payload 重跑待下一运行窗口。
+
 ## What to build
 
 `implemented_cash_dividends` 的 `_share_facts` 门对每条窗口内 `stock_dividend_ratio>0`
