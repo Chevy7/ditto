@@ -67,7 +67,7 @@ def _session_id(value: object) -> str | None:
 
 def _evidence_identity(value: str) -> str:
     """Validate one evidence identity against its known family format."""
-    for prefix in _EVIDENCE_SHA256_PREFIXES:
+    for prefix in (*_EVIDENCE_SHA256_PREFIXES, _EVIDENCE_BARE_HEX_PREFIX):
         if value.startswith(prefix):
             digest = value[len(prefix) :]
             if _SHA256_HEX.fullmatch(digest) is None:
@@ -76,19 +76,12 @@ def _evidence_identity(value: str) -> str:
                     f" {prefix}… requires a full sha256 digest: {value}"
                 )
             return value
-    if value.startswith(_EVIDENCE_BARE_HEX_PREFIX):
-        digest = value[len(_EVIDENCE_BARE_HEX_PREFIX) :]
-        if _SHA256_HEX.fullmatch(digest) is None:
-            raise ValueError(
-                "evidence identity research-run-… requires a full sha256 digest:"
-                f" {value}"
-            )
-        return value
+    families = ", ".join(
+        f"{prefix}<64hex>"
+        for prefix in (*_EVIDENCE_SHA256_PREFIXES, _EVIDENCE_BARE_HEX_PREFIX)
+    )
     raise ValueError(
-        "evidence identity must match a known family"
-        " (research-judgment/manual/paper/model-history:sha256:<64hex>,"
-        " selection-run:sha256:<64hex>, research-run-<64hex>):"
-        f" {value}"
+        f"evidence identity must match a known family ({families}): {value}"
     )
 
 

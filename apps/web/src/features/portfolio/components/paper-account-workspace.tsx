@@ -744,6 +744,14 @@ type OrderDraftPrefill = {
 	readonly draftKeySeed: string;
 };
 
+/** 人工条件模拟订单的回执行情来源（票 local-005）：操作者给定，非行情源。 */
+const OPERATOR_SNAPSHOT_SOURCE = "operator-snapshot";
+
+/** 逐单血统以回执 market_source 事实为准；会话前缀推断不用于订单血统标注。 */
+function isOperatorGivenSource(marketSource: string): boolean {
+	return marketSource === OPERATOR_SNAPSHOT_SOURCE;
+}
+
 function OrderComposer({
 	tradeDate,
 	busy,
@@ -821,7 +829,7 @@ function OrderComposer({
 					open: price,
 					prev_close: previous,
 					publication_cutoff: decisionAt,
-					source: "operator-snapshot",
+					source: OPERATOR_SNAPSHOT_SOURCE,
 					source_snapshot_id: sourceSnapshotId,
 					volume: 1_000_000,
 				},
@@ -1220,14 +1228,6 @@ function SignalSuggestionPanel({
 			</div>
 		</section>
 	);
-}
-
-/** 人工条件模拟订单的回执行情来源（票 local-005）：操作者给定，非行情源。 */
-const OPERATOR_SNAPSHOT_SOURCE = "operator-snapshot";
-
-/** 逐单血统以回执 market_source 事实为准；会话前缀推断不用于订单血统标注。 */
-function isOperatorGivenSource(marketSource: string): boolean {
-	return marketSource === OPERATOR_SNAPSHOT_SOURCE;
 }
 
 function ExecutionList({

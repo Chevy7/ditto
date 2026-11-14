@@ -265,3 +265,50 @@ def test_http_review_accepts_manual_and_model_windows(tmp_path: Path) -> None:
                 assert created.json()["data"]["session_id"] is None
     finally:
         pool.close_all()
+
+
+def test_http_reopen_fails_closed_on_a_poisoned_evidence_row(
+    tmp_path: Path,
+) -> None:
+    """伪造证据身份的存量行在重开/列表读取时明确报 422（票 local-010）。"""
+    import orjson
+
+    app, pool, saved_judgment_id = _app(tmp_path / "reviews.sqlite")
+    try:
+        with TestClient(app, raise_server_exceptions=False) as web:
+            created = web.post(
+                "/api/v1/portfolio/reviews", json=_body(saved_judgment_id)
+            )
+            assert created.status_code == 201, created.text
+            review_id = created.json()["data"]["review_id"]
+
+            client = SQLiteClient(pool)
+            client.execute(
+                "UPDATE account_period_review SET payload_json = ? WHERE review_id = ?",
+                (
+                    orjson.dumps(
+                        {
+                            "schema_version": 1,
+                            "account_kind": "paper",
+                            "account_id": "cmp-live-paper-main",
+                            "start_date": "2026-03-02",
+                            "end_date": "2026-03-04",
+                            "evidence_ids": ["my-note:observations"],
+                            "judgment": "被注入自由文本身份的正文",
+                            "deviation": "窗口偏差",
+                            "improvement": "窗口改进",
+                            "session_id": "cmp-live-paper-main-session",
+                            "created_at": "2026-11-12T16:05:00Z",
+                        }
+                    ).decode(),
+                    review_id,
+                ),
+            )
+            client.commit()
+
+            reopened = web.get(f"/api/v1/portfolio/reviews/{review_id}")
+            assert reopened.status_code == 422, reopened.text
+            listed = web.get("/api/v1/portfolio/reviews")
+            assert listed.status_code == 422, listed.text
+    finally:
+        pool.close_all()

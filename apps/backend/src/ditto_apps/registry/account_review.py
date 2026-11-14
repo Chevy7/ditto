@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime
 from typing import cast
 
 from dishka import Provider, Scope, provide
+from ditto_analysis.errors import AccountPeriodReviewIntegrityError
 from ditto_analysis.research.reviews import AccountPeriodReview
 from ditto_analysis.storage.sqlite.research import SQLiteAccountPeriodReviewStore
 from ditto_application.account_review_contracts import (
@@ -15,6 +16,7 @@ from ditto_application.account_review_contracts import (
     AccountPeriodReviewRecorder,
     AccountPeriodReviewView,
 )
+from ditto_application.exceptions import AppCommandError, AppQueryError
 from ditto_application.processes.portfolio.record_account_review import (
     RecordAccountPeriodReview,
 )
@@ -56,15 +58,38 @@ class AnalysisAccountPeriodReviewStoreAdapter:
 
     def save(self, review: AccountPeriodReviewView) -> AccountPeriodReviewView:
         """Persist one saved review; replay returns the stored entry."""
-        return self._store.save(cast(AccountPeriodReview, review))
+        try:
+            return self._store.save(cast(AccountPeriodReview, review))
+        except AccountPeriodReviewIntegrityError as exc:
+            raise AppCommandError(
+                str(exc),
+                details={
+                    "code": "ACCOUNT_REVIEW_INTEGRITY_INVALID",
+                    "reason": "account_review_integrity_invalid",
+                },
+            ) from exc
 
     def get(self, review_id: str) -> AccountPeriodReviewView | None:
         """Return one exact review through the application read port."""
-        return self._store.get(review_id)
+        try:
+            return self._store.get(review_id)
+        except AccountPeriodReviewIntegrityError as exc:
+            # 被篡改/无法解码的存量行在重开时明确报错（票 local-010），
+            # 不以未分类 500 冒出。
+            raise AppQueryError(
+                str(exc),
+                details={"reason": "account_review_integrity_invalid"},
+            ) from exc
 
     def list_recent(self, *, limit: int = 20) -> tuple[AccountPeriodReviewView, ...]:
         """Return the newest reviews through the application read port."""
-        return self._store.list_recent(limit=limit)
+        try:
+            return self._store.list_recent(limit=limit)
+        except AccountPeriodReviewIntegrityError as exc:
+            raise AppQueryError(
+                str(exc),
+                details={"reason": "account_review_integrity_invalid"},
+            ) from exc
 
 
 class AccountPeriodReviewCompositionProvider(Provider):

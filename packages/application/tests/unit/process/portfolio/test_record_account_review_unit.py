@@ -215,7 +215,7 @@ def test_record_maps_domain_identity_rejection_to_a_command_error() -> None:
     with pytest.raises(AppCommandError) as excinfo:
         process.record(_request(evidence_ids=("my-note:observations",)))
     assert excinfo.value.details["code"] == "ACCOUNT_REVIEW_INVALID"
-    assert excinfo.value.details["reason"] == "evidence_identity_invalid"
+    assert excinfo.value.details["reason"] == "review_material_invalid"
     assert recorder.saved == []
 
 
