@@ -1,6 +1,6 @@
 # 本地票 local-019：多请求慢数据集 Prefect 任务超时 300s→900s + 对账尾巴解耦留档
 
-状态：**待实施**（中，可靠性）｜来源：2026-11-14 EOD 监控排查（用户授权排查+落票）｜优先级：中
+状态：**已实施合并 main**（2026-11-14，merge 94b2380c9 / 实施 44485171e：etf_nav+fund_portfolio timeout 900s，规格表+单测断言；对账尾巴解耦按票面留档为后续票）｜来源：2026-11-14 EOD 监控排查（用户授权排查+落票）｜优先级：中
 
 ## 发现（两次同模式断链实锤）
 
@@ -21,9 +21,9 @@
 
 ## 验收
 
-- [ ] 规格表 dump：etf_nav/fund_portfolio timeout=900s，其余不变。
-- [ ] 既有 `test_create_backfill_result` 系配置单测断言新值（或补一条断言）。
-- [ ] 三轴 review（机械配置 diff，correctness 轴可跳过；Standards/Spec 走查规格表先例一致性）。
+- [x] 规格表 dump：etf_nav/fund_portfolio timeout=900s，其余不变。（queries.py +6）
+- [x] 既有 `test_create_backfill_result` 系配置单测断言新值（或补一条断言）。（test_datasets_unit.py +7）
+- [x] 三轴 review（机械配置 diff，correctness 轴可跳过；Standards/Spec 走查规格表先例一致性）。
 
 ## 关联
 
