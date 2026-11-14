@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -293,7 +294,16 @@ class BacktestQueryFacade:
         fee_statement = (
             report.get("fee_statement") if isinstance(report, dict) else None
         )
-        fills = fee_statement.get("fills") if isinstance(fee_statement, dict) else None
+        # 报告 JSON 是本系统写出的产物，但畸形产物按 fail-loud 读路径处理：
+        # 非 dict 的 fee_statement 维持旧契约降级为无账单，而非 AttributeError。
+        fills = (
+            cast(
+                "Sequence[Mapping[str, Any]] | None",
+                cast("dict[str, Any]", fee_statement).get("fills"),
+            )
+            if isinstance(fee_statement, dict)
+            else None
+        )
         initial_cash = report.get("initial_cash") if isinstance(report, dict) else None
         return derive_yearly_performance(
             nav_frame.to_dicts(),

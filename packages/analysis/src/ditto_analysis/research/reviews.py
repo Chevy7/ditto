@@ -76,7 +76,7 @@ def _evidence_identity(value: str) -> str:
             if _SHA256_HEX.fullmatch(digest) is None:
                 raise ValueError(
                     "evidence identity"
-                    f" {prefix}… requires a full sha256 digest: {value}"
+                    + f" {prefix}… requires a full sha256 digest: {value}"
                 )
             return value
     families = ", ".join(
