@@ -464,6 +464,11 @@ class NextDayPlanResponse(BaseModel):
         min_length=1,
         pattern=r"^research-judgment:sha256:[0-9a-f]{64}$",
     )
+    source_review_id: str | None = Field(
+        default=None,
+        min_length=1,
+        pattern=r"^account-review:sha256:[0-9a-f]{64}$",
+    )
 
 
 class NextDayPlanSummaryResponse(BaseModel):
@@ -481,6 +486,11 @@ class NextDayPlanSummaryResponse(BaseModel):
         min_length=1,
         pattern=r"^research-judgment:sha256:[0-9a-f]{64}$",
     )
+    source_review_id: str | None = Field(
+        default=None,
+        min_length=1,
+        pattern=r"^account-review:sha256:[0-9a-f]{64}$",
+    )
 
 
 class CreateNextDayPlanBody(BaseModel):
@@ -495,6 +505,11 @@ class CreateNextDayPlanBody(BaseModel):
         default=None,
         min_length=1,
         pattern=r"^research-judgment:sha256:[0-9a-f]{64}$",
+    )
+    source_review_id: str | None = Field(
+        default=None,
+        min_length=1,
+        pattern=r"^account-review:sha256:[0-9a-f]{64}$",
     )
 
 

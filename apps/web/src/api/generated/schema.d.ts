@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 778635943003498633f7a9f708e3d880c4fdc9558c904624a3cd3f08f4daff60
+ * Schema SHA-256: 86e8d8ca7825964983769b0e7f51d63b1105f1a180f28df171b277b205c4f3b7
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9548,6 +9548,8 @@ export interface components {
             observation_date: string;
             /** Source Judgment Id */
             source_judgment_id?: string | null;
+            /** Source Review Id */
+            source_review_id?: string | null;
         };
         /**
          * CreatePaperAccountBody
@@ -14644,6 +14646,8 @@ export interface components {
             schema_version: number;
             /** Source Judgment Id */
             source_judgment_id?: string | null;
+            /** Source Review Id */
+            source_review_id?: string | null;
         };
         /**
          * NextDayPlanSummaryResponse
@@ -14668,6 +14672,8 @@ export interface components {
             plan_id: string;
             /** Source Judgment Id */
             source_judgment_id?: string | null;
+            /** Source Review Id */
+            source_review_id?: string | null;
         };
         /**
          * NodeDescriptorResponse

@@ -8,22 +8,34 @@ from pathlib import Path
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
 from ditto_analysis.storage.sqlite.research import (
+    SQLiteAccountPeriodReviewStore,
     SQLiteNextDayPlanStore,
     SQLiteResearchJudgmentStore,
 )
 from ditto_application.processes.markets.record_next_day_plan import RecordNextDayPlan
+from ditto_application.processes.portfolio.record_account_review import (
+    RecordAccountPeriodReview,
+)
 from ditto_application.processes.research.record_research_judgment import (
     RecordResearchJudgment,
+)
+from ditto_application.queries.account_reviews import (
+    AccountPeriodReviewQueryService,
 )
 from ditto_application.queries.next_day_plans import NextDayPlanQueryService
 from ditto_application.queries.research_judgments import (
     ResearchJudgmentQueryService,
 )
+from ditto_apps.api.routes.account_review_routes import router as review_router
 from ditto_apps.api.routes.market import router
 from ditto_apps.api.routes.research_judgment_routes import (
     router as judgment_router,
 )
 from ditto_apps.middleware import configure_exception_handlers
+from ditto_apps.registry.account_review import (
+    AnalysisAccountPeriodReviewFactory,
+    AnalysisAccountPeriodReviewStoreAdapter,
+)
 from ditto_apps.registry.next_day_plan import (
     AnalysisNextDayPlanFactory,
     AnalysisNextDayPlanStoreAdapter,
@@ -51,6 +63,8 @@ def _app(path: Path) -> tuple[FastAPI, SQLitePool]:
     store.init_schema()
     judgment_store = SQLiteResearchJudgmentStore(client)
     judgment_store.init_schema()
+    review_store = SQLiteAccountPeriodReviewStore(client)
+    review_store.init_schema()
     recording_minutes = iter(range(5, 60))
 
     def _clock() -> datetime:
@@ -66,6 +80,7 @@ def _app(path: Path) -> tuple[FastAPI, SQLitePool]:
                 recorder=AnalysisNextDayPlanStoreAdapter(store),
                 clock=_clock,
                 judgment_reader=AnalysisResearchJudgmentStoreAdapter(judgment_store),
+                review_reader=AnalysisAccountPeriodReviewStoreAdapter(review_store),
             )
 
         @provide
@@ -87,11 +102,27 @@ def _app(path: Path) -> tuple[FastAPI, SQLitePool]:
                 AnalysisResearchJudgmentStoreAdapter(judgment_store)
             )
 
+        @provide
+        def review_record_process(self) -> RecordAccountPeriodReview:
+            return RecordAccountPeriodReview(
+                factory=AnalysisAccountPeriodReviewFactory(),
+                recorder=AnalysisAccountPeriodReviewStoreAdapter(review_store),
+                clock=_clock,
+                judgment_reader=AnalysisResearchJudgmentStoreAdapter(judgment_store),
+            )
+
+        @provide
+        def review_query(self) -> AccountPeriodReviewQueryService:
+            return AccountPeriodReviewQueryService(
+                AnalysisAccountPeriodReviewStoreAdapter(review_store)
+            )
+
     app = FastAPI()
     configure_exception_handlers(app)
     setup_dishka(container=make_async_container(TestProvider()), app=app)
     app.include_router(router, prefix="/api/v1")
     app.include_router(judgment_router, prefix="/api/v1")
+    app.include_router(review_router, prefix="/api/v1")
     return app, pool
 
 
@@ -110,6 +141,19 @@ def _judgment_body() -> dict[str, object]:
     return {
         "run_ids": ["sys-fx-nav-001", "sys-fx-nav-002"],
         "judgment": "同口径可比; 001 回撤更浅, 次日观察放量修复是否延续",
+    }
+
+
+def _review_body() -> dict[str, object]:
+    return {
+        "account_kind": "manual",
+        "account_id": "manual-main",
+        "start_date": "2026-11-03",
+        "end_date": "2026-11-09",
+        "judgment": "区间执行与计划一致",
+        "deviation": "一次追高偏离计划价位",
+        "improvement": "次日先核对快照覆盖再下结论",
+        "evidence_ids": ["paper-history:sha256:" + "e" * 16],
     }
 
 
@@ -247,6 +291,66 @@ def test_http_plan_record_accepts_and_echoes_a_source_judgment_reference(
             malformed = web.post(
                 "/api/v1/market/next-day-plans",
                 json={**_body(), "source_judgment_id": "next-day-plan:sha256:x"},
+            )
+            assert malformed.status_code == 422
+    finally:
+        pool.close_all()
+
+
+def test_http_plan_record_accepts_and_echoes_a_source_review_reference(
+    tmp_path: Path,
+) -> None:
+    app, pool = _app(tmp_path / "plans.sqlite")
+    try:
+        with TestClient(app, raise_server_exceptions=False) as web:
+            # A dangling (never-saved) review id fails closed at record time.
+            dangling = web.post(
+                "/api/v1/market/next-day-plans",
+                json={
+                    **_body(),
+                    "source_review_id": "account-review:sha256:" + "b" * 64,
+                },
+            )
+            assert dangling.status_code == 422, dangling.text
+            assert dangling.json()["error_code"] == "SOURCE_REVIEW_NOT_FOUND"
+            listed = web.get("/api/v1/market/next-day-plans")
+            assert listed.status_code == 200
+            assert listed.json()["data"] == []
+
+            # Save a real review first, then cite it as the plan source.
+            review = web.post("/api/v1/portfolio/reviews", json=_review_body())
+            assert review.status_code == 201, review.text
+            review_id = review.json()["data"]["review_id"]
+            created = web.post(
+                "/api/v1/market/next-day-plans",
+                json={**_body(), "source_review_id": review_id},
+            )
+            assert created.status_code == 201, created.text
+            data = created.json()["data"]
+            assert data["source_review_id"] == review_id
+            assert data["source_judgment_id"] is None
+            # The review reference is content: the same plan without it is a
+            # different identity (the review-conclusion path stays distinct).
+            plain = web.post("/api/v1/market/next-day-plans", json=_body())
+            assert plain.status_code == 201
+            assert plain.json()["data"]["plan_id"] != data["plan_id"]
+            assert plain.json()["data"]["source_review_id"] is None
+            # Reopen by id keeps the source; the saved list exposes it too.
+            reopened = web.get(f"/api/v1/market/next-day-plans/{data['plan_id']}")
+            assert reopened.status_code == 200
+            assert reopened.json()["data"]["source_review_id"] == review_id
+            listed = web.get("/api/v1/market/next-day-plans")
+            sourced = [
+                item
+                for item in listed.json()["data"]
+                if item["plan_id"] == data["plan_id"]
+            ]
+            assert sourced
+            assert sourced[0]["source_review_id"] == review_id
+            # 非 review 身份的来源值 fail closed（DTO 格式合同）。
+            malformed = web.post(
+                "/api/v1/market/next-day-plans",
+                json={**_body(), "source_review_id": "research-judgment:sha256:x"},
             )
             assert malformed.status_code == 422
     finally:

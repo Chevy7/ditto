@@ -255,6 +255,8 @@ class TestStorageProviderWiring:
             "research_case_store",
             "next_day_plan_store",
             "research_judgment_store",
+            # 票 778 复盘存储 provider：枚举测试当时漏更，本批补记。
+            "account_period_review_store",
         }
         assert expected == provide_methods
 

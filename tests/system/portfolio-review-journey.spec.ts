@@ -184,6 +184,13 @@ test.describe.serial("post-period account review journey（票 778）", () => {
 		await expect(page.getByText(/next-day-plan:sha256:/).first()).toBeVisible();
 		const planId = (await page.getByText(/next-day-plan:sha256:/).first().textContent()) ?? "";
 		expect(planId).toMatch(/^next-day-plan:sha256:[0-9a-f]{64}$/u);
+		// 已保存条目回溯来源复盘（票 local-009 持久引用）：展示并直达原复盘。
+		const planSourceReview = page.getByText(/来源复盘/).first();
+		await expect(planSourceReview).toContainText(reviewId);
+		await expect(page.getByRole("link", { name: "查看复盘" }).first()).toHaveAttribute(
+			"href",
+			`/portfolio/reviews?id=${encodeURIComponent(reviewId)}`,
+		);
 		await page.getByRole("link", { name: "返回复盘" }).click();
 		await expect(page).toHaveURL(
 			new RegExp(`/portfolio/reviews\\?id=${encodeURIComponent(reviewId)}`),

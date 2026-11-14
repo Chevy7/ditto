@@ -24,6 +24,7 @@ class NextDayPlanSummary:
     candidate_count: int
     next_day_plan: str
     source_judgment_id: str | None = None
+    source_review_id: str | None = None
 
 
 class NextDayPlanQueryService:
@@ -73,6 +74,7 @@ def _summary(item: NextDayPlanView) -> NextDayPlanSummary:
         candidate_count=len(item.candidate_notes),
         next_day_plan=item.next_day_plan,
         source_judgment_id=item.source_judgment_id,
+        source_review_id=item.source_review_id,
     )
 
 

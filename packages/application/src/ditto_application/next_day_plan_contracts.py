@@ -27,6 +27,7 @@ class NextDayPlanMaterial:
     next_day_plan: str
     created_at: datetime
     source_judgment_id: str | None = None
+    source_review_id: str | None = None
 
 
 class PlanCandidateNoteView(Protocol):
@@ -79,6 +80,11 @@ class NextDayPlanView(Protocol):
     @property
     def source_judgment_id(self) -> str | None:
         """Return the optional research judgment this plan continues."""
+        ...
+
+    @property
+    def source_review_id(self) -> str | None:
+        """Return the optional account review this plan grew out of."""
         ...
 
 

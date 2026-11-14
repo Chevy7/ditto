@@ -229,7 +229,7 @@ it("trims padded reasons and plan text before submission", async () => {
 
 it("saves with the source judgment from the research hand-off link", async () => {
 	const user = userEvent.setup();
-	const judgmentId = "research-judgment:sha256:" + "7".repeat(64);
+	const judgmentId = `research-judgment:sha256:${"7".repeat(64)}`;
 	const posted: unknown[] = [];
 	let recorded = false;
 	server.use(
@@ -325,16 +325,36 @@ it("omits the source key when no judgment hand-off is present", async () => {
 	await user.click(screen.getByRole("button", { name: "保存理由与次日计划" }));
 	await screen.findByText(/next-day-plan:sha256:first/);
 	expect("source_judgment_id" in (posted[0] as object)).toBe(false);
+	expect("source_review_id" in (posted[0] as object)).toBe(false);
 });
 
-it("carries the review return trip (票 778): save the plan, then return to the original review", async () => {
+it("carries the review return trip (票 778): save the plan with the persisted review source, then return", async () => {
 	const user = userEvent.setup();
 	const reviewId = `account-review:sha256:${"7".repeat(64)}`;
+	const posted: unknown[] = [];
+	let recorded = false;
 	server.use(
-		http.get("/api/v1/market/next-day-plans", () => HttpResponse.json({ data: [] })),
-		http.post("/api/v1/market/next-day-plans", async () =>
-			HttpResponse.json({ data: storedPlan }, { status: 201 }),
+		http.get("/api/v1/market/next-day-plans", () =>
+			HttpResponse.json({
+				data: recorded
+					? [
+							{
+								plan_id: storedPlan.plan_id,
+								observation_date: storedPlan.observation_date,
+								created_at: storedPlan.created_at,
+								candidate_count: storedPlan.candidate_notes.length,
+								next_day_plan: storedPlan.next_day_plan,
+								source_review_id: reviewId,
+							},
+						]
+					: [],
+			}),
 		),
+		http.post("/api/v1/market/next-day-plans", async ({ request }) => {
+			posted.push(await request.json());
+			recorded = true;
+			return HttpResponse.json({ data: { ...storedPlan, source_review_id: reviewId } }, { status: 201 });
+		}),
 	);
 	render(
 		<NextDayPlanPanel
@@ -357,12 +377,29 @@ it("carries the review return trip (票 778): save the plan, then return to the 
 	await user.type(screen.getByLabelText("次日计划", { exact: true }), "次日按复盘改进核对快照覆盖");
 	await user.click(screen.getByRole("button", { name: "保存理由与次日计划" }));
 	await screen.findByText(/next-day-plan:sha256:first/);
-	// 保存后回程条仍在：计划沿用本入口保存，返回路径不丢。
+	// 保存载荷持久绑定复盘来源（票 local-009）：合法格式才随保存提交。
+	expect((posted[0] as { source_review_id?: string }).source_review_id).toBe(reviewId);
+	// 保存后回程条仍在：返回路径不丢；已保存条目可回溯来源复盘并直达原复盘。
 	expect(screen.getByRole("link", { name: "返回复盘" })).toBeVisible();
+	const list = screen.getByRole("region", { name: "已保存理由与次日计划" });
+	await screen.findAllByText("来源复盘");
+	expect(list).toHaveTextContent(reviewId);
+	expect(screen.getByRole("link", { name: "查看复盘" })).toHaveAttribute(
+		"href",
+		`/portfolio/reviews?id=${encodeURIComponent(reviewId)}`,
+	);
 });
 
-it("treats a malformed fromReview query param as absent: no fabricated return link", () => {
-	server.use(http.get("/api/v1/market/next-day-plans", () => HttpResponse.json({ data: [] })));
+it("treats a malformed fromReview query param as absent: no fabricated return link, no source key", async () => {
+	const user = userEvent.setup();
+	const posted: unknown[] = [];
+	server.use(
+		http.get("/api/v1/market/next-day-plans", () => HttpResponse.json({ data: [] })),
+		http.post("/api/v1/market/next-day-plans", async ({ request }) => {
+			posted.push(await request.json());
+			return HttpResponse.json({ data: storedPlan }, { status: 201 });
+		}),
+	);
 	render(
 		<NextDayPlanPanel
 			ids={[600779]}
@@ -374,4 +411,11 @@ it("treats a malformed fromReview query param as absent: no fabricated return li
 	);
 	expect(screen.queryByTestId("plan-return-review")).toBeNull();
 	expect(screen.queryByRole("link", { name: "返回复盘" })).toBeNull();
+	await user.click(await screen.findByRole("checkbox", { name: /标的600779/ }));
+	await user.type(screen.getByLabelText("600779 候选理由"), "回踩");
+	await user.type(screen.getByLabelText("次日计划", { exact: true }), "计划");
+	await user.click(screen.getByRole("button", { name: "保存理由与次日计划" }));
+	await screen.findByText(/next-day-plan:sha256:first/);
+	// 非法 fromReview 不携带来源键：不提交注定被拒的载荷。
+	expect("source_review_id" in (posted[0] as object)).toBe(false);
 });

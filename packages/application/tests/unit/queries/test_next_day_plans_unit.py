@@ -58,6 +58,10 @@ class _StubView:
     def source_judgment_id(self) -> str | None:
         return self.material.source_judgment_id
 
+    @property
+    def source_review_id(self) -> str | None:
+        return self.material.source_review_id
+
 
 def _view(
     plan_id_suffix: str,
@@ -127,6 +131,7 @@ def test_list_recent_summarizes_without_live_market_state() -> None:
             candidate_count=2,
             next_day_plan="次日开盘观察放量",
             source_judgment_id=None,
+            source_review_id=None,
         ),
     )
 
@@ -146,3 +151,21 @@ def test_list_recent_exposes_the_source_judgment_reference() -> None:
     summaries = service.list_recent(limit=10)
 
     assert summaries[0].source_judgment_id == "research-judgment:sha256:" + "4" * 64
+
+
+def test_list_recent_exposes_the_source_review_reference() -> None:
+    sourced = _StubView(
+        NextDayPlanMaterial(
+            observation_date="2026-11-10",
+            candidate_notes=((600779, "缩量回踩"),),
+            next_day_plan="按复盘改进执行观察",
+            created_at=_CREATED,
+            source_review_id="account-review:sha256:" + "6" * 64,
+        )
+    )
+    service = NextDayPlanQueryService(_Reader((sourced,)))
+
+    summaries = service.list_recent(limit=10)
+
+    assert summaries[0].source_review_id == "account-review:sha256:" + "6" * 64
+    assert summaries[0].source_judgment_id is None
