@@ -201,6 +201,13 @@ class TestDatasetRegistry:
             assert isinstance(config, DatasetSpec)
             assert config.dataset == dataset
 
+    def test_multi_request_dataset_timeouts_raised(self) -> None:
+        """local-019: 多请求慢数据集对齐 900s 先例（300s 实测必爆 TimedOut 断链）。"""
+        assert INGESTION_SPECS[Dataset.ETF_NAV].timeout_seconds == 900
+        assert INGESTION_SPECS[Dataset.FUND_PORTFOLIO].timeout_seconds == 900
+        # 既有先例保持不变
+        assert INGESTION_SPECS[Dataset.STOCK_DAILY].timeout_seconds == 600
+
     def test_t0_meta_datasets_config(self) -> None:
         """Test T0 meta datasets configuration."""
         # Calendar should be T0

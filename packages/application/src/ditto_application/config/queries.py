@@ -182,6 +182,9 @@ INGESTION_SPECS: dict[_Dataset, DatasetSpec] = {
         critical_fields=["instrument_id", "trade_date", "unit_nav"],
         task_name="ingest_etf_nav",
         priority=31,
+        # local-019: 滚动 8 日窗口逐日全市场查询（≥8 请求），慢代理下 300s 必爆
+        # （11-13 实测 300s TimedOut 断链）。
+        timeout_seconds=900,
     ),
     # #517 涨跌停价格（stk_limit）：随日行情盘后可得
     _Dataset.STOCK_LIMIT: create_t1_config(
@@ -296,6 +299,9 @@ INGESTION_SPECS: dict[_Dataset, DatasetSpec] = {
         critical_fields=["source_ticker", "report_date", "holding_symbol"],
         task_name="ingest_fund_portfolio",
         priority=42,
+        # local-019: 分页重试高发期单请求耗时翻倍，300s 必爆
+        # （11-06 实测 TimedOut 断链）。
+        timeout_seconds=900,
     ),
     # #627 前十大股东两榜（公告日驱动，随定期报告披露）
     _Dataset.TOP10_HOLDERS: create_t1_config(
