@@ -963,15 +963,54 @@ describe("PaperAccountWorkspace", () => {
 					sizing_readiness: "ready",
 					sizing_reason: null,
 				},
+				{
+					// 现金封顶到 0 的合法意图（local-006 对抗轴）：行必须呈现且不可确认。
+					intent_id: "sig-eod-2026-08-31-momentum-3-2026-08-31-r-5-buy",
+					instrument_id: 5,
+					direction: "buy",
+					target_weight: 0.1,
+					current_weight: 0,
+					delta_weight: 0.1,
+					rounded_quantity: 0,
+					lot_size: 100,
+					reference_price: 10,
+					cash_impact: 0,
+					sizing_readiness: "review",
+					sizing_reason: "capped_by_cash",
+				},
 			],
 		});
+		const postedKeys: string[] = [];
 		server.use(
 			http.post("/api/v1/paper/sessions/paper-s-1/orders", async ({ request }) => {
-				const body = (await request.json()) as Record<string, unknown>;
+				const body = (await request.json()) as {
+					idempotency_key: string;
+					instrument_id: number;
+					order_id: string;
+					settlement_date: string;
+					side: "buy" | "sell";
+					trade_date: string;
+				};
 				posted = body;
-				return HttpResponse.json({
-					data: { ...sessionRead.executions[0], order_id: body["order_id"] },
-				});
+				postedKeys.push(body.idempotency_key);
+				return HttpResponse.json(
+					{
+						data: {
+							...sessionRead.executions[0],
+							fill: {
+								...sessionRead.executions[0]?.fill,
+								direction: body.side,
+								instrument_id: body.instrument_id,
+								order_id: body.order_id,
+								settlement_date: body.settlement_date,
+								trade_date: body.trade_date,
+							},
+							idempotency_key: body.idempotency_key,
+							order_id: body.order_id,
+						},
+					},
+					{ status: 201 },
+				);
 			}),
 		);
 		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
@@ -982,9 +1021,15 @@ describe("PaperAccountWorkspace", () => {
 		expect(screen.getByText(/卖出\s+3/u)).toBeInTheDocument();
 		expect(screen.getByText(/建议 2000 股/u)).toBeInTheDocument();
 		expect(screen.getByText(/sig-eod-2026-08-31-momentum-3-2026-08-31-r-3-sell/u)).toBeInTheDocument();
+		// 0 数量行如实呈现且不可确认（不因校验误报整体加载失败）。
+		expect(screen.getByText(/建议 0 股/u)).toBeInTheDocument();
+		expect(screen.getByTitle("capped_by_cash")).toBeDisabled();
 
 		// 确认=填入草稿，不自动提交：订单面板字段被建议值替换，幂等草稿键换新。
-		await user.click(screen.getByRole("button", { name: "确认并填入草稿" }));
+		await user.click(
+			screen.getAllByRole("button", { name: "确认并填入草稿" }).find((button) => !button.hasAttribute("disabled")) ??
+				screen.getByRole("button", { name: "确认并填入草稿" }),
+		);
 		expect((screen.getByLabelText("Paper Instrument ID") as HTMLInputElement).value).toBe("3");
 		expect((screen.getByLabelText("Paper 方向") as HTMLSelectElement).value).toBe("sell");
 		expect((screen.getByLabelText("Paper 数量") as HTMLInputElement).value).toBe("2000");
@@ -999,6 +1044,103 @@ describe("PaperAccountWorkspace", () => {
 		const submitted = posted as { idempotency_key: string; order_id: string };
 		expect(submitted.order_id).toBe("paper-order:signal:sig-eod-2026-08-31-momentum-3-2026-08-31-r-3-sell");
 		expect(submitted.idempotency_key).toBe("paper-operate:signal:sig-eod-2026-08-31-momentum-3-2026-08-31-r-3-sell");
+
+		// 已提交的种子键被消费：改订单类型后再次确认同一建议，必须换键提交，
+		// 不得以同键携带不同载荷撞服务端幂等冲突（票 774 生命周期，local-006 对抗轴）。
+		await user.selectOptions(screen.getByLabelText("Paper 订单类型"), "limit");
+		await user.type(screen.getByLabelText("Paper 限价"), "10.6");
+		await user.click(screen.getByTitle("确认该建议并填入模拟订单草稿"));
+		await user.click(screen.getByRole("button", { name: "提交模拟订单" }));
+		await waitFor(() => expect(postedKeys).toHaveLength(2));
+		expect(postedKeys[1]).toMatch(/^paper-operate:signal:sig-eod-2026-08-31-momentum-3-2026-08-31-r-3-sell:.+$/u);
+	});
+
+	it("discards an unsubmitted confirmed draft when the session switches", async () => {
+		const user = userEvent.setup();
+		let switchPosted: unknown = null;
+		useStrategySessionHandlers({
+			session_id: "paper-s-1",
+			strategy_id: "momentum",
+			version: 3,
+			signal_date: "2026-08-31",
+			reason: "ok",
+			package_artifact_id: "signal-package-momentum-v3-2026-08-31-eod-x",
+			package_checksum: "sha256:abc123",
+			suggestions: [
+				{
+					intent_id: "sig-eod-2026-08-31-momentum-3-2026-08-31-r-3-sell",
+					instrument_id: 3,
+					direction: "sell",
+					target_weight: 0,
+					current_weight: 0.2,
+					delta_weight: -0.2,
+					rounded_quantity: 2000,
+					lot_size: 100,
+					reference_price: 10,
+					cash_impact: 20000,
+					sizing_readiness: "ready",
+					sizing_reason: null,
+				},
+			],
+		});
+		server.use(
+			http.get("/api/v1/paper/sessions/paper-s-2", () =>
+				HttpResponse.json({
+					data: {
+						...sessionRead,
+						session: { ...sessionRead.session, session_id: "paper-s-2" },
+						latest_reconciliation: sessionRead.latest_reconciliation
+							? { ...sessionRead.latest_reconciliation, session_id: "paper-s-2" }
+							: null,
+					},
+				}),
+			),
+			http.post("/api/v1/paper/sessions/paper-s-2/orders", async ({ request }) => {
+				const body = (await request.json()) as {
+					idempotency_key: string;
+					instrument_id: number;
+					order_id: string;
+					settlement_date: string;
+					side: "buy" | "sell";
+					trade_date: string;
+				};
+				switchPosted = body;
+				return HttpResponse.json(
+					{
+						data: {
+							...sessionRead.executions[0],
+							fill: {
+								...sessionRead.executions[0]?.fill,
+								direction: body.side,
+								instrument_id: body.instrument_id,
+								order_id: body.order_id,
+								settlement_date: body.settlement_date,
+								trade_date: body.trade_date,
+							},
+							idempotency_key: body.idempotency_key,
+							order_id: body.order_id,
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+		const wrapper = createWrapper();
+		const view = render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
+			wrapper,
+		});
+		await screen.findByText(/momentum v3 · 信号日 2026-08-31/u);
+		await user.click(screen.getByTitle("确认该建议并填入模拟订单草稿"));
+
+		// 切换到另一会话：确认草稿（含信号种子键）必须作废，提交不得携带
+		// 旧会话的信号证据身份（local-006 对抗轴：血缘不得跨会话）。
+		view.rerender(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-2" asOf="2026-08-31" />);
+		await screen.findByText("会话控制");
+		await user.click(await screen.findByRole("button", { name: "提交模拟订单" }));
+		await waitFor(() => expect(switchPosted).not.toBeNull());
+		const switched = switchPosted as { idempotency_key: string; order_id: string };
+		expect(switched.idempotency_key.startsWith("paper-operate:signal:")).toBe(false);
+		expect(switched.order_id.startsWith("paper-order:signal:")).toBe(false);
 	});
 
 	it("states the absent signal package honestly without fabricating suggestions", async () => {

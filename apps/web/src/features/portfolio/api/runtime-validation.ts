@@ -153,6 +153,15 @@ function nullableNumberValue(
 	return finiteNumberValue(record, field, boundary);
 }
 
+function nullableNonNegativeIntegerValue(
+	record: Readonly<Record<string, unknown>>,
+	field: string,
+	boundary: string,
+): number | null {
+	if (record[field] === null) return null;
+	return integerValue(record, field, boundary, 0);
+}
+
 function sameValue(actual: unknown, expected: unknown, boundary: string, field: string): void {
 	if (actual !== expected) {
 		throw new RuntimeValidationError(boundary, field, `expected ${String(expected)}`);
@@ -1308,7 +1317,8 @@ export function parsePaperSignalSuggestions(
 			target_weight: finiteNumberValue(row, "target_weight", rowBoundary),
 			current_weight: finiteNumberValue(row, "current_weight", rowBoundary),
 			delta_weight: finiteNumberValue(row, "delta_weight", rowBoundary),
-			rounded_quantity: nullableIntegerValue(row, "rounded_quantity", rowBoundary),
+			// 建议数量可为 0：现金/风控封顶与 blocked sizing 合法产出 0 数量意图（票 local-006 对抗轴）。
+			rounded_quantity: nullableNonNegativeIntegerValue(row, "rounded_quantity", rowBoundary),
 			lot_size: nullableIntegerValue(row, "lot_size", rowBoundary),
 			reference_price: nullableNumberValue(row, "reference_price", rowBoundary),
 			cash_impact: nullableNumberValue(row, "cash_impact", rowBoundary),

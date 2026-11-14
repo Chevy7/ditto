@@ -773,9 +773,12 @@ function OrderComposer({
 	// 成功提交后视为新草稿换新键，避免同键不同载荷撞服务端 payload 冲突（票 774）。
 	const [draftKey, setDraftKey] = useState<string>(() => crypto.randomUUID());
 	const rekeyDraft = () => setDraftKey(crypto.randomUUID());
+	// 已成功提交过的信号种子键：键已被服务端消费，再确认同一建议时换新变体，
+	// 避免同键携带不同载荷撞服务端 409（票 774 幂等语义，local-006 对抗轴）。
+	const consumedSeeds = useRef<ReadonlySet<string>>(new Set());
 	// 每次确认都产生新 prefill 对象：应用后换新草稿键（票 774 草稿语义）。确认的
 	// 建议以 intent_id 作为草稿键种子——提交后的订单号/幂等键即携带信号证据身份，
-	// 可从账本回溯策略版本+信号日（票 local-006 AC1）；同一建议重复确认/重试按
+	// 可从账本回溯策略版本+信号日（票 local-006 AC1）；未提交草稿的重复确认/重试按
 	// 同键精确重放，人工改字段后照常换键。
 	useEffect(() => {
 		if (prefill === null) return;
@@ -785,7 +788,11 @@ function OrderComposer({
 		setClose(prefill.close);
 		setPrevClose(prefill.prevClose);
 		setSourceSnapshotId(prefill.sourceSnapshotId);
-		setDraftKey(prefill.draftKeySeed);
+		setDraftKey(
+			consumedSeeds.current.has(prefill.draftKeySeed)
+				? `${prefill.draftKeySeed}:${crypto.randomUUID()}`
+				: prefill.draftKeySeed,
+		);
 	}, [prefill]);
 
 	async function submit(): Promise<void> {
@@ -844,6 +851,10 @@ function OrderComposer({
 				trade_date: tradeDate,
 			});
 			// 成功后启用新草稿：下一次提交是新的模拟意图，而不是重放。
+			// 信号种子键被消费登记：再确认同一建议时不再复用该键。
+			if (draftKey.startsWith("signal:")) {
+				consumedSeeds.current = new Set([...consumedSeeds.current, draftKey]);
+			}
 			rekeyDraft();
 		} catch {
 			// 失败（含响应丢失）保持当前草稿键：重试按同一幂等键精确重放（票 774）。
@@ -1388,6 +1399,12 @@ export function PaperAccountWorkspace({
 	const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 	// 信号建议确认结果（票 local-006）：填入草稿即「确认」，提交仍由人工在模拟订单面板完成。
 	const [draftPrefill, setDraftPrefill] = useState<OrderDraftPrefill | null>(null);
+	// 会话切换即作废未提交的确认草稿：信号种子键携带旧会话的证据身份，
+	// 跨会话提交会让订单冒用另一会话的策略版本+信号日血缘（local-006 对抗轴）。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: sessionId 是切换触发器而非 effect 输入
+	useEffect(() => {
+		setDraftPrefill(null);
+	}, [sessionId]);
 	// 最近一次提交被服务端拒绝的证据（HTTP 4xx，未写入执行记录）；会话分诊
 	// 面板用它呈现「服务端拒绝」的原因与下一步（票 776）。成功提交即清除。
 	const [refusal, setRefusal] = useState<PaperRefusalEvidence | null>(null);
@@ -1611,6 +1628,8 @@ export function PaperAccountWorkspace({
 							/>
 						) : null}
 						<OrderComposer
+							// 会话切换重挂载：草稿（数量/快照/种子键）随会话作废，不跨会话携带。
+							key={`composer-${selectedSessionId}`}
 							tradeDate={session.session.trade_date}
 							busy={busy || session.session.status !== "running"}
 							governedEtf={governedEtf}
