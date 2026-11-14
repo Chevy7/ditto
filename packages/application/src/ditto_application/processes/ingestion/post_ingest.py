@@ -93,7 +93,9 @@ __all__ = [
 
 # Empty announcement responses must retain their readable payload so frozen
 # history can distinguish "no announcements" from "coverage missing" (#761).
-ANNOUNCEMENT_PAYLOAD_DATASETS: frozenset[str] = frozenset({"etf_dividend"})
+# 股票 dividend 同语义（local-013）：全历史申报史的空响应是「从未分红」的
+# 证据，零行观察（payload 未留存）不可消费，冻结覆盖门会误判为缺证。
+ANNOUNCEMENT_PAYLOAD_DATASETS: frozenset[str] = frozenset({"etf_dividend", "dividend"})
 
 
 @dataclass(frozen=True)
