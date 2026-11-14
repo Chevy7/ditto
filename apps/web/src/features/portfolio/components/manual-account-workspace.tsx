@@ -576,7 +576,11 @@ function LedgerPanel({
 			if (event.reverses_event_id) {
 				reversed.add(event.reverses_event_id);
 			}
-			if (event.corrects_event_id) {
+		}
+		for (const event of events) {
+			// 更正事件自身被冲正即死亡（服务端一等支持直连冲正更正）：其更正效果
+			// 惰性、原事件按原始载荷复活（镜像 resolve_control_state 存亡，票 local-004 审查轴）。
+			if (event.corrects_event_id && !reversed.has(event.event_id)) {
 				corrected.add(event.corrects_event_id);
 				const chain = corrections.get(event.corrects_event_id);
 				if (chain) chain.push(event);
