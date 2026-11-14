@@ -139,7 +139,11 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 					!Number.isFinite(event.taxable_share_income) ||
 					event.taxable_share_income < 0 ||
 					(event.share_ratio > 0 &&
-						(!event.listing_date || event.listing_date < event.ex_date || !event.share_tax_basis)) ||
+						(!event.listing_date ||
+							event.listing_date < event.ex_date ||
+							// 票 local-029 裁决 A：无税假设（应税所得 0）不要求发行商声明，
+							// 与 dividends.py 的 Distribution 校验保持同构。
+							(event.taxable_share_income > 0 && !event.share_tax_basis))) ||
 					!Number.isSafeInteger(event.registered_quantity) ||
 					event.registered_quantity < 0,
 			) ||

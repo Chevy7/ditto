@@ -54,7 +54,7 @@ export function BacktestDividends({ statement }: { readonly statement: BacktestD
 								每股送转 {money(event.shareRatio)} 股；新增股份上市 {event.listing}；每原股送转应税所得{" "}
 								{money(event.taxableShareIncome)} 元。
 							</p>
-							<p className="break-all">送转税务依据：{event.shareTaxBasis}</p>
+							{event.shareTaxBasis && <p className="break-all">送转税务依据：{event.shareTaxBasis}</p>}
 						</>
 					)}
 					<p className="break-all">来源：{event.source}</p>

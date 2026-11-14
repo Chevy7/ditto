@@ -1,6 +1,19 @@
 # 本地票 local-029：送转实施事件的发行商税务证据池级供给（#766 新首阻断）
 
-状态：待裁决（**阻断票**：#766 dividend 阶段在 local-027 ex 门清偿后的下一道门）｜来源：local-027 数据批预检实测（2026-11-15）｜优先级：高（结构性，需政策裁决）
+状态：**已裁决 A（税会分离）并实施**（2026-11-15 用户四选项裁定 A；同日实施合并，分支 `local-029-tax-separation`）｜来源：local-027 数据批预检实测（2026-11-15）｜优先级：高（结构性，需政策裁决）
+
+## 裁决记录（2026-11-15，用户裁定 A）
+
+四选项 A（税会分离）/B（规则供给）/C（源方询证）/A+C 并行，用户选 **A**。
+
+落地语义（三层）：
+1. `_share_facts`（data 层）：ratio/listing 三字段（bonus/capitalization/share_listing_date）永远强制；税务三字段（taxable_share_income/share_tax_basis/share_tax_knowledge_date）按组供给——全 NULL=无税假设放行，任一非 NULL 则三字段必须全且一致（半截证据 fail-closed）。
+2. `frozen_history` 构造（application 层）：税务 NULL 的送转行 → `taxable_share_income=0`、`share_tax_basis=""`、公告日退回 `implementation_date`（#759/#760 语义保持）。
+3. `Distribution`（portfolio 层）：`share_ratio>0` 时 listing 仍强制；税务声明文本改为「申报了应税所得（taxable>0）才必须」——无税假设不要求发行商声明。真实链现金分红税与送股入账/fractional 拒绝语义零改动。
+
+B 不选原因：送转个税推导规则（面值计税/转增不征/持有期税率）本身是又一层政策裁决，且与门「without inventing facts」设计哲学冲突。C 未选但留通道：tushare 若证实有送转个税接口，未来可反哺 `StockDistributionTerms` 逐事件供给。
+
+对抗轴（correctness-review，fresh subagent）：Python 三层迁移与裁决语义一致、六轴 probed clean（NULL 组校验/双版本冲突门/幂等重冻/身份/PIT 回退无前视/资金一致性含 2015-09-08 税制断代）。**1 条 error 已修（51c5ad04）**：Web transport 镜像旧不变量（share_ratio>0 必须非空 basis），无税送转报告在 Web 端整份不可读——mapBacktestReport 子句对齐新规则+空 basis 隐藏声明行+taxFree/declaredNoBasis 两例回归（指纹 9459e9949c358113）。留档：#766 全池真实 payload 重跑待下一运行窗口。
 
 ## What to build
 
@@ -22,9 +35,11 @@
 
 ## Acceptance criteria
 
-- [ ] 裁决落定后实现（含 #766 全池验证越过本门），送转股本入账时点语义不回退
-      （ex 日入账不变）。
-- [ ] 若选 A/B：账本语义变更走裁决记录；真实资金链（Paper/手工）不受降级影响。
+- [x] 裁决落定后实现（含 #766 全池验证越过本门），送转股本入账时点语义不回退
+      （ex 日入账不变）。（实现完成；#766 全池重跑验证待下一运行窗口）
+- [x] 若选 A/B：账本语义变更走裁决记录；真实资金链（Paper/手工）不受降级影响。
+      （裁决记录见上；真实链现金分红税/送股入账/fractional 拒绝语义零改动，
+      真实链遇送转解封可入账，补税会计仅在证据供给时生效）
 
 ## 关联
 

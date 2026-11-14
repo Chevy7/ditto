@@ -398,6 +398,37 @@ def test_share_distribution_preserves_cost_and_waits_for_listing_before_sale():
     assert (account.cash.available, account.get_view().nav) == (2000, 2000)
 
 
+def test_tax_free_assumption_share_distribution_needs_no_issuer_declaration():
+    """票 local-029 裁决 A：无税假设（应税所得 0）的送转无发行商声明
+    也可入账；申报了应税所得则必须有声明文本。"""
+    tax_free = Distribution(
+        InstrumentId(1),
+        date(2020, 6, 2),
+        date(2020, 6, 3),
+        date(2020, 6, 3),
+        0,
+        date(2020, 5, 28),
+        "snapshot:tax-free",
+        share_ratio=0.5,
+        listing_date=date(2020, 6, 5),
+    )
+    assert tax_free.taxable_share_income == 0
+    assert tax_free.share_tax_basis == ""
+    with pytest.raises(ValueError, match="tax regime"):
+        Distribution(
+            InstrumentId(1),
+            date(2020, 6, 2),
+            date(2020, 6, 3),
+            date(2020, 6, 3),
+            0,
+            date(2020, 5, 28),
+            "snapshot:declared",
+            share_ratio=0.5,
+            listing_date=date(2020, 6, 5),
+            taxable_share_income=0.1,
+        )
+
+
 def test_same_day_share_credit_and_buy_form_one_tax_acquisition_lot():
     first = Distribution(
         InstrumentId(1),
