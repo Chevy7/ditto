@@ -1125,8 +1125,8 @@ function SignalSuggestionPanel({
 					suggestionsQuery.isLoading || !data ? (
 						<LoadingSkeleton variant="panel" rows={3} />
 					) : (
-						<div className="grid gap-2">
-							<p className="text-xs text-(--color-foreground-secondary)">
+						<div className="grid min-w-0 gap-2">
+							<p className="break-words text-xs text-(--color-foreground-secondary)">
 								{data.strategy_id} v{data.version} · 信号日 {data.signal_date}
 								{data.package_checksum ? ` · 包 ${compactHash(data.package_checksum)}` : ""}
 							</p>
@@ -1147,31 +1147,35 @@ function SignalSuggestionPanel({
 										return (
 											<li
 												key={row.intent_id}
-												className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-3"
+												className="min-w-0 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-3"
 											>
 												<div className="flex flex-wrap items-baseline justify-between gap-2">
 													<span className="font-data text-sm text-(--color-foreground)">
 														{row.direction === "buy" ? "买入" : row.direction === "sell" ? "卖出" : row.direction}{" "}
 														{row.instrument_id}
 													</span>
-													<span className="font-data text-xs text-(--color-foreground-secondary)">
+													{/* break-words：窄视口下数值串可换行，不做信息丢失式裁切（视觉门 P1）。 */}
+													<span className="break-words font-data text-xs text-(--color-foreground-secondary)">
 														建议 {row.rounded_quantity ?? "—"} 股
 														{row.reference_price !== null ? ` · 参考价 ${row.reference_price}` : ""}
 														{row.lot_size !== null ? ` · ${row.lot_size} 股/手` : ""}
 													</span>
 												</div>
+												{/* break-words：capped_by_cash 等无空格长 token 在窄视口必须可断行。 */}
 												<div className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-(--color-foreground-tertiary)">
 													<span>目标权重 {(row.target_weight * 100).toFixed(2)}%</span>
 													<span>当前 {(row.current_weight * 100).toFixed(2)}%</span>
 													<span>Δ {(row.delta_weight * 100).toFixed(2)}%</span>
-													{row.cash_impact !== null ? <span>现金影响 {formatMoney(row.cash_impact)}</span> : null}
-													{row.sizing_readiness !== null ? <span>sizing {row.sizing_readiness}</span> : null}
-													{row.sizing_reason ? <span>{row.sizing_reason}</span> : null}
+													{row.cash_impact !== null ? <span>现金影响 {formatMoney(row.cash_impact + 0)}</span> : null}
+													{row.sizing_readiness !== null ? (
+														<span className="break-all">sizing {row.sizing_readiness}</span>
+													) : null}
+													{row.sizing_reason ? <span className="break-all">{row.sizing_reason}</span> : null}
 												</div>
 												<div className="mt-2 flex flex-wrap items-center justify-between gap-2">
 													<span
 														title={row.intent_id}
-														className="max-w-full truncate font-data text-[10px] text-(--color-foreground-tertiary)"
+														className="min-w-0 max-w-full truncate font-data text-[10px] text-(--color-foreground-tertiary)"
 													>
 														{row.intent_id}
 													</span>
