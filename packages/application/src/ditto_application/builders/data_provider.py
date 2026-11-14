@@ -7,6 +7,7 @@ satisfying the DataProvider Protocol for unified data access.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
@@ -33,6 +34,11 @@ from ditto_application.catalog_freshness import dataset_namespace, observed_at
 from ditto_application.exceptions import AppBuilderError
 
 __all__ = ["ServiceBackedDataProvider", "resolve_frozen_snapshot_rows"]
+
+# 批量 ranged 解析的 pairs 物化预算（行数上限）：行数×键内最大窗数超过
+# 该值时退化到逐窗列式重写（票 local-026b：wildcard 月度回补窗曾把
+# stock_status 冻结峰值 RSS 推到 11.2GiB——守卫预算 12GiB 一步之遥）。
+_RANGED_PAIR_BUDGET_ROWS = 24_000_000
 
 _SOURCE_SNAPSHOT_COLUMN = "source_snapshot_id"
 
@@ -187,9 +193,27 @@ def _apply_ranged_batch(
     补证 5,896 窗）上是 O(窗×行) 的 struct/string 逐行 zip——实测 12.8 分/
     块。批量等价：窗按原循环序（``_freshness_key`` 升序）排名，equi-join 到
     本类的行键后取每行覆盖窗的最大 rank，整帧一次重写；语义与逐窗循环
-    收敛点逐位一致（同类内更新鲜者胜、类间 precedence 由调用序保证）。
+    收敛点逐位一致（同类内更新新鲜者胜、类间 precedence 由调用序保证）。
+
+    wildcard 月度全市场回补窗（键内窗数=全部窗）会把 pairs 物化撑到内存
+    炸弹（实测 stock_status 峰值 RSS 2.5→11.2GiB）——估算 pairs 超预算时
+    退化到逐窗列式重写：无 pairs 物化，内存与逐窗循环同阶，单窗成本远低
+    于旧 struct 路径（票 local-026b）。
     """
     if not windows:
+        return lineage
+    key_counts: Counter[tuple[object, ...]] = Counter(
+        tuple(
+            window.source if name == "_lineage_source" else window.source_ticker
+            for name in on
+        )
+        for window in windows
+    )
+    max_fanout = max(key_counts.values())
+    if len(lineage) * max_fanout > _RANGED_PAIR_BUDGET_ROWS:
+        ordered = sorted(windows, key=_freshness_key)
+        for window in ordered:
+            lineage = _apply_ranged_single(lineage, window, lineage_class=lineage_class)
         return lineage
     ordered = sorted(windows, key=_freshness_key)
     lookup = pl.DataFrame(
@@ -219,17 +243,29 @@ def _apply_ranged_batch(
     )
     pairs = (
         lineage.select("_lineage_row", *on, "_lineage_date")
-        .join(lookup, on=list(on), how="inner")
+        .join(
+            lookup.select(*on, "_range_start", "_range_end", "_range_rank"),
+            on=list(on),
+            how="inner",
+        )
         .filter(
             pl.col("_lineage_date").is_between(
                 pl.col("_range_start"), pl.col("_range_end")
             )
         )
+        # pairs 只留两个整数列：字符串列（snapshot_id 等）经 rank 回查 lookup，
+        # 预算内的内存占用再降一个量级。
+        .select("_lineage_row", "_range_rank")
     )
     winners = (
         pairs.sort("_range_rank")
         .group_by("_lineage_row")
         .last()
+        .join(
+            lookup.select("_range_rank", "_range_snapshot", "_range_freshness"),
+            on="_range_rank",
+            how="left",
+        )
         .select("_lineage_row", "_range_snapshot", "_range_freshness")
     )
     merged = lineage.join(winners, on="_lineage_row", how="left")
@@ -242,6 +278,33 @@ def _apply_ranged_batch(
         lineage_class,
     )
     return rewritten.drop("_range_snapshot", "_range_freshness").sort("_lineage_row")
+
+
+def _apply_ranged_single(
+    lineage: pl.DataFrame,
+    window: _CatalogSnapshotWindow,
+    *,
+    lineage_class: str,
+) -> pl.DataFrame:
+    """Overlay one multi-date window within its lineage class (no pairs frame)."""
+    matches = (
+        (pl.col("_lineage_source") == window.source)
+        & (
+            pl.lit(True)
+            if window.source_ticker is None
+            else pl.col("_lineage_ticker") == window.source_ticker
+        )
+        & (pl.col("_lineage_date") >= window.start_date)
+        & (pl.col("_lineage_date") <= window.end_date)
+    )
+    takes = matches & _takes(lineage, lineage_class, pl.lit(_freshness(window)))
+    return _rewrite_lineage(
+        lineage,
+        takes,
+        pl.lit(window.snapshot_id),
+        pl.lit(_freshness(window)),
+        lineage_class,
+    )
 
 
 def _takes(lineage: pl.DataFrame, lineage_class: str, freshness: pl.Expr) -> pl.Expr:
