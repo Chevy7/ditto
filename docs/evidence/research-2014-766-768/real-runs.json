@@ -1,5 +1,5 @@
 {
-  "recorded_at": "2026-11-12T13:55:00Z",
+  "recorded_at": "2026-11-14T07:50:00Z",
   "backend": {
     "code": "worktree issue-766-768-research-2014 (uncommitted batch E changes; yearly rollup read path included)",
     "command": "python -m ditto_apps.server ditto_apps.main:app (granian, 127.0.0.1:18990)",
@@ -113,6 +113,26 @@
       "started_at": "2026-11-13T18:21:39Z",
       "completed_at": "2026-11-13T18:40:36Z",
       "note": "第五次尝试（票 local-002 冻结内存工程后首提）：worker 存活 19 分钟完整走完 grid 冻结（stock_daily 25,564,558 行 / adj_factor 25,564,558 / stock_status 20,314,850 / stock_limit 25,441,792 / index_daily 4,696，58 条 freeze_progress 逐块日志可见，scratch 物化 0.4GB 级、run 后回收），未被 OS 终止；终态为分红申报史缺证的结构化 fail-closed（与票 767 ETF 首请求 ba7ef9ee 同族）。对照前四次：同窗 10-25 分钟内静默终止（~7.6GB 后消失、无 traceback）。内存静默终止阻断解除；恢复路径=dividend 整池申报史补证后新建运行，见 blockers.stock_freeze_memory_resolution 与 freeze-memory-benchmark-2026-11-14.json"
+    },
+    {
+      "ticket": "767",
+      "strategy_id": "seed_etf_industry_rotation",
+      "run_id": "d82b80091ad4dd8e5d28c61a0f466e81036ef80fde5de3d36e9062cd1bebc0af",
+      "status": "failed",
+      "reason": "corporate action requires cash/share accounting: 2001453 2022-09-05",
+      "submitted_at": "2026-11-14T07:41:59Z",
+      "completed_at": "2026-11-14T07:42:25Z",
+      "note": "local-012 留存路径修复后沿原配置重提：freeze_share_conversions 首次完整通过（声明快照 snapshot:config:etf_share_conversions:sha256:a2c118a8… 含 local-003 修订，经 SnapshotReadService.read 全门读出），失败推进到回放期 512100（instrument 2001453）2022-09-05 合并折算的源-公告矛盾——real-runs.json 既有阻断第 2 条（ADR 0016 裁定维持 fail-closed），与 2021-01-25（510210，同条目）同族。恢复路径不变：源数据更正或公告权威裁决。"
+    },
+    {
+      "ticket": "768",
+      "strategy_id": "seed_etf_trend_swing",
+      "run_id": "e697fc6bc87f15877fd9d1e2fdbf4da9fafc4ff6334c87113064f7a3f25d30f1",
+      "status": "failed",
+      "reason": "corporate action requires cash/share accounting: 2001453 2022-09-05",
+      "submitted_at": "2026-11-14T07:45:49Z",
+      "completed_at": "2026-11-14T07:46:15Z",
+      "note": "同上：同池同因，freeze_share_conversions 完整通过后阻断于同一 512100 折算事实（ADR 0016 维持 fail-closed）。"
     }
   ],
   "backfill_this_session": {
@@ -137,11 +157,6 @@
       "engine_rule": "ditto_portfolio.accounting.dividends.Distribution 要求 announcement < record < ex（登记先于除息），深市基金同日口径被拒：unknown/invalid distribution facts or tax regime",
       "resolved": "local-001 已实施（2026-11-13，分支 engine-sz-same-day-dividend）：不变量放宽为 record<=ex 仅 etf；登记集=登记日开盘前持仓，权利与除息同日落账。重提 806e1854…/9f304c6c… 均越过本行",
       "recovery": "需要按公告语义设计 ETF 登记日==除息日的登记时点（持有人集合=登记日开盘前持仓）后放宽不变量并补账本测试；属引擎语义票，不在本整合批内擅自放宽。修复后沿原配置新建运行即可越过本行"
-    },
-    "config_declaration_lifecycle_evidence": {
-      "fact": "批次 E 手动留存路径（research_2014_retain_config_declarations.py，ProviderPayloadWriter+ProviderSnapshotWriter）只写快照与载荷，未写 ingestion_partition_checkpoints 的 COMPLETE 证据行；SnapshotReadService.read 对该快照 fail-closed（no COMPLETE checkpoint）。对照 etf_reference 走正式 config 摄取链有 COMPLETE 行",
-      "evidence": "真实根 snapshot:config:etf_share_conversions:sha256:2de2edd7…（created 2026-11-12T13:35:57Z）在 ingestion_partition_checkpoints 无任何行；错误于 run 806e1854…/9f304c6c… 冻结 freeze_share_conversions 阶段复现",
-      "recovery": "留档票 local-012：补齐留存路径的 lifecycle 证据写入（或改走正式 config 摄取链）后重提；修复涉及真实根生产写入，需明确授权"
     },
     "factor_vs_announcement_ratio": [
       {
@@ -199,6 +214,11 @@
       "scope": "#766 真实运行的 dividend 申报史完整覆盖（run 3f7d56ab 终态）",
       "fact": "股票池 dividend 冻结以全池最早上市日 1990-12-01 为下界逐格校验，留存申报史不覆盖（csi_a_share 池从未做过等价于票 767 ETF 分红补证的整池重采）；运行以结构化错误 incomplete retained dividend coverage 落地，不再是内存静默终止",
       "recovery": "生产摄取路径整池补证 dividend 申报史（参照 research_2014_etf_dividend_backfill.py 形态、以早于 1990-12-01 的统一起点）后沿原配置新建运行；真实根写入需维护者授权，本票未执行"
+    },
+    "manual_config_retention_lifecycle_evidence_fixed": {
+      "fact": "local-012（2026-11-14）已修复并真实根补齐：手动留存脚本快照 checksum/schema 指纹改取自 ProviderPayloadArtifact（原自算 sha256 与载荷 XXH3 恒不等，read_payload 身份校验按构造永不可过——比 COMPLETE 缺行更深一层的潜伏缺陷，被防回归测试一并钉住），并补写 plan→PAYLOAD_COMMITTED→COMPLETE 三段按 checkpoint_matches_snapshot 绑定。",
+      "evidence": "真实根新快照 snapshot:config:etf_share_conversions:sha256:a2c118a89e1ebe0180220e17461b3e9ecdf34ce443aa88bde00dcc6b84734374（checksum 13d014a7…，4 行，含 local-003 修订）经 SnapshotReadService.read 全门读出；旧快照 2de2edd7…（sha256 身份不可变）留存为不可读历史证据，冻结按观察时间选最新，永不选中。#767/#768 重提 run d82b8009…/e697fc6b… 均越过本阶段。",
+      "regression": "apps/backend/tests/integration/test_research_2014_config_retention.py：read 全门读出 + 同内容幂等重跑。"
     }
   },
   "honesty": [
