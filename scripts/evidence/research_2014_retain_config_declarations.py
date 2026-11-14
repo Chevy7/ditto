@@ -11,6 +11,10 @@ plan→PAYLOAD_COMMITTED→COMPLETE 三段，payload_id/complete_evidence_id 按
 ``checkpoint_matches_snapshot`` 绑定快照身份——缺任一段
 ``SnapshotReadService.read`` 都对该快照 fail-closed。
 
+声明文件随 ``DITTO_CONFIG_ROOT`` 定位（与容器同一运行时配置根契约，不读
+脚本自身 checkout）；响应元数据只含内容无关字段——同内容重跑跨 checkout
+幂等，已存在快照跳过追加、只补齐 lifecycle 证据。
+
 Usage::
 
     DITTO_CONFIG_ROOT=... DITTO_STATE_ROOT=... uv run --no-sync python \\
@@ -20,6 +24,7 @@ Usage::
 from __future__ import annotations
 
 import hashlib
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -39,6 +44,7 @@ from ditto_data.catalog.snapshot_completion import snapshot_completed
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotDraft,
+    ProviderSnapshotReader,
     ProviderSnapshotWriter,
 )
 from ditto_data.ingestion.partition_state import (
@@ -49,12 +55,45 @@ from ditto_data.ingestion.partition_state import (
 )
 from ditto_data.sources.etf_share_conversions import EtfShareConversionsConfigSource
 
+_DECLARATION_RELPATH = "config/default/etf_share_conversions.json"
+# 留存收据声明的请求窗=维护者确认地平（confirmed_at），非帧内事件极值；
+# 帧内日期越窗即响亮失败，常量随声明演进由维护者同笔更新。
+_REQUEST_START = "2005-01-01"
+_REQUEST_END = "2026-11-12"
+
+
+def _declaration_path() -> Path:
+    """Resolve the declaration under the runtime config root (fail closed)."""
+    config_root = os.environ.get("DITTO_CONFIG_ROOT")
+    if not config_root:
+        raise SystemExit(
+            "DITTO_CONFIG_ROOT is required; the declaration lives under its "
+            + _DECLARATION_RELPATH
+        )
+    return Path(config_root) / _DECLARATION_RELPATH
+
+
+def _validate_request_window(frame: pl.DataFrame) -> None:
+    """Refuse declarations whose event dates fall outside the declared window."""
+    for column in ("announcement_date", "effective_date"):
+        lo, hi = frame[column].min(), frame[column].max()
+        if (
+            not isinstance(lo, str)
+            or not isinstance(hi, str)
+            or lo < _REQUEST_START
+            or hi > _REQUEST_END
+        ):
+            raise SystemExit(
+                f"declaration {column} falls outside the retained request "
+                + f"window {_REQUEST_START}..{_REQUEST_END}; bump the window "
+                + "constants alongside the declaration change"
+            )
+
 
 def _declaration_snapshot(
     frame: pl.DataFrame,
     *,
     payload: ProviderPayloadArtifact,
-    declaration_path: Path,
     now: datetime,
 ) -> ProviderSnapshot:
     """Build the retained snapshot from the payload's own content identity."""
@@ -62,11 +101,9 @@ def _declaration_snapshot(
         ProviderSnapshotDraft(
             dataset_id="etf_share_conversions",
             source="config",
-            request_start="2005-01-01",
-            request_end="2026-11-12",
+            request_start=_REQUEST_START,
+            request_end=_REQUEST_END,
             schema_version="config.etf_share_conversions.v1",
-            # 响应元数据不得携带易变字段：同内容重跑走 append_snapshot 的
-            # 幂等路径，任何随时钟变化的值都会触发不可变快照冲突。
             checksum=payload.checksum,
             canonical_asset=DataAssetRef(
                 dataset_id="etf_share_conversions",
@@ -74,9 +111,10 @@ def _declaration_snapshot(
                 partition_keys=(),
             ),
             request_parameters_hash=hashlib.sha256(
-                b"config/default/etf_share_conversions.json:"
-                + payload.checksum.encode()
+                _DECLARATION_RELPATH.encode() + b":" + payload.checksum.encode()
             ).hexdigest(),
+            # 响应元数据不得携带易变或环境相关字段（绝对路径、时钟值）：
+            # 同内容重跑必须跨 checkout 幂等。
             response_metadata=(
                 ("snapshot_layer", "normalized_provider_payload"),
                 (
@@ -85,7 +123,6 @@ def _declaration_snapshot(
                     + "docs/evidence/etf-share-conversions-762.md and "
                     + "docs/evidence/research-2014-766-768/README.md",
                 ),
-                ("declaration_path", str(declaration_path)),
             ),
             row_count=payload.row_count,
             payload_uri=payload.uri,
@@ -154,19 +191,24 @@ def _record_lifecycle(
 
 def main() -> int:
     """Retain today's declaration file as one config receipt (idempotent)."""
-    config_root = Path(__file__).resolve().parents[2]
-    declaration = config_root / "config" / "default" / "etf_share_conversions.json"
-    frame = EtfShareConversionsConfigSource(declaration).fetch_etf_share_conversions()
+    frame = EtfShareConversionsConfigSource(
+        _declaration_path()
+    ).fetch_etf_share_conversions()
+    _validate_request_window(frame)
     now = datetime.now(UTC)
     container = make_app_container()
     try:
         payload = container.get(ProviderPayloadWriter).retain_payload(
             dataset_id="etf_share_conversions", source="config", payload=frame
         )
-        snapshot = _declaration_snapshot(
-            frame, payload=payload, declaration_path=declaration, now=now
-        )
-        container.get(ProviderSnapshotWriter).append_snapshot(snapshot)
+        snapshot = _declaration_snapshot(frame, payload=payload, now=now)
+        snapshots = container.get(ProviderSnapshotReader)
+        # 同内容已留存（身份=内容派生）：跳过追加、只补齐 lifecycle——
+        # 兼容存量行的旧式标注差异（如绝对路径 declaration_path），不重写
+        # 不可变行，也不让幂等重跑炸在冲突上。
+        retained = snapshots.get_snapshot(snapshot.snapshot_id) is None
+        if retained:
+            container.get(ProviderSnapshotWriter).append_snapshot(snapshot)
         _record_lifecycle(
             reader=container.get(PartitionLifecycleReader),
             writer=container.get(PartitionLifecycleWriter),
@@ -183,6 +225,7 @@ def main() -> int:
         "rows": payload.row_count,
         "checksum": payload.checksum,
         "retained_at": now.isoformat(),
+        "snapshot_previously_retained": not retained,
     }
     print(orjson.dumps(summary).decode())
     return 0

@@ -45,6 +45,29 @@ etf_share_conversions 的 canonical 写入语义，而该数据集只有留存�
   510210 2021-01-26 跳变未触发（守卫按参与日集评估，当日两策略不参与 510210），
   实测精确化已记入 README 阻断第 2 条。
 
+## 三轴评审记录（2026-11-14）
+
+- **Standards/Spec 两轴**（fresh subagent）：无硬违规；三个 judgment call 已清偿——
+  chunk_id 复用 `ingestion_partition_id` 权威实现（值与真实根已写行逐字节一致）、
+  real-runs.json 尾行换行恢复、测试冗余别名删除。
+- **对抗正确性轴**（fresh subagent）：三项发现，一次批量修复——
+  - **F1（Medium）多 worktree 同内容重跑冲突**：response_metadata 嵌入脚本自身
+    checkout 的绝对路径，同内容从另一 checkout 重跑必触发不可变快照冲突。修复：
+    声明文件改随 `DITTO_CONFIG_ROOT` 定位（与容器同契约，消除 workspace 级
+    backdoor）、metadata 去 declaration_path（request_parameters_hash 已钉相对
+    路径+内容）、已存在同身份快照跳过追加只补 lifecycle（summary 报
+    `snapshot_previously_retained`）。真实根对存量 a2c118a8 行复跑验证：
+    exit 0、行数不变（2 快照/1 checkpoint）。
+  - **F2（Low）请求窗常量陈旧无守卫**：帧内事件日期越窗时收据 silently 谎报
+    覆盖。修复：`_validate_request_window` 对 announcement/effective 日期越窗
+    响亮失败，常量随声明演进同笔更新（窗口语义=维护者确认地平，非帧内极值）。
+  - **F3（Low）演进/断点续跑缺测试**：补 `test_declaration_evolution_retains_
+    new_readable_snapshot`（声明演进 → 新快照+新分区、新旧都经 read() 全门
+    可读）。断点续跑经代码路径核clean（plan 守卫+同阶段幂等推进）。
+  - 对抗轴同时确认 clean：空声明 fail-closed 前置、四段写入任意崩溃点收敛、
+    双 COMPLETE 行消费者按快照绑定无混淆、chunk_id 无碰撞空间、UTC 时间单点
+    采样与截断门同侧一致、旧快照 2de2edd7 对 frozen_at≥2026-11-14 永不被选中。
+
 ## Acceptance criteria
 
 - [x] 手动留存路径补写与正式摄取链等价的 lifecycle 证据（plan→PAYLOAD_COMMITTED→COMPLETE，
