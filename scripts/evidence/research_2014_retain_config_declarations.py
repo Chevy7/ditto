@@ -25,6 +25,9 @@ from pathlib import Path
 
 import orjson
 import polars as pl
+from ditto_application.processes.ingestion.ingestion_evidence import (
+    ingestion_partition_id,
+)
 from ditto_apps.registry.container import make_app_container
 from ditto_data.catalog import DataAssetRef
 from ditto_data.catalog.provider_payload import (
@@ -103,15 +106,20 @@ def _record_lifecycle(
 ) -> None:
     """Advance the manual retention partition with formal-chain binding strength.
 
-    chunk_id 钉住载荷 checksum：声明文件演进产生新内容身份时落为新分区
-    而不是与既有 checkpoint 冲突（正式链同场景走 revision 路径，手动
-    路径无历史包袱，直接以内容为键）。
+    chunk_id 复用正式链 ``ingestion_partition_id`` 命名并钉住载荷 checksum：
+    声明文件演进产生新内容身份时落为新分区而不是与既有 checkpoint 冲突
+    （正式链同场景走 revision 路径，手动路径无历史包袱，直接以内容为键）。
     """
     if snapshot_completed(snapshot, reader):
         return
     chunk_id = (
-        f"partition:{snapshot.source}:{snapshot.dataset_id}:"
-        f"{snapshot.request_start}:{snapshot.request_end}:{snapshot.checksum}"
+        ingestion_partition_id(
+            source=snapshot.source,
+            dataset=snapshot.dataset_id,
+            start=snapshot.request_start,
+            end=snapshot.request_end,
+        )
+        + f":{snapshot.checksum}"
     )
     if reader.get_checkpoint(chunk_id) is None:
         writer.plan_partition(
