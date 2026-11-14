@@ -80,4 +80,5 @@ class TestDefaultConfigPaths:
             "dividend_per_share",
             "div_proc",
             "report_date",
+            "implementation_date",
         }
