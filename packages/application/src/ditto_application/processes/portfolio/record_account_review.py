@@ -70,20 +70,30 @@ class RecordAccountPeriodReview:
         )
         evidence_ids = _evidence_ids(request.evidence_ids)
         self._require_saved_judgment_evidence(evidence_ids)
-        view = self._factory.create(
-            AccountPeriodReviewMaterial(
-                account_kind=account_kind,
-                account_id=account_id,
-                start_date=start_date,
-                end_date=end_date,
-                judgment=_text(request.judgment, field_name="judgment"),
-                deviation=_text(request.deviation, field_name="deviation"),
-                improvement=_text(request.improvement, field_name="improvement"),
-                created_at=self._clock(),
-                evidence_ids=evidence_ids,
-                session_id=session_id,
+        try:
+            view = self._factory.create(
+                AccountPeriodReviewMaterial(
+                    account_kind=account_kind,
+                    account_id=account_id,
+                    start_date=start_date,
+                    end_date=end_date,
+                    judgment=_text(request.judgment, field_name="judgment"),
+                    deviation=_text(request.deviation, field_name="deviation"),
+                    improvement=_text(request.improvement, field_name="improvement"),
+                    created_at=self._clock(),
+                    evidence_ids=evidence_ids,
+                    session_id=session_id,
+                )
             )
-        )
+        except ValueError as exc:
+            # 领域身份校验失败按 422 语义透出，不冒充服务端故障（票 local-010）。
+            raise AppCommandError(
+                str(exc),
+                details={
+                    "code": "ACCOUNT_REVIEW_INVALID",
+                    "reason": "evidence_identity_invalid",
+                },
+            ) from exc
         return self._recorder.save(view)
 
     def _session_reference(

@@ -93,7 +93,7 @@ def _body(saved_judgment_id: str = _SAVED_JUDGMENT_ID) -> dict[str, object]:
         "start_date": "2026-03-02",
         "end_date": "2026-03-04",
         "session_id": "cmp-live-paper-main-session",
-        "evidence_ids": ["paper-history:sha256:abc123", saved_judgment_id],
+        "evidence_ids": ["paper-history:sha256:" + "a" * 64, saved_judgment_id],
         "judgment": "区间两连阳来自 600519 提价, 与信号假设一致",
         "deviation": "510300 缺价日暴露了缺口, 期间少一个可估值点",
         "improvement": "次日先核对快照覆盖再下结论",
@@ -110,7 +110,7 @@ def test_http_review_record_reopen_and_window_freeze(tmp_path: Path) -> None:
             data = created.json()["data"]
             assert data["review_id"].startswith("account-review:sha256:")
             assert data["evidence_ids"] == [
-                "paper-history:sha256:abc123",
+                "paper-history:sha256:" + "a" * 64,
                 saved_judgment_id,
             ]
             # Exact replay is an idempotent no-op (content addressing).
@@ -183,6 +183,23 @@ def test_http_review_rejects_invalid_windows_and_texts(tmp_path: Path) -> None:
                 json={**_body(saved_judgment_id), "evidence_ids": ["a", "a"]},
             )
             assert duplicate_evidence.status_code == 422
+            # 伪造/未知族证据身份按 422 拒绝，不静默保存（票 local-010）。
+            forged_identity = web.post(
+                "/api/v1/portfolio/reviews",
+                json={
+                    **_body(saved_judgment_id),
+                    "evidence_ids": ["my-note:observations"],
+                },
+            )
+            assert forged_identity.status_code == 422, forged_identity.text
+            truncated_digest = web.post(
+                "/api/v1/portfolio/reviews",
+                json={
+                    **_body(saved_judgment_id),
+                    "evidence_ids": ["paper-history:sha256:abc123"],
+                },
+            )
+            assert truncated_digest.status_code == 422, truncated_digest.text
             non_paper_session = web.post(
                 "/api/v1/portfolio/reviews",
                 json={
@@ -238,7 +255,7 @@ def test_http_review_accepts_manual_and_model_windows(tmp_path: Path) -> None:
                         "start_date": "2026-03-02",
                         "end_date": "2026-03-04",
                         "session_id": None,
-                        "evidence_ids": [f"{kind}-history:sha256:x"],
+                        "evidence_ids": [f"{kind}-history:sha256:" + "f" * 64],
                         "judgment": "窗口判断",
                         "deviation": "窗口偏差",
                         "improvement": "窗口改进",
