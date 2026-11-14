@@ -156,3 +156,44 @@ def test_many_overlapping_ranged_windows_resolve_freshest_per_row() -> None:
         fresh.snapshot_id,
         None,
     ]
+
+
+@pytest.mark.unit
+def test_ranged_pairs_overflow_falls_back_to_single_window_rewrite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """溢出路径（票 local-026b）：pairs 预算超限时逐窗列式重写，与批量
+    路径输出逐位一致（wildcard 月度回补窗形态的内存护栏）。"""
+    import ditto_application.builders.data_provider as provider
+
+    wildcard_stale = _snapshot(
+        checksum="6" * 32,
+        created_at=_RECEIPT,
+        ticker=None,
+        row_count=4000,
+    )
+    wildcard_fresh = _snapshot(
+        checksum="7" * 32,
+        created_at=_RECEIPT + timedelta(seconds=3),
+        ticker=None,
+        row_count=4100,
+    )
+    grid = pl.DataFrame(
+        {
+            "trade_date": [date(2015, 6, 9), date(2024, 7, 11)],
+            "source_ticker": ["000001.SZ", "688001.SH"],
+            "source": ["tushare"] * 2,
+        }
+    )
+    batched = provider.resolve_frozen_snapshot_rows(
+        grid, (wildcard_stale, wildcard_fresh)
+    )
+    monkeypatch.setattr(provider, "_RANGED_PAIR_BUDGET_ROWS", 1)
+    overflowed = provider.resolve_frozen_snapshot_rows(
+        grid, (wildcard_stale, wildcard_fresh)
+    )
+    assert batched["source_snapshot_id"].to_list() == [
+        wildcard_fresh.snapshot_id,
+        wildcard_fresh.snapshot_id,
+    ]
+    assert overflowed.equals(batched)
