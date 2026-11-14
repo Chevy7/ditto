@@ -111,6 +111,10 @@
 | 767 | seed_etf_industry_rotation | `ba7ef9ee…` | failed：`incomplete retained etf_dividend coverage: 2005-02-23..2026-11-11`（补证前首请求，随后完成分红补证） |
 | 767 | seed_etf_industry_rotation | `f294f12e…` | failed：`unknown/invalid distribution facts or tax regime`（补证后；13 成员+431 来源已冻结，阻断于下述单行事实） |
 | 768 | seed_etf_trend_swing | `70fa6b07…` | failed：同上（443 来源已冻结） |
+| 767 | seed_etf_industry_rotation | `806e1854…` | failed：`provider snapshot has no COMPLETE checkpoint`（local-001 后重提；分红全段通过，阻断于声明快照 lifecycle 缺口，即票 local-012） |
+| 768 | seed_etf_trend_swing | `9f304c6c…` | failed：同上（同池同因） |
+| 767 | seed_etf_industry_rotation | `d82b8009…` | failed：`corporate action requires cash/share accounting: 2001453 2022-09-05`（票 local-012 修复并真实根补齐后重提：freeze_share_conversions 首次完整通过，阻断推进到回放期 512100 合并折算，见阻断第 2 条） |
+| 768 | seed_etf_trend_swing | `e697fc6b…` | failed：同上（freeze_share_conversions 完整通过后阻断于同一 512100 事实） |
 
 ### 真实运行阻断（逐条精确，非整段拒绝）
 
@@ -126,12 +130,19 @@
    公告权威裁决策略。**票 local-003 已裁决**（2026-11-14）：源因子编码的是价格连续性比例
    （前收/除权参考价），楔子=事件日溢价/折价（510210 +0.46%、512100 −0.92%）；探源确认
    上游未更正；见 [ADR 0016](../../../adr/0016-etf-conversion-source-conflict-adjudication.md)。
+   **local-012 后实测精确化**（2026-11-14，run `d82b8009…`/`e697fc6b…`）：两策略重提均越过
+   冻结、阻断于 512100（instrument 2001453）2022-09-05 源编码 0.3622 未声明跳变；510210
+   2021-01-26 跳变（源 5.024）未触发——该守卫按参与日集评估（ordinary_backtest
+   participation），两策略当日均不参与 510210，故首个实测阻断日为 2022-09-05。
 3. **因子精度容差（若到达将阻断在 2021-04-12）**：159901 ×2.0 拆分已按公告如实声明，
    但源 fund_adj 1.0307→2.0612 与 ×2 差 2 个四位量子（引擎容差 0.00015）。
    **票 local-003 已实现**（2026-11-14）：ShareConversion 增 factor_drift_quanta（按声明
    逐条、默认 0 行为不变），声明文件 159901 条目带 drift=2；见
    [ADR 0017](../../../adr/0017-etf-share-conversion-drift-and-odd-lot-accounting.md)。
-   真实根声明快照重提依赖票 local-012。
+   真实根声明快照重提依赖票 local-012。**local-012 已收口**（2026-11-14）：留存脚本
+   checksum/schema 指纹改取自载荷本身并补写 lifecycle COMPLETE 三段，真实根新快照
+   `snapshot:config:etf_share_conversions:sha256:a2c118a8…` 经 `SnapshotReadService.read`
+   全门读出，#767/#768 重提已越过 freeze_share_conversions。
 4. **碎份会计（条件性，2015-04-15）**：510500 ×0.28032483 折算已声明；百份整数倍持仓
    换算非整数。**票 local-003 已实现**（2026-11-14）：上交所结果公告原文「折算后的基金
    份额计算至整数位（小数部分舍去，舍去部分计入基金财产）」——无持有人现金腿；引擎实现
