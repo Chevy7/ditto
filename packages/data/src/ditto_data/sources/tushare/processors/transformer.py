@@ -214,6 +214,15 @@ class TushareDataTransformer:
                 return column_types.get(root_names[0], pl.String)
         except Exception as e:
             logger.debug("Failed to infer column type from expression", error=str(e))
+        # 无根名的类型化字面量（如 dividend_yield 的 pl.lit(None, dtype=
+        # pl.Float64)）此前回落 String，空申报史帧被 DQ type_check 误判
+        # （local-013）；对空帧求值一次取回声明类型。
+        try:
+            schema = pl.DataFrame().select(expr).schema
+            if len(schema) == 1:
+                return next(iter(schema.values())).base_type()
+        except Exception as e:
+            logger.debug("Failed to evaluate computed column type", error=str(e))
         return pl.String
 
     @staticmethod

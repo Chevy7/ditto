@@ -8,9 +8,15 @@ technical:
     columns: [source_ticker, knowledge_date]
     message: "源代码和公告日不能为空；预案阶段除权日允许为空"
 
+  # 分红年度（end_date→report_date）入键（local-013）：源端存在仅分红年度
+  # 一列分歧的同公告行（全历史重采实测 000033/000035/000155 三例：金额/
+  # 日期/进度全同、纯送转零现金、分红年度一行偏移）；canonical 事实键
+  # (instrument_id, ex_date, effective_from) 与消费端 facts 收敛均不双记。
+  # 对齐 corporate_actions 加列先例（#561）；同键不同值的真版本分歧仍由
+  # 此规则 fail-closed。
   - rule: unique
-    columns: [source_ticker, knowledge_date, ex_dividend_date, dividend_per_share, div_proc]
-    message: "分红公告业务行 (source_ticker, knowledge_date, ex_dividend_date, dividend_per_share, div_proc) 重复"
+    columns: [source_ticker, knowledge_date, ex_dividend_date, dividend_per_share, div_proc, report_date]
+    message: "分红公告业务行 (source_ticker, knowledge_date, ex_dividend_date, dividend_per_share, div_proc, report_date) 重复"
 
   - rule: type_check
     columns:

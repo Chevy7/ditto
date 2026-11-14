@@ -458,3 +458,61 @@ def test_empty_distribution_history_retains_exact_readable_source(tmp_path, mock
     assert restored.is_empty()
     assert restored.schema == frame.schema
     assert snapshot.source_ticker_scope == frozenset({"159915.SZ"})
+
+
+def test_empty_stock_dividend_history_retains_exact_readable_source(tmp_path, mocker):
+    """股票 dividend 空申报史与 etf_dividend 同语义（local-013）.
+
+    零分红成员（如近年上市无分红标的）的全历史空响应必须保留可读载荷：
+    零行观察（payload 未留存）在冻结层不可消费，会把「从未分红」误判为
+    覆盖缺证，#766 dividend 冻结门无法越过。
+    """
+    from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
+    from ditto_data.sources.tushare.processors.mappings.capital import DIVIDEND_MAPPING
+    from ditto_data.sources.tushare.processors.transformer import TushareDataTransformer
+
+    dataset = "dividend"
+    frame = TushareDataTransformer.transform(pl.DataFrame(), dataset, DIVIDEND_MAPPING)
+    # 空帧 schema 必须与非空路径同型：dividend_yield 是无根名的类型化字面量
+    # 计算列，推断回落 String 会被 DQ type_check 误判（local-013 根因）。
+    assert frame.schema["dividend_yield"] == pl.Float64
+    assert frame.schema["ex_dividend_date"] == pl.Date
+    writer = mocker.Mock(spec=IngestionDataWriter)
+    writer.write_data.return_value = WriteResult(
+        file_path=f"{dataset}/2014",
+        checksum="empty-canonical",
+        rows_written=0,
+        rows_total=0,
+        blocked=False,
+    )
+    committer = mocker.Mock(spec=IngestionEvidenceCommitter)
+    committer.commit.return_value = EvidenceCommitOutcome(
+        chunk_id="dividend-empty", completed=True
+    )
+    checker = mocker.Mock(spec=QualityCheckerProtocol)
+    checker.handle.return_value = (frame, False)
+    payloads = FilesystemProviderPayloadStore(tmp_path)
+    result = _process_fetched_data_by_instrument(
+        frame,
+        dataset,
+        "301999.SZ",
+        InstrumentIngestParams(
+            instrument_id=301999, start_date="1970-01-01", end_date="2026-11-14"
+        ),
+        ctx=InstrumentPostIngestContext(
+            result_handler=IngestionResultHandler(None, "tushare"),
+            data_writer=writer,
+            source_name="tushare",
+            quality_checker=checker,
+            evidence_committer=committer,
+            provider_payload_writer=payloads,
+        ),
+    )
+    assert result.status == "success"
+    snapshot = committer.commit.call_args.args[0].provider_snapshot
+    assert snapshot.payload_retained
+    intent = committer.prepare_payload_write.call_args.args[0]
+    restored = payloads.read_payload(intent.payload)
+    assert restored.is_empty()
+    assert restored.schema == frame.schema
+    assert snapshot.source_ticker_scope == frozenset({"301999.SZ"})
