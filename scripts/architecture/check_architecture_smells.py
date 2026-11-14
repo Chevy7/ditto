@@ -304,6 +304,7 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         path="apps/backend/src/ditto_apps/registry/account_review.py",
         allowed_modules=frozenset(
             {
+                "ditto_analysis.errors",
                 "ditto_analysis.research.reviews",
                 "ditto_analysis.storage.sqlite.research",
             }
