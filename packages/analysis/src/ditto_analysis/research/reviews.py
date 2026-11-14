@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import cast
@@ -14,6 +15,25 @@ __all__ = ["AccountPeriodReview"]
 _SCHEMA_VERSION = 1
 
 _ACCOUNT_KINDS = frozenset({"manual", "paper", "model"})
+
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+# 已知证据身份族（票 local-010）：保存与重开都按族做格式校验，伪造/截断/
+# 未知前缀的身份 fail-closed。逐族边界：research-judgment 有持久存储，存在性
+# 由保存路径额外校验；manual/paper/model-history 是确定性重放身份、无持久行
+# 可查；selection-run/research-run 的存储读取口未接入复盘链。后五族按「引用
+# 方负责真实性」保留格式校验边界（不可存在性校验）。
+# shortcut: 复盘功能 2026-11-13 落 main、次日本校验收敛；升级时点真实库
+# account_period_review 零行（已核），族外「历史合法」存量行不存在。若未来
+# 放开族清单或长时间窗口后再收紧，须先做存量迁移而非靠 decode 拒收。
+_EVIDENCE_SHA256_PREFIXES = (
+    "research-judgment:sha256:",
+    "manual-history:sha256:",
+    "paper-history:sha256:",
+    "model-history:sha256:",
+    "selection-run:sha256:",
+)
+_EVIDENCE_BARE_HEX_PREFIX = "research-run-"
 
 
 def _text(value: object, *, field_name: str) -> str:
@@ -48,11 +68,34 @@ def _session_id(value: object) -> str | None:
     return value
 
 
+def _evidence_identity(value: str) -> str:
+    """Validate one evidence identity against its known family format."""
+    for prefix in (*_EVIDENCE_SHA256_PREFIXES, _EVIDENCE_BARE_HEX_PREFIX):
+        if value.startswith(prefix):
+            digest = value[len(prefix) :]
+            if _SHA256_HEX.fullmatch(digest) is None:
+                raise ValueError(
+                    "evidence identity"
+                    f" {prefix}… requires a full sha256 digest: {value}"
+                )
+            return value
+    families = ", ".join(
+        f"{prefix}<64hex>"
+        for prefix in (*_EVIDENCE_SHA256_PREFIXES, _EVIDENCE_BARE_HEX_PREFIX)
+    )
+    raise ValueError(
+        f"evidence identity must match a known family ({families}): {value}"
+    )
+
+
 def _evidence_ids(values: object) -> tuple[str, ...]:
     if not isinstance(values, tuple) or not values:
         raise ValueError("evidence_ids must be a non-empty tuple")
     raw_values = cast("tuple[object, ...]", values)
-    ids = tuple(_text(item, field_name="evidence identity") for item in raw_values)
+    ids = tuple(
+        _evidence_identity(_text(item, field_name="evidence identity"))
+        for item in raw_values
+    )
     if len(set(ids)) != len(ids):
         raise ValueError("evidence_ids must reference unique evidence")
     return ids

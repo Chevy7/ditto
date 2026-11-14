@@ -70,20 +70,34 @@ class RecordAccountPeriodReview:
         )
         evidence_ids = _evidence_ids(request.evidence_ids)
         self._require_saved_judgment_evidence(evidence_ids)
-        view = self._factory.create(
-            AccountPeriodReviewMaterial(
-                account_kind=account_kind,
-                account_id=account_id,
-                start_date=start_date,
-                end_date=end_date,
-                judgment=_text(request.judgment, field_name="judgment"),
-                deviation=_text(request.deviation, field_name="deviation"),
-                improvement=_text(request.improvement, field_name="improvement"),
-                created_at=self._clock(),
-                evidence_ids=evidence_ids,
-                session_id=session_id,
+        judgment = _text(request.judgment, field_name="judgment")
+        deviation = _text(request.deviation, field_name="deviation")
+        improvement = _text(request.improvement, field_name="improvement")
+        try:
+            view = self._factory.create(
+                AccountPeriodReviewMaterial(
+                    account_kind=account_kind,
+                    account_id=account_id,
+                    start_date=start_date,
+                    end_date=end_date,
+                    judgment=judgment,
+                    deviation=deviation,
+                    improvement=improvement,
+                    created_at=self._clock(),
+                    evidence_ids=evidence_ids,
+                    session_id=session_id,
+                )
             )
-        )
+        except ValueError as exc:
+            # 到达领域校验的只剩域内材质拒绝（当前=证据身份族格式）：
+            # 按 422 语义透出原文，不冒充服务端故障（票 local-010）。
+            raise AppCommandError(
+                str(exc),
+                details={
+                    "code": "ACCOUNT_REVIEW_INVALID",
+                    "reason": "review_material_invalid",
+                },
+            ) from exc
         return self._recorder.save(view)
 
     def _session_reference(

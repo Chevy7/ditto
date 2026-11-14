@@ -327,6 +327,10 @@ def test_paper_routes_complete_local_workflow(
     assert session.data.session.status == "running"
     assert execution.data.status == "created"
     assert execution.data.reason == reason
+    # 回执逐单回显行情快照来源（票 local-005）：读侧血统标注以此为准。
+    assert execution.data.market_source == "tushare"
+    assert replay.data.market_source == "tushare"
+    assert read.data.executions[0].market_source == "tushare"
     assert (execution.data.fill is not None) == (reason is None)
     assert (execution.data.ledger_event_id is not None) == (reason is None)
     assert ledger.data.account.account_kind == "paper"

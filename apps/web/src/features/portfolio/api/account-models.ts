@@ -598,6 +598,8 @@ export interface PaperExecutionReceipt {
 	readonly fill: PaperFill | null;
 	readonly idempotency_key: string;
 	readonly ledger_event_id: string | null;
+	/** 逐单行情快照来源（票 local-005）：operator-snapshot=人工给定；其余=受管行情源。 */
+	readonly market_source: string;
 	readonly order_id: string;
 	readonly order_status: PaperOrderStatus;
 	readonly reality_status: PaperRealityStatus;

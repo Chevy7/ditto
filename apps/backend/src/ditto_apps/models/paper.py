@@ -386,6 +386,9 @@ class PaperExecutionReceiptResponse(BaseModel):
     order_status: str
     reality_status: str
     reason: str | None
+    # 逐单行情快照来源（票 local-005）：operator-snapshot=人工给定，
+    # 其余=受管行情源标识；回执以事实回显请求 market.source。
+    market_source: str
     fill: PaperFillResponse | None
     ledger_event_id: str | None
 
@@ -406,6 +409,7 @@ class PaperExecutionReceiptResponse(BaseModel):
             order_status=info.order_status,
             reality_status=info.reality_status,
             reason=info.reason,
+            market_source=info.market_source,
             fill=(
                 PaperFillResponse.model_validate(info.fill)
                 if info.fill is not None

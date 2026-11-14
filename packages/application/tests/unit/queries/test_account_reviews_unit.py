@@ -45,7 +45,7 @@ _VIEWS = (
         deviation="510300 缺价日暴露缺口",
         improvement="次日先核对快照覆盖",
         created_at=_CREATED,
-        evidence_ids=("paper-history:sha256:abc",),
+        evidence_ids=("paper-history:sha256:" + "c" * 64,),
         session_id="cmp-live-paper-main-session",
     ),
     _StubView(
@@ -58,7 +58,7 @@ _VIEWS = (
         deviation="费用录入晚一天",
         improvement="当日盘后立即记账",
         created_at=datetime(2026, 11, 11, 15, 5, tzinfo=UTC),
-        evidence_ids=("manual-history:sha256:def", "run-xyz"),
+        evidence_ids=("manual-history:sha256:" + "d" * 64, "research-run-" + "e" * 64),
     ),
 )
 
@@ -81,7 +81,7 @@ def test_get_returns_one_exact_review() -> None:
 
     assert isinstance(view, _StubView)
     assert view.session_id == "cmp-live-paper-main-session"
-    assert view.evidence_ids == ("paper-history:sha256:abc",)
+    assert view.evidence_ids == ("paper-history:sha256:" + "c" * 64,)
 
 
 def test_get_raises_a_typed_error_for_unknown_reviews() -> None:

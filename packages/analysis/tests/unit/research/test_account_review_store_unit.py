@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -30,7 +31,7 @@ def _review(**overrides: object) -> AccountPeriodReview:
         deviation="510300 缺价日暴露了缺口, 期间少一个可估值点",
         improvement="次日先核对快照覆盖再下结论",
         created_at=_CREATED,
-        evidence_ids=("paper-history:sha256:abc123",),
+        evidence_ids=("paper-history:sha256:" + "a" * 64,),
         session_id="cmp-live-paper-main-session",
     )
     return replace(baseline, **overrides)
@@ -169,6 +170,78 @@ def test_save_rejects_a_row_that_breaks_content_addressing(
         store.get(review.review_id)
 
 
+def test_reopen_fails_closed_on_a_poisoned_evidence_identity(
+    store: SQLiteAccountPeriodReviewStore,
+) -> None:
+    """伪造/未知族证据身份的存量行在重开与列表读取时明确报错（票 local-010）。"""
+    review = _review()
+    store.save(review)
+    poisoned = _review(judgment="被注入自由文本身份的正文")
+    # 保持 review_id 一致仅定位行：decode 在身份比对前先按族校验证据身份。
+    store._sqlite_client.execute(
+        "UPDATE account_period_review SET payload_json = ? WHERE review_id = ?",
+        (
+            orjson.dumps(
+                {
+                    **poisoned.canonical_payload,
+                    "evidence_ids": ["my-note:observations"],
+                    "created_at": "2026-11-10T15:05:00Z",
+                }
+            ).decode(),
+            review.review_id,
+        ),
+    )
+    store._sqlite_client.commit()
+
+    with pytest.raises(AccountPeriodReviewIntegrityError):
+        store.get(review.review_id)
+    with pytest.raises(AccountPeriodReviewIntegrityError):
+        store.list_recent(limit=10)
+
+
+def test_legacy_free_text_evidence_row_fails_closed_on_decode(
+    store: SQLiteAccountPeriodReviewStore,
+) -> None:
+    """旧校验窗口（功能落地次日即收敛）写入的自洽自由文本证据行：重开拒收。
+
+    升级时点真实库零复盘行（reviews.py shortcut 留档）；本测试钉死该语义——
+    族外「历史合法」行不做静默迁移或跳行，按内容校验 fail-closed。
+    """
+    legacy_payload = {
+        "schema_version": 1,
+        "account_kind": "paper",
+        "account_id": "cmp-live-paper-main",
+        "start_date": "2026-03-02",
+        "end_date": "2026-03-04",
+        "evidence_ids": ["run-xyz"],
+        "judgment": "旧窗口写入的自由文本证据",
+        "deviation": "窗口偏差",
+        "improvement": "窗口改进",
+        "session_id": "cmp-live-paper-main-session",
+    }
+    digest = hashlib.sha256(
+        orjson.dumps(legacy_payload, option=orjson.OPT_SORT_KEYS)
+    ).hexdigest()
+    legacy_id = f"account-review:sha256:{digest}"
+    store._sqlite_client.execute(
+        "INSERT INTO account_period_review"
+        " (review_id, created_at, payload_json) VALUES (?, ?, ?)",
+        (
+            legacy_id,
+            "2026-11-13T16:05:00",
+            orjson.dumps(
+                {**legacy_payload, "created_at": "2026-11-13T16:05:00Z"}
+            ).decode(),
+        ),
+    )
+    store._sqlite_client.commit()
+
+    with pytest.raises(AccountPeriodReviewIntegrityError):
+        store.get(legacy_id)
+    with pytest.raises(AccountPeriodReviewIntegrityError):
+        store.list_recent(limit=10)
+
+
 def test_session_reference_rides_in_the_content_addressed_payload() -> None:
     without = _review(
         account_kind="manual", account_id="cmp-live-manual", session_id=None
@@ -184,19 +257,35 @@ def test_session_reference_rides_in_the_content_addressed_payload() -> None:
 def test_cited_evidence_order_is_preserved_for_the_reader() -> None:
     review = _review(
         evidence_ids=(
-            "paper-history:sha256:second",
+            "paper-history:sha256:" + "2" * 64,
             "research-judgment:sha256:" + "1" * 64,
         )
     )
 
     assert review.evidence_ids == (
-        "paper-history:sha256:second",
+        "paper-history:sha256:" + "2" * 64,
         "research-judgment:sha256:" + "1" * 64,
     )
     assert review.canonical_payload["evidence_ids"] == [
-        "paper-history:sha256:second",
+        "paper-history:sha256:" + "2" * 64,
         "research-judgment:sha256:" + "1" * 64,
     ]
+
+
+def test_review_accepts_every_known_evidence_family() -> None:
+    """已知六族身份全部可引用：三 history、judgment、selection-run、research-run。"""
+    review = _review(
+        evidence_ids=(
+            "manual-history:sha256:" + "3" * 64,
+            "paper-history:sha256:" + "4" * 64,
+            "model-history:sha256:" + "5" * 64,
+            "research-judgment:sha256:" + "6" * 64,
+            "selection-run:sha256:" + "7" * 64,
+            "research-run-" + "8" * 64,
+        )
+    )
+
+    assert len(review.evidence_ids) == 6
 
 
 def test_a_review_survives_a_clean_store_restart(tmp_path: Path) -> None:
@@ -234,6 +323,11 @@ def test_a_review_survives_a_clean_store_restart(tmp_path: Path) -> None:
         lambda: {"evidence_ids": ()},
         lambda: {"evidence_ids": ("a", "a")},
         lambda: {"evidence_ids": (" ",)},
+        lambda: {"evidence_ids": ("paper-history:sha256:abc123",)},  # 截断摘要
+        lambda: {"evidence_ids": ("paper-history:sha256:" + "A" * 64,)},  # 大写
+        lambda: {"evidence_ids": ("research-run-" + "9" * 63,)},  # 裸十六进制短一位
+        lambda: {"evidence_ids": ("run-xyz",)},  # 未知身份族
+        lambda: {"evidence_ids": ("my-note:observations",)},  # 自由文本身份
         lambda: {"judgment": " "},
         lambda: {"deviation": ""},
         lambda: {"improvement": " padded "},

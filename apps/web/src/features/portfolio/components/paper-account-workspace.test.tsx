@@ -46,6 +46,7 @@ const sessionRead: PaperSessionRead = {
 			},
 			idempotency_key: "operate-1",
 			ledger_event_id: "account-event:paper-1",
+			market_source: "operator-snapshot",
 			order_id: "paper-order-1",
 			order_status: "filled",
 			reality_status: "filled",
@@ -58,6 +59,7 @@ const sessionRead: PaperSessionRead = {
 			fill: null,
 			idempotency_key: "operate-2",
 			ledger_event_id: null,
+			market_source: "operator-snapshot",
 			order_id: "paper-order-2",
 			order_status: "submitted",
 			reality_status: "deferred",
@@ -409,9 +411,14 @@ describe("PaperAccountWorkspace", () => {
 	it("labels governed ETF handoff sessions as market-snapshot sourced, never operator-snapshot", async () => {
 		// ETF 交接会话可经配置复盘编辑器深链进入同一工作台；其执行来自行情快照，
 		// 对它声明「人工给定 operator-snapshot」是虚假血统（票 774 correctness）。
+		// 逐单血统按回执 market_source 标注（票 local-005）。
 		const governedRead: PaperSessionRead = {
 			...sessionRead,
 			session: { ...sessionRead.session, strategy_id: "etf-allocation:alloc-1:v1" },
+			executions: sessionRead.executions.map((execution) => ({
+				...execution,
+				market_source: "tushare",
+			})),
 		};
 		server.use(
 			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: governedRead })),
@@ -426,11 +433,77 @@ describe("PaperAccountWorkspace", () => {
 		expect(screen.queryAllByText(/operator-snapshot/u)).toHaveLength(0);
 		expect(screen.getAllByText("ETF 受管交接").length).toBeGreaterThanOrEqual(2);
 		expect(screen.getAllByText(/本会话由 ETF 配置交接链创建/u).length).toBeGreaterThanOrEqual(2);
-		expect(screen.getByText(/快照与规则来自受管行情快照（非人工给定）/u)).toBeInTheDocument();
+		// 逐单血统与检查器声明都以回执 market_source 为准（票 local-005）。
+		expect(screen.getByText(/快照与规则来自受管行情源 tushare（非人工给定）/u)).toBeInTheDocument();
+		expect(screen.getAllByText(/行情源 tushare/u).length).toBeGreaterThanOrEqual(2);
 		// 人工模拟订单对受管会话 fail-closed：提交入口禁用并说明原因。
 		const submit = screen.getByRole("button", { name: "提交模拟订单" });
 		expect(submit).toBeDisabled();
 		expect(screen.getByText(/人工条件模拟订单被服务端拒绝（fail-closed）/u)).toBeInTheDocument();
+	});
+
+	it("uses a neutral summary for a governed session with zero executions", async () => {
+		// 空执行列表不得回退「模拟撮合产物」人工语义（对抗轴 F2）：
+		// 零回执时没有逐单事实可声明，用中性占位。
+		const emptyRead: PaperSessionRead = {
+			...sessionRead,
+			session: { ...sessionRead.session, strategy_id: "etf-allocation:alloc-1:v1" },
+			executions: [],
+		};
+		server.use(
+			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: emptyRead })),
+			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+		);
+		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
+			wrapper: createWrapper(),
+		});
+
+		await screen.findByText("PAPER 模拟账户");
+		expect(screen.getByText(/尚无执行记录；逐单来源将按回执 market\.source 标注。/u)).toBeInTheDocument();
+		expect(screen.queryByText(/模拟撮合产物/u)).not.toBeInTheDocument();
+	});
+
+	it("labels each execution by its own receipt market source in mixed-flow sessions", async () => {
+		// 混流回归（票 local-005 AC3）：逐单血统以回执 market_source 事实为准，
+		// 不再按会话 strategy_id 前缀对整列执行做同一断言。
+		const user = userEvent.setup();
+		const mixedRead: PaperSessionRead = {
+			...sessionRead,
+			executions: [
+				sessionRead.executions[0]!,
+				{
+					...sessionRead.executions[0]!,
+					execution_id: "paper-execution:governed",
+					fill:
+						sessionRead.executions[0]!.fill !== null
+							? { ...sessionRead.executions[0]!.fill, order_id: "paper-order-2" }
+							: null,
+					idempotency_key: "operate-governed",
+					market_source: "fuyao",
+					order_id: "paper-order-2",
+					request_hash: "paper-request:sha256:request-governed",
+				},
+			],
+		};
+		server.use(
+			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: mixedRead })),
+			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+		);
+		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
+			wrapper: createWrapper(),
+		});
+
+		await screen.findByText("PAPER 模拟账户");
+		// 每行按自身回执标注：第一笔人工给定，第二笔受管行情源。
+		expect(screen.getByText("人工给定 operator-snapshot")).toBeInTheDocument();
+		expect(screen.getByText("行情源 fuyao")).toBeInTheDocument();
+		// 列表汇总如实声明混合来源，不选边。
+		expect(screen.getByText(/本会话存在人工给定与受管行情快照混合来源/u)).toBeInTheDocument();
+		// 检查器跟随所选执行的回执：默认选中第一笔（人工给定）。
+		expect(screen.getByText(/快照与规则为人工给定（operator-snapshot/u)).toBeInTheDocument();
+		// 选中第二笔后切换为受管行情源声明。
+		await user.click(screen.getByText("paper-order-2"));
+		expect(screen.getByText(/快照与规则来自受管行情源 fuyao（非人工给定）/u)).toBeInTheDocument();
 	});
 
 	it("binds the order id and idempotency key to the draft lifecycle", async () => {

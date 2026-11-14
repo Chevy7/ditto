@@ -148,7 +148,7 @@ def _request(**overrides: object) -> RecordAccountPeriodReviewRequest:
         "judgment": "区间两连阳来自 600519 提价, 与信号假设一致",
         "deviation": "510300 缺价日暴露了缺口, 期间少一个可估值点",
         "improvement": "次日先核对快照覆盖再下结论",
-        "evidence_ids": ("paper-history:sha256:abc123",),
+        "evidence_ids": ("paper-history:sha256:" + "a" * 64,),
         "session_id": "cmp-live-paper-main-session",
     }
     return RecordAccountPeriodReviewRequest(**{**baseline, **overrides})  # type: ignore[arg-type]
@@ -177,17 +177,46 @@ def test_record_stamps_the_server_clock_and_appends_once() -> None:
     assert factory.materials[0].created_at == _CREATED
     assert recorder.saved == [view]
     assert view.account_kind == "paper"
-    assert view.evidence_ids == ("paper-history:sha256:abc123",)
+    assert view.evidence_ids == ("paper-history:sha256:" + "a" * 64,)
 
 
 def test_record_accepts_saved_judgment_evidence() -> None:
     process, _, _ = _process(_SAVED_JUDGMENT_ID)
 
     view = process.record(
-        _request(evidence_ids=("paper-history:sha256:x", _SAVED_JUDGMENT_ID))
+        _request(evidence_ids=("paper-history:sha256:" + "b" * 64, _SAVED_JUDGMENT_ID))
     )
 
-    assert view.evidence_ids == ("paper-history:sha256:x", _SAVED_JUDGMENT_ID)
+    assert view.evidence_ids == (
+        "paper-history:sha256:" + "b" * 64,
+        _SAVED_JUDGMENT_ID,
+    )
+
+
+def test_record_maps_domain_identity_rejection_to_a_command_error() -> None:
+    """领域证据族校验失败按 422 语义透出（票 local-010），不冒充服务端故障。"""
+
+    class _DomainLikeFactory:
+        def create(
+            self, material: AccountPeriodReviewMaterial
+        ) -> AccountPeriodReviewView:
+            raise ValueError(
+                "evidence identity must match a known family: my-note:observations"
+            )
+
+    recorder = _Recorder()
+    process = RecordAccountPeriodReview(
+        factory=_DomainLikeFactory(),
+        recorder=recorder,
+        clock=lambda: _CREATED,
+        judgment_reader=_JudgmentReader(),
+    )
+
+    with pytest.raises(AppCommandError) as excinfo:
+        process.record(_request(evidence_ids=("my-note:observations",)))
+    assert excinfo.value.details["code"] == "ACCOUNT_REVIEW_INVALID"
+    assert excinfo.value.details["reason"] == "review_material_invalid"
+    assert recorder.saved == []
 
 
 def test_record_rejects_cited_judgment_evidence_that_was_never_saved() -> None:

@@ -153,7 +153,7 @@ def _review_body() -> dict[str, object]:
         "judgment": "区间执行与计划一致",
         "deviation": "一次追高偏离计划价位",
         "improvement": "次日先核对快照覆盖再下结论",
-        "evidence_ids": ["paper-history:sha256:" + "e" * 16],
+        "evidence_ids": ["paper-history:sha256:" + "e" * 64],
     }
 
 

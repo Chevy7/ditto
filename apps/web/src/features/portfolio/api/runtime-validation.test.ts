@@ -34,6 +34,7 @@ describe("portfolio runtime validation", () => {
 			status: "created",
 			execution_id: "execution-1",
 			idempotency_key: "idem-1",
+			market_source: "operator-snapshot",
 			request_hash: "a".repeat(64),
 			order_id: "order-1",
 			order_status: "filled",
@@ -45,6 +46,7 @@ describe("portfolio runtime validation", () => {
 		expect(() => assertPaperExecutionReceipt(receipt)).not.toThrow();
 		expect(() => assertPaperExecutionReceipt({ ...receipt, request_hash: "" })).toThrow(/request_hash/u);
 		expect(() => assertPaperExecutionReceipt({ ...receipt, reality_status: "mystery" })).toThrow(/reality_status/u);
+		expect(() => assertPaperExecutionReceipt({ ...receipt, market_source: "" })).toThrow(/market_source/u);
 	});
 
 	it("validates fill-adjustment discriminators", () => {
