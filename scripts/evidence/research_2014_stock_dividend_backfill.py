@@ -202,14 +202,15 @@ def _ingest_with_empty_recheck(
 
 def _recheck_journal_empties(
     journal: Path,
-    request_end: str,
     executor: CLIExecutor,
 ) -> list[dict[str, object]]:
     """Re-request journal rows==0 successes with their recorded windows.
 
     首轮运行由旧代码（无同窗复核）完成时，rows==0 成功会因 done 跳过
-    复核。按 journal 记录的原窗重调：真空幂等无痕；瞬态空产生更晚的
-    同窗非空快照赢得血统。同窗=同身份走修订路径，不产生新身份。
+    复核。按 journal 记录的原窗（含记录端点，非环境端点）重调：真空
+    幂等无痕；瞬态空产生更晚的同窗非空快照赢得血统。同窗=同身份走
+    修订路径，不产生新身份（correctness 复审 R1：按环境端点过滤会让
+    隔天后置复核静默零候选绿灯）。
     """
     if not journal.exists():
         return []
@@ -218,13 +219,16 @@ def _recheck_journal_empties(
         if not line.strip():
             continue
         record = orjson.loads(line)
+        ticker = str(record.get("ticker"))
+        if record.get("recheck_of_empty"):
+            empty_members.pop(ticker, None)
+            continue
         if (
             record.get("status") == "success"
             and record.get("rows") == 0
-            and record.get("end") == request_end
-            and str(record.get("ticker")) not in empty_members
+            and ticker not in empty_members
         ):
-            empty_members[str(record["ticker"])] = record
+            empty_members[ticker] = record
     outcomes: list[dict[str, object]] = []
     with journal.open("a", encoding="utf-8") as stream:
         for ticker, record in sorted(empty_members.items()):
@@ -235,13 +239,13 @@ def _recheck_journal_empties(
                     "instrument_id": int(record["instrument_id"]),
                 },
                 str(record["start"]),
-                request_end,
+                str(record["end"]),
             )
             entry = {
                 "ticker": ticker,
                 "instrument_id": int(record["instrument_id"]),
                 "start": str(record["start"]),
-                "end": request_end,
+                "end": str(record["end"]),
                 "status": str(result.get("status")),
                 "rows": result.get("row_count"),
                 "message": result.get("message"),
@@ -260,11 +264,31 @@ def _recheck_journal_empties(
     return outcomes
 
 
-def _run_recheck_mode(journal: Path, request_end: str) -> int:
+def _journal_recorded_starts(journal: Path) -> dict[str, str]:
+    """Last recorded window start per ticker (any status).
+
+    跨 epoch 断点续跑时，已尝试成员（含失败重试）沿用其记录窗：同窗=
+    同身份走修订路径；新窗重映射会让重试成员复用邻位已提交空窗身份
+    （快照身份无 ticker 维度）→immutable conflict（correctness 复审 R2）。
+    顺序处理下未触达成员是连续尾部，新 epoch 起点不与已提交窗相邻。
+    """
+    if not journal.exists():
+        return {}
+    starts: dict[str, str] = {}
+    for line in journal.read_text().splitlines():
+        if not line.strip():
+            continue
+        record = orjson.loads(line)
+        if record.get("start") and record.get("ticker"):
+            starts[str(record["ticker"])] = str(record["start"])
+    return starts
+
+
+def _run_recheck_mode(journal: Path) -> int:
     """--recheck-empty mode: verify journal empty successes, report, exit."""
     journal.parent.mkdir(parents=True, exist_ok=True)
     with create_executor() as executor:
-        rechecks = _recheck_journal_empties(journal, request_end, executor)
+        rechecks = _recheck_journal_empties(journal, executor)
     healed = [e for e in rechecks if e.get("rows")]
     recheck_failed = [e for e in rechecks if e["status"] not in _DONE_STATUSES]
     sys.stderr.write(
@@ -321,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.recheck_empty:
-        return _run_recheck_mode(args.journal, args.request_end)
+        return _run_recheck_mode(args.journal)
 
     members = _filter_members(
         _roster_members(args.universe, args.start, args.end), args
@@ -337,6 +361,7 @@ def main(argv: list[str] | None = None) -> int:
     args.journal.parent.mkdir(parents=True, exist_ok=True)
     _check_roster_fingerprint(args.journal, members, subset=bool(args.only))
     done = _journal_done(args.journal, args.request_end)
+    recorded_starts = _journal_recorded_starts(args.journal)
     counts: dict[str, int] = {}
     verified_empty: list[dict[str, object]] = []
     with args.journal.open("a", encoding="utf-8") as journal:
@@ -345,7 +370,9 @@ def main(argv: list[str] | None = None) -> int:
                 ticker = str(member["ticker"])
                 if ticker in done:
                     continue
-                start = _unique_start(index)
+                # 已尝试成员沿用 journal 记录窗（同窗=同身份，修订路径）；
+                # 只有未触达成员才分配新 epoch 窗（R2）。
+                start = recorded_starts.get(ticker) or _unique_start(index)
                 result = _ingest_with_empty_recheck(
                     executor, member, start, args.request_end
                 )
