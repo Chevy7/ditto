@@ -868,10 +868,12 @@ class FrozenHistoryProvider:
                 frame, schema = _conform_frame_schema(frame, schema)
                 # 查询侧按 instrument+日期过滤是主消费形态，写出前排序让
                 # parquet row-group 统计支持谓词剪枝（calendar 无标的列）。
+                # 排序轴用本数据集的日期列——dividend 等申报史形态的日期轴
+                # 是 knowledge_date，没有 trade_date（票 local-026c 首跑暴露）。
                 frame = frame.sort(
-                    ["instrument_id", "trade_date"]
+                    ["instrument_id", date_column]
                     if "instrument_id" in frame.columns
-                    else "trade_date"
+                    else date_column
                 )
                 path = spill_dir / f"part-{len(part_paths):05d}.parquet"
                 frame.write_parquet(path)
