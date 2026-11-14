@@ -1,6 +1,6 @@
 """Chunked and spilled freeze invariants（票 local-002）。
 
-lineage 逐行独立（_apply_exact 走 join、_apply_ranged 逐窗 mask 均无跨行
+lineage 逐行独立（exact 走 join、ranged 批量取每行覆盖窗最新者，均无跨行
 依赖），因此按标的分块与落盘物化不得改变冻结输出——这里用同一 synthetic
 目录在「单块内存 / 多块内存 / 多块落盘」三种形态间做排序后逐位比较。
 """

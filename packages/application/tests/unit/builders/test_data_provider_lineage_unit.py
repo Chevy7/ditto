@@ -117,3 +117,42 @@ def test_ticker_class_beats_wildcard_regardless_of_freshness() -> None:
     assert resolved["source_snapshot_id"].unique().to_list() == [
         ticker_scoped.snapshot_id
     ]
+
+
+@pytest.mark.unit
+def test_many_overlapping_ranged_windows_resolve_freshest_per_row() -> None:
+    """批量 ranged 路径（票 local-026）：同 ticker 多个交叠长窗时每行取类内
+    最新者；未覆盖行保持 null（PIT fail-closed），不回落旧窗。"""
+    stale = _snapshot(
+        checksum="3" * 32,
+        created_at=_RECEIPT,
+        ticker="000001.SZ",
+        row_count=10,
+    )
+    mid = _snapshot(
+        checksum="4" * 32,
+        created_at=_RECEIPT + timedelta(seconds=5),
+        ticker="000001.SZ",
+        row_count=20,
+    )
+    fresh = _snapshot(
+        checksum="5" * 32,
+        created_at=_RECEIPT + timedelta(seconds=9),
+        ticker="000001.SZ",
+        row_count=30,
+    )
+    grid = pl.DataFrame(
+        {
+            "trade_date": [date(2015, 6, 9), date(2020, 5, 10), date(2024, 7, 11)],
+            "source_ticker": ["000001.SZ"] * 2 + ["688001.SH"],
+            "source": ["tushare"] * 3,
+        }
+    )
+    resolved = resolve_frozen_snapshot_rows(grid, (stale, mid, fresh))
+    # 000001.SZ 的三窗同覆盖（1970..2026）→ 类内最新者统一胜出；
+    # 688001.SH 无任何覆盖窗 → null lineage。
+    assert resolved["source_snapshot_id"].to_list() == [
+        fresh.snapshot_id,
+        fresh.snapshot_id,
+        None,
+    ]
