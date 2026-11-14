@@ -634,3 +634,37 @@ export interface PaperSessionRead {
 	readonly latest_reconciliation: PaperReconciliation | null;
 	readonly session: PaperSession;
 }
+
+/** 策略交接会话信号回放的单条建议订单（票 local-006）；仅为建议，执行仍走人工确认提交。 */
+export interface PaperSignalSuggestion {
+	readonly intent_id: string;
+	readonly instrument_id: number;
+	readonly direction: string;
+	readonly target_weight: number;
+	readonly current_weight: number;
+	readonly delta_weight: number;
+	readonly rounded_quantity: number | null;
+	readonly lot_size: number | null;
+	readonly reference_price: number | null;
+	readonly cash_impact: number | null;
+	readonly sizing_readiness: string | null;
+	readonly sizing_reason: string | null;
+}
+
+export type PaperSignalSuggestionReason =
+	| "ok"
+	| "no_rebalance"
+	| "signal_package_absent"
+	| "package_integrity_invalid"
+	| "package_ambiguous";
+
+export interface PaperSignalSuggestions {
+	readonly session_id: string;
+	readonly strategy_id: string;
+	readonly version: number;
+	readonly signal_date: string;
+	readonly reason: PaperSignalSuggestionReason;
+	readonly package_artifact_id: string | null;
+	readonly package_checksum: string | null;
+	readonly suggestions: readonly PaperSignalSuggestion[];
+}

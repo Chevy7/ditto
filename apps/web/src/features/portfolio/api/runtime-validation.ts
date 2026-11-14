@@ -45,6 +45,9 @@ import type {
 	PaperSessionCatalogEntry,
 	PaperSessionCommandReceipt,
 	PaperSessionRead,
+	PaperSignalSuggestion,
+	PaperSignalSuggestionReason,
+	PaperSignalSuggestions,
 } from "./account-models";
 import { LEG_ABSENT_REASON } from "./account-models";
 
@@ -139,6 +142,15 @@ function nullableIntegerValue(
 ): number | null {
 	if (record[field] === null) return null;
 	return integerValue(record, field, boundary, 1);
+}
+
+function nullableNumberValue(
+	record: Readonly<Record<string, unknown>>,
+	field: string,
+	boundary: string,
+): number | null {
+	if (record[field] === null) return null;
+	return finiteNumberValue(record, field, boundary);
 }
 
 function sameValue(actual: unknown, expected: unknown, boundary: string, field: string): void {
@@ -769,8 +781,7 @@ export function parseHistoryComparison(
 		const legRecord = recordValue(leg, legBoundary);
 		// 未声明腿没有重放结果：result_id 允许为空串，其余腿仍须非空身份。
 		const legAbsent = legRecord["empty_reason"] === LEG_ABSENT_REASON;
-		const resultId =
-			typeof legRecord["result_id"] === "string" ? legRecord["result_id"] : undefined;
+		const resultId = typeof legRecord["result_id"] === "string" ? legRecord["result_id"] : undefined;
 		if (resultId === undefined || (resultId === "" && !legAbsent)) {
 			throw new RuntimeValidationError(legBoundary, "result_id", "expected a non-empty string");
 		}
@@ -1264,6 +1275,61 @@ export function parsePaperSessionRead(value: unknown, expectedSessionId: string)
 		),
 		latest_reconciliation: latestReconciliation,
 		session,
+	};
+}
+
+const SIGNAL_SUGGESTION_REASONS = [
+	"ok",
+	"no_rebalance",
+	"signal_package_absent",
+	"package_integrity_invalid",
+	"package_ambiguous",
+] as const satisfies readonly PaperSignalSuggestionReason[];
+
+export function parsePaperSignalSuggestions(
+	value: unknown,
+	expectedSessionId: string,
+	expectedSignalDate: string,
+): PaperSignalSuggestions {
+	const boundary = "paperSignalSuggestions";
+	const record = recordValue(value, boundary);
+	const sessionId = stringValue(record, "session_id", boundary);
+	sameValue(sessionId, expectedSessionId, boundary, "session_id");
+	const signalDate = stringValue(record, "signal_date", boundary);
+	sameValue(signalDate, expectedSignalDate, boundary, "signal_date");
+	const reason = enumValue(record, "reason", SIGNAL_SUGGESTION_REASONS, boundary);
+	const suggestions = arrayValue(record, "suggestions", boundary).map((suggestion, index) => {
+		const row = recordValue(suggestion, `${boundary}.suggestions.${index}`);
+		return {
+			intent_id: stringValue(row, "intent_id", `${boundary}.suggestions.${index}`),
+			instrument_id: integerValue(row, "instrument_id", `${boundary}.suggestions.${index}`, 1),
+			direction: stringValue(row, "direction", `${boundary}.suggestions.${index}`),
+			target_weight: finiteNumberValue(row, "target_weight", `${boundary}.suggestions.${index}`),
+			current_weight: finiteNumberValue(row, "current_weight", `${boundary}.suggestions.${index}`),
+			delta_weight: finiteNumberValue(row, "delta_weight", `${boundary}.suggestions.${index}`),
+			rounded_quantity: nullableIntegerValue(row, "rounded_quantity", `${boundary}.suggestions.${index}`),
+			lot_size: nullableIntegerValue(row, "lot_size", `${boundary}.suggestions.${index}`),
+			reference_price: nullableNumberValue(row, "reference_price", `${boundary}.suggestions.${index}`),
+			cash_impact: nullableNumberValue(row, "cash_impact", `${boundary}.suggestions.${index}`),
+			sizing_readiness: nullableStringValue(row, "sizing_readiness", `${boundary}.suggestions.${index}`),
+			sizing_reason: nullableStringValue(row, "sizing_reason", `${boundary}.suggestions.${index}`),
+		} satisfies PaperSignalSuggestion;
+	});
+	if (reason === "signal_package_absent" && suggestions.length > 0) {
+		throw new RuntimeValidationError(boundary, "suggestions", "absent package must not carry suggestions");
+	}
+	if ((reason === "ok" || reason === "no_rebalance") && record["package_artifact_id"] === null) {
+		throw new RuntimeValidationError(boundary, "package_artifact_id", "replayed evidence is missing");
+	}
+	return {
+		session_id: sessionId,
+		strategy_id: stringValue(record, "strategy_id", boundary),
+		version: integerValue(record, "version", boundary, 1),
+		signal_date: signalDate,
+		reason,
+		package_artifact_id: nullableStringValue(record, "package_artifact_id", boundary),
+		package_checksum: nullableStringValue(record, "package_checksum", boundary),
+		suggestions,
 	};
 }
 

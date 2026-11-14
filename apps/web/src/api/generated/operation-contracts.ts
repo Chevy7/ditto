@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 86e8d8ca7825964983769b0e7f51d63b1105f1a180f28df171b277b205c4f3b7
+ * Schema SHA-256: 869a7b2b1b3bd7fb7bf5889a35da3af3aec3ed47434cda547a1e49db0fd5a87a
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -828,6 +828,16 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/paper/sessions/{session_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/paper/sessions/{session_id}/signal-suggestions": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -2608,6 +2618,13 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["session_id"],
+    },
+  },
+  "get /api/v1/paper/sessions/{session_id}/signal-suggestions": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["session_id"],
+      "query": ["signal_date"],
     },
   },
   "get /api/v1/portfolio/comparison": {

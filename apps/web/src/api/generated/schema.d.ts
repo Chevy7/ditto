@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 86e8d8ca7825964983769b0e7f51d63b1105f1a180f28df171b277b205c4f3b7
+ * Schema SHA-256: 869a7b2b1b3bd7fb7bf5889a35da3af3aec3ed47434cda547a1e49db0fd5a87a
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -2739,6 +2739,28 @@ export interface paths {
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
         post: operations["paper_recover_session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/paper/sessions/{session_id}/signal-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Paper Session Signal Suggestions
+         * @description Replay one bound strategy version's signals as advisory suggestions.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        get: operations["paper_get_session_signal_suggestions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5501,6 +5523,18 @@ export interface components {
         APIResponse_PaperSessionReadResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["PaperSessionReadResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[PaperSignalSuggestionsResponse] */
+        APIResponse_PaperSignalSuggestionsResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["PaperSignalSuggestionsResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -15425,6 +15459,61 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * PaperSignalSuggestionResponse
+         * @description One replayed signal intent as an advisory order suggestion.
+         */
+        PaperSignalSuggestionResponse: {
+            /** Cash Impact */
+            cash_impact: number | null;
+            /** Current Weight */
+            current_weight: number;
+            /** Delta Weight */
+            delta_weight: number;
+            /** Direction */
+            direction: string;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Intent Id */
+            intent_id: string;
+            /** Lot Size */
+            lot_size: number | null;
+            /** Reference Price */
+            reference_price: number | null;
+            /** Rounded Quantity */
+            rounded_quantity: number | null;
+            /** Sizing Readiness */
+            sizing_readiness: string | null;
+            /** Sizing Reason */
+            sizing_reason: string | null;
+            /** Target Weight */
+            target_weight: number;
+        };
+        /**
+         * PaperSignalSuggestionsResponse
+         * @description Replayed suggestions with package evidence, or an honest empty state.
+         */
+        PaperSignalSuggestionsResponse: {
+            /** Package Artifact Id */
+            package_artifact_id: string | null;
+            /** Package Checksum */
+            package_checksum: string | null;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "ok" | "no_rebalance" | "signal_package_absent" | "package_integrity_invalid" | "package_ambiguous";
+            /** Session Id */
+            session_id: string;
+            /** Signal Date */
+            signal_date: string;
+            /** Strategy Id */
+            strategy_id: string;
+            /** Suggestions */
+            suggestions: components["schemas"]["PaperSignalSuggestionResponse"][];
+            /** Version */
+            version: number;
         };
         /**
          * PausePaperSessionBody
@@ -29198,6 +29287,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_PaperRecoverResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    paper_get_session_signal_suggestions: {
+        parameters: {
+            query: {
+                /** @description 回放信号的信号日 */
+                signal_date: string;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_PaperSignalSuggestionsResponse_"];
                 };
             };
             /** @description Bad request */

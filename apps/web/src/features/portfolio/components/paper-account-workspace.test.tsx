@@ -5,8 +5,8 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { server } from "@/mocks/server";
-import type { PaperAccountLedger as PaperLedger, PaperSessionRead } from "../api/paper-accounts";
 import { singleSegmentRiskPayload } from "../api/account-risk.fixture";
+import type { PaperAccountLedger as PaperLedger, PaperSessionRead } from "../api/paper-accounts";
 import { PaperAccountWorkspace } from "./paper-account-workspace";
 
 const sessionRead: PaperSessionRead = {
@@ -922,5 +922,82 @@ describe("PaperAccountWorkspace", () => {
 	it("states the empty catalog honestly when no paper account exists yet", async () => {
 		render(<PaperAccountWorkspace asOf="2026-08-31" />, { wrapper: createWrapper() });
 		await screen.findByText(/还没有 PAPER 账户；可在下方创建第一个，之后重启也能从这里找回。/u);
+	});
+
+	const strategySessionRead: PaperSessionRead = {
+		...sessionRead,
+		session: { ...sessionRead.session, strategy_id: "strategy:momentum:v3" },
+	};
+
+	function useStrategySessionHandlers(suggestions: unknown) {
+		server.use(
+			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: strategySessionRead })),
+			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.get("/api/v1/paper/sessions/paper-s-1/signal-suggestions", () => HttpResponse.json({ data: suggestions })),
+		);
+	}
+
+	it("replays strategy signals as per-row confirmable suggestions that prefill the draft only", async () => {
+		const user = userEvent.setup();
+		useStrategySessionHandlers({
+			session_id: "paper-s-1",
+			strategy_id: "momentum",
+			version: 3,
+			signal_date: "2026-08-31",
+			reason: "ok",
+			package_artifact_id: "signal-package-momentum-v3-2026-08-31-eod-x",
+			package_checksum: "sha256:abc123",
+			suggestions: [
+				{
+					intent_id: "sig-eod-2026-08-31-momentum-3-2026-08-31-r-3-sell",
+					instrument_id: 3,
+					direction: "sell",
+					target_weight: 0,
+					current_weight: 0.2,
+					delta_weight: -0.2,
+					rounded_quantity: 2000,
+					lot_size: 100,
+					reference_price: 10,
+					cash_impact: 20000,
+					sizing_readiness: "ready",
+					sizing_reason: null,
+				},
+			],
+		});
+		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
+			wrapper: createWrapper(),
+		});
+		await screen.findByText(/momentum v3 · 信号日 2026-08-31/u);
+		expect(screen.getByText("signal-package-momentum-v3-2026-08-31-eod-x")).toBeInTheDocument();
+		expect(screen.getByText(/卖出\s+3/u)).toBeInTheDocument();
+		expect(screen.getByText(/建议 2000 股/u)).toBeInTheDocument();
+		expect(screen.getByText(/sig-eod-2026-08-31-momentum-3-2026-08-31-r-3-sell/u)).toBeInTheDocument();
+
+		// 确认=填入草稿，不自动提交：订单面板字段被建议值替换，幂等草稿键换新。
+		await user.click(screen.getByRole("button", { name: "确认并填入草稿" }));
+		expect((screen.getByLabelText("Paper Instrument ID") as HTMLInputElement).value).toBe("3");
+		expect((screen.getByLabelText("Paper 方向") as HTMLSelectElement).value).toBe("sell");
+		expect((screen.getByLabelText("Paper 数量") as HTMLInputElement).value).toBe("2000");
+		expect((screen.getByLabelText("Paper 收盘价") as HTMLInputElement).value).toBe("10");
+		expect((screen.getByLabelText("Paper 昨收") as HTMLInputElement).value).toBe("10");
+		expect((screen.getByLabelText("Paper 行情快照 ID") as HTMLInputElement).value).toBe("paper-ui:2026-08-31:3");
+	});
+
+	it("states the absent signal package honestly without fabricating suggestions", async () => {
+		useStrategySessionHandlers({
+			session_id: "paper-s-1",
+			strategy_id: "momentum",
+			version: 3,
+			signal_date: "2026-08-31",
+			reason: "signal_package_absent",
+			package_artifact_id: null,
+			package_checksum: null,
+			suggestions: [],
+		});
+		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
+			wrapper: createWrapper(),
+		});
+		await screen.findByText(/该信号日没有可回放的信号包：不虚构建议。/u);
+		expect(screen.queryByRole("button", { name: "确认并填入草稿" })).not.toBeInTheDocument();
 	});
 });

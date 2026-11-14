@@ -68,6 +68,9 @@ from ditto_application.queries.portfolio_scenario import PreviewPortfolioScenari
 from ditto_application.queries.signal import SignalQueryFacade
 from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 from ditto_application.queries.strategy import StrategyQueryFacade
+from ditto_application.queries.strategy_signal_suggestions import (
+    StrategySignalSuggestionQuery,
+)
 from ditto_application.queries.technical_analysis import TechnicalAnalysisSourcePort
 from ditto_application.queries.technical_analysis_source import (
     ProviderPayloadTechnicalAnalysisSource,
@@ -207,6 +210,20 @@ class AppPortfolioQueryProvider(Provider):
         return StrategyPaperHandoff(
             authorizations=authorizations,
             sessions=sessions,
+        )
+
+    @provide
+    def strategy_signal_suggestion_query(
+        self,
+        sessions: PaperSessionStorePort,
+        governance: SQLiteStrategyGovernanceStore,
+        artifacts: StrategyArtifactService,
+    ) -> StrategySignalSuggestionQuery:
+        """Replay one bound strategy version's signals as order suggestions."""
+        return StrategySignalSuggestionQuery(
+            sessions=sessions,
+            governance=governance,
+            artifacts=artifacts,
         )
 
     @provide

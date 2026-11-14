@@ -14,6 +14,7 @@ import type {
 	PaperSessionCatalogEntry,
 	PaperSessionCommandReceipt,
 	PaperSessionRead,
+	PaperSignalSuggestions,
 	PausePaperSessionBody,
 	ReconcilePaperSessionBody,
 	RecoverPaperSessionBody,
@@ -29,6 +30,7 @@ import {
 	parsePaperSessionCatalog,
 	parsePaperSessionCommandReceipt,
 	parsePaperSessionRead,
+	parsePaperSignalSuggestions,
 } from "./runtime-validation";
 
 export type {
@@ -46,6 +48,8 @@ export type {
 	PaperSessionCatalogEntry,
 	PaperSessionCommandReceipt,
 	PaperSessionRead,
+	PaperSignalSuggestion,
+	PaperSignalSuggestions,
 	PausePaperSessionBody,
 	ReconcilePaperSessionBody,
 	RecoverPaperSessionBody,
@@ -114,6 +118,16 @@ export async function fetchPaperSession(sessionId: string): Promise<PaperSession
 		params: { path: { session_id: sessionId } },
 	});
 	return parsePaperSessionRead(payload, sessionId);
+}
+
+export async function fetchPaperSignalSuggestions(
+	sessionId: string,
+	signalDate: string,
+): Promise<PaperSignalSuggestions> {
+	const payload = await apiClient.get("/api/v1/paper/sessions/{session_id}/signal-suggestions", {
+		params: { path: { session_id: sessionId }, query: { signal_date: signalDate } },
+	});
+	return parsePaperSignalSuggestions(payload, sessionId, signalDate);
 }
 
 export async function operatePaperOrder(
