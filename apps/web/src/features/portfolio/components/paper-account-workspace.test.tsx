@@ -939,6 +939,7 @@ describe("PaperAccountWorkspace", () => {
 
 	it("replays strategy signals as per-row confirmable suggestions that prefill the draft only", async () => {
 		const user = userEvent.setup();
+		let posted: unknown = null;
 		useStrategySessionHandlers({
 			session_id: "paper-s-1",
 			strategy_id: "momentum",
@@ -964,6 +965,15 @@ describe("PaperAccountWorkspace", () => {
 				},
 			],
 		});
+		server.use(
+			http.post("/api/v1/paper/sessions/paper-s-1/orders", async ({ request }) => {
+				const body = (await request.json()) as Record<string, unknown>;
+				posted = body;
+				return HttpResponse.json({
+					data: { ...sessionRead.executions[0], order_id: body["order_id"] },
+				});
+			}),
+		);
 		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
 			wrapper: createWrapper(),
 		});
@@ -981,6 +991,14 @@ describe("PaperAccountWorkspace", () => {
 		expect((screen.getByLabelText("Paper 收盘价") as HTMLInputElement).value).toBe("10");
 		expect((screen.getByLabelText("Paper 昨收") as HTMLInputElement).value).toBe("10");
 		expect((screen.getByLabelText("Paper 行情快照 ID") as HTMLInputElement).value).toBe("paper-ui:2026-08-31:3");
+
+		// 提交仍由人工在订单面板完成；确认的建议以 intent_id 为草稿键种子，
+		// 订单号/幂等键携带信号证据身份，可回溯策略版本+信号日（票 local-006 AC1）。
+		await user.click(screen.getByRole("button", { name: "提交模拟订单" }));
+		await waitFor(() => expect(posted).not.toBeNull());
+		const submitted = posted as { idempotency_key: string; order_id: string };
+		expect(submitted.order_id).toBe("paper-order:signal:sig-eod-2026-08-31-momentum-3-2026-08-31-r-3-sell");
+		expect(submitted.idempotency_key).toBe("paper-operate:signal:sig-eod-2026-08-31-momentum-3-2026-08-31-r-3-sell");
 	});
 
 	it("states the absent signal package honestly without fabricating suggestions", async () => {

@@ -1299,20 +1299,21 @@ export function parsePaperSignalSuggestions(
 	sameValue(signalDate, expectedSignalDate, boundary, "signal_date");
 	const reason = enumValue(record, "reason", SIGNAL_SUGGESTION_REASONS, boundary);
 	const suggestions = arrayValue(record, "suggestions", boundary).map((suggestion, index) => {
-		const row = recordValue(suggestion, `${boundary}.suggestions.${index}`);
+		const rowBoundary = `${boundary}.suggestions.${index}`;
+		const row = recordValue(suggestion, rowBoundary);
 		return {
-			intent_id: stringValue(row, "intent_id", `${boundary}.suggestions.${index}`),
-			instrument_id: integerValue(row, "instrument_id", `${boundary}.suggestions.${index}`, 1),
-			direction: stringValue(row, "direction", `${boundary}.suggestions.${index}`),
-			target_weight: finiteNumberValue(row, "target_weight", `${boundary}.suggestions.${index}`),
-			current_weight: finiteNumberValue(row, "current_weight", `${boundary}.suggestions.${index}`),
-			delta_weight: finiteNumberValue(row, "delta_weight", `${boundary}.suggestions.${index}`),
-			rounded_quantity: nullableIntegerValue(row, "rounded_quantity", `${boundary}.suggestions.${index}`),
-			lot_size: nullableIntegerValue(row, "lot_size", `${boundary}.suggestions.${index}`),
-			reference_price: nullableNumberValue(row, "reference_price", `${boundary}.suggestions.${index}`),
-			cash_impact: nullableNumberValue(row, "cash_impact", `${boundary}.suggestions.${index}`),
-			sizing_readiness: nullableStringValue(row, "sizing_readiness", `${boundary}.suggestions.${index}`),
-			sizing_reason: nullableStringValue(row, "sizing_reason", `${boundary}.suggestions.${index}`),
+			intent_id: stringValue(row, "intent_id", rowBoundary),
+			instrument_id: integerValue(row, "instrument_id", rowBoundary, 1),
+			direction: stringValue(row, "direction", rowBoundary),
+			target_weight: finiteNumberValue(row, "target_weight", rowBoundary),
+			current_weight: finiteNumberValue(row, "current_weight", rowBoundary),
+			delta_weight: finiteNumberValue(row, "delta_weight", rowBoundary),
+			rounded_quantity: nullableIntegerValue(row, "rounded_quantity", rowBoundary),
+			lot_size: nullableIntegerValue(row, "lot_size", rowBoundary),
+			reference_price: nullableNumberValue(row, "reference_price", rowBoundary),
+			cash_impact: nullableNumberValue(row, "cash_impact", rowBoundary),
+			sizing_readiness: nullableStringValue(row, "sizing_readiness", rowBoundary),
+			sizing_reason: nullableStringValue(row, "sizing_reason", rowBoundary),
 		} satisfies PaperSignalSuggestion;
 	});
 	if (reason === "signal_package_absent" && suggestions.length > 0) {

@@ -19,7 +19,7 @@ from ditto_application.signal_package_contract import (
     verify_signal_package_metadata,
 )
 from ditto_application.strategy_paper_contracts import (
-    strategy_paper_session_strategy_id,
+    bound_strategy_paper_version,
 )
 
 __all__ = [
@@ -108,7 +108,16 @@ class StrategySignalSuggestionQuery:
                 code="SIGNAL_DATE_INVALID",
                 signal_date=signal_date,
             ) from exc
-        strategy_id, version = _bound_strategy_version(session.strategy_id)
+        bound = bound_strategy_paper_version(session.strategy_id)
+        if bound is None:
+            raise AppConflictError(
+                "paper session is not bound to a strategy version",
+                code="PAPER_SESSION_NOT_STRATEGY_BOUND",
+                strategy_id=session.strategy_id,
+            )
+        strategy_id, version = bound
+        # 存在性即可：会话交接时已过 published 门（strategy_paper_handoff），
+        # 事后降级不撤销已绑定会话的回放；这里不做第二次发布裁决。
         if self._governance.get_state(strategy_id, version) is None:
             raise AppQueryError(
                 f"strategy version not found: {strategy_id} v{version}",
@@ -172,33 +181,6 @@ class StrategySignalSuggestionQuery:
             package_checksum=checksum if isinstance(checksum, str) else None,
             suggestions=suggestions,
         )
-
-
-def _bound_strategy_version(namespace: str) -> tuple[str, int]:
-    """Split the governed session namespace; fail closed on any other shape."""
-
-    def not_bound() -> AppConflictError:
-        return AppConflictError(
-            "paper session is not bound to a strategy version",
-            code="PAPER_SESSION_NOT_STRATEGY_BOUND",
-            strategy_id=namespace,
-        )
-
-    prefix = "strategy:"
-    if not namespace.startswith(prefix):
-        raise not_bound()
-    candidate, _, raw_version = namespace.rpartition(":v")
-    strategy_id = candidate.removeprefix(prefix)
-    if (
-        not raw_version.isdigit()
-        or int(raw_version) < 1
-        or not strategy_id
-        # Round-trip guards against ids that themselves contain ":v" segments.
-        or strategy_paper_session_strategy_id(strategy_id, int(raw_version))
-        != namespace
-    ):
-        raise not_bound()
-    return strategy_id, int(raw_version)
 
 
 def _project_intents(  # noqa: PLR0911 - malformed evidence fails closed

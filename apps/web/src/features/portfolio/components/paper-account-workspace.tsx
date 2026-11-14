@@ -741,6 +741,7 @@ type OrderDraftPrefill = {
 	readonly close: string;
 	readonly prevClose: string;
 	readonly sourceSnapshotId: string;
+	readonly draftKeySeed: string;
 };
 
 function OrderComposer({
@@ -770,9 +771,12 @@ function OrderComposer({
 	// 幂等键草稿绑定：同一份未修改草稿的重复提交或响应丢失后的重试复用同一
 	// 订单号与幂等键，服务端按既有回执精确重放，不重复写入；修改任一字段或
 	// 成功提交后视为新草稿换新键，避免同键不同载荷撞服务端 payload 冲突（票 774）。
-	const [draftKey, setDraftKey] = useState(() => crypto.randomUUID());
+	const [draftKey, setDraftKey] = useState<string>(() => crypto.randomUUID());
 	const rekeyDraft = () => setDraftKey(crypto.randomUUID());
-	// 每次确认都产生新 prefill 对象：应用后换新草稿键，下一条建议是新意图（票 774 草稿语义）。
+	// 每次确认都产生新 prefill 对象：应用后换新草稿键（票 774 草稿语义）。确认的
+	// 建议以 intent_id 作为草稿键种子——提交后的订单号/幂等键即携带信号证据身份，
+	// 可从账本回溯策略版本+信号日（票 local-006 AC1）；同一建议重复确认/重试按
+	// 同键精确重放，人工改字段后照常换键。
 	useEffect(() => {
 		if (prefill === null) return;
 		setInstrumentId(prefill.instrumentId);
@@ -781,7 +785,7 @@ function OrderComposer({
 		setClose(prefill.close);
 		setPrevClose(prefill.prevClose);
 		setSourceSnapshotId(prefill.sourceSnapshotId);
-		setDraftKey(crypto.randomUUID());
+		setDraftKey(prefill.draftKeySeed);
 	}, [prefill]);
 
 	async function submit(): Promise<void> {
@@ -1058,10 +1062,11 @@ function SignalSuggestionPanel({
 	readonly onConfirm: (suggestion: PaperSignalSuggestion) => void;
 }) {
 	const [signalDate, setSignalDate] = useState(tradeDate);
+	const dateValid = /^\d{4}-\d{2}-\d{2}$/.test(signalDate);
 	const suggestionsQuery = useQuery({
 		queryKey: tradingKeys.paperSignalSuggestions(sessionId, signalDate),
 		queryFn: () => fetchPaperSignalSuggestions(sessionId, signalDate),
-		enabled: Boolean(sessionId) && /^\d{4}-\d{2}-\d{2}$/.test(signalDate),
+		enabled: Boolean(sessionId) && dateValid,
 	});
 	const data = suggestionsQuery.data;
 	return (
@@ -1105,90 +1110,97 @@ function SignalSuggestionPanel({
 							重试
 						</Button>
 					</div>
-				) : suggestionsQuery.isLoading || !data ? (
-					<LoadingSkeleton variant="panel" rows={3} />
+				) : dateValid ? (
+					suggestionsQuery.isLoading || !data ? (
+						<LoadingSkeleton variant="panel" rows={3} />
+					) : (
+						<div className="grid gap-2">
+							<p className="text-xs text-(--color-foreground-secondary)">
+								{data.strategy_id} v{data.version} · 信号日 {data.signal_date}
+								{data.package_checksum ? ` · 包 ${compactHash(data.package_checksum)}` : ""}
+							</p>
+							{data.package_artifact_id ? (
+								<p className="break-all font-data text-[10px] leading-4 text-(--color-foreground-tertiary)">
+									{data.package_artifact_id}
+								</p>
+							) : null}
+							{data.reason === "ok" ? (
+								<ul className="grid gap-2">
+									{data.suggestions.map((row) => {
+										// 确认门槛：方向可执行、sizing 已就绪且有正数量；blocked/缺失数量只呈现不确认。
+										const confirmable =
+											(row.direction === "buy" || row.direction === "sell") &&
+											row.sizing_readiness !== "blocked" &&
+											row.rounded_quantity !== null &&
+											row.rounded_quantity > 0;
+										return (
+											<li
+												key={row.intent_id}
+												className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-3"
+											>
+												<div className="flex flex-wrap items-baseline justify-between gap-2">
+													<span className="font-data text-sm text-(--color-foreground)">
+														{row.direction === "buy" ? "买入" : row.direction === "sell" ? "卖出" : row.direction}{" "}
+														{row.instrument_id}
+													</span>
+													<span className="font-data text-xs text-(--color-foreground-secondary)">
+														建议 {row.rounded_quantity ?? "—"} 股
+														{row.reference_price !== null ? ` · 参考价 ${row.reference_price}` : ""}
+														{row.lot_size !== null ? ` · ${row.lot_size} 股/手` : ""}
+													</span>
+												</div>
+												<div className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-(--color-foreground-tertiary)">
+													<span>目标权重 {(row.target_weight * 100).toFixed(2)}%</span>
+													<span>当前 {(row.current_weight * 100).toFixed(2)}%</span>
+													<span>Δ {(row.delta_weight * 100).toFixed(2)}%</span>
+													{row.cash_impact !== null ? <span>现金影响 {formatMoney(row.cash_impact)}</span> : null}
+													{row.sizing_readiness !== null ? <span>sizing {row.sizing_readiness}</span> : null}
+													{row.sizing_reason ? <span>{row.sizing_reason}</span> : null}
+												</div>
+												<div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+													<span
+														title={row.intent_id}
+														className="max-w-full truncate font-data text-[10px] text-(--color-foreground-tertiary)"
+													>
+														{row.intent_id}
+													</span>
+													<Button
+														type="button"
+														size="sm"
+														variant="outline"
+														disabled={busy || !confirmable}
+														title={
+															confirmable
+																? "确认该建议并填入模拟订单草稿"
+																: (row.sizing_reason ?? "该建议不可确认（方向、sizing 或数量不满足）")
+														}
+														onClick={() => onConfirm(row)}
+													>
+														确认并填入草稿
+													</Button>
+												</div>
+											</li>
+										);
+									})}
+								</ul>
+							) : (
+								<p className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs leading-5 text-(--color-foreground-secondary)">
+									{data.reason === "no_rebalance"
+										? "信号已回放：目标组合与当前持仓一致，无调仓建议。"
+										: data.reason === "package_integrity_invalid"
+											? "信号包完整性校验失败，信号不可回放：不虚构建议。"
+											: data.reason === "package_ambiguous"
+												? "同一策略版本与信号日存在多个有效信号包，需人工复核：不虚构建议。"
+												: "该信号日没有可回放的信号包：不虚构建议。"}
+								</p>
+							)}
+						</div>
+					)
 				) : (
-					<div className="grid gap-2">
-						<p className="text-xs text-(--color-foreground-secondary)">
-							{data.strategy_id} v{data.version} · 信号日 {data.signal_date}
-							{data.package_checksum ? ` · 包 ${compactHash(data.package_checksum)}` : ""}
-						</p>
-						{data.package_artifact_id ? (
-							<p className="break-all font-data text-[10px] leading-4 text-(--color-foreground-tertiary)">
-								{data.package_artifact_id}
-							</p>
-						) : null}
-						{data.reason === "ok" ? (
-							<ul className="grid gap-2">
-								{data.suggestions.map((row) => {
-									// 确认门槛：方向可执行、sizing 已就绪且有正数量；blocked/缺失数量只呈现不确认。
-									const confirmable =
-										(row.direction === "buy" || row.direction === "sell") &&
-										row.sizing_readiness !== "blocked" &&
-										row.rounded_quantity !== null &&
-										row.rounded_quantity > 0;
-									return (
-										<li
-											key={row.intent_id}
-											className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-3"
-										>
-											<div className="flex flex-wrap items-baseline justify-between gap-2">
-												<span className="font-data text-sm text-(--color-foreground)">
-													{row.direction === "buy" ? "买入" : row.direction === "sell" ? "卖出" : row.direction}{" "}
-													{row.instrument_id}
-												</span>
-												<span className="font-data text-xs text-(--color-foreground-secondary)">
-													建议 {row.rounded_quantity ?? "—"} 股
-													{row.reference_price !== null ? ` · 参考价 ${row.reference_price}` : ""}
-													{row.lot_size !== null ? ` · ${row.lot_size} 股/手` : ""}
-												</span>
-											</div>
-											<div className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-(--color-foreground-tertiary)">
-												<span>目标权重 {(row.target_weight * 100).toFixed(2)}%</span>
-												<span>当前 {(row.current_weight * 100).toFixed(2)}%</span>
-												<span>Δ {(row.delta_weight * 100).toFixed(2)}%</span>
-												{row.cash_impact !== null ? <span>现金影响 {formatMoney(row.cash_impact)}</span> : null}
-												{row.sizing_readiness !== null ? <span>sizing {row.sizing_readiness}</span> : null}
-												{row.sizing_reason ? <span>{row.sizing_reason}</span> : null}
-											</div>
-											<div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-												<span
-													title={row.intent_id}
-													className="max-w-full truncate font-data text-[10px] text-(--color-foreground-tertiary)"
-												>
-													{row.intent_id}
-												</span>
-												<Button
-													type="button"
-													size="sm"
-													variant="outline"
-													disabled={busy || !confirmable}
-													title={
-														confirmable
-															? "确认该建议并填入模拟订单草稿"
-															: (row.sizing_reason ?? "该建议不可确认（方向、sizing 或数量不满足）")
-													}
-													onClick={() => onConfirm(row)}
-												>
-													确认并填入草稿
-												</Button>
-											</div>
-										</li>
-									);
-								})}
-							</ul>
-						) : (
-							<p className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs leading-5 text-(--color-foreground-secondary)">
-								{data.reason === "no_rebalance"
-									? "信号已回放：目标组合与当前持仓一致，无调仓建议。"
-									: data.reason === "package_integrity_invalid"
-										? "信号包完整性校验失败，信号不可回放：不虚构建议。"
-										: data.reason === "package_ambiguous"
-											? "同一策略版本与信号日存在多个有效信号包，需人工复核：不虚构建议。"
-											: "该信号日没有可回放的信号包：不虚构建议。"}
-							</p>
-						)}
-					</div>
+					// 日期被清空/不完整时查询不发起：诚实提示而非永久骨架屏（票 local-006 诚实空态）。
+					<p className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs leading-5 text-(--color-foreground-secondary)">
+						信号日不完整，未发起回放：不虚构建议。
+					</p>
 				)}
 			</div>
 		</section>
@@ -1578,6 +1590,8 @@ export function PaperAccountWorkspace({
 					<div className="grid content-start gap-4">
 						{strategyHandoff ? (
 							<SignalSuggestionPanel
+								// 会话切换即重挂载：信号日默认值跟随新会话 trade_date，不沿用旧会话状态。
+								key={selectedSessionId}
 								sessionId={selectedSessionId}
 								tradeDate={session.session.trade_date}
 								busy={busy || session.session.status !== "running"}
@@ -1591,6 +1605,7 @@ export function PaperAccountWorkspace({
 										close: price !== null ? String(price) : "",
 										prevClose: price !== null ? String(price) : "",
 										sourceSnapshotId: `paper-ui:${session.session.trade_date}:${row.instrument_id}`,
+										draftKeySeed: `signal:${row.intent_id}`,
 									});
 								}}
 							/>

@@ -13,6 +13,7 @@ from unittest.mock import patch
 import pytest
 from ditto_application.commands.paper_account import CreatePaperAccountHandler
 from ditto_application.commands.paper_session import PaperSessionCommandHandler
+from ditto_application.exceptions import AppConflictError, AppQueryError
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
@@ -919,8 +920,6 @@ def test_signal_suggestions_route_maps_read_model_and_honest_empty() -> None:
 
 
 def test_signal_suggestions_route_maps_identity_errors() -> None:
-    from ditto_application.exceptions import AppConflictError, AppQueryError
-
     with patch("ditto_apps.api.routes.paper.asyncio.to_thread", side_effect=_inline):
         with pytest.raises(ConflictError):
             asyncio.run(

@@ -72,7 +72,6 @@ from ditto_apps.models.paper import (
     PaperSessionCommandResponse,
     PaperSessionReadResponse,
     PaperSessionResponse,
-    PaperSignalSuggestionResponse,
     PaperSignalSuggestionsResponse,
     PausePaperSessionBody,
     ReconcilePaperSessionBody,
@@ -315,34 +314,8 @@ async def get_paper_session_signal_suggestions(
         )
     except (AppQueryError, AppConflictError) as exc:
         _raise_error(exc)
-    return APIResponse(
-        data=PaperSignalSuggestionsResponse(
-            session_id=result.session_id,
-            strategy_id=result.strategy_id,
-            version=result.version,
-            signal_date=result.signal_date,
-            reason=result.reason,
-            package_artifact_id=result.package_artifact_id,
-            package_checksum=result.package_checksum,
-            suggestions=tuple(
-                PaperSignalSuggestionResponse(
-                    intent_id=item.intent_id,
-                    instrument_id=item.instrument_id,
-                    direction=item.direction,
-                    target_weight=item.target_weight,
-                    current_weight=item.current_weight,
-                    delta_weight=item.delta_weight,
-                    rounded_quantity=item.rounded_quantity,
-                    lot_size=item.lot_size,
-                    reference_price=item.reference_price,
-                    cash_impact=item.cash_impact,
-                    sizing_readiness=item.sizing_readiness,
-                    sizing_reason=item.sizing_reason,
-                )
-                for item in result.suggestions
-            ),
-        )
-    )
+    # 与既有读路由同构：from_attributes 直接从冻结 read model 校验构造。
+    return APIResponse(data=PaperSignalSuggestionsResponse.model_validate(result))
 
 
 @router.post(
