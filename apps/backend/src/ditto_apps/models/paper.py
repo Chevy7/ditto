@@ -85,7 +85,7 @@ class CreatePaperSessionBody(BaseModel):
             if value.startswith(prefix):
                 raise ValueError(
                     f"strategy_id 保留前缀 {prefix} 只能由合格交接链创建,"
-                    " 请使用其他标识"
+                    + " 请使用其他标识"
                 )
         return value
 

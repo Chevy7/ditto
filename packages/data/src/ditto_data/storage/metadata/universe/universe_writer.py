@@ -226,7 +226,7 @@ class UniverseWriter:
                 [universe_id, name, description, universe_type, source_ref],
             )
             if records:
-                params_list: list[tuple[Any, ...]] = [
+                params_list: list[list[Any] | tuple[Any, ...]] = [
                     (
                         universe_id,
                         record.get("instrument_id"),

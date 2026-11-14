@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import cast
 
 import polars as pl
 from ditto_backtest.provenance import aggregate_source_snapshot_id
@@ -504,7 +505,8 @@ class FrozenHistoryProvider:
             # #765：股票多因子普通运行实际消费财务输入；运行范围内一份披露
             # 都冻不到属于缺证，必须显式阻断并走补证恢复（#751 机制），
             # 不得静默空帧变成全现金运行（缩池关闭目标）。
-            if financial and self._frames[dataset].is_empty():
+            # 财务数据集经 _merge_financial_payloads 恒为 eager 帧（无 spill 路径）。
+            if financial and cast("pl.DataFrame", self._frames[dataset]).is_empty():
                 raise AppBuilderError(
                     f"missing retained {dataset}: no disclosures frozen for "
                     + f"{sorted(scope)} ..{end}"
@@ -588,6 +590,12 @@ class FrozenHistoryProvider:
         """Append suspension anchor rows to the frozen stock_daily frame."""
         current = self._frames["stock_daily"]
         if isinstance(current, pl.LazyFrame):
+            if self._scratch_root is None:
+                # 帧已 spill 而 scratch 根缺失属不变量破坏，fail closed。
+                raise AppBuilderError(
+                    "freeze scratch root required: appending suspension anchors "
+                    + "to a spilled stock_daily frame"
+                )
             self._guard_freeze_memory("stock_daily", "suspension anchors", 0)
             schema = self._spill_schema.get("stock_daily")
             anchors, resolved = _conform_frame_schema(anchors, schema)
@@ -701,7 +709,7 @@ class FrozenHistoryProvider:
         )
         logger.info(
             "freeze_done dataset={} rows_frozen={} parts_or_frames={} chunks={} "
-            "elapsed_s={:.1f} spill={}",
+            + "elapsed_s={:.1f} spill={}",
             dataset,
             selection.total_rows,
             frame.height
@@ -808,7 +816,7 @@ class FrozenHistoryProvider:
                     )
             logger.info(
                 "freeze_progress dataset={} phase=lineage chunk={}/{} cells={} "
-                "covered_rows={} elapsed_s={:.1f} rss_peak_gib={:.2f} spill={}",
+                + "covered_rows={} elapsed_s={:.1f} rss_peak_gib={:.2f} spill={}",
                 dataset,
                 index + 1,
                 len(chunks),
@@ -851,8 +859,8 @@ class FrozenHistoryProvider:
                     covered = pl.read_parquet(parts)
                 except pl.exceptions.PolarsError as exc:
                     raise AppBuilderError(
-                        f"freeze spill selected-rows unreadable for "
-                        f"{snapshot.snapshot_id}: {exc}"
+                        "freeze spill selected-rows unreadable for "
+                        + f"{snapshot.snapshot_id}: {exc}"
                     ) from exc
                 frame = self._read_selected_snapshot(
                     snapshot, covered, scope, date_column
@@ -877,7 +885,8 @@ class FrozenHistoryProvider:
                     self._read_selected_snapshot(snapshot, covered, scope, date_column)
                 )
         if spill_dir is not None:
-            if not part_paths:
+            # part_paths 非空 ⇔ 循环至少写出一个 part ⇔ schema 已固化非 None。
+            if not part_paths or schema is None:
                 raise AppBuilderError(
                     f"no consumable retained {dataset}: {start}..{end}"
                 )
@@ -1254,6 +1263,8 @@ class FrozenHistoryProvider:
                 date.fromisoformat(start), date.fromisoformat(end)
             )
         )
+        if isinstance(frame, pl.LazyFrame):
+            frame = frame.collect()
         if (
             frame["trade_date"].n_unique()
             != (date.fromisoformat(end) - date.fromisoformat(start)).days + 1

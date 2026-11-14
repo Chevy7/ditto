@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from calendar import monthrange
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
@@ -495,9 +495,9 @@ def _dispose_lots(
 
 def _record_day_rights(
     event: Distribution,
-    lots: list[DividendLot],
-    opening: list[DividendLot],
-    rights: list[DividendRight],
+    lots: Sequence[DividendLot],
+    opening: Sequence[DividendLot],
+    rights: Sequence[DividendRight],
 ) -> tuple[DividendRight, ...]:
     """Same-day record==ex registers the open lots; rights freeze exactly once."""
     if any(right.event == event for right in rights):
@@ -508,7 +508,7 @@ def _record_day_rights(
 
 
 def _record_rights(
-    event: Distribution, lots: list[DividendLot]
+    event: Distribution, lots: Sequence[DividendLot]
 ) -> tuple[DividendRight, ...]:
     """One entitlement per acquisition date, regardless of independent listing locks."""
     registered: dict[date, int] = {}

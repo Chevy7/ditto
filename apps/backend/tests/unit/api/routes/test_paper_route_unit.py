@@ -26,6 +26,7 @@ from ditto_application.queries.portfolio_history import GetPaperHistoryQuery
 from ditto_application.queries.strategy_signal_suggestions import (
     StrategySignalSuggestion,
     StrategySignalSuggestions,
+    SuggestionReason,
 )
 from ditto_apps.api.errors import ConflictError, UnprocessableEntityError
 from ditto_apps.api.routes.paper import (
@@ -849,7 +850,9 @@ class _StubSuggestionQuery:
         return self._result
 
 
-def _suggestions_read_model(reason: str = "ok") -> StrategySignalSuggestions:
+def _suggestions_read_model(
+    reason: SuggestionReason = "ok",
+) -> StrategySignalSuggestions:
     with_package = reason != "signal_package_absent"
     return StrategySignalSuggestions(
         session_id="strategy-session-1",

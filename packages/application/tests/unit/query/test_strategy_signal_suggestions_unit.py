@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
@@ -20,6 +21,7 @@ from ditto_application.processes.execution.signal_snapshot import SignalSnapshot
 from ditto_application.queries.strategy_signal_suggestions import (
     StrategySignalSuggestionQuery,
 )
+from ditto_execution.models import FillAdjustmentRecord, FillRecord, SignalRecord
 from ditto_execution.paper.session import (
     InMemoryPaperSessionStore,
     PaperSession,
@@ -74,6 +76,9 @@ class _ArtifactStore:
     def list_by_strategy(self, strategy_id: str) -> list[StrategyArtifactRecord]:
         return [row for row in self.rows if row.strategy_id == strategy_id]
 
+    def list_all(self) -> list[StrategyArtifactRecord]:
+        return list(self.rows)
+
     def save(self, record: StrategyArtifactRecord) -> bool:
         if self.get(record.artifact_id) is not None:
             return False
@@ -97,7 +102,7 @@ class _ArtifactStore:
 
     def activate_candidate(
         self,
-        artifact_id: str,
+        candidate_artifact_id: str,
         *,
         replaced_artifact_id: str | None = None,
     ) -> bool:
@@ -106,8 +111,24 @@ class _ArtifactStore:
                 replaced_artifact_id, "superseded", expected_current=("active",)
             )
         return self.update_status(
-            artifact_id, "active", expected_current=("staged", "replacing")
+            candidate_artifact_id, "active", expected_current=("staged", "replacing")
         )
+
+    def transition_with_receipt(
+        self,
+        artifact_id: str,
+        status: str,
+        expected_current: str,
+        receipt: StrategyArtifactRecord,
+    ) -> bool:
+        raise AssertionError("receipt transitions are not exercised here")
+
+    def claim_replacement(
+        self,
+        candidate_artifact_id: str,
+        replaced_artifact_id: str,
+    ) -> bool:
+        raise AssertionError("replacement claiming is not exercised here")
 
 
 @dataclass
@@ -120,12 +141,12 @@ class _IdlePositionReader:
 
 @dataclass
 class _IntentPort:
-    saved: list[object] = field(default_factory=list)
+    saved: list[SignalRecord] = field(default_factory=list)
 
-    def save_intent(self, record: object) -> None:
+    def save_intent(self, record: SignalRecord) -> None:
         self.saved.append(record)
 
-    def get_intent(self, intent_id: str) -> object | None:
+    def get_intent(self, intent_id: str) -> SignalRecord | None:
         return next((row for row in self.saved if row.intent_id == intent_id), None)
 
     def list_intents(
@@ -133,7 +154,7 @@ class _IntentPort:
         strategy_id: str,
         signal_date: str | None = None,
         status: str | None = None,
-    ) -> list[object]:
+    ) -> list[SignalRecord]:
         return [
             row
             for row in self.saved
@@ -154,14 +175,57 @@ class _IntentPort:
 
 @dataclass
 class _FillPort:
+    """回放语义不触达成交账本；占位以满足 FillDataPort 构造契约。"""
+
+    def ledger_transaction(self) -> AbstractContextManager[None]:
+        raise AssertionError("fill ledger writes are not exercised here")
+
+    def save_fill(self, record: FillRecord) -> bool:
+        raise AssertionError("fill ledger writes are not exercised here")
+
+    def get_fill(self, fill_id: str) -> FillRecord | None:
+        raise AssertionError("fill lookups are not exercised here")
+
     def list_fills(
         self,
         strategy_id: str,
         trade_date: str | None = None,
         intent_id: str | None = None,
         end_date: str | None = None,
-    ) -> list[object]:
+    ) -> list[FillRecord]:
         return []
+
+    def list_effective_fills(
+        self,
+        strategy_id: str,
+        trade_date: str | None = None,
+        intent_id: str | None = None,
+        end_date: str | None = None,
+    ) -> list[FillRecord]:
+        return []
+
+    def get_fill_adjustment(
+        self,
+        adjustment_id: str,
+    ) -> FillAdjustmentRecord | None:
+        raise AssertionError("fill adjustments are not exercised here")
+
+    def list_fill_adjustments(
+        self,
+        strategy_id: str,
+        *,
+        fill_id: str | None = None,
+        intent_id: str | None = None,
+    ) -> list[FillAdjustmentRecord]:
+        raise AssertionError("fill adjustments are not exercised here")
+
+    def apply_fill_adjustment(
+        self,
+        record: FillAdjustmentRecord,
+        *,
+        replacement_fill: FillRecord | None = None,
+    ) -> bool:
+        raise AssertionError("fill adjustments are not exercised here")
 
 
 def _session_store(strategy_id: str = NAMESPACED) -> InMemoryPaperSessionStore:

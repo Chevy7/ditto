@@ -169,11 +169,11 @@ class FactorEvaluationRunRecord:
         if type(self.ic_summary) is not ICSummary:
             raise ValueError("ic_summary must be an ICSummary")
         monthly = self.monthly_ic
-        if not isinstance(monthly, tuple) or any(
+        if type(monthly) is not tuple or any(
             type(cell) is not MonthlyIcObservation for cell in monthly
         ):
             raise ValueError("monthly_ic must be a tuple of MonthlyIcObservation")
-        if not isinstance(self.created_at, datetime) or self.created_at.tzinfo is None:
+        if type(self.created_at) is not datetime or self.created_at.tzinfo is None:
             raise ValueError("created_at must be a timezone-aware datetime")
         object.__setattr__(self, "created_at", self.created_at.astimezone(UTC))
 
@@ -183,7 +183,7 @@ class FactorEvaluationRunRecord:
             raise ValueError("a saved run must contain at least one evaluation date")
         # 序列共享 ic 帧的交易日轴；n_dates 是窗口内因子日期数——尾部持有期
         # 内无已成熟前向收益的日期不进入序列轴，两数允许不相等。
-        if not isinstance(self.dates, tuple) or not self.dates:
+        if type(self.dates) is not tuple or not self.dates:
             raise ValueError("dates must be a non-empty tuple")
         for trade_date in self.dates:
             _text(trade_date, field_name="trade_date")
@@ -203,7 +203,7 @@ class FactorEvaluationRunRecord:
     def _validate_quantile_paths(self, axis_length: int) -> None:
         """Require complete, unique, ordered quantile NAV paths."""
         quantiles = self.quantile_nav
-        if not isinstance(quantiles, tuple) or not quantiles:
+        if type(quantiles) is not tuple or not quantiles:
             raise ValueError("quantile_nav must be a non-empty tuple")
         ords: list[int] = []
         for column in quantiles:
@@ -364,24 +364,31 @@ class FactorEvaluationRunRecord:
             provenance_data = cast("dict[str, object]", data["provenance"])
             return_definition = cast("dict[str, object]", data["return_definition"])
             summary = cast("dict[str, object]", data["ic_summary"])
+            evaluation_period = cast(
+                "list[object]", provenance_data["evaluation_period"]
+            )
             record = cls(
                 provenance=R3FactorDiagnosticsProvenance(
-                    factor_id=provenance_data["factor_id"],
-                    factor_version=int(provenance_data["factor_version"]),
+                    # cast 而非 str()：非 str 的畸形值须原样流入 provenance
+                    # 身份校验被拒（fail-closed），不得被静默 coerce。
+                    factor_id=cast("str", provenance_data["factor_id"]),
+                    factor_version=int(cast("int", provenance_data["factor_version"])),
                     evaluation_period=(
-                        str(provenance_data["evaluation_period"][0]),
-                        str(provenance_data["evaluation_period"][1]),
+                        str(evaluation_period[0]),
+                        str(evaluation_period[1]),
                     ),
                     dataset_id=str(provenance_data["dataset_id"]),
                     catalog_snapshot_id=str(provenance_data["catalog_snapshot_id"]),
                     universe=str(provenance_data["universe"]),
-                    cost_bps=float(provenance_data["cost_bps"]),
+                    cost_bps=float(cast("float", provenance_data["cost_bps"])),
                 ),
                 asset_class=str(return_definition["asset_class"]),
                 adj=str(return_definition["adj"]),
-                holding_period=int(return_definition["holding_period"]),
-                n_quantiles=int(return_definition["n_quantiles"]),
-                rolling_ir_window=int(return_definition["rolling_ir_window"]),
+                holding_period=int(cast("int", return_definition["holding_period"])),
+                n_quantiles=int(cast("int", return_definition["n_quantiles"])),
+                rolling_ir_window=int(
+                    cast("int", return_definition["rolling_ir_window"])
+                ),
                 label_definition=str(return_definition["label_definition"]),
                 n_dates=int(cast("int", data["n_dates"])),
                 dates=tuple(str(item) for item in cast("list[object]", data["dates"])),
@@ -389,7 +396,7 @@ class FactorEvaluationRunRecord:
                 rolling_ir=tuple(cast("list[float | None]", data["rolling_ir"])),
                 quantile_nav=tuple(
                     QuantileNavPath(
-                        quantile=int(column["quantile"]),
+                        quantile=int(cast("int", column["quantile"])),
                         nav=tuple(cast("list[float | None]", column["nav"])),
                     )
                     for column in cast("list[dict[str, object]]", data["quantile_nav"])
@@ -397,25 +404,27 @@ class FactorEvaluationRunRecord:
                 ls_nav=tuple(cast("list[float | None]", data["ls_nav"])),
                 monthly_ic=tuple(
                     MonthlyIcObservation(
-                        year=int(cell["year"]),
-                        month=int(cell["month"]),
+                        year=int(cast("int", cell["year"])),
+                        month=int(cast("int", cell["month"])),
                         mean_ic=cast("float | None", cell["mean_ic"]),
-                        days=int(cell["days"]),
+                        days=int(cast("int", cell["days"])),
                     )
                     for cell in cast("list[dict[str, object]]", data["monthly_ic"])
                 ),
                 ic_summary=ICSummary(
-                    mean=float(summary["mean"]),
-                    std=float(summary["std"]),
-                    icir=float(summary["icir"]),
-                    t_stat=float(summary["t_stat"]),
-                    p_value=float(summary["p_value"]),
-                    win_rate=float(summary["win_rate"]),
+                    mean=float(cast("float", summary["mean"])),
+                    std=float(cast("float", summary["std"])),
+                    icir=float(cast("float", summary["icir"])),
+                    t_stat=float(cast("float", summary["t_stat"])),
+                    p_value=float(cast("float", summary["p_value"])),
+                    win_rate=float(cast("float", summary["win_rate"])),
                 ),
                 created_at=datetime.fromisoformat(str(data["created_at"])),
                 schema_version=int(cast("int", data["schema_version"])),
             )
-        except (KeyError, TypeError, ValueError) as exc:
+        # IndexError：畸形短序列（如 evaluation_period 长度 <2 的下标访问）
+        # 同属不可解码载荷，不得以裸 IndexError 逃逸破坏 fail-closed 契约。
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise ValueError(
                 "persisted factor evaluation run payload is not decodable"
             ) from exc

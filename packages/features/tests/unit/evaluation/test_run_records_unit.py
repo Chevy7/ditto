@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import polars as pl
 import pytest
@@ -310,6 +311,16 @@ def test_store_invalid_json_payload_fails_closed_as_integrity_error(
     client.commit()
     with pytest.raises(EvaluationRunIntegrityError):
         store.get(record.run_id)
+
+
+def test_from_payload_short_evaluation_period_fails_closed() -> None:
+    """畸形短序列（下标越界）也收敛为 not decodable，不裸 IndexError 逃逸。"""
+    payload = dict(_record().payload)
+    provenance = dict(cast("dict[str, object]", payload["provenance"]))
+    provenance["evaluation_period"] = ["2026-01-05"]
+    payload["provenance"] = provenance
+    with pytest.raises(ValueError, match="not decodable"):
+        FactorEvaluationRunRecord.from_payload(payload)
 
 
 def test_save_verify_read_failure_rolls_back_and_releases_write_lock(

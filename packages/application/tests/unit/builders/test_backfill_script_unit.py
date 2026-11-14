@@ -16,6 +16,7 @@ _SCRIPT = _WORKSPACE_ROOT / "scripts/evidence/research_2014_stock_dividend_backf
 
 def _load_script():
     spec = importlib.util.spec_from_file_location("stock_dividend_backfill", _SCRIPT)
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)

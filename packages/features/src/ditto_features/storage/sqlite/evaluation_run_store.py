@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
 from typing import NamedTuple
@@ -140,7 +140,7 @@ class SQLiteFactorEvaluationRunStore:
         self._sqlite_client.commit()
 
     @contextmanager
-    def _write_transaction(self) -> Iterator[None]:
+    def _write_transaction(self) -> Generator[None]:
         """
         Run one immediate write transaction over the pooled connection.
 

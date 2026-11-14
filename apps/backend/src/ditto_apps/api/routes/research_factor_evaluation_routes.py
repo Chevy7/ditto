@@ -10,7 +10,7 @@ GET reads saved artifacts only and never computes forward returns.
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated, Never
+from typing import Annotated, Literal, Never, cast
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -55,6 +55,8 @@ def _to_summary_dto(
     view: FactorEvaluationRunSummaryView,
 ) -> FactorEvaluationRunSummaryResponse:
     """Project one saved run summary into its API DTO."""
+    # asset_class/adj 的取值域在 FactorEvaluationRunRecord.__post_init__
+    # fail-closed 校验；view/record 层以 str 传递，契约层收紧为 Literal。
     return FactorEvaluationRunSummaryResponse(
         run_id=view.run_id,
         factor_id=view.factor_id,
@@ -64,8 +66,8 @@ def _to_summary_dto(
         holding_period=view.holding_period,
         n_quantiles=view.n_quantiles,
         rolling_ir_window=view.rolling_ir_window,
-        asset_class=view.asset_class,
-        adj=view.adj,
+        asset_class=cast("Literal['stock', 'etf']", view.asset_class),
+        adj=cast("Literal['none', 'qfq', 'hfq']", view.adj),
         dataset_id=view.dataset_id,
         catalog_snapshot_id=view.catalog_snapshot_id,
         universe=view.universe,
