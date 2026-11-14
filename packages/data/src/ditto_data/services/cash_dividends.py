@@ -6,6 +6,38 @@ import polars as pl
 
 _RATIO_EPSILON = 1e-10
 
+# 票 local-027：占位行判定的事实字段全集。任一非空（或金额>0）即构成
+# 会计主张；全空者仅是源端「ticker+进度标记」噪声，先于 fail-closed 门剔除。
+_FACT_CLAIM_COLUMNS = (
+    "ex_dividend_date",
+    "record_date",
+    "pay_date",
+    "implementation_date",
+    "report_date",
+    "share_listing_date",
+    "share_tax_knowledge_date",
+    "gross_dividend_per_share",
+    "stock_dividend_ratio",
+    "bonus_ratio",
+    "capitalization_ratio",
+    "taxable_share_income",
+    "share_tax_basis",
+    "dividend_yield",
+)
+
+
+def _fact_free_stubs(frame: pl.DataFrame) -> pl.Expr:
+    """True per row where no fact column carries any claim (source stub row)."""
+    claims = [
+        pl.col(column).is_not_null()
+        for column in _FACT_CLAIM_COLUMNS
+        if column in frame.columns
+    ]
+    # dividend_per_share 的 0.0 与 null 同为无主张（占位行实测形态）。
+    if "dividend_per_share" in frame.columns:
+        claims.append(pl.col("dividend_per_share") > 0)
+    return ~pl.any_horizontal(claims)
+
 
 def cash_adjusted_suspension_marks(
     bars: pl.DataFrame, events: tuple[tuple[int, date, float, float], ...]
@@ -49,6 +81,10 @@ def implemented_cash_dividends(
             "retained dividend lacks implementation/cash/share facts; recollect v4"
         )
     frame = frame.filter(pl.col("div_proc") == "实施")
+    # 票 local-027：源端「实施」占位行（事实字段全空、dividend_per_share=0）
+    # 无会计主张，先行剔除；有任何事实字段却缺 ex 的行仍走下方 fail-closed
+    # ——真矛盾不静默放行（全池首跑实测：37 占位 + 56 送转缺除息日两类）。
+    frame = frame.filter(~_fact_free_stubs(frame))
     if frame["ex_dividend_date"].null_count():
         raise ValueError("implemented dividend lacks ex date")
     frame = frame.filter(
