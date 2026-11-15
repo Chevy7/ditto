@@ -1,7 +1,7 @@
 # 本地票 local-034：#766 HISTORICAL_INPUTS 证据 artifact 超 SQLite 字符串上限
 
-状态：**代码已收官**（2026-11-15 分支 local-034-artifact-evidence-files 三批
-合并，三轴 review 全过；#766 真跑待重跑越过证据持久化）｜来源：真跑
+状态：**✅ 已收官**（2026-11-15 三批合并 main=8bed53b72，三轴 review 全过；
+真跑 `c31d590a…` 验证证据持久化首次完整通过，阻断移交 local-040）｜来源：真跑
 `8e85b434…`（2026-11-15，real-runs.json blockers.historical_inputs_artifact_scale）｜优先级：高
 
 ## 事实
@@ -55,8 +55,10 @@
   （service 级重放测试）。
 - [x] 单测：metadata 体积与行数解耦（100k 行摘要 <10KB+空行/篡改/
   roundtrip/legacy 兼容）；ETF 小池路径不回归（两既有测试改造后绿）。
-- [ ] #766 真跑越过证据持久化，推进到回放或下一真实阻断（预期=
-  local-035 查询面，或回放本身）。
+- [x] #766 真跑越过证据持久化（2026-11-15 `c31d590a…`：metadata 2.87MB、
+  participation 18,268,750 行 parquet 落盘，~51 分钟冻结）；阻断推进到构建
+  期停牌估值门 `09:30-09:30` 编码=**local-040**（local-035 查询面仍为
+  独立预期阻断，不挡回测本身）。
 
 ## 验证记录
 
