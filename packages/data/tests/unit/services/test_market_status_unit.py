@@ -91,6 +91,18 @@ def test_suspended_day_without_prior_quote_fails_closed() -> None:
         )
 
 
+def test_suspended_day_with_zero_column_bars_fails_closed() -> None:
+    """零列空报价帧（ServiceBacked 空窗形态）：命名错误而非裸列缺失."""
+    iid = 1_000_001
+    d1 = date(2026, 10, 8)
+    with pytest.raises(ValueError, match="missing prior suspension valuation"):
+        stock_execution_bars(
+            pl.DataFrame(),
+            _status([(iid, d1, True, "")]),
+            _limits([(iid, d1)]),
+        )
+
+
 def test_trading_days_pass_through_unvalued() -> None:
     """正常交易日不进估值通道（原行为回归锚）."""
     iid = 1_004_389

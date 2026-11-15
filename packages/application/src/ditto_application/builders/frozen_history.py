@@ -125,6 +125,18 @@ def _conform_frame_schema(
         raise AppBuilderError(f"freeze spill schema conformance failed: {exc}") from exc
 
 
+def _no_rows(
+    dataset: str,
+    start: str | None,
+    end: str,
+    allow_empty: bool,
+) -> pl.DataFrame:
+    """零行结果：锚搜索可穿空段继续扩窗，主冻结维持 fail-closed（票 local-041）."""
+    if allow_empty:
+        return pl.DataFrame()
+    raise AppBuilderError(f"no consumable retained {dataset}: {start}..{end}")
+
+
 @dataclass
 class _LineageSelection:
     """Pass 1 产物：每快照的命中行（内存帧列表或落盘 part 路径）。"""
@@ -584,6 +596,9 @@ class FrozenHistoryProvider:
                 for s in candidates
             ):
                 tag = f"anchor-{first}"
+                # 票 local-041：中间空段不是错误——快照请求窗覆盖该段但行
+                # 不在此（如 2014 留存边界前全市场无行）；跳过并继续向更早
+                # 扩窗搜锚，主冻结的零行 fail-closed 语义不受影响。
                 quotes = self._freeze_dataset(
                     "stock_daily",
                     scope,
@@ -591,18 +606,24 @@ class FrozenHistoryProvider:
                     end=end,
                     date_column="trade_date",
                     spill_tag=tag,
+                    allow_empty=True,
                 )
-                anchors = quotes.sort("trade_date").group_by("source_ticker").tail(1)
-                if isinstance(anchors, pl.LazyFrame):
-                    anchors = anchors.collect()
-                self._append_stock_daily_anchors(anchors)
+                if isinstance(quotes, pl.LazyFrame) or quotes.height:
+                    anchors = (
+                        quotes.sort("trade_date").group_by("source_ticker").tail(1)
+                    )
+                    if isinstance(anchors, pl.LazyFrame):
+                        anchors = anchors.collect()
+                    self._append_stock_daily_anchors(anchors)
+                    found = set(anchors["source_ticker"])
+                    scope = {
+                        ticker: iid
+                        for ticker, iid in scope.items()
+                        if ticker not in found
+                    }
                 if self._scratch_root is not None:
                     # 锚点搜索轮的物化已收敛为帧，目录即时回收。
                     shutil.rmtree(self._scratch_root / tag, ignore_errors=True)
-                found = set(anchors["source_ticker"])
-                scope = {
-                    ticker: iid for ticker, iid in scope.items() if ticker not in found
-                }
             if first == earliest:
                 break
             span *= 2
@@ -671,7 +692,7 @@ class FrozenHistoryProvider:
                 )
             span *= 2
 
-    def _freeze_dataset(
+    def _freeze_dataset(  # noqa: PLR0913 - pass-stage orchestration shape (ticket local-041)
         self,
         dataset: str,
         scope: dict[str, InstrumentId],
@@ -681,6 +702,7 @@ class FrozenHistoryProvider:
         date_column: str,
         coverage_start: str | None = None,
         spill_tag: str = "main",
+        allow_empty: bool = False,
     ) -> pl.DataFrame | pl.LazyFrame:
         """
         Resolve the pull-window grid to verified payload rows, chunk by members.
@@ -727,6 +749,7 @@ class FrozenHistoryProvider:
             date_column=date_column,
             spill_dir=spill_dir,
             spill_tag=spill_tag,
+            allow_empty=allow_empty,
         )
         logger.info(
             "freeze_done dataset={} rows_frozen={} parts_or_frames={} chunks={} "
@@ -861,6 +884,7 @@ class FrozenHistoryProvider:
         date_column: str,
         spill_dir: Path | None,
         spill_tag: str,
+        allow_empty: bool = False,
     ) -> pl.DataFrame | pl.LazyFrame:
         """Pass 2：每快照只读一次已验证 payload，与命中行 join 出结果行。"""
         part_paths: list[Path] = []
@@ -910,16 +934,14 @@ class FrozenHistoryProvider:
         if spill_dir is not None:
             # part_paths 非空 ⇔ 循环至少写出一个 part ⇔ schema 已固化非 None。
             if not part_paths or schema is None:
-                raise AppBuilderError(
-                    f"no consumable retained {dataset}: {start}..{end}"
-                )
+                return _no_rows(dataset, start, end, allow_empty)
             shutil.rmtree(spill_dir / "selected", ignore_errors=True)
             if spill_tag == "main":
                 self._spill_schema[dataset] = schema
                 self._spill_parts.setdefault(dataset, []).extend(part_paths)
             return pl.scan_parquet(part_paths)
         if not results:
-            raise AppBuilderError(f"no consumable retained {dataset}: {start}..{end}")
+            return _no_rows(dataset, start, end, allow_empty)
         return pl.concat(results, how="diagonal_relaxed")
 
     def _spill_directory(self, dataset: str, cells: int, spill_tag: str) -> Path | None:
