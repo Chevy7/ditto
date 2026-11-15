@@ -309,23 +309,35 @@ def _apply_ruling_overrides(
     kept: pl.DataFrame, ruling: DividendAmountRuling
 ) -> pl.DataFrame:
     """
-    Apply adjudicated share-fact corrections to kept share-bearing rows.
+    Apply adjudicated fact corrections to kept rows.
 
     票 #766 残留清偿：``share_listing_date``/``ratio_override`` 是公告权威
-    对保留行的上市日/送转比修正（源端变体仅载总转增比或错误上市日）。
-    仅对 ratio>0 的保留行生效；两字段任一非空而保留行无送转腿=响亮失败
-    （配置 typo 防护）。ratio_override 置纯转增形（bonus=0、cap=value），
-    与分解和校验同构。
+    对保留行的上市日/送转比修正（源端变体仅载总转增比或错误上市日），
+    仅对 ratio>0 的保留行生效。``announcement_date`` 修正实施公告日
+    （重写 implementation_date——builder 公告轴来源），对全部保留行生效；
+    置值须早于登记日由下游 Distribution 不变量终判。送转类两字段任一
+    非空而保留行无送转腿=响亮失败（配置 typo 防护）。ratio_override 置
+    纯转增形（bonus=0、cap=value），与分解和校验同构。
     """
-    if ruling.share_listing_date is None and ruling.ratio_override is None:
+    if (
+        ruling.share_listing_date is None
+        and ruling.ratio_override is None
+        and ruling.announcement_date is None
+    ):
         return kept
     share_rows = pl.col("stock_dividend_ratio").fill_null(0.0) > 0
-    if not kept.filter(share_rows).height:
+    if (
+        ruling.share_listing_date is not None or ruling.ratio_override is not None
+    ) and not kept.filter(share_rows).height:
         raise ValueError(
             "dividend amount ruling overrides target no share variants: "
             + f"{ruling.source_ticker} {ruling.ex_date}"
         )
     assignments: list[pl.Expr] = []
+    if ruling.announcement_date is not None:
+        assignments.append(
+            pl.lit(ruling.announcement_date).alias("implementation_date")
+        )
     if ruling.share_listing_date is not None:
         assignments.append(
             pl.when(share_rows)
@@ -650,7 +662,68 @@ def implemented_cash_dividends(
     ).unique(subset=economic, keep="first", maintain_order=True)
     if "_amount_ruled" in selected.columns:
         selected = selected.drop("_amount_ruled")
-    return selected.sort("source_snapshot_id")
+    return _merge_same_record_payables(selected).sort("source_snapshot_id")
+
+
+def _merge_same_record_payables(selected: pl.DataFrame) -> pl.DataFrame:
+    """
+    Collapse multi-pay declarations sharing one record/ex date into one payable.
+
+    票 local-033 第二批：年报+特别分红同登记日（601318 0.2+1.0、600188
+    3.07+1.23+送0.5、601828 0.034+0.046 等全池 12 组）是同一权益分派的
+    分项申报——下游 Distribution 身份=（instrument, record），多行必撞
+    ``conflicting dividend revision``。按（instrument, record, ex）合并：
+    gross/ratio/分解列求和（与跳变合计口径一致、分解和不变量保持）、
+    pay/listing 取最大（单上市日模型下较早腿流通时点保守推迟=已接受
+    折衷）、公告轴（implementation/knowledge）取最晚腿——合计应付仅在
+    最后一腿宣告后可知（PIT，对抗轴 E1）。同最新公告齐现的矛盾主张按
+    分项求和语义处理（对抗轴 W2：与门④「同一公告多笔放行全部」一脉，
+    钉测试）。其余事实取最大 gross 腿锚。合并留证日志。
+    """
+    identity = ["instrument_id", "record_date", "ex_dividend_date"]
+    multi = selected.group_by(identity).len().filter(pl.col("len") > 1).height
+    if not multi:
+        return selected
+    maximized = [
+        name
+        for name in (
+            "pay_date",
+            "share_listing_date",
+            "implementation_date",
+            "knowledge_date",
+        )
+        if name in selected.columns
+    ]
+    summed_extra = [
+        name
+        for name in ("bonus_ratio", "capitalization_ratio")
+        if name in selected.columns
+    ]
+    anchor = (
+        selected.sort(
+            ["gross_dividend_per_share", "source_snapshot_id"],
+            descending=[True, False],
+            nulls_last=True,
+        )
+        .group_by(identity)
+        .agg(pl.all().first())
+        .drop(
+            "gross_dividend_per_share",
+            "stock_dividend_ratio",
+            *maximized,
+            *summed_extra,
+        )
+    )
+    summed = selected.group_by(identity).agg(
+        pl.col("gross_dividend_per_share").sum(),
+        pl.col("stock_dividend_ratio").sum(),
+        *[pl.col(name).sum() for name in summed_extra],
+        *[pl.col(name).max() for name in maximized],
+    )
+    merged = summed.join(anchor, on=identity, how="left")
+    # shortcut: loguru 裸 logger 丢弃 kwargs，留证字段须 f-string 内联
+    logger.info(f"Dividend same-record multi-pay declarations merged groups={multi}")
+    return merged.select(selected.columns)
 
 
 def _share_facts(frame: pl.DataFrame) -> list[str]:

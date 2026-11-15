@@ -67,12 +67,17 @@ class DividendAmountRuling(BaseModel):
     # 送转比修正（持有人实得口径，重整总转增比≠分配比；如 000981
     # 12.291177/10）：置 ratio=capitalization=value、bonus=0（纯转增形）。
     ratio_override: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    # 实施公告日修正（公告权威；源端 imp==record/imp==ex 或晚于登记日的
+    # 噪声形态，真实公告日以公告原文/早期变体为准，须早于登记日）。
+    announcement_date: date | None = None
     # 证据引用（adj_factor 除权跳变反推、精度对差值、公告合并链等）。
     basis: str
 
     @model_validator(mode="after")
     def _overrides_require_kept_share_rows(self) -> "DividendAmountRuling":
-        if not self.keep and (self.share_listing_date or self.ratio_override):
+        if not self.keep and (
+            self.share_listing_date or self.ratio_override or self.announcement_date
+        ):
             raise ValueError(
                 "dividend amount ruling overrides require kept share variants"
             )
