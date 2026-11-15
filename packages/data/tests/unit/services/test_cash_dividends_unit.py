@@ -127,6 +127,212 @@ def test_dividend_amount_rulings_keep_adjudicated_variants():
         apply_dividend_amount_rulings(frame, (in_window_missing,), end="2026-12-31")
 
 
+def test_amount_ruling_drop_group_and_share_fact_overrides():
+    """票 local-033（#766 残留清偿）：空 keep=裁定非应付事件整组剔除；
+    ``share_listing_date``/``ratio_override`` 对保留的送转行做公告权威修正
+    （ratio=capitalization=value、bonus=0 纯转增形）；override 落不到送转行
+    或与空 keep 并用=响亮失败；修正后行可过完整门链。"""
+    share_row = {
+        "source_ticker": ["000981.SZ", "000981.SZ", "600634.SH", "600634.SH"],
+        "instrument_id": [1, 1, 2, 2],
+        "source_snapshot_id": ["s:1", "s:2", "s:3", "s:4"],
+        "div_proc": ["实施"] * 4,
+        "record_date": [date(2022, 2, 21)] * 2 + [date(2014, 5, 16)] * 2,
+        "ex_dividend_date": [date(2022, 2, 25)] * 2 + [date(2014, 5, 19)] * 2,
+        "pay_date": [None, None, None, None],
+        "implementation_date": [date(2022, 2, 16)] * 2 + [date(2014, 5, 13)] * 2,
+        "gross_dividend_per_share": [None, 0.0, None, 0.0],
+        "stock_dividend_ratio": [1.482, 1.5849051, 0.5, 0.5],
+        "bonus_ratio": [None, None, None, None],
+        "capitalization_ratio": [1.482, 1.5849051, 0.5, 0.5],
+        "share_listing_date": [
+            date(2022, 2, 25),
+            date(2022, 2, 25),
+            date(2014, 8, 19),
+            date(2014, 5, 20),
+        ],
+        "taxable_share_income": [None] * 4,
+        "share_tax_basis": [None] * 4,
+        "share_tax_knowledge_date": [None] * 4,
+        "knowledge_date": [
+            date(2020, 12, 12),
+            date(2020, 11, 26),
+            date(2014, 4, 22),
+            date(2014, 3, 29),
+        ],
+    }
+    frame = pl.DataFrame(share_row)
+    # 空 keep：整组剔除（重整非持有人分配），未裁决组不受影响。
+    drop = DividendAmountRuling.model_validate(
+        {
+            "source_ticker": "600634.SH",
+            "ex_date": "2014-05-19",
+            "keep": [],
+            "basis": "重整转增不向股东分配 J=1.0",
+        }
+    )
+    ruled = apply_dividend_amount_rulings(frame, (drop,), end="2026-12-31")
+    assert ruled.filter(pl.col("source_ticker") == "600634.SH").height == 0
+    assert ruled.filter(pl.col("source_ticker") == "000981.SZ").height == 2
+    # ratio_override：保留总转增比变体、改判持有人实得口径；listing 修正。
+    override = DividendAmountRuling.model_validate(
+        {
+            "source_ticker": "000981.SZ",
+            "ex_date": "2022-02-25",
+            "keep": [[0.0, 1.482]],
+            "ratio_override": 1.2291177,
+            "basis": "重整除权参考价 2.10, 股东实得 12.291177/10",
+        }
+    )
+    fixed = apply_dividend_amount_rulings(frame, (override,), end="2026-12-31")
+    kept = fixed.filter(pl.col("source_ticker") == "000981.SZ")
+    assert kept.height == 1
+    assert kept["stock_dividend_ratio"].to_list() == [1.2291177]
+    assert kept["capitalization_ratio"].to_list() == [1.2291177]
+    assert kept["bonus_ratio"].to_list() == [0.0]
+    # share_listing_date：坍缩选晚行的错误上市日被公告权威覆盖。
+    listing_fix = DividendAmountRuling.model_validate(
+        {
+            "source_ticker": "600634.SH",
+            "ex_date": "2014-05-19",
+            "keep": [[0.0, 0.5]],
+            "share_listing_date": "2014-05-20",
+            "basis": "半年报摘要 上市流通日 2014-05-20",
+        }
+    )
+    fixed_listing = apply_dividend_amount_rulings(
+        frame, (listing_fix,), end="2026-12-31"
+    )
+    kept_listing = fixed_listing.filter(pl.col("source_ticker") == "600634.SH")
+    assert kept_listing["share_listing_date"].to_list() == [date(2014, 5, 20)]
+    # 修正后的行完整过门链（listing/分解和/冲突门豁免）——两裁决同帧一次施加。
+    both = apply_dividend_amount_rulings(
+        frame, (override, listing_fix), end="2026-12-31"
+    )
+    selected = implemented_cash_dividends(both, start="2014-01-01", end="2026-12-31")
+    assert selected.height == 2
+    assert sorted(selected["stock_dividend_ratio"].to_list()) == [0.5, 1.2291177]
+    # override 落不到送转行（keep 变体 ratio=0）：响亮失败（配置 typo 防护）。
+    with pytest.raises(ValueError, match="overrides require kept share variants"):
+        DividendAmountRuling.model_validate(
+            {
+                "source_ticker": "000981.SZ",
+                "ex_date": "2022-02-25",
+                "keep": [],
+                "ratio_override": 1.2291177,
+                "basis": "矛盾配置",
+            }
+        )
+    # keep 命中的是纯现金腿（ratio=0）——listing 修无处可落=响亮失败。
+    cash_only = pl.DataFrame(
+        {
+            "source_ticker": ["601318.SH"],
+            "instrument_id": [3],
+            "source_snapshot_id": ["s:9"],
+            "div_proc": ["实施"],
+            "record_date": [date(2018, 6, 6)],
+            "ex_dividend_date": [date(2018, 6, 7)],
+            "pay_date": [date(2018, 6, 7)],
+            "implementation_date": [date(2018, 5, 31)],
+            "gross_dividend_per_share": [1.2],
+            "stock_dividend_ratio": [0.0],
+            "bonus_ratio": [None],
+            "capitalization_ratio": [None],
+            "share_listing_date": [None],
+            "knowledge_date": [date(2018, 5, 24)],
+        }
+    )
+    cash_listing_fix = DividendAmountRuling.model_validate(
+        {
+            "source_ticker": "601318.SH",
+            "ex_date": "2018-06-07",
+            "keep": [[1.2, 0.0]],
+            "share_listing_date": "2018-06-08",
+            "basis": "keep 无送转变体",
+        }
+    )
+    with pytest.raises(ValueError, match="target no share variants"):
+        apply_dividend_amount_rulings(cash_only, (cash_listing_fix,), end="2026-12-31")
+    # 对抗轴 F2：ratio_override + 多送转 keep=同除权日送转比双计，拒收。
+    with pytest.raises(ValueError, match="exactly one share-bearing keep"):
+        DividendAmountRuling.model_validate(
+            {
+                "source_ticker": "000981.SZ",
+                "ex_date": "2022-02-25",
+                "keep": [[0.0, 0.5], [0.0, 0.3]],
+                "ratio_override": 0.4,
+                "basis": "矛盾配置",
+            }
+        )
+    # 对抗轴 F3：keep 容差互相重叠时同一物理行不得双计（响亮失败）。
+    with pytest.raises(ValueError, match="keep variants overlap"):
+        apply_dividend_amount_rulings(
+            pl.DataFrame(
+                {
+                    "source_ticker": ["601318.SH"],
+                    "instrument_id": [3],
+                    "source_snapshot_id": ["s:9"],
+                    "div_proc": ["实施"],
+                    "record_date": [date(2018, 6, 6)],
+                    "ex_dividend_date": [date(2018, 6, 7)],
+                    "pay_date": [date(2018, 6, 7)],
+                    "implementation_date": [date(2018, 5, 31)],
+                    "gross_dividend_per_share": [0.5],
+                    "stock_dividend_ratio": [0.0],
+                    "knowledge_date": [date(2018, 5, 24)],
+                }
+            ),
+            (
+                DividendAmountRuling.model_validate(
+                    {
+                        "source_ticker": "601318.SH",
+                        "ex_date": "2018-06-07",
+                        "keep": [[0.5, 0.0], [0.5000005, 0.0]],
+                        "basis": "容差重叠笔误",
+                    }
+                ),
+            ),
+            end="2026-12-31",
+        )
+    # 对抗轴 F1：同 ticker 缺 ex 的「实施」行不被裁决消费的 ~anchor
+    # null 语义静默吞掉——留给 distribution 裁决与门 fail-closed。
+    null_ex = pl.DataFrame(
+        {
+            "source_ticker": ["600634.SH"],
+            "instrument_id": [2],
+            "source_snapshot_id": ["s:5"],
+            "div_proc": ["实施"],
+            "record_date": [None],
+            "ex_dividend_date": [None],
+            "pay_date": [None],
+            "implementation_date": [date(2014, 5, 13)],
+            "gross_dividend_per_share": [None],
+            "stock_dividend_ratio": [None],
+            "bonus_ratio": [None],
+            "capitalization_ratio": [None],
+            "share_listing_date": [None],
+            "taxable_share_income": [None],
+            "share_tax_basis": [None],
+            "share_tax_knowledge_date": [None],
+            "knowledge_date": [date(2014, 5, 13)],
+        }
+    )
+    preserved = apply_dividend_amount_rulings(frame, (drop,), end="2026-12-31")
+    mixed = apply_dividend_amount_rulings(
+        pl.concat([frame, null_ex], how="vertical_relaxed"),
+        (drop,),
+        end="2026-12-31",
+    )
+    assert (
+        mixed.filter(
+            (pl.col("source_ticker") == "600634.SH")
+            & pl.col("ex_dividend_date").is_null()
+        ).height
+        == 1
+    )
+    assert preserved.height + 1 == mixed.height
+
+
 def test_duplicate_cash_events_collapse_but_revision_and_missing_facts_block():
     frame = pl.DataFrame(
         {

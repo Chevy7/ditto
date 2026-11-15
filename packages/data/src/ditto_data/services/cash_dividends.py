@@ -230,15 +230,17 @@ def apply_dividend_distribution_rulings(
         )
         .drop("_row", "ruled", "anchor_date", "ruling_ex", "is_drop", "basis")
     )
+    # shortcut: loguru 裸 logger 丢弃 kwargs，留证字段须 f-string 内联
+    ex_filled = matched.filter(
+        pl.col("ruling_ex").is_not_null() & pl.col("ex_dividend_date").is_null()
+    ).height
+    non_distribution_dropped = matched.filter(
+        pl.col("is_drop").fill_null(False) & pl.col("ex_dividend_date").is_null()
+    ).height
     logger.info(
-        "Dividend distribution rulings applied",
-        rulings=len(rulings),
-        ex_filled=matched.filter(
-            pl.col("ruling_ex").is_not_null() & pl.col("ex_dividend_date").is_null()
-        ).height,
-        non_distribution_dropped=matched.filter(
-            pl.col("is_drop").fill_null(False) & pl.col("ex_dividend_date").is_null()
-        ).height,
+        f"Dividend distribution rulings applied rulings={len(rulings)} "
+        + f"ex_filled={ex_filled} "
+        + f"non_distribution_dropped={non_distribution_dropped}"
     )
     return (
         pl.concat([others, kept.select(frame.columns)])
@@ -253,22 +255,40 @@ def _ruled_variant_rows(
     announcement_axis: pl.Expr,
 ) -> pl.DataFrame:
     """Collapse each keep variant to its latest-announcement row (local-030)."""
+    if not ruling.keep:
+        # 空 keep=裁定非应付事件（重整非持有人分配/净负腿），整组剔除。
+        # shortcut: loguru 裸 logger 丢弃 kwargs，留证字段须 f-string 内联
+        logger.info(
+            f"Dividend amount ruling dropped event group {ruling.source_ticker} "
+            + f"{ruling.ex_date.isoformat()} rows={group.height}"
+        )
+        return group.clear()
     gross = pl.col("gross_dividend_per_share").fill_null(0.0)
     ratio = pl.col("stock_dividend_ratio").fill_null(0.0)
+    group = group.with_row_index("_ruling_row")
     per_keep_rows: list[pl.DataFrame] = []
+    taken: list[int] = []
     for keep_gross, keep_ratio in ruling.keep:
-        pair = group.filter(
+        matched = group.filter(
             ((gross - keep_gross).abs() <= _AMOUNT_EPSILON * max(1.0, abs(keep_gross)))
             & (
                 (ratio - keep_ratio).abs()
                 <= _AMOUNT_EPSILON * max(1.0, abs(keep_ratio))
             )
         )
+        # 对抗轴 F3：keep 变体容差互相重叠时同一物理行不得双计。
+        pair = matched.filter(~pl.col("_ruling_row").is_in(taken)) if taken else matched
         if pair.height == 0:
+            if matched.height:
+                raise ValueError(
+                    "dividend amount ruling keep variants overlap: "
+                    + f"{ruling.source_ticker} {ruling.ex_date}"
+                )
             raise ValueError(
                 "dividend amount ruling keeps no variant: "
                 + f"{ruling.source_ticker} {ruling.ex_date}"
             )
+        taken.extend(pair["_ruling_row"].to_list())
         # 每个 keep 变体按公告轴选晚坍缩为一行（精度对/重复观察）。
         per_keep_rows.append(
             pair.with_columns(announcement_axis)
@@ -278,9 +298,59 @@ def _ruled_variant_rows(
                 nulls_last=True,
             )
             .head(1)
-            .drop("_announcement")
+            .drop("_announcement", "_ruling_row")
         )
-    return pl.concat(per_keep_rows, how="vertical_relaxed")
+    return _apply_ruling_overrides(
+        pl.concat(per_keep_rows, how="vertical_relaxed"), ruling
+    )
+
+
+def _apply_ruling_overrides(
+    kept: pl.DataFrame, ruling: DividendAmountRuling
+) -> pl.DataFrame:
+    """
+    Apply adjudicated share-fact corrections to kept share-bearing rows.
+
+    票 #766 残留清偿：``share_listing_date``/``ratio_override`` 是公告权威
+    对保留行的上市日/送转比修正（源端变体仅载总转增比或错误上市日）。
+    仅对 ratio>0 的保留行生效；两字段任一非空而保留行无送转腿=响亮失败
+    （配置 typo 防护）。ratio_override 置纯转增形（bonus=0、cap=value），
+    与分解和校验同构。
+    """
+    if ruling.share_listing_date is None and ruling.ratio_override is None:
+        return kept
+    share_rows = pl.col("stock_dividend_ratio").fill_null(0.0) > 0
+    if not kept.filter(share_rows).height:
+        raise ValueError(
+            "dividend amount ruling overrides target no share variants: "
+            + f"{ruling.source_ticker} {ruling.ex_date}"
+        )
+    assignments: list[pl.Expr] = []
+    if ruling.share_listing_date is not None:
+        assignments.append(
+            pl.when(share_rows)
+            .then(pl.lit(ruling.share_listing_date))
+            .otherwise(pl.col("share_listing_date"))
+            .alias("share_listing_date")
+        )
+    if ruling.ratio_override is not None:
+        assignments.extend(
+            [
+                pl.when(share_rows)
+                .then(pl.lit(ruling.ratio_override))
+                .otherwise(pl.col("stock_dividend_ratio"))
+                .alias("stock_dividend_ratio"),
+                pl.when(share_rows)
+                .then(pl.lit(0.0))
+                .otherwise(pl.col("bonus_ratio"))
+                .alias("bonus_ratio"),
+                pl.when(share_rows)
+                .then(pl.lit(ruling.ratio_override))
+                .otherwise(pl.col("capitalization_ratio"))
+                .alias("capitalization_ratio"),
+            ]
+        )
+    return kept.with_columns(assignments)
 
 
 def apply_dividend_amount_rulings(
@@ -295,7 +365,9 @@ def apply_dividend_amount_rulings(
     匹配锚：``(source_ticker, ex_dividend_date)``。组内行按 (gross, ratio)
     归一（null≡0.0，与引擎门内归一同语义）后与 ``keep`` 变体相对容差匹配
     ——每个 keep 变体按公告轴选晚坍缩为一行（重复观察/精度对不重复入账），
-    缺席变体行剔除。裁决行打 ``_amount_ruled`` 标记，下游冲突门的「变体
+    缺席变体行剔除；空 ``keep``=整组剔除（裁定非应付事件，票 #766 残留
+    清偿）。可选 ``share_listing_date``/``ratio_override`` 对保留后的送转行
+    做公告权威修正。裁决行打 ``_amount_ruled`` 标记，下游冲突门的「变体
     缺席最新公告」撤回判定对其豁免（裁决即终局）。
 
     裁剪稳健（对抗轴 F1）：冻结帧受 roster 成员与 ``knowledge_date <= end``
@@ -334,8 +406,8 @@ def apply_dividend_amount_rulings(
     if not applicable:
         if skipped:
             logger.info(
-                "Dividend amount rulings skipped (outside window/roster)",
-                rulings=skipped,
+                "Dividend amount rulings skipped (outside window/roster) "
+                + f"rulings={skipped}"
             )
         return frame
     implemented = frame.filter(pl.col("div_proc") == "实施")
@@ -359,15 +431,18 @@ def apply_dividend_amount_rulings(
                 pl.lit(True).alias("_amount_ruled")
             )
         )
-        ungoverned = ungoverned.filter(~anchor)
+        # 对抗轴 F1：ex 为 null 的行 anchor 比较为 null，~null=null 会被
+        # filter 丢弃——fill_null 后仅移除本裁决组，同 ticker 缺 ex 行留给
+        # distribution 裁决与门 fail-closed。
+        ungoverned = ungoverned.filter(~anchor.fill_null(False))
     kept.append(ungoverned)
     result = pl.concat(kept, how="vertical_relaxed")
+    # shortcut: loguru 裸 logger 丢弃 kwargs，留证字段须 f-string 内联
+    rows_kept = result.filter(pl.col("_amount_ruled")).height
     logger.info(
-        "Dividend amount rulings applied",
-        rulings=len(applicable),
-        skipped_out_of_scope=skipped,
-        rows_before=implemented.height,
-        rows_kept=result.filter(pl.col("_amount_ruled")).height,
+        f"Dividend amount rulings applied rulings={len(applicable)} "
+        + f"skipped_out_of_scope={skipped} rows_before={implemented.height} "
+        + f"rows_kept={rows_kept}"
     )
     return result.select([*frame.columns, "_amount_ruled"])
 
@@ -450,11 +525,10 @@ def _drop_claim_free_rows(frame: pl.DataFrame) -> pl.DataFrame:
             "@".join(str(value) for value in row.values())
             for row in identities.head(5).iter_rows(named=True)
         ]
+        # shortcut: loguru 裸 logger 丢弃 kwargs，留证字段须 f-string 内联
         logger.info(
-            "Dividend net-view companion rows dropped",
-            rows=dropping.height,
-            groups=identities.height,
-            samples=samples,
+            f"Dividend net-view companion rows dropped rows={dropping.height} "
+            + f"groups={identities.height} samples={samples}"
         )
         frame = frame.filter(~net_view)
     return frame
