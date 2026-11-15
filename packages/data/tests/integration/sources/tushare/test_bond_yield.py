@@ -15,10 +15,27 @@ from tenacity import RetryError
 
 
 def _get_tushare_token() -> str | None:
-    """获取 Tushare token（优先环境变量，其次 keyring）."""
+    """获取 Tushare token（优先环境变量，其次 keyring；无后端=无 token）."""
     if token := os.environ.get("TUSHARE_TOKEN"):
         return token
-    return keyring.get_password("tushare", "token")
+    try:
+        return keyring.get_password("tushare", "token")
+    except Exception:  # keyring 后端不可用（无头 CI）视同未配置，skip 而非 error
+        return None
+
+
+def _integration_settings(token: str) -> DataSourceSettings:
+    """集成测试统一走代理 transport（票 local-017）.
+
+    本仓 tushare 访问全部经代理（config/development 的 HTTP_BASE_URL），
+    代理 token 直连 api.tushare.pro 必报「您的token不对」——默认直连
+    会让有 token 的环境在 setup 阶段 error 而非真实调用（local-002/003
+    复现）。缺 token 环境由 fixture skip，不进到这里。
+    """
+    return DataSourceSettings(
+        tushare_token=token,
+        http_base_url=os.environ.get("HTTP_BASE_URL", "https://t.xiaodefa.top/"),
+    )
 
 
 def _is_entitlement_denied(error: BaseException) -> bool:
@@ -41,7 +58,8 @@ def _is_entitlement_denied(error: BaseException) -> bool:
             if retried is not None:
                 pending.append(retried)
     text = " ".join(messages).lower()
-    return "没有接口" in text or "access permission" in text
+    # 「请联系管理员添加此权限」= 代理侧权限拒（yc_cb 2026-11-15 实测 code=403）
+    return "没有接口" in text or "access permission" in text or "请联系管理员" in text
 
 
 @pytest.fixture(scope="class")
@@ -50,7 +68,7 @@ def tushare_adapter() -> BondYieldTushareAdapter:
     token = _get_tushare_token()
     if not token:
         pytest.skip("TUSHARE_TOKEN not set (env or keyring)")
-    settings = DataSourceSettings(tushare_token=token)
+    settings = _integration_settings(token)
     adapter = BondYieldTushareAdapter(settings=settings)
     try:
         adapter.fetch_bond_yield(
