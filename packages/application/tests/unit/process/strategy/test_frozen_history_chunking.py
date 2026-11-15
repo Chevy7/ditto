@@ -7,6 +7,7 @@ lineage 逐行独立（exact 走 join、ranged 批量取每行覆盖窗最新者
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -607,6 +608,68 @@ def test_suspension_anchors_survive_chunking_and_spill(spill, tmp_path, monkeypa
     )
     assert bars["valuation_date"].to_list() == [date(2014, 8, 1)] * 2
     assert bars["source_snapshot_id"].to_list() == [anchor_snapshot.snapshot_id] * 2
+
+
+def test_suspension_anchor_search_skips_empty_middle_span(tmp_path):
+    """锚搜索跨过「请求窗覆盖但无行」的空段继续扩窗（票 local-041）。
+
+    真实形态（000557）：主回补快照 request_start 早于留存边界、行全在其后
+    （中间空段），锚在更早的独立窗快照（2010 回补）里——旧版把空段零行当
+    no consumable 拒绝，阻断扩窗到更早锚快照。
+    """
+    snapshots, contents = _halted_stock_catalog()
+    index = next(
+        i
+        for i, s in enumerate(snapshots)
+        if s.dataset_id == "stock_daily" and s.request_start == "2014-10-13"
+    )
+    # 主快照改造成大窗稀疏形态：请求窗自 2012-07 起、行自冻结窗起（2014
+    # 留存边界前全市场无行的等价物）。
+    main = replace(snapshots[index], request_start="2012-07-25")
+    snapshots[index] = main
+    entry = contents[main.snapshot_id]
+    contents[main.snapshot_id] = SnapshotContents(
+        main,
+        entry.previous_snapshot_id,
+        entry.observed_at,
+        entry.frame.filter(pl.col("trade_date") >= _DAYS[1]),
+    )
+    # 锚快照挪到主窗之前的独立窗（等价 2010 回补快照之于 2012 主窗）。
+    anchor_index = next(
+        i
+        for i, s in enumerate(snapshots)
+        if s.dataset_id == "stock_daily" and s.request_start == "2014-08-01"
+    )
+    old_anchor = snapshots.pop(anchor_index)
+    anchor_frame = contents.pop(old_anchor.snapshot_id).frame
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="stock_daily",
+        request_start="2012-01-10",
+        request_end="2012-01-10",
+        frame=anchor_frame.with_columns(pl.lit(date(2012, 1, 10)).alias("trade_date")),
+        sequence=2,
+    )
+    provider = FrozenHistoryProvider(
+        _reader(snapshots, contents),
+        frozen_at=_RECEIPT + timedelta(seconds=3),
+        scratch_root=tmp_path / "scratch",
+    )
+    provider.freeze(
+        ticker_ids=_IDS,
+        asset_class="stock",
+        start="2014-10-14",
+        end="2014-10-17",
+        include_fundamentals=False,
+    )
+    valuation = (
+        provider._frame_view("stock_daily")
+        .filter(pl.col("source_ticker") == "000003.SZ")
+        .collect()
+    )
+    anchor_rows = valuation.filter(pl.col("trade_date") == date(2012, 1, 10))
+    assert anchor_rows.height == 1
 
 
 def _drift_stock_catalog(

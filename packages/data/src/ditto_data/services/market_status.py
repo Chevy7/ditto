@@ -21,12 +21,27 @@ def stock_execution_bars(
     # ComputeError（调用方 except ValueError 接不住）；冻结管线 covered 按
     # 日收敛保证单行，守卫把任何上游漂移变成命名错误+格清单。
     for name, frame in (("stock status", status), ("bars", bars), ("limits", limits)):
-        duplicated = frame.group_by(keys).len().filter(pl.col("len") > 1)
+        duplicated = (
+            frame.group_by(keys).len().filter(pl.col("len") > 1)
+            if frame.height
+            else pl.DataFrame()
+        )
         if not duplicated.is_empty():
             raise ValueError(
                 f"duplicate {name} rows: "
                 + str(duplicated.select(keys).head(10).to_dicts())
             )
+    if not bars.columns:
+        # 零列空帧（ServiceBacked 空窗）归一为带估值依赖列的空帧：无锚停牌
+        # 格由此落到命名 fail-closed，而非裸列缺失（票 local-040）。
+        bars = pl.DataFrame(
+            schema={
+                "instrument_id": pl.Int64,
+                "trade_date": pl.Date,
+                "close": pl.Float64,
+                "source_snapshot_id": pl.String,
+            }
+        )
     bars = bars.with_columns(
         pl.col("trade_date").alias("valuation_date"),
         pl.lit(False).alias("is_valuation_only"),
@@ -48,6 +63,12 @@ def stock_execution_bars(
         # 判据；「当日无 bar」本身即全天无成交的最强事实。无前值（上市首日
         # 等）由下方 prior-suspension valuation 校验 fail-closed 兜底；bar
         # 缺口冒充全天停牌的静默风险由全池横扫探针监控（票面复扫要求）。
+        if quotes.height == 0:
+            # 零行报价帧（连列都可能没有）：全部停牌格无锚，先于 asof 的
+            # 列引用以命名错误落地（ServiceBacked 空窗形态）。
+            raise ValueError(
+                "missing prior suspension valuation: " + str(_locations(missing))
+            )
         marks = (
             missing.select(keys)
             .sort("trade_date")
