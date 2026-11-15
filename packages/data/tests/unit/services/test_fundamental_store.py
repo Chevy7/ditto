@@ -10,6 +10,7 @@ import polars as pl
 import pytest
 from ditto_data.services.deps import FundamentalReaders, FundamentalWriters
 from ditto_data.services.fundamental_store import FundamentalStore
+from ditto_platform.foundation import OnDuplicate
 
 
 class TestFundamentalStoreGetMethods:
@@ -256,7 +257,7 @@ class TestFundamentalStoreSaveMethods:
         # fixture 注入的 writer 是 MagicMock 替身，窄化后断言调用。
         cast(
             "MagicMock", service._write_ports.balance_sheet.write
-        ).assert_called_once_with(sample_df)
+        ).assert_called_once_with(sample_df, on_duplicate=OnDuplicate.KEEP_FIRST)
 
     def test_save_income_statement(
         self, service: FundamentalStore, sample_df: pl.DataFrame
@@ -268,7 +269,7 @@ class TestFundamentalStoreSaveMethods:
         # fixture 注入的 writer 是 MagicMock 替身，窄化后断言调用。
         cast(
             "MagicMock", service._write_ports.income_statement.write
-        ).assert_called_once_with(sample_df)
+        ).assert_called_once_with(sample_df, on_duplicate=OnDuplicate.KEEP_FIRST)
 
     def test_save_cash_flow(
         self, service: FundamentalStore, sample_df: pl.DataFrame
@@ -304,4 +305,4 @@ class TestFundamentalStoreSaveMethods:
         # fixture 注入的 writer 是 MagicMock 替身，窄化后断言调用。
         cast(
             "MagicMock", service._write_ports.corporate_actions.write
-        ).assert_called_once_with(sample_df)
+        ).assert_called_once_with(sample_df, on_duplicate=OnDuplicate.KEEP_FIRST)
