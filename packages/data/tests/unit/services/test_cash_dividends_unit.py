@@ -294,6 +294,35 @@ def test_amount_ruling_drop_group_and_share_fact_overrides():
             ),
             end="2026-12-31",
         )
+    # announcement_date 修正：imp==record/imp==ex 噪声行改写为公告权威日
+    # （源内早期变体自证），下游 Distribution 不变量终判其早于登记日。
+    imp_fix = DividendAmountRuling.model_validate(
+        {
+            "source_ticker": "002436.SZ",
+            "ex_date": "2017-05-19",
+            "keep": [[0.03, 0.0]],
+            "announcement_date": "2017-05-13",
+            "basis": "早期变体实施公告日 2017-05-13, 晚变体 05-18==登记日为误写",
+        }
+    )
+    cash_rows = pl.DataFrame(
+        {
+            "source_ticker": ["002436.SZ"] * 2,
+            "instrument_id": [4, 4],
+            "source_snapshot_id": ["s:10", "s:11"],
+            "div_proc": ["实施"] * 2,
+            "record_date": [date(2017, 5, 18)] * 2,
+            "ex_dividend_date": [date(2017, 5, 19)] * 2,
+            "pay_date": [date(2017, 5, 19)] * 2,
+            "implementation_date": [date(2017, 5, 18), date(2017, 5, 13)],
+            "gross_dividend_per_share": [0.03, 0.03],
+            "stock_dividend_ratio": [0.0, 0.0],
+            "knowledge_date": [date(2017, 4, 22), date(2017, 3, 31)],
+        }
+    )
+    fixed_imp = apply_dividend_amount_rulings(cash_rows, (imp_fix,), end="2026-12-31")
+    kept_imp = fixed_imp.filter(pl.col("source_ticker") == "002436.SZ")
+    assert kept_imp["implementation_date"].to_list() == [date(2017, 5, 13)]
     # 对抗轴 F1：同 ticker 缺 ex 的「实施」行不被裁决消费的 ~anchor
     # null 语义静默吞掉——留给 distribution 裁决与门 fail-closed。
     null_ex = pl.DataFrame(
@@ -333,6 +362,59 @@ def test_amount_ruling_drop_group_and_share_fact_overrides():
     assert preserved.height + 1 == mixed.height
 
 
+def test_same_record_multi_pay_merges_with_latest_leg_announcement_axis():
+    """票 local-033 第二批：同登记日多笔分项申报合并——gross/ratio/分解列
+    求和、公告轴取最晚腿（对抗轴 E1：合计应付仅在最后一腿宣告后可知）；
+    同最新公告齐现的矛盾 ratio 主张按分项求和语义处理（对抗轴 W2 钉住）。"""
+    legs = pl.DataFrame(
+        {
+            "source_ticker": ["601318.SH"] * 2,
+            "instrument_id": [3, 3],
+            "source_snapshot_id": ["s:annual", "s:special"],
+            "div_proc": ["实施"] * 2,
+            "record_date": [date(2018, 6, 6)] * 2,
+            "ex_dividend_date": [date(2018, 6, 7)] * 2,
+            "pay_date": [date(2018, 6, 7)] * 2,
+            "implementation_date": [date(2018, 5, 1), date(2018, 5, 20)],
+            "knowledge_date": [date(2018, 5, 15), date(2018, 5, 15)],
+            "gross_dividend_per_share": [1.0, 0.2],
+            "stock_dividend_ratio": [0.0, 0.0],
+        }
+    )
+    merged = implemented_cash_dividends(legs, start="2018-01-01", end="2018-12-31")
+    assert merged.height == 1
+    assert merged["gross_dividend_per_share"].to_list() == [1.2]
+    assert merged["implementation_date"].to_list() == [date(2018, 5, 20)]
+    assert merged["knowledge_date"].to_list() == [date(2018, 5, 15)]
+    contradiction = pl.DataFrame(
+        {
+            "source_ticker": ["000000.SZ"] * 2,
+            "instrument_id": [9, 9],
+            "source_snapshot_id": ["s:a", "s:b"],
+            "div_proc": ["实施"] * 2,
+            "record_date": [date(2024, 6, 13)] * 2,
+            "ex_dividend_date": [date(2024, 6, 14)] * 2,
+            "pay_date": [None, None],
+            "implementation_date": [date(2024, 6, 7)] * 2,
+            "knowledge_date": [date(2024, 4, 25)] * 2,
+            "gross_dividend_per_share": [0.0, 0.0],
+            "stock_dividend_ratio": [0.4, 0.5],
+            "bonus_ratio": [0.0, 0.0],
+            "capitalization_ratio": [0.4, 0.5],
+            "share_listing_date": [date(2024, 6, 15)] * 2,
+            "taxable_share_income": [None, None],
+            "share_tax_basis": [None, None],
+            "share_tax_knowledge_date": [None, None],
+        }
+    )
+    summed_pair = implemented_cash_dividends(
+        contradiction, start="2024-01-01", end="2024-12-31"
+    )
+    assert summed_pair["stock_dividend_ratio"].to_list() == [0.9]
+    assert summed_pair["bonus_ratio"].to_list() == [0.0]
+    assert summed_pair["capitalization_ratio"].to_list() == [0.9]
+
+
 def test_duplicate_cash_events_collapse_but_revision_and_missing_facts_block():
     frame = pl.DataFrame(
         {
@@ -353,19 +435,17 @@ def test_duplicate_cash_events_collapse_but_revision_and_missing_facts_block():
 
     assert select(pl.concat([frame, frame])).height == 1
     # 票 local-030 语义：同一公告（最小帧公告轴退化=implementation_date
-    # 相同）宣告两笔不同金额=多笔应付，放行双行；跨公告金额修订才
-    # fail（net-view 专项测试钉住公告轴两态）。
-    assert (
-        select(
-            pl.concat(
-                [
-                    frame,
-                    frame.with_columns(pl.lit(2.0).alias("gross_dividend_per_share")),
-                ]
-            )
-        ).height
-        == 2
-    )
+    # 相同）宣告两笔不同金额=多笔应付——票 local-033 第二批起同登记日
+    # 多笔合并为一条合计应付（下游 Distribution 身份=(instrument, record)）；
+    # 跨公告金额修订才 fail（net-view 专项测试钉住公告轴两态）。
+    assert select(
+        pl.concat(
+            [
+                frame,
+                frame.with_columns(pl.lit(2.0).alias("gross_dividend_per_share")),
+            ]
+        )
+    )["gross_dividend_per_share"].to_list() == [3.0]
     with pytest.raises(ValueError, match="implementation dates"):
         select(frame.with_columns(pl.lit(None, dtype=pl.Date).alias("pay_date")))
     with pytest.raises(ValueError, match="share accounting"):
@@ -463,13 +543,15 @@ def test_net_view_rows_drop_and_same_announcement_multi_pay_survive():
     # ① 完整行 + 同公告 net 视图行：net 行剔除，完整行照常选出。
     selected = select(pl.concat([full, net_view(0.091, "source:net")]))
     assert selected["source_snapshot_id"].to_list() == ["source:full"]
-    # ② 同公告宣告两笔（同 knowledge_date、不同金额）：双行都保留。
+    # ② 同公告宣告两笔（同 knowledge_date、不同金额）：票 local-033 第二批
+    # 起同登记日多笔合并为一条合计应付（601966/600188 形态，跳变合计口径）。
     second_pay = full.with_columns(
         pl.lit(0.286).alias("gross_dividend_per_share"),
         pl.lit("source:second").alias("source_snapshot_id"),
     )
     both = select(pl.concat([full, second_pay]))
-    assert sorted(both["gross_dividend_per_share"].to_list()) == [0.091, 0.286]
+    assert both.height == 1
+    assert both["gross_dividend_per_share"].to_list() == [0.377]
     # ③ 跨公告金额修订（旧公告金额缺席最新公告=被撤回）：fail-closed
     # 等逐事件裁定（002709 0.1→0.3、000738 0.021→0.041 形态）。
     revision = second_pay.with_columns(
@@ -490,7 +572,8 @@ def test_net_view_rows_drop_and_same_announcement_multi_pay_survive():
         pl.lit(date(2024, 5, 16)).alias("knowledge_date")
     )
     reiterated = select(pl.concat([early_partial, late_complete_a, late_complete_b]))
-    assert sorted(reiterated["gross_dividend_per_share"].to_list()) == [0.091, 0.286]
+    assert reiterated.height == 1
+    assert reiterated["gross_dividend_per_share"].to_list() == [0.377]
     # ③c 单笔被多个公告重复宣告（同金额、公告轴推进）：坍缩单笔放行。
     reissued = select(pl.concat([second_pay, late_complete_b]))
     assert reissued["gross_dividend_per_share"].to_list() == [0.286]
@@ -499,20 +582,17 @@ def test_net_view_rows_drop_and_same_announcement_multi_pay_survive():
     orphan = net_view(0.21, "source:orphan")
     assert select(orphan).height == 0
     # ⑤ 无 knowledge_date 列的最小帧：公告轴退化用 implementation_date，
-    # 旧语义不变（同 imp 多笔放行、跨 imp 修订 fail）。
+    # 旧语义不变（同 imp 多笔合并合计、跨 imp 修订 fail）。
     minimal = full.drop("knowledge_date", "dividend_per_share")
     assert select(minimal).height == 1
-    assert (
-        select(
-            pl.concat(
-                [
-                    minimal,
-                    minimal.with_columns(pl.lit(0.5).alias("gross_dividend_per_share")),
-                ]
-            )
-        ).height
-        == 2
-    )
+    assert select(
+        pl.concat(
+            [
+                minimal,
+                minimal.with_columns(pl.lit(0.5).alias("gross_dividend_per_share")),
+            ]
+        )
+    )["gross_dividend_per_share"].to_list() == [0.591]
 
 
 def test_pure_share_gross_null_fills_event_scoped_not_row_scoped():
@@ -552,8 +632,9 @@ def test_pure_share_gross_null_fills_event_scoped_not_row_scoped():
     with_pay = pure_share.with_columns(pl.lit(date(2024, 6, 14)).alias("pay_date"))
     with pytest.raises(ValueError, match="unknown gross dividend"):
         select(with_pay)
-    # 拆分申报（现金腿 ratio=0 + 送转腿 ratio>0，成分独立）：送转腿
-    # 归一放行，两成分都保留。
+    # 拆分申报（现金腿 ratio=0 + 送转腿 ratio>0，成分独立）：送转腿归一
+    # 放行；票 local-033 第二批起同登记日两成分合并为一条（现金+送转
+    # 统一事件，即 10转5派3 形态的单条 Distribution）。
     cash_row = pl.DataFrame(
         base
         | {
@@ -567,7 +648,9 @@ def test_pure_share_gross_null_fills_event_scoped_not_row_scoped():
         }
     )
     split = select(pl.concat([pure_share, cash_row], how="diagonal_relaxed"))
-    assert sorted(split["gross_dividend_per_share"].to_list()) == [0.0, 0.3]
+    assert split.height == 1
+    assert split["gross_dividend_per_share"].to_list() == [0.3]
+    assert split["stock_dividend_ratio"].to_list() == [0.5]
     # 同 ratio 孪生变体（现金行与 null 行送转比相同=null 行是该成分的
     # 未申报变体而非独立送转腿）：null 行不归一，gross 门响亮。
     twin_cash = pl.DataFrame(
