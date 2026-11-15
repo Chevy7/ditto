@@ -4,12 +4,99 @@ from datetime import date
 
 import polars as pl
 import pytest
-from ditto_data.config.data_source import DividendDistributionRuling
+from ditto_data.config.data_source import (
+    DividendAmountRuling,
+    DividendDistributionRuling,
+)
 from ditto_data.services.cash_dividends import (
+    apply_dividend_amount_rulings,
     apply_dividend_distribution_rulings,
     cash_adjusted_suspension_marks,
     implemented_cash_dividends,
 )
+
+
+def test_dividend_amount_rulings_keep_adjudicated_variants():
+    """票 local-030：同事件经济变体裁决——keep 变体保留、缺席变体剔除、
+    多笔 keep 全留；锚不到行/keep 无匹配响亮失败（配置 typo 防护）。"""
+    row = {
+        "source_ticker": ["002709.SZ", "002709.SZ", "601318.SH", "601318.SH"],
+        "instrument_id": [1, 1, 2, 2],
+        "source_snapshot_id": ["s:1", "s:2", "s:3", "s:4"],
+        "div_proc": ["实施"] * 4,
+        "record_date": [date(2026, 4, 28)] * 2 + [date(2018, 6, 6)] * 2,
+        "ex_dividend_date": [date(2026, 4, 29)] * 2 + [date(2018, 6, 7)] * 2,
+        "pay_date": [date(2026, 4, 29)] * 2 + [date(2018, 6, 7)] * 2,
+        "implementation_date": [date(2026, 4, 22)] * 2 + [date(2018, 5, 31)] * 2,
+        "gross_dividend_per_share": [0.1, 0.3, 0.2, 1.0],
+        "stock_dividend_ratio": [0.0] * 4,
+        "knowledge_date": [
+            date(2026, 3, 10),
+            date(2026, 4, 1),
+            date(2018, 5, 24),
+            date(2018, 3, 21),
+        ],
+    }
+    frame = pl.DataFrame(row)
+    # 修订撤回（002709 形态）：keep=跳变证实的 0.3，0.1 变体剔除。
+    revision = DividendAmountRuling.model_validate(
+        {
+            "source_ticker": "002709.SZ",
+            "ex_date": "2026-04-29",
+            "keep": [[0.3, 0.0]],
+            "basis": "adj 跳变 0.3000",
+        }
+    )
+    ruled = apply_dividend_amount_rulings(frame, (revision,))
+    kept = ruled.filter(pl.col("source_ticker") == "002709.SZ")
+    assert kept["gross_dividend_per_share"].to_list() == [0.3]
+    # 未裁决组原样保留。
+    assert ruled.filter(pl.col("source_ticker") == "601318.SH").height == 2
+    # 多笔合计（601318 形态）：keep 双变体都保留。
+    multi = DividendAmountRuling.model_validate(
+        {
+            "source_ticker": "601318.SH",
+            "ex_date": "2018-06-07",
+            "keep": [[0.2, 0.0], [1.0, 0.0]],
+            "basis": "跳变 1.206=0.2+1.0 合计",
+        }
+    )
+    both = apply_dividend_amount_rulings(frame, (multi,))
+    kept_multi = both.filter(pl.col("source_ticker") == "601318.SH")
+    assert sorted(kept_multi["gross_dividend_per_share"].to_list()) == [0.2, 1.0]
+    # 锚不到任何行：响亮失败。
+    with pytest.raises(ValueError, match="anchors no rows"):
+        apply_dividend_amount_rulings(
+            frame,
+            (
+                DividendAmountRuling.model_validate(
+                    {
+                        "source_ticker": "000000.SZ",
+                        "ex_date": "2020-01-01",
+                        "keep": [[1.0, 0.0]],
+                        "basis": "typo",
+                    }
+                ),
+            ),
+        )
+    # keep 值不匹配组内任何变体：响亮失败（防配置誊写错）。
+    with pytest.raises(ValueError, match="keeps no variant"):
+        apply_dividend_amount_rulings(
+            frame,
+            (
+                DividendAmountRuling.model_validate(
+                    {
+                        "source_ticker": "002709.SZ",
+                        "ex_date": "2026-04-29",
+                        "keep": [[9.9, 0.0]],
+                        "basis": "typo",
+                    }
+                ),
+            ),
+        )
+    # 同锚重复裁决：响亮失败。
+    with pytest.raises(ValueError, match="duplicate"):
+        apply_dividend_amount_rulings(frame, (revision, revision))
 
 
 def test_duplicate_cash_events_collapse_but_revision_and_missing_facts_block():
@@ -31,7 +118,10 @@ def test_duplicate_cash_events_collapse_but_revision_and_missing_facts_block():
         return implemented_cash_dividends(rows, start="2020-06-01", end="2020-06-05")
 
     assert select(pl.concat([frame, frame])).height == 1
-    with pytest.raises(ValueError, match="conflicting dividend revisions"):
+    # 票 local-030 语义：同一公告（最小帧公告轴退化=implementation_date
+    # 相同）宣告两笔不同金额=多笔应付，放行双行；跨公告金额修订才
+    # fail（net-view 专项测试钉住公告轴两态）。
+    assert (
         select(
             pl.concat(
                 [
@@ -39,7 +129,9 @@ def test_duplicate_cash_events_collapse_but_revision_and_missing_facts_block():
                     frame.with_columns(pl.lit(2.0).alias("gross_dividend_per_share")),
                 ]
             )
-        )
+        ).height
+        == 2
+    )
     with pytest.raises(ValueError, match="implementation dates"):
         select(frame.with_columns(pl.lit(None, dtype=pl.Date).alias("pay_date")))
     with pytest.raises(ValueError, match="share accounting"):
@@ -96,6 +188,97 @@ def test_imp_announcement_revision_variants_select_later_timestamp():
                 ]
             )
         )
+
+
+def test_net_view_rows_drop_and_same_announcement_multi_pay_survive():
+    """票 local-030：同公告的 net 视图行（gross/ratio/日期链全空）剔除；
+    同一公告宣告多笔分红（同公告轴、金额不同）放行双行；跨公告金额
+    修订仍 fail-closed（留逐事件裁定清单）。"""
+    full = pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "source_snapshot_id": ["source:full"],
+            "div_proc": ["实施"],
+            "record_date": [date(2024, 6, 13)],
+            "ex_dividend_date": [date(2024, 6, 14)],
+            "pay_date": [date(2024, 6, 14)],
+            "implementation_date": [date(2024, 6, 7)],
+            "gross_dividend_per_share": [0.091],
+            "stock_dividend_ratio": [0.0],
+            "knowledge_date": [date(2024, 4, 25)],
+            "dividend_per_share": [0.091],
+        }
+    )
+
+    def net_view(gross: float, snapshot: str) -> pl.DataFrame:
+        # 源端同公告的净额伴随行：gross/ratio/日期链全空、net 携带金额
+        # （601966 形态：每次公告成对返回 gross 行 + net 行）。
+        return full.with_columns(
+            pl.lit(None, dtype=pl.Float64).alias("gross_dividend_per_share"),
+            pl.lit(None, dtype=pl.Float64).alias("stock_dividend_ratio"),
+            pl.lit(None, dtype=pl.Date).alias("record_date"),
+            pl.lit(None, dtype=pl.Date).alias("pay_date"),
+            pl.lit(None, dtype=pl.Date).alias("implementation_date"),
+            pl.lit(gross).alias("dividend_per_share"),
+            pl.lit(snapshot).alias("source_snapshot_id"),
+        )
+
+    def select(rows):
+        return implemented_cash_dividends(rows, start="2024-01-01", end="2024-12-31")
+
+    # ① 完整行 + 同公告 net 视图行：net 行剔除，完整行照常选出。
+    selected = select(pl.concat([full, net_view(0.091, "source:net")]))
+    assert selected["source_snapshot_id"].to_list() == ["source:full"]
+    # ② 同公告宣告两笔（同 knowledge_date、不同金额）：双行都保留。
+    second_pay = full.with_columns(
+        pl.lit(0.286).alias("gross_dividend_per_share"),
+        pl.lit("source:second").alias("source_snapshot_id"),
+    )
+    both = select(pl.concat([full, second_pay]))
+    assert sorted(both["gross_dividend_per_share"].to_list()) == [0.091, 0.286]
+    # ③ 跨公告金额修订（旧公告金额缺席最新公告=被撤回）：fail-closed
+    # 等逐事件裁定（002709 0.1→0.3、000738 0.021→0.041 形态）。
+    revision = second_pay.with_columns(
+        pl.lit(date(2024, 5, 16)).alias("knowledge_date")
+    )
+    with pytest.raises(ValueError, match="conflicting dividend revisions"):
+        select(pl.concat([full, revision]))
+    # ③b 多笔被多个公告重复宣告（301308 形态：金额不变、公告逐次补全，
+    # 最新公告变体齐现=无撤回）：放行全集，双笔都保留。
+    early_partial = full.with_columns(
+        pl.lit(date(2024, 3, 1)).alias("knowledge_date"),
+        pl.lit("source:early").alias("source_snapshot_id"),
+    )
+    late_complete_a = full.with_columns(
+        pl.lit(date(2024, 5, 16)).alias("knowledge_date")
+    )
+    late_complete_b = second_pay.with_columns(
+        pl.lit(date(2024, 5, 16)).alias("knowledge_date")
+    )
+    reiterated = select(pl.concat([early_partial, late_complete_a, late_complete_b]))
+    assert sorted(reiterated["gross_dividend_per_share"].to_list()) == [0.091, 0.286]
+    # ③c 单笔被多个公告重复宣告（同金额、公告轴推进）：坍缩单笔放行。
+    reissued = select(pl.concat([second_pay, late_complete_b]))
+    assert reissued["gross_dividend_per_share"].to_list() == [0.286]
+    # ④ 孤立事件声明行（ex 有值、无可入账主张、net 带预告金额）：
+    # 剔除且不触发任何门（源端残缺申报，全池 359 组实测形态）。
+    orphan = net_view(0.21, "source:orphan")
+    assert select(orphan).height == 0
+    # ⑤ 无 knowledge_date 列的最小帧：公告轴退化用 implementation_date，
+    # 旧语义不变（同 imp 多笔放行、跨 imp 修订 fail）。
+    minimal = full.drop("knowledge_date", "dividend_per_share")
+    assert select(minimal).height == 1
+    assert (
+        select(
+            pl.concat(
+                [
+                    minimal,
+                    minimal.with_columns(pl.lit(0.5).alias("gross_dividend_per_share")),
+                ]
+            )
+        ).height
+        == 2
+    )
 
 
 @pytest.mark.pit
@@ -171,6 +354,29 @@ def test_implemented_shares_require_listing_and_matched_issuer_tax_evidence():
         ).height
         == 1
     )
+    # 票 local-030：纯资本公积转增（源端不申报 bonus_ratio，1,543 组实测
+    # 形态）null≡0.0 归一后放行；分解列全缺（归一后分解和≠ratio）仍 fail。
+    pure_capitalization = frame.with_columns(
+        pl.lit(None, dtype=pl.Float64).alias("bonus_ratio")
+    )
+    assert (
+        implemented_cash_dividends(
+            bind_stock_distribution_terms(pure_capitalization, ()),
+            start="2020-06-01",
+            end="2020-06-10",
+        ).height
+        == 1
+    )
+    both_missing = frame.with_columns(
+        pl.lit(None, dtype=pl.Float64).alias("bonus_ratio"),
+        pl.lit(None, dtype=pl.Float64).alias("capitalization_ratio"),
+    )
+    with pytest.raises(ValueError, match="listing/ratios"):
+        implemented_cash_dividends(
+            bind_stock_distribution_terms(both_missing, ()),
+            start="2020-06-01",
+            end="2020-06-10",
+        )
     # 半截证据（申报应税所得却缺声明文本/公告日）仍 fail-closed。
     partial = bound.with_columns(pl.lit(None, dtype=pl.String).alias("share_tax_basis"))
     with pytest.raises(ValueError, match="tax evidence"):

@@ -174,6 +174,8 @@ class AppBuilderFactory(Provider):
             freeze_scratch_layout=freeze_scratch_layout,
             # 票 local-027：dividend 缺 ex 行的裁决清单随数据源配置注入冻结。
             dividend_rulings=data_source_settings.dividend_distribution_rulings,
+            # 票 local-030：同事件经济变体裁决清单同路径注入。
+            dividend_amount_rulings=data_source_settings.dividend_amount_rulings,
             # InstrumentService 满足 ClassificationReadFacade Protocol(其
             # get_stock_industry 委托 IndustryMappingReader 做 PIT 行业查询)。
             classification_read_facade=metadata_service.instrument,

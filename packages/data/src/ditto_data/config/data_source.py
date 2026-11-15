@@ -42,6 +42,27 @@ class DividendDistributionRuling(BaseModel):
     basis: str
 
 
+class DividendAmountRuling(BaseModel):
+    """
+    Adjudicated economic variants for one same-event conflict group (local-030).
+
+    同事件（同 ex 除权日）经济事实变体冲突的逐事件裁决：公告修订撤回
+    （002709 0.1→0.3）、精度对（公告圆整 vs 实施精确值）、每 10 股誊抄
+    （689009 ×10）、分批宣告多笔（601318 年报+特别合计=跳变）、公告合并
+    （601088 0.46+2.51→2.97）。``keep`` 为裁定保留的 (gross, ratio) 变体
+    （相对容差匹配），缺席变体剔除；裁决锚不到任何行=响亮失败（防 typo）。
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    source_ticker: str
+    ex_date: date
+    # 裁定保留的变体：(gross_dividend_per_share, stock_dividend_ratio) 对；
+    # 多元组=同除权日的多笔应付。
+    keep: tuple[tuple[float, float], ...] = Field(min_length=1)
+    # 证据引用（adj_factor 除权跳变反推、精度对差值、公告合并链等）。
+    basis: str
+
+
 class DataSourceSettings(BaseModel):
     """数据源配置."""
 
@@ -74,6 +95,12 @@ class DataSourceSettings(BaseModel):
     dividend_distribution_rulings: (
         Json[tuple[DividendDistributionRuling, ...]]
         | tuple[DividendDistributionRuling, ...]
+    ) = ()
+
+    # Adjudicated economic variants for same-event conflict groups (票
+    # local-030):修订撤回/精度对/誊写/多笔合计/公告合并的逐事件保留清单。
+    dividend_amount_rulings: (
+        Json[tuple[DividendAmountRuling, ...]] | tuple[DividendAmountRuling, ...]
     ) = ()
 
     # Token
