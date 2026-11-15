@@ -76,6 +76,15 @@ class DividendAmountRuling(BaseModel):
             raise ValueError(
                 "dividend amount ruling overrides require kept share variants"
             )
+        # 对抗轴 F2：ratio_override 会覆盖全部保留的送转行——多元组送转
+        # keep 叠加 override=同一除权日送转比双计，配置层拒收。
+        if self.ratio_override is not None:
+            share_keeps = [kr for _, kr in self.keep if kr > 0]
+            if len(share_keeps) != 1:
+                raise ValueError(
+                    "dividend amount ruling ratio_override requires exactly one "
+                    + "share-bearing keep variant"
+                )
         return self
 
 
