@@ -93,7 +93,7 @@ GitHub 账号封禁期间的本地交付模式交接：所有合并走本地 mai
    - [local-032](local-tickets/local-032.md) lineage 批量 freshness 排序 naive-datetime 潜伏缺口（待实施·低，**条件票**：ProviderSnapshot aware 校验放宽即触发；自 local-026 对抗轴 F2 留档）
 4. 旁支开放票照旧：#808/#810 Trivy 深门、#819 instrument-chart 本机失败、#814 noConsole、#797 净值图、#806 金样漂移、#799/#800/#805 裁决（**GitHub 封禁中无法翻票面，恢复后处理**）、spec v2 #707/#709/#710/#711（#711 阻塞 #780）、#821 体验对齐线（#822-#835 子票+KovaView 落地五步待裁决，调研报告在主仓未跟踪文件待提交决策）。
 5. 2026-11-13 深夜补修：R3 API surface 盘点补录 #775 双路由（原 2 例红已清，合并于 fix-r3-surface-ticket-775）。
-6. **待实施队列（2026-11-15 更新）**：local-012/013/014/019/025/026/028 ✅ 已合并；local-029 ✅ 已合并（税会分离）；local-006/017/020/021/022/023/024 ✅ 已合并（local-020 验收窗观察中；local-022 断言收尾 bd1fee6f4）；**local-030=现行 dividend 阻断**（null-fact 孪生+53 真冲突，#766 全池重跑前须裁决）；local-031（对账尾巴解耦）待裁决；local-015/local-016/local-018/local-032 条件触发不排期。local-001/local-002/local-003 已实施待验收（验收并入 #766 重跑）；local-004/local-005/local-009/local-010 已实施（2026-11-14 本地合并）。
+6. **待实施队列（2026-11-15 晚更新）**：local-012..029 与 local-006/017/020..024 ✅ 已合并；**local-030 ✅ 已合并**（ca51e25ef：变体门四层+金额裁决 24 组+对抗轴批修，离线重放 11,034/11,169，#766 dividend 阶段推进到 8 组不可定性冲突+4 组 listing=下一真实阻断，真跑留 A2 窗口）；**local-031 ✅ 已合并**（对账尾巴解耦裁决 A+对抗轴 F6 wait_for 修复）；顺手清偿 main 预存三处（deploy margin-2155/web market_source/e2e 正则）；local-015/local-016/local-018/local-032 条件触发不排期。local-001/002/003 验收并入 #766 真跑。
 
 ## 已知环境事实
 
