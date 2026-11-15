@@ -26,7 +26,7 @@
 
 ### 2.2 机制盘点（要点）
 
-11 类机制**全部有真实消费者**（产品面 API/回测链/CLI/UI，或 EOD 运维面每日 DQ 对账流），无完全死码机制。唯一「留而未用」：research artifact manifest 校验（ADR 明记 Proposed 不实现，`manifest_hash` 只持久化不校验）。
+11 类机制**全部有真实消费者**（产品面 API/回测链/CLI/UI，或 EOD 运维面每日 DQ 对账流），无完全死码机制。（初判「manifest_hash 留而未用」系仅凭 ADR 文本、未核代码——local-036 专项追查推翻：计算与写时/读时校验均在位，ADR 文本过时已修订；**无「留而未用」机制**。）
 
 真 bug 捕获三富矿（证据链已兑现的回报）：
 
@@ -62,7 +62,7 @@ R3/R5 认证车道（横跨身份指纹与 HITL 两行）：验收完成后按 �
 
 **精简裁决（Q9，全部采纳）**：
 
-- Q9a manifest_hash：立票裁决，倾向 ADR 改记「有意惰性」并停写字段（零新代码止损）；
+- Q9a manifest_hash：~~立票裁决，倾向 ADR 改记「有意惰性」并停写字段~~ **已裁决收官（2026-11-15 local-036）：零读者前提不成立**——写时自校验/读时校验/CLI export/r3-live 逐读校验均在位，ADR 文本过时；裁决=停写否决，仅更新 ADR（Proposed→Accepted+勘误）与本文更正；
 - Q9b 前端四个截断工具（shortRunId/shortIdentity/compactIdentity/shortCaseId）合一，随 UI 收敛票做；
 - Q9c 哈希家族盘点：只立调研票（13+ 命名族语义重叠排查），有重叠才设计收敛，不预支重构；
 - Q9d R3/R5 一次性验收脚手架（acceptance_driver 类）待 #779/#780 收官后裁退役，r5.x 常驻回归保留；
@@ -74,9 +74,9 @@ R3/R5 认证车道（横跨身份指纹与 HITL 两行）：验收完成后按 �
 
 ## 6. 立票清单（已落 local-036..039，2026-11-15）
 
-1. **[local-036](../evidence/734-local-handoff/local-tickets/local-036.md) manifest_hash 惰性裁决**（§5 Q9a，待裁决）；
+1. **[local-036](../evidence/734-local-handoff/local-tickets/local-036.md) manifest_hash 惰性裁决** · **✅ 已裁决关闭**（2026-11-15：零读者前提被专项追查推翻，停写否决，ADR 修订 Accepted+勘误）；
 2. **[local-037](../evidence/734-local-handoff/local-tickets/local-037.md) UI 收敛**：§7 清单 12 处迁 shortIdentity/HashRow 模式 + 截断工具合一 + 契约层 short 摘要字段（走 contract 流程；个别点位可标注例外，如 Agent 控制台排障正文）；
-3. **[local-038](../evidence/734-local-handoff/local-tickets/local-038.md) 哈希家族盘点调研**（§5 Q9c，只调研不改码）；
+3. **[local-038](../evidence/734-local-handoff/local-tickets/local-038.md) 哈希家族盘点调研** · **✅ 已收官**（2026-11-15：报告 [2026-11-15-hash-family-inventory.md](2026-11-15-hash-family-inventory.md)——六条独立身份轴，重叠仅别名级 5 组+工具层平行 3 处，裁定别名不施工、canonical 编解码三套记技术债带触发条件）；
 4. **[local-039](../evidence/734-local-handoff/local-tickets/local-039.md) R3/R5 验收脚手架退役**（条件票，待 #779/#780 收官）。
 
 （local-034/035 已在 734-local-handoff 队列；GitHub 恢复后如需远端票面，四票迁移关联。）
