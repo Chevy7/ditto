@@ -630,6 +630,10 @@ class StockTushareAdapter(BaseTushareAdapter):
         )
 
         with tushare_fetch_error_handler("namechange", "st_history"):
+            # tripwire（票 local-024，社区 #1858）：start_date/end_date 服务端
+            # 实际按 ann_date 过滤（非生效区间），且带窗口时 ann_date 为 NULL
+            # 的行被静默丢弃——早期 ST 记录（无公告日锚）只可经无窗口全量
+            # 拉取进入；窗口调用只应服务「新公告增量」语义。
             params: dict[str, str] = {
                 "api_name": "namechange",
                 "fields": "ts_code,start_date,end_date,change_reason,ann_date",
@@ -740,6 +744,9 @@ class StockTushareAdapter(BaseTushareAdapter):
         )
 
         with tushare_fetch_error_handler("namechange", "namechange"):
+            # tripwire（票 local-024，社区 #1858）：窗口参数服务端按 ann_date
+            # 过滤且静默丢 NULL-ann_date 行——生效区间过滤必须在客户端做，
+            # 不得依赖 start_date/end_date 传参（见 fetch_st_history 注释）。
             params: dict[str, str] = {
                 "api_name": "namechange",
                 "fields": "ts_code,name,start_date,end_date,change_reason,ann_date",
