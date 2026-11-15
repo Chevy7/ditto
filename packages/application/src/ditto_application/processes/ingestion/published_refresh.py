@@ -86,11 +86,12 @@ class PublishedRefreshProcess:
         in_morning = release <= now < deadline
         in_evening = evening_open <= now < evening_close
         # phase 报告「本次观察所处档口」：窗口外（午后/深夜）的留证运行
-        # 标为 outside，不冒充晨窗。
+        # 标为 outside，不冒充晨窗。deadline 当拍（09:15:00 整）归 morning
+        # ——finalize 的截止观察是晨窗档口本身的收口（对抗轴 F4）。
         phase = (
             "evening"
             if in_evening
-            else ("morning" if release <= now < deadline else "outside")
+            else ("morning" if release <= now <= deadline else "outside")
         )
         status = self._margin_evidence(target, release, deadline)
         attempted = False
