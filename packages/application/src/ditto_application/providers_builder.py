@@ -28,6 +28,7 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
+from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders import (
     BacktestRuntimeBuilder,
     PublishedBaselineRuntimeBuilder,
@@ -161,6 +162,7 @@ class AppBuilderFactory(Provider):
         snapshot_read_service: SnapshotReadService,
         artifacts: StrategyArtifactService,
         freeze_scratch_layout: FreezeScratchLayout,
+        evidence_layout: ArtifactFileLayout,
         data_source_settings: DataSourceSettings,
     ) -> BacktestRuntimeBuilder:
         """回测运行时构建器."""
@@ -172,6 +174,7 @@ class AppBuilderFactory(Provider):
             snapshot_read_service=snapshot_read_service,
             artifact_service=artifacts,
             freeze_scratch_layout=freeze_scratch_layout,
+            evidence_layout=evidence_layout,
             # 票 local-027：dividend 缺 ex 行的裁决清单随数据源配置注入冻结。
             dividend_rulings=data_source_settings.dividend_distribution_rulings,
             # 票 local-030：同事件经济变体裁决清单同路径注入。
@@ -196,11 +199,12 @@ class AppBuilderFactory(Provider):
         )
 
     @provide
-    def strategy_service_factory(
+    def strategy_service_factory(  # noqa: PLR0913 - DI 装配面（票 local-034 增证据布局注入）
         self,
         audit_service: ExecutionAuditService,
         artifact_service: StrategyArtifactService,
         run_service: StrategyRunLifecycleStore,
+        evidence_layout: ArtifactFileLayout,
         checkpoint_writer: StrategyRunCheckpointWriterProtocol,
         runtime_builder: StrategyRuntimeBuilder,
         backtest_runtime_builder: BacktestRuntimeBuilder,
@@ -211,6 +215,7 @@ class AppBuilderFactory(Provider):
             audit_service=audit_service,
             artifact_service=artifact_service,
             run_service=run_service,
+            evidence_layout=evidence_layout,
             checkpoint_writer=checkpoint_writer,
             runtime_builder=runtime_builder,
             backtest_runtime_builder=backtest_runtime_builder,

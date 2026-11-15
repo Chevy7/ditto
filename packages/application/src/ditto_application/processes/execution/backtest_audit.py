@@ -29,12 +29,17 @@ from ditto_execution.audit.models import (
     RiskScanPayload,
 )
 from ditto_kernel.identity import InstrumentId
+from ditto_platform.foundation import logger
 from ditto_strategy.alpha.parameters import EffectiveParameter
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
+from ditto_application.artifact_evidence import (
+    ArtifactFileLayout,
+    save_participation_file,
+)
 from ditto_application.processes.execution.strategy_input import (
     BacktestArtifactWriteOptions,
 )
@@ -388,6 +393,7 @@ def persist_daily_participation(
     data_feed: DataFeed,
     artifact_service: StrategyArtifactService | None,
     *,
+    evidence_layout: ArtifactFileLayout | None,
     strategy_id: str,
     run_id: str,
     start_date: str,
@@ -395,6 +401,16 @@ def persist_daily_participation(
 ) -> None:
     """Keep completed session evidence distinct from unexecuted preflight rows."""
     if artifact_service is None or not isinstance(data_feed, ProviderBackedDataFeed):
+        return
+    if evidence_layout is None:
+        # 装配缺口的证据丢失必须可见（正确性轴 F2）：不 raise——本函数在
+        # engine finally 内执行，抛错会掩盖引擎自身的失败原因。
+        logger.warning(
+            "daily participation evidence dropped: artifact service present "
+            + "without an evidence file layout",
+            event="daily_participation_evidence_dropped",
+            run_id=run_id,
+        )
         return
     participation = data_feed.participation
     if participation is None:
@@ -415,14 +431,20 @@ def persist_daily_participation(
         )
         .to_dicts()
     )
+    # 同族大字段文件化（票 local-034）：全市场池成员×日行内联会超 SQLite 上限。
+    directory = evidence_layout.artifact_dir(run_id, "daily_participation")
     artifact_service.save_artifact(
         StrategyArtifactRecord(
             artifact_id=f"{run_id}:daily_participation",
             strategy_id=strategy_id,
             run_id=run_id,
             artifact_type=ArtifactKind.DAILY_PARTICIPATION,
-            file_path="",
-            metadata={"participation": rows},
+            file_path=str(directory),
+            metadata={
+                "evidence_files": {
+                    "participation": save_participation_file(directory, rows)
+                }
+            },
             created_at=datetime.now(UTC).isoformat(),
         )
     )
