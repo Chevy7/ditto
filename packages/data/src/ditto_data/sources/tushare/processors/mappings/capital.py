@@ -364,6 +364,10 @@ CASH_FLOW_MAPPING = ColumnMapping(
 )
 
 # Share Buyback (限售解禁) - Non-PIT data
+# holder_name/share_type 为解禁行身份列（local-023）：同 float_date 每持有人
+# 一行；缺这两列时多持有人同数额行会塌缩为完全重复（002933.SZ 2021-08-30
+# 实测）。修订对（仅 ann_date 分歧）不在此折叠——无 catalog 写入，由消费方
+# 依 7 列自行裁决。
 SHARE_BUYBACK_MAPPING = ColumnMapping(
     rename={
         "ts_code": "source_ticker",
@@ -379,6 +383,8 @@ SHARE_BUYBACK_MAPPING = ColumnMapping(
         "effective_date",
         "float_shares",
         "float_ratio",
+        "holder_name",
+        "share_type",
     ),
 )
 

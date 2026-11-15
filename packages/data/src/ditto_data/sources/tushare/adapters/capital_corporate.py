@@ -295,6 +295,12 @@ class CapitalCorporateTushareAdapter(BaseTushareAdapter):
         """
         获取限售解禁数据.
 
+        holder_name/share_type 是解禁行的身份列（票 local-023）：同一
+        float_date 按持有人一行（002933.SZ 2021-08-30 实测同日 5+ 行；
+        余江/兰灿红同股数不同持有人，五列投影下会塌缩为完全重复）；
+        修订对（同持有人同解禁日、仅 ann_date 分歧，#1130）在 7 列下
+        仍互为独立行——本路径无 catalog 写入，折叠语义由消费方裁决.
+
         Args:
             ts_code: 股票代码 (e.g., "000001.SZ")
             start_date: 开始日期 (YYYYMMDD)
@@ -307,6 +313,8 @@ class CapitalCorporateTushareAdapter(BaseTushareAdapter):
             - effective_date: 解禁日期
             - float_shares: 解禁股数
             - float_ratio: 解禁比例
+            - holder_name: 持有人名称（解禁行身份列，local-023）
+            - share_type: 股份类别
 
         Raises:
             SourceFetchError: If fetch fails.
@@ -323,7 +331,11 @@ class CapitalCorporateTushareAdapter(BaseTushareAdapter):
         with tushare_fetch_error_handler("share_buyback", "share_float"):
             params: dict[str, str] = {
                 "api_name": "share_float",
-                "fields": "ts_code,ann_date,float_date,float_share,float_ratio",
+                # 7 列对齐 corporate_actions 组合路径（local-023）
+                "fields": (
+                    "ts_code,ann_date,float_date,float_share,float_ratio,"
+                    "holder_name,share_type"
+                ),
             }
 
             if ts_code:

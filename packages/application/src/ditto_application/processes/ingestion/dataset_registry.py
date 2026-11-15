@@ -517,6 +517,12 @@ def _history_fetch(group: str, method: str) -> DailyFetchFactory:
     2026-10-27 实测），改为回看窗口单页拉取。name_history 窗口首事件的
     old_name 推导缺前驱而为 NULL——old_name 是信息列（无读侧消费者），
     接受；全量历史由一次性回补落库。
+
+    窗口语义（票 local-024 盘点，社区 #1858）：服务端按 ann_date 过滤窗口
+    参数并静默丢 NULL-ann_date 行——与「新公告增量」的知识流写入意图一致；
+    已知残余缺口=源迟补且 ann_date 早于 45 日窗的行，以及无公告日锚的
+    早期记录（后者在 2013+ 声明覆盖界外）。窗口化拉取不得改作生效区间
+    语义的消费依据。
     """
 
     def factory(ctx: DailyFetchContext) -> DailyFetchHandler:

@@ -561,6 +561,8 @@ class TestCapitalTushareAdapterFetchShareBuyback:
                 "float_date": ["20240115"],
                 "float_share": [50000000.0],
                 "float_ratio": [2.5],
+                "holder_name": ["某持有人"],
+                "share_type": ["首发原始股"],
             }
         )
 
@@ -578,6 +580,56 @@ class TestCapitalTushareAdapterFetchShareBuyback:
         assert "effective_date" in result.columns
         assert "float_shares" in result.columns
         assert "float_ratio" in result.columns
+        assert "holder_name" in result.columns
+        assert "share_type" in result.columns
+
+    def test_fetch_share_buyback_multi_holder_rows_stay_distinct(
+        self,
+        mocker: pytest_mock.MockFixture,
+    ) -> None:
+        """同 float_date 多持有人行不塌缩（票 local-023 实测形态 002933.SZ）.
+
+        余江/兰灿红同解禁日同股数同比例，仅 holder_name 不同——五列投影
+        下这两行完全相同，七列下必须保持两行独立。
+        """
+        mock_response = pl.DataFrame(
+            {
+                "ts_code": ["002933.SZ"] * 2,
+                "ann_date": ["20210825"] * 2,
+                "float_date": ["20210830"] * 2,
+                "float_share": [61324.0, 61324.0],
+                "float_ratio": [0.0523, 0.0523],
+                "holder_name": ["余江", "兰灿红"],
+                "share_type": ["首发原始股"] * 2,
+            }
+        )
+        mock_client = mocker.Mock()
+        mock_client.query.return_value = mock_response
+
+        adapter = CapitalTushareAdapter(_client=mock_client)
+        result = adapter.fetch_share_buyback(ts_code="002933.SZ")
+
+        assert result.height == 2
+        assert set(result["holder_name"].to_list()) == {"余江", "兰灿红"}
+        # 修订对（仅 ann_date 分歧，#1130）同样保持独立行，不做折叠。
+        revised = pl.DataFrame(
+            {
+                "ts_code": ["002933.SZ"] * 2,
+                "ann_date": ["20180827", "20190827"],
+                "float_date": ["20190828"] * 2,
+                "float_share": [7700000.0, 7700000.0],
+                "float_ratio": [6.5616, 6.5616],
+                "holder_name": ["北京科桥嘉永创业投资中心(有限合伙)"] * 2,
+                "share_type": ["首发原始股"] * 2,
+            }
+        )
+        mock_client.query.return_value = revised
+        result = adapter.fetch_share_buyback(ts_code="002933.SZ")
+        assert result.height == 2
+        assert set(result["announcement_date"].dt.strftime("%Y%m%d")) == {
+            "20180827",
+            "20190827",
+        }
 
     def test_fetch_share_buyback_empty_response(
         self,
