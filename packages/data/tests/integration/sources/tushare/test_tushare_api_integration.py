@@ -9,7 +9,6 @@
     pytest packages/data/tests/integration/sources/tushare/... -m integration
 """
 
-import os
 import time
 from datetime import date
 
@@ -19,24 +18,12 @@ from ditto_data.config import DataSourceSettings
 from ditto_data.sources.base import SourceAuthenticationError
 from ditto_data.sources.tushare.tushare_source import TushareSource
 
+from .conftest import integration_settings, require_tushare_token
+
 
 def _settings_from_env() -> DataSourceSettings:
-    """Token 解析 env→keyring；transport 走代理（票 local-017，见 bond_yield 注释）."""
-    token = os.environ.get("TUSHARE_TOKEN", "")
-    if not token:
-        # keyring 只在运行期调用（#222：collection 期会阻塞等钥匙串授权）
-        import keyring
-
-        try:
-            token = keyring.get_password("tushare", "token") or ""
-        except Exception:  # 无后端（无头 CI）视同未配置，skip 而非 error
-            token = ""
-    if not token:
-        pytest.skip("TUSHARE_TOKEN is required for integration tests")
-    return DataSourceSettings(
-        tushare_token=token,
-        http_base_url=os.environ.get("HTTP_BASE_URL", "https://t.xiaodefa.top/"),
-    )
+    """Token 解析与代理 transport 见 conftest（票 local-017 单源实现）."""
+    return integration_settings(require_tushare_token())
 
 
 @pytest.mark.integration
