@@ -83,6 +83,19 @@ def test_imp_announcement_revision_variants_select_later_timestamp():
                 ]
             )
         )
+    # 缺实施公告日的变体行在 null 门先响亮失败（选晚坍缩的排序把 null
+    # 排前，本门是它不落到坍缩的前提——correctness 轴钉住门序）。
+    with pytest.raises(ValueError, match="implementation dates"):
+        select(
+            pl.concat(
+                [
+                    early,
+                    late.with_columns(
+                        pl.lit(None, dtype=pl.Date).alias("implementation_date")
+                    ),
+                ]
+            )
+        )
 
 
 @pytest.mark.pit
