@@ -37,6 +37,18 @@ implementation_date 降序取首行——选晚；同 imp 的孪生行按 source
   null≡0.0 事实孪生（~1.1k 组，先在 unknown gross/ratio 门失败）与
   53 组真经济冲突。
 
+## 三轴 review（2026-11-15）
+
+- **Standards/Spec 轴**：无硬违规；两修——#766 阻断台账（research-2014-766-768
+  README+real-runs.json）从「local-028 等源方」更新到「已收官、现行阻断=local-030」；
+  同 imp 孪生行最早快照存活补断言。
+- **对抗轴**（fresh subagent）：无新缺陷；关键结构性验证=选晚的 imp 不可能越过
+  冻结端点（窗口过滤 record<=end + Distribution announcement<record 不变量，
+  对抗形态 imp>record/ex/pay 全部等响亮失败）；钉门序一条——null 实施公告日
+  变体行先落 null 门（descending 排序 null 在前，本门是其不进坍缩的前提），
+  已补回归测试。留档预存项（非本 diff）：完全平局孪生行存活者依输入序
+  （旧行为同）；`dividend_per_share`（净额）不在坍缩键。
+
 ## Acceptance criteria
 
 - [x] 引擎裁决落定后实现选版（含 601939 重放验证），#766 越过本行。
