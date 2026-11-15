@@ -47,7 +47,7 @@ def test_dividend_amount_rulings_keep_adjudicated_variants():
             "basis": "adj 跳变 0.3000",
         }
     )
-    ruled = apply_dividend_amount_rulings(frame, (revision,))
+    ruled = apply_dividend_amount_rulings(frame, (revision,), end="2026-12-31")
     kept = ruled.filter(pl.col("source_ticker") == "002709.SZ")
     assert kept["gross_dividend_per_share"].to_list() == [0.3]
     # 未裁决组原样保留。
@@ -61,24 +61,26 @@ def test_dividend_amount_rulings_keep_adjudicated_variants():
             "basis": "跳变 1.206=0.2+1.0 合计",
         }
     )
-    both = apply_dividend_amount_rulings(frame, (multi,))
+    both = apply_dividend_amount_rulings(frame, (multi,), end="2026-12-31")
     kept_multi = both.filter(pl.col("source_ticker") == "601318.SH")
     assert sorted(kept_multi["gross_dividend_per_share"].to_list()) == [0.2, 1.0]
-    # 锚不到任何行：响亮失败。
-    with pytest.raises(ValueError, match="anchors no rows"):
-        apply_dividend_amount_rulings(
-            frame,
-            (
-                DividendAmountRuling.model_validate(
-                    {
-                        "source_ticker": "000000.SZ",
-                        "ex_date": "2020-01-01",
-                        "keep": [[1.0, 0.0]],
-                        "basis": "typo",
-                    }
-                ),
+    # 子池外 ticker（不在帧）：跳过不炸（对抗轴 F1——与 typo ticker 的
+    # 区分让位于历史/子池回测的裁剪稳健；窗口内锚不到组仍响亮，见 F1 块）。
+    off_pool = apply_dividend_amount_rulings(
+        frame,
+        (
+            DividendAmountRuling.model_validate(
+                {
+                    "source_ticker": "000000.SZ",
+                    "ex_date": "2020-01-01",
+                    "keep": [[1.0, 0.0]],
+                    "basis": "off pool",
+                }
             ),
-        )
+        ),
+        end="2026-12-31",
+    )
+    assert off_pool.height == frame.height
     # keep 值不匹配组内任何变体：响亮失败（防配置誊写错）。
     with pytest.raises(ValueError, match="keeps no variant"):
         apply_dividend_amount_rulings(
@@ -93,10 +95,36 @@ def test_dividend_amount_rulings_keep_adjudicated_variants():
                     }
                 ),
             ),
+            end="2026-12-31",
         )
     # 同锚重复裁决：响亮失败。
     with pytest.raises(ValueError, match="duplicate"):
-        apply_dividend_amount_rulings(frame, (revision, revision))
+        apply_dividend_amount_rulings(frame, (revision, revision), end="2026-12-31")
+    # 对抗轴 F1：窗口外（ex_date > end）与子池外（ticker 不在帧）的
+    # 裁决跳过不炸——历史窗口/子池回测合法；窗口内且 ticker 在帧却锚
+    # 不到组仍响亮（配置 typo 防护）。
+    historical = apply_dividend_amount_rulings(frame, (revision,), end="2019-12-31")
+    assert historical.height == frame.height
+    off_pool = DividendAmountRuling.model_validate(
+        {
+            "source_ticker": "999999.SZ",
+            "ex_date": "2026-04-29",
+            "keep": [[0.3, 0.0]],
+            "basis": "subset pool",
+        }
+    )
+    subset = apply_dividend_amount_rulings(frame, (off_pool,), end="2026-12-31")
+    assert subset.height == frame.height
+    in_window_missing = DividendAmountRuling.model_validate(
+        {
+            "source_ticker": "002709.SZ",
+            "ex_date": "2026-04-30",
+            "keep": [[0.3, 0.0]],
+            "basis": "typo date",
+        }
+    )
+    with pytest.raises(ValueError, match="anchors no rows"):
+        apply_dividend_amount_rulings(frame, (in_window_missing,), end="2026-12-31")
 
 
 def test_duplicate_cash_events_collapse_but_revision_and_missing_facts_block():
@@ -279,6 +307,73 @@ def test_net_view_rows_drop_and_same_announcement_multi_pay_survive():
         ).height
         == 2
     )
+
+
+def test_pure_share_gross_null_fills_event_scoped_not_row_scoped():
+    """票 local-030 对抗轴 F2：纯送转组 gross null≡0.0 事件级归一——
+    组内存在现金行（混合拆分申报）或行带 pay_date 主张时不归一，由
+    gross 门响亮失败（防现金腿静默零化/送转比双计）。"""
+    from ditto_data.sources.stock_distribution_terms import (
+        bind_stock_distribution_terms,
+    )
+
+    base = {
+        "instrument_id": [1],
+        "source_snapshot_id": ["source:share"],
+        "div_proc": ["实施"],
+        "record_date": [date(2024, 6, 13)],
+        "ex_dividend_date": [date(2024, 6, 14)],
+        "implementation_date": [date(2024, 6, 7)],
+        "stock_dividend_ratio": [0.5],
+        "bonus_ratio": [0.0],
+        "capitalization_ratio": [0.5],
+        "share_listing_date": [date(2024, 6, 15)],
+    }
+
+    def select(rows):
+        return implemented_cash_dividends(
+            bind_stock_distribution_terms(rows, ()),
+            start="2024-01-01",
+            end="2024-12-31",
+        )
+
+    # 纯送转（pay null、无现金行）：gross 归一 0.0，放行。
+    pure_share = pl.DataFrame(
+        base | {"pay_date": [None], "gross_dividend_per_share": [None]}
+    )
+    assert select(pure_share).height == 1
+    # 行带 pay_date 主张（有现金支付却缺总额）：不归一，gross 门响亮。
+    with_pay = pure_share.with_columns(pl.lit(date(2024, 6, 14)).alias("pay_date"))
+    with pytest.raises(ValueError, match="unknown gross dividend"):
+        select(with_pay)
+    # 拆分申报（现金腿 ratio=0 + 送转腿 ratio>0，成分独立）：送转腿
+    # 归一放行，两成分都保留。
+    cash_row = pl.DataFrame(
+        base
+        | {
+            "source_snapshot_id": ["source:cash"],
+            "stock_dividend_ratio": [0.0],
+            "bonus_ratio": [None],
+            "capitalization_ratio": [None],
+            "share_listing_date": [None],
+            "pay_date": [date(2024, 6, 14)],
+            "gross_dividend_per_share": [0.3],
+        }
+    )
+    split = select(pl.concat([pure_share, cash_row], how="diagonal_relaxed"))
+    assert sorted(split["gross_dividend_per_share"].to_list()) == [0.0, 0.3]
+    # 同 ratio 孪生变体（现金行与 null 行送转比相同=null 行是该成分的
+    # 未申报变体而非独立送转腿）：null 行不归一，gross 门响亮。
+    twin_cash = pl.DataFrame(
+        base
+        | {
+            "source_snapshot_id": ["source:twin"],
+            "pay_date": [date(2024, 6, 14)],
+            "gross_dividend_per_share": [0.3],
+        }
+    )
+    with pytest.raises(ValueError, match="unknown gross dividend"):
+        select(pl.concat([pure_share, twin_cash], how="diagonal_relaxed"))
 
 
 @pytest.mark.pit

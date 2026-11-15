@@ -66,23 +66,6 @@ class DailyIngestionBusinessFailure(RuntimeError):
     """
 
 
-def _collect_results(
-    futures: list[PrefectFuture[dict[str, object]]],
-) -> dict[str, dict[str, object]]:
-    """
-    从 Prefect futures 收集结果字典。
-
-    Args:
-        futures: Prefect Future 对象列表
-
-    Returns:
-        以数据集名称为键的结果字典。如果结果中没有 'dataset' 字段，
-        则使用 'unknown' 作为键。
-
-    """
-    return _index_results(future.result() for future in futures)
-
-
 def _crashed_ingestion_result(
     dataset: str, trade_date: str, exc: Exception
 ) -> dict[str, object]:
@@ -524,28 +507,66 @@ def daily_ingestion_flow(
     t1_results = _collect_results_isolated(t1_named, trade_date=trade_date)
     ingestion_results = {**t0_results, **t1_results}
 
-    # 5. 触发 DQC（等待 T1 任务完成）
-    dqc_future: PrefectFuture[dict[str, Any]] = dq_batch_check.submit(  # pyright: ignore[reportCallIssue]
+    # 5. 触发 DQC。票 local-031（对抗轴 F6）：不加 wait_for=t1_futures——
+    # 上面的隔离收集已逐 future 阻塞（顺序保持），而 Prefect 的 wait_for
+    # 会把上游 Failed 传播为下游 NotReady（UnfinishedRun），单任务崩溃
+    # 再次劫持链尾；DQC 自身崩溃同样转降级结果，对账仍恒跑。
+    dqc_future = dq_batch_check.submit(
         trade_date=trade_date,
         datasets=list(ingestion_results),
         market_wide=True,
         ingestion_results=ingestion_results,
-        wait_for=t1_futures,
     )
-    dqc_results = cast(
-        dict[str, Any],
-        dqc_future.result(),
-    )
+    try:
+        dqc_results = cast(
+            dict[str, Any],
+            dqc_future.result(),
+        )
+    except Exception as exc:
+        logger.error(
+            "dq batch check crashed; degrading to per-dataset errors",
+            event="dqc_task_crash",
+            trade_date=trade_date,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        dqc_results = {
+            "trade_date": trade_date,
+            "results_by_dataset": {
+                dataset: {"status": "failed", "error": "UNKNOWN_ERROR"}
+                for dataset in ingestion_results
+            },
+            "degraded": True,
+        }
 
-    # 5.5 例行 adj_factor 跨源对账（#515 A3）：排在 DQC 之后，失败显式
-    # skip 不拖垮摄取链（结果在 reconcile_results 键下报告）；同时等待
-    # 当日 fuyao dump（#617），对账辅源才能通过陈旧守卫读到当日事件
-    reconcile_future: PrefectFuture[dict[str, Any]] = dq_reconcile_adj_factor.submit(  # pyright: ignore[reportCallIssue]
-        trade_date=trade_date,
-        wait_for=[dqc_future, dump_future],
-    )
-    reconcile_results = cast(dict[str, Any], reconcile_future.result())
-    fuyao_dump_result = cast(dict[str, object], dump_future.result())
+    # 5.5 例行 adj_factor 跨源对账（#515 A3）：排在 DQC 之后（上方
+    # dqc_future.result() 已阻塞保证顺序，不加 wait_for 防 Failed 传播
+    # NotReady），失败显式 skip 不拖垮摄取链（结果在 reconcile_results
+    # 键下报告）；fuyao dump 的等待移除（#617 陈旧守卫在任务内自行降级），
+    # dump 崩溃由 result 隔离兜底（票 local-031）。
+    reconcile_future = dq_reconcile_adj_factor.submit(trade_date=trade_date)
+    try:
+        reconcile_results = cast(dict[str, Any], reconcile_future.result())
+    except Exception as exc:
+        logger.error(
+            "dq reconcile crashed; degrading to skip",
+            event="reconcile_task_crash",
+            trade_date=trade_date,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        reconcile_results = {
+            "trade_date": trade_date,
+            "dataset": "adj_factor",
+            "passed": False,
+            "skipped": True,
+            "skip_reason": f"reconcile_task_crash: {type(exc).__name__}",
+        }
+    try:
+        fuyao_dump_result = cast(dict[str, object], dump_future.result())
+    except Exception as exc:
+        fuyao_dump_result = cast(
+            dict[str, object],
+            {"status": "failed", "message": f"{type(exc).__name__}: {exc}"},
+        )
 
     # 6. 汇总统计
     result = _completed_ingestion_result(

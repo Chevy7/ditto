@@ -16,7 +16,6 @@ from ditto_application.processes.quality.batch import QualityBatchCoordinator
 from ditto_application.processes.quality.types import L3CheckResult
 from ditto_apps.jobs.flows.daily import (
     DailyIngestionBusinessFailure,
-    _collect_results,
     check_trading_day,
     daily_ingestion_flow,
 )
@@ -1064,12 +1063,14 @@ class TestFuyaoDumpWiring:
             return_value=[],
         )
 
-    def test_flow_submits_dump_and_reconcile_waits_for_it(
+    def test_flow_submits_dump_and_reconcile_without_wait_for(
         self,
         mocker: MockerFixture,
         mock_daily_dq_batch_check: MagicMock,
     ) -> None:
-        """交易日 dump 任务提交一次；对账 wait_for 同时含 DQC 与 dump future."""
+        """交易日 dump 任务提交一次；票 local-031（对抗轴 F6）：DQC 与对账
+        不再 wait_for future——Prefect 会把上游 Failed 传播为下游 NotReady
+        再次劫持链尾，顺序改由收集处的 result() 阻塞保证。"""
         self._trading_day_with_empty_scope(mocker)
         dump_task = mocker.patch(
             "ditto_apps.jobs.flows.daily.fuyao_dump_adjustment_factors"
@@ -1087,9 +1088,7 @@ class TestFuyaoDumpWiring:
         )
 
         dump_task.submit.assert_called_once_with()
-        wait_for = mock_daily_dq_batch_check.submit.call_args.kwargs["wait_for"]
-        assert len(wait_for) == 2
-        assert dump_future in wait_for
+        assert "wait_for" not in mock_daily_dq_batch_check.submit.call_args.kwargs
         assert result["fuyao_dump"] == {
             "kind": "adjustment-factors",
             "status": "success",
@@ -1120,10 +1119,8 @@ class TestFuyaoDumpWiring:
 
         assert result["skipped"] is False
         assert result["fuyao_dump"]["status"] == "failed"
-        assert (
-            dump_future
-            in (mock_daily_dq_batch_check.submit.call_args.kwargs["wait_for"])
-        )
+        # 票 local-031（对抗轴 F6）：对账不再 wait_for dump/DQC future。
+        assert "wait_for" not in mock_daily_dq_batch_check.submit.call_args.kwargs
 
 
 @pytest.mark.unit
@@ -1469,12 +1466,12 @@ class TestDailyIngestionFlowReturnValue:
         assert "datasets_checked" in result["dqc_results"]
         assert "total_issues" in result["dqc_results"]
         assert "alert_count" in result["dqc_results"]
+        # 票 local-031（对抗轴 F6）：DQC 不再 wait_for 上游 future。
         mock_dqc_task.submit.assert_called_once_with(
             trade_date="2024-01-02",
             datasets=[],
             market_wide=True,
             ingestion_results={},
-            wait_for=[],
         )
 
 
@@ -1488,86 +1485,3 @@ class MockDataset:
 
     def __repr__(self) -> str:
         return f"MockDataset({self.status_value})"
-
-
-@pytest.mark.unit
-class TestCollectResults:
-    """Unit tests for _collect_results helper function."""
-
-    def test_collects_empty_futures_list(self):
-        """Test that empty futures list returns empty dict."""
-        result = _collect_results([])
-        assert result == {}
-
-    def test_collects_single_future(self, mocker: MockerFixture):
-        """Test that single future is collected correctly."""
-        mock_future = mocker.Mock()
-        mock_future.result.return_value = {
-            "dataset": "calendar",
-            "status": "success",
-        }
-
-        result = _collect_results([mock_future])
-
-        assert "calendar" in result
-        assert result["calendar"]["status"] == "success"
-        mock_future.result.assert_called_once()
-
-    def test_collects_multiple_futures(self, mocker: MockerFixture):
-        """Test that multiple futures are collected correctly."""
-        mock_future1 = mocker.Mock()
-        mock_future1.result.return_value = {
-            "dataset": "calendar",
-            "status": "success",
-        }
-        mock_future2 = mocker.Mock()
-        mock_future2.result.return_value = {
-            "dataset": "stock_basic",
-            "status": "success",
-        }
-
-        result = _collect_results([mock_future1, mock_future2])
-
-        assert "calendar" in result
-        assert "stock_basic" in result
-        assert len(result) == 2
-
-    def test_handles_missing_dataset_key(self, mocker: MockerFixture):
-        """Test that future without 'dataset' key uses 'unknown' as key."""
-        mock_future = mocker.Mock()
-        mock_future.result.return_value = {
-            "status": "success",
-        }
-
-        result = _collect_results([mock_future])
-
-        assert "unknown" in result
-        assert result["unknown"]["status"] == "success"
-
-    def test_handles_multiple_missing_dataset_keys(self, mocker: MockerFixture):
-        """Test that multiple futures without 'dataset' key create separate entries."""
-        mock_future1 = mocker.Mock()
-        mock_future1.result.return_value = {"status": "success"}
-        mock_future2 = mocker.Mock()
-        mock_future2.result.return_value = {"status": "failed"}
-
-        result = _collect_results([mock_future1, mock_future2])
-
-        # 后面的会覆盖前面的，因为都使用 "unknown" 作为 key
-        assert "unknown" in result
-        assert result["unknown"]["status"] == "failed"
-
-    def test_preserves_all_result_fields(self, mocker: MockerFixture):
-        """Test that all fields in result are preserved."""
-        mock_future = mocker.Mock()
-        mock_future.result.return_value = {
-            "dataset": "test_dataset",
-            "status": "success",
-            "rows": 100,
-            "message": "OK",
-        }
-
-        result = _collect_results([mock_future])
-
-        assert result["test_dataset"]["rows"] == 100
-        assert result["test_dataset"]["message"] == "OK"

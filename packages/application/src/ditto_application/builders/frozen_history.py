@@ -248,7 +248,9 @@ class FrozenHistoryProvider:
         # 票 local-030：同事件经济变体裁决（修订撤回/精度对/多笔合计）先
         # 剔除非 keep 变体，再走 ex 裁决与 fail-closed 门。
         try:
-            frame = apply_dividend_amount_rulings(frame, self._dividend_amount_rulings)
+            frame = apply_dividend_amount_rulings(
+                frame, self._dividend_amount_rulings, end=end
+            )
             frame = apply_dividend_distribution_rulings(frame, self._dividend_rulings)
             selected = implemented_cash_dividends(frame, start=start, end=end)
         except ValueError as exc:

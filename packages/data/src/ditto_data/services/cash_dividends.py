@@ -247,8 +247,47 @@ def apply_dividend_distribution_rulings(
     )
 
 
+def _ruled_variant_rows(
+    ruling: DividendAmountRuling,
+    group: pl.DataFrame,
+    announcement_axis: pl.Expr,
+) -> pl.DataFrame:
+    """Collapse each keep variant to its latest-announcement row (local-030)."""
+    gross = pl.col("gross_dividend_per_share").fill_null(0.0)
+    ratio = pl.col("stock_dividend_ratio").fill_null(0.0)
+    per_keep_rows: list[pl.DataFrame] = []
+    for keep_gross, keep_ratio in ruling.keep:
+        pair = group.filter(
+            ((gross - keep_gross).abs() <= _AMOUNT_EPSILON * max(1.0, abs(keep_gross)))
+            & (
+                (ratio - keep_ratio).abs()
+                <= _AMOUNT_EPSILON * max(1.0, abs(keep_ratio))
+            )
+        )
+        if pair.height == 0:
+            raise ValueError(
+                "dividend amount ruling keeps no variant: "
+                + f"{ruling.source_ticker} {ruling.ex_date}"
+            )
+        # 每个 keep 变体按公告轴选晚坍缩为一行（精度对/重复观察）。
+        per_keep_rows.append(
+            pair.with_columns(announcement_axis)
+            .sort(
+                ["_announcement", "source_snapshot_id"],
+                descending=[True, False],
+                nulls_last=True,
+            )
+            .head(1)
+            .drop("_announcement")
+        )
+    return pl.concat(per_keep_rows, how="vertical_relaxed")
+
+
 def apply_dividend_amount_rulings(
-    frame: pl.DataFrame, rulings: tuple[DividendAmountRuling, ...]
+    frame: pl.DataFrame,
+    rulings: tuple[DividendAmountRuling, ...],
+    *,
+    end: str,
 ) -> pl.DataFrame:
     """
     Keep adjudicated economic variants for same-event conflict groups (local-030).
@@ -257,12 +296,17 @@ def apply_dividend_amount_rulings(
     归一（null≡0.0，与引擎门内归一同语义）后与 ``keep`` 变体相对容差匹配
     ——每个 keep 变体按公告轴选晚坍缩为一行（重复观察/精度对不重复入账），
     缺席变体行剔除。裁决行打 ``_amount_ruled`` 标记，下游冲突门的「变体
-    缺席最新公告」撤回判定对其豁免（裁决即终局）。裁决锚不到任何行/keep
-    无匹配=响亮失败（配置 typo 防护）；非「实施」行不受影响。
+    缺席最新公告」撤回判定对其豁免（裁决即终局）。
+
+    裁剪稳健（对抗轴 F1）：冻结帧受 roster 成员与 ``knowledge_date <= end``
+    窗口约束——``ex_date > end`` 的窗口外裁决与 ticker 不在帧内的子池外
+    裁决直接跳过（合法的历史窗口/子池回测不因裁决清单崩溃）；窗口内且
+    ticker 在帧内却锚不到组/keep 无匹配=响亮失败（配置 typo 防护）。
+    非「实施」行不受影响。
     """
     if not rulings:
         return frame
-    seen: set[tuple[str, object]] = set()
+    seen: set[tuple[str, date]] = set()
     for ruling in rulings:
         key = (ruling.source_ticker, ruling.ex_date)
         if key in seen:
@@ -273,16 +317,34 @@ def apply_dividend_amount_rulings(
         seen.add(key)
     if not {"source_ticker", "ex_dividend_date"}.issubset(frame.columns):
         raise ValueError("amount rulings require source_ticker and ex columns")
+    # 与撤回门同一公告轴（行级 coalesce，对抗轴 F4 一致性）。
     announcement_axis = (
-        "knowledge_date" if "knowledge_date" in frame.columns else "implementation_date"
-    )
+        pl.coalesce("knowledge_date", "implementation_date")
+        if "knowledge_date" in frame.columns
+        else pl.col("implementation_date")
+    ).alias("_announcement")
+    window_end = date.fromisoformat(end)
+    frame_tickers = frame["source_ticker"].unique().to_list()
+    applicable = [
+        ruling
+        for ruling in rulings
+        if ruling.ex_date <= window_end and ruling.source_ticker in frame_tickers
+    ]
+    skipped = len(rulings) - len(applicable)
+    if not applicable:
+        if skipped:
+            logger.info(
+                "Dividend amount rulings skipped (outside window/roster)",
+                rulings=skipped,
+            )
+        return frame
     implemented = frame.filter(pl.col("div_proc") == "实施")
     others = frame.filter(pl.col("div_proc") != "实施").with_columns(
         pl.lit(False).alias("_amount_ruled")
     )
     ungoverned = implemented.with_columns(pl.lit(False).alias("_amount_ruled"))
     kept: list[pl.DataFrame] = [others] if others.height else []
-    for ruling in rulings:
+    for ruling in applicable:
         anchor = (pl.col("source_ticker") == ruling.source_ticker) & (
             pl.col("ex_dividend_date") == ruling.ex_date
         )
@@ -292,41 +354,18 @@ def apply_dividend_amount_rulings(
                 "dividend amount ruling anchors no rows: "
                 + f"{ruling.source_ticker} {ruling.ex_date}"
             )
-        gross = pl.col("gross_dividend_per_share").fill_null(0.0)
-        ratio = pl.col("stock_dividend_ratio").fill_null(0.0)
-        per_keep_rows: list[pl.DataFrame] = []
-        for keep_gross, keep_ratio in ruling.keep:
-            pair = group.filter(
-                (
-                    (gross - keep_gross).abs()
-                    <= _AMOUNT_EPSILON * max(1.0, abs(keep_gross))
-                )
-                & (
-                    (ratio - keep_ratio).abs()
-                    <= _AMOUNT_EPSILON * max(1.0, abs(keep_ratio))
-                )
+        kept.append(
+            _ruled_variant_rows(ruling, group, announcement_axis).with_columns(
+                pl.lit(True).alias("_amount_ruled")
             )
-            if pair.height == 0:
-                raise ValueError(
-                    "dividend amount ruling keeps no variant: "
-                    + f"{ruling.source_ticker} {ruling.ex_date}"
-                )
-            # 每个 keep 变体按公告轴选晚坍缩为一行（精度对/重复观察）。
-            per_keep_rows.append(
-                pair.sort(
-                    [announcement_axis, "source_snapshot_id"],
-                    descending=[True, False],
-                    nulls_last=True,
-                ).head(1)
-            )
-        ruled_group = pl.concat(per_keep_rows, how="vertical_relaxed")
-        kept.append(ruled_group.with_columns(pl.lit(True).alias("_amount_ruled")))
+        )
         ungoverned = ungoverned.filter(~anchor)
     kept.append(ungoverned)
     result = pl.concat(kept, how="vertical_relaxed")
     logger.info(
         "Dividend amount rulings applied",
-        rulings=len(rulings),
+        rulings=len(applicable),
+        skipped_out_of_scope=skipped,
         rows_before=implemented.height,
         rows_kept=result.filter(pl.col("_amount_ruled")).height,
     )
@@ -395,14 +434,28 @@ def _drop_claim_free_rows(frame: pl.DataFrame) -> pl.DataFrame:
     伴随行与孤立事件声明行（gross/ratio/日期链全空）无可入账主张——前者
     由同事件完整行承载权利，后者是源端残缺申报（全池 359 组实测，含 net
     带预告金额的形态：净额无法换算税前口径，引擎不消费），统一剔除并
-    留证计数。
+    留证。逐组 (ticker, ex) 明细留证（对抗轴 F3：形状增长可对账、非静默）。
     """
     frame = frame.filter(~_fact_free_stubs(frame))
     net_view = _net_view_rows(frame)
-    if net_view is not None:
-        dropped = frame.filter(net_view).height
-        if dropped:
-            logger.info("Dividend net-view companion rows dropped", rows=dropped)
+    if net_view is not None and frame.filter(net_view).height:
+        dropping = frame.filter(net_view)
+        identity_columns = (
+            ["source_ticker", "ex_dividend_date"]
+            if "source_ticker" in dropping.columns
+            else ["ex_dividend_date"]
+        )
+        identities = dropping.select(identity_columns).unique()
+        samples = [
+            "@".join(str(value) for value in row.values())
+            for row in identities.head(5).iter_rows(named=True)
+        ]
+        logger.info(
+            "Dividend net-view companion rows dropped",
+            rows=dropping.height,
+            groups=identities.height,
+            samples=samples,
+        )
         frame = frame.filter(~net_view)
     return frame
 
@@ -452,13 +505,39 @@ def implemented_cash_dividends(
         )
     facts += _share_facts(frame)
     # 票 local-030：纯送转事件（ratio>0）源端不申报现金总额——gross
-    # null≡0.0（无现金腿语义，848 组实测）；纯现金行（ratio 无主张）的
-    # gross 缺失仍由下方门 fail-closed。
-    frame = frame.with_columns(
-        pl.when(pl.col("stock_dividend_ratio") > 0)
-        .then(pl.col("gross_dividend_per_share").fill_null(0.0))
-        .otherwise(pl.col("gross_dividend_per_share"))
-        .alias("gross_dividend_per_share")
+    # null≡0.0（无现金腿语义，848 组实测）。变体级填充（对抗轴 F2 精确
+    # 化）：仅当同 (instrument_id, ex, ratio) 变体内没有非 null gross 行
+    # 时才归一——「同 ratio 的现金行孪生变体」（0.3,0.5)+(null,0.5) 形态）
+    # 保持 null 由下方门响亮失败（防现金腿静默零化/送转比双计）；ratio
+    # 独立的拆分申报（现金腿 ratio=0 + 送转腿 ratio>0）各自成分独立、
+    # 送转腿照常归一；带 pay_date 主张的 null-gross 行不归一（有现金
+    # 支付主张却缺总额=真缺申报）。
+    # 现金腿判定用 gross > 0（0.0 与 null 同为无现金主张——纯送转事件
+    # 跨公告 0.0/null 孪生归一放行，797 组实测形态）。
+    cash_claimed_pairs = (
+        frame.filter(pl.col("gross_dividend_per_share") > 0)
+        .select("instrument_id", "ex_dividend_date", "stock_dividend_ratio")
+        .unique()
+        .with_columns(pl.lit(True).alias("_variant_has_cash"))
+    )
+    frame = (
+        frame.join(
+            cash_claimed_pairs,
+            on=["instrument_id", "ex_dividend_date", "stock_dividend_ratio"],
+            how="left",
+        )
+        .with_columns(
+            pl.when(
+                (pl.col("stock_dividend_ratio") > 0)
+                & pl.col("gross_dividend_per_share").is_null()
+                & pl.col("pay_date").is_null()
+                & ~pl.col("_variant_has_cash").fill_null(False)
+            )
+            .then(pl.lit(0.0))
+            .otherwise(pl.col("gross_dividend_per_share"))
+            .alias("gross_dividend_per_share")
+        )
+        .drop("_variant_has_cash")
     )
     if frame.filter(
         pl.col("gross_dividend_per_share").is_null()

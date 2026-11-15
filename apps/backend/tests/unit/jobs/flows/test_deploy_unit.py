@@ -54,7 +54,7 @@ class TestGetFlowConfigs:
         """测试返回配置列表。"""
         configs = _get_flow_configs()
         assert isinstance(configs, list)
-        assert len(configs) == 12
+        assert len(configs) == 13
 
     def test_get_flow_configs_contains_all_flows(self):
         """测试包含所有 flow 配置。"""
@@ -71,6 +71,7 @@ class TestGetFlowConfigs:
             "margin-published-0850",
             "margin-published-0905",
             "margin-published-0915",
+            "margin-published-2155",
             "fred-published-daily",
             "backtest-prod",
         ]
@@ -214,6 +215,7 @@ class TestDeployScope:
             "margin-published-0850",
             "margin-published-0905",
             "margin-published-0915",
+            "margin-published-2155",
             "fred-published-daily",
         ]
 
@@ -222,7 +224,7 @@ class TestDeployScope:
         configs = _get_flow_configs("ingestion", include_backtest=True)
         names = [c.deployment_name for c in configs]
 
-        assert len(names) == 11
+        assert len(names) == 12
         assert names[-1] == "backtest-prod"
         assert "eod-pipeline-prod" not in names
 
