@@ -1,11 +1,7 @@
 """Tushare bond yield integration tests."""
 
-import os
-
-import keyring
 import polars as pl
 import pytest
-from ditto_data.config import DataSourceSettings
 from ditto_data.errors import SourceFetchError
 from ditto_data.sources.tushare.adapters.bond_yield import (
     CN_BOND_YIELD_INDICATORS,
@@ -13,12 +9,7 @@ from ditto_data.sources.tushare.adapters.bond_yield import (
 )
 from tenacity import RetryError
 
-
-def _get_tushare_token() -> str | None:
-    """获取 Tushare token（优先环境变量，其次 keyring）."""
-    if token := os.environ.get("TUSHARE_TOKEN"):
-        return token
-    return keyring.get_password("tushare", "token")
+from .conftest import integration_settings, require_tushare_token
 
 
 def _is_entitlement_denied(error: BaseException) -> bool:
@@ -41,16 +32,16 @@ def _is_entitlement_denied(error: BaseException) -> bool:
             if retried is not None:
                 pending.append(retried)
     text = " ".join(messages).lower()
-    return "没有接口" in text or "access permission" in text
+    # 「请联系管理员添加此权限」= 代理侧权限拒（yc_cb 2026-11-15 实测 code=403）
+    return "没有接口" in text or "access permission" in text or "请联系管理员" in text
 
 
 @pytest.fixture(scope="class")
 def tushare_adapter() -> BondYieldTushareAdapter:
     """创建配置好的 BondYieldTushareAdapter 实例."""
-    token = _get_tushare_token()
-    if not token:
-        pytest.skip("TUSHARE_TOKEN not set (env or keyring)")
-    settings = DataSourceSettings(tushare_token=token)
+    # token 探测只在 fixture 体内执行（运行时 skip）：collection 期调用
+    # keyring 会在 macOS 非交互会话阻塞等待钥匙串授权（#222）。
+    settings = integration_settings(require_tushare_token())
     adapter = BondYieldTushareAdapter(settings=settings)
     try:
         adapter.fetch_bond_yield(
@@ -65,8 +56,6 @@ def tushare_adapter() -> BondYieldTushareAdapter:
     return adapter
 
 
-# token 探测只在 fixture 体内执行（运行时 skip）：collection 期调用 keyring
-# 会在 macOS 非交互会话阻塞等待钥匙串授权（#222）
 @pytest.mark.integration
 class TestTushareBondYieldIngestion:
     """Tushare 中国国债收益率数据摄取集成测试."""
