@@ -102,3 +102,16 @@ def test_trading_days_pass_through_unvalued() -> None:
     ).sort("trade_date")
     assert result["close"].to_list() == [12.0, 12.5]
     assert result["is_valuation_only"].to_list() == [False, False]
+
+
+def test_duplicate_status_rows_raise_named_error() -> None:
+    """跨快照双行若泄入同一帧：命名 ValueError 而非裸 join ComputeError（F1）."""
+    iid = 1_003_673
+    d1 = date(2026, 1, 16)
+    twin = _status([(iid, d1, True, "09:30-09:30"), (iid, d1, False, "")])
+    with pytest.raises(ValueError, match="duplicate stock status rows"):
+        stock_execution_bars(
+            _bars([(iid, date(2026, 1, 15), 10.0)]),
+            twin,
+            _limits([(iid, date(2026, 1, 15)), (iid, d1)]),
+        )

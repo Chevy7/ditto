@@ -17,6 +17,16 @@ def stock_execution_bars(
     only to the execution channel; adjusted signal history reads raw bars.
     """
     keys = ["instrument_id", "trade_date"]
+    # 对抗轴 F1（票 local-040）：下方 join validate="1:1" 对重复键抛裸
+    # ComputeError（调用方 except ValueError 接不住）；冻结管线 covered 按
+    # 日收敛保证单行，守卫把任何上游漂移变成命名错误+格清单。
+    for name, frame in (("stock status", status), ("bars", bars), ("limits", limits)):
+        duplicated = frame.group_by(keys).len().filter(pl.col("len") > 1)
+        if not duplicated.is_empty():
+            raise ValueError(
+                f"duplicate {name} rows: "
+                + str(duplicated.select(keys).head(10).to_dicts())
+            )
     bars = bars.with_columns(
         pl.col("trade_date").alias("valuation_date"),
         pl.lit(False).alias("is_valuation_only"),
