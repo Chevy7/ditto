@@ -1,0 +1,104 @@
+"""stock_execution_bars 停牌估值门单测（票 local-040 事实归一化）."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import polars as pl
+import pytest
+from ditto_data.services.market_status import stock_execution_bars
+
+_SNAP = "synthetic:status-unit"
+
+
+def _bars(rows: list[tuple[int, date, float]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "instrument_id": [r[0] for r in rows],
+            "trade_date": [r[1] for r in rows],
+            "open": [r[2] for r in rows],
+            "high": [r[2] * 1.01 for r in rows],
+            "low": [r[2] * 0.99 for r in rows],
+            "close": [r[2] for r in rows],
+            "pre_close": [r[2] for r in rows],
+            "volume": [1000.0 for _ in rows],
+            "amount": [r[2] * 1000.0 for r in rows],
+            "source_snapshot_id": [_SNAP for _ in rows],
+        },
+        schema_overrides={"instrument_id": pl.Int64, "trade_date": pl.Date},
+    )
+
+
+def _status(rows: list[tuple[int, date, bool, str]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "instrument_id": [r[0] for r in rows],
+            "trade_date": [r[1] for r in rows],
+            "is_suspended": [r[2] for r in rows],
+            "suspend_timing": [r[3] for r in rows],
+            "is_st": [False for _ in rows],
+            "list_status": ["L" for _ in rows],
+            "source_snapshot_id": [_SNAP for _ in rows],
+        },
+        schema_overrides={"instrument_id": pl.Int64, "trade_date": pl.Date},
+    )
+
+
+def _limits(rows: list[tuple[int, date]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "instrument_id": [r[0] for r in rows],
+            "trade_date": [r[1] for r in rows],
+            "up_limit": [11.0 for _ in rows],
+            "down_limit": [9.0 for _ in rows],
+            "source_snapshot_id": [_SNAP for _ in rows],
+        },
+        schema_overrides={"instrument_id": pl.Int64, "trade_date": pl.Date},
+    )
+
+
+def test_suspended_day_without_bar_valuates_from_prior_close() -> None:
+    """suspended ∧ 无 bar 按停牌前收盘估值；timing 编码不作判据（local-040）."""
+    iid = 1_003_673
+    d0, d1 = date(2026, 1, 15), date(2026, 1, 16)
+    result = stock_execution_bars(
+        _bars([(iid, d0, 10.0)]),
+        _status(
+            [
+                (iid, d0, False, ""),
+                # 09:30-09:30（开盘即停）与空 timing 同为事实全天停牌。
+                (iid, d1, True, "09:30-09:30"),
+            ]
+        ),
+        _limits([(iid, d0), (iid, d1)]),
+    ).sort("trade_date")
+    suspended = result.filter(pl.col("trade_date") == d1)
+    assert suspended["close"].to_list() == [10.0]
+    assert suspended["volume"].to_list() == [0.0]
+    assert suspended["is_valuation_only"].to_list() == [True]
+    assert suspended["valuation_date"].to_list() == [d0]
+
+
+def test_suspended_day_without_prior_quote_fails_closed() -> None:
+    """无前值（上市首日停牌等）不得虚构估值（既有 invalid 兜底不变）."""
+    iid = 9_201_62
+    d1 = date(2026, 10, 15)
+    with pytest.raises(ValueError, match="missing prior suspension valuation"):
+        stock_execution_bars(
+            _bars([]),
+            _status([(iid, d1, True, "9:32-9:42")]),
+            _limits([(iid, d1)]),
+        )
+
+
+def test_trading_days_pass_through_unvalued() -> None:
+    """正常交易日不进估值通道（原行为回归锚）."""
+    iid = 1_004_389
+    d0, d1 = date(2025, 11, 25), date(2025, 11, 27)
+    result = stock_execution_bars(
+        _bars([(iid, d0, 12.0), (iid, d1, 12.5)]),
+        _status([(iid, d0, False, ""), (iid, d1, False, "")]),
+        _limits([(iid, d0), (iid, d1)]),
+    ).sort("trade_date")
+    assert result["close"].to_list() == [12.0, 12.5]
+    assert result["is_valuation_only"].to_list() == [False, False]

@@ -32,15 +32,12 @@ def stock_execution_bars(
         bars.select(keys), on=keys, how="anti"
     )
     if not missing.is_empty():
-        if "suspend_timing" not in missing.columns:
-            raise ValueError("missing full-day suspension evidence")
-        partial = missing.filter(
-            ~pl.col("suspend_timing").fill_null("").is_in(["", "全天", "09:30-15:00"])
-        )
-        if not partial.is_empty():
-            raise ValueError(
-                "missing intraday suspension quote: " + str(_locations(partial))
-            )
+        # 票 local-040：suspended ∧ 当日无 bar 一律按事实全天停牌估值。
+        # Tushare suspend_timing 官方无词表（doc_id=214 仅「日内停牌时间段」）
+        # 且社区实证自矛盾值（如 13:00-9:30）与 BSE 无前导零变体，不可作
+        # 判据；「当日无 bar」本身即全天无成交的最强事实。无前值（上市首日
+        # 等）由下方 prior-suspension valuation 校验 fail-closed 兜底；bar
+        # 缺口冒充全天停牌的静默风险由全池横扫探针监控（票面复扫要求）。
         marks = (
             missing.select(keys)
             .sort("trade_date")
