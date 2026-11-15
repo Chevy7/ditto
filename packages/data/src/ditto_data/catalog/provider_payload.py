@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Protocol, runtime_checkable
 from uuid import uuid4
 
 import orjson
 import polars as pl
-from ditto_platform.foundation import ChecksumCompute
+from ditto_platform.foundation import ChecksumCompute, logger
 
 from ditto_data.config.dataset_checksum import dataset_sort_keys
 
@@ -26,6 +26,7 @@ __all__ = [
 _IDENTITY_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]*")
 _CHECKSUM_PATTERN = re.compile(r"[0-9a-f]{32}")
 _PAYLOAD_ROOT = PurePosixPath("provider_payloads")
+_SCHEMA_COLLISION_MESSAGE = "provider payload checksum collides across schemas: {uri}"
 
 
 def _validate_identity(field: str, value: str) -> None:
@@ -129,11 +130,12 @@ class FilesystemProviderPayloadStore:
             self._verify_artifact(artifact, retained)
             # ponytail: value checksums are dtype-blind, so equal values with
             # different physical schemas must fail closed instead of aliasing
-            # one artifact to two schema versions.
+            # one artifact to two schema versions. 唯一例外=双零行退化
+            # （见 _tolerate_empty_schema_drift，票 local-021）。
             if retained.schema != payload.schema:
-                raise ValueError(
-                    f"provider payload checksum collides across schemas: {artifact.uri}"
-                )
+                if not self._tolerate_empty_schema_drift(artifact, retained, payload):
+                    raise ValueError(_SCHEMA_COLLISION_MESSAGE.format(uri=artifact.uri))
+                return self._tolerated_artifact(artifact, path, retained)
             self._publish_fingerprint(path, payload)
             return artifact
 
@@ -151,9 +153,9 @@ class FilesystemProviderPayloadStore:
             retained = self._read_parquet(path)
             self._verify_artifact(artifact, retained)
             if retained.schema != payload.schema:
-                raise ValueError(
-                    f"provider payload checksum collides across schemas: {artifact.uri}"
-                )
+                if not self._tolerate_empty_schema_drift(artifact, retained, payload):
+                    raise ValueError(_SCHEMA_COLLISION_MESSAGE.format(uri=artifact.uri))
+                return self._tolerated_artifact(artifact, path, retained)
         finally:
             temporary.unlink(missing_ok=True)
         self._publish_fingerprint(path, payload)
@@ -178,6 +180,51 @@ class FilesystemProviderPayloadStore:
                 f"provider payload schema fingerprint mismatch: {artifact.uri}"
             )
         return frame
+
+    @staticmethod
+    def _tolerate_empty_schema_drift(
+        artifact: ProviderPayloadArtifact,
+        retained: pl.DataFrame,
+        payload: pl.DataFrame,
+    ) -> bool:
+        """
+        零行 artifact 的 schema 分歧容忍（票 local-021，裁决 b）.
+
+        空帧校验和退化为常量（``ChecksumCompute`` 对空帧恒同摘要），零行
+        工件共享一个身份是校验和退化的假象而非内容撞车——mapping/schema
+        演进后同数据集零行载荷必然相撞（local-013 修复 dividend_yield 列
+        类型后的 #767 零分红成员即此形态）。保留首见 schema 工件不动、
+        告警留痕；非空帧值校验和随内容分化，不存在此退化，仍 fail-closed。
+        """
+        if retained.height or payload.height:
+            return False
+        logger.warning(
+            "zero-row payload artifact schema drift tolerated",
+            event="provider_payload_empty_schema_drift",
+            dataset=artifact.dataset_id,
+            source=artifact.source,
+            checksum=artifact.checksum,
+            retained_schema=schema_fingerprint(retained),
+            payload_schema=schema_fingerprint(payload),
+        )
+        return True
+
+    def _tolerated_artifact(
+        self,
+        artifact: ProviderPayloadArtifact,
+        path: Path,
+        retained: pl.DataFrame,
+    ) -> ProviderPayloadArtifact:
+        """
+        零行容忍返回值按物理留存 schema 标注（对抗轴 F1/F2，票 local-021）.
+
+        快照侧会把返回的 fingerprint 当作该观察的 schema 钉在证据行上；
+        若透传调用方帧的新 schema，物理旧工件与新钉指纹必然在
+        read_payload 上撕裂。此处补发/自愈物理 schema 的 sidecar 并把
+        其指纹标注在返回身份上，证据链读回与留存字节恒一致。
+        """
+        self._publish_fingerprint(path, retained)
+        return replace(artifact, schema_fingerprint=schema_fingerprint(retained))
 
     @staticmethod
     def _publish_fingerprint(path: Path, frame: pl.DataFrame) -> None:

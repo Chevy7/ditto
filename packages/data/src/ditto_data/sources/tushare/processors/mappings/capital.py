@@ -105,8 +105,17 @@ ETF_DIVIDEND_MAPPING = ColumnMapping(
     date_columns={
         **DIVIDEND_MAPPING.date_columns,
         "share_tax_knowledge_date": "%Y%m%d",
+        # fund_div 专有（票 local-022，doc_id=120）：净值除权日，实测可空
+        # （159547.SZ 2026 年两事件为 NULL），有值时与 ex_date 同日。
+        "net_ex_date": "%Y%m%d",
     },
-    float_columns=[*DIVIDEND_MAPPING.float_columns, "taxable_share_income"],
+    float_columns=[
+        *DIVIDEND_MAPPING.float_columns,
+        "taxable_share_income",
+        # fund_div 专有（票 local-022）：基准基金份额，官方口径**万份**，
+        # 实测可空（510180/510500 现行事件 NULL），记录用列。
+        "base_unit",
+    ],
     computed_columns={
         "knowledge_date": pl.when(
             pl.col("knowledge_date").is_not_null()
@@ -126,6 +135,8 @@ ETF_DIVIDEND_MAPPING = ColumnMapping(
         "taxable_share_income",
         "share_tax_basis",
         "share_tax_knowledge_date",
+        "net_ex_date",
+        "base_unit",
     ),
 )
 

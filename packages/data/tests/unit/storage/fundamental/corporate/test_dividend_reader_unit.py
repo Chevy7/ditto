@@ -37,6 +37,8 @@ def in_memory_db(tmp_path: Path) -> SQLitePool:
         bonus_ratio REAL, capitalization_ratio REAL, share_listing_date DATE,
         taxable_share_income REAL, share_tax_basis TEXT, share_tax_knowledge_date DATE,
         div_proc TEXT,
+        net_ex_date DATE,  -- fund_div 专有(票 local-022)
+        base_unit REAL,
         PRIMARY KEY (instrument_id, ex_dividend_date, effective_from)
     )"""
     )

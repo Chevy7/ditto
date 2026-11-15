@@ -204,7 +204,17 @@ def build_evidence_commit_request(
             payload_retained=ctx.payload_retained,
             created_at=now,
             schema_fingerprint=(
-                schema_fingerprint(ctx.df) if ctx.payload_retained else None
+                # 零行容忍路径（票 local-021）返回的身份已按物理留存 schema
+                # 标注——证据钉必须跟工件字节走，否则 read_payload 撕裂
+                # （对抗轴 F1）；常规路径该字段为 None，回落调用方帧指纹。
+                (
+                    ctx.provider_payload.schema_fingerprint
+                    if ctx.provider_payload is not None
+                    and ctx.provider_payload.schema_fingerprint is not None
+                    else schema_fingerprint(ctx.df)
+                )
+                if ctx.payload_retained
+                else None
             ),
         )
     )

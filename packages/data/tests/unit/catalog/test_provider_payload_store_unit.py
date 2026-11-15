@@ -197,6 +197,69 @@ def test_read_refuses_reordered_columns(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 @pytest.mark.pit
+def test_zero_row_schema_drift_is_tolerated_not_fatal(tmp_path: Path) -> None:
+    """零行工件 schema 分歧容忍（票 local-021）：mapping 演进不砖死重采.
+
+    空帧校验和退化为常量，同数据集全部零行载荷共享一个身份；首见 schema
+    工件保留不动，新 schema 空帧按同身份返回且不抛
+    ``collides across schemas``。非空值分歧不在此容忍（见上 int32/int64 用例）。
+    """
+    store = FilesystemProviderPayloadStore(tmp_path)
+    old_schema = pl.DataFrame(schema={"instrument_id": pl.Int64, "close": pl.String})
+    new_schema = pl.DataFrame(schema={"instrument_id": pl.Int64, "close": pl.Float64})
+
+    first = store.retain_payload(
+        dataset_id="etf_dividend", source="tushare", payload=old_schema
+    )
+    again = store.retain_payload(
+        dataset_id="etf_dividend", source="tushare", payload=new_schema
+    )
+
+    assert again.checksum == first.checksum
+    assert again.uri == first.uri
+    assert store.read_payload(first).schema == old_schema.schema
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_zero_row_schema_drift_race_keeps_first_published_schema(
+    tmp_path: Path,
+) -> None:
+    """零行竞态同样容忍：先发布者保住物理 schema，后到者按同身份返回."""
+    store = FilesystemProviderPayloadStore(tmp_path)
+    old_schema = pl.DataFrame(schema={"instrument_id": pl.Int64, "close": pl.String})
+    new_schema = pl.DataFrame(schema={"instrument_id": pl.Int64, "close": pl.Float64})
+
+    first = store.retain_payload(
+        dataset_id="etf_dividend", source="tushare", payload=old_schema
+    )
+    (tmp_path / first.uri).unlink()
+    path = tmp_path / first.uri
+    path.with_name(f"{path.name}.schema").unlink(missing_ok=True)
+
+    original_write = pl.DataFrame.write_parquet
+
+    def delayed_write(frame, target, *args, **kwargs):
+        original_write(frame, target, *args, **kwargs)
+        if str(target).endswith(".tmp") and frame.schema == new_schema.schema:
+            store.retain_payload(
+                dataset_id="etf_dividend", source="tushare", payload=old_schema
+            )
+
+    cast("Any", pl.DataFrame).write_parquet = delayed_write
+    try:
+        loser = store.retain_payload(
+            dataset_id="etf_dividend", source="tushare", payload=new_schema
+        )
+    finally:
+        pl.DataFrame.write_parquet = original_write
+
+    assert loser.checksum == first.checksum
+    assert store.read_payload(first).schema == old_schema.schema
+
+
+@pytest.mark.unit
+@pytest.mark.pit
 def test_trusted_fingerprint_pin_survives_artifact_republication(
     tmp_path: Path,
 ) -> None:
@@ -222,3 +285,53 @@ def test_trusted_fingerprint_pin_survives_artifact_republication(
 
     with pytest.raises(ValueError, match="fingerprint mismatch"):
         store.read_payload(pinned)
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_tolerated_artifact_pin_survives_snapshot_read(tmp_path: Path) -> None:
+    """对抗轴 F1（票 local-021）：容忍返回的身份带物理 schema 指纹.
+
+    快照侧按返回身份的 fingerprint 钉证据行；若不按物理留存 schema
+    标注，读取必在 read_payload 上撕裂（新钉指纹 vs 旧字节）。
+    """
+    from dataclasses import replace as dc_replace
+
+    from ditto_data.catalog.provider_payload import schema_fingerprint
+
+    store = FilesystemProviderPayloadStore(tmp_path)
+    old_schema = pl.DataFrame(schema={"instrument_id": pl.Int64, "close": pl.String})
+    new_schema = pl.DataFrame(schema={"instrument_id": pl.Int64, "close": pl.Float64})
+
+    store.retain_payload(
+        dataset_id="etf_dividend", source="tushare", payload=old_schema
+    )
+    tolerated = store.retain_payload(
+        dataset_id="etf_dividend", source="tushare", payload=new_schema
+    )
+
+    assert tolerated.schema_fingerprint == schema_fingerprint(old_schema)
+    # 快照按返回身份钉指纹后（snapshot_reader 的读回形态）必须可读。
+    pinned = dc_replace(tolerated, schema_fingerprint=tolerated.schema_fingerprint)
+    assert store.read_payload(pinned).schema == old_schema.schema
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_tolerated_artifact_heals_missing_sidecar(tmp_path: Path) -> None:
+    """对抗轴 F2（票 local-021）：容忍路径也补发 sidecar，不留永久缺档."""
+    store = FilesystemProviderPayloadStore(tmp_path)
+    old_schema = pl.DataFrame(schema={"instrument_id": pl.Int64, "close": pl.String})
+    new_schema = pl.DataFrame(schema={"instrument_id": pl.Int64, "close": pl.Float64})
+
+    first = store.retain_payload(
+        dataset_id="etf_dividend", source="tushare", payload=old_schema
+    )
+    path = tmp_path / first.uri
+    path.with_name(f"{path.name}.schema").unlink()
+
+    tolerated = store.retain_payload(
+        dataset_id="etf_dividend", source="tushare", payload=new_schema
+    )
+    assert path.with_name(f"{path.name}.schema").exists()
+    assert store.read_payload(tolerated).schema == old_schema.schema

@@ -259,10 +259,15 @@ class ETFTushareAdapter(BaseTushareAdapter):
             )
         self._require_etf_ticker(source_ticker, "etf_dividend")
         with tushare_fetch_error_handler("etf_dividend", "fund_div"):
+            # net_ex_date/base_unit 是 fund_div 事件身份列（票 local-022，
+            # doc_id=120 全 16 列默认显示）：#1942 时期同事件两行仅这两列
+            # 不同，五列投影下塌缩为完全重复、写侧 KEEP_FIRST 静默取先见
+            # 者；2026-11 实测源端已坍缩为单行（7 只分红 ETF 验证），补列
+            # 防形态回归。
             response = self._client.query(
                 api_name="fund_div",
                 fields="ts_code,ann_date,imp_anndate,div_proc,record_date,ex_date,"
-                + "pay_date,div_cash",
+                + "pay_date,div_cash,net_ex_date,base_unit",
                 ts_code=source_ticker,
             )
             if (
@@ -272,6 +277,24 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 raise ValueError("fund_div returned a different trading identity")
             frame = TushareDataTransformer.transform(
                 response, "etf_dividend", ETF_DIVIDEND_MAPPING
+            )
+            # #1942 保险：行对若回归（同事件仅 net_ex_date/base_unit 不同），
+            # 确定性保留有值行，不把选择权交给写侧 KEEP_FIRST 的到达序。
+            # 排序键=两列值降序 nulls_last（对抗轴 F3：仅排 null 标志时
+            # 双有值修订对按到达序平局胜出，同数据不同序产生不同载荷）。
+            identity = [
+                column
+                for column in frame.columns
+                if column not in {"net_ex_date", "base_unit"}
+            ]
+            frame = (
+                frame.sort(
+                    by=["net_ex_date", "base_unit"],
+                    descending=[True, True],
+                    nulls_last=True,
+                )
+                .unique(subset=identity, keep="first")
+                .sort(identity)
             )
             # Only implemented rows must be datable: 预案/决案 announcements
             # legitimately lack imp_anndate and are filtered downstream by
