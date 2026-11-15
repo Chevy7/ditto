@@ -55,6 +55,7 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunCheckpointWriterProtocol,
 )
 
+from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.backtest_audit import (
@@ -298,6 +299,7 @@ class BacktestServiceOptions:
     post_trade_guard: PostTradeRiskGuard | None = None
     audit_service: ExecutionAuditService | None = None
     artifact_service: StrategyArtifactService | None = None
+    evidence_layout: ArtifactFileLayout | None = None
     artifact_dir: str | None = None
     display_map: dict[InstrumentId, str] | None = None
     run_service: RunLifecycleService | None = None
@@ -530,6 +532,7 @@ class BacktestService:
             persist_daily_participation(
                 self._data_feed,
                 self._options.artifact_service,
+                evidence_layout=self._options.evidence_layout,
                 strategy_id=self._config.strategy_id,
                 run_id=run_id,
                 start_date=self._config.start_date,

@@ -35,6 +35,10 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
+from ditto_application.artifact_evidence import (
+    ArtifactFileLayout,
+    save_participation_file,
+)
 from ditto_application.processes.execution.strategy_input import (
     BacktestArtifactWriteOptions,
 )
@@ -388,13 +392,18 @@ def persist_daily_participation(
     data_feed: DataFeed,
     artifact_service: StrategyArtifactService | None,
     *,
+    evidence_layout: ArtifactFileLayout | None,
     strategy_id: str,
     run_id: str,
     start_date: str,
     completed_days: set[str],
 ) -> None:
     """Keep completed session evidence distinct from unexecuted preflight rows."""
-    if artifact_service is None or not isinstance(data_feed, ProviderBackedDataFeed):
+    if (
+        artifact_service is None
+        or evidence_layout is None
+        or not isinstance(data_feed, ProviderBackedDataFeed)
+    ):
         return
     participation = data_feed.participation
     if participation is None:
@@ -415,14 +424,20 @@ def persist_daily_participation(
         )
         .to_dicts()
     )
+    # 同族大字段文件化（票 local-034）：全市场池成员×日行内联会超 SQLite 上限。
+    directory = evidence_layout.artifact_dir(run_id, "daily_participation")
     artifact_service.save_artifact(
         StrategyArtifactRecord(
             artifact_id=f"{run_id}:daily_participation",
             strategy_id=strategy_id,
             run_id=run_id,
             artifact_type=ArtifactKind.DAILY_PARTICIPATION,
-            file_path="",
-            metadata={"participation": rows},
+            file_path=str(directory),
+            metadata={
+                "evidence_files": {
+                    "participation": save_participation_file(directory, rows)
+                }
+            },
             created_at=datetime.now(UTC).isoformat(),
         )
     )

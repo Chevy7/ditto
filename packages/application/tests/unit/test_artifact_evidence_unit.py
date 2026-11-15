@@ -1,4 +1,4 @@
-"""HISTORICAL_INPUTS 大字段文件化的保存/读取/重放语义（票 local-034）."""
+"""大字段文件化的保存/读取/重放语义（票 local-034）."""
 
 from __future__ import annotations
 
@@ -9,10 +9,12 @@ from unittest.mock import MagicMock
 import orjson
 import polars as pl
 import pytest
-from ditto_application.builders.artifact_evidence import (
+from ditto_application.artifact_evidence import (
     ArtifactFileLayout,
+    load_daily_participation,
     load_historical_inputs_scope,
     save_historical_inputs_files,
+    save_participation_file,
 )
 from ditto_application.exceptions import AppBuilderError
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
@@ -64,7 +66,7 @@ _PARTICIPATION = [
 
 
 def _record(tmp_path: Path, **metadata_extra: object) -> StrategyArtifactRecord:
-    directory = ArtifactFileLayout(tmp_path).historical_inputs_dir("run-1")
+    directory = ArtifactFileLayout(tmp_path).artifact_dir("run-1", "historical_inputs")
     summary = save_historical_inputs_files(
         directory,
         roster=list(_ROSTER),
@@ -128,7 +130,7 @@ def test_missing_evidence_file_fails_closed(tmp_path: Path) -> None:
 
 
 def test_empty_payloads_write_loadable_files(tmp_path: Path) -> None:
-    directory = ArtifactFileLayout(tmp_path).historical_inputs_dir("empty")
+    directory = ArtifactFileLayout(tmp_path).artifact_dir("empty", "historical_inputs")
     summary = save_historical_inputs_files(
         directory, roster=[], membership_intervals=[], participation=[]
     )
@@ -164,7 +166,7 @@ def test_metadata_size_is_independent_of_participation_scale(tmp_path: Path) -> 
         }
         for iid in range(1, 100_001)
     ]
-    directory = ArtifactFileLayout(tmp_path).historical_inputs_dir("scale")
+    directory = ArtifactFileLayout(tmp_path).artifact_dir("scale", "historical_inputs")
     summary = save_historical_inputs_files(
         directory,
         roster=list(_ROSTER),
@@ -197,3 +199,33 @@ def test_service_replay_of_identical_file_identity_is_idempotent(
     conflicting = _record(tmp_path, purpose="tampered")
     with pytest.raises(ValueError, match="Artifact ID conflict"):
         service.save_artifact(conflicting)
+
+
+def test_daily_participation_roundtrip_and_legacy_inline(tmp_path: Path) -> None:
+    """DAILY_PARTICIPATION 同族文件化：查询面还原 + 存量内联兼容."""
+    directory = ArtifactFileLayout(tmp_path).artifact_dir(
+        "run-9", "daily_participation"
+    )
+    entry = save_participation_file(directory, list(_PARTICIPATION))
+    record = StrategyArtifactRecord(
+        artifact_id="run-9:daily_participation",
+        strategy_id="momentum-etf",
+        run_id="run-9",
+        artifact_type=ArtifactKind.DAILY_PARTICIPATION,
+        file_path=str(directory),
+        metadata={"evidence_files": {"participation": entry}},
+    )
+    assert load_daily_participation(record) == _PARTICIPATION
+    legacy = StrategyArtifactRecord(
+        artifact_id="legacy:daily_participation",
+        strategy_id="momentum-etf",
+        run_id="legacy",
+        artifact_type=ArtifactKind.DAILY_PARTICIPATION,
+        file_path="",
+        metadata={"participation": list(_PARTICIPATION)},
+    )
+    assert load_daily_participation(legacy) == _PARTICIPATION
+    # 篡改文件后查询 fail-closed，不回退空行冒充证据。
+    (directory / "participation.parquet").write_bytes(b"tampered")
+    with pytest.raises(AppBuilderError, match="daily participation"):
+        load_daily_participation(record)

@@ -19,6 +19,7 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
+from ditto_application.artifact_evidence import load_daily_participation
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.artifact_utils import find_artifact
 from ditto_application.queries.backtest_trade import (
@@ -196,7 +197,7 @@ class BacktestQueryFacade:
             "members": metadata.get("members", []),
             "sources": metadata.get("sources", []),
             "limitations": metadata.get("limitations", []),
-            "participation": participation.metadata.get("participation", [])
+            "participation": load_daily_participation(participation)
             if participation is not None
             else metadata.get("participation", []),
         }

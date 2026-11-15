@@ -28,6 +28,7 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
+from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders import (
     BacktestRuntimeBuilder,
     PublishedBaselineRuntimeBuilder,
@@ -37,7 +38,6 @@ from ditto_application.builders import (
     StrategyServiceFactory,
     StrategySliceBuilder,
 )
-from ditto_application.builders.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.data_provider import ServiceBackedDataProvider
 from ditto_application.builders.frozen_history import FreezeScratchLayout
 from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
@@ -199,11 +199,12 @@ class AppBuilderFactory(Provider):
         )
 
     @provide
-    def strategy_service_factory(
+    def strategy_service_factory(  # noqa: PLR0913 - DI 装配面（票 local-034 增证据布局注入）
         self,
         audit_service: ExecutionAuditService,
         artifact_service: StrategyArtifactService,
         run_service: StrategyRunLifecycleStore,
+        evidence_layout: ArtifactFileLayout,
         checkpoint_writer: StrategyRunCheckpointWriterProtocol,
         runtime_builder: StrategyRuntimeBuilder,
         backtest_runtime_builder: BacktestRuntimeBuilder,
@@ -214,6 +215,7 @@ class AppBuilderFactory(Provider):
             audit_service=audit_service,
             artifact_service=artifact_service,
             run_service=run_service,
+            evidence_layout=evidence_layout,
             checkpoint_writer=checkpoint_writer,
             runtime_builder=runtime_builder,
             backtest_runtime_builder=backtest_runtime_builder,

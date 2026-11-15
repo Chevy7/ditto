@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from dishka import Provider, Scope, provide
-from ditto_application.builders.artifact_evidence import ArtifactFileLayout
+from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.frozen_history import FreezeScratchLayout
 from ditto_application.settings import ResearchExecutionSettings, TradingSettings
 from ditto_data.config import DataSourceSettings, FileStorageSettings

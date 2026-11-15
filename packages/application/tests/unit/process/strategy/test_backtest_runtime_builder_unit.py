@@ -7,13 +7,13 @@ from datetime import date
 from unittest.mock import MagicMock
 
 import pytest
+from ditto_application.artifact_evidence import (
+    ArtifactFileLayout,
+    load_historical_inputs_scope,
+)
 from ditto_application.builders import (
     BacktestRuntimeBuilder,
     PublishedStrategyRuntime,
-)
-from ditto_application.builders.artifact_evidence import (
-    ArtifactFileLayout,
-    load_historical_inputs_scope,
 )
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.backtest_process import (

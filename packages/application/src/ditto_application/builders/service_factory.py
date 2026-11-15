@@ -78,15 +78,15 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunCheckpointWriterProtocol,
 )
 
+from ditto_application.artifact_evidence import (
+    ArtifactFileLayout,
+    load_historical_inputs_scope,
+    save_historical_inputs_files,
+)
 from ditto_application.builders._resolution import (
     ResolutionResult,
     resolve_benchmark,
     resolve_instrument_display,
-)
-from ditto_application.builders.artifact_evidence import (
-    ArtifactFileLayout,
-    load_historical_inputs_scope,
-    save_historical_inputs_files,
 )
 from ditto_application.builders.exit_valuation import exit_held_valuation_notes
 from ditto_application.builders.frozen_history import (
@@ -729,8 +729,8 @@ class BacktestRuntimeBuilder:
                 evidence["instrument_ids"] = list(historical.instrument_ids)
                 # 大字段一律文件化（票 local-034）：内联 metadata 会超 SQLite
                 # ~1GiB 单字符串上限并吞掉主流程结果；摘要只留行数+文件身份。
-                evidence_directory = evidence_layout.historical_inputs_dir(
-                    config.run_id
+                evidence_directory = evidence_layout.artifact_dir(
+                    config.run_id, "historical_inputs"
                 )
                 evidence["evidence_files"] = save_historical_inputs_files(
                     evidence_directory,
@@ -1230,12 +1230,13 @@ class BacktestRuntimeBuilder:
 class StrategyServiceFactory:
     """为 App 层策略服务预接控制面依赖的工厂。"""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - 控制面依赖装配面（票 local-034 增证据布局注入）
         self,
         *,
         audit_service: ExecutionAuditService,
         artifact_service: StrategyArtifactService,
         run_service: RunLifecycleService,
+        evidence_layout: ArtifactFileLayout | None = None,
         runtime_builder: StrategyRuntimeBuilder | None = None,
         backtest_runtime_builder: BacktestRuntimeBuilder | None = None,
         lineage_recorder: DataLineageRecorder | None = None,
@@ -1244,6 +1245,7 @@ class StrategyServiceFactory:
         self._audit_service = audit_service
         self._artifact_service = artifact_service
         self._run_service = run_service
+        self._evidence_layout = evidence_layout
         self._runtime_builder = runtime_builder
         self._backtest_runtime_builder = backtest_runtime_builder
         self._lineage_recorder = lineage_recorder
@@ -1405,6 +1407,7 @@ class StrategyServiceFactory:
             return BacktestServiceOptions(
                 audit_service=self._audit_service,
                 artifact_service=self._artifact_service,
+                evidence_layout=self._evidence_layout,
                 run_service=self._run_service,
                 checkpoint_writer=self._checkpoint_writer,
                 lineage_recorder=self._lineage_recorder,
@@ -1417,6 +1420,7 @@ class StrategyServiceFactory:
             compiled_expressions=options.compiled_expressions,
             audit_service=options.audit_service or self._audit_service,
             artifact_service=options.artifact_service or self._artifact_service,
+            evidence_layout=options.evidence_layout or self._evidence_layout,
             artifact_dir=options.artifact_dir,
             display_map=options.display_map,
             run_service=options.run_service or self._run_service,

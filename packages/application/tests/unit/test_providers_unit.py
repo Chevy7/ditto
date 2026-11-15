@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from dishka import Provider, Scope, make_container, provide
+from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders import (
     BacktestRuntimeBuilder,
     PublishedBaselineRuntimeBuilder,
@@ -15,7 +16,6 @@ from ditto_application.builders import (
     StrategyServiceFactory,
     StrategySliceBuilder,
 )
-from ditto_application.builders.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.frozen_history import FreezeScratchLayout
 from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
 from ditto_application.builders.research_executor_probe import (
