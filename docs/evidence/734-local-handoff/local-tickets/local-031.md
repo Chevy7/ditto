@@ -1,6 +1,11 @@
 # 本地票 local-031：EOD 对账尾巴解耦——单任务失败不应剥夺 dq-reconcile
 
-状态：**待裁决**（中，流程编排改动）｜来源：local-019 交付留档（2026-11-14，两次同模式断链实锤）｜优先级：中
+状态：**已实施合并**（2026-11-15，裁决 A 落地：同步路径 `_ingest_isolated`
++Prefect 路径 `_collect_results_isolated`，崩溃/超时转降级 failed 结果
+（UNKNOWN_ERROR，#623 词汇表既有码），兄弟数据集与 dqc/reconcile 尾部恒跑；
+失败可见性由 `_raise_on_business_failure` 保持响亮；回归测试覆盖同步
+崩溃隔离+future 崩溃降级两态）｜来源：local-019 交付留档（2026-11-14，
+两次同模式断链实锤）｜优先级：中
 
 ## 发现（local-019 票面第 2 层根因）
 
