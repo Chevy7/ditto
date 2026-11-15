@@ -253,6 +253,15 @@ def _ruled_variant_rows(
     announcement_axis: pl.Expr,
 ) -> pl.DataFrame:
     """Collapse each keep variant to its latest-announcement row (local-030)."""
+    if not ruling.keep:
+        # 空 keep=裁定非应付事件（重整非持有人分配/净负腿），整组剔除。
+        logger.info(
+            "Dividend amount ruling dropped event group",
+            ticker=ruling.source_ticker,
+            ex=ruling.ex_date.isoformat(),
+            rows=group.height,
+        )
+        return group.clear()
     gross = pl.col("gross_dividend_per_share").fill_null(0.0)
     ratio = pl.col("stock_dividend_ratio").fill_null(0.0)
     per_keep_rows: list[pl.DataFrame] = []
@@ -280,7 +289,57 @@ def _ruled_variant_rows(
             .head(1)
             .drop("_announcement")
         )
-    return pl.concat(per_keep_rows, how="vertical_relaxed")
+    return _apply_ruling_overrides(
+        pl.concat(per_keep_rows, how="vertical_relaxed"), ruling
+    )
+
+
+def _apply_ruling_overrides(
+    kept: pl.DataFrame, ruling: DividendAmountRuling
+) -> pl.DataFrame:
+    """
+    Apply adjudicated share-fact corrections to kept share-bearing rows.
+
+    票 #766 残留清偿：``share_listing_date``/``ratio_override`` 是公告权威
+    对保留行的上市日/送转比修正（源端变体仅载总转增比或错误上市日）。
+    仅对 ratio>0 的保留行生效；两字段任一非空而保留行无送转腿=响亮失败
+    （配置 typo 防护）。ratio_override 置纯转增形（bonus=0、cap=value），
+    与分解和校验同构。
+    """
+    if ruling.share_listing_date is None and ruling.ratio_override is None:
+        return kept
+    share_rows = pl.col("stock_dividend_ratio").fill_null(0.0) > 0
+    if not kept.filter(share_rows).height:
+        raise ValueError(
+            "dividend amount ruling overrides target no share variants: "
+            + f"{ruling.source_ticker} {ruling.ex_date}"
+        )
+    assignments: list[pl.Expr] = []
+    if ruling.share_listing_date is not None:
+        assignments.append(
+            pl.when(share_rows)
+            .then(pl.lit(ruling.share_listing_date))
+            .otherwise(pl.col("share_listing_date"))
+            .alias("share_listing_date")
+        )
+    if ruling.ratio_override is not None:
+        assignments.extend(
+            [
+                pl.when(share_rows)
+                .then(pl.lit(ruling.ratio_override))
+                .otherwise(pl.col("stock_dividend_ratio"))
+                .alias("stock_dividend_ratio"),
+                pl.when(share_rows)
+                .then(pl.lit(0.0))
+                .otherwise(pl.col("bonus_ratio"))
+                .alias("bonus_ratio"),
+                pl.when(share_rows)
+                .then(pl.lit(ruling.ratio_override))
+                .otherwise(pl.col("capitalization_ratio"))
+                .alias("capitalization_ratio"),
+            ]
+        )
+    return kept.with_columns(assignments)
 
 
 def apply_dividend_amount_rulings(
@@ -295,7 +354,9 @@ def apply_dividend_amount_rulings(
     匹配锚：``(source_ticker, ex_dividend_date)``。组内行按 (gross, ratio)
     归一（null≡0.0，与引擎门内归一同语义）后与 ``keep`` 变体相对容差匹配
     ——每个 keep 变体按公告轴选晚坍缩为一行（重复观察/精度对不重复入账），
-    缺席变体行剔除。裁决行打 ``_amount_ruled`` 标记，下游冲突门的「变体
+    缺席变体行剔除；空 ``keep``=整组剔除（裁定非应付事件，票 #766 残留
+    清偿）。可选 ``share_listing_date``/``ratio_override`` 对保留后的送转行
+    做公告权威修正。裁决行打 ``_amount_ruled`` 标记，下游冲突门的「变体
     缺席最新公告」撤回判定对其豁免（裁决即终局）。
 
     裁剪稳健（对抗轴 F1）：冻结帧受 roster 成员与 ``knowledge_date <= end``

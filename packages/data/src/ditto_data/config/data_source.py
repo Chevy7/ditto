@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, Json
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, Json, model_validator
 
 
 class StockDistributionTerms(BaseModel):
@@ -51,16 +51,32 @@ class DividendAmountRuling(BaseModel):
     （689009 ×10）、分批宣告多笔（601318 年报+特别合计=跳变）、公告合并
     （601088 0.46+2.51→2.97）。``keep`` 为裁定保留的 (gross, ratio) 变体
     （相对容差匹配），缺席变体剔除；裁决锚不到任何行=响亮失败（防 typo）。
+    空 ``keep``=裁定非应付事件（重整非持有人分配/净负腿不可表示等），
+    整组剔除（票 #766 残留清偿）。``share_listing_date``/``ratio_override``
+    对保留后的送转行做事实修正（公告权威，仅 ratio>0 行生效）。
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     source_ticker: str
     ex_date: date
     # 裁定保留的变体：(gross_dividend_per_share, stock_dividend_ratio) 对；
-    # 多元组=同除权日的多笔应付。
-    keep: tuple[tuple[float, float], ...] = Field(min_length=1)
+    # 多元组=同除权日的多笔应付；空元组=整组剔除（裁定非应付事件）。
+    keep: tuple[tuple[float, float], ...] = ()
+    # 送转行上市日修正（公告权威；如 600634 2014-05-20）。
+    share_listing_date: date | None = None
+    # 送转比修正（持有人实得口径，重整总转增比≠分配比；如 000981
+    # 12.291177/10）：置 ratio=capitalization=value、bonus=0（纯转增形）。
+    ratio_override: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     # 证据引用（adj_factor 除权跳变反推、精度对差值、公告合并链等）。
     basis: str
+
+    @model_validator(mode="after")
+    def _overrides_require_kept_share_rows(self) -> "DividendAmountRuling":
+        if not self.keep and (self.share_listing_date or self.ratio_override):
+            raise ValueError(
+                "dividend amount ruling overrides require kept share variants"
+            )
+        return self
 
 
 class DataSourceSettings(BaseModel):
