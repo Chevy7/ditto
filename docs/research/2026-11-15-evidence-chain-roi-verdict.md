@@ -72,14 +72,14 @@ R3/R5 认证车道（横跨身份指纹与 HITL 两行）：验收完成后按 �
 
 **节奏（Q7）**：继续收完 #766/#768 冻结晋级（正确性地基最后一段），每条裁决按「影响×成本」过滤；local-034/035 为现行队列尾部。
 
-## 6. GitHub 恢复后立票清单
+## 6. 立票清单（已落 local-036..039，2026-11-15）
 
-1. **manifest_hash 惰性裁决票**（§5 Q9a）；
-2. **UI 收敛票**：§7 清单 12 处迁 shortIdentity/HashRow 模式 + 截断工具合一 + 契约层 short 摘要字段（走 contract 流程；个别点位可标注例外，如 Agent 控制台排障正文）；
-3. **哈希家族盘点调研票**（§5 Q9c）；
-4. **R3/R5 验收脚手架退役票**（待 #779/#780 收官）。
+1. **[local-036](../evidence/734-local-handoff/local-tickets/local-036.md) manifest_hash 惰性裁决**（§5 Q9a，待裁决）；
+2. **[local-037](../evidence/734-local-handoff/local-tickets/local-037.md) UI 收敛**：§7 清单 12 处迁 shortIdentity/HashRow 模式 + 截断工具合一 + 契约层 short 摘要字段（走 contract 流程；个别点位可标注例外，如 Agent 控制台排障正文）；
+3. **[local-038](../evidence/734-local-handoff/local-tickets/local-038.md) 哈希家族盘点调研**（§5 Q9c，只调研不改码）；
+4. **[local-039](../evidence/734-local-handoff/local-tickets/local-039.md) R3/R5 验收脚手架退役**（条件票，待 #779/#780 收官）。
 
-（local-034/035 已在 734-local-handoff 队列，不重复立票。）
+（local-034/035 已在 734-local-handoff 队列；GitHub 恢复后如需远端票面，四票迁移关联。）
 
 ## 7. UI 收敛点位清单（A 类裸全长标识）
 
