@@ -141,6 +141,89 @@ def _assert_authoritative_dq_evidence(
     )
 
 
+def test_sync_runner_isolates_crashed_dataset_and_still_runs_tail(
+    mocker: MockerFixture,
+) -> None:
+    """票 local-031：单数据集崩溃转降级 failed 结果（UNKNOWN_ERROR），
+    兄弟数据集与链尾 dqc/reconcile 照常执行，失败仍响亮可见。"""
+    mocker.patch.object(daily_module, "run_check_trading_day", return_value=True)
+    calls: list[str] = []
+
+    def ingest_dataset(**kwargs: object) -> dict[str, object]:
+        dataset = kwargs["dataset"]
+        assert isinstance(dataset, Dataset)
+        calls.append(dataset.value)
+        if dataset == Dataset.STOCK_DAILY:
+            raise TimeoutError("simulated 300s task timeout")
+        return {
+            "dataset": dataset.value,
+            "trade_date": "2026-07-16",
+            "status": "success",
+            "checksum": f"sha256:{dataset.value}",
+        }
+
+    mocker.patch.object(daily_module, "run_ingest_dataset", side_effect=ingest_dataset)
+    dq = mocker.patch.object(
+        daily_module,
+        "run_dq_batch_check",
+        return_value={"trade_date": "2026-07-16", "results_by_dataset": {}},
+    )
+    reconcile = mocker.patch.object(
+        daily_module,
+        "run_dq_reconcile_adj_factor",
+        return_value={
+            "trade_date": "2026-07-16",
+            "dataset": "adj_factor",
+            "passed": True,
+            "skipped": True,
+            "skip_reason": "no_adjustment_events",
+        },
+    )
+
+    result = daily_module.run_daily_ingestion(
+        trade_date="2026-07-16",
+        source="tushare",
+        required_datasets=("stock_daily", "adj_factor"),
+    )
+
+    # 崩溃数据集后续数据集照常执行，链尾 reconcile 恒跑。
+    assert calls == ["stock_basic", "stock_daily", "adj_factor"]
+    assert dq.call_count == 1
+    assert reconcile.call_count == 1
+    t1_results = cast(dict[str, dict[str, object]], result["t1_results"])
+    crashed = t1_results["stock_daily"]
+    assert crashed["status"] == "failed"
+    assert crashed["error"] == "UNKNOWN_ERROR"
+    summary = cast(dict[str, object], result["summary"])
+    assert summary["failed_count"] == 1
+    failed_datasets = cast(list[dict[str, str]], summary["failed_datasets"])
+    assert failed_datasets[0]["dataset"] == "stock_daily"
+    assert failed_datasets[0]["kind"]  # 失败分类仍可投射
+
+
+def test_collect_results_isolated_converts_crashed_future(
+    mocker: MockerFixture,
+) -> None:
+    """票 local-031：Prefect future 崩溃（task 超时/重试耗尽）转降级结果，
+    其余 future 结果照常收集。"""
+    ok_future = mocker.Mock()
+    ok_future.result.return_value = {
+        "dataset": "etf_daily",
+        "status": "success",
+    }
+    crashed_future = mocker.Mock()
+    crashed_future.result.side_effect = TimeoutError("prefect task timeout")
+    results = daily_module._collect_results_isolated(
+        [(ok_future, "etf_daily"), (crashed_future, "etf_nav")],
+        trade_date="2026-11-13",
+    )
+    assert results["etf_daily"]["status"] == "success"
+    degraded = results["etf_nav"]
+    assert degraded["status"] == "failed"
+    assert degraded["error"] == "UNKNOWN_ERROR"
+    assert "TimeoutError" in str(degraded["message"])
+
+
 def test_sync_runner_ingests_only_explicit_dependency_closed_scope(
     mocker: MockerFixture,
 ) -> None:
