@@ -261,6 +261,9 @@ def _get_flow_configs(
         ("0850", "50 8 * * 1-5", False),
         ("0905", "5 9 * * 1-5", False),
         ("0915", "15 9 * * 1-5", True),
+        # 票 local-020：发布时刻漂移到 D+1 晚间后的当晚补取拍（与 EOD 同刻）；
+        # 晨窗 finalize 语义不变。
+        ("2155", "55 21 * * 1-5", False),
     ):
         configs.append(
             FlowDeploymentConfig(

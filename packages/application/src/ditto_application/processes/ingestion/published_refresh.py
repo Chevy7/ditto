@@ -31,6 +31,13 @@ from ditto_application.queries.provider_snapshot import ProviderSnapshotQuery
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 
+# 票 local-020：B1 晨窗（08:30–09:15）自 2026-11-06 起与供应商实际发布
+# 时刻失配（漂移到 D+1 晚间甚至更晚，11-14 03:05 对 11-13 仍 SUCCESS 0 行
+# 实测）。加晚间刷新拍（21:30–22:30，部署在 21:55 与 EOD 同刻）：发布后
+# 立即取，把愈合延迟从「下一次凌晨 repair」压到当晚；09:15 finalize 保留
+# fail-closed——发布晚于官方口径 T+1 上午就照实报警，迟到证据链不断。
+MARGIN_EVENING_WINDOW = (time(21, 30), time(22, 30))
+
 
 class PublishedRefreshProcess:
     """既有摄取入口的发布后检查与截止留证。"""
@@ -55,7 +62,7 @@ class PublishedRefreshProcess:
         self._fred_series = fred_series
 
     def margin(self, *, scheduled_day: str, finalize: bool) -> dict[str, object]:
-        """只刷新上个交易日两融；09:15 后不再发起请求，完整留存每次观察。"""
+        """只刷新上个交易日两融；晨窗后晚间拍再补一次，完整留存每次观察。"""
         now = datetime.now(SHANGHAI)
         if now.tzinfo is None:
             raise AppProcessError("published refresh needs an aware execution time")
@@ -70,14 +77,18 @@ class PublishedRefreshProcess:
         target = previous[-1]
         release = datetime.combine(day, time(8, 30), SHANGHAI)
         deadline = datetime.combine(day, time(9, 15), SHANGHAI)
+        evening_open = datetime.combine(day, MARGIN_EVENING_WINDOW[0], SHANGHAI)
+        evening_close = datetime.combine(day, MARGIN_EVENING_WINDOW[1], SHANGHAI)
         if now < release:
             raise AppProcessError("margin refresh cannot run before publication window")
         if finalize and now < deadline:
             raise AppProcessError("final margin evidence cannot precede the deadline")
+        in_morning = release <= now < deadline
+        in_evening = evening_open <= now < evening_close
         status = self._margin_evidence(target, release, deadline)
         attempted = False
         error: str | None = None
-        if not status["ready"] and not finalize and now < deadline:
+        if not status["ready"] and not finalize and (in_morning or in_evening):
             attempted = True
             try:
                 result = self._coordinator.ingest_date(
@@ -96,6 +107,7 @@ class PublishedRefreshProcess:
             "scheduled_day": scheduled_day,
             "recorded_at": now.isoformat(),
             "deadline": deadline.isoformat(),
+            "phase": "evening" if in_evening else "morning",
             "final": finalize,
             "attempted": attempted,
             "error": error,

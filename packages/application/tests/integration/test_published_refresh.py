@@ -195,3 +195,56 @@ def test_pending_refresh_is_one_attempt_and_final_never_fetches(
         == "not_trading_day"
     )
     assert coordinator.ingest_date.call_count == 1
+
+
+def test_evening_tick_attempts_after_morning_deadline(
+    tmp_path: Path,
+    time_machine: TimeMachineFixture,
+) -> None:
+    """票 local-020：晨窗失败后晚间拍（21:55）对上一交易日再补取一次."""
+    calendar = MagicMock()
+    calendar.is_trading_day.return_value = True
+    calendar.list_trading_days.return_value = ["2026-11-12", "2026-11-13"]
+    snapshots = MagicMock()
+    snapshots.list_snapshots.return_value = ()
+    lifecycle = MagicMock()
+    lifecycle.list_complete.return_value = ()
+    coordinator = MagicMock()
+    coordinator.ingest_date.return_value.status = "failed"
+    coordinator.ingest_date.return_value.error = "still unpublished"
+    evidence = PublishedRefreshEvidenceStore(tmp_path)
+    process = PublishedRefreshProcess(
+        coordinator=coordinator,
+        calendar=calendar,
+        snapshots=snapshots,
+        lifecycle=lifecycle,
+        audit=MagicMock(),
+        fred_series=(),
+        evidence=evidence,
+    )
+    # 晨窗过后、晚间拍之前的间隙（午后）不发起请求——仅留证。
+    time_machine.move_to(datetime(2026, 11, 13, 14, 0, tzinfo=SHANGHAI), tick=False)
+    midday = process.margin(scheduled_day="2026-11-13", finalize=False)
+    assert midday["attempted"] is False
+    assert midday["phase"] == "morning"
+    coordinator.ingest_date.assert_not_called()
+
+    # 晚间拍窗口内：对上一交易日 force 补取一次。
+    time_machine.move_to(datetime(2026, 11, 13, 21, 55, tzinfo=SHANGHAI), tick=False)
+    evening = process.margin(scheduled_day="2026-11-13", finalize=False)
+    assert evening["attempted"] is True
+    assert evening["phase"] == "evening"
+    coordinator.ingest_date.assert_called_once_with(
+        "margin_trading", "2026-11-12", force=True
+    )
+
+    # 晚间拍不发 finalize：09:15 截止语义留给晨窗，且窗口外不请求。
+    time_machine.move_to(datetime(2026, 11, 13, 23, 5, tzinfo=SHANGHAI), tick=False)
+    late = process.margin(scheduled_day="2026-11-13", finalize=False)
+    assert late["attempted"] is False
+    assert coordinator.ingest_date.call_count == 1
+    # 三次观察全部落档，晨/晚相位可区分。
+    records = sorted(
+        (tmp_path / "margin").glob("*.json"), key=lambda p: p.stat().st_mtime
+    )
+    assert len(records) == 3
