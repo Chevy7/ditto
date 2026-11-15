@@ -15,6 +15,7 @@ from ditto_application.builders import (
     StrategyServiceFactory,
     StrategySliceBuilder,
 )
+from ditto_application.builders.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.frozen_history import FreezeScratchLayout
 from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
 from ditto_application.builders.research_executor_probe import (
@@ -177,6 +178,11 @@ class _TestConfigProvider(Provider):
     def freeze_scratch_layout(self) -> FreezeScratchLayout:
         """提供测试用冻结 scratch 布局（票 local-002，隔离在 data root 下）。"""
         return FreezeScratchLayout(self._data_root / "freeze-scratch")
+
+    @provide
+    def artifact_file_layout(self) -> ArtifactFileLayout:
+        """提供测试用证据文件布局（票 local-034，隔离在 data root 下）。"""
+        return ArtifactFileLayout(self._data_root / "strategy-artifacts")
 
     @provide
     def research_execution_settings(self) -> ResearchExecutionSettings:

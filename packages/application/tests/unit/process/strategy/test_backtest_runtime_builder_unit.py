@@ -11,6 +11,10 @@ from ditto_application.builders import (
     BacktestRuntimeBuilder,
     PublishedStrategyRuntime,
 )
+from ditto_application.builders.artifact_evidence import (
+    ArtifactFileLayout,
+    load_historical_inputs_scope,
+)
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
@@ -684,7 +688,7 @@ class TestBacktestRuntimeBuilder:
         assert runtime.spec.asset_class == "stock"
 
 
-def test_missing_benchmark_keeps_original_security_scope_when_pool_changes():
+def test_missing_benchmark_keeps_original_security_scope_when_pool_changes(tmp_path):
     spec = _make_strategy_spec()
     strategy_builder = MagicMock()
     strategy_builder.build_published_runtime.return_value = (
@@ -710,6 +714,7 @@ def test_missing_benchmark_keeps_original_security_scope_when_pool_changes():
         data_provider=CatalogProvider(),
         artifact_service=artifacts,
         snapshot_read_service=reader,
+        evidence_layout=ArtifactFileLayout(tmp_path),
     )
     request = BacktestCatalogRequestConfig(
         strategy_id=spec.strategy_id,
@@ -743,7 +748,9 @@ def test_missing_benchmark_keeps_original_security_scope_when_pool_changes():
 
 
 @pytest.mark.parametrize("missing", ["listing", "provider_identity"])
-def test_identity_failure_preserves_all_member_intervals_before_repair(missing):
+def test_identity_failure_preserves_all_member_intervals_before_repair(
+    missing, tmp_path
+):
     spec = _make_strategy_spec()
     strategy_builder = MagicMock()
     strategy_builder.build_published_runtime.return_value = (
@@ -783,6 +790,7 @@ def test_identity_failure_preserves_all_member_intervals_before_repair(missing):
         data_provider=CatalogProvider(),
         artifact_service=artifacts,
         snapshot_read_service=MagicMock(spec=SnapshotReadService),
+        evidence_layout=ArtifactFileLayout(tmp_path),
     )
     request = BacktestCatalogRequestConfig(
         strategy_id=spec.strategy_id,
@@ -795,7 +803,10 @@ def test_identity_failure_preserves_all_member_intervals_before_repair(missing):
         builder.build_published_runtime(config=request)
     original = saved["identity-failed:historical_inputs"]
     assert original.metadata["instrument_ids"] == [2000001, 2000002]
-    assert original.metadata["membership_intervals"] == intervals
+    assert original.file_path != ""
+    # 大字段已文件化：断言走还原读取面而不是内联 metadata（票 local-034）。
+    original_scope = load_historical_inputs_scope(original)
+    assert original_scope["membership_intervals"] == intervals
     metadata.universe.get_constituent_history.return_value = intervals[:1]
     metadata.instrument.get_instrument.side_effect = lambda iid: (
         {**LISTINGS[iid], "list_date": "2030-01-01"}
@@ -815,10 +826,11 @@ def test_identity_failure_preserves_all_member_intervals_before_repair(missing):
         )
     repaired = saved["identity-repaired:historical_inputs"]
     assert repaired.metadata["instrument_ids"] == original.metadata["instrument_ids"]
-    assert repaired.metadata["membership_intervals"] == intervals
+    repaired_scope = load_historical_inputs_scope(repaired)
+    assert repaired_scope["membership_intervals"] == intervals
     assert repaired.metadata["members"] == ["510300.SH", "510500.SH"]
-    repaired_roster = repaired.metadata["roster"]
-    original_roster = original.metadata["roster"]
+    repaired_roster = repaired_scope["roster"]
+    original_roster = original_scope["roster"]
     assert isinstance(repaired_roster, list)
     assert isinstance(original_roster, list)
     assert repaired_roster[0] == original_roster[0]

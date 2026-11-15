@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from dishka import Provider, Scope, provide
+from ditto_application.builders.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.frozen_history import FreezeScratchLayout
 from ditto_application.settings import ResearchExecutionSettings, TradingSettings
 from ditto_data.config import DataSourceSettings, FileStorageSettings
@@ -256,6 +257,11 @@ class ConfigProvider(Provider):
     def freeze_scratch_layout(self, runtime_paths: RuntimePaths) -> FreezeScratchLayout:
         """大池冻结中间产物物化布局：cache root 下 per-run 子目录（票 local-002）。"""
         return FreezeScratchLayout(runtime_paths.cache_root / "freeze-scratch")
+
+    @provide
+    def artifact_file_layout(self, runtime_paths: RuntimePaths) -> ArtifactFileLayout:
+        """大体量证据文件布局：state root 下 per-run 持久目录（票 local-034）。"""
+        return ArtifactFileLayout(runtime_paths.state_root / "strategy-artifacts")
 
     @provide
     def init_coordinator(

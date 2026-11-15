@@ -83,6 +83,11 @@ from ditto_application.builders._resolution import (
     resolve_benchmark,
     resolve_instrument_display,
 )
+from ditto_application.builders.artifact_evidence import (
+    ArtifactFileLayout,
+    load_historical_inputs_scope,
+    save_historical_inputs_files,
+)
 from ditto_application.builders.exit_valuation import exit_held_valuation_notes
 from ditto_application.builders.frozen_history import (
     FreezeScratchLayout,
@@ -613,6 +618,7 @@ class BacktestRuntimeBuilder:
         snapshot_read_service: SnapshotReadService | None = None,
         artifact_service: StrategyArtifactService | None = None,
         freeze_scratch_layout: FreezeScratchLayout | None = None,
+        evidence_layout: ArtifactFileLayout | None = None,
         dividend_rulings: tuple[DividendDistributionRuling, ...] = (),
         dividend_amount_rulings: tuple[DividendAmountRuling, ...] = (),
     ) -> None:
@@ -624,6 +630,7 @@ class BacktestRuntimeBuilder:
         self._snapshot_read_service = snapshot_read_service
         self._artifact_service = artifact_service
         self._freeze_scratch_layout = freeze_scratch_layout
+        self._evidence_layout = evidence_layout
         self._dividend_rulings = dividend_rulings
         self._dividend_amount_rulings = dividend_amount_rulings
 
@@ -639,16 +646,20 @@ class BacktestRuntimeBuilder:
     ) -> PublishedBacktestRuntime:
         """Persist the exact frozen-input preflight even when execution is blocked."""
         historical = None
+        evidence_layout: ArtifactFileLayout | None = None
         evidence: dict[str, object] = {}
         if config.historical_reconstruction:
             if (
                 not config.run_id
                 or self._artifact_service is None
                 or self._snapshot_read_service is None
+                or self._evidence_layout is None
             ):
                 raise AppBuilderError(
-                    "historical reconstruction requires durable run/snapshot services"
+                    "historical reconstruction requires durable "
+                    + "run/snapshot/evidence services"
                 )
+            evidence_layout = self._evidence_layout
             if config.resume_from_run_id:
                 raise AppBuilderError(
                     "补充历史证据后须创建新运行,不能以新输入续跑旧 checkpoint"
@@ -709,19 +720,31 @@ class BacktestRuntimeBuilder:
                 historical.release()
             raise
         finally:
-            if historical is not None and self._artifact_service is not None:
+            if (
+                historical is not None
+                and evidence_layout is not None
+                and self._artifact_service is not None
+            ):
                 evidence["members"] = list(historical.members)
                 evidence["instrument_ids"] = list(historical.instrument_ids)
-                evidence["membership_intervals"] = historical.membership_intervals
-                evidence["roster"] = historical.roster
-                evidence["participation"] = historical.participation
+                # 大字段一律文件化（票 local-034）：内联 metadata 会超 SQLite
+                # ~1GiB 单字符串上限并吞掉主流程结果；摘要只留行数+文件身份。
+                evidence_directory = evidence_layout.historical_inputs_dir(
+                    config.run_id
+                )
+                evidence["evidence_files"] = save_historical_inputs_files(
+                    evidence_directory,
+                    roster=historical.roster,
+                    membership_intervals=historical.membership_intervals,
+                    participation=historical.participation,
+                )
                 self._artifact_service.save_artifact(
                     StrategyArtifactRecord(
                         artifact_id=f"{config.run_id}:historical_inputs",
                         strategy_id=config.strategy_id,
                         run_id=config.run_id,
                         artifact_type=ArtifactKind.HISTORICAL_INPUTS,
-                        file_path="",
+                        file_path=str(evidence_directory),
                         metadata=evidence,
                         created_at=historical.frozen_at.isoformat(),
                     )
@@ -936,12 +959,16 @@ class BacktestRuntimeBuilder:
                 if config.parent_run_id and self._artifact_service is not None
                 else None
             )
+            # 父 run 证据可能已是文件化形态（票 local-034）：先还原 scope 读取面。
+            original = (
+                load_historical_inputs_scope(previous) if previous is not None else None
+            )
             historical_provider.membership_intervals = freeze_membership_intervals(
                 self._metadata_service,
                 universe,
                 start=config.start_date,
                 end=config.end_date,
-                original=previous.metadata if previous is not None else None,
+                original=original,
             )
             universe_ids = sorted(
                 {
@@ -956,7 +983,7 @@ class BacktestRuntimeBuilder:
                     historical_provider.membership_intervals,
                     start=config.start_date,
                     source=source,
-                    original=previous.metadata if previous is not None else None,
+                    original=original,
                 )
             )
         else:

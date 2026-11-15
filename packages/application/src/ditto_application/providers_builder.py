@@ -37,6 +37,7 @@ from ditto_application.builders import (
     StrategyServiceFactory,
     StrategySliceBuilder,
 )
+from ditto_application.builders.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.data_provider import ServiceBackedDataProvider
 from ditto_application.builders.frozen_history import FreezeScratchLayout
 from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
@@ -161,6 +162,7 @@ class AppBuilderFactory(Provider):
         snapshot_read_service: SnapshotReadService,
         artifacts: StrategyArtifactService,
         freeze_scratch_layout: FreezeScratchLayout,
+        evidence_layout: ArtifactFileLayout,
         data_source_settings: DataSourceSettings,
     ) -> BacktestRuntimeBuilder:
         """回测运行时构建器."""
@@ -172,6 +174,7 @@ class AppBuilderFactory(Provider):
             snapshot_read_service=snapshot_read_service,
             artifact_service=artifacts,
             freeze_scratch_layout=freeze_scratch_layout,
+            evidence_layout=evidence_layout,
             # 票 local-027：dividend 缺 ex 行的裁决清单随数据源配置注入冻结。
             dividend_rulings=data_source_settings.dividend_distribution_rulings,
             # 票 local-030：同事件经济变体裁决清单同路径注入。
