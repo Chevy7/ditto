@@ -96,6 +96,7 @@ GitHub 账号封禁期间的本地交付模式交接：所有合并走本地 mai
    - [local-035](local-tickets/local-035.md) #766 查询面 participation 全量还原超载（待实施·中，local-034 对抗轴 F5 实测：17.8M 行读 22s/9.3GB+多 GB HTTP；修法=get_request 聚合摘要+分页供给；不挡回测本身）
    - [local-040](local-tickets/local-040.md) #766 停牌估值门拒 `09:30-09:30` 开盘即停编码 · **✅ 引擎修复已合并**（2026-11-15 e2bb48cc：事实归一化——suspended∧无 bar 一律按全天停牌估值，Tushare 官方无 timing 词表+社区自矛盾值+920162.BJ 变体证枚举不可持续；首个直接单测 3 用例，data 2,488+application 405 绿；**验收真跑待 local-041**：复扫预揭无锚族 245 格）
    - [local-041](local-tickets/local-041.md) #766 停牌估值无锚族回补（**阻断票·需授权写真实根**：local-040 复扫预揭 000557.SZ 2014 全年停牌 243 日无锚（留存窗自 2014-01-01 起）+920162.BJ 上市段 10-15..10-23 bar 缺口；~260 行回补走既有 ingest 通道；完成复扫归零后与 local-040 共用一次真跑收官）
+   - [local-042](local-tickets/local-042.md) 活体车道停牌估值无现金调整不对称（留档观察·低，local-040 对抗轴 F2：ServiceBacked 无 valuation_history 锚+无 cash_adjusted_suspension_marks（冻结车道两者都有）；既有不对称非新引入，触发=活体停牌跨除息日估值）
    - [local-036](local-tickets/local-036.md) manifest_hash 留而未用裁决 · **✅ 已裁决关闭**（2026-11-15：专项追查推翻零读者前提——写时/读时/CLI/r3-live 校验全在位；停写否决，零代码，ADR 修订 Accepted+勘误，ROI 记录三处更正）
    - [local-037](local-tickets/local-037.md) UI 证据标识收敛（待实施·中，ROI 裁决 Q8/Q9b/Q9e：A 类 12 处全长 sha256 迁 shortIdentity/HashRow+四截断工具合一+契约摘要字段评估；清单=裁决记录 §7）
    - [local-038](local-tickets/local-038.md) 哈希家族盘点调研 · **✅ 已收官**（2026-11-15：报告 docs/research/2026-11-15-hash-family-inventory.md——六条独立身份轴，重叠仅别名级 5 组+工具层平行 3 处；裁定别名不施工、canonical 编解码三套记技术债带触发条件，不另立收敛票）

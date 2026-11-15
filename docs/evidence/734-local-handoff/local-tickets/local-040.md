@@ -66,6 +66,15 @@ fail-closed/正常日回归锚）；data 包 2,488 绿+application 消费方 405
 两者均数据面回补可解（~260 行，写真实根需授权）=**local-041**。旧真跑
 从未到达此层（partial 门先炸），横扫已预揭=验证成本分层首次实战。
 
+**对抗轴（2026-11-15，修后补审）**：F1=双行 status 会炸裸 join
+`ComputeError`（`except ValueError` 接不住）——**反驳**：真实双行跨快照
+（688766 两行各在独立 part），冻结管线 covered 按日收敛保证单行；但错误
+契约坑真实 → 入口加重复键命名守卫（`duplicate stock status rows` 等）+双行
+单测。F2=活体车道（ServiceBacked）停牌估值无 valuation_history 锚+无
+cash_adjusted_suspension_marks（冻结车道两者都有）——**既有不对称非本票
+引入**（空 timing 行旧代码同路径），立 local-042 留档观察。join_asof 语义/
+fill 模型/participation/空帧边界四类探针干净。
+
 ## 验收
 
 - [x] 全池非白名单编码横扫清单留证（3 格撞门含真跑未揭示的 `920162.BJ`）；
