@@ -85,6 +85,13 @@ class PublishedRefreshProcess:
             raise AppProcessError("final margin evidence cannot precede the deadline")
         in_morning = release <= now < deadline
         in_evening = evening_open <= now < evening_close
+        # phase 报告「本次观察所处档口」：窗口外（午后/深夜）的留证运行
+        # 标为 outside，不冒充晨窗。
+        phase = (
+            "evening"
+            if in_evening
+            else ("morning" if release <= now < deadline else "outside")
+        )
         status = self._margin_evidence(target, release, deadline)
         attempted = False
         error: str | None = None
@@ -107,7 +114,7 @@ class PublishedRefreshProcess:
             "scheduled_day": scheduled_day,
             "recorded_at": now.isoformat(),
             "deadline": deadline.isoformat(),
-            "phase": "evening" if in_evening else "morning",
+            "phase": phase,
             "final": finalize,
             "attempted": attempted,
             "error": error,

@@ -226,7 +226,7 @@ def test_evening_tick_attempts_after_morning_deadline(
     time_machine.move_to(datetime(2026, 11, 13, 14, 0, tzinfo=SHANGHAI), tick=False)
     midday = process.margin(scheduled_day="2026-11-13", finalize=False)
     assert midday["attempted"] is False
-    assert midday["phase"] == "morning"
+    assert midday["phase"] == "outside"
     coordinator.ingest_date.assert_not_called()
 
     # 晚间拍窗口内：对上一交易日 force 补取一次。
@@ -242,6 +242,7 @@ def test_evening_tick_attempts_after_morning_deadline(
     time_machine.move_to(datetime(2026, 11, 13, 23, 5, tzinfo=SHANGHAI), tick=False)
     late = process.margin(scheduled_day="2026-11-13", finalize=False)
     assert late["attempted"] is False
+    assert late["phase"] == "outside"
     assert coordinator.ingest_date.call_count == 1
     # 三次观察全部落档，晨/晚相位可区分。
     records = sorted(
