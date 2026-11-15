@@ -280,7 +280,8 @@ class TestFundamentalStoreSaveMethods:
         assert result == 5
         # fixture 注入的 writer 是 MagicMock 替身，窄化后断言调用。
         cast("MagicMock", service._write_ports.cash_flow.write).assert_called_once_with(
-            sample_df
+            sample_df,
+            on_duplicate=OnDuplicate.KEEP_FIRST,
         )
 
     def test_save_dividend(
@@ -292,7 +293,8 @@ class TestFundamentalStoreSaveMethods:
         assert result == 5
         # fixture 注入的 writer 是 MagicMock 替身，窄化后断言调用。
         cast("MagicMock", service._write_ports.dividend.write).assert_called_once_with(
-            sample_df
+            sample_df,
+            on_duplicate=OnDuplicate.KEEP_FIRST,
         )
 
     def test_save_corporate_actions(
