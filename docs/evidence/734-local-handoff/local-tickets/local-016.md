@@ -1,6 +1,6 @@
 # 本地票 local-016：折算冻结桶 cycle≥2 最大余数分配（条件触发）
 
-状态：待实施（条件票：现有声明 settlement_cycle 均 0/1，不可达）｜来源：local-003 对抗轴 F3 shortcut（brokerage._scale_frozen_shares）｜优先级：低（条件触发）
+状态：**已裁决关闭**（2026-11-15 用户裁定：已知不可达风险留档——现有声明 settlement_cycle 均 0/1 不可达，错位即 fail-closed tripwire 在位、锁死前响亮失败；出现 cycle≥2 声明时按票内最大余数方案重开）｜来源：local-003 对抗轴 F3 shortcut（brokerage._scale_frozen_shares）｜优先级：低（条件触发）
 
 ## What to build
 

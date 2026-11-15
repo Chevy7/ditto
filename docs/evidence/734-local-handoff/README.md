@@ -74,10 +74,10 @@ GitHub 账号封禁期间的本地交付模式交接：所有合并走本地 mai
    - [local-012](local-tickets/local-012.md) config 声明留存路径缺 lifecycle 证据（待实施·高，#767/#768 及新声明真实根留存的第一阻断；真实根生产写入需授权）
    - [local-013](local-tickets/local-013.md) #766 dividend 申报史整池补证 · **✅ 已收官**（2026-11-14/15 用户授权：全池 5,846 整采落库 coverage_gaps=0+33 真空态双确认；run bfbb6b626e63 dividend 覆盖网格首次完整通过；衍生票 local-021~024 审计族与 local-028=601939 阻断；现行 #766 阻断=56 笔送转缺除息日（local-027））
    - [local-014](local-tickets/local-014.md) pre-2016 stock_status 整窗重采 · **已实施**（2026-11-14 本地合并：生产回补 489 交易日 24/24 月块 0 失败、2014/2015 分区落库 129 万行；#766 沿原配置重跑越过 stock_status 阻断（14/14 块冻结通过、RSS 2.50GiB），现第一阻断回归 stock_dividend_coverage=local-013 收尾）
-   - [local-015](local-tickets/local-015.md) 512100「上进位」碎份规则（待实施·低，**条件票**：ADR 0016 解阻（源更正）前无消费者）
-   - [local-016](local-tickets/local-016.md) 折算冻结桶 cycle≥2 最大余数分配（待实施·低，**条件票**：现有声明 cycle 均 0/1 不可达，当前为 fail-closed tripwire）
+   - [local-015](local-tickets/local-015.md) 512100「上进位」碎份规则 · **已裁决关闭**（2026-11-15：不可达风险留档——ADR 0016 维持 fail-closed，源更正后重开）
+   - [local-016](local-tickets/local-016.md) 折算冻结桶 cycle≥2 最大余数分配 · **已裁决关闭**（2026-11-15：不可达风险留档——tripwire 在位，cycle≥2 声明出现时重开）
    - [local-017](local-tickets/local-017.md) tushare 集成测试缺 token 时 error 而非 skip（待实施·低，测试基建；bond-yield 5 例 2026-11-14 在 main 定性：直连真实 API 的 setup error，FRED 侧有 skip 守卫可对齐）
-   - [local-018](local-tickets/local-018.md) 来源身份域校验与 DTO pattern 格式不对称（待实施·低，**条件票**：直写 store 成真实负载才实施；自 local-004/009 correctness 轴留档）
+   - [local-018](local-tickets/local-018.md) 来源身份域校验与 DTO pattern 格式不对称 · **已裁决关闭**（2026-11-15：不可达风险留档——双侧防线拦死，直写 store 负载出现时重开；自 local-004/009 correctness 轴留档）
    - [local-019](local-tickets/local-019.md) 多请求慢数据集超时 300s→900s · **已实施**（2026-11-14 本地合并：etf_nav/fund_portfolio 对齐 900s 先例+单测断言；11-06/11-13 两次 300s TimedOut 断链实锤；对账尾巴解耦留档后续票）
    - [local-025](local-tickets/local-025.md) 清偿 91 个类型错误+类型门本地化 · **已实施**（2026-11-14 本地合并：根因=本地 main 领先 origin 132 commit 未推送、CI-only type-all 结构性失效、pre-commit 只有 ruff；91→0 修复+pre-commit 新增 basedpyright-src/tests 按改动文件分流 hook；对抗轴 5 发现全批修）
    - [local-026](local-tickets/local-026.md) lineage ranged 窗批量解析（dividend 冻结 407x 提速） · **已实施**（2026-11-15 本地合并：`_apply_ranged_batch` equi-join+rank 整帧一次重写（输出逐位不变）+`_rewrite_lineage` 向量化；附录 026b=pairs 24M 预算护栏+rank-only 物化（wildcard 形态 RSS 11.2→1.07GiB）、026c=spill 排序轴 date_column 修复；dividend 冻结 ~13h→37.8 分；对抗轴 F1 网格下界 cap 实证非普适已回退、F2 naive-datetime 排序潜伏缺口留档）
@@ -90,10 +90,10 @@ GitHub 账号封禁期间的本地交付模式交接：所有合并走本地 mai
    - [local-024](local-tickets/local-024.md) namechange 窗口拉取静默丢 NULL-ann_date 行（待实施·低，**条件票**：窗口化调用即触发；社区 #1858；同审计，报告 docs/data/tushare-interface-field-audit-2026-11-14.md）
    - [local-030](local-tickets/local-030.md) dividend 冲突门残留两族阻断（待裁决·中，**阻断票**：#766 在 local-028 之后的下一阻断——null≡0.0 事实孪生 ~1.1k 组+53 组真经济冲突；证据=local-028 全池横扫 CSV；2026-11-15 并入 local-028 对抗轴留档预存项：完全平局孪生存活序+净额不在坍缩键）
    - [local-031](local-tickets/local-031.md) EOD 对账尾巴解耦（待裁决·中，自 local-019 留档：单 T1 任务失败不应剥夺 dq-reconcile，方向 A per-dataset try/except / B reconcile 独立成败门）
-   - [local-032](local-tickets/local-032.md) lineage 批量 freshness 排序 naive-datetime 潜伏缺口（待实施·低，**条件票**：ProviderSnapshot aware 校验放宽即触发；自 local-026 对抗轴 F2 留档）
+   - [local-032](local-tickets/local-032.md) lineage 批量 freshness 排序 naive-datetime 潜伏缺口 · **已裁决关闭**（2026-11-15：不可达风险留档——aware 校验在位+随机差分 0 分歧，校验放宽时重开；自 local-026 对抗轴 F2 留档）
 4. 旁支开放票照旧：#808/#810 Trivy 深门、#819 instrument-chart 本机失败、#814 noConsole、#797 净值图、#806 金样漂移、#799/#800/#805 裁决（**GitHub 封禁中无法翻票面，恢复后处理**）、spec v2 #707/#709/#710/#711（#711 阻塞 #780）、#821 体验对齐线（#822-#835 子票+KovaView 落地五步待裁决，调研报告在主仓未跟踪文件待提交决策）。
 5. 2026-11-13 深夜补修：R3 API surface 盘点补录 #775 双路由（原 2 例红已清，合并于 fix-r3-surface-ticket-775）。
-6. **待实施队列（2026-11-15 晚更新）**：local-012..029 与 local-006/017/020..024 ✅ 已合并；**local-030 ✅ 已合并**（ca51e25ef：变体门四层+金额裁决 24 组+对抗轴批修，离线重放 11,034/11,169，#766 dividend 阶段推进到 8 组不可定性冲突+4 组 listing=下一真实阻断，真跑留 A2 窗口）；**local-031 ✅ 已合并**（对账尾巴解耦裁决 A+对抗轴 F6 wait_for 修复）；顺手清偿 main 预存三处（deploy margin-2155/web market_source/e2e 正则）；local-015/local-016/local-018/local-032 条件触发不排期。local-001/002/003 验收并入 #766 真跑。
+6. **待实施队列（2026-11-15 晚更新）**：local-012..029 与 local-006/017/020..024 ✅ 已合并；**local-030 ✅ 已合并**（ca51e25ef：变体门四层+金额裁决 24 组+对抗轴批修，离线重放 11,034/11,169，#766 dividend 阶段推进到 8 组不可定性冲突+4 组 listing=下一真实阻断，真跑留 A2 窗口）；**local-031 ✅ 已合并**（对账尾巴解耦裁决 A+对抗轴 F6 wait_for 修复）；顺手清偿 main 预存三处（deploy margin-2155/web market_source/e2e 正则）；local-015/016/018/032 ✅ 已裁决关闭（2026-11-15 用户裁定：已知不可达风险留档票内，触发条件=重开条件）。local-001/002/003 验收并入 #766 真跑。
 
 ## 已知环境事实
 
