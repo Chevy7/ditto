@@ -197,9 +197,12 @@ class BacktestQueryFacade:
             "members": metadata.get("members", []),
             "sources": metadata.get("sources", []),
             "limitations": metadata.get("limitations", []),
+            # 无 DAILY_PARTICIPATION 行 = 构建期被阻断的 run（预检失败场景）：
+            # 从 HISTORICAL_INPUTS 证据文件还原冻结的 participation（正确性轴
+            # F1），存量内联记录走 loader 的 legacy 分支；不能回退空行冒充。
             "participation": load_daily_participation(participation)
             if participation is not None
-            else metadata.get("participation", []),
+            else (load_daily_participation(evidence) if evidence is not None else []),
         }
 
     # ------------------------------------------------------------------

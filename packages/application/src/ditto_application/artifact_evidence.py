@@ -11,6 +11,7 @@ metadata 会溢出并吞掉主流程结果。本模块把大字段落成 state r
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -81,6 +82,9 @@ def save_participation_file(
     path = directory / _PARTICIPATION_FILE
     # from_dicts 拒绝空列表（NoDataError）：0 行证据也要落可回读的空帧。
     frame = pl.from_dicts(rows) if rows else pl.DataFrame()
+    # 列序冻结为字典序：parquet 字节随首见键序漂移会让同内容重放的 sha256
+    # 失配（正确性轴 F4），构造端未来加列/改序不再动摇证据身份。
+    frame = frame.select(sorted(frame.columns))
     atomic_write(frame, path)
     return _file_identity(path, len(rows))
 
@@ -113,11 +117,14 @@ def load_historical_inputs_scope(
             )
         fields = cast(dict[str, object], entry)
         path = directory / str(fields["file"])
-        if not path.is_file() or sha256_file(path) != str(fields["sha256"]):
+        # 一次读取、对读到的字节做校验（正确性轴 F3）：hash 与内容若分开两
+        # 次打开，间隙换文件会校验 A 返回 B。
+        data = path.read_bytes() if path.is_file() else b""
+        if not data or hashlib.sha256(data).hexdigest() != str(fields["sha256"]):
             raise AppBuilderError(
                 f"historical inputs evidence file checksum mismatch: {name}"
             )
-        rows: object = orjson.loads(path.read_bytes())
+        rows: object = orjson.loads(data)
         if not isinstance(rows, list) or not all(
             isinstance(row, dict) for row in cast(list[object], rows)
         ):

@@ -229,3 +229,12 @@ def test_daily_participation_roundtrip_and_legacy_inline(tmp_path: Path) -> None
     (directory / "participation.parquet").write_bytes(b"tampered")
     with pytest.raises(AppBuilderError, match="daily participation"):
         load_daily_participation(record)
+
+
+def test_historical_evidence_record_serves_participation_fallback(
+    tmp_path: Path,
+) -> None:
+    """无 DAILY 行的阻断 run：get_request 兜底经 HISTORICAL_INPUTS 还原（F1）."""
+    blocked = _record(tmp_path)
+    assert blocked.artifact_type == ArtifactKind.HISTORICAL_INPUTS
+    assert load_daily_participation(blocked) == _PARTICIPATION

@@ -29,6 +29,7 @@ from ditto_execution.audit.models import (
     RiskScanPayload,
 )
 from ditto_kernel.identity import InstrumentId
+from ditto_platform.foundation import logger
 from ditto_strategy.alpha.parameters import EffectiveParameter
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
@@ -399,11 +400,17 @@ def persist_daily_participation(
     completed_days: set[str],
 ) -> None:
     """Keep completed session evidence distinct from unexecuted preflight rows."""
-    if (
-        artifact_service is None
-        or evidence_layout is None
-        or not isinstance(data_feed, ProviderBackedDataFeed)
-    ):
+    if artifact_service is None or not isinstance(data_feed, ProviderBackedDataFeed):
+        return
+    if evidence_layout is None:
+        # 装配缺口的证据丢失必须可见（正确性轴 F2）：不 raise——本函数在
+        # engine finally 内执行，抛错会掩盖引擎自身的失败原因。
+        logger.warning(
+            "daily participation evidence dropped: artifact service present "
+            + "without an evidence file layout",
+            event="daily_participation_evidence_dropped",
+            run_id=run_id,
+        )
         return
     participation = data_feed.participation
     if participation is None:
