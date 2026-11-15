@@ -29,7 +29,7 @@ test("share distribution facts recover through the UI, reconcile, reopen and exp
 	const originalId = page.url().split("/").at(-1);
 	await expect(
 		page
-			.getByText(/share accounting requires listing and issuer tax evidence/)
+			.getByText(/share accounting requires listing dates and share ratios/)
 			.first(),
 	).toBeVisible();
 	await page.request.post(`${apiOrigin}/system-fixture/distributions/repair`);

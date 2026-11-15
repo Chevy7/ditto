@@ -9,6 +9,7 @@ function execution(overrides: Partial<PaperExecutionReceipt>): PaperExecutionRec
 		fill: null,
 		idempotency_key: "operate-test",
 		ledger_event_id: null,
+		market_source: "operator-snapshot",
 		order_id: "paper-order:test",
 		order_status: "submitted",
 		reality_status: "deferred",

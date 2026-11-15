@@ -16,7 +16,6 @@ from ditto_application.processes.quality.batch import QualityBatchCoordinator
 from ditto_application.processes.quality.types import L3CheckResult
 from ditto_apps.jobs.flows.daily import (
     DailyIngestionBusinessFailure,
-    _collect_results,
     check_trading_day,
     daily_ingestion_flow,
 )
@@ -139,6 +138,89 @@ def _assert_authoritative_dq_evidence(
         call.kwargs["market_wide"] is True
         for call in l3_service.check_dataset.call_args_list
     )
+
+
+def test_sync_runner_isolates_crashed_dataset_and_still_runs_tail(
+    mocker: MockerFixture,
+) -> None:
+    """票 local-031：单数据集崩溃转降级 failed 结果（UNKNOWN_ERROR），
+    兄弟数据集与链尾 dqc/reconcile 照常执行，失败仍响亮可见。"""
+    mocker.patch.object(daily_module, "run_check_trading_day", return_value=True)
+    calls: list[str] = []
+
+    def ingest_dataset(**kwargs: object) -> dict[str, object]:
+        dataset = kwargs["dataset"]
+        assert isinstance(dataset, Dataset)
+        calls.append(dataset.value)
+        if dataset == Dataset.STOCK_DAILY:
+            raise TimeoutError("simulated 300s task timeout")
+        return {
+            "dataset": dataset.value,
+            "trade_date": "2026-07-16",
+            "status": "success",
+            "checksum": f"sha256:{dataset.value}",
+        }
+
+    mocker.patch.object(daily_module, "run_ingest_dataset", side_effect=ingest_dataset)
+    dq = mocker.patch.object(
+        daily_module,
+        "run_dq_batch_check",
+        return_value={"trade_date": "2026-07-16", "results_by_dataset": {}},
+    )
+    reconcile = mocker.patch.object(
+        daily_module,
+        "run_dq_reconcile_adj_factor",
+        return_value={
+            "trade_date": "2026-07-16",
+            "dataset": "adj_factor",
+            "passed": True,
+            "skipped": True,
+            "skip_reason": "no_adjustment_events",
+        },
+    )
+
+    result = daily_module.run_daily_ingestion(
+        trade_date="2026-07-16",
+        source="tushare",
+        required_datasets=("stock_daily", "adj_factor"),
+    )
+
+    # 崩溃数据集后续数据集照常执行，链尾 reconcile 恒跑。
+    assert calls == ["stock_basic", "stock_daily", "adj_factor"]
+    assert dq.call_count == 1
+    assert reconcile.call_count == 1
+    t1_results = cast(dict[str, dict[str, object]], result["t1_results"])
+    crashed = t1_results["stock_daily"]
+    assert crashed["status"] == "failed"
+    assert crashed["error"] == "UNKNOWN_ERROR"
+    summary = cast(dict[str, object], result["summary"])
+    assert summary["failed_count"] == 1
+    failed_datasets = cast(list[dict[str, str]], summary["failed_datasets"])
+    assert failed_datasets[0]["dataset"] == "stock_daily"
+    assert failed_datasets[0]["kind"]  # 失败分类仍可投射
+
+
+def test_collect_results_isolated_converts_crashed_future(
+    mocker: MockerFixture,
+) -> None:
+    """票 local-031：Prefect future 崩溃（task 超时/重试耗尽）转降级结果，
+    其余 future 结果照常收集。"""
+    ok_future = mocker.Mock()
+    ok_future.result.return_value = {
+        "dataset": "etf_daily",
+        "status": "success",
+    }
+    crashed_future = mocker.Mock()
+    crashed_future.result.side_effect = TimeoutError("prefect task timeout")
+    results = daily_module._collect_results_isolated(
+        [(ok_future, "etf_daily"), (crashed_future, "etf_nav")],
+        trade_date="2026-11-13",
+    )
+    assert results["etf_daily"]["status"] == "success"
+    degraded = results["etf_nav"]
+    assert degraded["status"] == "failed"
+    assert degraded["error"] == "UNKNOWN_ERROR"
+    assert "TimeoutError" in str(degraded["message"])
 
 
 def test_sync_runner_ingests_only_explicit_dependency_closed_scope(
@@ -981,12 +1063,14 @@ class TestFuyaoDumpWiring:
             return_value=[],
         )
 
-    def test_flow_submits_dump_and_reconcile_waits_for_it(
+    def test_flow_submits_dump_and_reconcile_without_wait_for(
         self,
         mocker: MockerFixture,
         mock_daily_dq_batch_check: MagicMock,
     ) -> None:
-        """交易日 dump 任务提交一次；对账 wait_for 同时含 DQC 与 dump future."""
+        """交易日 dump 任务提交一次；票 local-031（对抗轴 F6）：DQC 与对账
+        不再 wait_for future——Prefect 会把上游 Failed 传播为下游 NotReady
+        再次劫持链尾，顺序改由收集处的 result() 阻塞保证。"""
         self._trading_day_with_empty_scope(mocker)
         dump_task = mocker.patch(
             "ditto_apps.jobs.flows.daily.fuyao_dump_adjustment_factors"
@@ -1004,9 +1088,7 @@ class TestFuyaoDumpWiring:
         )
 
         dump_task.submit.assert_called_once_with()
-        wait_for = mock_daily_dq_batch_check.submit.call_args.kwargs["wait_for"]
-        assert len(wait_for) == 2
-        assert dump_future in wait_for
+        assert "wait_for" not in mock_daily_dq_batch_check.submit.call_args.kwargs
         assert result["fuyao_dump"] == {
             "kind": "adjustment-factors",
             "status": "success",
@@ -1037,10 +1119,8 @@ class TestFuyaoDumpWiring:
 
         assert result["skipped"] is False
         assert result["fuyao_dump"]["status"] == "failed"
-        assert (
-            dump_future
-            in (mock_daily_dq_batch_check.submit.call_args.kwargs["wait_for"])
-        )
+        # 票 local-031（对抗轴 F6）：对账不再 wait_for dump/DQC future。
+        assert "wait_for" not in mock_daily_dq_batch_check.submit.call_args.kwargs
 
 
 @pytest.mark.unit
@@ -1386,12 +1466,12 @@ class TestDailyIngestionFlowReturnValue:
         assert "datasets_checked" in result["dqc_results"]
         assert "total_issues" in result["dqc_results"]
         assert "alert_count" in result["dqc_results"]
+        # 票 local-031（对抗轴 F6）：DQC 不再 wait_for 上游 future。
         mock_dqc_task.submit.assert_called_once_with(
             trade_date="2024-01-02",
             datasets=[],
             market_wide=True,
             ingestion_results={},
-            wait_for=[],
         )
 
 
@@ -1405,86 +1485,3 @@ class MockDataset:
 
     def __repr__(self) -> str:
         return f"MockDataset({self.status_value})"
-
-
-@pytest.mark.unit
-class TestCollectResults:
-    """Unit tests for _collect_results helper function."""
-
-    def test_collects_empty_futures_list(self):
-        """Test that empty futures list returns empty dict."""
-        result = _collect_results([])
-        assert result == {}
-
-    def test_collects_single_future(self, mocker: MockerFixture):
-        """Test that single future is collected correctly."""
-        mock_future = mocker.Mock()
-        mock_future.result.return_value = {
-            "dataset": "calendar",
-            "status": "success",
-        }
-
-        result = _collect_results([mock_future])
-
-        assert "calendar" in result
-        assert result["calendar"]["status"] == "success"
-        mock_future.result.assert_called_once()
-
-    def test_collects_multiple_futures(self, mocker: MockerFixture):
-        """Test that multiple futures are collected correctly."""
-        mock_future1 = mocker.Mock()
-        mock_future1.result.return_value = {
-            "dataset": "calendar",
-            "status": "success",
-        }
-        mock_future2 = mocker.Mock()
-        mock_future2.result.return_value = {
-            "dataset": "stock_basic",
-            "status": "success",
-        }
-
-        result = _collect_results([mock_future1, mock_future2])
-
-        assert "calendar" in result
-        assert "stock_basic" in result
-        assert len(result) == 2
-
-    def test_handles_missing_dataset_key(self, mocker: MockerFixture):
-        """Test that future without 'dataset' key uses 'unknown' as key."""
-        mock_future = mocker.Mock()
-        mock_future.result.return_value = {
-            "status": "success",
-        }
-
-        result = _collect_results([mock_future])
-
-        assert "unknown" in result
-        assert result["unknown"]["status"] == "success"
-
-    def test_handles_multiple_missing_dataset_keys(self, mocker: MockerFixture):
-        """Test that multiple futures without 'dataset' key create separate entries."""
-        mock_future1 = mocker.Mock()
-        mock_future1.result.return_value = {"status": "success"}
-        mock_future2 = mocker.Mock()
-        mock_future2.result.return_value = {"status": "failed"}
-
-        result = _collect_results([mock_future1, mock_future2])
-
-        # 后面的会覆盖前面的，因为都使用 "unknown" 作为 key
-        assert "unknown" in result
-        assert result["unknown"]["status"] == "failed"
-
-    def test_preserves_all_result_fields(self, mocker: MockerFixture):
-        """Test that all fields in result are preserved."""
-        mock_future = mocker.Mock()
-        mock_future.result.return_value = {
-            "dataset": "test_dataset",
-            "status": "success",
-            "rows": 100,
-            "message": "OK",
-        }
-
-        result = _collect_results([mock_future])
-
-        assert result["test_dataset"]["rows"] == 100
-        assert result["test_dataset"]["message"] == "OK"

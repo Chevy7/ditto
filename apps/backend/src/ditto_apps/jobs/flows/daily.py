@@ -23,6 +23,7 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from ditto_application.config import (
+    DatasetRef,
     IngestionScope,
     TaskTier,
     get_datasets_by_tier,
@@ -65,21 +66,74 @@ class DailyIngestionBusinessFailure(RuntimeError):
     """
 
 
-def _collect_results(
-    futures: list[PrefectFuture[dict[str, object]]],
+def _crashed_ingestion_result(
+    dataset: str, trade_date: str, exc: Exception
+) -> dict[str, object]:
+    """
+    票 local-031：单数据集崩溃/超时（含 Prefect task 超时）的降级结果。
+
+    转为 failed 结果（UNKNOWN_ERROR，#623 词汇表既有码）而非放任异常
+    劫持链尾——失败可见性由 ``_raise_on_business_failure`` 保持响亮；
+    dqc/reconcile 尾部恒跑（11-06/11-13 两次同模式断链实锤，票
+    local-019 留档）。except Exception 是隔离层语义（转换非吞掉），
+    KeyboardInterrupt/SystemExit 仍穿透。
+    """
+    logger.error(
+        "ingest task crashed; failure isolated to its dataset",
+        event="ingestion_task_crash",
+        dataset=dataset,
+        trade_date=trade_date,
+        error=f"{type(exc).__name__}: {exc}",
+    )
+    return {
+        "dataset": dataset,
+        "trade_date": trade_date,
+        "status": "failed",
+        "row_count": None,
+        "checksum": None,
+        "message": f"{type(exc).__name__}: {exc}",
+        "error": "UNKNOWN_ERROR",
+    }
+
+
+def _ingest_isolated(
+    *,
+    dataset: DatasetRef,
+    trade_date: str,
+    source: str,
+    force: bool,
+) -> dict[str, object]:
+    """同步路径的单数据集隔离（票 local-031，语义同 _crashed_ingestion_result）。"""
+    try:
+        return run_ingest_dataset(
+            dataset=dataset,
+            trade_date=trade_date,
+            source=source,
+            force=force,
+        )
+    except Exception as exc:
+        return _crashed_ingestion_result(dataset.value, trade_date, exc)
+
+
+def _collect_results_isolated(
+    pairs: Iterable[tuple[PrefectFuture[dict[str, object]], str]],
+    *,
+    trade_date: str,
 ) -> dict[str, dict[str, object]]:
     """
-    从 Prefect futures 收集结果字典。
+    Isolate per-future crashes on the Prefect collection path.
 
-    Args:
-        futures: Prefect Future 对象列表
-
-    Returns:
-        以数据集名称为键的结果字典。如果结果中没有 'dataset' 字段，
-        则使用 'unknown' 作为键。
-
+    票 local-031：单任务崩溃/超时转降级结果，不剥夺其余数据集与链尾
+    dqc/reconcile。
     """
-    return _index_results(future.result() for future in futures)
+    results: dict[str, dict[str, object]] = {}
+    for future, dataset in pairs:
+        try:
+            payload = future.result()
+        except Exception as exc:
+            payload = _crashed_ingestion_result(dataset, trade_date, exc)
+        results[cast(str, payload.get("dataset", dataset))] = payload
+    return results
 
 
 def _index_results(
@@ -298,7 +352,7 @@ def run_daily_ingestion(
 
     scope = _daily_ingestion_scope(required_datasets)
     t0_results = _index_results(
-        run_ingest_dataset(
+        _ingest_isolated(
             dataset=dataset,
             trade_date=trade_date,
             source=source,
@@ -308,7 +362,7 @@ def run_daily_ingestion(
     )
 
     t1_results = _index_results(
-        run_ingest_dataset(
+        _ingest_isolated(
             dataset=dataset,
             trade_date=trade_date,
             source=source,
@@ -400,6 +454,7 @@ def daily_ingestion_flow(
 
     # 2. 提交 T0 任务（并行执行）
     t0_futures: list[PrefectFuture[dict[str, object]]] = []
+    t0_named: list[tuple[PrefectFuture[dict[str, object]], str]] = []
     for dataset in scope.t0_datasets:
         t0_task = create_ingest_task_t0(dataset)
         future = t0_task.submit(
@@ -408,12 +463,14 @@ def daily_ingestion_flow(
             force=force,
         )
         t0_futures.append(future)
+        t0_named.append((future, _dataset_value(dataset)))
 
     # 3. 提交 T1 任务（按依赖层级并行执行）
     # T1 数据集按依赖关系分层：
     # - Level 0: etf_daily, stock_daily (只依赖 T0)
     # - Level 1: stock_status/adj_factor/fund_adj (依赖日行情数据)
     t1_futures: list[PrefectFuture[dict[str, object]]] = []
+    t1_named: list[tuple[PrefectFuture[dict[str, object]], str]] = []
     level_futures: list[list[PrefectFuture[dict[str, object]]]] = []
 
     for level_idx, level in enumerate(scope.t1_levels):
@@ -440,37 +497,76 @@ def daily_ingestion_flow(
             )
             current_level_futures.append(future)
             t1_futures.append(future)
+            t1_named.append((future, _dataset_value(dataset)))
 
         # 记录本层的 futures，供后续层依赖
         level_futures.append(current_level_futures)
 
-    # 4. 收集结果
-    t0_results = _collect_results(t0_futures)
-    t1_results = _collect_results(t1_futures)
+    # 4. 收集结果（票 local-031：逐任务隔离，崩溃/超时转降级结果不劫持链尾）
+    t0_results = _collect_results_isolated(t0_named, trade_date=trade_date)
+    t1_results = _collect_results_isolated(t1_named, trade_date=trade_date)
     ingestion_results = {**t0_results, **t1_results}
 
-    # 5. 触发 DQC（等待 T1 任务完成）
-    dqc_future: PrefectFuture[dict[str, Any]] = dq_batch_check.submit(  # pyright: ignore[reportCallIssue]
+    # 5. 触发 DQC。票 local-031（对抗轴 F6）：不加 wait_for=t1_futures——
+    # 上面的隔离收集已逐 future 阻塞（顺序保持），而 Prefect 的 wait_for
+    # 会把上游 Failed 传播为下游 NotReady（UnfinishedRun），单任务崩溃
+    # 再次劫持链尾；DQC 自身崩溃同样转降级结果，对账仍恒跑。
+    dqc_future = dq_batch_check.submit(
         trade_date=trade_date,
         datasets=list(ingestion_results),
         market_wide=True,
         ingestion_results=ingestion_results,
-        wait_for=t1_futures,
     )
-    dqc_results = cast(
-        dict[str, Any],
-        dqc_future.result(),
-    )
+    try:
+        dqc_results = cast(
+            dict[str, Any],
+            dqc_future.result(),
+        )
+    except Exception as exc:
+        logger.error(
+            "dq batch check crashed; degrading to per-dataset errors",
+            event="dqc_task_crash",
+            trade_date=trade_date,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        dqc_results = {
+            "trade_date": trade_date,
+            "results_by_dataset": {
+                dataset: {"status": "failed", "error": "UNKNOWN_ERROR"}
+                for dataset in ingestion_results
+            },
+            "degraded": True,
+        }
 
-    # 5.5 例行 adj_factor 跨源对账（#515 A3）：排在 DQC 之后，失败显式
-    # skip 不拖垮摄取链（结果在 reconcile_results 键下报告）；同时等待
-    # 当日 fuyao dump（#617），对账辅源才能通过陈旧守卫读到当日事件
-    reconcile_future: PrefectFuture[dict[str, Any]] = dq_reconcile_adj_factor.submit(  # pyright: ignore[reportCallIssue]
-        trade_date=trade_date,
-        wait_for=[dqc_future, dump_future],
-    )
-    reconcile_results = cast(dict[str, Any], reconcile_future.result())
-    fuyao_dump_result = cast(dict[str, object], dump_future.result())
+    # 5.5 例行 adj_factor 跨源对账（#515 A3）：排在 DQC 之后（上方
+    # dqc_future.result() 已阻塞保证顺序，不加 wait_for 防 Failed 传播
+    # NotReady），失败显式 skip 不拖垮摄取链（结果在 reconcile_results
+    # 键下报告）；fuyao dump 的等待移除（#617 陈旧守卫在任务内自行降级），
+    # dump 崩溃由 result 隔离兜底（票 local-031）。
+    reconcile_future = dq_reconcile_adj_factor.submit(trade_date=trade_date)
+    try:
+        reconcile_results = cast(dict[str, Any], reconcile_future.result())
+    except Exception as exc:
+        logger.error(
+            "dq reconcile crashed; degrading to skip",
+            event="reconcile_task_crash",
+            trade_date=trade_date,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        reconcile_results = {
+            "trade_date": trade_date,
+            "dataset": "adj_factor",
+            "passed": False,
+            "skipped": True,
+            "skip_reason": f"reconcile_task_crash: {type(exc).__name__}",
+        }
+    try:
+        fuyao_dump_result = cast(dict[str, object], dump_future.result())
+    except Exception as exc:
+        fuyao_dump_result = cast(
+            dict[str, object],
+            {"status": "failed", "message": f"{type(exc).__name__}: {exc}"},
+        )
 
     # 6. 汇总统计
     result = _completed_ingestion_result(

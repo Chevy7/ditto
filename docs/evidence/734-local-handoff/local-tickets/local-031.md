@@ -1,6 +1,16 @@
 # 本地票 local-031：EOD 对账尾巴解耦——单任务失败不应剥夺 dq-reconcile
 
-状态：**待裁决**（中，流程编排改动）｜来源：local-019 交付留档（2026-11-14，两次同模式断链实锤）｜优先级：中
+状态：**已实施合并**（2026-11-15，裁决 A 落地：同步路径 `_ingest_isolated`
++Prefect 路径 `_collect_results_isolated`，崩溃/超时转降级 failed 结果
+（UNKNOWN_ERROR，#623 词汇表既有码），兄弟数据集与 dqc/reconcile 尾部恒跑；
+失败可见性由 `_raise_on_business_failure` 保持响亮；回归测试覆盖同步
+崩溃隔离+future 崩溃降级两态）。对抗轴 F6 批修：Prefect 路径 wait_for 会把上游 Failed 传播为下游 NotReady
+（安装版 Prefect 3.9.1 源码证实），dq_batch_check/dq_reconcile 的 wait_for
+移除（顺序由隔离收集处 result() 阻塞保证），dqc/reconcile/dump 崩溃各转
+降级结果——夜间生产路径的链尾恒跑成立；同步路径探针确认 DQ 消费降级
+payload 安全、EOD 退出契约不变（fail_on_business_failure=False 现在收到
+完整汇总而非异常穿透）｜来源：local-019 交付留档（2026-11-14，
+两次同模式断链实锤）｜优先级：中
 
 ## 发现（local-019 票面第 2 层根因）
 
