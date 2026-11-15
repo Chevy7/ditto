@@ -22,6 +22,13 @@ local-028-pool-sweep-*.csv`）发现 #766 dividend 阶段的后续阻断分两�
    tushare issue 1957 的原始 hard 情形（cash_div/cash_div_tax 冲突），
    需逐事件裁定（沿 local-027 裁决清单模式）或源方答复。
 
+并入本票实施范围（local-028 对抗轴留档预存项，与族 1 强相关）：
+
+- 完全平局孪生行存活者依输入序（旧行为同）——族 1 归一实施时须给出
+  确定性行为或显式维持留档；
+- `dividend_per_share`（净额）不在坍缩键——族 1 归一键设计时一并核对
+  是否纳入。
+
 ## Acceptance criteria
 
 - [ ] 族 1 裁决落定并实施（含横扫全量重放验证）。

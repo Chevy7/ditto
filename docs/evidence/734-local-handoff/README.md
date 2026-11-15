@@ -88,10 +88,12 @@ GitHub 账号封禁期间的本地交付模式交接：所有合并走本地 mai
    - [local-022](local-tickets/local-022.md) fund_div 请求字段补 net_ex_date/base_unit（待实施·中，社区 #1942 身份塌缩类；自 local-013 接口横向审计）
    - [local-023](local-tickets/local-023.md) share_float buyback 路径补 holder_name/share_type（待实施·低-中，社区 #1130 多持有人/修订对；同审计）
    - [local-024](local-tickets/local-024.md) namechange 窗口拉取静默丢 NULL-ann_date 行（待实施·低，**条件票**：窗口化调用即触发；社区 #1858；同审计，报告 docs/data/tushare-interface-field-audit-2026-11-14.md）
-   - [local-030](local-tickets/local-030.md) dividend 冲突门残留两族阻断（待裁决·中，**阻断票**：#766 在 local-028 之后的下一阻断——null≡0.0 事实孪生 ~1.1k 组+53 组真经济冲突；证据=local-028 全池横扫 CSV）
+   - [local-030](local-tickets/local-030.md) dividend 冲突门残留两族阻断（待裁决·中，**阻断票**：#766 在 local-028 之后的下一阻断——null≡0.0 事实孪生 ~1.1k 组+53 组真经济冲突；证据=local-028 全池横扫 CSV；2026-11-15 并入 local-028 对抗轴留档预存项：完全平局孪生存活序+净额不在坍缩键）
+   - [local-031](local-tickets/local-031.md) EOD 对账尾巴解耦（待裁决·中，自 local-019 留档：单 T1 任务失败不应剥夺 dq-reconcile，方向 A per-dataset try/except / B reconcile 独立成败门）
+   - [local-032](local-tickets/local-032.md) lineage 批量 freshness 排序 naive-datetime 潜伏缺口（待实施·低，**条件票**：ProviderSnapshot aware 校验放宽即触发；自 local-026 对抗轴 F2 留档）
 4. 旁支开放票照旧：#808/#810 Trivy 深门、#819 instrument-chart 本机失败、#814 noConsole、#797 净值图、#806 金样漂移、#799/#800/#805 裁决（**GitHub 封禁中无法翻票面，恢复后处理**）、spec v2 #707/#709/#710/#711（#711 阻塞 #780）、#821 体验对齐线（#822-#835 子票+KovaView 落地五步待裁决，调研报告在主仓未跟踪文件待提交决策）。
 5. 2026-11-13 深夜补修：R3 API surface 盘点补录 #775 双路由（原 2 例红已清，合并于 fix-r3-surface-ticket-775）。
-6. **待实施队列（2026-11-15 更新）**：local-012/013/014/019/025/026/028 ✅ 已合并；local-029 ✅ 已合并（税会分离）；**local-030=现行 dividend 阻断**（null-fact 孪生+53 真冲突，#766 全池重跑前须裁决）；local-006（大，独立排期）→ local-017（低）；local-015/local-016/local-018/021/024 条件触发不排期；local-022（中）/local-023（低-中）待排期。local-001/local-002/local-003 已实施待验收；local-004/local-005/local-009/local-010 已实施（2026-11-14 本地合并）。
+6. **待实施队列（2026-11-15 更新）**：local-012/013/014/019/025/026/028 ✅ 已合并；local-029 ✅ 已合并（税会分离）；local-006/017/020/021/022/023/024 ✅ 已合并（local-020 验收窗观察中；local-022 断言收尾 bd1fee6f4）；**local-030=现行 dividend 阻断**（null-fact 孪生+53 真冲突，#766 全池重跑前须裁决）；local-031（对账尾巴解耦）待裁决；local-015/local-016/local-018/local-032 条件触发不排期。local-001/local-002/local-003 已实施待验收（验收并入 #766 重跑）；local-004/local-005/local-009/local-010 已实施（2026-11-14 本地合并）。
 
 ## 已知环境事实
 
