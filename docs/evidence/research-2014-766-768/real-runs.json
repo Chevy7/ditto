@@ -219,6 +219,26 @@
       "completed_at": "2026-11-15T15:07:48Z",
       "ticket": "766",
       "note": "local-034 后重提（main 代码 8bed53b72，~51 分钟冻结+构建）：**证据持久化首次完整通过**——HISTORICAL_INPUTS metadata 2.87MB（原 >1GiB 溢出死点已越过），roster/intervals 5,846 行 JSON+participation 18,268,750 行 parquet 落 data/strategy-artifacts/，sha256 摘要留证；阻断推进到构建期停牌估值门：688005.SH 2026-01-16/688766.SH 2025-11-26 suspend_timing=09:30-09:30（开盘即停=事实全天停牌，当日无 bar 行）不在引擎全天白名单 {\"\",\"全天\",\"09:30-15:00\"}=票 local-036"
+    },
+    {
+      "run_id": "c8a7fb4c4ceeef3277c3b27ad8244cb26328cf2cdf11b4405f997dd24d8250ba",
+      "strategy_id": "seed_stock_selection_rotation",
+      "status": "failed",
+      "reason": "no consumable retained stock_daily: 2012-07-25..2013-12-02",
+      "submitted_at": "2026-11-15T16:05:5xZ",
+      "completed_at": "2026-11-15T16:19:17Z",
+      "ticket": "766",
+      "note": "local-041 回补（000557 2010 年 192 行+920162 上市段 12 行）后首提：000557 2010 快照激活 _freeze_suspension_anchors（此前 candidates 恒空休眠），span 扩窗撞「请求窗覆盖但无行」中间空段（2014 留存边界前）被 no consumable 拒绝=锚搜索既有缺口，修复随 local-041 提交（afe1850f allow_empty 贯通锚语境）"
+    },
+    {
+      "run_id": "751a24fa02ff17afccb4a930c6dd4c3b9c439bdf4c19048b7cc0dbe02eb6cab6",
+      "strategy_id": "seed_stock_selection_rotation",
+      "status": "failed",
+      "reason": "unknown stock status: [{'instrument_id': 1000001, 'trade_date': '2013-12-03'}, …]",
+      "submitted_at": "2026-11-15T16:49:4xZ",
+      "completed_at": "2026-11-15T17:38:29Z",
+      "ticket": "766",
+      "note": "锚修复后重提（~49 分钟）：**越过停牌估值门（local-040 归一化生效）+锚搜索扩窗到 2010 快照（local-041 生效）**；阻断推进到第三层=2013 段跨数据集留存窗不一致：stock_daily 241 个 pre-2014 快照（2013-01-04..12-31 逐日，2026-10-25 建）+adj_factor 238 个在，而 stock_status/stock_limit pre-2014 快照=0——execution 通道 joined 检查在 2013-12-03+ 的行上缺 status 炸 unknown。c31d590a 死于更早的 partial 门从未到达此层=票 local-043（回补 2013 段 status/limit 快照 or 裁决）"
     }
   ],
   "backfill_this_session": {
