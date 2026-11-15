@@ -1,0 +1,191 @@
+{
+ "ticket": "local-021/local-022",
+ "date": "2026-11-15",
+ "runs": [
+  {
+   "dataset": "etf_dividend",
+   "outcomes": [
+    {
+     "ticker": "510050",
+     "status": "success",
+     "rows": 18,
+     "message": "数据摄取成功"
+    },
+    {
+     "ticker": "159901",
+     "status": "success",
+     "rows": 2,
+     "message": "数据摄取成功"
+    },
+    {
+     "ticker": "510180",
+     "status": "success",
+     "rows": 18,
+     "message": "数据摄取成功"
+    },
+    {
+     "ticker": "159902",
+     "status": "success",
+     "rows": 2,
+     "message": "数据摄取成功"
+    },
+    {
+     "ticker": "159903",
+     "status": "success",
+     "rows": 0,
+     "message": "数据摄取成功"
+    },
+    {
+     "ticker": "510210",
+     "status": "success",
+     "rows": 3,
+     "message": "数据摄取成功"
+    },
+    {
+     "ticker": "510290",
+     "status": "failed",
+     "rows": null,
+     "message": "R2 摄取证据提交失败, 分区已进入可修复状态"
+    },
+    {
+     "ticker": "159915",
+     "status": "failed",
+     "rows": null,
+     "message": "R2 摄取证据提交失败, 分区已进入可修复状态"
+    },
+    {
+     "ticker": "510300",
+     "status": "success",
+     "rows": 14,
+     "message": "数据摄取成功"
+    },
+    {
+     "ticker": "510500",
+     "status": "success",
+     "rows": 4,
+     "message": "数据摄取成功"
+    },
+    {
+     "ticker": "159949",
+     "status": "failed",
+     "rows": null,
+     "message": "R2 摄取证据提交失败, 分区已进入可修复状态"
+    },
+    {
+     "ticker": "512100",
+     "status": "success",
+     "rows": 2,
+     "message": "数据摄取成功"
+    },
+    {
+     "ticker": "588000",
+     "status": "failed",
+     "rows": null,
+     "message": "R2 摄取证据提交失败, 分区已进入可修复状态"
+    }
+   ]
+  },
+  {
+   "outcomes": [
+    {
+     "ticker": "510290",
+     "start": "2011-11-08",
+     "status": "success",
+     "row_count": 0,
+     "message": "数据摄取成功"
+    },
+    {
+     "ticker": "159915",
+     "start": "2011-12-09",
+     "status": "success",
+     "row_count": 0,
+     "message": "数据摄取成功"
+    },
+    {
+     "ticker": "159949",
+     "start": "2016-07-22",
+     "status": "success",
+     "row_count": 0,
+     "message": "数据摄取成功"
+    },
+    {
+     "ticker": "588000",
+     "start": "2020-11-16",
+     "status": "success",
+     "row_count": 0,
+     "message": "数据摄取成功"
+    }
+   ]
+  },
+  {
+   "outcomes": [
+    {
+     "ticker": "510050",
+     "status": "success",
+     "row_count": 18
+    },
+    {
+     "ticker": "159901",
+     "status": "success",
+     "row_count": 2
+    },
+    {
+     "ticker": "510180",
+     "status": "success",
+     "row_count": 18
+    },
+    {
+     "ticker": "159902",
+     "status": "success",
+     "row_count": 2
+    },
+    {
+     "ticker": "159903",
+     "status": "success",
+     "row_count": 0
+    },
+    {
+     "ticker": "510210",
+     "status": "success",
+     "row_count": 3
+    },
+    {
+     "ticker": "510290",
+     "status": "success",
+     "row_count": 0
+    },
+    {
+     "ticker": "159915",
+     "status": "success",
+     "row_count": 0
+    },
+    {
+     "ticker": "510300",
+     "status": "success",
+     "row_count": 14
+    },
+    {
+     "ticker": "510500",
+     "status": "success",
+     "row_count": 4
+    },
+    {
+     "ticker": "159949",
+     "status": "success",
+     "row_count": 0
+    },
+    {
+     "ticker": "512100",
+     "status": "success",
+     "row_count": 2
+    },
+    {
+     "ticker": "588000",
+     "status": "success",
+     "row_count": 0
+    }
+   ]
+  }
+ ],
+ "note": "run1=统一 1990-12-01 起点（4 零分红成员撞空身份塌缩，票 local-021 留档）；run2=按成员上市日重试；run3=force 全池（on_duplicate 贯通后新列落地）"
+}

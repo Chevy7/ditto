@@ -10,6 +10,8 @@
 - **schema 随动**：ETF_DIVIDEND_MAPPING 输出 +`net_ex_date`(Date)/`base_unit`(Float64)；DIVIDEND_SPEC 同步（可空，股票行恒 NULL）；schema.sql DDL +2 列；真实根 `ALTER TABLE dividend ADD COLUMN` 已执行并过影子库规范化等价校验。
 - **真实根重采**：13 成员池 force 重采 13/13 SUCCESS，新列全池落地（NULL 形态与源端一致：510180 两行 net_ex NULL+六行 base_unit NULL、510500 两行 base_unit NULL）。
 - **连带根因修**（本票发现）：`_write_fundamental` SQLite 分支丢弃 `on_duplicate`，force 的 KEEP_LAST 静默退化为冲突忽略——存量行新列/值修永不落地，也违反「无 conflict_columns 的表 KEEP_LAST 须响亮失败」的写入器契约。已贯通五张 fundamental 表 save_* 签名；DIVIDEND_SPEC 声明 `conflict_columns`=表主键。其余四表未声明冲突目标：force→KEEP_LAST 现按契约响亮失败（此前为静默 KEEP_FIRST），若未来财务表需 force 值修再按表裁决。NULL ex_dividend_date 预案行不命中冲突子句（SQLite NULL 互异），走插入路径与既有基线一致（writer 级测试钉住 KEEP_LAST/KEEP_FIRST 两态）。
+- **DQ 层处置**（Spec 轴问询）：无需扩展——net_ex_date/base_unit 是可空记录型事实列，无消费方即无值域校验对象；现有 announcement-DQ 键（knowledge_date/div_proc 族）不含新列。若未来消费方出现（如按净值除权日对账）再立 DQ。
+- **运行证据工件**：`docs/evidence/research-2014-766-768/etf-dividend-reharvest-2026-11-15.json`（三段运行：统一起点首跑/按上市日重试/force 全池）。
 
 ## What to build
 

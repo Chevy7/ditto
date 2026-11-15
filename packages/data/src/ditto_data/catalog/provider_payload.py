@@ -130,7 +130,8 @@ class FilesystemProviderPayloadStore:
             self._verify_artifact(artifact, retained)
             # ponytail: value checksums are dtype-blind, so equal values with
             # different physical schemas must fail closed instead of aliasing
-            # one artifact to two schema versions.
+            # one artifact to two schema versions. 唯一例外=双零行退化
+            # （见 _tolerate_empty_schema_drift，票 local-021）。
             if retained.schema != payload.schema:
                 if not self._tolerate_empty_schema_drift(artifact, retained, payload):
                     raise ValueError(_SCHEMA_COLLISION_MESSAGE.format(uri=artifact.uri))
