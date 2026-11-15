@@ -281,8 +281,12 @@ def implemented_cash_dividends(
         (pl.col("gross_dividend_per_share") > 0) & pl.col("pay_date").is_null()
     ).height:
         raise ValueError("unknown dividend implementation dates")
+    # 票 local-028：同事件公告时间戳修订变体（601939 2008 实施公告日双行）
+    # 选晚放行——经济事实全同、仅实施公告日不同=同一事件的公告修订，
+    # 晚者=更正后的实施公告；经济事实差异仍 fail-closed。
+    economic = [fact for fact in facts if fact != "implementation_date"]
     if (
-        frame.select(facts)
+        frame.select(economic)
         .unique()
         .group_by("instrument_id", "ex_dividend_date")
         .len()
@@ -290,8 +294,12 @@ def implemented_cash_dividends(
         .height
     ):
         raise ValueError("conflicting dividend revisions; reconcile source facts")
-    return frame.sort("source_snapshot_id").unique(
-        subset=facts, keep="first", maintain_order=True
+    return (
+        frame.sort(
+            ["implementation_date", "source_snapshot_id"], descending=[True, False]
+        )
+        .unique(subset=economic, keep="first", maintain_order=True)
+        .sort("source_snapshot_id")
     )
 
 

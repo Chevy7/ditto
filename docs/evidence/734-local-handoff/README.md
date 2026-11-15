@@ -83,14 +83,15 @@ GitHub 账号封禁期间的本地交付模式交接：所有合并走本地 mai
    - [local-026](local-tickets/local-026.md) lineage ranged 窗批量解析（dividend 冻结 407x 提速） · **已实施**（2026-11-15 本地合并：`_apply_ranged_batch` equi-join+rank 整帧一次重写（输出逐位不变）+`_rewrite_lineage` 向量化；附录 026b=pairs 24M 预算护栏+rank-only 物化（wildcard 形态 RSS 11.2→1.07GiB）、026c=spill 排序轴 date_column 修复；dividend 冻结 ~13h→37.8 分；对抗轴 F1 网格下界 cap 实证非普适已回退、F2 naive-datetime 排序潜伏缺口留档）
    - [local-027](local-tickets/local-027.md) dividend「实施」缺除息日两类处理 · **✅ 已收官**（2026-11-15 本地合并两批：引擎批=事实全空占位行 37 笔剔除；数据批=56 行去重 49 事件三源定性（adj 跳变×新浪分红表×不可能性检验），仅 3 事件真除权回填 ex，46 事件=重整/定向转增/误标未实施非持有人分配剔除——源端 NULL 本正确；`DividendDistributionRuling` config 条款+冻结侧绑定器，payload 原始证据不动；真实数据预检 ex 门全清，#766 首阻断移交 local-029；「2014+ 送转断崖」系 DB 列假象已更正）
    - [local-029](local-tickets/local-029.md) 送转实施事件发行商税务证据池级供给（待裁决·高，**阻断票**：#766 新首阻断；窗口内送转行 ~12,900/3,514 标的需 share_listing+税务证据，逐事件条款不可行，候选=税会分离/规则推导/源方询证）
-   - [local-028](local-tickets/local-028.md) 601939 实施公告日双版本行语义待源方裁定（待实施·低-中，**阻断票**：tushare issue #1957 询证中，语义归源方；并行会话原号 local-025 因票号冲突改 028）
+   - [local-028](local-tickets/local-028.md) 601939 实施公告日双版本行语义 · **✅ 已收官**（2026-11-15 用户裁引擎侧「同事件公告时间戳选晚」：经济事实全同仅实施公告日不同=公告修订变体选晚，经济差异仍 fail-closed；601939 真实 payload 重放通过+全池横扫 2,618 组放行；源方 #1957 至今无回复；横扫发现残留两族阻断立 local-030）
    - [local-021](local-tickets/local-021.md) 零行载荷 artifact 与空帧 schema 演进互斥（待实施·低，**条件票**：重跑 etf_dividend 空申报史成员才触发；自 local-013 correctness 轴 F2 留档）
    - [local-022](local-tickets/local-022.md) fund_div 请求字段补 net_ex_date/base_unit（待实施·中，社区 #1942 身份塌缩类；自 local-013 接口横向审计）
    - [local-023](local-tickets/local-023.md) share_float buyback 路径补 holder_name/share_type（待实施·低-中，社区 #1130 多持有人/修订对；同审计）
    - [local-024](local-tickets/local-024.md) namechange 窗口拉取静默丢 NULL-ann_date 行（待实施·低，**条件票**：窗口化调用即触发；社区 #1858；同审计，报告 docs/data/tushare-interface-field-audit-2026-11-14.md）
+   - [local-030](local-tickets/local-030.md) dividend 冲突门残留两族阻断（待裁决·中，**阻断票**：#766 在 local-028 之后的下一阻断——null≡0.0 事实孪生 ~1.1k 组+53 组真经济冲突；证据=local-028 全池横扫 CSV）
 4. 旁支开放票照旧：#808/#810 Trivy 深门、#819 instrument-chart 本机失败、#814 noConsole、#797 净值图、#806 金样漂移、#799/#800/#805 裁决（**GitHub 封禁中无法翻票面，恢复后处理**）、spec v2 #707/#709/#710/#711（#711 阻塞 #780）、#821 体验对齐线（#822-#835 子票+KovaView 落地五步待裁决，调研报告在主仓未跟踪文件待提交决策）。
 5. 2026-11-13 深夜补修：R3 API surface 盘点补录 #775 双路由（原 2 例红已清，合并于 fix-r3-surface-ticket-775）。
-6. **待实施队列（2026-11-15 更新）**：local-012/013/014/019/025/026 ✅ 已合并；local-027 **数据裁决批=现行第一优先**（56 笔送转缺 ex 溯源回填，完成前 #766 诚实阻断）；local-028（阻断·等 tushare #1957 源方）；local-006（大，独立排期）→ local-017（低）；local-015/local-016/local-018/021/024 条件触发不排期；local-022（中）/local-023（低-中）待排期。local-001/local-002/local-003 已实施待验收；local-004/local-005/local-009/local-010 已实施（2026-11-14 本地合并）。
+6. **待实施队列（2026-11-15 更新）**：local-012/013/014/019/025/026/028 ✅ 已合并；local-029 ✅ 已合并（税会分离）；**local-030=现行 dividend 阻断**（null-fact 孪生+53 真冲突，#766 全池重跑前须裁决）；local-006（大，独立排期）→ local-017（低）；local-015/local-016/local-018/021/024 条件触发不排期；local-022（中）/local-023（低-中）待排期。local-001/local-002/local-003 已实施待验收；local-004/local-005/local-009/local-010 已实施（2026-11-14 本地合并）。
 
 ## 已知环境事实
 

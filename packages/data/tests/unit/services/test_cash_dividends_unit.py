@@ -46,6 +46,39 @@ def test_duplicate_cash_events_collapse_but_revision_and_missing_facts_block():
         select(frame.with_columns(pl.lit(0.1).alias("stock_dividend_ratio")))
 
 
+def test_imp_announcement_revision_variants_select_later_timestamp():
+    """票 local-028：601939 2008 双行——经济事实全同、实施公告日双版本选晚。"""
+    row = {
+        "instrument_id": [1],
+        "source_snapshot_id": ["source:1"],
+        "div_proc": ["实施"],
+        "record_date": [date(2008, 11, 14)],
+        "ex_dividend_date": [date(2008, 11, 17)],
+        "pay_date": [date(2008, 11, 25)],
+        "gross_dividend_per_share": [0.1105],
+        "stock_dividend_ratio": [0.0],
+    }
+    early = pl.DataFrame(row | {"implementation_date": [date(2008, 10, 25)]})
+    late = pl.DataFrame(row | {"implementation_date": [date(2008, 11, 11)]})
+
+    def select(rows):
+        return implemented_cash_dividends(rows, start="2008-01-01", end="2008-12-31")
+
+    selected = select(pl.concat([early, late]))
+    assert selected.height == 1
+    assert selected["implementation_date"].to_list() == [date(2008, 11, 11)]
+    # 经济事实不同（同 ex 日两次不同金额主张）仍 fail-closed。
+    with pytest.raises(ValueError, match="conflicting dividend revisions"):
+        select(
+            pl.concat(
+                [
+                    early,
+                    late.with_columns(pl.lit(0.2).alias("gross_dividend_per_share")),
+                ]
+            )
+        )
+
+
 @pytest.mark.pit
 def test_suspended_quote_is_adjusted_only_from_the_confirmed_ex_date():
     bars = pl.DataFrame(
