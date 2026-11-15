@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Protocol, runtime_checkable
 from uuid import uuid4
@@ -135,7 +135,7 @@ class FilesystemProviderPayloadStore:
             if retained.schema != payload.schema:
                 if not self._tolerate_empty_schema_drift(artifact, retained, payload):
                     raise ValueError(_SCHEMA_COLLISION_MESSAGE.format(uri=artifact.uri))
-                return artifact
+                return self._tolerated_artifact(artifact, path, retained)
             self._publish_fingerprint(path, payload)
             return artifact
 
@@ -155,7 +155,7 @@ class FilesystemProviderPayloadStore:
             if retained.schema != payload.schema:
                 if not self._tolerate_empty_schema_drift(artifact, retained, payload):
                     raise ValueError(_SCHEMA_COLLISION_MESSAGE.format(uri=artifact.uri))
-                return artifact
+                return self._tolerated_artifact(artifact, path, retained)
         finally:
             temporary.unlink(missing_ok=True)
         self._publish_fingerprint(path, payload)
@@ -208,6 +208,23 @@ class FilesystemProviderPayloadStore:
             payload_schema=schema_fingerprint(payload),
         )
         return True
+
+    def _tolerated_artifact(
+        self,
+        artifact: ProviderPayloadArtifact,
+        path: Path,
+        retained: pl.DataFrame,
+    ) -> ProviderPayloadArtifact:
+        """
+        零行容忍返回值按物理留存 schema 标注（对抗轴 F1/F2，票 local-021）.
+
+        快照侧会把返回的 fingerprint 当作该观察的 schema 钉在证据行上；
+        若透传调用方帧的新 schema，物理旧工件与新钉指纹必然在
+        read_payload 上撕裂。此处补发/自愈物理 schema 的 sidecar 并把
+        其指纹标注在返回身份上，证据链读回与留存字节恒一致。
+        """
+        self._publish_fingerprint(path, retained)
+        return replace(artifact, schema_fingerprint=schema_fingerprint(retained))
 
     @staticmethod
     def _publish_fingerprint(path: Path, frame: pl.DataFrame) -> None:

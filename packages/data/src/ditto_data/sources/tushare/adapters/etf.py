@@ -280,6 +280,8 @@ class ETFTushareAdapter(BaseTushareAdapter):
             )
             # #1942 保险：行对若回归（同事件仅 net_ex_date/base_unit 不同），
             # 确定性保留有值行，不把选择权交给写侧 KEEP_FIRST 的到达序。
+            # 排序键=两列值降序 nulls_last（对抗轴 F3：仅排 null 标志时
+            # 双有值修订对按到达序平局胜出，同数据不同序产生不同载荷）。
             identity = [
                 column
                 for column in frame.columns
@@ -287,10 +289,9 @@ class ETFTushareAdapter(BaseTushareAdapter):
             ]
             frame = (
                 frame.sort(
-                    by=[
-                        pl.col("net_ex_date").is_null(),
-                        pl.col("base_unit").is_null(),
-                    ]
+                    by=["net_ex_date", "base_unit"],
+                    descending=[True, True],
+                    nulls_last=True,
                 )
                 .unique(subset=identity, keep="first")
                 .sort(identity)

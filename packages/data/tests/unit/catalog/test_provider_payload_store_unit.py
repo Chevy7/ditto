@@ -285,3 +285,53 @@ def test_trusted_fingerprint_pin_survives_artifact_republication(
 
     with pytest.raises(ValueError, match="fingerprint mismatch"):
         store.read_payload(pinned)
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_tolerated_artifact_pin_survives_snapshot_read(tmp_path: Path) -> None:
+    """对抗轴 F1（票 local-021）：容忍返回的身份带物理 schema 指纹.
+
+    快照侧按返回身份的 fingerprint 钉证据行；若不按物理留存 schema
+    标注，读取必在 read_payload 上撕裂（新钉指纹 vs 旧字节）。
+    """
+    from dataclasses import replace as dc_replace
+
+    from ditto_data.catalog.provider_payload import schema_fingerprint
+
+    store = FilesystemProviderPayloadStore(tmp_path)
+    old_schema = pl.DataFrame(schema={"instrument_id": pl.Int64, "close": pl.String})
+    new_schema = pl.DataFrame(schema={"instrument_id": pl.Int64, "close": pl.Float64})
+
+    store.retain_payload(
+        dataset_id="etf_dividend", source="tushare", payload=old_schema
+    )
+    tolerated = store.retain_payload(
+        dataset_id="etf_dividend", source="tushare", payload=new_schema
+    )
+
+    assert tolerated.schema_fingerprint == schema_fingerprint(old_schema)
+    # 快照按返回身份钉指纹后（snapshot_reader 的读回形态）必须可读。
+    pinned = dc_replace(tolerated, schema_fingerprint=tolerated.schema_fingerprint)
+    assert store.read_payload(pinned).schema == old_schema.schema
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_tolerated_artifact_heals_missing_sidecar(tmp_path: Path) -> None:
+    """对抗轴 F2（票 local-021）：容忍路径也补发 sidecar，不留永久缺档."""
+    store = FilesystemProviderPayloadStore(tmp_path)
+    old_schema = pl.DataFrame(schema={"instrument_id": pl.Int64, "close": pl.String})
+    new_schema = pl.DataFrame(schema={"instrument_id": pl.Int64, "close": pl.Float64})
+
+    first = store.retain_payload(
+        dataset_id="etf_dividend", source="tushare", payload=old_schema
+    )
+    path = tmp_path / first.uri
+    path.with_name(f"{path.name}.schema").unlink()
+
+    tolerated = store.retain_payload(
+        dataset_id="etf_dividend", source="tushare", payload=new_schema
+    )
+    assert path.with_name(f"{path.name}.schema").exists()
+    assert store.read_payload(tolerated).schema == old_schema.schema
