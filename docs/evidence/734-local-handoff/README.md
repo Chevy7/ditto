@@ -95,9 +95,9 @@ GitHub 账号封禁期间的本地交付模式交接：所有合并走本地 mai
    - [local-034](local-tickets/local-034.md) #766 HISTORICAL_INPUTS 证据 artifact 超 SQLite 字符串上限 · **✅ 已收官**（2026-11-15 三批合并 8bed53b72：大字段一律文件化（JSON+parquet #641 原子写+sha256 摘要）+同族 DAILY_PARTICIPATION（Spec 轴发现）+对抗轴 F1-F4 修；真跑 c31d590a 验证**证据持久化首次完整通过**（metadata 2.87MB/participation 18,268,750 行 parquet 落盘），阻断移交 local-040）
    - [local-035](local-tickets/local-035.md) #766 查询面 participation 全量还原超载（待实施·中，local-034 对抗轴 F5 实测：17.8M 行读 22s/9.3GB+多 GB HTTP；修法=get_request 聚合摘要+分页供给；不挡回测本身）
    - [local-040](local-tickets/local-040.md) #766 停牌估值门拒 `09:30-09:30` 开盘即停编码（**阻断票**：真跑 c31d590a 构建期死于 market_status 全天白名单外编码；探源=688005.SH 2026-01-16/688766.SH 2025-11-26 事实全天停牌（当日无 bar）但 Tushare timing=09:30-09:30 被当盘中停牌拒；修法=先查官方词表再裁白名单/归一化）
-   - [local-036](local-tickets/local-036.md) manifest_hash 留而未用裁决（待裁决·低-中，证据链 ROI 裁决 Q9a：ADR 改记惰性+停写字段 vs 实现最小校验，倾向 A；裁决记录 docs/research/2026-11-15-evidence-chain-roi-verdict.md）
+   - [local-036](local-tickets/local-036.md) manifest_hash 留而未用裁决 · **✅ 已裁决关闭**（2026-11-15：专项追查推翻零读者前提——写时/读时/CLI/r3-live 校验全在位；停写否决，零代码，ADR 修订 Accepted+勘误，ROI 记录三处更正）
    - [local-037](local-tickets/local-037.md) UI 证据标识收敛（待实施·中，ROI 裁决 Q8/Q9b/Q9e：A 类 12 处全长 sha256 迁 shortIdentity/HashRow+四截断工具合一+契约摘要字段评估；清单=裁决记录 §7）
-   - [local-038](local-tickets/local-038.md) 哈希家族盘点调研（待调研·低-中，ROI 裁决 Q9c：13+ 命名族语义重叠矩阵，只调研不改码，有重叠才立收敛票）
+   - [local-038](local-tickets/local-038.md) 哈希家族盘点调研 · **✅ 已收官**（2026-11-15：报告 docs/research/2026-11-15-hash-family-inventory.md——六条独立身份轴，重叠仅别名级 5 组+工具层平行 3 处；裁定别名不施工、canonical 编解码三套记技术债带触发条件，不另立收敛票）
    - [local-039](local-tickets/local-039.md) R3/R5 一次性验收脚手架退役（条件票·低，待 #779/#780 收官触发，ROI 裁决 Q9d：一次性驱动退役存档/r5.x 常驻回归保留）
 4. 旁支开放票照旧：#808/#810 Trivy 深门、#819 instrument-chart 本机失败、#814 noConsole、#797 净值图、#806 金样漂移、#799/#800/#805 裁决（**GitHub 封禁中无法翻票面，恢复后处理**）、spec v2 #707/#709/#710/#711（#711 阻塞 #780）、#821 体验对齐线（#822-#835 子票+KovaView 落地五步待裁决，调研报告在主仓未跟踪文件待提交决策）。
 5. 2026-11-13 深夜补修：R3 API surface 盘点补录 #775 双路由（原 2 例红已清，合并于 fix-r3-surface-ticket-775）。
