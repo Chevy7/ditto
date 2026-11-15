@@ -1,6 +1,6 @@
 # 本地票 local-015：512100「上进位」碎份规则实现（条件触发）
 
-状态：待实施（条件票：ADR 0016 解阻前无消费者，不排期）｜来源：local-003 ADR 0016/0017 留档 + real-runs.json factor_vs_announcement_ratio[512100].amended｜优先级：低（条件触发）
+状态：**已裁决关闭**（2026-11-15 用户裁定：已知不可达风险留档——ADR 0016 维持 fail-closed，源端未更正前无消费者，词表外规则本就响亮拒绝；源更正使 512100 事件可声明时按票内方案重开）｜来源：local-003 ADR 0016/0017 留档 + real-runs.json factor_vs_announcement_ratio[512100].amended｜优先级：低（条件触发）
 
 ## What to build
 
