@@ -30,6 +30,21 @@
 （601318 0.2+1.0/601828 0.034+0.046 分批宣告多笔）、1 组公告合并（601088
 0.46+2.51→2.97）、1 组精度+行情异常（003001）。
 
+## 三轴 review（2026-11-15，对抗轴批修后全绿）
+
+对抗轴（correctness-review fresh subagent）8 项发现全处置：F1 裁决锚定
+裁剪稳健（end 窗口+帧内 ticker 过滤，历史窗口/子池回测合法）；F2 纯送转
+gross 归一变体级精确化（现金腿判定 gross>0——0.0≡null 同为无现金主张，
+797 组跨公告 0.0/null 孪生实测修正；同 ratio 现金孪生变体与 pay_date
+主张行保持响亮，防现金腿零化/送转比双计）；F3 net-view 剔除逐组留证；
+F4 公告轴统一行级 coalesce；F8 删死码；F5 票面 typo 修正+300325 人工
+覆盖留档（0.03937=实施精确值，跳变 rel 0.2% 优于证据脚本 pick=0.04 的
+1.3%）+002541 epsilon 临界留档。探针确认：门序无 null 掩蔽、_amount_ruled
+标记全链存活、config 三 profile 解析安全。24 组裁决值经对抗轴逐组复算
+与 env 一致。test-system 全绿（含 main 预存三处欠账顺手清偿：deploy
+预期补 margin-published-2155、web fixture 补 market_source、e2e 正则
+对齐 local-029 新文案）。
+
 预存项结论（local-028 对抗轴并入项）：
 - 完全平局孪生存活序：排序键 (implementation_date desc, source_snapshot_id
   asc) 全序（snapshot_id 唯一），确定性成立，local-028 测试已钉断言；
