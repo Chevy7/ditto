@@ -1,8 +1,9 @@
 # 本地票 local-033：#766 dividend 残留 18 组逐事件裁决清偿
 
-状态：**已实施合并**（2026-11-15，分支 local-033-dividend-residual-adjudication 两提交
-30288a16+4a25f288；离线全池重放 42,096 条分红事实全门链通过、原 18 组失败清零；
-单测 15/15、type --tests 0 errors、task test-system 见合并记录）｜来源：local-030
+状态：**✅ 已收官**（2026-11-15 两批合并：30288a16+4a25f288 主批 18 组裁决与对抗轴
+F1-F4；adde2af9 第二批 announcement 裁决+同登记日多笔合并与对抗轴 E1/W1/W2；真跑
+`8e85b434…` **dividend 冻结完整通过**（覆盖网格+48 组裁决+12 组合并+Distribution
+构造+DividendBook 身份），阻断移交 local-034 证据持久化）｜来源：local-030
 「残留」节（8 组不可定性冲突+4 组 listing 残缺）+ 全池复放新发现（300059 冲突组、
 6 组 local-027 旧 drop 裁决失咬合复活）｜优先级：高（#766 真跑阻断）
 
@@ -79,10 +80,33 @@
 ## 验收
 
 - [x] 离线全池重放（同门链+同裁决加载）：18 组失败清零，42,096 条通过。
-- [x] 单测 15/15（新增空 keep/override/overlap/F1 null-ex 回归）。
-- [x] `task type --tests` 0 errors；`task test-system` 全绿（合并提交记录）。
-- [ ] #766 真跑：dividend 阶段通过=推进到下一真实阻断或全池走完（real-runs.json
-      记录；承载 local-001/002/003 验收）。
+- [x] 单测（新增空 keep/override/overlap/F1 null-ex/E1 公告轴/W2 求和回归）。
+- [x] `task type --tests` 0 errors 两轮；`task test-system` 两轮全绿。
+- [x] #766 真跑：run `68215558…`（dividend 门链首次全池通过，暴露公告日 6 组+
+      身份冲突 12 组→第二批）→ run `8e85b434…` **dividend 冻结完整通过**（48 组
+      裁决+12 组合并逐位兑现），运行时构建成功，阻断移交
+      [local-034](local-034.md)（证据 artifact 超 SQLite 字符串上限）。
+      real-runs.json 已记两轮+blockers.historical_inputs_artifact_scale。
+
+## 第二批追加（真跑 #1 暴露层，2026-11-15 晚）
+
+真跑 `68215558…` 推进到 `Distribution` 构造层暴露两族新阻断，第二批收口：
+
+1. **公告日不变量 6 组**（announcement=implementation_date 未能严格早于
+   record_date）：000409 业绩补偿定向赠与过户（剔除，J=1.0）；600074 重整转增
+   全部入管理人专户（剔除）；600145 重整每 10 转 3 给股东（keep+ratio_override
+   0.3+announcement=出资人权益调整方案 2015-11-25）；000670 股改对价 10 转 20
+   （keep+announcement=股改说明书 2014-05-07；真实除权 07-14 vs 源端 07-15=上市日
+   1 交易日偏差留档）；002436/603333 纯现金 imp 噪声（announcement=源内早期变体
+   实施公告日）。
+2. **同登记日多笔 12 组**（`DividendBook.start` 身份=(instrument, record) 冲突，
+   含 601318/601828 local-030 先例——当时离线重放未到 Book 层未暴露）：
+   `_merge_same_record_payables` 按（instrument, record, ex）合并——gross/ratio/
+   分解列求和、pay/listing 取最大、公告轴取最晚腿（PIT，对抗轴 E1）。
+
+对抗轴第二批：E1（合并公告轴取 anchor 腿=PIT 前视）已修（max）；W1（分解列不随
+比例求和）已修；W2（同公告矛盾主张静默求和）钉测试+文档化为分项语义；I1（listing
+max 推迟较早腿流通）留档建模折衷。
 
 ## 姊妹工作
 

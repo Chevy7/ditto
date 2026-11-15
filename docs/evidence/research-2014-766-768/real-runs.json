@@ -189,6 +189,26 @@
       "submitted_at": "2026-11-14T16:24:30Z",
       "completed_at": "2026-11-14T17:14:12Z",
       "note": "local-026c+local-027 引擎批后重提（约 50 分钟完整冻结）：**dividend 覆盖网格（1990-12-01..2026-11-11 全池 5,846 成员逐格）首次完整通过**——票 local-013 验收核心达成；阻断从覆盖缺证推进到事实选择层：56 笔送转『实施』行缺除息日 fail-closed（票 local-027 溯源回填域：除权日=登记日次交易日+adj_factor 交叉验证）；其后尚有 601939.SH 实施公告日双版本冲突行（票 local-028，等源方裁定）"
+    },
+    {
+      "ticket": "766",
+      "strategy_id": "seed_stock_selection_rotation",
+      "run_id": "682155580dc98dac4b699b22bde777a1dd0cd606d85e02d0c28e1ccfacb8323b",
+      "status": "failed",
+      "reason": "unknown/invalid distribution facts or tax regime",
+      "submitted_at": "2026-11-15T16:20:30Z",
+      "completed_at": "2026-11-15T17:15:45Z",
+      "note": "local-033 主批后重提（main 代码+验收真实根，~55 分钟冻结）：**dividend 门链（覆盖网格+18 组裁决+事实选择）史上首次全池通过**——rulings=42 全部生效、9 组重整非持有人剔除留证（日志带 ticker/ex/rows）；阻断推进到 Distribution 构造层：announcement(=implementation_date) 未能严格早于 record_date 的 6 组（000409/600145/600074/000670/002436/603333，离线探针另证 12 组同登记日多笔将在 DividendBook 撞身份冲突）=local-033 第二批工作域"
+    },
+    {
+      "ticket": "766",
+      "strategy_id": "seed_stock_selection_rotation",
+      "run_id": "8e85b43433ca95e16ccc90a3c19ebdea0e6ec8d6004f2ace73f312dc2c0a8cb8",
+      "status": "failed",
+      "reason": "string longer than INT_MAX bytes",
+      "submitted_at": "2026-11-15T18:26:30Z",
+      "completed_at": "2026-11-15T19:11:30Z",
+      "note": "local-033 第二批后重提：**dividend 冻结完整通过（含 Distribution 构造与 DividendBook 身份）**——48 组裁决+12 组同登记日合并全部按离线重放兑现；运行时构建成功后死于证据持久化：HISTORICAL_INPUTS artifact 的 metadata（roster/membership_intervals/participation，5,929 成员×13 年窗）orjson 序列化 >1GB 超 SQLite 字符串上限（OverflowError）=票 local-034（证据文件化）"
     }
   ],
   "backfill_this_session": {
@@ -281,6 +301,11 @@
       "fact": "local-012（2026-11-14）已修复并真实根补齐：手动留存脚本快照 checksum/schema 指纹改取自 ProviderPayloadArtifact（原自算 sha256 与载荷 XXH3 恒不等，read_payload 身份校验按构造永不可过——比 COMPLETE 缺行更深一层的潜伏缺陷，被防回归测试一并钉住），并补写 plan→PAYLOAD_COMMITTED→COMPLETE 三段按 checkpoint_matches_snapshot 绑定。",
       "evidence": "真实根新快照 snapshot:config:etf_share_conversions:sha256:a2c118a89e1ebe0180220e17461b3e9ecdf34ce443aa88bde00dcc6b84734374（checksum 13d014a7…，4 行，含 local-003 修订）经 SnapshotReadService.read 全门读出；旧快照 2de2edd7…（sha256 身份不可变）留存为不可读历史证据，冻结按观察时间选最新，永不选中。#767/#768 重提 run d82b8009…/e697fc6b… 均越过本阶段。",
       "regression": "apps/backend/tests/integration/test_research_2014_config_retention.py：read 全门读出 + 同内容幂等重跑。"
+    },
+    "historical_inputs_artifact_scale": {
+      "fact": "#766 全池运行时构建成功后，HISTORICAL_INPUTS 证据 artifact 的 metadata JSON（roster/membership_intervals/participation，5,929 成员×13 年窗）超 SQLite 单字符串 1GB 上限",
+      "engine_rule": "strategy_artifact_store.save 经 orjson.dumps(record.metadata) 内联进 INSERT；strategy_artifact_service.save_artifact 幂等重放同构",
+      "recovery": "票 local-034：大字段（roster/membership_intervals/participation）走 file_path 文件产物（状态根下 parquet/json）+metadata 留紧凑摘要与文件身份；幂等重放语义与读取面（artifact 消费方）随票核对"
     }
   },
   "honesty": [
