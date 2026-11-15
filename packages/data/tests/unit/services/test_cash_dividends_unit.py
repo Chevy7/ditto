@@ -67,6 +67,12 @@ def test_imp_announcement_revision_variants_select_later_timestamp():
     selected = select(pl.concat([early, late]))
     assert selected.height == 1
     assert selected["implementation_date"].to_list() == [date(2008, 11, 11)]
+    # 同 imp 孪生行（不同公告快照、事实全同）保持既有行为：最早快照存活。
+    twin_early = early.with_columns(pl.lit("source:0").alias("source_snapshot_id"))
+    twin_late = early.with_columns(pl.lit("source:2").alias("source_snapshot_id"))
+    twins = select(pl.concat([twin_late, twin_early]))
+    assert twins.height == 1
+    assert twins["source_snapshot_id"].to_list() == ["source:0"]
     # 经济事实不同（同 ex 日两次不同金额主张）仍 fail-closed。
     with pytest.raises(ValueError, match="conflicting dividend revisions"):
         select(

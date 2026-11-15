@@ -275,7 +275,7 @@
       "scope": "#766 真实运行的 dividend 申报史完整覆盖（run 3f7d56ab 终态）",
       "fact": "股票池 dividend 冻结以全池最早上市日 1990-12-01 为下界逐格校验，留存申报史不覆盖（csi_a_share 池从未做过等价于票 767 ETF 分红补证的整池重采）；运行以结构化错误 incomplete retained dividend coverage 落地，不再是内存静默终止",
       "recovery": "生产摄取路径整池补证 dividend 申报史（参照 research_2014_etf_dividend_backfill.py 形态、以早于 1990-12-01 的统一起点）后沿原配置新建运行；真实根写入需维护者授权，本票未执行",
-      "resolved": "local-013 已实施（2026-11-14/15）：全池整池重采落库、覆盖缺口归零；run bfbb6b626e63 完整通过 dividend 覆盖网格。现行阻断推进到 56 笔送转缺除息日（local-027 溯源回填）→ 601939.SH 实施公告日双版本（local-028 等源方裁定）"
+      "resolved": "local-013 已实施（2026-11-14/15）：全池整池重采落库、覆盖缺口归零；run bfbb6b626e63 完整通过 dividend 覆盖网格。其后阻断链：56 笔送转缺除息日（local-027 已收官）→ 送转税务证据（local-029 已合并）→ 601939.SH 实施公告日双版本（local-028 已收官 2026-11-15：引擎裁决「同事件公告时间戳选晚」，全池横扫 2,618 组放行）。现行阻断=local-030（null≡0.0 事实孪生 ~1.1k 组+53 组真经济冲突，证据 local-028-pool-sweep-*.csv）"
     },
     "manual_config_retention_lifecycle_evidence_fixed": {
       "fact": "local-012（2026-11-14）已修复并真实根补齐：手动留存脚本快照 checksum/schema 指纹改取自 ProviderPayloadArtifact（原自算 sha256 与载荷 XXH3 恒不等，read_payload 身份校验按构造永不可过——比 COMPLETE 缺行更深一层的潜伏缺陷，被防回归测试一并钉住），并补写 plan→PAYLOAD_COMMITTED→COMPLETE 三段按 checkpoint_matches_snapshot 绑定。",
