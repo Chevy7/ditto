@@ -491,6 +491,8 @@ CREATE TABLE IF NOT EXISTS dividend (
     taxable_share_income REAL,
     share_tax_basis TEXT,
     share_tax_knowledge_date TEXT,
+    net_ex_date DATE,  -- fund_div 专有：净值除权日（票 local-022；股票行恒 NULL）
+    base_unit REAL,  -- fund_div 专有：基准基金份额（万份；票 local-022）
     PRIMARY KEY (instrument_id, effective_from, ex_dividend_date),  -- 调整主键顺序
     FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
 );

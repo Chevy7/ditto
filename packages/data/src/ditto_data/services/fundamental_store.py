@@ -261,25 +261,35 @@ class FundamentalStore:
 
     # save_* - Write methods
 
-    def save_balance_sheet(self, df: pl.DataFrame) -> int:
+    def save_balance_sheet(
+        self, df: pl.DataFrame, *, on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST
+    ) -> int:
         """Save balance sheet data."""
-        return self._write_ports.balance_sheet.write(df)
+        return self._write_ports.balance_sheet.write(df, on_duplicate=on_duplicate)
 
-    def save_income_statement(self, df: pl.DataFrame) -> int:
+    def save_income_statement(
+        self, df: pl.DataFrame, *, on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST
+    ) -> int:
         """Save income statement data."""
-        return self._write_ports.income_statement.write(df)
+        return self._write_ports.income_statement.write(df, on_duplicate=on_duplicate)
 
-    def save_cash_flow(self, df: pl.DataFrame) -> int:
+    def save_cash_flow(
+        self, df: pl.DataFrame, *, on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST
+    ) -> int:
         """Save cash flow data."""
-        return self._write_ports.cash_flow.write(df)
+        return self._write_ports.cash_flow.write(df, on_duplicate=on_duplicate)
 
-    def save_dividend(self, df: pl.DataFrame) -> int:
+    def save_dividend(
+        self, df: pl.DataFrame, *, on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST
+    ) -> int:
         """Save dividend data."""
-        return self._write_ports.dividend.write(df)
+        return self._write_ports.dividend.write(df, on_duplicate=on_duplicate)
 
-    def save_corporate_actions(self, df: pl.DataFrame) -> int:
+    def save_corporate_actions(
+        self, df: pl.DataFrame, *, on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST
+    ) -> int:
         """Save corporate actions data."""
-        return self._write_ports.corporate_actions.write(df)
+        return self._write_ports.corporate_actions.write(df, on_duplicate=on_duplicate)
 
     # #434 业绩预告/快报：parquet 公告事件写入（无公告时刻，采集日即知识日；
     # 与 sqlite 写路径共享单活摄取不变量，写入锁由 writer 层统一提供）。

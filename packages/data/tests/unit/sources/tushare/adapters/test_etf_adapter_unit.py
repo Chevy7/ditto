@@ -75,6 +75,8 @@ def test_fund_dividend_uses_trading_identity_and_later_publication(
                     "ex_date": ["20140121"],
                     "pay_date": ["20140127"],
                     "div_cash": [0.048],
+                    "net_ex_date": ["20140121"],
+                    "base_unit": [30878.6075],
                 }
             ),
         },
@@ -88,12 +90,47 @@ def test_fund_dividend_uses_trading_identity_and_later_publication(
         assert row["source_ticker"] == _ETF
         assert row["gross_dividend_per_share"] == 0.048
         assert row["stock_dividend_ratio"] == 0
+        assert row["net_ex_date"] == date(2014, 1, 21)
+        assert row["base_unit"] == 30878.6075
         assert row["knowledge_date"] == row["effective_from"] == date(2014, 1, 16)
         assert (row["record_date"], row["ex_dividend_date"], row["pay_date"]) == (
             date(2014, 1, 20),
             date(2014, 1, 21),
             date(2014, 1, 27),
         )
+
+
+@pytest.mark.pit
+def test_fund_dividend_collapsed_pair_keeps_valued_row(mocker):
+    """#1942 行对回归保险：仅新列异值的行对保有值行（票 local-022）。"""
+    client = _client_mock(
+        mocker,
+        {
+            "etf_basic": _etf_basic_response(),
+            "fund_div": pl.DataFrame(
+                {
+                    "ts_code": [_ETF] * 2,
+                    "ann_date": ["20250912"] * 2,
+                    "imp_anndate": ["20250912"] * 2,
+                    "div_proc": ["实施"] * 2,
+                    "record_date": ["20250916"] * 2,
+                    "ex_date": ["20250917"] * 2,
+                    "pay_date": ["20250919"] * 2,
+                    "div_cash": [0.012] * 2,
+                    # 空值行排在前面：确定性去重不得被到达序欺骗
+                    "net_ex_date": [None, "20250917"],
+                    "base_unit": [None, 30878.6075],
+                }
+            ),
+        },
+    )
+    frame = ETFTushareAdapter(_client=client).fetch_etf_dividend(
+        source_ticker=_ETF, start_date="2025-01-01", end_date="2025-12-31"
+    )
+    assert frame.height == 1
+    row = frame.row(0, named=True)
+    assert row["net_ex_date"] == date(2025, 9, 17)
+    assert row["base_unit"] == 30878.6075
 
 
 @pytest.mark.pit

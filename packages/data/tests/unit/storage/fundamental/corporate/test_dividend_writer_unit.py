@@ -8,11 +8,17 @@ from unittest.mock import Mock
 
 import polars as pl
 import pytest
+import pytest_mock
 from ditto_data.storage.fundamental.corporate.dividend_writer import (
     DividendWriter,
 )
 from ditto_data.storage.fundamental.specs import DIVIDEND_SPEC
-from ditto_platform.foundation import Metrics, SQLiteClient, SQLitePool
+from ditto_platform.foundation import (
+    Metrics,
+    OnDuplicate,
+    SQLiteClient,
+    SQLitePool,
+)
 
 SPEC = DIVIDEND_SPEC
 
@@ -38,6 +44,8 @@ def in_memory_db(tmp_path: Path) -> SQLitePool:
         bonus_ratio REAL, capitalization_ratio REAL, share_listing_date DATE,
         taxable_share_income REAL, share_tax_basis TEXT, share_tax_knowledge_date DATE,
         div_proc TEXT,  -- P015: implementation progress
+        net_ex_date DATE,  -- fund_div 专有(票 local-022)
+        base_unit REAL,
         PRIMARY KEY (instrument_id, effective_from, ex_dividend_date)
     )"""
     )
@@ -240,3 +248,62 @@ class TestDividendWriter:
         rows = client.fetchall("SELECT * FROM dividend")
         assert len(rows) == 1
         assert rows[0]["effective_to"] == "2024-07-01"
+
+
+class TestDividendWriterKeepLast:
+    """票 local-022：on_duplicate 贯通 SQLite 通路后的 force 收敛语义."""
+
+    def _frame(self, div_yield: float, net_ex: date | None, base_unit: float | None):
+        return pl.DataFrame(
+            {
+                "instrument_id": [1000001],
+                "ex_dividend_date": [date(2024, 6, 15)],
+                "knowledge_date": [date(2024, 6, 10)],
+                "effective_from": [date(2024, 6, 11)],
+                "effective_to": [None],
+                "gross_dividend_per_share": [0.5],
+                "net_ex_date": [net_ex],
+                "base_unit": [base_unit],
+                "dividend_yield": [div_yield],
+                "div_proc": ["实施"],
+            }
+        )
+
+    def test_keep_last_updates_existing_row(
+        self, in_memory_db: SQLitePool, mocker: pytest_mock.MockFixture
+    ) -> None:
+        """force 重取同事实键行：新列/值修覆盖存量而非冲突忽略."""
+        mocker.patch.object(Metrics.data_records, "add")
+        writer = DividendWriter(SPEC, SQLiteClient(in_memory_db))
+        assert writer.write(self._frame(2.5, None, None)) == 1
+
+        assert (
+            writer.write(
+                self._frame(3.0, date(2024, 6, 15), 30878.6075),
+                on_duplicate=OnDuplicate.KEEP_LAST,
+            )
+            == 1
+        )
+
+        client = SQLiteClient(in_memory_db)
+        rows = client.fetchall("SELECT * FROM dividend")
+        assert len(rows) == 1
+        assert rows[0]["net_ex_date"] == "2024-06-15"
+        assert rows[0]["base_unit"] == 30878.6075
+        assert rows[0]["dividend_yield"] == 3.0
+
+    def test_keep_first_still_ignores_conflicting_row(
+        self, in_memory_db: SQLitePool, mocker: pytest_mock.MockFixture
+    ) -> None:
+        """默认 KEEP_FIRST 语义不变：冲突行忽略、存量保持."""
+        mocker.patch.object(Metrics.data_records, "add")
+        writer = DividendWriter(SPEC, SQLiteClient(in_memory_db))
+        writer.write(self._frame(2.5, None, None))
+
+        assert writer.write(self._frame(3.0, date(2024, 6, 15), 1.0)) == 1
+
+        client = SQLiteClient(in_memory_db)
+        rows = client.fetchall("SELECT * FROM dividend")
+        assert len(rows) == 1
+        assert rows[0]["dividend_yield"] == 2.5
+        assert rows[0]["net_ex_date"] is None

@@ -1,6 +1,15 @@
 # 本地票 local-022：fund_div 请求字段补 net_ex_date/base_unit（身份塌缩类）
 
-状态：待实施（中）｜来源：local-013 接口横向审计 GAP-risky（2026-11-14，docs/data/tushare-interface-field-audit-2026-11-14.md）｜优先级：中
+状态：已实施（2026-11-15，分支 local-021-022-etf-dividend-fields）｜来源：local-013 接口横向审计 GAP-risky（2026-11-14，docs/data/tushare-interface-field-audit-2026-11-14.md）｜优先级：中
+
+## 实施与实测裁定（2026-11-15）
+
+- **doc_id=120 复核**：16 字段全部默认显示（Y），本例属「未请求」非「隐藏」——与 dividend 的默认隐藏列案不同型。`net_ex_date`=净值除权日；`base_unit`=基准基金份额，官方口径**万份**。
+- **7 只分红 ETF 实测**（159547.SZ + 池内 510050/510180/510300/510500/159901/159902，代理 2026-11-15）：**#1942 行对已消失**——每事件单行，net_ex_date/base_unit 直接有值或 NULL（159547.SZ 2026 年两事件 net_ex_date NULL；510180/510500 现行事件 base_unit NULL）。有值时 net_ex_date 与 ex_date 同日。
+- **折叠语义裁定**：现行单行形态下无折叠需求；adapter 内加确定性保险——同事件行对（仅 net_ex_date/base_unit 异）回归时按「两列非空优先」排序去重，不把选择权交给写侧 KEEP_FIRST 的到达序（测试 `test_fund_dividend_collapsed_pair_keeps_valued_row` 钉住）。
+- **schema 随动**：ETF_DIVIDEND_MAPPING 输出 +`net_ex_date`(Date)/`base_unit`(Float64)；DIVIDEND_SPEC 同步（可空，股票行恒 NULL）；schema.sql DDL +2 列；真实根 `ALTER TABLE dividend ADD COLUMN` 已执行并过影子库规范化等价校验。
+- **真实根重采**：13 成员池 force 重采 13/13 SUCCESS，新列全池落地（NULL 形态与源端一致：510180 两行 net_ex NULL+六行 base_unit NULL、510500 两行 base_unit NULL）。
+- **连带根因修**（本票发现）：`_write_fundamental` SQLite 分支丢弃 `on_duplicate`，force 的 KEEP_LAST 静默退化为冲突忽略——存量行新列/值修永不落地，也违反「无 conflict_columns 的表 KEEP_LAST 须响亮失败」的写入器契约。已贯通五张 fundamental 表 save_* 签名；DIVIDEND_SPEC 声明 `conflict_columns`=表主键。其余四表未声明冲突目标：force→KEEP_LAST 现按契约响亮失败（此前为静默 KEEP_FIRST），若未来财务表需 force 值修再按表裁决。NULL ex_dividend_date 预案行不命中冲突子句（SQLite NULL 互异），走插入路径与既有基线一致（writer 级测试钉住 KEEP_LAST/KEEP_FIRST 两态）。
 
 ## What to build
 

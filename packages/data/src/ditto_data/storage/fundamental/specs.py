@@ -57,6 +57,10 @@ DIVIDEND_SPEC = SqliteTableSpec(
         "taxable_share_income",
         "share_tax_basis",
         "share_tax_knowledge_date",
+        # fund_div 专有（票 local-022）：净值除权日/基准份额（万份）。
+        # 股票 dividend 行恒 NULL——可空列，无默认值。
+        "net_ex_date",
+        "base_unit",
     ),
     id_column="instrument_id",
     date_column="ex_dividend_date",
@@ -79,6 +83,8 @@ DIVIDEND_SPEC = SqliteTableSpec(
             "taxable_share_income",
             "share_tax_basis",
             "share_tax_knowledge_date",
+            "net_ex_date",
+            "base_unit",
         }
     ),
     # ex_dividend_date 可 NULL（预案阶段），数据不携带事件级稳定 ID——
@@ -86,6 +92,11 @@ DIVIDEND_SPEC = SqliteTableSpec(
     # （公告锚）：每次公告独立成行，不跨公告收敛（NULL 相等性会把多条
     # 预案事实误并为一条，#628 双轴评审发现）。
     fact_key_columns=("instrument_id", "ex_dividend_date", "effective_from"),
+    # 表主键即冲突目标（票 local-022）：force 重取（fund_div 补列/值修正）
+    # 经 KEEP_LAST 收敛存量行。ex_dividend_date 为 NULL 的预案行在 SQLite
+    # 唯一索引中 NULL 互不相等、永不命中冲突子句，走插入路径——与既有
+    # KEEP_FIRST 基线一致，不因本声明改变。
+    conflict_columns=("instrument_id", "effective_from", "ex_dividend_date"),
 )
 
 CORPORATE_ACTIONS_SPEC = SqliteTableSpec(

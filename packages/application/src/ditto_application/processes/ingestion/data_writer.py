@@ -1560,7 +1560,10 @@ class IngestionDataWriter:
                 enriched_df = enriched_df.drop(CORRECTION_FLAG_COLUMN)
         else:
             save_method = save_methods[dataset_enum]
-            records_written = save_method(enriched_df)
+            # 票 local-022：on_duplicate 贯通 SQLite 通路——此前静默丢弃使
+            # force 的 KEEP_LAST 退化为冲突忽略，存量行的新列/值修永不落地
+            # （无 conflict_columns 的表按写入器契约响亮失败，不再静默）。
+            records_written = save_method(enriched_df, on_duplicate=on_duplicate)
         return _to_write_result(
             dataset,
             year,
