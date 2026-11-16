@@ -1,6 +1,6 @@
 # 本地票 local-043：2013 段 bars/adj 有快照而 status/limit 零快照（#766 第三层阻断）
 
-状态：待裁决·**阻断票**（#766 现行第一阻断）｜来源：真跑 `751a24fa…`
+状态：实施中·**阻断票**（#766 现行第一阻断）｜来源：真跑 `751a24fa…`
 （2026-11-15，real-runs.json；跨数据集留存窗审计）｜优先级：高
 
 ## 事实
@@ -27,8 +27,49 @@
 - **B**：裁决冻结窗起点钳到 status 留存窗（2014-01-02）——改变 lookback
   语义（2013 段 bars/adj 白留），须先过引擎语义裁决。
 
+## 裁决与实施（2026-11-16，用户裁定 A+B 合体）
+
+**裁决**：回补到 2013（补齐 status/limit 半套）+ 冻结窗起点钳到数据基线
+`BACKTEST_DATA_BASELINE=2013-01-01`；**交易基线维持 2014，2013 纯 lookback，
+此后不再外扩数据**。实施三件：
+
+1. **基线夹钳**（`640aeb6b`）：`_data_window_start` 在两个 data_start 生产点
+   （lookback 回推/prepare_calendar）取 `max(computed, 基线)`。当前库
+   2013-01-04 前无留存 → 夹钳行为中性纯护栏；participation warmup 计数被
+   `apply_market_participation` 用真实 bars 观测覆盖，不受日历窗影响。
+2. **数据回补（真实根，已授权）**：`backfill market status` 2013 全年
+   **597,826 行/13 chunk**（10 月 6 个交易日瞬时 FETCH_ERROR 重跑归零）；
+   `backfill market limit` 全年落齐 **0 失败**。源端 bak_basic/stk_limit
+   2013 均有覆盖（1 月探针先行验证）。
+3. **lookback 段涨跌停容忍**（`98da0163`）：离线探针发现 2014+ 交易窗两轴
+   全零（unknown_status/invalid_limits），唯一残留=2013 lookback 段 278 格
+   ——`001914.SZ`（招商积余，000043 迁码，源端按当时码回 limit 行而
+   instrument_mapping 迁码未归一）×238 + BJ 四只 NEEQ 史 ×40，源端无解。
+   涨跌停是执行日事实（下游消费全带 is-not-None 守卫）：`stock_execution_bars`
+   增加 `limits_required_from`，冻结车道注入策略 start_date，交易窗保持
+   fail-closed；ServiceBacked 活体车道缺省不变。
+
+## 第四层：跨年停牌无锚族（真跑 c5d60c63 揭示）
+
+- 真跑 `c5d60c63…`（~75 分钟）**越过 joined 检查（unknown status/missing
+  limits 两门）**，死于第四层=`missing prior suspension valuation:
+  1000012@2013-12-03…`（1000012=000017 深中华A）。
+- 离线族谱复刻（复刻引擎锚语义：suspended∧无当日 bar∧全库无更早 bar）：
+  **宇宙内 47 只**「带着停牌进入 2013」的股票（000017×237、000035×169、
+  万科A B转H 停牌 ×11 等，共 ~1,900 格；宇宙外 136 格不管）——锚在基线前，
+  库中无留存。万科A 事实核对：2013-01-04..18 真停牌（B 转 H 事项），
+  01-21 复牌，status 数据正确。
+- **回补（local-041 通道）**：43 只单票 2012 全年窗（`ingest market stock
+  --ticker 裸码`）；000035 补 2010-2011 窗 440 行；两只退市股（600247
+  *ST成城/000760 斯太退，单票通道滤 is_active 解析不到）走按日全市场通道
+  ——补 calendar 2012-11..12 分片开规划器 + `backfill market stock
+  -s 2012-11-20 -e 2012-12-31`；600247 全 2012 无行（6-15 起停牌），单日
+  二分探到末次交易日 **2012-11-15**，锚落库。**复扫归零：47→0**。
+
 ## 验收
 
-- [ ] 2013 段四数据集快照留存窗一致（或 B 裁决落档）。
-- [ ] #766 真跑越过 joined 检查，推进到回放或下一真实阻断（与
-  local-040/041 收官共用一次真跑）。
+- [x] 2013 段四数据集快照留存窗一致（status 13+limit 12 chunk 补齐）。
+- [x] 离线三轴探针归零（unknown_status=0 全窗 / invalid_limits=0 交易窗 /
+  无锚=0 宇宙内）。
+- [ ] #766 真跑越过 joined 检查与停牌估值锚门（`4b901108…` 进行中，
+  结局回填）。
