@@ -26,6 +26,9 @@ from ditto_strategy.models import StrategySpecRecord
 REGIME_DEFAULT_LOOKBACK = 60
 """Regime detection minimum lookback days (MomentumIndicator, ts_mean, ts_std)."""
 
+BACKTEST_DATA_BASELINE = "2013-01-01"
+"""数据基线(票 local-043): 2013 段纯 lookback、交易基线 2014 起, 窗口起点不得更早."""
+
 
 @dataclass(frozen=True)
 class IngestDateCommand:

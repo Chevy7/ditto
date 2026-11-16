@@ -108,7 +108,11 @@ from ditto_application.builders.runtime_builder import (
     StrategyRuntimeBuilder,
 )
 from ditto_application.catalog_maturity import assert_strategy_runtime_data_allowed
-from ditto_application.contracts import REGIME_DEFAULT_LOOKBACK, CostConfig
+from ditto_application.contracts import (
+    BACKTEST_DATA_BASELINE,
+    REGIME_DEFAULT_LOOKBACK,
+    CostConfig,
+)
 from ditto_application.exceptions import AppBuilderError, AppError
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
@@ -318,6 +322,11 @@ def _shift_back_calendar_days(date_str: str, days: int) -> str:
     """将 YYYY-MM-DD 向前偏移 days 个日历日。"""
     d = date.fromisoformat(date_str) - timedelta(days=days)
     return d.isoformat()
+
+
+def _data_window_start(computed: str) -> str:
+    """票 local-043: lookback 回推不得早于数据基线(2013 纯 lookback)。"""
+    return max(computed, BACKTEST_DATA_BASELINE)
 
 
 def _load_account_state(
@@ -1011,17 +1020,21 @@ class BacktestRuntimeBuilder:
         """Assemble verified price channels and preflight their consumers."""
         # 计算数据加载起点:考虑因子表达式 lookback + Regime 默认 lookback
         max_lookback = _compute_max_lookback(runtime.compiled_expressions)
-        data_start_date = _shift_back_calendar_days(config.start_date, max_lookback * 2)
+        data_start_date = _data_window_start(
+            _shift_back_calendar_days(config.start_date, max_lookback * 2)
+        )
 
         provider: DataProvider = historical_provider or self._data_provider
         if historical_provider is not None:
-            data_start_date = historical_provider.prepare_calendar(
-                start=config.start_date,
-                end=(
-                    date.fromisoformat(config.end_date) + timedelta(days=31)
-                ).isoformat(),
-                warmup=max(max_lookback, 5),
-                lag=config.knowledge_lag_days,
+            data_start_date = _data_window_start(
+                historical_provider.prepare_calendar(
+                    start=config.start_date,
+                    end=(
+                        date.fromisoformat(config.end_date) + timedelta(days=31)
+                    ).isoformat(),
+                    warmup=max(max_lookback, 5),
+                    lag=config.knowledge_lag_days,
+                )
             )
             historical_provider.freeze(
                 ticker_ids=resolution.id_map,

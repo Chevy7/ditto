@@ -15,6 +15,7 @@ from ditto_application.builders import (
     BacktestRuntimeBuilder,
     PublishedStrategyRuntime,
 )
+from ditto_application.builders.service_factory import _data_window_start
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
@@ -980,3 +981,9 @@ class TestResumeMergesDeclarations:
         assert view.conversions == (conversion,)
         assert view.closed_day == "2022-06-29"
         assert view.settled_day == "2022-06-30"
+
+
+def test_data_window_start_clamps_to_data_baseline():
+    """票 local-043: lookback 回推不得早于数据基线(2013 纯 lookback)。"""
+    assert _data_window_start("2012-07-03") == "2013-01-01"
+    assert _data_window_start("2015-06-02") == "2015-06-02"
