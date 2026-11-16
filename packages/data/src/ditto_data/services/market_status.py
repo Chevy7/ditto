@@ -23,6 +23,7 @@ def stock_execution_bars(
     valuation_history: pl.DataFrame | None = None,
     limits_required_from: str | None = None,
     list_dates: pl.DataFrame | None = None,
+    status_coverage: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
     """
     Carry only a verified past close for a confirmed full-day suspension.
@@ -141,6 +142,7 @@ def stock_execution_bars(
         how="left",
         validate="1:1",
     )
+    joined = _fill_declared_status_gaps(joined, status_coverage)
     joined = _with_pre_listing(joined, list_dates)
     unknown = joined.filter(
         ~pl.col("_pre_listing")
@@ -172,6 +174,46 @@ def stock_execution_bars(
     if joined.filter(~pl.col("_pre_listing") & (pl.col("list_status") != "L")).height:
         raise ValueError("unsupported stock lifecycle state")
     return joined.sort(keys).drop("_pre_listing", "list_date", strict=False)
+
+
+def _fill_declared_status_gaps(
+    joined: pl.DataFrame, status_coverage: pl.DataFrame | None
+) -> pl.DataFrame:
+    """
+    票 local-043 第七层: 清单内覆盖前缺口段按「有 bar=有成交」合成非停牌.
+
+    合成行携带 synthesized:status-coverage-ruling 快照标识（证据身份可辨）；
+    清单外/coverage_from 起保持 unknown fail-closed。
+    """
+    if status_coverage is None or joined.is_empty():
+        return joined
+    marker = "synthesized:status-coverage-ruling"
+    gap = pl.col("is_suspended").is_null() & (
+        pl.col("trade_date") < pl.col("coverage_from").cast(pl.Date)
+    )
+    return (
+        joined.join(
+            status_coverage.unique(subset=["instrument_id"]),
+            on="instrument_id",
+            how="left",
+        )
+        .with_columns(
+            pl.when(gap)
+            .then(pl.lit(False))
+            .otherwise(pl.col("is_suspended"))
+            .alias("is_suspended"),
+            pl.when(gap).then(pl.lit(False)).otherwise(pl.col("is_st")).alias("is_st"),
+            pl.when(gap)
+            .then(pl.lit("L"))
+            .otherwise(pl.col("list_status"))
+            .alias("list_status"),
+            pl.when(gap)
+            .then(pl.lit(marker))
+            .otherwise(pl.col("status_source_snapshot_id"))
+            .alias("status_source_snapshot_id"),
+        )
+        .drop("coverage_from")
+    )
 
 
 def _drop_pre_listing_suspensions(

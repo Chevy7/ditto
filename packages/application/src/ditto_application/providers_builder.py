@@ -177,6 +177,9 @@ class AppBuilderFactory(Provider):
             evidence_layout=evidence_layout,
             # 票 local-027：dividend 缺 ex 行的裁决清单随数据源配置注入冻结。
             dividend_rulings=data_source_settings.dividend_distribution_rulings,
+            status_coverage_rulings=(
+                data_source_settings.stock_status_coverage_rulings
+            ),
             # 票 local-030：同事件经济变体裁决清单同路径注入。
             dividend_amount_rulings=data_source_settings.dividend_amount_rulings,
             # InstrumentService 满足 ClassificationReadFacade Protocol(其

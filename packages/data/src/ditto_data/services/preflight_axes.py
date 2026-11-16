@@ -68,6 +68,7 @@ def preflight_axes(
     *,
     trading_from: str | None = None,
     list_dates: pl.DataFrame | None = None,
+    status_coverage: dict[str, str] | None = None,
 ) -> dict[str, dict[str, object]]:
     """三轴计数与 top 定位样例；输入帧非空由 run_preflight 断言。"""
     bars_u = bars.select(_KEYS).unique(_KEYS)
@@ -76,6 +77,32 @@ def preflight_axes(
 
     unknown_raw = bars_u.join(status_u, on=_KEYS, how="anti")
     unknown, exempt_unknown = _drop_pre_listing(unknown_raw, list_dates)
+    synthesized = 0
+    if status_coverage and not unknown.is_empty():
+        # 票 local-043 第七层：清单内 coverage_from 前的格由引擎按「有 bar
+        # ⇒非停牌」合成——与 unknown 同判为非阻断，单列 synthesized 计数。
+        coverage_frame = pl.DataFrame(
+            {
+                "source_ticker": list(status_coverage),
+                "coverage_from": [
+                    date.fromisoformat(d) for d in status_coverage.values()
+                ],
+            }
+        )
+        synthesized = (
+            unknown.join(coverage_frame, on="source_ticker", how="semi")
+            .join(coverage_frame, on="source_ticker", how="left")
+            .filter(pl.col("trade_date") < pl.col("coverage_from"))
+            .height
+        )
+        unknown = (
+            unknown.join(coverage_frame, on="source_ticker", how="left")
+            .filter(
+                pl.col("coverage_from").is_null()
+                | (pl.col("trade_date") >= pl.col("coverage_from"))
+            )
+            .drop("coverage_from")
+        )
 
     non_suspended = status.filter(~pl.col("is_suspended")).select(_KEYS).unique(_KEYS)
     invalid_raw = bars_u.join(non_suspended, on=_KEYS, how="semi").join(
@@ -103,6 +130,7 @@ def preflight_axes(
             "cells": unknown.height,
             "tickers": unknown["source_ticker"].n_unique(),
             "pre_listing_exempt": exempt_unknown,
+            "synthesized": synthesized,
             "top": _top_offenders(unknown),
         },
         "axis_invalid_limits": {
@@ -122,7 +150,12 @@ def preflight_axes(
 
 
 def run_preflight(
-    state_root: Path, start: str, end: str, *, trading_from: str | None = None
+    state_root: Path,
+    start: str,
+    end: str,
+    *,
+    trading_from: str | None = None,
+    status_coverage: dict[str, str] | None = None,
 ) -> dict[str, object]:
     """只读装配真实根 payload 帧并跑三轴；任一输入帧为空即失败（防空洞结论）。"""
     meta = state_root / "metadata" / "metadata.sqlite"
@@ -231,6 +264,7 @@ def run_preflight(
         first_bars,
         trading_from=trading_from,
         list_dates=list_dates if list_dates.height else None,
+        status_coverage=status_coverage,
     )
     return {
         "window": {"start": start, "end": end, "trading_from": trading_from},

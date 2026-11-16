@@ -187,6 +187,8 @@ class FrozenHistoryProvider:
         self._primary_tickers: frozenset[str] = frozenset()
         # 票 local-043：交易窗起点（策略 start_date），lookback 段涨跌停容忍。
         self.execution_required_from: str | None = None
+        # 票 local-043 第七层：清单内 status 覆盖前缺口（ticker→coverage_from）。
+        self.status_coverage: dict[str, str] = {}
         # 票 local-002：大池数据集的帧句柄是 parquet lazy scan，小数据集与
         # 日历保持内存 DataFrame；消费者经 _frame_view 统一按查询收集。
         self._frames: dict[str, pl.DataFrame | pl.LazyFrame] = {}
@@ -1234,6 +1236,7 @@ class FrozenHistoryProvider:
                     valuation_history=valuation_history,
                     limits_required_from=self.execution_required_from,
                     list_dates=self._roster_list_dates(),
+                    status_coverage=self._status_coverage_frame(),
                 )
                 bars = cash_adjusted_suspension_marks(
                     bars,
@@ -1263,6 +1266,20 @@ class FrozenHistoryProvider:
         if bars["adj_factor"].null_count():
             raise AppBuilderError("missing frozen execution adjustment factors")
         return bars
+
+    def _status_coverage_frame(self) -> pl.DataFrame | None:
+        """票 local-043 第七层：清单内标的的 instrument 级 coverage_from 帧."""
+        rows = [
+            {"instrument_id": int(iid), "coverage_from": coverage}
+            for ticker, coverage in self.status_coverage.items()
+            if (iid := self._ticker_ids.get(ticker)) is not None
+        ]
+        if not rows:
+            return None
+        return pl.DataFrame(
+            rows,
+            schema={"instrument_id": pl.Int64, "coverage_from": pl.String},
+        )
 
     def _roster_list_dates(self) -> pl.DataFrame | None:
         """票 local-043 第六层：roster 挂牌日作 joined 检查的 per-instrument 下界."""

@@ -164,5 +164,5 @@ def test_run_preflight_raises_named_error_without_retained_snapshots(
     )
     con.commit()
     con.close()
-    with pytest.raises(ValueError, match="vacuous-green"):
+    with pytest.raises(ValueError, match="vacuous"):
         run_preflight(tmp_path, "2014-01-01", "2014-12-31")

@@ -9,6 +9,7 @@ from typing import cast
 import orjson
 import typer
 from ditto_application.queries.market import MarketQueryFacade
+from ditto_data.config import DataSourceSettings
 from ditto_data.services.preflight_axes import run_preflight
 from rich.console import Console
 from rich.table import Table
@@ -21,6 +22,7 @@ from ditto_apps.cli.utils.output import (
 )
 from ditto_apps.cli.utils.validation import validate_date_range
 from ditto_apps.models.market import to_bar_list
+from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts import create_query_context
 
 app = typer.Typer(help="行情数据查询")
@@ -155,7 +157,22 @@ def query_preflight(
         typer.echo("错误: 需要 --state-root 或 DITTO_STATE_ROOT", err=True)
         raise typer.Exit(1)
     validate_date_range(start_date, end_date)
-    report = run_preflight(root, start_date, end_date, trading_from=trading_from)
+    container = make_app_container()
+    try:
+        settings = container.get(DataSourceSettings)
+        status_coverage = {
+            ruling.source_ticker: ruling.coverage_from.isoformat()
+            for ruling in settings.stock_status_coverage_rulings
+        }
+    finally:
+        container.close()
+    report = run_preflight(
+        root,
+        start_date,
+        end_date,
+        trading_from=trading_from,
+        status_coverage=status_coverage or None,
+    )
     if json_output:
         typer.echo(orjson.dumps(report, option=orjson.OPT_INDENT_2).decode())
         return

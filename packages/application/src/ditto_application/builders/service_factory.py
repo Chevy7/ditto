@@ -29,6 +29,7 @@ from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.config.data_source import (
     DividendAmountRuling,
     DividendDistributionRuling,
+    StockStatusCoverageRuling,
 )
 from ditto_data.lineage import DataLineageRecorder
 from ditto_data.provider import BarQuery, DataProvider
@@ -630,6 +631,7 @@ class BacktestRuntimeBuilder:
         evidence_layout: ArtifactFileLayout | None = None,
         dividend_rulings: tuple[DividendDistributionRuling, ...] = (),
         dividend_amount_rulings: tuple[DividendAmountRuling, ...] = (),
+        status_coverage_rulings: tuple[StockStatusCoverageRuling, ...] = (),
     ) -> None:
         self._strategy_runtime_builder = strategy_runtime_builder
         self._metadata_service = metadata_service
@@ -642,6 +644,7 @@ class BacktestRuntimeBuilder:
         self._evidence_layout = evidence_layout
         self._dividend_rulings = dividend_rulings
         self._dividend_amount_rulings = dividend_amount_rulings
+        self._status_coverage_rulings = status_coverage_rulings
 
     def build_published_runtime(
         self,
@@ -1039,6 +1042,10 @@ class BacktestRuntimeBuilder:
             # 票 local-043：涨跌停 fail-closed 只约束交易窗；lookback 段源端
             # （迁码史/NEEQ 史）本就无 limit 行。
             historical_provider.execution_required_from = config.start_date
+            historical_provider.status_coverage = {
+                ruling.source_ticker: ruling.coverage_from.isoformat()
+                for ruling in self._status_coverage_rulings
+            }
             # 票 local-043 C2：迁码别名（旧码→同 instrument_id）扩市场 scope；
             # 成员/roster/财务仍按现码。
             code_rows = self._metadata_service.instrument.get_ticker_aliases(

@@ -213,3 +213,43 @@ def test_pre_listing_suspended_without_anchor_exempted_paired_with_probe() -> No
         list_dates=_list_dates([(iid, listed)]),
     )
     assert result.sort("trade_date")["close"].to_list() == [5.0, 6.0]
+
+
+def test_declared_status_gap_synthesizes_non_suspended_with_marker() -> None:
+    """票 local-043 第七层：清单内覆盖前缺口按「有 bar⇒非停牌」合成."""
+    iid = 1_004_820
+    gap_day, covered = date(2022, 6, 1), date(2023, 6, 1)
+    coverage = pl.DataFrame(
+        {"instrument_id": [iid], "coverage_from": ["2023-06-01"]},
+        schema={"instrument_id": pl.Int64, "coverage_from": pl.String},
+    )
+    result = stock_execution_bars(
+        _bars([(iid, gap_day, 5.0), (iid, covered, 6.0)]),
+        _status([(iid, covered, False, "")]),
+        _limits([(iid, gap_day), (iid, covered)]),
+        list_dates=_list_dates([(iid, date(2021, 11, 15))]),
+        limits_required_from="2022-01-01",
+        status_coverage=coverage,
+    )
+    gap_row = result.filter(pl.col("trade_date") == gap_day)
+    assert gap_row["is_suspended"].to_list() == [False]
+    assert gap_row["status_source_snapshot_id"].to_list() == [
+        "synthesized:status-coverage-ruling"
+    ]
+    assert gap_row["limit_up"].to_list() == [11.0]
+
+
+def test_status_gap_outside_declared_coverage_still_fails() -> None:
+    """coverage_from 起仍缺 status=fail-closed（清单不放松期外）."""
+    iid = 1_004_820
+    with pytest.raises(ValueError, match="unknown stock status"):
+        stock_execution_bars(
+            _bars([(iid, date(2023, 6, 2), 6.0)]),
+            _status([(iid, date(2023, 6, 1), False, "")]),
+            _limits([(iid, date(2023, 6, 2))]),
+            list_dates=_list_dates([(iid, date(2021, 11, 15))]),
+            status_coverage=pl.DataFrame(
+                {"instrument_id": [iid], "coverage_from": ["2023-06-01"]},
+                schema={"instrument_id": pl.Int64, "coverage_from": pl.String},
+            ),
+        )
