@@ -12,6 +12,7 @@ def stock_execution_bars(
     *,
     valuation_history: pl.DataFrame | None = None,
     limits_required_from: str | None = None,
+    list_dates: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
     """
     Carry only a verified past close for a confirmed full-day suspension.
@@ -127,8 +128,10 @@ def stock_execution_bars(
         how="left",
         validate="1:1",
     )
+    joined = _with_pre_listing(joined, list_dates)
     unknown = joined.filter(
-        pl.any_horizontal(
+        ~pl.col("_pre_listing")
+        & pl.any_horizontal(
             pl.col(column).is_null()
             for column in (
                 "is_suspended",
@@ -141,7 +144,8 @@ def stock_execution_bars(
     if not unknown.is_empty():
         raise ValueError(f"unknown stock status: {_locations(unknown)}")
     invalid_limits = joined.filter(
-        _limit_required_scope(limits_required_from)
+        ~pl.col("_pre_listing")
+        & _limit_required_scope(limits_required_from)
         & ~pl.col("is_suspended")
         & pl.any_horizontal(
             pl.col(column).is_null()
@@ -152,9 +156,30 @@ def stock_execution_bars(
         raise ValueError(
             "missing stock price limits: " + str(_locations(invalid_limits))
         )
-    if joined.filter(pl.col("list_status") != "L").height:
+    if joined.filter(~pl.col("_pre_listing") & (pl.col("list_status") != "L")).height:
         raise ValueError("unsupported stock lifecycle state")
-    return joined.sort(keys)
+    return joined.sort(keys).drop("_pre_listing", "list_date", strict=False)
+
+
+def _with_pre_listing(
+    joined: pl.DataFrame, list_dates: pl.DataFrame | None
+) -> pl.DataFrame:
+    """
+    票 local-043 第六层: 上市前行按 roster list_date 豁免检查.
+
+    上市前行(NEEQ 史)不是交易所挂牌事实(源端无 status/limits);
+    无 list_date 的标的保持全窗 fail-closed.
+    """
+    if list_dates is None:
+        return joined.with_columns(pl.lit(False).alias("_pre_listing"))
+    return joined.join(
+        list_dates.unique(subset=["instrument_id"]), on="instrument_id", how="left"
+    ).with_columns(
+        (
+            pl.col("list_date").is_not_null()
+            & (pl.col("trade_date") < pl.col("list_date"))
+        ).alias("_pre_listing")
+    )
 
 
 def _limit_required_scope(limits_required_from: str | None) -> pl.Expr:

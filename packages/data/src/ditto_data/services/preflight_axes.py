@@ -41,6 +41,23 @@ def _top_offenders(frame: pl.DataFrame, *, limit: int = 5) -> list[dict[str, obj
     ]
 
 
+def _drop_pre_listing(
+    frame: pl.DataFrame, list_dates: pl.DataFrame | None
+) -> tuple[pl.DataFrame, int]:
+    """第六层: 上市前行(NEEQ 史)不要求交易所执行事实, 与引擎门同步豁免."""
+    if list_dates is None or frame.is_empty():
+        return frame, 0
+    kept = (
+        frame.join(list_dates, on="source_ticker", how="left")
+        .filter(
+            pl.col("list_date").is_null()
+            | (pl.col("trade_date") >= pl.col("list_date"))
+        )
+        .drop("list_date")
+    )
+    return kept, frame.height - kept.height
+
+
 def preflight_axes(
     bars: pl.DataFrame,
     status: pl.DataFrame,
@@ -48,18 +65,21 @@ def preflight_axes(
     first_bars: pl.DataFrame,
     *,
     trading_from: str | None = None,
+    list_dates: pl.DataFrame | None = None,
 ) -> dict[str, dict[str, object]]:
     """三轴计数与 top 定位样例；输入帧非空由 run_preflight 断言。"""
     bars_u = bars.select(_KEYS).unique(_KEYS)
     status_u = status.select(_KEYS).unique(_KEYS)
     limits_u = limits.select(_KEYS).unique(_KEYS)
 
-    unknown = bars_u.join(status_u, on=_KEYS, how="anti")
+    unknown_raw = bars_u.join(status_u, on=_KEYS, how="anti")
+    unknown, exempt_unknown = _drop_pre_listing(unknown_raw, list_dates)
 
     non_suspended = status.filter(~pl.col("is_suspended")).select(_KEYS).unique(_KEYS)
-    invalid = bars_u.join(non_suspended, on=_KEYS, how="semi").join(
+    invalid_raw = bars_u.join(non_suspended, on=_KEYS, how="semi").join(
         limits_u, on=_KEYS, how="anti"
     )
+    invalid, exempt_invalid = _drop_pre_listing(invalid_raw, list_dates)
     if trading_from is not None:
         trading_mask = pl.col("trade_date") >= date.fromisoformat(trading_from)
         trading_cells = invalid.filter(trading_mask).height
@@ -67,7 +87,7 @@ def preflight_axes(
         trading_cells = invalid.height
 
     suspended = status.filter(pl.col("is_suspended")).select(_KEYS).unique(_KEYS)
-    no_anchor = (
+    no_anchor_raw = (
         suspended.join(bars_u, on=_KEYS, how="anti")
         .join(first_bars, on="source_ticker", how="left")
         .filter(
@@ -75,21 +95,25 @@ def preflight_axes(
             | (pl.col("first_bar") >= pl.col("trade_date"))
         )
     )
+    no_anchor, exempt_anchor = _drop_pre_listing(no_anchor_raw, list_dates)
     return {
         "axis_unknown_status": {
             "cells": unknown.height,
             "tickers": unknown["source_ticker"].n_unique(),
+            "pre_listing_exempt": exempt_unknown,
             "top": _top_offenders(unknown),
         },
         "axis_invalid_limits": {
             "trading_cells": trading_cells,
             "lookback_cells": invalid.height - trading_cells,
             "tickers": invalid["source_ticker"].n_unique(),
+            "pre_listing_exempt": exempt_invalid,
             "top": _top_offenders(invalid),
         },
         "axis_no_anchor": {
             "cells": no_anchor.height,
             "tickers": no_anchor["source_ticker"].n_unique(),
+            "pre_listing_exempt": exempt_anchor,
             "top": _top_offenders(no_anchor),
         },
     }
@@ -147,9 +171,30 @@ def run_preflight(
             .group_by("source_ticker")
             .agg(pl.col("trade_date").min().alias("first_bar"))
         )
+        suffix = {"SZSE": ".SZ", "SSE": ".SH", "BSE": ".BJ"}
+        list_dates = pl.DataFrame(
+            [
+                {
+                    "source_ticker": ticker + suffix.get(exchange, ""),
+                    "list_date": listed,
+                }
+                for ticker, exchange, listed in connection.execute(
+                    """SELECT ticker, exchange, list_date FROM instrument
+                       WHERE list_date IS NOT NULL"""
+                )
+            ],
+            schema={"source_ticker": pl.String, "list_date": pl.String},
+        ).with_columns(pl.col("list_date").str.to_date())
     finally:
         connection.close()
-    axes = preflight_axes(bars, status, limits, first_bars, trading_from=trading_from)
+    axes = preflight_axes(
+        bars,
+        status,
+        limits,
+        first_bars,
+        trading_from=trading_from,
+        list_dates=list_dates if list_dates.height else None,
+    )
     return {
         "window": {"start": start, "end": end, "trading_from": trading_from},
         "input_rows": {

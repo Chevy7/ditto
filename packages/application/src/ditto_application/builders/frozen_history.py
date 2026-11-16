@@ -1181,6 +1181,7 @@ class FrozenHistoryProvider:
                     self._range("stock_limit", query),
                     valuation_history=valuation_history,
                     limits_required_from=self.execution_required_from,
+                    list_dates=self._roster_list_dates(),
                 )
                 bars = cash_adjusted_suspension_marks(
                     bars,
@@ -1210,6 +1211,28 @@ class FrozenHistoryProvider:
         if bars["adj_factor"].null_count():
             raise AppBuilderError("missing frozen execution adjustment factors")
         return bars
+
+    def _roster_list_dates(self) -> pl.DataFrame | None:
+        """票 local-043 第六层：roster 挂牌日作 joined 检查的 per-instrument 下界."""
+        rows = [
+            {
+                "instrument_id": int(iid),
+                "list_date": str(row["list_date"]),
+            }
+            for row in self.roster
+            if row.get("list_date")
+            and str(row.get("asset_class", self._asset_class)) == self._asset_class
+            and (iid := self._ticker_ids.get(str(row["source_ticker"]))) is not None
+        ]
+        if not rows:
+            return None
+        return (
+            pl.DataFrame(
+                rows, schema={"instrument_id": pl.Int64, "list_date": pl.String}
+            )
+            .with_columns(pl.col("list_date").str.to_date())
+            .unique(subset=["instrument_id"])
+        )
 
     def _reject_post_exit_quotes(self, bars: pl.DataFrame, *, asset_class: str) -> None:
         """

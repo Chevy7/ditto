@@ -154,3 +154,40 @@ def test_trading_window_missing_limits_still_fails_closed() -> None:
             _limits([(iid, warmup)]),
             limits_required_from="2014-01-01",
         )
+
+
+def _list_dates(rows: list[tuple[int, date]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "instrument_id": [r[0] for r in rows],
+            "list_date": [r[1] for r in rows],
+        },
+        schema={"instrument_id": pl.Int64, "list_date": pl.Date},
+    )
+
+
+def test_pre_listing_rows_exempt_from_status_and_limit_checks() -> None:
+    """票 local-043 第六层: NEEQ 史(上市前 bars 无 status/limits)不要求交易所事实."""
+    iid = 1_005_149
+    neeq, listed = date(2015, 3, 18), date(2022, 10, 28)
+    result = stock_execution_bars(
+        _bars([(iid, neeq, 5.0), (iid, listed, 6.0)]),
+        _status([(iid, listed, False, "")]),
+        _limits([(iid, listed)]),
+        list_dates=_list_dates([(iid, date(2022, 10, 28))]),
+    )
+    assert result["close"].to_list() == [5.0, 6.0]
+    assert result.filter(pl.col("trade_date") == neeq)["limit_up"].to_list() == [None]
+
+
+def test_post_listing_missing_status_still_fails_closed() -> None:
+    """上市后行缺 status 仍 fail-closed(豁免只对 list_date 前)."""
+    iid = 1_005_149
+    pre, listed = date(2015, 3, 18), date(2022, 10, 28)
+    with pytest.raises(ValueError, match="unknown stock status"):
+        stock_execution_bars(
+            _bars([(iid, pre, 5.0), (iid, listed, 6.0)]),
+            _status([(iid, pre, False, "")]),
+            _limits([(iid, pre), (iid, listed)]),
+            list_dates=_list_dates([(iid, date(2022, 10, 28))]),
+        )
