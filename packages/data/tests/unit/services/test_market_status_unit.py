@@ -191,3 +191,12 @@ def test_post_listing_missing_status_still_fails_closed() -> None:
             _limits([(iid, pre), (iid, listed)]),
             list_dates=_list_dates([(iid, date(2022, 10, 28))]),
         )
+
+
+def test_effective_list_bound_clamps_bse_to_exchange_open() -> None:
+    """精选层史(2020-07 起)不是北交所挂牌事实, 钳到开市日 2021-11-15."""
+    from ditto_data.services.market_status import effective_list_bound
+
+    assert effective_list_bound("2020-07-27", "BSE") == "2021-11-15"
+    assert effective_list_bound("2022-10-28", "BSE") == "2022-10-28"
+    assert effective_list_bound("2014-01-02", "SZSE") == "2014-01-02"

@@ -28,7 +28,10 @@ from ditto_data.services.cash_dividends import (
     implemented_cash_dividends,
 )
 from ditto_data.services.market_adjustment import adjust_retained_bars
-from ditto_data.services.market_status import stock_execution_bars
+from ditto_data.services.market_status import (
+    effective_list_bound,
+    stock_execution_bars,
+)
 from ditto_data.services.market_types import AdjType
 from ditto_data.sources.etf_share_conversions import (
     ETF_SHARE_CONVERSION_RETAINED_REQUIRED_COLUMNS,
@@ -1217,7 +1220,9 @@ class FrozenHistoryProvider:
         rows = [
             {
                 "instrument_id": int(iid),
-                "list_date": str(row["list_date"]),
+                "list_date": effective_list_bound(
+                    str(row["list_date"]), str(row.get("exchange", ""))
+                ),
             }
             for row in self.roster
             if row.get("list_date")

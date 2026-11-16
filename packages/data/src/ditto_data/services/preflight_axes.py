@@ -19,6 +19,8 @@ from pathlib import Path
 
 import polars as pl
 
+from ditto_data.services.market_status import effective_list_bound
+
 _KEYS = ["source_ticker", "trade_date"]
 
 
@@ -176,7 +178,7 @@ def run_preflight(
             [
                 {
                     "source_ticker": ticker + suffix.get(exchange, ""),
-                    "list_date": listed,
+                    "list_date": effective_list_bound(str(listed), exchange),
                 }
                 for ticker, exchange, listed in connection.execute(
                     """SELECT ticker, exchange, list_date FROM instrument
