@@ -82,10 +82,31 @@
   成立。本层本可由正确探针预揭（同 local-044 立票动机），教训入
   local-044：探针必须断言输入帧非空。
 
+## 第六层收官实施（2026-11-16 晚，用户裁 A+B+C 全做）
+
+- **A 引擎**（97de66f2+336dfddb）：joined 检查按 roster list_date 作
+  per-instrument 下界（unknown/invalid_limits/lifecycle 三检查豁免上市前
+  行，无 list_date 保持全窗 fail-closed）+ BJ 标的钳到北交所开市日
+  2021-11-15（精选层史源端无 status/limits）；preflight 工具同语义。
+- **B 数据**：2016-08..2021 盘点出 **31 个整日洞**（calendar 分片陷阱后再
+  盘点；inventory 脚本自身踩空洞陷阱一次）按日 force 重采全落（~3-4k
+  行/日）；`backfill market status` 增加 `--force`（通道同 #575 limit）。
+- **C 迁码别名**（8507ac97）：源端实证 status 只回旧码（001914←000043、
+  302132←**300114 中航电测**——外部核验推翻成飞集成假设）、limit 双码并存、
+  bars relabel 现码。引擎：freeze(alias_ticker_ids) 只扩市场三数据集
+  scope，_range/锚前史改 instrument_id 键，_dedup_alias 同日双码保现码；
+  工具别名折叠。数据（真实根已授权，备份 data/backups/mapping-alias-
+  20261116/，PIT 窗不重叠）：000043.SZ→1000031 [..,2019-12-15]、001914
+  effective_from 2019-12-16；300114.SZ→1001791 [..,2025-02-16]、302132
+  effective_from 2025-02-17。幻影 instrument 1005577/1005578 留档不清理。
+- **C1 全窗 forced status 回补**（进行中）：~166 月 chunk 重拉替换
+  2026-10-10 vintage（旧码键/BSE 缺行形态）；limit force 排队。
+
 ## 验收
 
 - [x] 2013 段四数据集快照留存窗一致（status 13+limit 12 chunk 补齐）。
-- [x] 离线三轴探针归零（unknown_status=0 全窗 / invalid_limits=0 交易窗 /
-  无锚=0 宇宙内）——**2014+ 轴结论后被证伪（探针 bug），以第五层取证为准**。
-- [ ] status 2016-01..07 按日 force 重采落齐（141 日）+全窗正确探针归零。
-- [ ] #766 真跑越过 joined 检查与停牌估值锚门（第三次真跑待结局回填）。
+- [x] 2013 段三轴归零（unknown=0/交易窗 invalid=0/无锚=0）。
+- [x] status 2016-01..07 按日 force 重采落齐（141 日 0 失败）。
+- [ ] C1 全窗 forced status+limit 回补落齐 + 三轴复扫归零（预揭家族
+  全消）。
+- [ ] #766 真跑越过全部六层（第三次真跑待结局回填）。

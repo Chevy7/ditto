@@ -184,6 +184,7 @@ class FrozenHistoryProvider:
         self.participation: list[dict[str, object]] = []
         # 票 local-043 C2：迁码别名单（旧码→同 instrument_id 的市场 scope 扩张）。
         self._alias_tickers: frozenset[str] = frozenset()
+        self._primary_tickers: frozenset[str] = frozenset()
         # 票 local-043：交易窗起点（策略 start_date），lookback 段涨跌停容忍。
         self.execution_required_from: str | None = None
         # 票 local-002：大池数据集的帧句柄是 parquet lazy scan，小数据集与
@@ -511,6 +512,7 @@ class FrozenHistoryProvider:
         calendar_end: str | None = None,
         include_fundamentals: bool = False,
         alias_ticker_ids: dict[str, InstrumentId] | None = None,
+        primary_tickers: frozenset[str] | None = None,
     ) -> None:
         """Resolve catalog windows once, then verify and retain their exact bytes."""
         if set(self._frames) - {"calendar"}:
@@ -521,6 +523,7 @@ class FrozenHistoryProvider:
         # 票 local-043 C2：迁码别名只扩大市场数据集 scope（成员/roster/财务
         # 仍按现码），旧码 payload 行归并到同一 instrument_id。
         self._alias_tickers = frozenset(alias_ticker_ids or {})
+        self._primary_tickers = frozenset(primary_tickers or ())
         market_scope = {**ticker_ids, **(alias_ticker_ids or {})}
         self.members = tuple(ticker_ids)
         self.instrument_ids = tuple(int(iid) for iid in ticker_ids.values())
@@ -974,8 +977,16 @@ class FrozenHistoryProvider:
             or "instrument_id" not in names
         ):
             return frame
-        alias_last = pl.col("source_ticker").is_in(sorted(self._alias_tickers))
-        return frame.sort("instrument_id", "trade_date", alias_last).unique(
+        # 对抗轴 F2：偏好序=primary 现码 > 成员码 > 别名旧码——起点早于
+        # 迁码日时成员解析为旧码，去重仍须保留现码行。
+        rank = (
+            pl.when(pl.col("source_ticker").is_in(sorted(self._primary_tickers)))
+            .then(pl.lit(0))
+            .when(~pl.col("source_ticker").is_in(sorted(self._alias_tickers)))
+            .then(pl.lit(1))
+            .otherwise(pl.lit(2))
+        )
+        return frame.sort("instrument_id", "trade_date", rank).unique(
             subset=["instrument_id", "trade_date"],
             keep="first",
             maintain_order=True,

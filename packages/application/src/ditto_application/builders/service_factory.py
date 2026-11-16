@@ -1041,16 +1041,21 @@ class BacktestRuntimeBuilder:
             historical_provider.execution_required_from = config.start_date
             # 票 local-043 C2：迁码别名（旧码→同 instrument_id）扩市场 scope；
             # 成员/roster/财务仍按现码。
+            code_rows = self._metadata_service.instrument.get_ticker_aliases(
+                [int(iid) for iid in resolution.id_map.values()], source="tushare"
+            )
             alias_map = {
                 ticker: InstrumentId(iid)
-                for ticker, iid in self._metadata_service.instrument.get_ticker_aliases(
-                    [int(iid) for iid in resolution.id_map.values()], source="tushare"
-                ).items()
+                for ticker, iid, _primary in code_rows
                 if ticker not in resolution.id_map
             }
+            primary_codes = frozenset(
+                ticker for ticker, _iid, primary in code_rows if primary
+            )
             historical_provider.freeze(
                 ticker_ids=resolution.id_map,
                 alias_ticker_ids=alias_map or None,
+                primary_tickers=primary_codes or None,
                 asset_class=runtime.spec.asset_class,
                 start=data_start_date,
                 end=config.end_date,

@@ -453,17 +453,37 @@ class InstrumentReader:
 
     def get_ticker_aliases(
         self, instrument_ids: list[int], *, source: str
-    ) -> dict[str, int]:
-        """All provider codes ever mapped to these instruments (票 local-043 C2)."""
+    ) -> list[tuple[str, int, bool]]:
+        """
+        All provider codes ever mapped to these instruments (票 local-043 C2).
+
+        返回 (source_ticker, instrument_id, is_primary)；排除被他标的以
+        primary 占用的码（码回收 fail-closed 前置，对抗轴 F5）。
+        """
         if not instrument_ids:
-            return {}
+            return []
         placeholders = ",".join("?" for _ in instrument_ids)
         rows = self._client.fetchall(
-            f"""SELECT source_ticker, instrument_id FROM instrument_mapping
-                WHERE source = ? AND instrument_id IN ({placeholders})""",  # noqa: S608 - 仅占位符插值
+            f"""SELECT a.source_ticker, a.instrument_id, a.is_primary
+                FROM instrument_mapping a
+                WHERE a.source = ? AND a.instrument_id IN ({placeholders})
+                  AND NOT EXISTS (
+                    SELECT 1 FROM instrument_mapping p
+                    WHERE p.source = a.source
+                      AND p.source_ticker = a.source_ticker
+                      AND p.is_primary = 1
+                      AND p.instrument_id != a.instrument_id
+                  )""",  # noqa: S608 - 仅占位符插值
             [source, *instrument_ids],
         )
-        return {str(row["source_ticker"]): int(row["instrument_id"]) for row in rows}
+        return [
+            (
+                str(row["source_ticker"]),
+                int(row["instrument_id"]),
+                bool(row["is_primary"]),
+            )
+            for row in rows
+        ]
 
     def get_source_tickers(
         self,

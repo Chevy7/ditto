@@ -67,6 +67,7 @@ def status(
             "stock_status", start, end, parallel, include_complete=True
         )
         print_backfill_summary(result)
+        _raise_if_backfill_failed(result)
 
 
 # futures/index valuation (期货日线与指数估值, #658 批次4)

@@ -139,6 +139,10 @@ def run_preflight(
                 sql += " AND request_start <= ? AND request_end >= ?"
                 params += [end, start]
             uris = [row[0] for row in connection.execute(sql, params)]
+            if window and not uris:
+                raise ValueError(
+                    f"no retained {dataset} snapshots {start}..{end}; vacuous guard"
+                )
             row_window = (
                 (pl.col("trade_date") >= date.fromisoformat(start))
                 & (pl.col("trade_date") <= date.fromisoformat(end))
@@ -160,7 +164,14 @@ def run_preflight(
                    JOIN instrument_mapping p
                      ON p.instrument_id = a.instrument_id AND p.source = a.source
                    WHERE a.source = 'tushare' AND a.is_primary = 0
-                     AND p.is_primary = 1"""
+                     AND p.is_primary = 1
+                     AND NOT EXISTS (
+                       SELECT 1 FROM instrument_mapping q
+                       WHERE q.source = a.source
+                         AND q.source_ticker = p.source_ticker
+                         AND q.is_primary = 1
+                         AND q.instrument_id != a.instrument_id
+                     )"""
             )
         }
 

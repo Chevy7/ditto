@@ -684,7 +684,7 @@ class InstrumentService:
 
     def get_ticker_aliases(
         self, instrument_ids: list[int], *, source: str
-    ) -> dict[str, int]:
+    ) -> list[tuple[str, int, bool]]:
         """All provider codes ever mapped to these instruments (票 local-043 C2)."""
         return self._instrument_reader.get_ticker_aliases(instrument_ids, source=source)
 

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 from typing import cast
 
 import polars as pl
-from ditto_data.services.preflight_axes import preflight_axes
+import pytest
+from ditto_data.services.preflight_axes import preflight_axes, run_preflight
 
 
 def _bars(rows: list[tuple[str, date]]) -> pl.DataFrame:
@@ -123,3 +125,44 @@ def test_pre_listing_cells_exempted_with_count() -> None:
     assert report["axis_invalid_limits"]["trading_cells"] == 0
     assert report["axis_invalid_limits"]["lookback_cells"] == 0
     assert report["axis_invalid_limits"]["pre_listing_exempt"] == 1
+
+
+def test_no_anchor_exemption_matches_engine_gate(tmp_path: Path) -> None:
+    """对抗轴 F3 配对锚：同一上市前停牌无锚形态，两轴必须同判（都豁免）."""
+    bars = _bars([("920047.BJ", date(2021, 1, 4))])  # 停牌日无 bar=无锚形态
+    status = _status(
+        [("920047.BJ", date(2015, 3, 18), True), ("920047.BJ", date(2021, 1, 4), False)]
+    )
+    limits = _bars([("920047.BJ", date(2021, 1, 4))])
+    first = _first_bars([("920047.BJ", date(2021, 1, 4))])
+    listed = pl.DataFrame(
+        {"source_ticker": ["920047.BJ"], "list_date": [date(2020, 11, 24)]}
+    )
+    report = preflight_axes(bars, status, limits, first, list_dates=listed)
+    assert report["axis_no_anchor"]["cells"] == 0
+    assert report["axis_no_anchor"]["pre_listing_exempt"] == 1
+
+
+def test_run_preflight_raises_named_error_without_retained_snapshots(
+    tmp_path: Path,
+) -> None:
+    """对抗轴 F4：窗内零留存快照=命名 vacuous-green 错误，非裸列缺失."""
+    import sqlite3
+
+    meta_dir = tmp_path / "metadata"
+    meta_dir.mkdir()
+    con = sqlite3.connect(meta_dir / "metadata.sqlite")
+    con.execute(
+        "CREATE TABLE provider_snapshots (dataset_id TEXT, source TEXT, "
+        "request_start TEXT, request_end TEXT, payload_uri TEXT, "
+        "payload_retained INTEGER)"
+    )
+    con.execute(
+        "CREATE TABLE instrument_mapping (instrument_id INTEGER, source TEXT, "
+        "source_ticker TEXT, effective_from DATE, effective_to DATE, "
+        "is_primary BOOLEAN)"
+    )
+    con.commit()
+    con.close()
+    with pytest.raises(ValueError, match="vacuous-green"):
+        run_preflight(tmp_path, "2014-01-01", "2014-12-31")

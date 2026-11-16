@@ -901,13 +901,18 @@ def test_alias_scope_joins_old_code_status_and_dedups():
                     .alias("source_ticker")
                 ),
             )
-    # 同日 limit 增补一行旧码（双码并存形态）。
+    # 同日 limit 替换快照内双码并存（对抗轴复核：双码须在单一被选快照内
+    # 才真正命中去重路径，跨快照会被谱系二选一绕过）。
     limit_day = next(
         s
         for s in snapshots
         if s.dataset_id == "stock_limit" and s.request_start == day.isoformat()
     )
-    dual = contents[limit_day.snapshot_id].frame
+    original = contents[limit_day.snapshot_id].frame
+    extra_row = original.filter(pl.col("source_ticker") == current).with_columns(
+        pl.lit(old).alias("source_ticker")
+    )
+    dual_frame = pl.concat([original, extra_row], how="diagonal_relaxed")
     dual_snapshot = ProviderSnapshot.create(
         ProviderSnapshotDraft(
             dataset_id="stock_limit",
@@ -919,23 +924,15 @@ def test_alias_scope_joins_old_code_status_and_dedups():
             canonical_asset=DataAssetRef("stock_limit", "market"),
             request_parameters_hash="f" * 32,
             response_metadata=(),
-            row_count=dual.height,
+            row_count=dual_frame.height,
             payload_uri=f"limit-alias-{day.isoformat()}.parquet",
             payload_retained=True,
-            created_at=_RECEIPT,
+            created_at=_RECEIPT + timedelta(seconds=30),
         )
     )
     snapshots.append(dual_snapshot)
     contents[dual_snapshot.snapshot_id] = SnapshotContents(
-        dual_snapshot,
-        None,
-        _RECEIPT,
-        dual.with_columns(
-            pl.when(pl.col("source_ticker") == current)
-            .then(pl.lit(old))
-            .otherwise(pl.col("source_ticker"))
-            .alias("source_ticker")
-        ),
+        dual_snapshot, None, _RECEIPT + timedelta(seconds=30), dual_frame
     )
     provider = FrozenHistoryProvider(_reader(snapshots, contents), frozen_at=_RECEIPT)
     provider.freeze(
@@ -957,3 +954,63 @@ def test_alias_scope_joins_old_code_status_and_dedups():
     assert bars["trade_date"].n_unique() == 5
     # 双码日无重复行且 status 归并成功（未知状态门未炸）。
     assert bars.filter(pl.col("trade_date") == day)["limit_up"].to_list() == [11.0]
+
+
+def test_alias_dedup_prefers_primary_code_when_member_is_old_code():
+    """对抗轴 F2：起点早于迁码日时成员=旧码、别名=现码，去重仍保留现码行."""
+    snapshots, contents = _stock_catalog()
+    current, old = _TICKERS[0], "900001.SZ"
+    day = _DAYS[2]
+    limit_snapshot = next(
+        s
+        for s in snapshots
+        if s.dataset_id == "stock_limit" and s.request_start == day.isoformat()
+    )
+    # 同日双码 limit 行取可分辨值：现码 11.0（原始帧）、旧码 99.0。
+    base = contents[limit_snapshot.snapshot_id].frame
+    extra = base.filter(pl.col("source_ticker") == current).with_columns(
+        pl.lit(old).alias("source_ticker"), pl.lit(99.0).alias("up_limit")
+    )
+    merged = pl.concat([base, extra], how="diagonal_relaxed")
+    dual_snapshot = ProviderSnapshot.create(
+        ProviderSnapshotDraft(
+            dataset_id="stock_limit",
+            source="tushare",
+            request_start=day.isoformat(),
+            request_end=day.isoformat(),
+            schema_version="stock_limit.v1",
+            checksum="a" * 32,
+            canonical_asset=DataAssetRef("stock_limit", "market"),
+            request_parameters_hash="b" * 32,
+            response_metadata=(),
+            row_count=merged.height,
+            payload_uri=f"limit-f2-{day.isoformat()}.parquet",
+            payload_retained=True,
+            created_at=_RECEIPT + timedelta(seconds=31),
+        )
+    )
+    snapshots.append(dual_snapshot)
+    contents[dual_snapshot.snapshot_id] = SnapshotContents(
+        dual_snapshot, None, _RECEIPT + timedelta(seconds=31), merged
+    )
+    ids = dict(_IDS)
+    ids[old] = ids[current]
+    provider = FrozenHistoryProvider(_reader(snapshots, contents), frozen_at=_RECEIPT)
+    provider.freeze(
+        ticker_ids={old: _IDS[current]},  # 成员解析为旧码（起点早于迁码）
+        asset_class="stock",
+        start="2014-10-13",
+        end="2014-10-17",
+        alias_ticker_ids={current: _IDS[current]},
+        primary_tickers=frozenset({current}),
+    )
+    bars = provider.get_bars(
+        BarQuery(
+            instruments=(current,),
+            start="2014-10-13",
+            end="2014-10-17",
+            with_execution_state=True,
+        )
+    )
+    kept = bars.filter(pl.col("trade_date") == day)["limit_up"].to_list()
+    assert kept == [11.0]

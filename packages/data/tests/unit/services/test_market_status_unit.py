@@ -200,3 +200,16 @@ def test_effective_list_bound_clamps_bse_to_exchange_open() -> None:
     assert effective_list_bound("2020-07-27", "BSE") == "2021-11-15"
     assert effective_list_bound("2022-10-28", "BSE") == "2022-10-28"
     assert effective_list_bound("2014-01-02", "SZSE") == "2014-01-02"
+
+
+def test_pre_listing_suspended_without_anchor_exempted_paired_with_probe() -> None:
+    """对抗轴 F3：上市前停牌无锚行，引擎锚门与探针 no_anchor 轴同语义豁免."""
+    iid = 1_004_866
+    neeq, listed = date(2015, 3, 18), date(2020, 11, 24)
+    result = stock_execution_bars(
+        _bars([(iid, neeq, 5.0), (iid, listed, 6.0)]),
+        _status([(iid, neeq, True, ""), (iid, listed, False, "")]),
+        _limits([(iid, listed)]),
+        list_dates=_list_dates([(iid, listed)]),
+    )
+    assert result.sort("trade_date")["close"].to_list() == [5.0, 6.0]

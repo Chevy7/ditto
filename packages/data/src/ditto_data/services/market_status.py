@@ -67,8 +67,11 @@ def stock_execution_bars(
         if valuation_history is not None
         else bars
     )
-    missing = status.filter(pl.col("is_suspended")).join(
-        bars.select(keys), on=keys, how="anti"
+    missing = _drop_pre_listing_suspensions(
+        status.filter(pl.col("is_suspended")).join(
+            bars.select(keys), on=keys, how="anti"
+        ),
+        list_dates,
     )
     if not missing.is_empty():
         # 票 local-040：suspended ∧ 当日无 bar 一律按事实全天停牌估值。
@@ -169,6 +172,15 @@ def stock_execution_bars(
     if joined.filter(~pl.col("_pre_listing") & (pl.col("list_status") != "L")).height:
         raise ValueError("unsupported stock lifecycle state")
     return joined.sort(keys).drop("_pre_listing", "list_date", strict=False)
+
+
+def _drop_pre_listing_suspensions(
+    missing: pl.DataFrame, list_dates: pl.DataFrame | None
+) -> pl.DataFrame:
+    """对抗轴 F3: 停牌估值锚门与 joined 检查同一 list_date 下界豁免."""
+    if list_dates is None or missing.is_empty():
+        return missing
+    return _with_pre_listing(missing, list_dates).filter(~pl.col("_pre_listing"))
 
 
 def _with_pre_listing(
