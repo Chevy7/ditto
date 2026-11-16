@@ -1,0 +1,159 @@
+"""
+冻结窗三轴 pre-flight 探针（票 local-044）.
+
+payload 级复刻引擎 joined 门语义的近似预检（非引擎执行路径）：真跑前的
+分钟级数据面扫雷。窗口起点/数据面/门语义任一变更后必须全轴复扫
+（docs/engineering/testing.md 成本分层节）。三轴：
+
+1. unknown_status：bars 行无对应 status 行（引擎门=unknown stock status）；
+2. invalid_limits：非停牌 bars 行无 limit 行，按 trading_from 分计交易窗/
+   lookback（引擎 lookback 容忍语义，票 local-043）；
+3. no_anchor：suspended 且当日无 bar 且全库无更早 bar（票 local-041 族）。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import date
+from pathlib import Path
+
+import polars as pl
+
+_KEYS = ["source_ticker", "trade_date"]
+
+
+def _top_offenders(frame: pl.DataFrame, *, limit: int = 5) -> list[dict[str, object]]:
+    if frame.is_empty():
+        return []
+    rows = (
+        frame.group_by("source_ticker")
+        .agg(pl.len().alias("cells"), pl.col("trade_date").min().alias("first"))
+        .sort("cells", descending=True)
+        .head(limit)
+    )
+    return [
+        {
+            "ticker": row["source_ticker"],
+            "cells": row["cells"],
+            "first": row["first"].isoformat(),
+        }
+        for row in rows.iter_rows(named=True)
+    ]
+
+
+def preflight_axes(
+    bars: pl.DataFrame,
+    status: pl.DataFrame,
+    limits: pl.DataFrame,
+    first_bars: pl.DataFrame,
+    *,
+    trading_from: str | None = None,
+) -> dict[str, dict[str, object]]:
+    """三轴计数与 top 定位样例；输入帧非空由 run_preflight 断言。"""
+    bars_u = bars.select(_KEYS).unique(_KEYS)
+    status_u = status.select(_KEYS).unique(_KEYS)
+    limits_u = limits.select(_KEYS).unique(_KEYS)
+
+    unknown = bars_u.join(status_u, on=_KEYS, how="anti")
+
+    non_suspended = status.filter(~pl.col("is_suspended")).select(_KEYS).unique(_KEYS)
+    invalid = bars_u.join(non_suspended, on=_KEYS, how="semi").join(
+        limits_u, on=_KEYS, how="anti"
+    )
+    if trading_from is not None:
+        trading_mask = pl.col("trade_date") >= date.fromisoformat(trading_from)
+        trading_cells = invalid.filter(trading_mask).height
+    else:
+        trading_cells = invalid.height
+
+    suspended = status.filter(pl.col("is_suspended")).select(_KEYS).unique(_KEYS)
+    no_anchor = (
+        suspended.join(bars_u, on=_KEYS, how="anti")
+        .join(first_bars, on="source_ticker", how="left")
+        .filter(
+            pl.col("first_bar").is_null()
+            | (pl.col("first_bar") >= pl.col("trade_date"))
+        )
+    )
+    return {
+        "axis_unknown_status": {
+            "cells": unknown.height,
+            "tickers": unknown["source_ticker"].n_unique(),
+            "top": _top_offenders(unknown),
+        },
+        "axis_invalid_limits": {
+            "trading_cells": trading_cells,
+            "lookback_cells": invalid.height - trading_cells,
+            "tickers": invalid["source_ticker"].n_unique(),
+            "top": _top_offenders(invalid),
+        },
+        "axis_no_anchor": {
+            "cells": no_anchor.height,
+            "tickers": no_anchor["source_ticker"].n_unique(),
+            "top": _top_offenders(no_anchor),
+        },
+    }
+
+
+def run_preflight(
+    state_root: Path, start: str, end: str, *, trading_from: str | None = None
+) -> dict[str, object]:
+    """只读装配真实根 payload 帧并跑三轴；任一输入帧为空即失败（防空洞结论）。"""
+    meta = state_root / "metadata" / "metadata.sqlite"
+    connection = sqlite3.connect(f"file:{meta}?mode=ro", uri=True)
+    try:
+
+        def payloads(dataset: str, *, window: bool) -> pl.DataFrame:
+            sql = (
+                "SELECT payload_uri FROM provider_snapshots "
+                "WHERE dataset_id=? AND payload_retained=1"
+            )
+            params: list[object] = [dataset]
+            if window:
+                sql += " AND request_start <= ? AND request_end >= ?"
+                params += [end, start]
+            uris = [row[0] for row in connection.execute(sql, params)]
+            frames = [
+                pl.read_parquet(state_root / uri).filter(
+                    (pl.col("trade_date") >= date.fromisoformat(start))
+                    & (pl.col("trade_date") <= date.fromisoformat(end))
+                )
+                for uri in uris
+            ]
+            return pl.concat(frames) if frames else pl.DataFrame()
+
+        status = payloads("stock_status", window=True).select(
+            _KEYS[0], _KEYS[1], "is_suspended"
+        )
+        limits = payloads("stock_limit", window=True).select(_KEYS)
+        bars = payloads("stock_daily", window=True).select(_KEYS)
+        empty = [
+            name
+            for name, frame in (
+                ("stock_daily", bars),
+                ("stock_status", status),
+                ("stock_limit", limits),
+            )
+            if frame.is_empty()
+        ]
+        if empty:
+            raise ValueError(
+                f"empty payloads {empty} in {start}..{end}; vacuous-green guard"
+            )
+        first_bars = (
+            payloads("stock_daily", window=False)
+            .group_by("source_ticker")
+            .agg(pl.col("trade_date").min().alias("first_bar"))
+        )
+    finally:
+        connection.close()
+    axes = preflight_axes(bars, status, limits, first_bars, trading_from=trading_from)
+    return {
+        "window": {"start": start, "end": end, "trading_from": trading_from},
+        "input_rows": {
+            "stock_daily": bars.height,
+            "stock_status": status.height,
+            "stock_limit": limits.height,
+        },
+        **axes,
+    }
