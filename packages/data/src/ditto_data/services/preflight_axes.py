@@ -113,12 +113,14 @@ def run_preflight(
                 sql += " AND request_start <= ? AND request_end >= ?"
                 params += [end, start]
             uris = [row[0] for row in connection.execute(sql, params)]
+            row_window = (
+                (pl.col("trade_date") >= date.fromisoformat(start))
+                & (pl.col("trade_date") <= date.fromisoformat(end))
+                if window
+                else pl.lit(True)
+            )
             frames = [
-                pl.read_parquet(state_root / uri).filter(
-                    (pl.col("trade_date") >= date.fromisoformat(start))
-                    & (pl.col("trade_date") <= date.fromisoformat(end))
-                )
-                for uri in uris
+                pl.read_parquet(state_root / uri).filter(row_window) for uri in uris
             ]
             return pl.concat(frames) if frames else pl.DataFrame()
 
