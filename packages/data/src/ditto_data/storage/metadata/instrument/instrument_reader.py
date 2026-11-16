@@ -451,6 +451,20 @@ class InstrumentReader:
 
         return cast(str, row["source_ticker"]) if row else None
 
+    def get_ticker_aliases(
+        self, instrument_ids: list[int], *, source: str
+    ) -> dict[str, int]:
+        """All provider codes ever mapped to these instruments (票 local-043 C2)."""
+        if not instrument_ids:
+            return {}
+        placeholders = ",".join("?" for _ in instrument_ids)
+        rows = self._client.fetchall(
+            f"""SELECT source_ticker, instrument_id FROM instrument_mapping
+                WHERE source = ? AND instrument_id IN ({placeholders})""",  # noqa: S608 - 仅占位符插值
+            [source, *instrument_ids],
+        )
+        return {str(row["source_ticker"]): int(row["instrument_id"]) for row in rows}
+
     def get_source_tickers(
         self,
         instrument_id: int,

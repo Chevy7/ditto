@@ -150,11 +150,35 @@ def run_preflight(
             ]
             return pl.concat(frames) if frames else pl.DataFrame()
 
-        status = payloads("stock_status", window=True).select(
-            _KEYS[0], _KEYS[1], "is_suspended"
+        # 票 local-043 C2：迁码别名折叠——旧码行并到现码后再做三轴
+        # （与引擎 instrument 键语义对齐，否则迁码族永远假红）。
+        aliases = {
+            str(old_code): str(new_code)
+            for old_code, new_code in connection.execute(
+                """SELECT a.source_ticker, p.source_ticker
+                   FROM instrument_mapping a
+                   JOIN instrument_mapping p
+                     ON p.instrument_id = a.instrument_id AND p.source = a.source
+                   WHERE a.source = 'tushare' AND a.is_primary = 0
+                     AND p.is_primary = 1"""
+            )
+        }
+
+        def _collapse(frame: pl.DataFrame, *extra: str) -> pl.DataFrame:
+            if not aliases or frame.is_empty():
+                return frame
+            return frame.with_columns(
+                pl.col("source_ticker").str.replace_many(aliases)
+            ).unique(subset=[*_KEYS, *extra])
+
+        status = _collapse(
+            payloads("stock_status", window=True).select(
+                _KEYS[0], _KEYS[1], "is_suspended"
+            ),
+            "is_suspended",
         )
-        limits = payloads("stock_limit", window=True).select(_KEYS)
-        bars = payloads("stock_daily", window=True).select(_KEYS)
+        limits = _collapse(payloads("stock_limit", window=True).select(_KEYS))
+        bars = _collapse(payloads("stock_daily", window=True).select(_KEYS))
         empty = [
             name
             for name, frame in (
@@ -169,7 +193,7 @@ def run_preflight(
                 f"empty payloads {empty} in {start}..{end}; vacuous-green guard"
             )
         first_bars = (
-            payloads("stock_daily", window=False)
+            _collapse(payloads("stock_daily", window=False).select(_KEYS))
             .group_by("source_ticker")
             .agg(pl.col("trade_date").min().alias("first_bar"))
         )

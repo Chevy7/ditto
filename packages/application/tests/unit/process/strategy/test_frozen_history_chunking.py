@@ -872,3 +872,88 @@ def test_watermark_guard_is_baseline_relative(monkeypatch):
             start="2014-10-13",
             end="2014-10-17",
         )
+
+
+def test_alias_scope_joins_old_code_status_and_dedups():
+    """票 local-043 C2: 迁码别名扩市场 scope——旧码 status 行归并同 instrument.
+
+    场景（源端实证）：status 对迁码史只回旧码（001914/302132 族）、limit
+    同日双码并存；别名使旧码行入帧，双码日保留现码行（无 duplicate 守卫误炸）。
+    """
+    snapshots, contents = _stock_catalog()
+    current, old = _TICKERS[0], "900001.SZ"
+    day = _DAYS[2]
+    # 10-15 的 status 快照行改键为旧码（源端 status 不 relabel 的形态）。
+    for snapshot in snapshots:
+        if (
+            snapshot.dataset_id == "stock_status"
+            and snapshot.request_start == day.isoformat()
+        ):
+            frame = contents[snapshot.snapshot_id].frame
+            contents[snapshot.snapshot_id] = SnapshotContents(
+                snapshot,
+                contents[snapshot.snapshot_id].previous_snapshot_id,
+                contents[snapshot.snapshot_id].observed_at,
+                frame.with_columns(
+                    pl.when(pl.col("source_ticker") == current)
+                    .then(pl.lit(old))
+                    .otherwise(pl.col("source_ticker"))
+                    .alias("source_ticker")
+                ),
+            )
+    # 同日 limit 增补一行旧码（双码并存形态）。
+    limit_day = next(
+        s
+        for s in snapshots
+        if s.dataset_id == "stock_limit" and s.request_start == day.isoformat()
+    )
+    dual = contents[limit_day.snapshot_id].frame
+    dual_snapshot = ProviderSnapshot.create(
+        ProviderSnapshotDraft(
+            dataset_id="stock_limit",
+            source="tushare",
+            request_start=day.isoformat(),
+            request_end=day.isoformat(),
+            schema_version="stock_limit.v1",
+            checksum="e" * 32,
+            canonical_asset=DataAssetRef("stock_limit", "market"),
+            request_parameters_hash="f" * 32,
+            response_metadata=(),
+            row_count=dual.height,
+            payload_uri=f"limit-alias-{day.isoformat()}.parquet",
+            payload_retained=True,
+            created_at=_RECEIPT,
+        )
+    )
+    snapshots.append(dual_snapshot)
+    contents[dual_snapshot.snapshot_id] = SnapshotContents(
+        dual_snapshot,
+        None,
+        _RECEIPT,
+        dual.with_columns(
+            pl.when(pl.col("source_ticker") == current)
+            .then(pl.lit(old))
+            .otherwise(pl.col("source_ticker"))
+            .alias("source_ticker")
+        ),
+    )
+    provider = FrozenHistoryProvider(_reader(snapshots, contents), frozen_at=_RECEIPT)
+    provider.freeze(
+        ticker_ids=_IDS,
+        asset_class="stock",
+        start="2014-10-13",
+        end="2014-10-17",
+        alias_ticker_ids={old: _IDS[current]},
+    )
+    bars = provider.get_bars(
+        BarQuery(
+            instruments=(current,),
+            start="2014-10-13",
+            end="2014-10-17",
+            with_execution_state=True,
+        )
+    )
+    assert bars.height == 5
+    assert bars["trade_date"].n_unique() == 5
+    # 双码日无重复行且 status 归并成功（未知状态门未炸）。
+    assert bars.filter(pl.col("trade_date") == day)["limit_up"].to_list() == [11.0]
