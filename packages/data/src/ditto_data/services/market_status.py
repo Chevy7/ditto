@@ -161,6 +161,12 @@ def stock_execution_bars(
     invalid_limits = joined.filter(
         ~pl.col("_pre_listing")
         & _limit_required_scope(limits_required_from)
+        # 票 local-043：注册制新股前 5 交易日无涨跌幅——该段缺 limit 行
+        # 是制度事实（源端可不发行），null 不拒单是 precheck 既有正确行为。
+        & (
+            pl.col("no_limit_until").is_null()
+            | (pl.col("trade_date") > pl.col("no_limit_until"))
+        )
         & ~pl.col("is_suspended")
         & pl.any_horizontal(
             pl.col(column).is_null()
@@ -173,7 +179,9 @@ def stock_execution_bars(
         )
     if joined.filter(~pl.col("_pre_listing") & (pl.col("list_status") != "L")).height:
         raise ValueError("unsupported stock lifecycle state")
-    return joined.sort(keys).drop("_pre_listing", "list_date", strict=False)
+    return joined.sort(keys).drop(
+        "_pre_listing", "list_date", "no_limit_until", strict=False
+    )
 
 
 def _fill_declared_status_gaps(
@@ -235,10 +243,18 @@ def _with_pre_listing(
     无 list_date 的标的保持全窗 fail-closed.
     """
     if list_dates is None:
-        return joined.with_columns(pl.lit(False).alias("_pre_listing"))
-    return joined.join(
+        return joined.with_columns(
+            pl.lit(False).alias("_pre_listing"),
+            pl.lit(None, dtype=pl.Date).alias("no_limit_until"),
+        )
+    merged = joined.join(
         list_dates.unique(subset=["instrument_id"]), on="instrument_id", how="left"
-    ).with_columns(
+    )
+    if "no_limit_until" not in merged.columns:
+        merged = merged.with_columns(
+            pl.lit(None, dtype=pl.Date).alias("no_limit_until")
+        )
+    return merged.with_columns(
         (
             pl.col("list_date").is_not_null()
             & (pl.col("trade_date") < pl.col("list_date"))

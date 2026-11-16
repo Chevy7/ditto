@@ -128,6 +128,25 @@ def _conform_frame_schema(
         raise AppBuilderError(f"freeze spill schema conformance failed: {exc}") from exc
 
 
+def _registration_no_limit_until(ticker: str, list_date: str) -> str:
+    """
+    注册制新股前 5 交易日无涨跌幅（票 local-043）：该段源端可无 limit 行.
+
+    科创板（688）全期；创业板（300/301）2020-08-24 注册制起。
+    其余返回 9999-12-31 哨兵=永不豁免（列非空便于 join 一次成型）。
+    """
+    listed = date.fromisoformat(list_date)
+    band = listed + timedelta(days=7)
+    if ticker.startswith("688") and ticker.endswith(".SH"):
+        return band.isoformat()
+    if ticker.endswith(".SZ") and (
+        ticker.startswith("301")
+        or (ticker.startswith("300") and listed >= date(2020, 8, 24))
+    ):
+        return band.isoformat()
+    return "9999-12-31"
+
+
 def _no_rows(
     dataset: str,
     start: str | None,
@@ -1289,6 +1308,9 @@ class FrozenHistoryProvider:
                 "list_date": effective_list_bound(
                     str(row["list_date"]), str(row.get("exchange", ""))
                 ),
+                "no_limit_until": _registration_no_limit_until(
+                    str(row["source_ticker"]), str(row["list_date"])
+                ),
             }
             for row in self.roster
             if row.get("list_date")
@@ -1299,9 +1321,17 @@ class FrozenHistoryProvider:
             return None
         return (
             pl.DataFrame(
-                rows, schema={"instrument_id": pl.Int64, "list_date": pl.String}
+                rows,
+                schema={
+                    "instrument_id": pl.Int64,
+                    "list_date": pl.String,
+                    "no_limit_until": pl.String,
+                },
             )
-            .with_columns(pl.col("list_date").str.to_date())
+            .with_columns(
+                pl.col("list_date").str.to_date(),
+                pl.col("no_limit_until").str.to_date(),
+            )
             .unique(subset=["instrument_id"])
         )
 
