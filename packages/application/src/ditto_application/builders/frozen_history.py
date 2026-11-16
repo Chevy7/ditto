@@ -179,6 +179,8 @@ class FrozenHistoryProvider:
         self.roster: list[dict[str, object]] = []
         self.membership_intervals: list[dict[str, object]] = []
         self.participation: list[dict[str, object]] = []
+        # 票 local-043：交易窗起点（策略 start_date），lookback 段涨跌停容忍。
+        self.execution_required_from: str | None = None
         # 票 local-002：大池数据集的帧句柄是 parquet lazy scan，小数据集与
         # 日历保持内存 DataFrame；消费者经 _frame_view 统一按查询收集。
         self._frames: dict[str, pl.DataFrame | pl.LazyFrame] = {}
@@ -1178,6 +1180,7 @@ class FrozenHistoryProvider:
                     self._range("stock_status", query),
                     self._range("stock_limit", query),
                     valuation_history=valuation_history,
+                    limits_required_from=self.execution_required_from,
                 )
                 bars = cash_adjusted_suspension_marks(
                     bars,

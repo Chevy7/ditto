@@ -1,5 +1,7 @@
 """Join dated stock facts and retain explicit, non-trading suspension marks."""
 
+from datetime import date
+
 import polars as pl
 
 
@@ -9,6 +11,7 @@ def stock_execution_bars(
     limits: pl.DataFrame,
     *,
     valuation_history: pl.DataFrame | None = None,
+    limits_required_from: str | None = None,
 ) -> pl.DataFrame:
     """
     Carry only a verified past close for a confirmed full-day suspension.
@@ -138,7 +141,8 @@ def stock_execution_bars(
     if not unknown.is_empty():
         raise ValueError(f"unknown stock status: {_locations(unknown)}")
     invalid_limits = joined.filter(
-        ~pl.col("is_suspended")
+        _limit_required_scope(limits_required_from)
+        & ~pl.col("is_suspended")
         & pl.any_horizontal(
             pl.col(column).is_null()
             for column in ("limit_up", "limit_down", "limit_source_snapshot_id")
@@ -151,6 +155,13 @@ def stock_execution_bars(
     if joined.filter(pl.col("list_status") != "L").height:
         raise ValueError("unsupported stock lifecycle state")
     return joined.sort(keys)
+
+
+def _limit_required_scope(limits_required_from: str | None) -> pl.Expr:
+    """票 local-043: 涨跌停是执行日事实, lookback 段(迁码史/NEEQ 史源端无行)不要求."""
+    if limits_required_from is None:
+        return pl.lit(True)
+    return pl.col("trade_date") >= date.fromisoformat(limits_required_from)
 
 
 def _locations(frame: pl.DataFrame) -> list[dict[str, object]]:

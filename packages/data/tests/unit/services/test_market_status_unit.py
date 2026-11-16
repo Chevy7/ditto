@@ -127,3 +127,30 @@ def test_duplicate_status_rows_raise_named_error() -> None:
             twin,
             _limits([(iid, date(2026, 1, 15)), (iid, d1)]),
         )
+
+
+def test_lookback_rows_tolerate_missing_limits_before_required_from() -> None:
+    """票 local-043: lookback 段(迁码史/NEEQ 史)源端无 limit 行,不要求."""
+    iid = 1_000_031
+    warmup, trading = date(2013, 6, 3), date(2014, 1, 2)
+    result = stock_execution_bars(
+        _bars([(iid, warmup, 8.0), (iid, trading, 9.0)]),
+        _status([(iid, warmup, False, ""), (iid, trading, False, "")]),
+        _limits([(iid, trading)]),
+        limits_required_from="2014-01-01",
+    )
+    assert result["close"].to_list() == [8.0, 9.0]
+    assert result.filter(pl.col("trade_date") == warmup)["limit_up"].to_list() == [None]
+
+
+def test_trading_window_missing_limits_still_fails_closed() -> None:
+    """交易窗内缺 limit 仍 fail-closed(同一批 warmup 行不受影响)."""
+    iid = 1_000_031
+    warmup, trading = date(2013, 6, 3), date(2014, 1, 2)
+    with pytest.raises(ValueError, match="missing stock price limits"):
+        stock_execution_bars(
+            _bars([(iid, warmup, 8.0), (iid, trading, 9.0)]),
+            _status([(iid, warmup, False, ""), (iid, trading, False, "")]),
+            _limits([(iid, warmup)]),
+            limits_required_from="2014-01-01",
+        )

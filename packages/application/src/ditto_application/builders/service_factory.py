@@ -1036,6 +1036,9 @@ class BacktestRuntimeBuilder:
                     lag=config.knowledge_lag_days,
                 )
             )
+            # 票 local-043：涨跌停 fail-closed 只约束交易窗；lookback 段源端
+            # （迁码史/NEEQ 史）本就无 limit 行。
+            historical_provider.execution_required_from = config.start_date
             historical_provider.freeze(
                 ticker_ids=resolution.id_map,
                 asset_class=runtime.spec.asset_class,
