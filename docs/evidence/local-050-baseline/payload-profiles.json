@@ -1,0 +1,1022 @@
+[
+  {
+    "dataset": "stock_daily",
+    "snapshot_id": "snapshot:tushare:stock_daily:sha256:c2aedd062cc38afcf52e4af496ba9d121e2a268400cd9cb6de8cecab0f184156",
+    "artifact": {
+      "dataset_id": "stock_daily",
+      "source": "tushare",
+      "checksum": "65f37a05304d8c15345657a347822442",
+      "row_count": 127053,
+      "uri": "provider_payloads/tushare/stock_daily/65f37a05304d8c15345657a347822442.parquet",
+      "schema_fingerprint": "[[\"source_ticker\",\"String\"],[\"trade_date\",\"Date\"],[\"knowledge_date\",\"Date\"],[\"open\",\"Float64\"],[\"high\",\"Float64\"],[\"low\",\"Float64\"],[\"close\",\"Float64\"],[\"pre_close\",\"Float64\"],[\"volume\",\"Float64\"],[\"amount\",\"Float64\"],[\"pct_change\",\"Float64\"]]"
+    },
+    "file_sha256": "d64f1c611fd5fb427b94234a4447defa9f9afdf5bd4e121dac1e801262bc0762",
+    "file_bytes": 3822314,
+    "samples": [
+      {
+        "mode": "native",
+        "repeat": 0,
+        "elapsed_s": 0.00919470889493823,
+        "rows": 127053
+      },
+      {
+        "mode": "logical",
+        "repeat": 0,
+        "elapsed_s": 0.08203904097899795,
+        "rows": 127053
+      },
+      {
+        "mode": "bytes",
+        "repeat": 0,
+        "elapsed_s": 0.00957758305594325,
+        "rows": 127053
+      },
+      {
+        "mode": "bytes",
+        "repeat": 1,
+        "elapsed_s": 0.01034254184924066,
+        "rows": 127053
+      },
+      {
+        "mode": "logical",
+        "repeat": 1,
+        "elapsed_s": 0.08029587497003376,
+        "rows": 127053
+      },
+      {
+        "mode": "native",
+        "repeat": 1,
+        "elapsed_s": 0.006875292165204883,
+        "rows": 127053
+      },
+      {
+        "mode": "native",
+        "repeat": 2,
+        "elapsed_s": 0.00839891703799367,
+        "rows": 127053
+      },
+      {
+        "mode": "logical",
+        "repeat": 2,
+        "elapsed_s": 0.08304266701452434,
+        "rows": 127053
+      },
+      {
+        "mode": "bytes",
+        "repeat": 2,
+        "elapsed_s": 0.010461416095495224,
+        "rows": 127053
+      },
+      {
+        "mode": "bytes",
+        "repeat": 3,
+        "elapsed_s": 0.010582000017166138,
+        "rows": 127053
+      },
+      {
+        "mode": "logical",
+        "repeat": 3,
+        "elapsed_s": 0.08213633392006159,
+        "rows": 127053
+      },
+      {
+        "mode": "native",
+        "repeat": 3,
+        "elapsed_s": 0.00685837515629828,
+        "rows": 127053
+      },
+      {
+        "mode": "native",
+        "repeat": 4,
+        "elapsed_s": 0.008190082851797342,
+        "rows": 127053
+      },
+      {
+        "mode": "logical",
+        "repeat": 4,
+        "elapsed_s": 0.0801066670101136,
+        "rows": 127053
+      },
+      {
+        "mode": "bytes",
+        "repeat": 4,
+        "elapsed_s": 0.009613750036805868,
+        "rows": 127053
+      }
+    ],
+    "profile": [
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<method 'to_list' of 'builtins.PySeries' objects>",
+        "calls": 11,
+        "self_s": 0.037074123,
+        "cumulative_s": 0.037074123
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<orjson.dumps>",
+        "calls": 2,
+        "self_s": 0.025225417,
+        "cumulative_s": 0.025225417
+      },
+      {
+        "file": "provider_payload.py",
+        "line": 269,
+        "function": "_verify_artifact",
+        "calls": 1,
+        "self_s": 0.010367085,
+        "cumulative_s": 0.07347716700000001
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<method 'collect' of 'builtins.PyLazyFrame' objects>",
+        "calls": 1,
+        "self_s": 0.008054666,
+        "cumulative_s": 0.008054666
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method xxhash._xxhash.xxh3_128_hexdigest>",
+        "calls": 1,
+        "self_s": 0.000599417,
+        "cumulative_s": 0.000599417
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method _io.open>",
+        "calls": 1,
+        "self_s": 7.0709e-05,
+        "cumulative_s": 7.15e-05
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method posix.stat>",
+        "calls": 1,
+        "self_s": 5.5e-05,
+        "cumulative_s": 5.5958e-05
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method posix.lstat>",
+        "calls": 12,
+        "self_s": 5.3961e-05,
+        "cumulative_s": 5.3961e-05
+      },
+      {
+        "file": "checksum.py",
+        "line": 30,
+        "function": "from_dataframe",
+        "calls": 1,
+        "self_s": 3.8082000000000006e-05,
+        "cumulative_s": 0.06309933300000001
+      },
+      {
+        "file": "frame.py",
+        "line": 1818,
+        "function": "to_dict",
+        "calls": 1,
+        "self_s": 3.3541e-05,
+        "cumulative_s": 0.037198833
+      },
+      {
+        "file": "deprecation.py",
+        "line": 127,
+        "function": "wrapper",
+        "calls": 4,
+        "self_s": 2.3166e-05,
+        "cumulative_s": 0.0082015
+      },
+      {
+        "file": "wrap.py",
+        "line": 20,
+        "function": "wrap_s",
+        "calls": 11,
+        "self_s": 1.9916e-05,
+        "cumulative_s": 3.7833e-05
+      }
+    ]
+  },
+  {
+    "dataset": "stock_status",
+    "snapshot_id": "snapshot:tushare:stock_status:sha256:7eb1f604f09b241b27dd924382bfc2fa7699e5b556629a921557aeb0a0292ffb",
+    "artifact": {
+      "dataset_id": "stock_status",
+      "source": "tushare",
+      "checksum": "82abec2344adec012a258b3aa1ff5ff6",
+      "row_count": 127322,
+      "uri": "provider_payloads/tushare/stock_status/82abec2344adec012a258b3aa1ff5ff6.parquet",
+      "schema_fingerprint": "[[\"source_ticker\",\"String\"],[\"trade_date\",\"Date\"],[\"is_suspended\",\"Boolean\"],[\"suspend_timing\",\"String\"],[\"is_st\",\"Boolean\"],[\"st_type\",\"String\"],[\"list_status\",\"String\"]]"
+    },
+    "file_sha256": "237557d0a683f797ee1dfe389027239643c9e4d47269366aa60b8c0a471aad45",
+    "file_bytes": 250571,
+    "samples": [
+      {
+        "mode": "native",
+        "repeat": 0,
+        "elapsed_s": 0.00247766706161201,
+        "rows": 127322
+      },
+      {
+        "mode": "logical",
+        "repeat": 0,
+        "elapsed_s": 0.02977783395908773,
+        "rows": 127322
+      },
+      {
+        "mode": "bytes",
+        "repeat": 0,
+        "elapsed_s": 0.001947375014424324,
+        "rows": 127322
+      },
+      {
+        "mode": "bytes",
+        "repeat": 1,
+        "elapsed_s": 0.001697917003184557,
+        "rows": 127322
+      },
+      {
+        "mode": "logical",
+        "repeat": 1,
+        "elapsed_s": 0.0297027500346303,
+        "rows": 127322
+      },
+      {
+        "mode": "native",
+        "repeat": 1,
+        "elapsed_s": 0.0013647498562932014,
+        "rows": 127322
+      },
+      {
+        "mode": "native",
+        "repeat": 2,
+        "elapsed_s": 0.0021209169644862413,
+        "rows": 127322
+      },
+      {
+        "mode": "logical",
+        "repeat": 2,
+        "elapsed_s": 0.029505083803087473,
+        "rows": 127322
+      },
+      {
+        "mode": "bytes",
+        "repeat": 2,
+        "elapsed_s": 0.0014169591013342142,
+        "rows": 127322
+      },
+      {
+        "mode": "bytes",
+        "repeat": 3,
+        "elapsed_s": 0.0024449171032756567,
+        "rows": 127322
+      },
+      {
+        "mode": "logical",
+        "repeat": 3,
+        "elapsed_s": 0.03002900001592934,
+        "rows": 127322
+      },
+      {
+        "mode": "native",
+        "repeat": 3,
+        "elapsed_s": 0.00149125000461936,
+        "rows": 127322
+      },
+      {
+        "mode": "native",
+        "repeat": 4,
+        "elapsed_s": 0.0031492498237639666,
+        "rows": 127322
+      },
+      {
+        "mode": "logical",
+        "repeat": 4,
+        "elapsed_s": 0.029333834070712328,
+        "rows": 127322
+      },
+      {
+        "mode": "bytes",
+        "repeat": 4,
+        "elapsed_s": 0.0018296248745173216,
+        "rows": 127322
+      }
+    ],
+    "profile": [
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<method 'to_list' of 'builtins.PySeries' objects>",
+        "calls": 7,
+        "self_s": 0.017654667000000002,
+        "cumulative_s": 0.017654667000000002
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<orjson.dumps>",
+        "calls": 2,
+        "self_s": 0.006938167,
+        "cumulative_s": 0.006938167
+      },
+      {
+        "file": "provider_payload.py",
+        "line": 269,
+        "function": "_verify_artifact",
+        "calls": 1,
+        "self_s": 0.002195917,
+        "cumulative_s": 0.027313125
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<method 'collect' of 'builtins.PyLazyFrame' objects>",
+        "calls": 1,
+        "self_s": 0.0014962500000000002,
+        "cumulative_s": 0.0014962500000000002
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method xxhash._xxhash.xxh3_128_hexdigest>",
+        "calls": 1,
+        "self_s": 0.000361916,
+        "cumulative_s": 0.000361916
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method _io.open>",
+        "calls": 1,
+        "self_s": 0.0001045,
+        "cumulative_s": 0.000104833
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method posix.lstat>",
+        "calls": 12,
+        "self_s": 6.2625e-05,
+        "cumulative_s": 6.2625e-05
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method posix.stat>",
+        "calls": 1,
+        "self_s": 4.5083e-05,
+        "cumulative_s": 4.5958e-05
+      },
+      {
+        "file": "frame.py",
+        "line": 1818,
+        "function": "to_dict",
+        "calls": 1,
+        "self_s": 2.7956e-05,
+        "cumulative_s": 0.017763
+      },
+      {
+        "file": "checksum.py",
+        "line": 30,
+        "function": "from_dataframe",
+        "calls": 1,
+        "self_s": 2.175e-05,
+        "cumulative_s": 0.025106416000000003
+      },
+      {
+        "file": "deprecation.py",
+        "line": 127,
+        "function": "wrapper",
+        "calls": 4,
+        "self_s": 2.0877e-05,
+        "cumulative_s": 0.001667667
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<method 'disable' of '_lsprof.Profiler' objects>",
+        "calls": 1,
+        "self_s": 1.9334e-05,
+        "cumulative_s": 1.9334e-05
+      }
+    ]
+  },
+  {
+    "dataset": "income_statement",
+    "snapshot_id": "snapshot:tushare:income_statement:sha256:eefb4b817716559b7305b118920412459b1bd94395f6b62b6136c246196740ba",
+    "artifact": {
+      "dataset_id": "income_statement",
+      "source": "tushare",
+      "checksum": "ac4d676a6b74d1e31fead2e1e0404048",
+      "row_count": 50002,
+      "uri": "provider_payloads/tushare/income_statement/ac4d676a6b74d1e31fead2e1e0404048.parquet",
+      "schema_fingerprint": "[[\"source_ticker\",\"String\"],[\"report_date\",\"Date\"],[\"knowledge_date\",\"Date\"],[\"revenue\",\"Float64\"],[\"operating_revenue\",\"Float64\"],[\"operating_profit\",\"Float64\"],[\"net_profit\",\"Float64\"],[\"eps\",\"Float64\"],[\"operate_cost\",\"Float64\"],[\"sale_exp\",\"Float64\"],[\"admin_exp\",\"Float64\"],[\"fin_exp\",\"Float64\"],[\"rd_exp\",\"Float64\"],[\"total_profit\",\"Float64\"],[\"income_tax\",\"Float64\"],[\"diluted_eps\",\"Float64\"],[\"effective_from\",\"Date\"],[\"effective_to\",\"Date\"]]"
+    },
+    "file_sha256": "41b196f472a328e2f931f8bf3dcecd54dcccd12ee58f39d5d849620aaff43a46",
+    "file_bytes": 3315878,
+    "samples": [
+      {
+        "mode": "native",
+        "repeat": 0,
+        "elapsed_s": 0.006554000079631805,
+        "rows": 50002
+      },
+      {
+        "mode": "logical",
+        "repeat": 0,
+        "elapsed_s": 0.052170125069096684,
+        "rows": 50002
+      },
+      {
+        "mode": "bytes",
+        "repeat": 0,
+        "elapsed_s": 0.01018070918507874,
+        "rows": 50002
+      },
+      {
+        "mode": "bytes",
+        "repeat": 1,
+        "elapsed_s": 0.009113915963098407,
+        "rows": 50002
+      },
+      {
+        "mode": "logical",
+        "repeat": 1,
+        "elapsed_s": 0.05004683299921453,
+        "rows": 50002
+      },
+      {
+        "mode": "native",
+        "repeat": 1,
+        "elapsed_s": 0.006374875083565712,
+        "rows": 50002
+      },
+      {
+        "mode": "native",
+        "repeat": 2,
+        "elapsed_s": 0.007645584177225828,
+        "rows": 50002
+      },
+      {
+        "mode": "logical",
+        "repeat": 2,
+        "elapsed_s": 0.05084029189310968,
+        "rows": 50002
+      },
+      {
+        "mode": "bytes",
+        "repeat": 2,
+        "elapsed_s": 0.00961454096250236,
+        "rows": 50002
+      },
+      {
+        "mode": "bytes",
+        "repeat": 3,
+        "elapsed_s": 0.008783834055066109,
+        "rows": 50002
+      },
+      {
+        "mode": "logical",
+        "repeat": 3,
+        "elapsed_s": 0.049930542008951306,
+        "rows": 50002
+      },
+      {
+        "mode": "native",
+        "repeat": 3,
+        "elapsed_s": 0.006438833894208074,
+        "rows": 50002
+      },
+      {
+        "mode": "native",
+        "repeat": 4,
+        "elapsed_s": 0.007377124857157469,
+        "rows": 50002
+      },
+      {
+        "mode": "logical",
+        "repeat": 4,
+        "elapsed_s": 0.050830624997615814,
+        "rows": 50002
+      },
+      {
+        "mode": "bytes",
+        "repeat": 4,
+        "elapsed_s": 0.008762666024267673,
+        "rows": 50002
+      }
+    ],
+    "profile": [
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<method 'to_list' of 'builtins.PySeries' objects>",
+        "calls": 18,
+        "self_s": 0.021713877000000003,
+        "cumulative_s": 0.021713877000000003
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<orjson.dumps>",
+        "calls": 2,
+        "self_s": 0.015517333000000001,
+        "cumulative_s": 0.015517333000000001
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<method 'collect' of 'builtins.PyLazyFrame' objects>",
+        "calls": 1,
+        "self_s": 0.007921792,
+        "cumulative_s": 0.007921792
+      },
+      {
+        "file": "provider_payload.py",
+        "line": 269,
+        "function": "_verify_artifact",
+        "calls": 1,
+        "self_s": 0.004391751,
+        "cumulative_s": 0.042292500000000004
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method xxhash._xxhash.xxh3_128_hexdigest>",
+        "calls": 1,
+        "self_s": 0.00043704100000000005,
+        "cumulative_s": 0.00043704100000000005
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method _io.open>",
+        "calls": 1,
+        "self_s": 8.749900000000001e-05,
+        "cumulative_s": 8.816600000000001e-05
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method posix.stat>",
+        "calls": 1,
+        "self_s": 6.4167e-05,
+        "cumulative_s": 6.5542e-05
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method posix.lstat>",
+        "calls": 12,
+        "self_s": 5.4002e-05,
+        "cumulative_s": 5.4002e-05
+      },
+      {
+        "file": "frame.py",
+        "line": 1818,
+        "function": "to_dict",
+        "calls": 1,
+        "self_s": 4.5584e-05,
+        "cumulative_s": 0.021885875000000003
+      },
+      {
+        "file": "deprecation.py",
+        "line": 127,
+        "function": "wrapper",
+        "calls": 4,
+        "self_s": 3.0667e-05,
+        "cumulative_s": 0.008150667
+      },
+      {
+        "file": "frame.py",
+        "line": 12207,
+        "function": "iter_columns",
+        "calls": 19,
+        "self_s": 2.8536000000000003e-05,
+        "cumulative_s": 7.8372e-05
+      },
+      {
+        "file": "checksum.py",
+        "line": 30,
+        "function": "from_dataframe",
+        "calls": 1,
+        "self_s": 2.3918e-05,
+        "cumulative_s": 0.037893083
+      }
+    ]
+  },
+  {
+    "dataset": "balance_sheet",
+    "snapshot_id": "snapshot:tushare:balance_sheet:sha256:efbeee6a5d5d08be815552430eeb75264605096b6eb496ad9c97f64d24b4f980",
+    "artifact": {
+      "dataset_id": "balance_sheet",
+      "source": "tushare",
+      "checksum": "99caf66a6837d3b5047aad8af143b28a",
+      "row_count": 49356,
+      "uri": "provider_payloads/tushare/balance_sheet/99caf66a6837d3b5047aad8af143b28a.parquet",
+      "schema_fingerprint": "[[\"source_ticker\",\"String\"],[\"report_date\",\"Date\"],[\"knowledge_date\",\"Date\"],[\"total_assets\",\"Float64\"],[\"total_liabilities\",\"Float64\"],[\"net_assets\",\"Float64\"],[\"current_assets\",\"Float64\"],[\"current_liabilities\",\"Float64\"],[\"inventory\",\"Float64\"],[\"fixed_assets\",\"Float64\"],[\"cash_equivalents\",\"Float64\"],[\"accounts_receivable\",\"Float64\"],[\"short_term_debt\",\"Float64\"],[\"long_term_debt\",\"Float64\"],[\"money_cap\",\"Float64\"],[\"total_share\",\"Float64\"],[\"effective_from\",\"Date\"],[\"effective_to\",\"Date\"]]"
+    },
+    "file_sha256": "6eb143062f2f508e92004d26fc87fb701b91ad5bc3fb8b6b433895dac64f8785",
+    "file_bytes": 2486704,
+    "samples": [
+      {
+        "mode": "native",
+        "repeat": 0,
+        "elapsed_s": 0.00406862492673099,
+        "rows": 49356
+      },
+      {
+        "mode": "logical",
+        "repeat": 0,
+        "elapsed_s": 0.04081699997186661,
+        "rows": 49356
+      },
+      {
+        "mode": "bytes",
+        "repeat": 0,
+        "elapsed_s": 0.006559040863066912,
+        "rows": 49356
+      },
+      {
+        "mode": "bytes",
+        "repeat": 1,
+        "elapsed_s": 0.005774792050942779,
+        "rows": 49356
+      },
+      {
+        "mode": "logical",
+        "repeat": 1,
+        "elapsed_s": 0.04309779196046293,
+        "rows": 49356
+      },
+      {
+        "mode": "native",
+        "repeat": 1,
+        "elapsed_s": 0.0045566249173134565,
+        "rows": 49356
+      },
+      {
+        "mode": "native",
+        "repeat": 2,
+        "elapsed_s": 0.004093334078788757,
+        "rows": 49356
+      },
+      {
+        "mode": "logical",
+        "repeat": 2,
+        "elapsed_s": 0.04172412492334843,
+        "rows": 49356
+      },
+      {
+        "mode": "bytes",
+        "repeat": 2,
+        "elapsed_s": 0.005621541058644652,
+        "rows": 49356
+      },
+      {
+        "mode": "bytes",
+        "repeat": 3,
+        "elapsed_s": 0.007070209132507443,
+        "rows": 49356
+      },
+      {
+        "mode": "logical",
+        "repeat": 3,
+        "elapsed_s": 0.04049729206599295,
+        "rows": 49356
+      },
+      {
+        "mode": "native",
+        "repeat": 3,
+        "elapsed_s": 0.004337749909609556,
+        "rows": 49356
+      },
+      {
+        "mode": "native",
+        "repeat": 4,
+        "elapsed_s": 0.0052442909218370914,
+        "rows": 49356
+      },
+      {
+        "mode": "logical",
+        "repeat": 4,
+        "elapsed_s": 0.0400116250384599,
+        "rows": 49356
+      },
+      {
+        "mode": "bytes",
+        "repeat": 4,
+        "elapsed_s": 0.005871250061318278,
+        "rows": 49356
+      }
+    ],
+    "profile": [
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<method 'to_list' of 'builtins.PySeries' objects>",
+        "calls": 18,
+        "self_s": 0.019996668000000002,
+        "cumulative_s": 0.019996668000000002
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<orjson.dumps>",
+        "calls": 2,
+        "self_s": 0.011822167000000001,
+        "cumulative_s": 0.011822167000000001
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<method 'collect' of 'builtins.PyLazyFrame' objects>",
+        "calls": 1,
+        "self_s": 0.0047897090000000005,
+        "cumulative_s": 0.0047897090000000005
+      },
+      {
+        "file": "provider_payload.py",
+        "line": 269,
+        "function": "_verify_artifact",
+        "calls": 1,
+        "self_s": 0.0036442930000000003,
+        "cumulative_s": 0.036553375
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method xxhash._xxhash.xxh3_128_hexdigest>",
+        "calls": 1,
+        "self_s": 0.000886375,
+        "cumulative_s": 0.000886375
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method _io.open>",
+        "calls": 1,
+        "self_s": 8.3416e-05,
+        "cumulative_s": 8.383300000000001e-05
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method posix.stat>",
+        "calls": 1,
+        "self_s": 7.350000000000001e-05,
+        "cumulative_s": 7.450000000000001e-05
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method posix.lstat>",
+        "calls": 12,
+        "self_s": 7.2001e-05,
+        "cumulative_s": 7.2001e-05
+      },
+      {
+        "file": "frame.py",
+        "line": 1818,
+        "function": "to_dict",
+        "calls": 1,
+        "self_s": 3.4205e-05,
+        "cumulative_s": 0.020120500000000003
+      },
+      {
+        "file": "checksum.py",
+        "line": 30,
+        "function": "from_dataframe",
+        "calls": 1,
+        "self_s": 3.0709e-05,
+        "cumulative_s": 0.032899916
+      },
+      {
+        "file": "deprecation.py",
+        "line": 127,
+        "function": "wrapper",
+        "calls": 4,
+        "self_s": 2.054e-05,
+        "cumulative_s": 0.004954666
+      },
+      {
+        "file": "_local.py",
+        "line": 117,
+        "function": "__init__",
+        "calls": 10,
+        "self_s": 1.9876e-05,
+        "cumulative_s": 2.85e-05
+      }
+    ]
+  },
+  {
+    "dataset": "etf_dividend",
+    "snapshot_id": "snapshot:tushare:etf_dividend:sha256:681fdb8f7557c0f2de574b052a8ecfffbebdf287f0a1e5c988862e456ec65dd6",
+    "artifact": {
+      "dataset_id": "etf_dividend",
+      "source": "tushare",
+      "checksum": "60270bf71964604fc78a97f02a4ccbed",
+      "row_count": 18,
+      "uri": "provider_payloads/tushare/etf_dividend/60270bf71964604fc78a97f02a4ccbed.parquet",
+      "schema_fingerprint": "[[\"source_ticker\",\"String\"],[\"ex_dividend_date\",\"Date\"],[\"knowledge_date\",\"Date\"],[\"dividend_per_share\",\"Float64\"],[\"dividend_yield\",\"Float64\"],[\"div_proc\",\"String\"],[\"gross_dividend_per_share\",\"Float64\"],[\"record_date\",\"Date\"],[\"pay_date\",\"Date\"],[\"implementation_date\",\"Date\"],[\"report_date\",\"Date\"],[\"share_listing_date\",\"Date\"],[\"stock_dividend_ratio\",\"Float64\"],[\"bonus_ratio\",\"Float64\"],[\"capitalization_ratio\",\"Float64\"],[\"taxable_share_income\",\"Float64\"],[\"share_tax_basis\",\"String\"],[\"share_tax_knowledge_date\",\"Date\"],[\"effective_from\",\"Date\"],[\"effective_to\",\"Date\"]]"
+    },
+    "file_sha256": "1d3f6f7de2e80179d1a485aa9952f4d1bdbbbc45f2691db7d707cee3645d4d6b",
+    "file_bytes": 7632,
+    "samples": [
+      {
+        "mode": "native",
+        "repeat": 0,
+        "elapsed_s": 0.0007215829100459814,
+        "rows": 18
+      },
+      {
+        "mode": "logical",
+        "repeat": 0,
+        "elapsed_s": 0.0007573338225483894,
+        "rows": 18
+      },
+      {
+        "mode": "bytes",
+        "repeat": 0,
+        "elapsed_s": 0.001298333052545786,
+        "rows": 18
+      },
+      {
+        "mode": "bytes",
+        "repeat": 1,
+        "elapsed_s": 0.0006039999425411224,
+        "rows": 18
+      },
+      {
+        "mode": "logical",
+        "repeat": 1,
+        "elapsed_s": 0.000642457976937294,
+        "rows": 18
+      },
+      {
+        "mode": "native",
+        "repeat": 1,
+        "elapsed_s": 0.0003032078966498375,
+        "rows": 18
+      },
+      {
+        "mode": "native",
+        "repeat": 2,
+        "elapsed_s": 0.0002884578425437212,
+        "rows": 18
+      },
+      {
+        "mode": "logical",
+        "repeat": 2,
+        "elapsed_s": 0.0006531248800456524,
+        "rows": 18
+      },
+      {
+        "mode": "bytes",
+        "repeat": 2,
+        "elapsed_s": 0.00032770889811217785,
+        "rows": 18
+      },
+      {
+        "mode": "bytes",
+        "repeat": 3,
+        "elapsed_s": 0.00035641714930534363,
+        "rows": 18
+      },
+      {
+        "mode": "logical",
+        "repeat": 3,
+        "elapsed_s": 0.0005093340296298265,
+        "rows": 18
+      },
+      {
+        "mode": "native",
+        "repeat": 3,
+        "elapsed_s": 0.0003355001099407673,
+        "rows": 18
+      },
+      {
+        "mode": "native",
+        "repeat": 4,
+        "elapsed_s": 0.0003646670375019312,
+        "rows": 18
+      },
+      {
+        "mode": "logical",
+        "repeat": 4,
+        "elapsed_s": 0.0005839590448886156,
+        "rows": 18
+      },
+      {
+        "mode": "bytes",
+        "repeat": 4,
+        "elapsed_s": 0.00026183295994997025,
+        "rows": 18
+      }
+    ],
+    "profile": [
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<method 'collect' of 'builtins.PyLazyFrame' objects>",
+        "calls": 1,
+        "self_s": 0.000259417,
+        "cumulative_s": 0.000259417
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method posix.lstat>",
+        "calls": 12,
+        "self_s": 3.0208000000000003e-05,
+        "cumulative_s": 3.0208000000000003e-05
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<built-in method _io.open>",
+        "calls": 1,
+        "self_s": 2.2208e-05,
+        "cumulative_s": 2.2667e-05
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<method 'to_list' of 'builtins.PySeries' objects>",
+        "calls": 20,
+        "self_s": 1.7001000000000002e-05,
+        "cumulative_s": 1.7001000000000002e-05
+      },
+      {
+        "file": "schema.py",
+        "line": 117,
+        "function": "__init__",
+        "calls": 1,
+        "self_s": 1.2e-05,
+        "cumulative_s": 1.95e-05
+      },
+      {
+        "file": "<frozen posixpath>",
+        "line": 388,
+        "function": "realpath",
+        "calls": 1,
+        "self_s": 1.1875e-05,
+        "cumulative_s": 6.3e-05
+      },
+      {
+        "file": "_local.py",
+        "line": 117,
+        "function": "__init__",
+        "calls": 10,
+        "self_s": 1.1745e-05,
+        "cumulative_s": 1.7706e-05
+      },
+      {
+        "file": "frame.py",
+        "line": 1818,
+        "function": "to_dict",
+        "calls": 1,
+        "self_s": 1.1083e-05,
+        "cumulative_s": 6.1042e-05
+      },
+      {
+        "file": "deprecation.py",
+        "line": 127,
+        "function": "wrapper",
+        "calls": 4,
+        "self_s": 9.668000000000001e-06,
+        "cumulative_s": 0.000327584
+      },
+      {
+        "file": "_local.py",
+        "line": 257,
+        "function": "_parse_path",
+        "calls": 3,
+        "self_s": 9.629e-06,
+        "cumulative_s": 1.6125000000000002e-05
+      },
+      {
+        "file": "~",
+        "line": 0,
+        "function": "<method 'disable' of '_lsprof.Profiler' objects>",
+        "calls": 1,
+        "self_s": 9.5e-06,
+        "cumulative_s": 9.5e-06
+      },
+      {
+        "file": "provider_payload.py",
+        "line": 37,
+        "function": "schema_fingerprint",
+        "calls": 1,
+        "self_s": 9.254e-06,
+        "cumulative_s": 4.1125000000000004e-05
+      }
+    ]
+  }
+]

@@ -1,0 +1,231 @@
+{
+  "datasets": {
+    "prices": {
+      "files": [
+        "/Users/chevy/Desktop/code/ditto/data/market/stock/bars/2013.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/stock/bars/2014.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/stock/bars/2015.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/stock/bars/2016.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/stock/bars/2017.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/stock/bars/2018.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/stock/bars/2019.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/stock/bars/2020.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/stock/bars/2021.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/stock/bars/2022.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/stock/bars/2023.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/stock/bars/2024.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/stock/bars/2025.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/stock/bars/2026.parquet"
+      ],
+      "date_column": "trade_date",
+      "entity_column": "instrument_id",
+      "sort": [
+        "trade_date",
+        "instrument_id"
+      ]
+    },
+    "etf_prices": {
+      "files": [
+        "/Users/chevy/Desktop/code/ditto/data/market/etf/bars/2013.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/etf/bars/2014.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/etf/bars/2015.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/etf/bars/2016.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/etf/bars/2017.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/etf/bars/2018.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/etf/bars/2019.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/etf/bars/2020.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/etf/bars/2021.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/etf/bars/2022.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/etf/bars/2023.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/etf/bars/2024.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/etf/bars/2025.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/market/etf/bars/2026.parquet"
+      ],
+      "date_column": "trade_date",
+      "entity_column": "instrument_id",
+      "sort": [
+        "trade_date",
+        "instrument_id"
+      ]
+    },
+    "income_statement": {
+      "files": [
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/00e4b57b756c4962570443ffd1dbf424.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/02a9358397f6f9ae074da448f17e0803.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/06d6c5480db339d4d9215367c042f647.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/0c3c9123b19fe519f4f87d4106b998b8.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/0c7f568dc4f09debf62b15310a0815bf.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/0e6ed0354370b45713aa12cd1f17bcbb.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/17f791b9b3950e54fe622e13cfab5f41.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/193667919214e652483c96805ad2a542.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/19a66ad1e74bfbe05392652d5a63fe3a.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/1c33f564f68d682f34825b08ee8e9e0d.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/1e5a1a779b337bbddafada70396f141f.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/200d598f422e396f5c418068b846cd6a.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/263b81c86b5b8552a50574d805d50002.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/2b8f0834bfbfdadcd7310eebec683ae7.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/2c0a29b186e515a69b99f224d6e468c1.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/2cb845bfbcf36e7db12f28193887825c.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/2f86e0634c572430ca77b6828735bf6a.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/320aaf367aaaa24cffeb580211ba6216.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/3698cad2062d841a06cc82f3b090aac2.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/38296e156ff1d8a1a0e3258487e0bd26.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/3a283d05831e745320228fdbfb973a1f.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/3acef828ae479ece2cc66a486dfbe5f2.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/3b0efb2a5d86b93e42b508e2a700c540.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/3f2fb560d3804e7a4f3a9fb936adc3a2.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/477e4f108e82340f704b8ede21b6b19b.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/4c7704cf5a9b826ad1f280e6e8b5a903.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/4dbf3542165f304edb544030d46e6911.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/51de5aeb47d86a8d6aa15132a4b364d3.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/569b4b9b696e0c55cba56ae9bfe99965.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/5bc97b70302042042557946e674a618e.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/68a4b201e70c6109a898e52521d68c5c.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/70428a03b8cef8541bdc2d1f929d1803.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/75ba0dc8a06efc665333c7bb63adf708.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/76cefa84df923ae3331ffbeb1ec2fca9.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/7b3da837e498c55941f783f023a9858b.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/7d4da901ece1c42042a9529e702bce70.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/7d65362e64f184a5b0766e6a4996c92d.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/7dabfc48ef2069f3438cf3c187fcbb11.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/7db1a9ae4257b531f25d3284a3a18406.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/8615840c4e3479cbd05dce1a108da695.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/8daa6270edabd2c8c7533f0096d368a6.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/8f91f78c4e47410f9950f496374e59df.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/94035657b1a83ddc8dc91cc9b10cbefe.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/95289771d6178f8849473e8e5468c7f1.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/96ed9eabf02f878082250d3c22deb647.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/984c0a2cbcc332841c5221f724aa9d0e.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/98a58e1ce27c6687cd1d859c430c30e2.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/9a8c7f15ff2aa00b90f496c3e4632916.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/9ff001498aa28021cec6e26753d5a9b2.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/a0c8af56761f5faaa1f6692e728e9b23.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/a4431d9c7f3b7ff189ee15481d34d2f6.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/a640170e69c0aa642f3161d696e86712.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/a941af8aaae07cae684c03796239b2c4.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/ac4d676a6b74d1e31fead2e1e0404048.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/bf008fc0b4caf3d2bff5acf1dd98d476.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/c0c46259f42308eab167c8abc913f1fd.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/c40c09fc885a878e52e618b3f8be6985.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/c426ec9d29f94a487a1b393b0f54e9e4.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/c6381a04952c3d1dc70640ae7dfea66d.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/d02bad476129a5601c383d025a52c86a.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/d2fd507f50594420406c3b111520328d.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/d8038cabc1dfdd0fb8bcd79f0dddec15.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/d9c3dd36300d1d1b5ee57da6795c2b74.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/e54bd6a969c8b27db670915fb57f2ccc.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/e7ed319faeb5563d6819fecdea79178f.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/f3c88c91d7784ffc80143615d53efa2a.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/f76e698705e7114c8cb5ef0df9b38209.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/fd61dc3862e5e26383f49055c0dcf7ad.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/income_statement/ff98350c701c533f25a7a735ebb7469f.parquet"
+      ],
+      "date_column": "knowledge_date",
+      "entity_column": "source_ticker",
+      "sort": [
+        "knowledge_date",
+        "source_ticker"
+      ]
+    },
+    "etf_dividend": {
+      "files": [
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/0abd552fea519d6de8e03694b4bcf5b6.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/168ab9cdca7b6809d3ad04d988a33cb3.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/17c76c87e632690da3338c4b53fa7f39.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/24cacafb2c82636417dc2104ab5cd651.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/565a28eb1a4213ff4556063071fc41a9.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/5c932a38753ccba5aceea54682a13d17.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/60270bf71964604fc78a97f02a4ccbed.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/6ced23375ef30cdea87af5cd5c9aae33.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/6ea8dd12237fceca5034595664d3b185.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/7aff4c85c5f619a75ab7aeb612a855d7.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/7b3a0d38bdb2003d63a67724f743a2a2.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/8128b83859a1f9756bf62c85d7ef1bf9.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/9a08d0ca413e55e68f4c8ea41041a243.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/b6a7680fba6a731d31b0249ca6a07a0f.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/b81d452c697217007298d39dd2aafc7d.parquet",
+        "/Users/chevy/Desktop/code/ditto/data/provider_payloads/tushare/etf_dividend/f8ae1c36586e8738b34132afc6eb50b4.parquet"
+      ],
+      "date_column": "ex_dividend_date",
+      "entity_column": "source_ticker",
+      "sort": [
+        "ex_dividend_date",
+        "source_ticker"
+      ]
+    }
+  },
+  "queries": {
+    "prices_full": {
+      "dataset": "prices",
+      "load_start": "2013-01-01",
+      "end": "2026-11-16"
+    },
+    "prices_short": {
+      "dataset": "prices",
+      "load_start": "2026-09-01",
+      "end": "2026-10-31",
+      "columns": [
+        "instrument_id",
+        "trade_date",
+        "close"
+      ],
+      "members": [
+        1000001
+      ]
+    },
+    "etf_prices_full": {
+      "dataset": "etf_prices",
+      "load_start": "2013-01-01",
+      "end": "2026-11-16"
+    },
+    "etf_prices_short": {
+      "dataset": "etf_prices",
+      "load_start": "2026-09-01",
+      "end": "2026-10-31",
+      "columns": [
+        "instrument_id",
+        "trade_date",
+        "close"
+      ],
+      "members": [
+        2001562
+      ]
+    },
+    "income_statement_full": {
+      "dataset": "income_statement",
+      "load_start": "2013-01-01",
+      "end": "2026-11-16"
+    },
+    "income_statement_short": {
+      "dataset": "income_statement",
+      "load_start": "2026-09-01",
+      "end": "2026-10-31",
+      "columns": [
+        "source_ticker",
+        "knowledge_date",
+        "revenue"
+      ],
+      "members": [
+        "000001.SZ"
+      ]
+    },
+    "etf_dividend_full": {
+      "dataset": "etf_dividend",
+      "load_start": "2013-01-01",
+      "end": "2026-11-16"
+    },
+    "etf_dividend_short": {
+      "dataset": "etf_dividend",
+      "load_start": "2026-09-01",
+      "end": "2026-10-31",
+      "columns": [
+        "source_ticker",
+        "ex_dividend_date",
+        "dividend_per_share"
+      ],
+      "members": [
+        "510050.SH"
+      ]
+    }
+  }
+}

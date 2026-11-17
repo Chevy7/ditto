@@ -1,0 +1,140 @@
+# local-050：迭代 0 首批装载基线
+
+2026-11-17。规格：[local-050](../734-local-handoff/local-tickets/local-050.md)。
+基线代码 `5a9098532385a54b958099681a89888cdd68c308`，分支 `codex/local-050-baseline`。
+**本批是可复跑的物理布局与完整性实验；尚未实现发布目录或替换回测消费链，迭代 0 尚未完成。**
+用户在实施中明确不承担旧方案兼容、旧产物和多版本历史保留成本；以票面新增裁决为准。
+
+## 本批结论
+
+- 年分区暂作首版候选：本次所有非空装载样本均满足票面相对时间预算，年布局文件更少，
+  全窗略快；月布局把股票短窗完整校验读取从 33.49 MB 降到 6.26 MB。最终布局仍须经
+  发布数据、P1 和单日更新验收，不能从这次纯装载实验推导整个产品已达标。
+- 首次消费可采用 `read_bytes → SHA-256 → scan_parquet(同一 bytes) → collect`。
+  哈希与解析固定同一字节对象，避免校验路径后重新打开文件；完整校验开销已纳入时间。
+  不需要先增加一个缓存系统：本次首次完整校验耗时也低于同进程重复装载预算。
+  先按请求持有物化输入；只有正式消费证据显示有必要时才增加有界跨请求缓存。
+- 现有 payload 逻辑校验的主要成本是 Python 列表转换和 JSON 序列化。
+  规范数据的逻辑认证应在发布阶段做，运行侧不重新计算整帧逻辑摘要。
+- 未上线项目直接替换旧调用方；保留当前完成版本与在途输入的安全性、PIT 业务修订证据，
+  不实施旧接口双轨兼容、历史运行环境恢复或长期历史产物引用管理。
+
+## 输入、身份与测量条件
+
+Apple M1 / 8 逻辑核 / 16 GiB RAM，macOS 26.6.2，Python 3.13.14，Polars 1.43.2，
+`POLARS_MAX_THREADS=4`。代码/脚本/uv.lock 摘要在 [逐次测量](load-measurements.json)。
+数据与实测均在独立 worktree；真实根仅只读，不下载、不写账本、不清理旧数据。
+已有 Prefect 常驻服务未停，OS 文件缓存未控制。**新进程不等于冷磁盘**。
+
+原始路径见 [capture-config.json](capture-config.json)；按数组顺序读取每个文件一次，
+复制到 `.cache/local-050/layout-1/inputs/<dataset>/<index>.parquet` 后固定；
+[输入清单](input-manifest.json) 的 `files` 保存这些固定副本的 SHA-256/字节数，
+`layouts` 保存实验年/月文件摘要、行数、范围和 schema。测量清单 SHA-256 为
+`47584c1972197cb82aa4e3015e64fb5384c8572b106ea40a40dc5a82784fd15f`。
+清单的 `source_config_sha256` 记录首次准备配置；随后只将 ETF 短窗成员从无事件的
+510050.SH 改为有事件的 510180.SH，实际测量以清单内 `queries` 为准。
+
+| 数据 | 固定输入 | 行数 | 性质与边界 |
+| --- | --- | ---: | --- |
+| 股票日线 | 2013–2026 年文件，14 个 | 13,084,716 | 当前 canonical 字节副本；不是已发布的 PIT 规范版本 |
+| ETF 日线 | 2013–2026 年文件，14 个 | 1,638,167 | 同上；不是含公司行为的完整 ETF 策略输入 |
+| income_statement | 69 个留存 payload | 1,064,964 | 保留重复/修订行，不做最终值裁决，也不认证历史可知性 |
+| ETF 分红 | 16 个不同内容 payload | 126 | 只测事件物理装载；全窗内 102 行，不代表 102 个独立事件 |
+
+实验仅按声明日期排序/分区，旧字段缺失以 null 对齐，不做业务标准化、身份重映射、
+去重、覆盖证明或源许可升级。`etf_dividend` 旧载荷存在 20/22 列差异；这里的 null
+对齐只使 I/O 实验保留原行，不建立产品兼容机制。
+
+全窗读取 2013-01-01…2026-11-16（包括 2013 准备窗）；短窗读取
+2026-09-01…2026-10-31、一个成员、身份/日期/值三列。短窗行数依次 38/38/16/2。
+这个显式窗口仅测试物理裁剪，**不是已经证明策略所需 warmup 或披露前历史完整**。
+
+## 装载结果
+
+每种数据 × 全/短窗 × 年/月 × direct/verified/reuse 各五次，共 240 个新进程样本；
+每轮反转模式顺序。direct 是原生 Polars 文件扫描，verified 先读完整固定字节并校验，
+两者在计时内均 `collect`；计时和 RSS 采样后对结果逐值/类型/顺序比较，失败即中止。
+reuse 只计已验证物化帧的 `clone`，首次加载时间另列；不声称它是已交付的产品缓存。
+五次样本只报中位数和极差，不报 p95。
+
+下表为中位秒；原始每次值、中位数、最小/最大值和 RSS 全部保留在 JSON。
+
+| 工作负载 | 年：direct / verified | 月：direct / verified | 年/月验证读取 MB |
+| --- | ---: | ---: | ---: |
+| 股票全窗宽表 | 0.3459 / 0.5582 | 0.3603 / 0.5745 | 348.87 / 353.29 |
+| 股票短窗窄列单成员 | 0.0036 / 0.0247 | 0.0035 / 0.0069 | 33.49 / 6.26 |
+| ETF 全窗宽表 | 0.0469 / 0.0701 | 0.0623 / 0.0888 | 39.58 / 43.78 |
+| ETF 短窗窄列单成员 | 0.0033 / 0.0076 | 0.0028 / 0.0041 | 7.90 / 1.59 |
+| 财报全窗宽表 | 0.0273 / 0.0379 | 0.0405 / 0.0517 | 17.94 / 20.04 |
+| 财报短窗窄列单成员 | 0.0030 / 0.0046 | 0.0031 / 0.0030 | 3.00 / 0.53 |
+| ETF 分红全窗 | 0.0029 / 0.0044 | 0.0064 / 0.0057 | 0.108 / 0.317 |
+| ETF 分红短窗 | 0.0031 / 0.0024 | 0.0024 / 0.0024 | 0.008 / 0.007 |
+
+股票全窗 verified 最大 RSS 约 1.84 GiB；这是单数据集进程高水位，不能作为组合输入、
+因子或引擎的内存预算。目录绑定只测实验 JSON 清单，尚无正式目录 p95 证据。
+
+`verified_read_bytes` 是实际 `read_bytes()` 得到的字节总数；`selected_file_bytes`
+是选中文件尺寸。原生 Rust scanner 的实际读取字节、物理磁盘字节未被仪表捕获，
+以 `null` 表示，不能拿文件尺寸冒充实际 I/O。完整文件哈希要求读全选中文件：
+日期分区减少读取字节，列/成员下推减少解析/物化，**不声称完整校验仍有列级磁盘裁剪**。
+正式消费者要在同等输入与缓存条件下补齐 P0/P1 和 I/O 证据。
+
+## 重排与热点
+
+同一固定输入完整重做实验年/月布局三次，墙钟 14.545 / 13.504 / 14.158 秒，
+中位 14.158 秒、极差 1.041 秒；每次所有分区 SHA-256、行数和范围与第一次相同。
+[逐次布局结果](layout-rebuilds.json) 单列各数据集写入+校验时间。
+这仅包括复制、读取、排序、重分区和 round-trip 校验，**不是 raw→规范发布全量构建**，
+不据此宣布十五分钟构建或五分钟日更目标已通过。
+
+现有 `FilesystemProviderPayloadStore.read_payload` 的五轮对照如下。每类固定选择
+本次只读 catalog 中行数最多的一份非空 payload，复制字节及 `.schema` 后再测；
+snapshot ID、输入 SHA-256、实际行数、逐次值和单次 cProfile 热点见
+[payload-profiles.json](payload-profiles.json)。这些是读取局部 profile，不是全冻结占比。
+
+| payload | 行数 | 原生读取 / 现有逻辑校验 / 固定字节校验（中位秒） |
+| --- | ---: | ---: |
+| stock_daily | 127,053 | 0.0082 / 0.0820 / 0.0103 |
+| stock_status | 127,322 | 0.0021 / 0.0297 / 0.0018 |
+| income_statement | 50,002 | 0.0066 / 0.0508 / 0.0091 |
+| balance_sheet | 49,356 | 0.0043 / 0.0408 / 0.0059 |
+| etf_dividend | 18 | 0.0003 / 0.0006 / 0.0004 |
+
+大样本单次 profile 的 self time 主要在 `PySeries.to_list` 和 `orjson.dumps`。
+源码链为 `SnapshotReadService.read → FilesystemProviderPayloadStore.read_payload →
+ChecksumCompute.from_dataframe`。另已核对 `BacktestRuntimeBuilder._build_data_feed`
+按 `asset_class == stock` 无条件打开财务加载；`FrozenHistoryProvider._merge_financial_payloads`
+遍历可见载荷重复读、校验、映射，再 concat/unique/sort。尚未取得它们在实际全窗
+应用运行中的分段占比，旧七十分钟报告不能替代这项证据。
+
+## 复跑
+
+保留工作目录 `/Users/chevy/Desktop/code/ditto-local-050/.cache/local-050`，
+真实数据不会提交仓库。实验脚本使用现有 Polars 和标准库，没有新增依赖。
+
+```bash
+# source.json 的文件来自 capture-config.json；要复跑同一身份，必须用已固定副本，
+# 原始 canonical 文件日更后的新内容只能成为另一次实验，不能冒充本次输入。
+POLARS_MAX_THREADS=4 uv run --no-sync python scripts/evidence/versioned_parquet_baseline.py \
+  prepare .cache/local-050/pinned-source.json .cache/local-050/new-layout
+POLARS_MAX_THREADS=4 uv run --no-sync python scripts/evidence/versioned_parquet_baseline.py \
+  measure .cache/local-050/new-layout/manifest.json .cache/local-050/new-measurements.json
+```
+
+`prepare` 拒绝覆盖既有目录；`measure` 拒绝少于五轮或空结果，逐样本检查清单身份，
+读取固定文件内容。测试以真实 Parquet 覆盖跨年准备窗、窄列/成员裁剪、原文件变化后
+固定副本稳定、clone 修改隔离、同大小替换和截断拒绝。空事件样本曾造成初次基准
+不充分；增加失败反例后修复并完整重跑，本目录只交付非空最终测量。
+
+## 未闭合项与下一批
+
+- **CODE**：仅交付实验脚本；规范发布、按需财务加载、统一消费、撤销与恢复尚未实施。
+- **TEST**：专项与最终验证结果见 local-050 交接；存储实验不证明应用端到端行为。
+- **CONTRACT**：正式清单和用途矩阵尚未落实现有公共流程；本清单不作为生产格式。
+- **PERFORMANCE**：已取得装载和物理布局证据；P1、必要 PIT/特征、引擎/结果落盘、
+  全冻结 profile、正式日更/全构建、原生读取字节与并发 RSS 尚缺。
+- **LIVE**：未重提旧全窗研究，未宣称有成交的完整回放或五交易日连续更新已完成。
+
+下一批先完成迭代 0 的应用 P1 与冻结/财务分段 profile，并固定最小发布/请求匹配合同；
+再实施价格垂直链。不要以本次不到一秒的装载替代整 run 性能，也不要把裸财报/事件
+拼接实验接入严格研究。后续生产方案按用户最新裁决直接替换旧路径。
