@@ -313,7 +313,7 @@ class PrepareCanonicalHistory:
             ),
         )
         expected = participation.filter(
-            pl.col("requires_quote") & (pl.col("trade_date") >= request.trading_from)
+            pl.col("requires_quote") & (pl.col("trade_date") >= execution_start)
         ).select("instrument_id", pl.col("trade_date").str.to_date())
         missing = expected.join(
             execution.select("instrument_id", "trade_date"),

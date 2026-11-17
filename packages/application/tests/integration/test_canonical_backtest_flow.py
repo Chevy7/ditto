@@ -209,7 +209,10 @@ def _publish_corrected_prices(canonical, version_id):
 
 @pytest.mark.integration
 @pytest.mark.pit
-def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(tmp_path):
+@pytest.mark.parametrize("missing_baseline", [False, True])
+def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
+    tmp_path, missing_baseline
+):
     frames = _frames()
     halted = pl.col("trade_date").is_between(date(2014, 9, 23), date(2014, 10, 14))
     after_ex = pl.col("trade_date") >= date(2014, 9, 26)
@@ -233,7 +236,9 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(tm
         )
     )
     frames["stock_status"] = frames["stock_status"].with_columns(
-        halted.alias("is_suspended")
+        (halted & (pl.col("trade_date") != date(2014, 10, 10))).alias("is_suspended")
+        if missing_baseline
+        else halted.alias("is_suspended")
     )
     frames["adj_factor"] = frames["adj_factor"].with_columns(
         pl.when(after_ex).then(10 / 9).otherwise(1.0).alias("adj_factor")
@@ -268,7 +273,7 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(tm
             ("000001.SZ", 1000001, True)
         ]
         canonical = CanonicalDataService(tmp_path / "canonical")
-        version = PrepareCanonicalHistory(
+        prepare = PrepareCanonicalHistory(
             metadata,
             reader,
             canonical,
@@ -277,11 +282,18 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(tm
             ResearchExecutionSettings(
                 code_version="a" * 40, environment_lock_hash="b" * 64
             ),
-        ).run(
-            HistoryPreparationRequest(
-                "cn_stock", "stock", "2014-09-01", "2014-10-17", "2014-10-13"
-            )
         )
+        request = HistoryPreparationRequest(
+            "cn_stock", "stock", "2014-09-01", "2014-10-17", "2014-10-13"
+        )
+        if missing_baseline:
+            with pytest.raises(
+                AppBuilderError,
+                match=r"lacks required execution sessions.*2014, 10, 10",
+            ):
+                prepare.run(request)
+            return
+        version = prepare.run(request)
         provider = FrozenHistoryProvider.from_publication(
             canonical, canonical.bind(version, scope_key="cn_stock")
         )

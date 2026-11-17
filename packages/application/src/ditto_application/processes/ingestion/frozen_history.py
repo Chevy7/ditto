@@ -1078,6 +1078,9 @@ class FrozenHistoryProvider:
             self._frames["stock_daily"] = pl.concat(
                 [current, anchors], how="diagonal_relaxed"
             )
+        self._frames["stock_daily"] = self._dedup_alias(
+            self._frames["stock_daily"], "trade_date"
+        )
 
     def prepare_calendar(self, *, start: str, end: str, warmup: int, lag: int) -> str:
         """Expand verified calendar coverage until the required sessions exist."""

@@ -599,6 +599,27 @@ def test_unretained_payload_snapshot_window_falls_to_engine_fail_closed():
 def test_suspension_anchors_survive_chunking_and_spill(spill, tmp_path, monkeypatch):
     """停牌锚点在多块/落盘车道把 warmup 前行情追加进冻结帧（语义不变）。"""
     snapshots, contents = _halted_stock_catalog()
+    monkeypatch.setattr(
+        frozen_history_module, "_SPILL_CELL_THRESHOLD", 1 if spill else 10_000
+    )
+    current, old = _TICKERS[0], "900001.SZ"
+    main = next(
+        s
+        for s in snapshots
+        if s.dataset_id == "stock_daily" and s.request_start == "2014-10-13"
+    )
+    entry = contents[main.snapshot_id]
+    contents[main.snapshot_id] = replace(
+        entry,
+        frame=pl.concat(
+            [
+                entry.frame,
+                entry.frame.filter(pl.col("source_ticker") == current).with_columns(
+                    pl.lit(old).alias("source_ticker"), pl.lit(99.0).alias("close")
+                ),
+            ]
+        ),
+    )
     scratch = tmp_path / "scratch" if spill else None
     provider = FrozenHistoryProvider(
         _reader(snapshots, contents),
@@ -612,8 +633,18 @@ def test_suspension_anchors_survive_chunking_and_spill(spill, tmp_path, monkeypa
             start="2014-10-14",
             end="2014-10-17",
             financial_datasets=("income_statement", "balance_sheet") if False else (),
+            alias_ticker_ids={old: _IDS[current]},
+            primary_tickers=frozenset({current}),
         )
     )
+    all_quotes = provider._frame_view("stock_daily").collect()
+    assert isinstance(provider._frames["stock_daily"], pl.LazyFrame) == spill
+    assert (
+        all_quotes.select("instrument_id", "trade_date").n_unique() == all_quotes.height
+    )
+    assert all_quotes.filter(pl.col("instrument_id") == _IDS[current])[
+        "close"
+    ].unique().to_list() == [10.0]
     anchor_snapshot = next(s for s in snapshots if s.request_start == "2014-08-01")
     valuation = (
         provider._frame_view("stock_daily")
