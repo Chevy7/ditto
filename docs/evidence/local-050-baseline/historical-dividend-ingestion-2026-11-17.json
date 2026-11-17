@@ -1,0 +1,74 @@
+{
+  "scope": "isolated clone only; original data unchanged",
+  "code": "7b26d84e65bd71e3250d8e32fba3bfb7d71443a4",
+  "config_root": "/Users/chevy/Desktop/code/ditto-local-050",
+  "results": [
+    {
+      "snapshot_id": "snapshot:tushare:dividend:sha256:468f1196ad8bb766b8c01a6e7b1a318d0d5dbd7379e9092dd8e378cf2ab4b437",
+      "source_ticker": "000787.SZ",
+      "request_start": "1997-06-26",
+      "request_end": "2026-11-06",
+      "rows": 36,
+      "checksum": "6d9ab59636853334cbc47d6cb6157e4c",
+      "payload_uri": "provider_payloads/tushare/dividend/6d9ab59636853334cbc47d6cb6157e4c.parquet",
+      "created_at": "2026-11-17T12:35:55.848885+00:00",
+      "complete_and_content_verified": true
+    },
+    {
+      "snapshot_id": "snapshot:tushare:dividend:sha256:586f3edce13e1a3e0f83881519a011033b7b8f2f3cb6a131910c06cf4e0d5548",
+      "source_ticker": "000602.SZ",
+      "request_start": "1996-08-19",
+      "request_end": "2026-11-06",
+      "rows": 36,
+      "checksum": "dc56684d1e2bb298c15cf74e65f4610b",
+      "payload_uri": "provider_payloads/tushare/dividend/dc56684d1e2bb298c15cf74e65f4610b.parquet",
+      "created_at": "2026-11-17T12:35:53.485881+00:00",
+      "complete_and_content_verified": true
+    },
+    {
+      "snapshot_id": "snapshot:tushare:dividend:sha256:652daadbaa881be9196f485d5d825bfea50d2dbb031ed3dcf050f7af3af495dd",
+      "source_ticker": "000527.SZ",
+      "request_start": "1993-11-12",
+      "request_end": "2026-11-06",
+      "rows": 41,
+      "checksum": "9c3af66dac618bdf424bd02f19540a7c",
+      "payload_uri": "provider_payloads/tushare/dividend/9c3af66dac618bdf424bd02f19540a7c.parquet",
+      "created_at": "2026-11-17T12:35:50.857733+00:00",
+      "complete_and_content_verified": true
+    },
+    {
+      "snapshot_id": "snapshot:tushare:dividend:sha256:835a94e34e0479ea05fd88272765afcabc692313d45e83bdbc6de6fafba8865a",
+      "source_ticker": "000805.SZ",
+      "request_start": "1998-05-29",
+      "request_end": "2026-11-06",
+      "rows": 36,
+      "checksum": "ce03ba230c31afc5e815b23baaf4dc6b",
+      "payload_uri": "provider_payloads/tushare/dividend/ce03ba230c31afc5e815b23baaf4dc6b.parquet",
+      "created_at": "2026-11-17T12:35:57.881115+00:00",
+      "complete_and_content_verified": true
+    },
+    {
+      "snapshot_id": "snapshot:tushare:dividend:sha256:c748c3e3734be9e19414aa3a04f6a78ced5fd2d6b61d9b8c77bc9e7cb5866bfb",
+      "source_ticker": "600253.SH",
+      "request_start": "2000-12-27",
+      "request_end": "2026-11-06",
+      "rows": 26,
+      "checksum": "a30906f8e3317f563f5079dc1f406894",
+      "payload_uri": "provider_payloads/tushare/dividend/a30906f8e3317f563f5079dc1f406894.parquet",
+      "created_at": "2026-11-17T12:36:00.175257+00:00",
+      "complete_and_content_verified": true
+    },
+    {
+      "snapshot_id": "snapshot:tushare:dividend:sha256:c90d5cfaa928e6bca9a0ae36ca303681eccf58cd499d2ae228ee1200d0ca3566",
+      "source_ticker": "000522.SZ",
+      "request_start": "1993-11-08",
+      "request_end": "2026-11-06",
+      "rows": 40,
+      "checksum": "446592936e822d18ece9e296b8748cad",
+      "payload_uri": "provider_payloads/tushare/dividend/446592936e822d18ece9e296b8748cad.parquet",
+      "created_at": "2026-11-17T12:35:48.721257+00:00",
+      "complete_and_content_verified": true
+    }
+  ],
+  "tracked_changes_at_ingestion": "Uncommitted manual sizing changes; ingestion implementation matched the recorded commit."
+}
