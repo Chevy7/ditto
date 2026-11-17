@@ -136,5 +136,26 @@
     "status": "refused_no_publication",
     "concurrent_validation_load": true,
     "configuration": "Development settings; isolated metadata and provider payloads. Concurrent full application/data test run."
+  },
+  {
+    "code": "2e5bafe309e9606d110e4d7b7cd6d7ec5db80bfc",
+    "request": {
+      "universe": "csi_a_share",
+      "asset_class": "stock",
+      "start": "2013-01-01",
+      "end": "2026-11-06",
+      "trading_from": "2014-01-01",
+      "include_fundamentals": false,
+      "include_classification": false,
+      "benchmark": null
+    },
+    "cache": "OS cache uncontrolled",
+    "profiled": true,
+    "error": "AppBuilderError: missing frozen execution adjustment factors: [{'instrument_id': 1001759, 'trade_date': datetime.date(2026, 2, 3), 'source_ticker': '002462.SZ'}, {'instrument_id': 1002184, 'trade_date': datetime.date(2026, 2, 3), 'source_ticker': '603729.SH'}, {'instrument_id': 1002332, 'trade_date': datetime.date(2026, 2, 3), 'source_ticker': '601969.SH'}, {'instrument_id': 1002637, 'trade_date': datetime.date(2026, 2, 3), 'source_ticker': '603616.SH'}, {'instrument_id': 1003157, 'trade_date': datetime.date(2026, 2, 3), 'source_ticker': '300666.SZ'}, {'instrument_id': 1003164, 'trade_date': datetime.date(2026, 2, 3), 'source_ticker': '603980.SH'}, {'instrument_id': 1003554, 'trade_date': datetime.date(2026, 2, 3), 'source_ticker': '300912.SZ'}, {'instrument_id': 1003899, 'trade_date': datetime.date(2026, 2, 3), 'source_ticker': '688165.SH'}, {'instrument_id': 1004952, 'trade_date': datetime.date(2026, 2, 3), 'source_ticker': '920179.BJ'}, {'instrument_id': 1005737, 'trade_date': datetime.date(2026, 5, 21), 'source_ticker': '600355.SH'}]",
+    "elapsed_s": 178.34966299985535,
+    "max_rss_bytes": 5672992768,
+    "os_inblock": 0,
+    "os_oublock": 0,
+    "diagnosis": "78 missing exact adjustment factors; all valuation-only rows, 15 instruments. Explicit ticker re-fetch left all 78 absent; daily re-fetch verification in progress."
   }
 ]

@@ -312,19 +312,12 @@ class PrepareCanonicalHistory:
                 )
             ),
         )
-        expected = participation.filter(
-            pl.col("requires_quote") & (pl.col("trade_date") >= execution_start)
-        ).select("instrument_id", pl.col("trade_date").str.to_date())
-        missing = expected.join(
-            execution.select("instrument_id", "trade_date"),
-            on=["instrument_id", "trade_date"],
-            how="anti",
+        expected = participation.filter(pl.col("requires_quote")).select(
+            "instrument_id", pl.col("trade_date").str.to_date()
         )
-        if missing.height:
-            raise AppBuilderError(
-                "canonical publication lacks required execution sessions: "
-                + f"{missing.head(5).to_dicts()}"
-            )
+        provider.require_quote_coverage(
+            expected, execution, execution_start=execution_start
+        )
 
         rules = build_ordinary_rules(
             self._metadata,

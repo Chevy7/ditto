@@ -1597,6 +1597,30 @@ class FrozenHistoryProvider:
         evidence["verified"] = True
         return contents.frame
 
+    def require_quote_coverage(
+        self, expected: pl.DataFrame, bars: pl.DataFrame, *, execution_start: str
+    ) -> None:
+        """Only verified warmup halts may lack both a trade and an execution mark."""
+        keys = ["instrument_id", "trade_date"]
+        missing = expected.join(bars.select(keys), on=keys, how="anti")
+        if self._asset_class == "stock" and missing.height:
+            halts = (
+                self._frame_view("stock_status")
+                .filter(
+                    (pl.col("trade_date") < date.fromisoformat(execution_start))
+                    & pl.col("is_suspended")
+                    & pl.col("source_snapshot_id").is_not_null()
+                    & (pl.col("source_snapshot_id").str.strip_chars() != "")
+                )
+                .select(keys)
+            )
+            missing = missing.lazy().join(halts, on=keys, how="anti").collect()
+        if missing.height:
+            raise AppBuilderError(
+                "canonical publication lacks required quotes: "
+                + str(missing.head(5).to_dicts())
+            )
+
     def get_bars(self, query: BarQuery) -> pl.DataFrame:
         """Use source availability anchors with the unchanged causal history gate."""
         if query.frequency != "daily" or query.adj not in {"none", "qfq", "hfq"}:

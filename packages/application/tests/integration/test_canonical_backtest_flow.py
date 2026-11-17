@@ -207,15 +207,7 @@ def _publish_corrected_prices(canonical, version_id):
     assert canonical.bind(scope_key="cn_stock").version_id == corrected_id != version_id
 
 
-@pytest.mark.integration
-@pytest.mark.pit
-@pytest.mark.parametrize(
-    ("missing_baseline", "conflicting_print"),
-    [(False, False), (True, False), (False, True)],
-)
-def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
-    tmp_path, missing_baseline, conflicting_print
-):
+def _carried_dividend_frames(missing_baseline, conflicting_print, warmup_gap):
     frames = _frames()
     halted = pl.col("trade_date").is_between(date(2014, 9, 23), date(2014, 10, 14))
     after_ex = pl.col("trade_date") >= date(2014, 9, 26)
@@ -265,6 +257,14 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
         if missing_baseline
         else halted.alias("is_suspended")
     )
+    if warmup_gap == "quote":
+        frames["stock_daily"] = frames["stock_daily"].filter(
+            pl.col("trade_date") != date(2014, 9, 17)
+        )
+    elif warmup_gap == "status":
+        frames["stock_status"] = frames["stock_status"].filter(
+            pl.col("trade_date") != date(2014, 9, 24)
+        )
     frames["adj_factor"] = frames["adj_factor"].with_columns(
         pl.when(after_ex).then(10 / 9).otherwise(1.0).alias("adj_factor")
     )
@@ -283,6 +283,25 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
     )
     # The earlier same-day notice is outside accounting and every carried anchor.
     # It must remain in raw history, without broadening Distribution semantics.
+    return frames
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("missing_baseline", "conflicting_print", "warmup_gap"),
+    [
+        (False, False, None),
+        (True, False, None),
+        (False, True, None),
+        (False, False, "quote"),
+        (False, False, "status"),
+    ],
+)
+def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
+    tmp_path, missing_baseline, conflicting_print, warmup_gap
+):
+    frames = _carried_dividend_frames(missing_baseline, conflicting_print, warmup_gap)
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     try:
         reader = _retain(SQLiteClient(pool), tmp_path, frames)
@@ -318,7 +337,14 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
         if missing_baseline:
             with pytest.raises(
                 AppBuilderError,
-                match=r"lacks required execution sessions.*2014, 10, 10",
+                match=r"lacks required quotes.*2014, 10, 10",
+            ):
+                prepare.run(request)
+            return
+        if warmup_gap is not None:
+            day = 17 if warmup_gap == "quote" else 24
+            with pytest.raises(
+                AppBuilderError, match=rf"lacks required quotes.*2014, 9, {day}"
             ):
                 prepare.run(request)
             return
