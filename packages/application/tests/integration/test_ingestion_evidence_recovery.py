@@ -802,3 +802,62 @@ def test_daily_retry_recovers_pending_revision_over_old_success(
             )
         assert ports.lifecycle_reader.list_incomplete() == ()
         assert coordinator.ingest_date("stock_daily", "2026-07-17").status == "skipped"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("chunk", [False, True])
+def test_ingestion_evidence_keeps_raw_observations_before_dropped_fields(
+    tmp_path, chunk
+):
+    import orjson
+    from ditto_data.catalog.source_observation import (
+        SourceObservationArchive,
+        source_observation_ids,
+    )
+
+    archive = SourceObservationArchive(tmp_path / "source_observations")
+
+    class ObservedMarket(_MarketSource):
+        def fetch_stock_daily(self, trade_date):
+            archive.retain(
+                api_name="daily",
+                fields="ts_code,close,vendor_annotation",
+                parameters={"trade_date": trade_date},
+                data={
+                    "fields": ["ts_code", "close", "vendor_annotation"],
+                    "items": [["000001.SZ", 10.0, "original-business-value"]],
+                },
+            )
+            return super().fetch_stock_daily(trade_date)
+
+    with _pipeline(tmp_path, "stock_daily") as runtime:
+        coordinator, _ = _coordinator(runtime, ObservedMarket())
+        result = (
+            coordinator.ingest_chunk(
+                "stock_daily",
+                chunk_id="raw-chunk",
+                request_start="2026-07-16",
+                request_end="2026-07-17",
+                partition_dates=("2026-07-16", "2026-07-17"),
+                force=True,
+            )
+            if chunk
+            else coordinator.ingest_date("stock_daily", "2026-07-16", force=True)
+        )
+        assert result.status == "success"
+        snapshots = runtime.ports.snapshot_reader.list_snapshots(
+            dataset_id="stock_daily"
+        )
+        assert len(snapshots) == 1
+        observations = orjson.loads(
+            dict(snapshots[0].response_metadata)["raw_observation_ids"]
+        )
+        assert len(observations) == (2 if chunk else 1)
+        for identity in observations:
+            record, payload = archive.read(identity)
+            assert record["source_schema"] == ["ts_code", "close", "vendor_annotation"]
+            assert payload["items"] == [["000001.SZ", 10.0, "original-business-value"]]
+        assert (
+            "vendor_annotation" not in runtime.store.read("market/stock/bars").columns
+        )
+        assert source_observation_ids() == ()

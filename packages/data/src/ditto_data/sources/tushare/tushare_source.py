@@ -6,6 +6,7 @@ from datetime import date, datetime
 
 import polars as pl
 
+from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.config import DataSourceSettings
 from ditto_data.sources.tushare._announcement_range import (
     fetch_corporate_actions_range as _fetch_corporate_actions_range,
@@ -314,6 +315,8 @@ class TushareSource:
         self,
         settings: DataSourceSettings,
         token: str | None = None,
+        *,
+        observation_archive: SourceObservationArchive | None = None,
     ) -> None:
         """
         Initialize Tushare source.
@@ -321,10 +324,13 @@ class TushareSource:
         Args:
             settings: 数据源配置（包含 URL/timeout 等参数）.
             token: API token（可选，优先于 settings 中的 token）。
+            observation_archive: Raw response archive injected by production DI.
 
         """
         # 创建单例 client，所有 adapter 共享
-        self._client = TushareClient(token=token, settings=settings)
+        self._client = TushareClient(
+            token=token, settings=settings, observation_archive=observation_archive
+        )
 
         # 注入共享 client 到所有 adapter
         self._calendar = CalendarTushareAdapter(_client=self._client)

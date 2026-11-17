@@ -117,6 +117,10 @@ class DataSourceSettings(BaseModel):
 
     # HTTP 配置
     http_base_url: str = Field(default="http://api.tushare.pro")
+    tushare_license_reference: str | None = Field(
+        default=None,
+        description="Source terms or entitlement reference; None means not recorded",
+    )
     http_timeout: float = Field(default=30.0, ge=1.0, le=300.0)
 
     # 重试配置

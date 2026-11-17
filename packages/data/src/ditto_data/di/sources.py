@@ -4,7 +4,9 @@ from collections.abc import Iterator
 
 from dishka import Provider, Scope, provide
 
+from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.config import DataSourceSettings
+from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.fred.fred_source import FredSource
 from ditto_data.sources.fuyao.client import FuyaoClient
@@ -53,6 +55,7 @@ class SourcesProvider(Provider):
     def tushare_source(
         self,
         data_source_settings: DataSourceSettings,
+        data_store_settings: DataStoreSettings,
     ) -> Iterator[TushareSource]:
         """
         Tushare 数据源（应用级单例）.
@@ -63,6 +66,10 @@ class SourcesProvider(Provider):
         source = TushareSource(
             settings=data_source_settings,
             token=data_source_settings.tushare_token,
+            observation_archive=SourceObservationArchive(
+                data_store_settings.data_root / "source_observations",
+                license_reference=data_source_settings.tushare_license_reference,
+            ),
         )
         yield source
         source.close()

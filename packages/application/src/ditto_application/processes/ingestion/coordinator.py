@@ -9,6 +9,7 @@ from typing import NamedTuple
 import orjson
 import polars as pl
 from ditto_data.catalog.dataset_spec import expects_rows_per_trading_day
+from ditto_data.catalog.source_observation import source_observation_scope
 from ditto_data.models import Dataset
 from ditto_data.models.ingestion import IngestionQualityEvidence, IngestionResult
 from ditto_data.models.metadata import FundReportEvidence
@@ -444,6 +445,7 @@ class IngestionCoordinator:
             message=message,
         )
 
+    @source_observation_scope()
     def _fetch_and_ingest(
         self, dataset: str, trade_date: str, force: bool
     ) -> IngestionResult:
@@ -581,6 +583,7 @@ class IngestionCoordinator:
             results.append(result)
         return results
 
+    @source_observation_scope()
     def ingest_chunk(
         self,
         dataset: str,

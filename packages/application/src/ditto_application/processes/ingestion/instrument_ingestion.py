@@ -11,6 +11,7 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     ProviderPayloadWriter,
 )
+from ditto_data.catalog.source_observation import source_observation_scope
 from ditto_data.models import Dataset
 from ditto_data.models.ingestion import IngestionQualityEvidence, IngestionResult
 from ditto_data.services.fundamental_store import FundamentalStore
@@ -192,6 +193,7 @@ def ingest_by_instrument(
     )
 
 
+@source_observation_scope()
 def _fetch_and_ingest_by_instrument(
     dataset: str,
     dataset_enum: Dataset,

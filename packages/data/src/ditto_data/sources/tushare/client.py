@@ -14,6 +14,7 @@ from tenacity import (
     wait_exponential,
 )
 
+from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.config import DataSourceSettings
 from ditto_data.sources.base import (
     PaginationCorruptionError,
@@ -175,6 +176,8 @@ class TushareClient:
         settings: DataSourceSettings,
         token: str | None = None,
         rate_config: TushareRateLimitConfig | None = None,
+        *,
+        observation_archive: SourceObservationArchive | None = None,
     ) -> None:
         """
         Initialize Tushare client.
@@ -182,6 +185,7 @@ class TushareClient:
         Args:
             settings: 数据源配置，包含 URL/timeout 等参数.
             token: API token（可选，优先于 settings 中的 token）。
+            observation_archive: Raw response archive injected by production DI.
             rate_config: 限流配置(默认免费账户).
 
         Raises:
@@ -190,6 +194,7 @@ class TushareClient:
         """
         # 存储 settings
         self._settings = settings
+        self._observation_archive = observation_archive
 
         # Get token with fallback chain
         # 优先使用 settings 中的 token（如果设置）
@@ -298,6 +303,10 @@ class TushareClient:
 
             # 验证响应并返回 data 字段
             data = validate_tushare_response(response_json)
+            if self._observation_archive is not None:
+                self._observation_archive.retain(
+                    api_name=api_name, fields=fields, parameters=params, data=data
+                )
 
             logger.debug(
                 "Tushare HTTP request success",
