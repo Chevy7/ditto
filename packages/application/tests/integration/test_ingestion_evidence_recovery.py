@@ -509,8 +509,10 @@ class _MarketSource:
         )
 
 
-def _coordinator(runtime: _Pipeline, source: _MarketSource):
-    metadata = cast(
+def _coordinator(
+    runtime: _Pipeline, source: _MarketSource, metadata: MetadataService | None = None
+):
+    metadata = metadata or cast(
         MetadataService,
         SimpleNamespace(
             list_trading_days=lambda start, end: ["2026-07-16", "2026-07-17"],

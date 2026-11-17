@@ -1223,6 +1223,8 @@ class InstrumentService:
         asset_class: str = "stock",
         source: str = "tushare",
         asof: str | None = None,
+        *,
+        date_range: tuple[str, str] | None = None,
     ) -> str:
         """将任意标识符解析为 source_ticker（委托给 _identity 模块）."""
         return _resolve_source_ticker(
@@ -1237,6 +1239,7 @@ class InstrumentService:
                 asset_class=asset_class,
                 source=source,
                 asof=asof,
+                date_range=date_range,
             ),
         )
 

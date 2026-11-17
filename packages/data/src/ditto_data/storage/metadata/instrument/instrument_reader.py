@@ -337,9 +337,12 @@ class InstrumentReader:
             sql += " AND effective_to IS NULL"
 
         rows = self._client.fetchall(sql, query_params)
-        result = {
-            cast(str, r["source_ticker"]): cast(int, r["instrument_id"]) for r in rows
-        }
+        result: dict[str, int] = {}
+        for row in rows:
+            ticker, instrument_id = str(row["source_ticker"]), int(row["instrument_id"])
+            if ticker in result and result[ticker] != instrument_id:
+                raise ValueError(f"Ambiguous {source} mapping for {ticker} at {asof}")
+            result[ticker] = instrument_id
 
         logger.info(
             "Batch Instrument ID resolution completed",
@@ -450,6 +453,29 @@ class InstrumentReader:
             )
 
         return cast(str, row["source_ticker"]) if row else None
+
+    def find_mapping_history(
+        self, identifier: int | str, *, source: str, asset_class: str
+    ) -> list[dict[str, Any]]:
+        """Read dated mappings for ingestion, including retired identities."""
+        if isinstance(identifier, int):
+            condition, values = "m.instrument_id = ?", [identifier]
+        elif "." in identifier:
+            condition, values = "m.source_ticker = ?", [identifier]
+        else:
+            condition = (
+                "(s.ticker = ? OR "
+                "substr(m.source_ticker, 1, instr(m.source_ticker, '.') - 1) = ?)"
+            )
+            values = [identifier, identifier]
+        rows = self._client.fetchall(
+            f"""SELECT m.*, s.list_date, s.delist_date FROM instrument_mapping m
+            JOIN instrument s ON s.instrument_id = m.instrument_id
+            WHERE m.source = ? AND s.asset_class = ? AND {condition}
+            ORDER BY m.effective_from""",  # noqa: S608 - controlled predicates; bound identifiers
+            [source, asset_class, *values],
+        )
+        return [dict(row) for row in rows]
 
     def get_ticker_aliases(
         self, instrument_ids: list[int], *, source: str

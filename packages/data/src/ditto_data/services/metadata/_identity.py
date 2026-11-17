@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, timedelta
 from typing import Any
 
 import polars as pl
@@ -40,6 +41,7 @@ class IdentityResolutionRequest:
     asset_class: str | None = None
     source: str = "tushare"
     asof: str | None = None
+    date_range: tuple[str, str] | None = None
 
 
 def resolve_instrument_identifier(
@@ -120,6 +122,9 @@ def resolve_source_ticker(
         IdentifierNotFoundError: 标识符无效
 
     """
+    if request.date_range is not None:
+        return _resolve_ingestion_period(ctx, request)
+
     # 优先级 1: instrument_id
     if request.instrument_id is not None:
         result = ctx.instrument_reader.get_source_ticker(
@@ -153,6 +158,99 @@ def resolve_source_ticker(
         )
 
     raise ValueError("必须指定 ticker / standard_ticker / instrument_id 之一")
+
+
+def _resolve_ingestion_period(
+    ctx: IdentityResolverContext, request: IdentityResolutionRequest
+) -> str:
+    """Resolve one fetch symbol over the whole historical request window."""
+    if request.date_range is None:
+        raise ValueError("Ingestion date range required")
+    start, end = (date.fromisoformat(day) for day in request.date_range)
+    if start > end or request.asof is not None:
+        raise ValueError("Invalid ingestion date range (cannot combine with asof)")
+    identifier: int | str | None = request.instrument_id
+    if identifier is None:
+        identifier = (
+            _resolve_from_standard_ticker(
+                ctx.exchange_transformers, request.standard_ticker, request.source
+            )
+            if request.standard_ticker is not None
+            else request.ticker
+        )
+    if identifier is None:
+        raise ValueError("必须指定 ticker / standard_ticker / instrument_id 之一")
+    history = ctx.instrument_reader.find_mapping_history(
+        identifier, source=request.source, asset_class=request.asset_class or "stock"
+    )
+    if not history:
+        raise IdentifierNotFoundError(
+            identifier=str(identifier), identifier_type="identity"
+        )
+    stop = end + timedelta(days=1)
+    matches = [
+        row
+        for row in history
+        if str(row["effective_from"]) < stop.isoformat()
+        and (
+            row["effective_to"] is None or str(row["effective_to"]) > start.isoformat()
+        )
+    ]
+    identities = {
+        (int(row["instrument_id"]), str(row["source_ticker"])) for row in matches
+    }
+    if len(identities) > 1:
+        raise AmbiguousTickerError(ticker=str(identifier), matches=matches)
+    if not identities:
+        raise ValueError(
+            f"Missing mapping coverage for {identifier} in {request.date_range}"
+        )
+    instrument_id, symbol = next(iter(identities))
+    # An explicit ID must not fetch the next owner's records under a reused code.
+    owners = ctx.instrument_reader.find_mapping_history(
+        symbol, source=request.source, asset_class=request.asset_class or "stock"
+    )
+    if any(
+        int(row["instrument_id"]) != instrument_id
+        and str(row["effective_from"]) < stop.isoformat()
+        and (
+            row["effective_to"] is None or str(row["effective_to"]) > start.isoformat()
+        )
+        for row in owners
+    ):
+        raise AmbiguousTickerError(ticker=symbol, matches=owners)
+    _require_mapping_coverage(matches, start, stop)
+    return symbol
+
+
+def _require_mapping_coverage(
+    matches: list[dict[str, Any]], start: date, stop: date
+) -> None:
+    # Before listing / after delisting can be a real empty window. Inside the lifecycle,
+    # every requested date must have mapping evidence; a gap must not trigger auto-init.
+    first = matches[0]
+    cursor = (
+        max(start, date.fromisoformat(str(first["list_date"])))
+        if first["list_date"]
+        else start
+    )
+    stop = (
+        min(stop, date.fromisoformat(str(first["delist_date"])))
+        if first["delist_date"]
+        else stop
+    )
+    for row in matches:
+        left = date.fromisoformat(str(row["effective_from"]))
+        right = (
+            date.fromisoformat(str(row["effective_to"]))
+            if row["effective_to"]
+            else stop
+        )
+        if left > cursor and cursor < stop:
+            break
+        cursor = max(cursor, right)
+    if cursor < stop:
+        raise ValueError(f"Missing mapping coverage at {cursor} before {stop}")
 
 
 def _resolve_from_standard_ticker(

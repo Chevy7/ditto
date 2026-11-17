@@ -242,6 +242,7 @@ class TestIngestByInstrument:
             instrument_id=None,
             asset_class="stock",
             source="tushare",
+            date_range=("2024-01-01", "2024-01-31"),
         )
         mock_source.fetch_stock_daily.assert_called_once_with(
             source_ticker="000001.SZ",
@@ -295,6 +296,7 @@ class TestIngestByInstrument:
             instrument_id=1000001,
             asset_class="stock",
             source="tushare",
+            date_range=("2024-01-01", "2024-01-31"),
         )
 
     def test_ingest_by_instrument_with_standard_ticker(
@@ -343,6 +345,7 @@ class TestIngestByInstrument:
             instrument_id=None,
             asset_class="stock",
             source="tushare",
+            date_range=("2024-01-01", "2024-01-31"),
         )
 
     def test_ingest_by_instrument_empty_data(

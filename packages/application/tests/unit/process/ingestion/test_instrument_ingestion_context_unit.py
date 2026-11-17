@@ -62,6 +62,7 @@ class _MetadataService:
         instrument_id: int | None = None,
         asset_class: str,
         source: str,
+        date_range: tuple[str, str] | None = None,
     ) -> str:
         _ = standard_ticker, instrument_id, asset_class
         self.calls.append((ticker, source))

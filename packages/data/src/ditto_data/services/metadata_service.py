@@ -299,6 +299,8 @@ class MetadataService:
         asset_class: str = "stock",
         source: str = "tushare",
         asof: str | None = None,
+        *,
+        date_range: tuple[str, str] | None = None,
     ) -> str:
         """将任意标识符解析为 source_ticker。委托到 InstrumentService."""
         return self._instrument.resolve_source_ticker(
@@ -308,6 +310,7 @@ class MetadataService:
             asset_class,
             source,
             asof,
+            date_range=date_range,
         )
 
     def get_universe(

@@ -1424,6 +1424,22 @@ class IngestionDataWriter:
                         )
                     ]
                 )
+            elif "trade_date" in df.columns and not df.is_empty():
+                enriched_df = pl.concat(
+                    [
+                        _enrich_with_instrument_id(
+                            part,
+                            self._metadata_service.instrument.resolve_instrument_ids_batch(
+                                identifiers=part[source_ticker_col].unique().to_list(),
+                                source=self._source_name,
+                                asof=str(part["trade_date"][0]),
+                            ),
+                            source_ticker_col,
+                            self._source_name,
+                        )
+                        for part in df.partition_by("trade_date", maintain_order=True)
+                    ]
+                )
             else:
                 source_tickers = df[source_ticker_col].unique().to_list()
                 instrument_id_mapping = (

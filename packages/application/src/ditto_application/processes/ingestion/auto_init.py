@@ -73,6 +73,7 @@ def resolve_identifier_with_auto_init(
             instrument_id=params.instrument_id,
             asset_class=asset_class,
             source=source_name,
+            date_range=(params.start_date, params.end_date),
         )
     except AmbiguousTickerError:
         # 模糊标识符无法自动修复
@@ -125,7 +126,14 @@ def _auto_init_stock_instrument(
     _fetch_and_register_stock(
         source_ticker, dataset, original_error, metadata_service, source, source_name
     )
-    return source_ticker
+    return metadata_service.resolve_source_ticker(
+        ticker=params.ticker,
+        standard_ticker=params.standard_ticker,
+        instrument_id=params.instrument_id,
+        asset_class="stock",
+        source=source_name,
+        date_range=(params.start_date, params.end_date),
+    )
 
 
 def _resolve_stock_source_ticker(
