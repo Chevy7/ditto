@@ -11,7 +11,7 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决
 - 涉及 Bug、行为变化或验证安排：读 [测试指南](docs/engineering/testing.md)。
 - 涉及宿主 hooks、scope 或共享写入：读 [Harness 说明](docs/engineering/agent-harness.md)。
 - 涉及实现交付、PR/CR 审查与修复、通用 skill 适配或跨会话接手：读 [交付约定](docs/engineering/development-workflow.md)。
-- 处理 issue/spec/review 来源：使用 [GitHub Issues](docs/agents/issue-tracker.md)；状态标签见 [triage 配置](docs/agents/triage-labels.md)。
+- 处理 issue/spec/review 来源：使用[任务记录约定](docs/agents/issue-tracker.md)指定的当前 tracker；状态标签见 [triage 配置](docs/agents/triage-labels.md)。
 - 查询根级文件/目录作用、引用关系或清理边界：读 [仓库文件地图](docs/engineering/repository-map.md)。
 - 探索领域命名或 ADR：按 [领域文档布局](docs/agents/domain.md) 检索。
 
