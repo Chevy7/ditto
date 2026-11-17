@@ -70,7 +70,7 @@ class SnapshotReadService:
         self._lifecycle = lifecycle
 
     def list_snapshots(
-        self, *, dataset_id: str, source: str
+        self, *, dataset_id: str | None = None, source: str | None = None
     ) -> tuple[ProviderSnapshot, ...]:
         """Inventory retained identities without reading mutable canonical tables."""
         return self._snapshots.list_snapshots(dataset_id=dataset_id, source=source)

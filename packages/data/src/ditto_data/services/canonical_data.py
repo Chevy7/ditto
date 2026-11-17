@@ -44,6 +44,7 @@ class PublicationInputs(BaseModel):
     limitations: tuple[str, ...]
     scope_key: str = Field(default="market", pattern=r"^[a-zA-Z0-9_.-]+$")
     context: dict[str, JsonValue] = Field(default_factory=dict)
+    preparation_hash: _Digest | None = None
 
     @field_validator("source_cutoff")
     @classmethod
@@ -119,7 +120,9 @@ def _digest(payload: bytes) -> str:
 
 
 def _encode(model: BaseModel) -> bytes:
-    return orjson.dumps(model.model_dump(mode="json"), option=orjson.OPT_SORT_KEYS)
+    return orjson.dumps(
+        model.model_dump(mode="json", exclude_none=True), option=orjson.OPT_SORT_KEYS
+    )
 
 
 def _project(scan: pl.LazyFrame, axis: str, query: CanonicalRead) -> pl.DataFrame:
@@ -191,16 +194,39 @@ class CanonicalDataService:
         self, datasets: Mapping[str, CanonicalDataset], inputs: PublicationInputs
     ) -> str:
         """Install complete files before atomically switching the completed pointer."""
-        return self.publish_from(lambda: (datasets, inputs))
+        # Direct materialized writes do not prove a source preparation recipe.
+        return self.publish_from(
+            lambda: (datasets, inputs.model_copy(update={"preparation_hash": None}))
+        )
 
     def publish_from(
         self,
-        build: Callable[[], tuple[Mapping[str, CanonicalDataset], PublicationInputs]],
+        build: Callable[
+            [],
+            tuple[Mapping[str, CanonicalDataset], PublicationInputs] | BoundPublication,
+        ],
     ) -> str:
         """Hold the single-writer lock from source selection through publication."""
         with self.maintenance():
             self._initialize_catalog()
-            datasets, inputs = build()
+            prepared = build()
+            if isinstance(prepared, BoundPublication):
+                bound = self.bind(prepared.version_id)
+                if bound != prepared:
+                    raise ValueError("canonical preparation manifest mismatch")
+                for definition in bound.manifest.datasets.values():
+                    for part in definition.files:
+                        if (
+                            self._read_file(definition, part)
+                            .select(pl.len())
+                            .collect()
+                            .item()
+                            != part.rows
+                        ):
+                            raise ValueError("canonical prepared row count mismatch")
+                self.assert_usable(bound.version_id)
+                return bound.version_id
+            datasets, inputs = prepared
             if not datasets:
                 raise ValueError("publication requires datasets")
             inputs = PublicationInputs.model_validate_json(inputs.model_dump_json())
@@ -365,6 +391,21 @@ class CanonicalDataService:
             raise ValueError("canonical version is not completed; prepare data first")
         if row[0] is not None:
             raise ValueError(f"canonical version revoked: {row[0]}")
+
+    def find_prepared(
+        self, scope_key: str, preparation_hash: str
+    ) -> BoundPublication | None:
+        """Find a matching recipe; publication verifies its bytes before reuse."""
+        with self._reader() as connection:
+            row = connection.execute(
+                "SELECT version_id FROM current WHERE scope_key=?", (scope_key,)
+            ).fetchone()
+        if row is None:
+            return None
+        version_id = str(row[0])
+        if self._manifest(version_id).inputs.preparation_hash != preparation_hash:
+            return None
+        return self.bind(version_id, scope_key=scope_key)
 
     def bind(
         self, version_id: str | None = None, *, scope_key: str | None = None

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal, cast
 from uuid import uuid4
@@ -15,6 +15,7 @@ from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import (
+    BoundPublication,
     CanonicalDataService,
     CanonicalDataset,
     PublicationInputs,
@@ -88,7 +89,9 @@ class PrepareCanonicalHistory:
             )
         provider: FrozenHistoryProvider | None = None
 
-        def build() -> tuple[dict[str, CanonicalDataset], PublicationInputs]:
+        def build() -> (
+            tuple[dict[str, CanonicalDataset], PublicationInputs] | BoundPublication
+        ):
             nonlocal provider
             settings = self._settings.model_copy(deep=True)
             provider = FrozenHistoryProvider(
@@ -98,7 +101,45 @@ class PrepareCanonicalHistory:
                 dividend_rulings=settings.dividend_distribution_rulings,
                 dividend_amount_rulings=settings.dividend_amount_rulings,
             )
-            execution = self._prepare(provider, request, settings)
+            aliases = self._select_identity(provider, request)
+            # Metadata-only preflight. Any observed source change conservatively
+            # rebuilds; no payload replay is needed when all build inputs agree.
+            preparation_hash = hashlib.sha256(
+                orjson.dumps(
+                    {
+                        "request": asdict(request),
+                        "sample_pool": provider.sample_pool,
+                        "roster": provider.roster,
+                        "membership_intervals": provider.membership_intervals,
+                        "aliases": aliases,
+                        "settings": settings.model_dump(mode="json"),
+                        "implementation": self._implementation.model_dump(mode="json"),
+                        "snapshots": [
+                            asdict(
+                                replace(
+                                    snapshot,
+                                    observations=tuple(
+                                        observed
+                                        for observed in snapshot.observations
+                                        if observed <= provider.frozen_at
+                                    ),
+                                )
+                            )
+                            for snapshot in sorted(
+                                self._snapshots.list_snapshots(),
+                                key=lambda s: s.snapshot_id,
+                            )
+                            if snapshot.created_at <= provider.frozen_at
+                        ],
+                    },
+                    option=orjson.OPT_SORT_KEYS,
+                )
+            ).hexdigest()
+            if current := self._canonical.find_prepared(
+                request.universe, preparation_hash
+            ):
+                return current
+            execution = self._prepare(provider, request, settings, aliases)
             source_ids = tuple(
                 sorted({str(row["snapshot_id"]) for row in provider.sources})
             )
@@ -123,6 +164,7 @@ class PrepareCanonicalHistory:
                 ).hexdigest(),
                 environment_hash=self._implementation.environment_lock_hash,
                 limitations=("历史信息重建;未认证原始修订完整性及本地历史持有。",),
+                preparation_hash=preparation_hash,
             )
             return provider.publication(
                 inputs, start=request.start, end=request.end, execution=execution
@@ -134,12 +176,11 @@ class PrepareCanonicalHistory:
             if provider is not None:
                 provider.release()
 
-    def _prepare(
+    def _select_identity(
         self,
         provider: FrozenHistoryProvider,
         request: HistoryPreparationRequest,
-        settings: DataSourceSettings,
-    ) -> pl.DataFrame:
+    ) -> list[tuple[str, int, bool]]:
         provider.sample_pool = cast(
             dict[str, JsonValue],
             self._metadata.universe.get_universe_detail(request.universe),
@@ -155,13 +196,22 @@ class PrepareCanonicalHistory:
                 source="tushare",
             )
         )
+        return self._metadata.instrument.get_ticker_aliases(
+            [int(str(row["instrument_id"])) for row in provider.roster],
+            source="tushare",
+        )
+
+    def _prepare(
+        self,
+        provider: FrozenHistoryProvider,
+        request: HistoryPreparationRequest,
+        settings: DataSourceSettings,
+        aliases: list[tuple[str, int, bool]],
+    ) -> pl.DataFrame:
         ticker_ids = {
             str(row["source_ticker"]): InstrumentId(int(str(row["instrument_id"])))
             for row in provider.roster
         }
-        aliases = self._metadata.instrument.get_ticker_aliases(
-            list(ticker_ids.values()), source="tushare"
-        )
         provider.execution_required_from = request.trading_from
         provider.status_coverage = {
             ruling.source_ticker: ruling.coverage_from.isoformat()

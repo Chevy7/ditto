@@ -47,6 +47,34 @@ def _dataset(value=10.0):
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("invalid", ["bytes", "revoked"])
+def test_unchanged_preparation_verifies_current_bytes_and_revocation(
+    tmp_path, monkeypatch, invalid
+):
+    service = CanonicalDataService(tmp_path)
+    inputs = _inputs().model_copy(update={"preparation_hash": "a" * 64})
+    version = service.publish_from(lambda: ({"stock_daily": _dataset()}, inputs))
+    service = CanonicalDataService(tmp_path)
+    bound = service.find_prepared("market", "a" * 64)
+    assert bound is not None
+    assert bound.version_id == version
+    assert service.find_prepared("market", "b" * 64) is None
+    monkeypatch.setattr(
+        service, "_write_dataset", lambda *_: pytest.fail("unchanged write")
+    )
+    assert service.publish_from(lambda: bound) == version
+    if invalid == "bytes":
+        part = bound.manifest.datasets["stock_daily"].files[0]
+        (tmp_path / "objects" / f"{part.sha256}.parquet").write_bytes(b"damaged")
+    else:
+        service.revoke(version, "invalid source")
+        # Different evidence can still be rebuilt after a revoked current version.
+        assert service.find_prepared("market", "b" * 64) is None
+    with pytest.raises(ValueError, match=r"integrity|revoked"):
+        service.publish_from(lambda: bound)
+
+
+@pytest.mark.integration
 def test_publication_restart_pinning_recovery_and_corruption(tmp_path, monkeypatch):
     # A first publication can crash after SQLite creates its file, before DDL.
     sqlite3.connect(tmp_path / "catalog.sqlite").close()

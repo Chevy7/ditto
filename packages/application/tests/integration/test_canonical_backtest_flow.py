@@ -196,9 +196,20 @@ def _publish_corrected_prices(canonical, version_id):
     assert canonical.bind(scope_key="cn_stock").version_id == corrected_id != version_id
 
 
+def _assert_unchanged_preparation(prepare, request, reader, version_id, monkeypatch):
+    with monkeypatch.context() as unchanged:
+        unchanged.setattr(
+            reader,
+            "read",
+            MagicMock(side_effect=AssertionError("unchanged source payload replay")),
+        )
+        assert prepare.run(request) == version_id
+
+
 def _assert_bad_execution_preserves_current(
-    prepare, request, client, root, canonical, version_id
+    prepare, request, client, root, canonical, version_id, reader, monkeypatch
 ):
+    _assert_unchanged_preparation(prepare, request, reader, version_id, monkeypatch)
     execution = canonical.read(
         canonical.bind(version_id, scope_key="cn_stock"), "stock_execution"
     )
@@ -277,7 +288,9 @@ def _assert_daily_matches_backtest(builder, canonical, spec, version_id, runtime
         (False, None, "during"),
     ],
 )
-def test_publication_real_trades_and_restart(tmp_path, historical, benchmark, revoke):
+def test_publication_real_trades_and_restart(
+    tmp_path, historical, benchmark, revoke, monkeypatch
+):
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
@@ -315,7 +328,14 @@ def test_publication_real_trades_and_restart(tmp_path, historical, benchmark, re
         )
         version_id = prepare.run(request)
         _assert_bad_execution_preserves_current(
-            prepare, request, client, tmp_path, canonical, version_id
+            prepare,
+            request,
+            client,
+            tmp_path,
+            canonical,
+            version_id,
+            reader,
+            monkeypatch,
         )
         artifact_writer = SQLiteStrategyArtifactWriter(pool)
         artifact_writer.init_schema()
