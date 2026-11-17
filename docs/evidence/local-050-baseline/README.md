@@ -24,7 +24,8 @@
 Apple M1 / 8 逻辑核 / 16 GiB RAM，macOS 26.6.2，Python 3.13.14，Polars 1.43.2，
 `POLARS_MAX_THREADS=4`。代码/脚本/uv.lock 摘要在 [逐次测量](load-measurements.json)。
 数据与实测均在独立 worktree；真实根仅只读，不下载、不写账本、不清理旧数据。
-已有 Prefect 常驻服务未停，OS 文件缓存未控制。**新进程不等于冷磁盘**。
+已有 Prefect 常驻服务未停，OS 文件缓存未控制。复审重跑开始时另有一次短定位测试
+（14 例，pytest 报告 4.17 秒）重叠，不声称独占机器。**新进程不等于冷磁盘**。
 
 原始路径见 [capture-config.json](capture-config.json)；按数组顺序读取每个文件一次，
 复制到 `.cache/local-050/layout-1/inputs/<dataset>/<index>.parquet` 后固定；
@@ -61,14 +62,14 @@ reuse 只计已验证物化帧的 `clone`，首次加载时间另列；不声称
 
 | 工作负载 | 年：direct / verified | 月：direct / verified | 年/月验证读取 MB |
 | --- | ---: | ---: | ---: |
-| 股票全窗宽表 | 0.3459 / 0.5582 | 0.3603 / 0.5745 | 348.87 / 353.29 |
-| 股票短窗窄列单成员 | 0.0036 / 0.0247 | 0.0035 / 0.0069 | 33.49 / 6.26 |
-| ETF 全窗宽表 | 0.0469 / 0.0701 | 0.0623 / 0.0888 | 39.58 / 43.78 |
-| ETF 短窗窄列单成员 | 0.0033 / 0.0076 | 0.0028 / 0.0041 | 7.90 / 1.59 |
-| 财报全窗宽表 | 0.0273 / 0.0379 | 0.0405 / 0.0517 | 17.94 / 20.04 |
-| 财报短窗窄列单成员 | 0.0030 / 0.0046 | 0.0031 / 0.0030 | 3.00 / 0.53 |
-| ETF 分红全窗 | 0.0029 / 0.0044 | 0.0064 / 0.0057 | 0.108 / 0.317 |
-| ETF 分红短窗 | 0.0031 / 0.0024 | 0.0024 / 0.0024 | 0.008 / 0.007 |
+| 股票全窗宽表 | 0.3474 / 0.5736 | 0.3606 / 0.6434 | 348.87 / 353.29 |
+| 股票短窗窄列单成员 | 0.0039 / 0.0230 | 0.0038 / 0.0074 | 33.49 / 6.26 |
+| ETF 全窗宽表 | 0.0463 / 0.0697 | 0.0584 / 0.0872 | 39.58 / 43.78 |
+| ETF 短窗窄列单成员 | 0.0034 / 0.0078 | 0.0029 / 0.0039 | 7.90 / 1.59 |
+| 财报全窗宽表 | 0.0269 / 0.0380 | 0.0398 / 0.0552 | 17.94 / 20.04 |
+| 财报短窗窄列单成员 | 0.0032 / 0.0061 | 0.0034 / 0.0038 | 3.00 / 0.53 |
+| ETF 分红全窗 | 0.0031 / 0.0039 | 0.0062 / 0.0057 | 0.108 / 0.317 |
+| ETF 分红短窗 | 0.0028 / 0.0028 | 0.0024 / 0.0022 | 0.008 / 0.007 |
 
 股票全窗 verified 最大 RSS 约 1.84 GiB；这是单数据集进程高水位，不能作为组合输入、
 因子或引擎的内存预算。目录绑定只测实验 JSON 清单，尚无正式目录 p95 证据。
@@ -121,7 +122,10 @@ POLARS_MAX_THREADS=4 uv run --no-sync python scripts/evidence/versioned_parquet_
   measure .cache/local-050/new-layout/manifest.json .cache/local-050/new-measurements.json
 ```
 
-`prepare` 拒绝覆盖既有目录；`measure` 拒绝少于五轮或空结果，逐样本检查清单身份，
+复审修复后又完整重跑 240 样本；JSON 中代码 SHA 是运行开始时的 Git 基线，
+另用逐 worker 固定脚本 SHA 绑定当时尚未提交的身份修复。
+
+`prepare` 固定一次读取的配置字节并保留 `source.json`，拒绝覆盖既有目录；`measure` 拒绝少于五轮或空结果，逐样本检查清单身份，
 读取固定文件内容。测试以真实 Parquet 覆盖跨年准备窗、窄列/成员裁剪、原文件变化后
 固定副本稳定、clone 修改隔离、同大小替换和截断拒绝。空事件样本曾造成初次基准
 不充分；增加失败反例后修复并完整重跑，本目录只交付非空最终测量。
@@ -138,3 +142,103 @@ POLARS_MAX_THREADS=4 uv run --no-sync python scripts/evidence/versioned_parquet_
 下一批先完成迭代 0 的应用 P1 与冻结/财务分段 profile，并固定最小发布/请求匹配合同；
 再实施价格垂直链。不要以本次不到一秒的装载替代整 run 性能，也不要把裸财报/事件
 拼接实验接入严格研究。后续生产方案按用户最新裁决直接替换旧路径。
+
+## 辅助实验的完整复跑命令
+
+以下命令复用上述固定输入，计时范围与已记录实验一致。原运行的被测生产源码是
+`5a9098532385a54b958099681a89888cdd68c308`；重排驱动消费的实验脚本摘要见
+`layout-rebuilds.json.script_sha256`。重排比较整个分区记录（含 SHA-256、行数、
+范围、字节数）；下例还将比较对象的清单摘要显式写入新输出。
+
+```bash
+POLARS_MAX_THREADS=4 uv run --no-sync python - <<'PY'
+import tempfile
+import time
+from pathlib import Path
+from scripts.evidence.versioned_parquet_baseline import (
+    digest, prepare, read_json, write_json,
+)
+root = Path('.cache/local-050')
+manifest = root / 'layout-2/manifest.json'
+expected = read_json(manifest)
+runs = []
+for repeat in range(3):
+    with tempfile.TemporaryDirectory(prefix='layout-repeat-', dir=root) as temp:
+        started = time.perf_counter()
+        actual = read_json(prepare(root / 'pinned-source.json', Path(temp) / 'prepared'))
+        elapsed = time.perf_counter() - started
+        for name, dataset in actual['datasets'].items():
+            assert dataset['rows'] == expected['datasets'][name]['rows']
+            for layout in ['year', 'month']:
+                assert dataset['layouts'][layout]['files'] == (
+                    expected['datasets'][name]['layouts'][layout]['files']
+                )
+        runs.append({
+            'repeat': repeat, 'prepare_wall_s': elapsed,
+            'datasets': {name: {layout: data['layouts'][layout]['layout_write_verify_s']
+                               for layout in ['year', 'month']}
+                         for name, data in actual['datasets'].items()},
+        })
+write_json(root / 'layout-rebuilds-recheck.json', {
+    'expected_manifest_sha256': digest(manifest.read_bytes()), 'runs': runs,
+})
+PY
+```
+
+Payload 原测量先从只读 catalog 各选一份最大非空 payload，复制 Parquet 与 `.schema`；
+每个选择的 snapshot ID 与完整 `ProviderPayloadArtifact` 已写入 `payload-profiles.json`。
+复跑直接消费记录的身份，不重新选择当前 catalog 的最大载荷。下面输入根仍为原实验
+固定副本；如副本已失，可按 JSON 的 `artifact.uri` 从留存档案恢复，并通过已记录
+SHA-256 验证，不能以相同日期的新数据顶替。
+
+```bash
+POLARS_MAX_THREADS=4 uv run --no-sync python - <<'PY'
+import cProfile
+import json
+import pstats
+import time
+from pathlib import Path
+import polars as pl
+from loguru import logger
+from ditto_data.catalog.provider_payload import (
+    FilesystemProviderPayloadStore, ProviderPayloadArtifact,
+)
+from scripts.evidence.versioned_parquet_baseline import digest, write_json
+logger.remove()
+root = Path('.cache/local-050/profile-inputs')
+source = Path('docs/evidence/local-050-baseline/payload-profiles.json')
+results = []
+for recorded in json.loads(source.read_bytes()):
+    artifact = ProviderPayloadArtifact(**recorded['artifact'])
+    path = root / artifact.uri
+    assert digest(path.read_bytes()) == recorded['file_sha256']
+    store = FilesystemProviderPayloadStore(root)
+    samples = []
+    for repeat in range(5):
+        modes = ['native', 'logical', 'bytes']
+        if repeat % 2:
+            modes.reverse()
+        for mode in modes:
+            started = time.perf_counter()
+            if mode == 'native':
+                frame = pl.read_parquet(path)
+            elif mode == 'logical':
+                frame = store.read_payload(artifact)
+            else:
+                payload = path.read_bytes()
+                assert digest(payload) == recorded['file_sha256']
+                frame = pl.read_parquet(payload)
+            samples.append({'mode': mode, 'repeat': repeat,
+                            'elapsed_s': time.perf_counter() - started,
+                            'rows': frame.height})
+    profile = cProfile.Profile()
+    profile.runcall(store.read_payload, artifact)
+    stats = pstats.Stats(profile)
+    hottest = sorted(stats.stats.items(), key=lambda item: item[1][2], reverse=True)[:12]
+    hotspots = [{'file': Path(key[0]).name, 'line': key[1], 'function': key[2],
+                 'calls': value[1], 'self_s': value[2], 'cumulative_s': value[3]}
+                for key, value in hottest]
+    results.append({**recorded, 'samples': samples, 'profile': hotspots})
+write_json(Path('.cache/local-050/payload-profiles-recheck.json'), results)
+PY
+```

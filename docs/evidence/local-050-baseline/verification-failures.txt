@@ -1,0 +1,144 @@
+Initial implementation: a47ccdb7a
+Command: PRE_COMMIT_FROM_REF=5a9098532385a54b958099681a89888cdd68c308 PRE_COMMIT_TO_REF=HEAD task verify-push
+Scope selected: task check
+
+=================================== FAILURES ===================================
+_________ test_current_preflight_accepts_both_refreshed_live_profiles __________
+[gw5] darwin -- Python 3.13.14 /Users/chevy/Desktop/code/ditto-local-050/.venv/bin/python
+
+    def test_current_preflight_accepts_both_refreshed_live_profiles() -> None:
+        first = build_release_preflight(REPO_ROOT)
+        second = build_release_preflight(REPO_ROOT)
+
+        assert first.to_bytes() == second.to_bytes()
+        assert first.passed is True
+        assert first.exit_code == 0
+        assert first.blockers == ()
+        assert first.failures == ()
+        checks = {item.name: item for item in first.checks}
+        assert checks["fake_eval"].status is ReleaseCheckStatus.PASSED
+        assert checks["operational_exercises"].status is ReleaseCheckStatus.PASSED
+        assert checks["interface_contracts"].status is ReleaseCheckStatus.PASSED
+        assert checks["sandbox_live"].status is ReleaseCheckStatus.PASSED
+        assert checks["balanced_live_eval"].status is ReleaseCheckStatus.PASSED
+        assert checks["quality_live_eval"].status is ReleaseCheckStatus.PASSED
+        assert checks["balanced_live_eval"].reason_code == "balanced_live_eval_passed"
+        assert checks["quality_live_eval"].reason_code == "quality_live_eval_passed"
+>       assert (
+            first.to_bytes()
+            == (
+                REPO_ROOT
+                / "docs"
+                / "evidence"
+                / "r5"
+                / "release"
+                / "release-preflight-etf-inputs.json"
+            ).read_bytes()
+        )
+E       assert b'{"blockers"...a_version":1}' == b'{"blockers"...a_version":1}'
+E
+E         At index 440 diff: b'e' != b'f'
+E
+E         Full diff:
+E           (b'{"blockers":[],"checks":[{"approval_gate":null,"evidence_hash":"a2434e75b0f6'
+E            b'b21a4783e6fb3b12e2ba1df32d9953352ebd0ba397d0936b5644","name":"fake_eval","re'
+E            b'ason_code":"fake_eval_passed","status":"passed"},{"approval_gate":null,"evid'...
+E
+E         ...Full output truncated (23 lines hidden), use '-vv' to show
+
+apps/backend/tests/unit/scripts/test_r5_agent_release_preflight_unit.py:138: AssertionError
+____________ test_memory_watermark_guard_fails_closed_with_progress ____________
+[gw5] darwin -- Python 3.13.14 /Users/chevy/Desktop/code/ditto-local-050/.venv/bin/python
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x143c80130>
+
+    def test_memory_watermark_guard_fails_closed_with_progress(monkeypatch):
+        """RSS 预算越界先于 OS 终止触发结构化错误，消息带数据集与块进度。"""
+        snapshots, contents = _stock_catalog()
+        provider = FrozenHistoryProvider(
+            _reader(snapshots, contents), frozen_at=_RECEIPT, rss_budget_bytes=1
+        )
+        # 基线相对守卫在首个跨过 1 字节增长的守卫点触发；具体数据集取决于
+        # 分配时序，只钉「结构化消息带数据集与块进度」。
+>       with pytest.raises(
+            AppBuilderError, match=r"freeze memory watermark exceeded.*dataset=\w+ "
+        ):
+E       Failed: DID NOT RAISE AppBuilderError
+
+packages/application/tests/unit/process/strategy/test_frozen_history_chunking.py:361: Failed
+______ test_apps_non_registry_code_does_not_import_forbidden_data_barrels ______
+[gw0] darwin -- Python 3.13.14 /Users/chevy/Desktop/code/ditto-local-050/.venv/bin/python
+
+    def test_apps_non_registry_code_does_not_import_forbidden_data_barrels() -> None:
+        """非 registry 代码不得直接导入 forbidden data barrels."""
+        offenders: list[str] = []
+        for path in Path("apps/backend/src/ditto_apps").rglob("*.py"):
+            rel = path.as_posix()
+            if "/registry/" in rel or rel.endswith(
+                ("/jobs/context.py", "/jobs/tasks/monitoring.py")
+            ):
+                continue
+            source = path.read_text(encoding="utf-8")
+            if any(pattern in source for pattern in FORBIDDEN_NON_REGISTRY_IMPORTS):
+                offenders.append(rel)
+>       assert offenders == [], "\n".join(offenders)
+E       AssertionError: apps/backend/src/ditto_apps/cli/commands/query/market.py
+E       assert ['apps/backen...ry/market.py'] == []
+E
+E         Left contains one more item: 'apps/backend/src/ditto_apps/cli/commands/query/market.py'
+E
+E         Full diff:
+E         - []
+E         + [
+E         +     'apps/backend/src/ditto_apps/cli/commands/query/market.py',
+E         + ]
+
+apps/backend/tests/unit/architecture/test_apps_data_boundary_unit.py:31: AssertionError
+_______ test_production_plr0913_suppressions_are_bounded_typer_callbacks _______
+[gw0] darwin -- Python 3.13.14 /Users/chevy/Desktop/code/ditto-local-050/.venv/bin/python
+
+    def test_production_plr0913_suppressions_are_bounded_typer_callbacks() -> None:
+>       assert _production_plr0913_noqa_lines() == _APPROVED_PLR0913_NOQA_LINES
+E       AssertionError: assert (('apps/backe...l-041)'), ...) == (('apps/backe...注入聚合端口'), ...)
+E
+E         At index 4 diff: ('packages/application/src/ditto_application/builders/frozen_history.py', 'def freeze(  # noqa: PLR0913 - pass-stage orchestration shape (ticket local-043)') != ('packages/application/src/ditto_application/commands/quality_reconciliation.py', 'def __init__(  # noqa: PLR0913 — 协作端口按数据集一次注入，收拢对账编排')
+E         Left contains 8 more items, first extra item: ('packages/application/src/ditto_application/builders/frozen_history.py', 'def _materialize_payload_frames(  # noqa: PLR0913 - pass-stage orchestration shape (ticket local-002)')
+E
+E         Full diff:
+E           (
+E               (...
+E
+E         ...Full output truncated (67 lines hidden), use '-vv' to show
+
+apps/backend/tests/unit/architecture/test_cli_parameter_exceptions_unit.py:52: AssertionError
+============================= slowest 10 durations =============================
+8.98s call     packages/application/tests/integration/test_experiment_planning_integration.py::test_launch_is_durable_and_exact_hash_replay_is_zero_write
+7.56s call     apps/backend/tests/unit/architecture/test_package_metadata_unit.py::test_package_metadata_matches_internal_imports
+7.35s call     apps/backend/tests/unit/api/test_openapi_snapshot_unit.py::test_every_operation_preserves_error_envelope_for_contract_assertion
+7.07s call     packages/application/tests/unit/process/experiments/test_planning_process_unit.py::test_idempotent_preflight_roundtrip_validates_and_strips_receipt
+6.96s call     packages/application/tests/unit/process/experiments/test_planning_process_unit.py::test_fully_rehashed_source_manifest_drift_fails_persisted_reconstruction[calendar]
+6.37s call     packages/application/tests/unit/process/experiments/test_planning_process_unit.py::test_persisted_preflight_tamper_cannot_detach_from_confirmed_plan_hash
+5.87s call     apps/backend/tests/unit/test_main_unit.py::TestOpenAPIMaturity::test_strategy_publish_surface_is_evidence_gated
+5.62s call     packages/application/tests/integration/test_r3_evidence_closure_golden.py::test_stock_trace_launch_semantics_preserve_nonempty_candidate_parameter
+5.48s call     packages/application/tests/unit/process/experiments/test_planning_process_unit.py::test_launch_writes_draft_gates_all_folds_then_enqueues_without_attempts
+5.40s call     packages/application/tests/unit/process/experiments/test_planning_process_unit.py::test_authority_evidence_hash_and_complete_semantics_are_in_plan_identity
+=========================== short test summary info ============================
+SKIPPED [1] packages/analysis/tests/unit/test_artifact_file_primitives_unit.py:111: Windows native behavior
+SKIPPED [6] packages/data/tests/integration/sources/tushare/conftest.py:48: TUSHARE_TOKEN not set (env or keyring)
+SKIPPED [1] packages/data/tests/integration/sources/tushare/test_bond_yield.py:63: TUSHARE_TOKEN not set (env or keyring)
+SKIPPED [1] packages/data/tests/integration/sources/tushare/test_bond_yield.py:95: TUSHARE_TOKEN not set (env or keyring)
+SKIPPED [1] packages/data/tests/integration/sources/tushare/test_bond_yield.py:112: TUSHARE_TOKEN not set (env or keyring)
+SKIPPED [1] packages/data/tests/integration/sources/tushare/test_bond_yield.py:149: TUSHARE_TOKEN not set (env or keyring)
+SKIPPED [1] packages/data/tests/integration/sources/tushare/test_bond_yield.py:168: TUSHARE_TOKEN not set (env or keyring)
+SKIPPED [1] packages/data/tests/integration/sources/fred/test_rate_ingestion.py:14: FRED_API_KEY not set
+SKIPPED [1] packages/data/tests/integration/sources/fred/test_rate_ingestion.py:38: FRED_API_KEY not set
+SKIPPED [1] packages/data/tests/integration/sources/fred/test_rate_ingestion.py:54: FRED_API_KEY not set
+SKIPPED [1] packages/data/tests/integration/sources/fred/test_dollar_index.py:39: FRED_API_KEY not set (env or keyring)
+SKIPPED [1] packages/data/tests/integration/sources/fred/test_dollar_index.py:68: FRED_API_KEY not set (env or keyring)
+FAILED apps/backend/tests/unit/scripts/test_r5_agent_release_preflight_unit.py::test_current_preflight_accepts_both_refreshed_live_profiles
+FAILED packages/application/tests/unit/process/strategy/test_frozen_history_chunking.py::test_memory_watermark_guard_fails_closed_with_progress
+FAILED apps/backend/tests/unit/architecture/test_apps_data_boundary_unit.py::test_apps_non_registry_code_does_not_import_forbidden_data_barrels
+FAILED apps/backend/tests/unit/architecture/test_cli_parameter_exceptions_unit.py::test_production_plr0913_suppressions_are_bounded_typer_callbacks
+=========== 4 failed, 17467 passed, 17 skipped in 324.27s (0:05:24) ============
+task: Failed to run task "check": task: Failed to run task "check-backend": task: Failed to run task "test-fast": exit status 1
+task: Failed to run task "verify-push": exit status 201

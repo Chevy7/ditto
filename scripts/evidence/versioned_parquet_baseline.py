@@ -40,8 +40,10 @@ def write_json(path: Path, value: object) -> None:
 
 def prepare(source: Path, output: Path) -> Path:
     """Pin local inputs and compare year/month layouts without changing rows."""
-    config = read_json(source)
+    source_bytes = source.read_bytes()
+    config = json.loads(source_bytes)
     output.mkdir(parents=True, exist_ok=False)
+    (output / "source.json").write_bytes(source_bytes)
     datasets = {}
     for name, spec in config["datasets"].items():
         # Names come from the operator's local configuration, never from a source.
@@ -120,7 +122,7 @@ def prepare(source: Path, output: Path) -> Path:
         manifest,
         {
             "purpose": "layout experiment, not a published version",
-            "source_config_sha256": digest(source.read_bytes()),
+            "source_config_sha256": digest(source_bytes),
             "datasets": datasets,
             "queries": config["queries"],
         },
@@ -187,7 +189,13 @@ def peak_rss() -> int:
     return value if sys.platform == "darwin" else value * 1024
 
 
+def require_script_identity(expected: str) -> None:
+    if digest(Path(__file__).read_bytes()) != expected:
+        raise ValueError("benchmark script changed")
+
+
 def sample(manifest_path: Path, case: dict) -> dict:
+    require_script_identity(case["script_sha256"])
     started = time.perf_counter()
     manifest_bytes = manifest_path.read_bytes()
     if digest(manifest_bytes) != case["manifest_sha256"]:
@@ -228,6 +236,7 @@ def measure(manifest: Path, output: Path, repeats: int) -> None:
     if repeats < MIN_REPEATS:
         raise ValueError("paired load measurements require at least five repeats")
     sha = digest(manifest.read_bytes())
+    script_sha = digest(Path(__file__).read_bytes())
     inventory = read_json(manifest)
     samples = []
     for name in inventory["queries"]:
@@ -243,6 +252,7 @@ def measure(manifest: Path, output: Path, repeats: int) -> None:
                         "mode": mode,
                         "repeat": repeat,
                         "manifest_sha256": sha,
+                        "script_sha256": script_sha,
                     }
                     completed = subprocess.run(
                         [
@@ -298,13 +308,14 @@ def measure(manifest: Path, output: Path, repeats: int) -> None:
                         else statistics.median(elapsed) <= budget,
                     }
                 )
+    require_script_identity(script_sha)
     write_json(
         output,
         {
             "code_sha": subprocess.check_output(
                 ["git", "rev-parse", "HEAD"], text=True
             ).strip(),
-            "script_sha256": digest(Path(__file__).read_bytes()),
+            "script_sha256": script_sha,
             "uv_lock_sha256": digest(Path("uv.lock").read_bytes()),
             "machine": platform.platform(),
             "python": platform.python_version(),

@@ -212,6 +212,15 @@ GitHub 恢复前所有认领、讨论、状态与验证交接追加在本地，�
 - 本批范围：固定真实本地文件副本，年/月布局对照，固定字节完整校验与物化复用实验；未改生产消费链。用户中途取消旧方案兼容/旧多版本产物保留目标，具体覆盖关系见票首调整。
 - 分支 `codex/local-050-baseline`；worktree `/Users/chevy/Desktop/code/ditto-local-050`；比较基线 `5a9098532385a54b958099681a89888cdd68c308`。main 的 `docs/evidence/734-local-handoff/README.md` 既有改动保留原处，未纳入本批。
 - [结果与复跑入口](../../local-050-baseline/README.md)：四类表、全/短窗、年/月、direct/verified/reuse 共 240 次非空样本；三次同输入布局重建摘要一致；五类 payload 各五轮旧逻辑校验对照与 cProfile。真实数据只读，实验产物隔离。
-- 年布局作为最小候选；股票全窗 direct/verified 中位 0.3459/0.5582 秒，verified 最大 RSS 1.84 GiB。OS 缓存未控制，原生 scanner/物理磁盘读取字节未测；不是整场回测、全量规范构建或生产发布通过。
+- 年布局作为最小候选；股票全窗 direct/verified 中位 0.3474/0.5736 秒，verified 最大 RSS 1.84 GiB。OS 缓存未控制，原生 scanner/物理磁盘读取字节未测；不是整场回测、全量规范构建或生产发布通过。
 - 迭代 0 仍未完成：应用 P1、全冻结/财务分段 profile、正式发布/请求薄合同和完整 I/O 证据待后续批。不能跳到阶段 1 或关闭本票。
 - 专项测试先捕获“空样本被计成预算通过”的失败，增加拒绝后通过；文件替换/截断、准备窗和 clone 隔离反例通过。最终验证与两轴审查另追加实际结果；GitHub 仍按本地 tracker 约定不操作。
+
+#### 首审与集中修复
+
+首审固定 `5a9098532…a47ccdb7a`。Standards 发现 1 项身份绑定问题及 1 项证据补齐；Spec 发现 1 项证据补齐（同根因，不重复计修复）：
+
+1. 配置只读一次，摘要绑定实际解析字节并保留副本；测量开始固定脚本摘要，逐 worker 及输出前核对。真实配置中途变化、脚本身份不符两个反例先失败，修复后专项 2 passed。没有修改生产时序/存储语义。
+2. 报告补齐实际重排比较与 payload profile 的完整复跑命令、固定输入及源码身份；三次重排 JSON 增加比较清单/脚本摘要。修复后完整重跑 240 个非空装载样本。
+
+`task verify-push` 在首审提交选择 `task check`：Python 环境、Ruff、全源码/测试类型检查通过；快速套件 17,467 passed / 17 skipped / 4 failed（324.27 秒），[原始失败段](../../local-050-baseline/verification-failures.txt)。三个失败在起始提交 main 单独复现（两个架构检查及 R5 preflight 报告字节断言）；RSS 水位用例在主分支单跑与整文件 14 例均通过，保留全库失败、未完成归因。额外 `task arch-check` 被既有 CLI→data 直接依赖阻断；`task check-web` 停在 23 个 lint 错误；`task check-contract` 通过。不得标为全量绿或可合并，后续结果另补。

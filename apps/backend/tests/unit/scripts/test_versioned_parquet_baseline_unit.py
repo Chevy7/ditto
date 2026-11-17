@@ -1,19 +1,24 @@
 """Real-file checks for the local-050 measurement tool, not product certification."""
 
 from datetime import date
+from pathlib import Path
 
 import polars as pl
 import pytest
 from scripts.evidence.versioned_parquet_baseline import (
+    digest,
     load,
     prepare,
     read_json,
+    sample,
     select_files,
     write_json,
 )
 
 
-def test_layouts_preserve_rows_projection_warmup_and_reject_changed_bytes(tmp_path):
+def test_layouts_preserve_rows_projection_warmup_and_reject_changed_bytes(
+    tmp_path, monkeypatch
+):
     original = tmp_path / "source.parquet"
     pl.DataFrame(
         {
@@ -43,8 +48,18 @@ def test_layouts_preserve_rows_projection_warmup_and_reject_changed_bytes(tmp_pa
         "columns": ["trade_date", "close"],
     }
     write_json(source, {"datasets": {"prices": spec}, "queries": {"short": query}})
+    config_bytes = source.read_bytes()
+    read_bytes = Path.read_bytes
+
+    def read_with_source_edit(path):
+        if path == original:
+            source.write_text("{}")
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_with_source_edit)
     root = tmp_path / "experiment"
     manifest = read_json(prepare(source, root))
+    assert manifest["source_config_sha256"] == digest(config_bytes)
     expected = pl.DataFrame(
         {"trade_date": [date(2025, 12, 31), date(2026, 1, 2)], "close": [10.0, 12.0]}
     )
@@ -80,4 +95,17 @@ def test_layouts_preserve_rows_projection_warmup_and_reject_changed_bytes(tmp_pa
             "prices",
             "year",
             {**query, "load_start": "2028-01-01", "end": "2028-01-02"},
+        )
+
+
+def test_worker_rejects_changed_measurement_code(tmp_path):
+    manifest = tmp_path / "manifest.json"
+    write_json(manifest, {})
+    with pytest.raises(ValueError, match="benchmark script changed"):
+        sample(
+            manifest,
+            {
+                "script_sha256": "0" * 64,
+                "manifest_sha256": digest(manifest.read_bytes()),
+            },
         )
