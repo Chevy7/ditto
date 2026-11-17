@@ -224,6 +224,19 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
             for column in ("open", "high", "low", "close", "pre_close")
         )
     )
+    placeholders = (
+        _frames()["stock_daily"]
+        .filter(
+            pl.col("trade_date").is_in(
+                [date(2014, 9, 23), date(2014, 10, 13), date(2014, 10, 14)]
+            )
+        )
+        .with_columns(
+            pl.lit(0.0).alias(column)
+            for column in ("open", "high", "low", "close", "volume", "amount")
+        )
+    )
+    frames["stock_daily"] = pl.concat([frames["stock_daily"], placeholders])
     frames["stock_limit"] = (
         frames["stock_limit"]
         .filter(~halted)

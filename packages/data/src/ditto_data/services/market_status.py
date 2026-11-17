@@ -15,6 +15,30 @@ def effective_list_bound(list_date: str, exchange: str) -> str:
     return list_date
 
 
+def stock_quote_history(bars: pl.LazyFrame, status: pl.LazyFrame) -> pl.LazyFrame:
+    """A confirmed halt's all-zero print is absence of a trade, not a zero price."""
+    prices_and_activity = ("open", "high", "low", "close", "volume", "amount")
+    if not set(prices_and_activity).issubset(bars.collect_schema().names()):
+        return bars
+    keys = ["instrument_id", "trade_date"]
+    placeholders = (
+        bars.filter(
+            pl.all_horizontal(pl.col(name) == 0 for name in prices_and_activity)
+        )
+        .select(keys)
+        .join(
+            status.filter(
+                pl.col("is_suspended")
+                & pl.col("source_snapshot_id").is_not_null()
+                & (pl.col("source_snapshot_id").str.strip_chars() != "")
+            ).select(keys),
+            on=keys,
+            how="semi",
+        )
+    )
+    return bars.join(placeholders, on=keys, how="anti")
+
+
 def stock_execution_bars(
     bars: pl.DataFrame,
     status: pl.DataFrame,
@@ -57,9 +81,13 @@ def stock_execution_bars(
                 "source_snapshot_id": pl.String,
             }
         )
-    bars = bars.with_columns(
-        pl.col("trade_date").alias("valuation_date"),
-        pl.lit(False).alias("is_valuation_only"),
+    bars = (
+        stock_quote_history(bars.lazy(), status.lazy())
+        .collect()
+        .with_columns(
+            pl.col("trade_date").alias("valuation_date"),
+            pl.lit(False).alias("is_valuation_only"),
+        )
     )
     quotes = (
         pl.concat([bars, valuation_history], how="diagonal_relaxed").with_columns(

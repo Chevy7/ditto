@@ -6,7 +6,7 @@ from datetime import date
 
 import polars as pl
 import pytest
-from ditto_data.services.market_status import stock_execution_bars
+from ditto_data.services.market_status import stock_execution_bars, stock_quote_history
 
 _SNAP = "synthetic:status-unit"
 
@@ -77,6 +77,38 @@ def test_suspended_day_without_bar_valuates_from_prior_close() -> None:
     assert suspended["volume"].to_list() == [0.0]
     assert suspended["is_valuation_only"].to_list() == [True]
     assert suspended["valuation_date"].to_list() == [d0]
+
+
+@pytest.mark.parametrize("prior", [False, True])
+def test_confirmed_suspension_zero_print_requires_a_real_prior_quote(prior):
+    d0, d1 = date(2026, 1, 15), date(2026, 1, 16)
+    placeholder = _bars([(1, d1, 0.0)]).with_columns(pl.lit(0.0).alias("volume"))
+    bars = pl.concat([_bars([(1, d0, 10.0)]), placeholder]) if prior else placeholder
+    status = _status([(1, d0, False, ""), (1, d1, True, "")])
+    if not prior:
+        with pytest.raises(ValueError, match="missing prior suspension valuation"):
+            stock_execution_bars(bars, status, _limits([(1, d0), (1, d1)]))
+        return
+    result = stock_execution_bars(bars, status, _limits([(1, d0), (1, d1)]))
+    assert result["close"].to_list() == [10.0, 10.0]
+    assert result["is_valuation_only"].to_list() == [False, True]
+    assert result["valuation_date"].to_list() == [d0, d0]
+
+
+@pytest.mark.parametrize("unproved", ["active", "missing", "lineage", "volume", "high"])
+def test_zero_print_is_not_dropped_without_complete_suspension_evidence(unproved):
+    day = date(2026, 1, 16)
+    bars = _bars([(1, day, 0.0)]).with_columns(pl.lit(0.0).alias("volume"))
+    status = _status([(1, day, unproved != "active", "")])
+    if unproved == "missing":
+        status = status.clear()
+    elif unproved == "lineage":
+        status = status.with_columns(
+            pl.lit(None, dtype=pl.String).alias("source_snapshot_id")
+        )
+    elif unproved in {"volume", "high"}:
+        bars = bars.with_columns(pl.lit(1.0).alias(unproved))
+    assert stock_quote_history(bars.lazy(), status.lazy()).collect().equals(bars)
 
 
 def test_suspended_day_without_prior_quote_fails_closed() -> None:

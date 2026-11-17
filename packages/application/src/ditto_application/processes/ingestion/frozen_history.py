@@ -38,6 +38,7 @@ from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_status import (
     effective_list_bound,
     stock_execution_bars,
+    stock_quote_history,
 )
 from ditto_data.services.market_types import AdjType
 from ditto_data.sources.etf_share_conversions import (
@@ -904,6 +905,14 @@ class FrozenHistoryProvider:
         if request.include_classification:
             self._frames["industry_mapping"] = self._freeze_classification(request)
         if request.asset_class == "stock":
+            quotes = stock_quote_history(
+                self._frame_view("stock_daily"), self._frame_view("stock_status")
+            )
+            self._frames["stock_daily"] = (
+                quotes.collect()
+                if isinstance(self._frames["stock_daily"], pl.DataFrame)
+                else quotes
+            )
             self._freeze_suspension_anchors(request.start)
 
     def _freeze_classification(self, request: HistoryFreezeRequest) -> pl.DataFrame:
@@ -1073,7 +1082,9 @@ class FrozenHistoryProvider:
             )
             anchors.write_parquet(path)
             parts.append(path)
-            self._frames["stock_daily"] = pl.scan_parquet(parts)
+            self._frames["stock_daily"] = pl.concat(
+                [current, pl.scan_parquet(path)], how="diagonal_relaxed"
+            )
         else:
             self._frames["stock_daily"] = pl.concat(
                 [current, anchors], how="diagonal_relaxed"
