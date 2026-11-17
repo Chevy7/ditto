@@ -1424,7 +1424,20 @@ class IngestionDataWriter:
                         )
                     ]
                 )
-            elif "trade_date" in df.columns and not df.is_empty():
+            elif df.is_empty():
+                return None
+            else:
+                # A statement's report period is not its issuer-code observation date.
+                identity_date = next(
+                    (
+                        column
+                        for column in ("trade_date", "knowledge_date")
+                        if column in df
+                    ),
+                    None,
+                )
+                if identity_date is None or df[identity_date].null_count():
+                    raise AppProcessError(f"missing identity date for {dataset}")
                 enriched_df = pl.concat(
                     [
                         _enrich_with_instrument_id(
@@ -1432,28 +1445,13 @@ class IngestionDataWriter:
                             self._metadata_service.instrument.resolve_instrument_ids_batch(
                                 identifiers=part[source_ticker_col].unique().to_list(),
                                 source=self._source_name,
-                                asof=str(part["trade_date"][0]),
+                                asof=str(part[identity_date][0]),
                             ),
                             source_ticker_col,
                             self._source_name,
                         )
-                        for part in df.partition_by("trade_date", maintain_order=True)
+                        for part in df.partition_by(identity_date, maintain_order=True)
                     ]
-                )
-            else:
-                source_tickers = df[source_ticker_col].unique().to_list()
-                instrument_id_mapping = (
-                    self._metadata_service.instrument.resolve_instrument_ids_batch(
-                        identifiers=source_tickers,
-                        source=self._source_name,
-                        asof=None,
-                    )
-                )
-                enriched_df = _enrich_with_instrument_id(
-                    df,
-                    instrument_id_mapping,
-                    source_ticker_col,
-                    self._source_name,
                 )
         else:
             enriched_df = df

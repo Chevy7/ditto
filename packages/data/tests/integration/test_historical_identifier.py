@@ -43,6 +43,7 @@ def make_historical_metadata(sqlite_client: SQLiteClient) -> MetadataService:
             (4, "600247.SH", "2025-01-01", None),
         ],
     )
+    sqlite_client.commit()
     return MetadataService(
         MetadataServiceDeps(
             **{

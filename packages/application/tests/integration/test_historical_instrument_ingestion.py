@@ -6,9 +6,27 @@ from unittest.mock import Mock
 
 import polars as pl
 import pytest
+from ditto_application.exceptions import AppProcessError
+from ditto_application.processes.ingestion.data_writer import IngestionDataWriter
 from ditto_data.errors import SourceRateLimitError
+from ditto_data.services.deps import FundamentalWriters
+from ditto_data.services.fundamental_store import FundamentalStore
+from ditto_data.storage.fundamental.corporate.dividend_writer import DividendWriter
+from ditto_data.storage.fundamental.financial.balance_sheet_writer import (
+    BalanceSheetWriter,
+)
+from ditto_data.storage.fundamental.financial.cash_flow_writer import CashFlowWriter
+from ditto_data.storage.fundamental.financial.income_statement_writer import (
+    IncomeStatementWriter,
+)
+from ditto_data.storage.fundamental.specs import (
+    BALANCE_SHEET_SPEC,
+    CASH_FLOW_SPEC,
+    DIVIDEND_SPEC,
+    INCOME_STATEMENT_SPEC,
+)
 from ditto_kernel.instrument import InstrumentIngestParams
-from ditto_platform.foundation import SQLiteClient, SQLitePool
+from ditto_platform.foundation import OnDuplicate, SQLiteClient, SQLitePool
 from packages.application.tests.integration.test_ingestion_evidence_recovery import (
     _coordinator,
     _MarketSource,
@@ -102,3 +120,55 @@ def test_retired_ingestion_repeats_without_duplicate_or_reassigned_rows(
         assert failed.error == "RATE_LIMIT"
         assert runtime.ports.lifecycle_reader.list_complete() == before_failure
         assert runtime.store.read("market/stock/bars").equals(rows)
+
+
+@pytest.mark.parametrize(
+    "dataset", ["income_statement", "balance_sheet", "cash_flow", "dividend"]
+)
+def test_historical_disclosures_use_announcement_identity(tmp_path, service, dataset):
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    client = SQLiteClient(pool)
+    specs = {
+        "income_statement": INCOME_STATEMENT_SPEC,
+        "balance_sheet": BALANCE_SHEET_SPEC,
+        "cash_flow": CASH_FLOW_SPEC,
+        "dividend": DIVIDEND_SPEC,
+    }
+    store = FundamentalStore(
+        Mock(),
+        FundamentalWriters(
+            balance_sheet=BalanceSheetWriter(BALANCE_SHEET_SPEC, client),
+            income_statement=IncomeStatementWriter(INCOME_STATEMENT_SPEC, client),
+            cash_flow=CashFlowWriter(CASH_FLOW_SPEC, client),
+            dividend=DividendWriter(DIVIDEND_SPEC, client),
+            corporate_actions=Mock(),
+        ),
+    )
+    writer = IngestionDataWriter(service, Mock(), store, Mock(), Mock(), "tushare")
+    row: dict[str, object] = dict.fromkeys(specs[dataset].columns, 1.0)
+    row.update(
+        source_ticker="600247.SH",
+        report_date=date(2012, 9, 30),
+        knowledge_date=date(2012, 11, 15),
+        effective_from=date(2012, 11, 15),
+        effective_to=None,
+    )
+    if dataset == "dividend":
+        row.update(ex_dividend_date=date(2012, 12, 5), div_proc="实施")
+    try:
+        frame = pl.DataFrame([row])
+        result = writer.write_data(dataset, frame, "2012-11-15", OnDuplicate.KEEP_FIRST)
+        assert result.rows_written == 1
+        # Dataset names are the fixed test parameter set above.
+        records = client.fetchall(f"SELECT instrument_id FROM {dataset}")
+        assert [record["instrument_id"] for record in records] == [1]
+        with pytest.raises(AppProcessError, match="identity date"):
+            writer.write_data(dataset, frame.drop("knowledge_date"), "2012-11-15")
+        with pytest.raises(AppProcessError, match="identity date"):
+            writer.write_data(
+                dataset,
+                frame.with_columns(pl.lit(None).alias("knowledge_date")),
+                "2012-11-15",
+            )
+    finally:
+        pool.close()
