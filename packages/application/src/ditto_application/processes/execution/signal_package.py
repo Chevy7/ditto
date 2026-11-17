@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.contracts import FillDataPort, IntentDataPort
 from ditto_execution.models import SignalRecord
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
@@ -91,15 +92,41 @@ class SignalPackagePublisher:
         fill_port: FillDataPort,
         date_resolver: AShareTradeDateResolver,
         artifact_service: StrategyArtifactService,
+        canonical_data: CanonicalDataService | None = None,
     ) -> None:
         self._snapshot = snapshot_process
         self._intent_port = intent_port
         self._fill_port = fill_port
         self._date_resolver = date_resolver
         self._artifact_service = artifact_service
+        self._canonical_data = canonical_data
+
+    def _validate_publication(
+        self, identity: str | None, snapshots: Mapping[str, str]
+    ) -> None:
+        if identity is None:
+            return
+        if self._canonical_data is None:
+            raise AppProcessError("canonical package evidence is not configured")
+        bound = self._canonical_data.bind(identity)
+        sources = bound.manifest.inputs.context.get("sources")
+        if not isinstance(sources, list):
+            raise AppProcessError("canonical source evidence is missing")
+        available = {
+            (row.get("dataset"), row.get("snapshot_id"))
+            for row in sources
+            if isinstance(row, dict)
+        }
+        if not set(snapshots.items()).issubset(available):
+            raise AppProcessError(
+                "EOD sources differ from the fixed publication; prepare data first"
+            )
 
     def publish(self, request: SignalPackagePublishRequest) -> SignalPackage:
         """Publish a deterministic manual-trading signal package."""
+        self._validate_publication(
+            request.data_version_id, request.dataset_snapshot_ids
+        )
         target = request.target
         strategy_version = request.strategy_version
         account_id = request.account_id
@@ -139,6 +166,7 @@ class SignalPackagePublisher:
             signal_date=signal_date,
             decision_date=decision_date,
             intended_trade_date=intended_trade_date,
+            data_version_id=request.data_version_id,
         )
         raw_intents = self._snapshot.generate_intents(
             strategy_id=strategy_id,
@@ -191,6 +219,8 @@ class SignalPackagePublisher:
             "strategy_id": strategy_id,
             "strategy_version": strategy_version,
         }
+        if request.data_version_id is not None:
+            business_payload["data_version_id"] = request.data_version_id
         if request.origin_version_id is not None:
             business_payload["origin_version_id"] = request.origin_version_id
         checksum = compute_signal_package_checksum(business_payload)
@@ -227,11 +257,15 @@ class SignalPackagePublisher:
             artifact_id=artifact_id,
             outcome="no_rebalance" if not intents else "completed",
             no_rebalance=not intents,
+            data_version_id=request.data_version_id,
         )
         return self._publish_candidate(package, business_payload)
 
     def finalize(self, package: SignalPackage) -> SignalPackage:
         """Atomically expose a staged package after its run is durably completed."""
+        self._validate_publication(
+            package.data_version_id, package.dataset_snapshot_ids
+        )
         candidate = self._artifact_service.get_artifact(package.artifact_id)
         if candidate is None:
             raise AppProcessError("staged signal package disappeared")
@@ -536,6 +570,9 @@ class SignalPackagePublisher:
         business_payload: Mapping[str, object],
         candidate: StrategyArtifactRecord,
     ) -> SignalPackage:
+        self._validate_publication(
+            package.data_version_id, package.dataset_snapshot_ids
+        )
         if self._artifact_service.activate_candidate(package.artifact_id):
             return package
         active = self._active_artifacts(package)
@@ -613,6 +650,9 @@ class SignalPackagePublisher:
         existing: StrategyArtifactRecord,
     ) -> SignalPackage:
         """Commit the artifact swap after the old pending intents are superseded."""
+        self._validate_publication(
+            package.data_version_id, package.dataset_snapshot_ids
+        )
         if self._artifact_service.activate_candidate(
             package.artifact_id,
             replaced_artifact_id=existing.artifact_id,

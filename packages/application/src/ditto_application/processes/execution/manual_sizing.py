@@ -7,6 +7,8 @@ from math import floor
 from types import MappingProxyType
 from typing import Literal
 
+import polars as pl
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.orders.model import Order
 from ditto_execution.planner import (
     BlockedOrder,
@@ -60,26 +62,50 @@ class ManualTradeDates:
 class AShareTradeDateResolver:
     """只从已注入的 A 股交易日历解析 D+1，禁止自然日推算。"""
 
-    def __init__(self, *, trading_days: tuple[str, ...]) -> None:
+    def __init__(
+        self,
+        *,
+        trading_days: tuple[str, ...],
+        canonical_data: CanonicalDataService | None = None,
+    ) -> None:
         self._trading_days = tuple(sorted(set(trading_days)))
+        self._canonical_data = canonical_data
 
-    def resolve(self, *, signal_date: str, decision_date: str) -> ManualTradeDates:
+    def resolve(
+        self,
+        *,
+        signal_date: str,
+        decision_date: str,
+        data_version_id: str | None = None,
+    ) -> ManualTradeDates:
         """解析信号日后的下一开市日。"""
         if decision_date < signal_date:
             raise AppProcessError("decision_date cannot precede signal_date")
+        days = self._trading_days
+        if data_version_id is not None:
+            if self._canonical_data is None:
+                raise AppProcessError("canonical calendar is not configured")
+            calendar = self._canonical_data.read(
+                self._canonical_data.bind(data_version_id), "calendar"
+            )
+            days = tuple(
+                calendar.filter(pl.col("is_open"))["trade_date"]
+                .cast(pl.String)
+                .to_list()
+            )
         try:
-            index = self._trading_days.index(signal_date)
+            index = days.index(signal_date)
         except ValueError as exc:
             raise AppProcessError(
                 f"signal_date is absent from A-share trading calendar: {signal_date}"
             ) from exc
-        if index + 1 >= len(self._trading_days):
+        if index + 1 >= len(days):
             message = "next A-share trading date is unavailable for signal_date: {}"
             raise AppProcessError(message.format(signal_date))
         return ManualTradeDates(
             signal_date=signal_date,
             decision_date=decision_date,
-            intended_trade_date=self._trading_days[index + 1],
+            intended_trade_date=days[index + 1],
         )
 
     def validate(
@@ -88,11 +114,13 @@ class AShareTradeDateResolver:
         signal_date: str,
         decision_date: str,
         intended_trade_date: str,
+        data_version_id: str | None = None,
     ) -> None:
         """验证调用者传入的建议交易日确为交易日历 D+1。"""
         expected = self.resolve(
             signal_date=signal_date,
             decision_date=decision_date,
+            data_version_id=data_version_id,
         )
         if intended_trade_date != expected.intended_trade_date:
             message = " ".join(

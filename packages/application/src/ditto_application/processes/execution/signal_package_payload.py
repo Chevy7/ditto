@@ -155,6 +155,7 @@ def package_from_artifact(artifact: StrategyArtifactRecord) -> SignalPackage:
         outcome=outcome,
         no_rebalance=no_rebalance,
         artifact_status=artifact.status,
+        data_version_id=cast(str | None, metadata.get("data_version_id")),
     )
 
 

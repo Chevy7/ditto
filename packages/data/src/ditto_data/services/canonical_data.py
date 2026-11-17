@@ -360,10 +360,11 @@ class CanonicalDataService:
             raise ValueError(f"canonical version revoked: {row[0]}")
 
     def bind(
-        self, version_id: str | None = None, *, scope_key: str = "market"
+        self, version_id: str | None = None, *, scope_key: str | None = None
     ) -> BoundPublication:
         """Bind a complete combination; explicit IDs obey the same revocation gate."""
         if version_id is None:
+            scope_key = scope_key or "market"
             with self._reader() as connection:
                 row = connection.execute(
                     "SELECT version_id FROM current WHERE scope_key=?", (scope_key,)
@@ -381,7 +382,7 @@ class CanonicalDataService:
         if _digest(payload) != version_id:
             raise ValueError("canonical manifest integrity mismatch")
         manifest = PublicationManifest.model_validate_json(payload)
-        if manifest.inputs.scope_key != scope_key:
+        if scope_key is not None and manifest.inputs.scope_key != scope_key:
             raise ValueError("canonical publication belongs to a different scope")
         return BoundPublication(version_id, manifest)
 

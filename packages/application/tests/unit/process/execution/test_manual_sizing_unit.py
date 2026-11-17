@@ -11,6 +11,9 @@ from ditto_application.processes.execution.manual_sizing import (
     ManualSizingRequest,
     ManualSizingService,
 )
+from ditto_application.processes.execution.manual_sizing_context import (
+    ManualSizingQuery,
+)
 from ditto_application.processes.execution.signal_snapshot import SignalSnapshotProcess
 from ditto_application.queries.account import AccountBaselineReadModel
 from ditto_execution.models import AccountSnapshotRecord, PositionRecord
@@ -643,10 +646,12 @@ def test_context_builder_uses_explicit_account_baseline_and_exact_close() -> Non
     )
 
     sizing = builder.build(
-        account_id="paper-a",
-        strategy_id="strategy-a",
-        signal_date="2026-02-13",
-        instrument_ids=(159915,),
+        ManualSizingQuery(
+            account_id="paper-a",
+            strategy_id="strategy-a",
+            signal_date="2026-02-13",
+            instrument_ids=(159915,),
+        )
     )
     contexts = sizing.contexts
 
@@ -704,10 +709,12 @@ def test_context_builder_proves_normal_etf_day_from_trade_and_limit_evidence() -
         ),
     )
     sizing = builder.build(
-        account_id="paper-a",
-        strategy_id="strategy-a",
-        signal_date="2026-02-13",
-        instrument_ids=(159915,),
+        ManualSizingQuery(
+            account_id="paper-a",
+            strategy_id="strategy-a",
+            signal_date="2026-02-13",
+            instrument_ids=(159915,),
+        )
     )
     process = SignalSnapshotProcess(
         position_reader=_PositionReader({}),
@@ -750,10 +757,12 @@ def test_context_builder_blocks_zero_volume_etf_without_status_flags() -> None:
     )
 
     context = builder.build(
-        account_id="paper-a",
-        strategy_id="strategy-a",
-        signal_date="2026-02-13",
-        instrument_ids=(159915,),
+        ManualSizingQuery(
+            account_id="paper-a",
+            strategy_id="strategy-a",
+            signal_date="2026-02-13",
+            instrument_ids=(159915,),
+        )
     ).contexts[159915]
 
     assert context.tradability_reason == "tradability_unverified"
@@ -777,10 +786,12 @@ def test_context_builder_fails_closed_for_non_finite_market_values() -> None:
     )
 
     context = builder.build(
-        account_id="paper-a",
-        strategy_id="strategy-a",
-        signal_date="2026-02-13",
-        instrument_ids=(159915,),
+        ManualSizingQuery(
+            account_id="paper-a",
+            strategy_id="strategy-a",
+            signal_date="2026-02-13",
+            instrument_ids=(159915,),
+        )
     ).contexts[159915]
 
     assert context.reference_price is None
@@ -810,10 +821,12 @@ def test_context_builder_marks_exchange_fund_limit_prices_for_review(
     )
 
     context = builder.build(
-        account_id="paper-a",
-        strategy_id="strategy-a",
-        signal_date="2026-02-13",
-        instrument_ids=(159915,),
+        ManualSizingQuery(
+            account_id="paper-a",
+            strategy_id="strategy-a",
+            signal_date="2026-02-13",
+            instrument_ids=(159915,),
+        )
     ).contexts[159915]
 
     assert context.at_price_limit is True
@@ -828,10 +841,12 @@ def test_context_builder_fails_closed_when_explicit_account_has_no_baseline() ->
 
     with pytest.raises(AppProcessError, match="Account baseline missing"):
         builder.build(
-            account_id="paper-a",
-            strategy_id="strategy-a",
-            signal_date="2026-02-13",
-            instrument_ids=(510300,),
+            ManualSizingQuery(
+                account_id="paper-a",
+                strategy_id="strategy-a",
+                signal_date="2026-02-13",
+                instrument_ids=(510300,),
+            )
         )
 
 
@@ -853,10 +868,12 @@ def test_context_builder_propagates_authoritative_tradability_flags() -> None:
     )
 
     contexts = builder.build(
-        account_id="paper-a",
-        strategy_id="strategy-a",
-        signal_date="2026-02-13",
-        instrument_ids=(159915,),
+        ManualSizingQuery(
+            account_id="paper-a",
+            strategy_id="strategy-a",
+            signal_date="2026-02-13",
+            instrument_ids=(159915,),
+        )
     ).contexts
 
     assert contexts[510300].is_suspended is True
@@ -898,10 +915,12 @@ def test_context_builder_keeps_opposite_limit_trade_blocked_when_suspension_unkn
     )
 
     context = builder.build(
-        account_id="paper-a",
-        strategy_id="strategy-a",
-        signal_date="2026-02-13",
-        instrument_ids=(instrument_id,),
+        ManualSizingQuery(
+            account_id="paper-a",
+            strategy_id="strategy-a",
+            signal_date="2026-02-13",
+            instrument_ids=(instrument_id,),
+        )
     ).contexts[instrument_id]
     result = ManualSizingService().size(
         _request(
@@ -947,12 +966,14 @@ def test_context_builder_wires_only_explicit_per_instrument_risk_policy() -> Non
     )
 
     contexts = builder.build(
-        account_id="paper-a",
-        strategy_id="strategy-a",
-        signal_date="2026-02-13",
-        instrument_ids=(159915,),
-        risk_locked_instruments=(159915,),
-        risk_quantity_limits={510300: 150},
+        ManualSizingQuery(
+            account_id="paper-a",
+            strategy_id="strategy-a",
+            signal_date="2026-02-13",
+            instrument_ids=(159915,),
+            risk_locked_instruments=(159915,),
+            risk_quantity_limits={510300: 150},
+        )
     ).contexts
 
     assert contexts[159915].is_risk_locked is True
@@ -976,9 +997,53 @@ def test_context_builder_rejects_untyped_risk_quantity_limit() -> None:
         match="risk quantity limits must be non-negative integers",
     ):
         builder.build(
+            ManualSizingQuery(
+                account_id="paper-a",
+                strategy_id="strategy-a",
+                signal_date="2026-02-13",
+                instrument_ids=(510300,),
+                risk_quantity_limits=limits,
+            )
+        )
+
+
+def test_canonical_sizing_uses_published_close_and_limits(tmp_path):
+    from dataclasses import replace
+
+    from packages.application.tests.unit.process.strategy import (
+        test_strategy_slice_builder_unit as daily_support,
+    )
+
+    _, canonical, _ = daily_support._published(tmp_path)
+    version = canonical.bind(scope_key="cn_etf").version_id
+    baseline = _baseline()
+    baseline = replace(
+        baseline, positions=(replace(baseline.positions[0], instrument_id=2_000_001),)
+    )
+    mutable = _MarketQuery(
+        pl.DataFrame(
+            {
+                "instrument_id": [2_000_001],
+                "trade_date": ["2026-02-13"],
+                "close": [999.0],
+            }
+        )
+    )
+    builder = manual_sizing.ManualSizingContextBuilder(
+        account_query=_AccountBaselineQuery(baseline),
+        market_query=mutable,
+        canonical_data=canonical,
+    )
+    sizing = builder.build(
+        ManualSizingQuery(
             account_id="paper-a",
             strategy_id="strategy-a",
             signal_date="2026-02-13",
-            instrument_ids=(510300,),
-            risk_quantity_limits=limits,
+            instrument_ids=(2_000_001,),
+            data_version_id=version,
         )
+    )
+    assert sizing.contexts[2_000_001].reference_price == 10.0
+    assert sizing.contexts[2_000_001].tradability_reason is None
+    assert sizing.contexts[2_000_001].at_price_limit is False
+    assert mutable.calls == []

@@ -52,6 +52,9 @@ from ditto_application.processes.execution.manual_sizing import (
     ManualSizingContextBuilder,
     ManualSizingService,
 )
+from ditto_application.processes.execution.manual_sizing_context import (
+    ManualSizingQuery,
+)
 from ditto_application.processes.execution.manual_tracker import ManualTracker
 from ditto_application.processes.execution.position_reader import StoredPositionReader
 from ditto_application.processes.execution.signal_package import (
@@ -334,10 +337,12 @@ class _R1Harness:
             snapshots: Mapping[str, str],
         ) -> SignalPackage:
             sizing = self.sizing_builder.build(
-                account_id=self.scenario.account_id,
-                strategy_id=self.scenario.strategy_id,
-                signal_date=self.scenario.signal_date,
-                instrument_ids=(self.scenario.instrument_id,),
+                ManualSizingQuery(
+                    account_id=self.scenario.account_id,
+                    strategy_id=self.scenario.strategy_id,
+                    signal_date=self.scenario.signal_date,
+                    instrument_ids=(self.scenario.instrument_id,),
+                )
             )
             return self.publisher.publish(
                 SignalPackagePublishRequest(

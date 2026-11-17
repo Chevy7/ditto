@@ -14,6 +14,9 @@ from __future__ import annotations
 from typing import Any, cast
 
 import pytest
+from ditto_application.processes.execution.manual_sizing_context import (
+    ManualSizingQuery,
+)
 from ditto_application.processes.execution.strategy_run_process import StrategyRunMode
 from loguru import logger
 from pytest_mock import MockerFixture
@@ -519,6 +522,7 @@ class TestEodFlowHappyPath:
 
         mock_facade.run_strategy_for_date_from_catalog.side_effect = [
             StrategyRunResult(
+                data_version_id="a" * 64,
                 run_id="run-001",
                 trade_date="2026-04-15",
                 strategy_id="alpha_momentum",
@@ -526,6 +530,7 @@ class TestEodFlowHappyPath:
                 mode=StrategyRunMode.RESEARCH,
             ),
             StrategyRunResult(
+                data_version_id="a" * 64,
                 run_id="run-002",
                 trade_date="2026-04-15",
                 strategy_id="alpha_mean_revert",
@@ -636,6 +641,7 @@ class TestEodFlowHappyPath:
         mock_catalog.get_active_published.return_value = spec
         mock_facade = mocker.MagicMock()
         mock_facade.run_strategy_for_date_from_catalog.return_value = StrategyRunResult(
+            data_version_id="a" * 64,
             run_id=batch_key,
             trade_date="2026-04-15",
             strategy_id="alpha_momentum",
@@ -708,12 +714,15 @@ class TestEodFlowHappyPath:
         run_service.mark_completed.assert_called_once_with(batch_key)
         run_service.mark_failed.assert_not_called()
         sizing_builder.build.assert_called_once_with(
-            account_id="paper",
-            strategy_id="alpha_momentum",
-            signal_date="2026-04-15",
-            instrument_ids=(),
-            allow_experimental_data=False,
-            risk_locked_instruments=(510300,),
+            ManualSizingQuery(
+                account_id="paper",
+                strategy_id="alpha_momentum",
+                signal_date="2026-04-15",
+                instrument_ids=(),
+                allow_experimental_data=False,
+                risk_locked_instruments=(510300,),
+                data_version_id="a" * 64,
+            )
         )
         mock_publisher.publish.assert_called_once_with(
             SignalPackagePublishRequest(
@@ -734,6 +743,7 @@ class TestEodFlowHappyPath:
                     },
                 ),
                 dataset_snapshot_ids={"etf_daily": "sha256:etf-daily"},
+                data_version_id="a" * 64,
                 factor_ids=("signal_value",),
                 factor_values={510300: {"signal_value": 0.42}},
                 risk_flags=("MAX_POSITION_LIMIT",),
@@ -1379,6 +1389,7 @@ class TestEodFlowIngestionFailure:
         )
         facade = mocker.MagicMock()
         facade.run_strategy_for_date_from_catalog.return_value = StrategyRunResult(
+            data_version_id="a" * 64,
             run_id=target.run_id,
             trade_date="2026-04-15",
             strategy_id="etf-ready",
@@ -1493,6 +1504,7 @@ class TestEodFlowStrategyPartialFailure:
         mock_catalog.get_active_published.return_value = spec
         mock_facade = mocker.MagicMock()
         mock_facade.run_strategy_for_date_from_catalog.return_value = StrategyRunResult(
+            data_version_id="a" * 64,
             run_id="run-no-publisher",
             trade_date="2026-04-15",
             strategy_id="alpha_no_publisher",
@@ -1623,6 +1635,7 @@ class TestEodFlowStrategyPartialFailure:
         mock_catalog.get_active_published.return_value = spec_bad
         mock_facade = mocker.MagicMock()
         mock_facade.run_strategy_for_date_from_catalog.return_value = StrategyRunResult(
+            data_version_id="a" * 64,
             run_id="run-bad",
             trade_date="2026-04-15",
             strategy_id="alpha_bad_publish",
@@ -1728,6 +1741,7 @@ class TestEodFlowMaterializationFailure:
         from ditto_strategy.alpha.models import TargetPortfolio
 
         mock_facade.run_strategy_for_date_from_catalog.return_value = StrategyRunResult(
+            data_version_id="a" * 64,
             run_id="run-test",
             trade_date="2026-04-15",
             strategy_id="alpha_test",

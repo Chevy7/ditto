@@ -95,6 +95,7 @@ class TestStrategyFacade:
         result = facade.run_strategy_for_date_from_catalog(
             config=StrategyRunServiceConfig(
                 strategy_id="momentum-etf",
+                run_id="daily-run",
                 mode=StrategyRunMode.RECOMMENDATION,
             ),
             trade_date="2026-03-24",
@@ -108,6 +109,7 @@ class TestStrategyFacade:
             version=3,
             source="tushare",
             allow_experimental_data=False,
+            run_id="daily-run",
         )
         run_service.run.assert_called_once_with("2026-03-24", slice_)
 

@@ -48,6 +48,9 @@ from ditto_application.processes.execution.manual_sizing import (
     AShareTradeDateResolver,
     ManualSizingContextBuilder,
 )
+from ditto_application.processes.execution.manual_sizing_context import (
+    ManualSizingQuery,
+)
 from ditto_application.processes.execution.signal_package import (
     SignalPackage,
     SignalPackagePublisher,
@@ -169,20 +172,26 @@ def _publish_eod_signals(
         msg = "AShareTradeDateResolver 未配置, 无法解析 D+1"
         raise RuntimeError(msg)
     result = request.result
+    if result.data_version_id is None:
+        raise RuntimeError("EOD requires a fixed canonical data version")
     strategy = request.strategy
     target = result.target
     instrument_ids = tuple(sorted(int(item) for item in target.positions))
     sizing = sizing_builder.build(
-        account_id=request.account_id,
-        strategy_id=strategy.strategy_id,
-        signal_date=request.trade_date,
-        instrument_ids=instrument_ids,
-        allow_experimental_data=request.allow_experimental_data,
-        risk_locked_instruments=result.risk_locked_instruments,
+        ManualSizingQuery(
+            account_id=request.account_id,
+            strategy_id=strategy.strategy_id,
+            signal_date=request.trade_date,
+            instrument_ids=instrument_ids,
+            allow_experimental_data=request.allow_experimental_data,
+            risk_locked_instruments=result.risk_locked_instruments,
+            data_version_id=result.data_version_id,
+        )
     )
     trade_dates = date_resolver.resolve(
         signal_date=request.trade_date,
         decision_date=request.trade_date,
+        data_version_id=result.data_version_id,
     )
     return publisher.publish(
         SignalPackagePublishRequest(
@@ -204,6 +213,7 @@ def _publish_eod_signals(
                 for dataset in strategy.required_datasets
             ),
             dataset_snapshot_ids=dict(request.snapshots),
+            data_version_id=result.data_version_id,
             factor_ids=result.factor_ids,
             factor_values=result.factor_values,
             risk_flags=result.risk_flags,

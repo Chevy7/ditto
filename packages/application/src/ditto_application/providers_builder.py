@@ -198,11 +198,13 @@ class AppBuilderFactory(Provider):
         self,
         runtime_builder: StrategyRuntimeBuilder,
         canonical_data: CanonicalDataService,
+        artifacts: StrategyArtifactService,
     ) -> StrategySliceBuilder:
         """策略切片构建器."""
         return StrategySliceBuilder(
             strategy_runtime_builder=runtime_builder,
             canonical_data=canonical_data,
+            artifact_service=artifacts,
         )
 
     @provide

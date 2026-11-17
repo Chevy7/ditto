@@ -9,7 +9,7 @@ StrategyFacade 封装 catalog-backed 策略执行入口。
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from math import isfinite
@@ -386,6 +386,7 @@ class _StrategySliceBuilderProto(Protocol):
         version: int | None = None,
         source: str = "tushare",
         allow_experimental_data: bool = False,
+        run_id: str = "",
     ) -> Slice: ...
 
 
@@ -429,12 +430,14 @@ class StrategyFacade:
         if self._slice_builder is None:
             msg = "StrategySliceBuilder 未配置, 无法自动组装单日 Slice"
             raise AppProcessError(msg)
+        config = replace(config, run_id=config.run_id or uuid.uuid4().hex[:8])
         slice_ = self._slice_builder.build_published_slice(
             config.strategy_id,
             trade_date=trade_date,
             version=version,
             source=source,
             allow_experimental_data=allow_experimental_data,
+            run_id=config.run_id,
         )
         return self.run_strategy_from_catalog(
             config=config,

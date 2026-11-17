@@ -40,6 +40,7 @@ class SignalPackagePublishRequest:
     execution_scope: Literal["manual", "paper"] = "manual"
     current_positions: Mapping[int, float] | None = None
     origin_version_id: str | None = None
+    data_version_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -73,3 +74,4 @@ class SignalPackage:
     outcome: str = "completed"
     no_rebalance: bool = False
     artifact_status: str = ""
+    data_version_id: str | None = None

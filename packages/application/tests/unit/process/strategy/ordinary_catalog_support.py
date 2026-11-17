@@ -316,7 +316,15 @@ def catalog_runtime_builder(
         sample_pool=metadata_service.universe.get_universe_detail(universe),
         roster=roster,
         membership_intervals=intervals,
-        sources=[],
+        sources=[
+            {"dataset": name, "snapshot_id": identity}
+            for name, dataset in datasets.items()
+            for identity in (
+                dataset.frame.collect()
+                if isinstance(dataset.frame, pl.LazyFrame)
+                else dataset.frame
+            )["source_snapshot_id"].unique()
+        ],
         status_coverage={},
         cash_dividends=(),
         share_conversions=(),

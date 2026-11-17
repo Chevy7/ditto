@@ -30,6 +30,7 @@ from ditto_data.ingestion.partition_state import (
 )
 from ditto_data.lineage import DataLineageRecorder
 from ditto_data.quality import QualityEngine
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
@@ -644,11 +645,13 @@ class AppProcessProvider(Provider):
         self,
         account_query: AccountBaselineQuery,
         market_query: MarketQueryFacade,
+        canonical_data: CanonicalDataService,
     ) -> ManualSizingContextBuilder:
         """显式账户基线与 D 日收盘价的 sizing context builder。"""
         return ManualSizingContextBuilder(
             account_query=account_query,
             market_query=market_query,
+            canonical_data=canonical_data,
         )
 
     @provide
@@ -656,11 +659,15 @@ class AppProcessProvider(Provider):
         self,
         metadata_service: MetadataService,
         trading_settings: TradingSettings,
+        canonical_data: CanonicalDataService,
     ) -> AShareTradeDateResolver:
         """基于正式 A 股交易日历解析建议交易日。"""
         start_date, end_date = get_trading_calendar_range(trading_settings)
         return AShareTradeDateResolver(
-            trading_days=tuple(metadata_service.list_trading_days(start_date, end_date))
+            trading_days=tuple(
+                metadata_service.list_trading_days(start_date, end_date)
+            ),
+            canonical_data=canonical_data,
         )
 
     @provide
@@ -671,6 +678,7 @@ class AppProcessProvider(Provider):
         fill_port: FillDataPort,
         date_resolver: AShareTradeDateResolver,
         artifact_service: StrategyArtifactService,
+        canonical_data: CanonicalDataService,
     ) -> SignalPackagePublisher:
         """Signal package publisher backed by execution intent storage."""
         return SignalPackagePublisher(
@@ -679,6 +687,7 @@ class AppProcessProvider(Provider):
             fill_port=fill_port,
             date_resolver=date_resolver,
             artifact_service=artifact_service,
+            canonical_data=canonical_data,
         )
 
     @provide

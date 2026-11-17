@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from math import isfinite
 from typing import Literal, Protocol
 
 import polars as pl
+from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
 from ditto_kernel.trading import DEFAULT_COMMISSION_RATE, DEFAULT_MIN_COMMISSION
 
 from ditto_application.exceptions import AppProcessError
@@ -78,6 +80,20 @@ class _MarketSizingFacts:
     tradability_reason: Literal["tradability_unverified"] | None
 
 
+@dataclass(frozen=True)
+class ManualSizingQuery:
+    """Account, fixed market input and explicit risk constraints for one sizing read."""
+
+    account_id: str
+    strategy_id: str
+    signal_date: str
+    instrument_ids: tuple[int, ...]
+    allow_experimental_data: bool = False
+    risk_locked_instruments: tuple[int, ...] = ()
+    risk_quantity_limits: Mapping[int, int] | None = None
+    data_version_id: str | None = None
+
+
 class ManualSizingContextBuilder:
     """从账户基线、D 日收盘价与权威可交易性事实构建 sizing 上下文。"""
 
@@ -86,69 +102,67 @@ class ManualSizingContextBuilder:
         *,
         account_query: _AccountBaselineReader,
         market_query: _MarketCloseReader,
+        canonical_data: CanonicalDataService | None = None,
     ) -> None:
         self._account_query = account_query
         self._market_query = market_query
+        self._canonical_data = canonical_data
 
-    def build(
-        self,
-        *,
-        account_id: str,
-        strategy_id: str,
-        signal_date: str,
-        instrument_ids: tuple[int, ...],
-        allow_experimental_data: bool = False,
-        risk_locked_instruments: tuple[int, ...] = (),
-        risk_quantity_limits: Mapping[int, int] | None = None,
-    ) -> ManualSizingContexts:
+    def build(self, request: ManualSizingQuery) -> ManualSizingContexts:
         """
         读取完整基线与 D 日市场事实；无法证明可交易时保持阻塞。
 
         ``risk_quantity_limits`` 只接收权威风险策略显式产出的逐标的数量上限；
         strategy max-weight 等目标约束不在此处猜测或换算为数量上限。
         """
-        if not account_id:
+        if not request.account_id:
             raise AppProcessError("account_id is required for manual sizing")
         baseline = self._account_query.get_latest(
-            account_id=account_id,
-            strategy_id=strategy_id,
-            signal_date=signal_date,
+            account_id=request.account_id,
+            strategy_id=request.strategy_id,
+            signal_date=request.signal_date,
         )
         if baseline is None:
             baseline_key = ", ".join(
                 (
-                    f"account_id={account_id}",
-                    f"strategy_id={strategy_id}",
-                    f"signal_date={signal_date}",
+                    f"account_id={request.account_id}",
+                    f"strategy_id={request.strategy_id}",
+                    f"signal_date={request.signal_date}",
                 )
             )
             raise AppProcessError(
                 f"Account baseline missing for {baseline_key}",
                 code="ACCOUNT_BASELINE_MISSING",
-                account_id=account_id,
-                strategy_id=strategy_id,
-                signal_date=signal_date,
+                account_id=request.account_id,
+                strategy_id=request.strategy_id,
+                signal_date=request.signal_date,
             )
 
         account = baseline.account
-        if account.account_id != account_id or account.strategy_id != strategy_id:
+        if (
+            account.account_id != request.account_id
+            or account.strategy_id != request.strategy_id
+        ):
             raise AppProcessError("Account baseline identity does not match request")
         if not account.run_id:
             raise AppProcessError("Account baseline sleeve_id is missing")
-        locked = {int(instrument_id) for instrument_id in risk_locked_instruments}
-        quantity_limits = _validated_risk_quantity_limits(risk_quantity_limits)
+        locked = {
+            int(instrument_id) for instrument_id in request.risk_locked_instruments
+        }
+        quantity_limits = _validated_risk_quantity_limits(request.risk_quantity_limits)
 
         unique_instruments = tuple(
             sorted(
-                set(instrument_ids).union(
+                set(request.instrument_ids).union(
                     position.instrument_id for position in baseline.positions
                 )
             )
         )
         market_facts = self._load_market_facts(
             instrument_ids=unique_instruments,
-            signal_date=signal_date,
-            allow_experimental_data=allow_experimental_data,
+            signal_date=request.signal_date,
+            allow_experimental_data=request.allow_experimental_data,
+            data_version_id=request.data_version_id,
         )
         positions = {
             position.instrument_id: position for position in baseline.positions
@@ -194,20 +208,63 @@ class ManualSizingContextBuilder:
             contexts=contexts,
         )
 
+    def _market_frame(
+        self,
+        instrument_ids: tuple[int, ...],
+        signal_date: str,
+        allow_experimental_data: bool,
+        data_version_id: str | None,
+    ) -> pl.DataFrame:
+        if data_version_id is not None:
+            if self._canonical_data is None:
+                raise AppProcessError("canonical sizing inputs are not configured")
+            bound = self._canonical_data.bind(data_version_id)
+            scope = bound.manifest.inputs.context
+            asset = scope.get("asset_class")
+            if asset not in {"stock", "etf"} or not (
+                str(scope.get("execution_start"))
+                <= signal_date
+                <= str(scope.get("end"))
+            ):
+                raise AppProcessError("published execution does not cover sizing date")
+            return self._canonical_data.read(
+                bound,
+                f"{asset}_execution",
+                CanonicalRead(
+                    start=date.fromisoformat(signal_date),
+                    end=date.fromisoformat(signal_date),
+                    instrument_ids=instrument_ids,
+                ),
+            ).with_columns(
+                (pl.col("close") == pl.col("limit_up"))
+                .fill_null(False)
+                .alias("is_limit_up"),
+                (pl.col("close") == pl.col("limit_down"))
+                .fill_null(False)
+                .alias("is_limit_down"),
+                pl.col("limit_up").alias("up_limit"),
+                pl.col("limit_down").alias("down_limit"),
+            )
+        else:
+            return self._market_query.find_bars(
+                instrument_ids=list(instrument_ids),
+                start=signal_date,
+                end=signal_date,
+                allow_experimental_data=allow_experimental_data,
+            )
+
     def _load_market_facts(
         self,
         *,
         instrument_ids: tuple[int, ...],
         signal_date: str,
         allow_experimental_data: bool,
+        data_version_id: str | None,
     ) -> dict[int, _MarketSizingFacts]:
         if not instrument_ids:
             return {}
-        frame = self._market_query.find_bars(
-            instrument_ids=list(instrument_ids),
-            start=signal_date,
-            end=signal_date,
-            allow_experimental_data=allow_experimental_data,
+        frame = self._market_frame(
+            instrument_ids, signal_date, allow_experimental_data, data_version_id
         )
         if frame.is_empty():
             return {}

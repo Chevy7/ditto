@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC, datetime
 
 from ditto_backtest.data_feed import (
     FeedInputRequirements,
@@ -14,6 +15,10 @@ from ditto_backtest.participation import apply_market_participation, daily_parti
 from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_kernel.identity import InstrumentId
+from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
 
 from ditto_application.builders.runtime_builder import StrategyRuntimeBuilder
 from ditto_application.catalog_maturity import assert_strategy_runtime_data_allowed
@@ -34,9 +39,11 @@ class StrategySliceBuilder:
         *,
         strategy_runtime_builder: StrategyRuntimeBuilder,
         canonical_data: CanonicalDataService,
+        artifact_service: StrategyArtifactService | None = None,
     ) -> None:
         self._strategy_runtime_builder = strategy_runtime_builder
         self._canonical_data = canonical_data
+        self._artifacts = artifact_service
 
     def build_published_slice(
         self,
@@ -47,6 +54,7 @@ class StrategySliceBuilder:
         source: str = "tushare",
         allow_experimental_data: bool = False,
         data_version_id: str | None = None,
+        run_id: str = "",
     ) -> Slice:
         """Bind once; missing coverage requires an explicit data preparation."""
         runtime = self._strategy_runtime_builder.build_published_runtime(
@@ -57,6 +65,32 @@ class StrategySliceBuilder:
             allow_experimental_data=allow_experimental_data,
             context="catalog-backed strategy slice",
         )
+        request_identity = {
+            "trade_date": trade_date,
+            "strategy_version": runtime.record.version,
+            "scope_key": runtime.spec.universe,
+            "source": source,
+        }
+        existing = None
+        if run_id:
+            if self._artifacts is None:
+                raise AppBuilderError("daily run requires durable input evidence")
+            existing = self._artifacts.get_artifact(f"{run_id}:published_inputs")
+            if existing is not None:
+                original = existing.metadata.get("data_version_id")
+                if (
+                    existing.strategy_id != strategy_id
+                    or any(
+                        existing.metadata.get(key) != value
+                        for key, value in request_identity.items()
+                    )
+                    or not isinstance(original, str)
+                    or (data_version_id is not None and original != data_version_id)
+                ):
+                    raise AppBuilderError(
+                        "daily run input identity conflicts with original"
+                    )
+                data_version_id = original
         try:
             bound = self._canonical_data.bind(
                 data_version_id, scope_key=runtime.spec.universe
@@ -150,4 +184,16 @@ class StrategySliceBuilder:
         feed.validate_inputs()
         slice_ = feed.get_slice(trade_date)
         provider.assert_usable()
+        if run_id and existing is None and self._artifacts is not None:
+            self._artifacts.save_artifact(
+                StrategyArtifactRecord(
+                    artifact_id=f"{run_id}:published_inputs",
+                    strategy_id=strategy_id,
+                    run_id=run_id,
+                    artifact_type=ArtifactKind.HISTORICAL_INPUTS,
+                    file_path="",
+                    metadata={**request_identity, "data_version_id": bound.version_id},
+                    created_at=datetime.now(UTC).isoformat(),
+                )
+            )
         return replace(slice_, data_version_id=bound.version_id)
