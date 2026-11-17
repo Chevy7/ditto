@@ -99,8 +99,8 @@ from ditto_application.processes.execution.factor_bridge import CompiledExpressi
 from ditto_application.processes.execution.fee_override import build_slippage_model
 from ditto_application.processes.execution.ordinary_backtest import (
     HistoricalRuleInputs,
+    attach_ordinary_rule_descriptions,
     build_ordinary_rules,
-    ordinary_rule_description,
 )
 from ditto_application.processes.execution.strategy_input import StrategyInputAssembler
 from ditto_application.processes.execution.strategy_run_process import (
@@ -1098,18 +1098,7 @@ class BacktestRuntimeBuilder:
                 etf_reference,
             ),
         )
-        participation = participation.with_columns(
-            pl.Series(
-                "execution_rule",
-                [
-                    ordinary_rule_description(rule_provider, iid, day)
-                    for iid, day in participation.select(
-                        "instrument_id", "trade_date"
-                    ).iter_rows()
-                ],
-                dtype=pl.String,
-            )
-        )
+        participation = attach_ordinary_rule_descriptions(rule_provider, participation)
         participation = _attach_participation_notes(
             participation,
             historical_provider.roster,

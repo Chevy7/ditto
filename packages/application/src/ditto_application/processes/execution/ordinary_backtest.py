@@ -195,6 +195,37 @@ def ordinary_rule_description(
     )
 
 
+def attach_ordinary_rule_descriptions(
+    provider: InMemoryRuleProvider, participation: pl.DataFrame
+) -> pl.DataFrame:
+    """Resolve wording at rule changes, then join to the dated participation grid."""
+    changes = (
+        pl.DataFrame(
+            [
+                (int(iid), day, ordinary_rule_description(provider, int(iid), day))
+                for iid in participation["instrument_id"].unique()
+                for day in provider.change_dates(InstrumentId(iid))
+            ],
+            schema={
+                "instrument_id": pl.Int64,
+                "_rule_day": pl.String,
+                "execution_rule": pl.String,
+            },
+            orient="row",
+        )
+        .with_columns(pl.col("_rule_day").str.to_date())
+        .sort("_rule_day")
+    )
+    return (
+        participation.with_columns(
+            pl.col("trade_date").cast(pl.Date).alias("_rule_day")
+        )
+        .sort("_rule_day", maintain_order=True)
+        .join_asof(changes, on="_rule_day", by="instrument_id", check_sortedness=False)
+        .drop("_rule_day")
+    )
+
+
 def ordinary_market_transform(
     provider: InMemoryRuleProvider,
     *,

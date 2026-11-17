@@ -1047,3 +1047,63 @@ def test_prepared_execution_retains_limits_and_cross_batch_previous_values(
     assert tradable["limit_up"].unique().to_list() == [11.0]
     assert tradable["limit_down"].unique().to_list() == [9.0]
     assert tradable["is_suspended"].unique().to_list() == [False]
+
+
+def test_rule_labels_follow_listing_and_rule_and_fee_change_dates():
+    import polars as pl
+    from ditto_application.processes.execution.ordinary_backtest import (
+        attach_ordinary_rule_descriptions,
+        build_ordinary_rules,
+    )
+    from ditto_execution.rules import InMemoryRuleProvider
+
+    iid = InstrumentId(2_000_001)
+    definition, trading, fee = build_ordinary_rules(
+        make_metadata(),
+        [int(iid)],
+        asset_class="etf",
+        commission_rate=0.0003,
+        period=("2026-01-05", "2026-01-09"),
+    ).get_rules("2026-01-05", [iid])[iid]
+    provider = InMemoryRuleProvider(
+        definitions={iid: replace(definition, ipo_date="2026-01-03")},
+        trading_rules={
+            iid: [
+                replace(
+                    trading,
+                    as_of_date="2026-01-01",
+                    price_limit_pct=0.1,
+                ),
+                replace(
+                    trading,
+                    as_of_date="2026-01-04",
+                    price_limit_pct=0.2,
+                ),
+                replace(trading, as_of_date="2026-01-06", price_limit_pct=0.3),
+            ]
+        },
+        fee_schedules={
+            iid: [
+                replace(fee, as_of_date="2026-01-02"),
+                replace(fee, as_of_date="2026-01-07"),
+            ]
+        },
+    )
+    grid = pl.DataFrame(
+        {
+            "instrument_id": [int(iid)] * 7 + [2_000_002],
+            "trade_date": [f"2026-01-0{day}" for day in range(1, 8)] + ["2026-01-03"],
+        }
+    )
+    labeled = attach_ordinary_rule_descriptions(provider, grid)
+    selected = labeled.filter(pl.col("instrument_id") == int(iid))[
+        "execution_rule"
+    ].to_list()
+    assert selected[:2] == [None, None]
+    assert "涨跌幅 10%" in selected[2]
+    assert all("涨跌幅 20%" in label for label in selected[3:5])
+    assert all("涨跌幅 30%" in label for label in selected[5:])
+    assert (
+        labeled.filter(pl.col("instrument_id") == 2_000_002)["execution_rule"].item()
+        is None
+    )

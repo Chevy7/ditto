@@ -82,6 +82,22 @@ class InMemoryRuleProvider:
                 result[iid] = (defn, rule, fee)
         return result
 
+    def change_dates(self, instrument_id: InstrumentId) -> tuple[str, ...]:
+        """All dates when the resolved definition/rule/fee tuple can change."""
+        dates: set[str] = set()
+        definition = self.get_definition(instrument_id)
+        if definition is not None and definition.ipo_date is not None:
+            dates.add(definition.ipo_date)
+        for record in (
+            *self._trading_rules.get(instrument_id, ()),
+            *self._fee_schedules.get(instrument_id, ()),
+        ):
+            dates.add(record.as_of_date)
+            end = getattr(record, "effective_to", None)
+            if isinstance(end, str):
+                dates.add(end)
+        return tuple(sorted(dates))
+
     # -- internal -----------------------------------------------------------
 
     @staticmethod
