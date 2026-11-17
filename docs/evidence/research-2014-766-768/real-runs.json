@@ -255,6 +255,38 @@
       "reason": "unknown stock status: 1000001@2016-01-04 …",
       "ticket": "766",
       "note": "local-043 第五层揭示（~105 分钟）：越过前四层全部门（含无锚族回补），死于 2016-01..07 七个月零行空窗快照毒化覆盖（2026-10-10 vintage）→141 日 force 重采归零；随后 preflight 工具全窗首扫一次揭穿第六/七层（BJ NEEQ 史+迁码族+BSE 覆盖缺口），第三次真跑改在三轴归零后"
+    },
+    {
+      "run_id": "e96d14083a29",
+      "strategy_id": "seed_stock_selection_rotation",
+      "status": "failed",
+      "reason": "provider snapshot has no COMPLETE checkpoint（90 秒死）",
+      "ticket": "766",
+      "note": "八提接力①：被 kill 的回补 run 留半写孤儿快照（2014-10/2020-10 窗），血统 COMPLETE 门拒——逐窗 force 重拉愈"
+    },
+    {
+      "run_id": "62d460bb8df1",
+      "strategy_id": "seed_stock_selection_rotation",
+      "status": "failed",
+      "reason": "provider snapshot has no COMPLETE checkpoint（~15 分钟死）",
+      "ticket": "766",
+      "note": "八提接力②：同窗第二孤儿（逐日谱系选中部分覆盖日）——删 3 个无检查点孤儿行（快照+观察事件）愈；纪律=kill 回补前等 chunk 边界+孤儿例行扫描"
+    },
+    {
+      "run_id": "d189b2735b8f",
+      "strategy_id": "seed_stock_selection_rotation",
+      "status": "failed",
+      "reason": "unknown stock status: 1002675@2026-10-23…",
+      "ticket": "766",
+      "note": "八提接力③（六/七提同因）：002731 *ST萃华 2026-10 退市段——真因=清单审计与全窗回补竞态（审计时库未稳态）+服务器进程 env 陈旧（365 条清单在服务器 11-16 13:12 启动后才定稿）；库稳态复扫归零、服务器重启后八提重提"
+    },
+    {
+      "run_id": "634264bfb332",
+      "strategy_id": "seed_stock_selection_rotation",
+      "status": "failed",
+      "reason": "unknown stock status: 1002675@2026-10-23…（与六/七同因=陈旧 env）",
+      "ticket": "766",
+      "note": "八提接力④：重启服务器后第八提（zcode-766-768-local043-8）走行中被用户暂停——终验移交后续会话（短窗冒烟+全窗真跑，见 local-043 交接节）"
     }
   ],
   "backfill_this_session": {
