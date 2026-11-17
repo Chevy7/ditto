@@ -841,6 +841,15 @@ class FrozenHistoryProvider:
                 ),
             )
 
+        execution = self._frames[f"{request.asset_class}_execution"]
+        missing = {"limit_up", "limit_down", "is_suspended"} - set(
+            execution.collect_schema().names()
+        )
+        if missing:
+            raise AppBuilderError(
+                f"published execution lacks {sorted(missing)}; prepare data first"
+            )
+
     def _freeze_source_frames(self, request: HistoryFreezeRequest) -> None:
         """Select source facts for an explicit preparation job."""
         if self._source != "tushare" or request.asset_class not in {"stock", "etf"}:

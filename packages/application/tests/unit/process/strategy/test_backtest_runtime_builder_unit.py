@@ -948,3 +948,102 @@ def test_data_window_start_clamps_to_data_baseline():
     """票 local-043: lookback 回推不得早于数据基线(2013 纯 lookback)。"""
     assert _data_window_start("2012-07-03") == "2013-01-01"
     assert _data_window_start("2015-06-02") == "2015-06-02"
+
+
+@pytest.mark.parametrize("bad_boundary", [False, True])
+def test_prepared_execution_retains_limits_and_cross_batch_previous_values(
+    tmp_path,
+    bad_boundary,
+):
+    """Long warmup and the 50,000th row cannot erase the execution price gate."""
+    import polars as pl
+    from ditto_application.processes.execution.ordinary_backtest import (
+        build_ordinary_rules,
+        ordinary_market_transform,
+    )
+    from ditto_data.provider import BarQuery
+    from ditto_execution.rules import InMemoryRuleProvider
+
+    base = (
+        CatalogProvider()
+        .get_bars(
+            BarQuery(
+                instruments=["510300.SH"],
+                start="2026-01-01",
+                end="2026-09-01",
+            )
+        )
+        .head(160)
+        .drop("limit_up", "limit_down", "is_suspended")
+    )
+    first = base["trade_date"][60 if bad_boundary else 130]
+    original = build_ordinary_rules(
+        make_metadata(),
+        [2_000_001],
+        asset_class="etf",
+        commission_rate=0.0003,
+        period=(first, base["trade_date"][-1]),
+    ).get_rules(first, [InstrumentId(2_000_001)])[InstrumentId(2_000_001)]
+    ids = tuple(InstrumentId(2_000_001 + i) for i in range(320))
+    rules = InMemoryRuleProvider(
+        definitions={iid: replace(original[0], instrument_id=iid) for iid in ids},
+        trading_rules={iid: [original[1]] for iid in ids},
+        fee_schedules={iid: [original[2]] for iid in ids},
+    )
+    frame = pl.concat(
+        [
+            base.with_columns(pl.lit(int(iid), dtype=pl.Int64).alias("instrument_id"))
+            for iid in ids
+        ]
+    )
+    if bad_boundary:
+        frame = (
+            frame.with_row_index("_row")
+            .with_columns(
+                pl.when(pl.col("_row") == 50_000)
+                .then(2.0)
+                .otherwise(1.0)
+                .alias("adj_factor")
+            )
+            .drop("_row")
+        )
+        with pytest.raises(AppBuilderError, match="corporate action requires"):
+            ordinary_market_transform(rules, start_date=first)(frame)
+        return
+    execution = ordinary_market_transform(rules, start_date=first)(frame)
+    from datetime import UTC, datetime
+
+    from ditto_data.services.canonical_data import (
+        CanonicalDataService,
+        CanonicalDataset,
+        PublicationInputs,
+    )
+
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    version = canonical.publish(
+        {
+            "etf_execution": CanonicalDataset(
+                execution.with_columns(
+                    pl.col("trade_date", "knowledge_date").str.to_date()
+                ),
+                "trade_date",
+                ("instrument_id", "trade_date"),
+                "execution",
+            )
+        },
+        PublicationInputs(
+            source_observations=("synthetic:2000001",),
+            source_cutoff=datetime(2026, 11, 17, tzinfo=UTC),
+            mapping_hash="a" * 64,
+            rules_hash="b" * 64,
+            code_hash="c" * 64,
+            environment_hash="d" * 64,
+            limitations=("synthetic execution boundary",),
+        ),
+    )
+    execution = canonical.read(canonical.bind(version), "etf_execution")
+    tradable = execution.filter(pl.col("trade_date") >= date.fromisoformat(first))
+    assert tradable.height == 9_600
+    assert tradable["limit_up"].unique().to_list() == [11.0]
+    assert tradable["limit_down"].unique().to_list() == [9.0]
+    assert tradable["is_suspended"].unique().to_list() == [False]

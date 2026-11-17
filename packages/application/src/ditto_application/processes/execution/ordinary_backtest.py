@@ -219,6 +219,24 @@ def ordinary_market_transform(
             pl.col("adj_factor").shift(1).over("instrument_id").alias("_previous_adj"),
             pl.col("close").shift(1).over("instrument_id").alias("_previous_close"),
         )
+        # Every batch has the same execution schema, including long warmup blocks
+        # whose first 100 rows have no derived values yet.
+        derived = {
+            "limit_up": pl.Float64,
+            "limit_down": pl.Float64,
+            "is_suspended": pl.Boolean,
+        }
+        ordered = ordered.with_columns(
+            (pl.col(name) if name in ordered.columns else pl.lit(None))
+            .cast(dtype)
+            .alias(name)
+            for name, dtype in derived.items()
+        )
+        output_schema = {
+            name: dtype
+            for name, dtype in ordered.schema.items()
+            if name not in {"_previous_adj", "_previous_close"}
+        }
         if participation is not None:
             ordered = ordered.join(
                 participation.select(
@@ -276,7 +294,7 @@ def ordinary_market_transform(
                 # Tushare daily/fund_daily: volume is lots, amount is CNY thousands.
                 row["volume"] *= 100
                 row["amount"] *= 1000
-            parts.append(pl.DataFrame(rows))
+            parts.append(pl.DataFrame(rows, schema=output_schema))
         return pl.concat(parts, how="diagonal_relaxed")
 
     return transform
