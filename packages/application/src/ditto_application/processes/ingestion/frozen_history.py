@@ -1938,7 +1938,7 @@ class FrozenHistoryProvider:
         """Select visible statements in a batch instead of scanning once per stock."""
         result = pl.DataFrame(
             {"instrument_id": instrument_ids}, schema={"instrument_id": pl.Int64}
-        )
+        ).lazy()
         for dataset, columns in (
             ("income_statement", ("net_profit", "revenue", "eps")),
             ("balance_sheet", ("net_assets",)),
@@ -1973,7 +1973,6 @@ class FrozenHistoryProvider:
                         for column in columns
                     ),
                 )
-                .collect()
             )
             result = result.join(
                 visible, on="instrument_id", how="left", validate="1:1"
@@ -1987,7 +1986,7 @@ class FrozenHistoryProvider:
             .then(pl.col("net_profit") / pl.col("revenue"))
             .alias("net_margin"),
             "eps",
-        )
+        ).collect()
 
     def get_income_statement(
         self,

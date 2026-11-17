@@ -332,6 +332,21 @@ def test_dividend_coverage_uses_each_listing_and_keeps_post_exit_history(missing
         assert provider.cash_dividends == ()
 
 
+def test_financial_snapshot_executes_one_plan_without_exposing_future_rows(monkeypatch):
+    provider, _, _ = _provider()
+    collect = pl.LazyFrame.collect
+    calls = []
+
+    def counted(frame, *args, **kwargs):
+        calls.append(frame)
+        return collect(frame, *args, **kwargs)
+
+    monkeypatch.setattr(pl.LazyFrame, "collect", counted)
+    result = provider.financial_snapshot([_IID], date(2014, 10, 16))
+    assert result["eps"].to_list() == [1.0]
+    assert len(calls) == 1
+
+
 def test_sz_fund_same_day_record_ex_row_freezes_as_a_distribution():
     """159902.SZ 2014-03-13 real retained row (record==ex) freezes, not rejects.
 
