@@ -109,8 +109,9 @@ class PartitionLifecycleReader(Protocol):
         *,
         dataset_id: str | None = None,
         source: str | None = None,
+        complete_evidence_id: str | None = None,
     ) -> tuple[PartitionCheckpoint, ...]:
-        """List complete chunks with optional product/provider filters."""
+        """List complete chunks, optionally binding one exact snapshot identity."""
         ...
 
     def list_events(self, chunk_id: str) -> tuple[PartitionLifecycleEvent, ...]:

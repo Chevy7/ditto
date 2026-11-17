@@ -6,9 +6,7 @@
  * test as needed.
  */
 
-export function accountRiskPayload(
-	overrides?: Record<string, unknown>,
-): Record<string, unknown> {
+export function accountRiskPayload(overrides?: Record<string, unknown>): Record<string, unknown> {
 	return {
 		risk_policy_version: "account-history-risk-v1",
 		point_count: 3,

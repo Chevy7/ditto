@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 7fd87e088d96f7292bffb2aa10d35710775b81cf2798730159edd8e8f2a72b0d
+ * Schema SHA-256: 49792b6f808835bcd40bbe81b492895928ce6cf211093a9e11466964286f805a
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -228,6 +228,16 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/backtests/runs/{run_id}/nav": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/backtests/runs/{run_id}/participation": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -2256,6 +2266,13 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["run_id"],
+    },
+  },
+  "get /api/v1/backtests/runs/{run_id}/participation": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["run_id"],
+      "query": ["identity", "limit", "offset", "status", "trade_date"],
     },
   },
   "get /api/v1/backtests/runs/{run_id}/replay/evidence": {

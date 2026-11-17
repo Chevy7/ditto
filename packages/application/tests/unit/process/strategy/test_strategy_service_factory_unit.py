@@ -171,9 +171,11 @@ class TestStrategyServiceFactory:
     ) -> None:
         runtime_builder = MagicMock(spec=BacktestRuntimeBuilder)
         factory = StrategyServiceFactory(
-            audit_service=MagicMock(spec=ExecutionAuditService),
-            artifact_service=MagicMock(spec=StrategyArtifactService),
-            run_service=MagicMock(spec=RunLifecycleService),
+            services=BacktestServiceOptions(
+                audit_service=MagicMock(spec=ExecutionAuditService),
+                artifact_service=MagicMock(spec=StrategyArtifactService),
+                run_service=MagicMock(spec=RunLifecycleService),
+            ),
             backtest_runtime_builder=runtime_builder,
         )
 
@@ -195,9 +197,11 @@ class TestStrategyServiceFactory:
         runtime_builder = MagicMock(spec=BacktestRuntimeBuilder)
         runtime_builder.build_published_runtime.return_value = runtime
         factory = StrategyServiceFactory(
-            audit_service=MagicMock(spec=ExecutionAuditService),
-            artifact_service=MagicMock(spec=StrategyArtifactService),
-            run_service=MagicMock(spec=RunLifecycleService),
+            services=BacktestServiceOptions(
+                audit_service=MagicMock(spec=ExecutionAuditService),
+                artifact_service=MagicMock(spec=StrategyArtifactService),
+                run_service=MagicMock(spec=RunLifecycleService),
+            ),
             backtest_runtime_builder=runtime_builder,
         )
 
@@ -229,9 +233,11 @@ class TestStrategyServiceFactory:
     def test_build_backtest_options_preserves_display_map(self) -> None:
         """_build_backtest_options 保留调用方传入的 display_map。"""
         factory = StrategyServiceFactory(
-            audit_service=MagicMock(spec=ExecutionAuditService),
-            artifact_service=MagicMock(spec=StrategyArtifactService),
-            run_service=MagicMock(spec=RunLifecycleService),
+            services=BacktestServiceOptions(
+                audit_service=MagicMock(spec=ExecutionAuditService),
+                artifact_service=MagicMock(spec=StrategyArtifactService),
+                run_service=MagicMock(spec=RunLifecycleService),
+            ),
         )
         display_map = {InstrumentId(1): "510300.SH"}
         options = BacktestServiceOptions(display_map=display_map)
@@ -241,9 +247,11 @@ class TestStrategyServiceFactory:
     def test_build_backtest_options_preserves_compiled_expressions(self) -> None:
         """_build_backtest_options 保留调用方传入的 compiled_expressions (R2)."""
         factory = StrategyServiceFactory(
-            audit_service=MagicMock(spec=ExecutionAuditService),
-            artifact_service=MagicMock(spec=StrategyArtifactService),
-            run_service=MagicMock(spec=RunLifecycleService),
+            services=BacktestServiceOptions(
+                audit_service=MagicMock(spec=ExecutionAuditService),
+                artifact_service=MagicMock(spec=StrategyArtifactService),
+                run_service=MagicMock(spec=RunLifecycleService),
+            ),
         )
         compiled = MagicMock(name="compiled_expressions")
         options = BacktestServiceOptions(compiled_expressions=compiled)
@@ -252,9 +260,11 @@ class TestStrategyServiceFactory:
 
     def test_build_backtest_options_preserves_external_should_stop(self) -> None:
         factory = StrategyServiceFactory(
-            audit_service=MagicMock(spec=ExecutionAuditService),
-            artifact_service=MagicMock(spec=StrategyArtifactService),
-            run_service=MagicMock(spec=RunLifecycleService),
+            services=BacktestServiceOptions(
+                audit_service=MagicMock(spec=ExecutionAuditService),
+                artifact_service=MagicMock(spec=StrategyArtifactService),
+                run_service=MagicMock(spec=RunLifecycleService),
+            ),
         )
         external_should_stop = MagicMock(return_value=False)
 
@@ -268,10 +278,12 @@ class TestStrategyServiceFactory:
         """factory 应把预接的 lineage recorder 注入回测服务选项。"""
         lineage = InMemoryDataLineage()
         factory = StrategyServiceFactory(
-            audit_service=MagicMock(spec=ExecutionAuditService),
-            artifact_service=MagicMock(spec=StrategyArtifactService),
-            run_service=MagicMock(spec=RunLifecycleService),
-            lineage_recorder=lineage,
+            services=BacktestServiceOptions(
+                audit_service=MagicMock(spec=ExecutionAuditService),
+                artifact_service=MagicMock(spec=StrategyArtifactService),
+                run_service=MagicMock(spec=RunLifecycleService),
+                lineage_recorder=lineage,
+            ),
         )
 
         result = factory._build_backtest_options(None)
@@ -282,10 +294,12 @@ class TestStrategyServiceFactory:
         """factory 应把预接的 checkpoint writer 注入回测服务选项。"""
         checkpoint_writer = MagicMock()
         factory = StrategyServiceFactory(
-            audit_service=MagicMock(spec=ExecutionAuditService),
-            artifact_service=MagicMock(spec=StrategyArtifactService),
-            run_service=MagicMock(spec=RunLifecycleService),
-            checkpoint_writer=checkpoint_writer,
+            services=BacktestServiceOptions(
+                audit_service=MagicMock(spec=ExecutionAuditService),
+                artifact_service=MagicMock(spec=StrategyArtifactService),
+                run_service=MagicMock(spec=RunLifecycleService),
+                checkpoint_writer=checkpoint_writer,
+            ),
         )
 
         result = factory._build_backtest_options(None)
@@ -304,9 +318,11 @@ class TestStrategyServiceFactory:
         runtime_builder = MagicMock(spec=BacktestRuntimeBuilder)
         runtime_builder.build_published_runtime.return_value = runtime
         factory = StrategyServiceFactory(
-            audit_service=MagicMock(spec=ExecutionAuditService),
-            artifact_service=MagicMock(spec=StrategyArtifactService),
-            run_service=MagicMock(spec=RunLifecycleService),
+            services=BacktestServiceOptions(
+                audit_service=MagicMock(spec=ExecutionAuditService),
+                artifact_service=MagicMock(spec=StrategyArtifactService),
+                run_service=MagicMock(spec=RunLifecycleService),
+            ),
             backtest_runtime_builder=runtime_builder,
         )
 
@@ -330,9 +346,11 @@ class TestStrategyServiceFactory:
         runtime_builder = MagicMock(spec=BacktestRuntimeBuilder)
         runtime_builder.build_published_runtime.return_value = runtime
         factory = StrategyServiceFactory(
-            audit_service=MagicMock(spec=ExecutionAuditService),
-            artifact_service=MagicMock(spec=StrategyArtifactService),
-            run_service=MagicMock(spec=RunLifecycleService),
+            services=BacktestServiceOptions(
+                audit_service=MagicMock(spec=ExecutionAuditService),
+                artifact_service=MagicMock(spec=StrategyArtifactService),
+                run_service=MagicMock(spec=RunLifecycleService),
+            ),
             backtest_runtime_builder=runtime_builder,
         )
 
@@ -359,9 +377,11 @@ class TestStrategyServiceFactory:
         from ditto_backtest.simulation.slippage import FixedBpsSlippage
 
         factory = StrategyServiceFactory(
-            audit_service=MagicMock(spec=ExecutionAuditService),
-            artifact_service=MagicMock(spec=StrategyArtifactService),
-            run_service=MagicMock(spec=RunLifecycleService),
+            services=BacktestServiceOptions(
+                audit_service=MagicMock(spec=ExecutionAuditService),
+                artifact_service=MagicMock(spec=StrategyArtifactService),
+                run_service=MagicMock(spec=RunLifecycleService),
+            ),
         )
         slippage = FixedBpsSlippage(bps=5.0)
         options = BacktestServiceOptions(slippage_model=slippage)
@@ -379,9 +399,11 @@ class TestBuildPublishedRuntimeCostModels:
         runtime_builder = MagicMock(spec=BacktestRuntimeBuilder)
         runtime_builder.build_published_runtime.return_value = runtime
         factory = StrategyServiceFactory(
-            audit_service=MagicMock(spec=ExecutionAuditService),
-            artifact_service=MagicMock(spec=StrategyArtifactService),
-            run_service=MagicMock(spec=RunLifecycleService),
+            services=BacktestServiceOptions(
+                audit_service=MagicMock(spec=ExecutionAuditService),
+                artifact_service=MagicMock(spec=StrategyArtifactService),
+                run_service=MagicMock(spec=RunLifecycleService),
+            ),
             backtest_runtime_builder=runtime_builder,
         )
 
@@ -405,9 +427,11 @@ class TestBuildPublishedRuntimeCostModels:
         runtime_builder = MagicMock(spec=BacktestRuntimeBuilder)
         runtime_builder.build_published_runtime.return_value = runtime
         factory = StrategyServiceFactory(
-            audit_service=MagicMock(spec=ExecutionAuditService),
-            artifact_service=MagicMock(spec=StrategyArtifactService),
-            run_service=MagicMock(spec=RunLifecycleService),
+            services=BacktestServiceOptions(
+                audit_service=MagicMock(spec=ExecutionAuditService),
+                artifact_service=MagicMock(spec=StrategyArtifactService),
+                run_service=MagicMock(spec=RunLifecycleService),
+            ),
             backtest_runtime_builder=runtime_builder,
         )
 
@@ -431,9 +455,11 @@ class TestBuildPublishedRuntimeCostModels:
         runtime_builder = MagicMock(spec=BacktestRuntimeBuilder)
         runtime_builder.build_published_runtime.return_value = runtime
         factory = StrategyServiceFactory(
-            audit_service=MagicMock(spec=ExecutionAuditService),
-            artifact_service=MagicMock(spec=StrategyArtifactService),
-            run_service=MagicMock(spec=RunLifecycleService),
+            services=BacktestServiceOptions(
+                audit_service=MagicMock(spec=ExecutionAuditService),
+                artifact_service=MagicMock(spec=StrategyArtifactService),
+                run_service=MagicMock(spec=RunLifecycleService),
+            ),
             backtest_runtime_builder=runtime_builder,
         )
 

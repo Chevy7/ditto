@@ -61,9 +61,7 @@ export function AccountReviewReturnStrip({ reviewId }: { readonly reviewId: stri
 				</a>
 			</div>
 			{data && (
-				<p className="mt-1 break-all font-mono text-(--color-foreground-tertiary)">
-					{data.evidenceIds.join(" · ")}
-				</p>
+				<p className="mt-1 break-all font-mono text-(--color-foreground-tertiary)">{data.evidenceIds.join(" · ")}</p>
 			)}
 		</div>
 	);

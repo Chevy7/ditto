@@ -3,10 +3,7 @@ import { useState } from "react";
 import { LineChart } from "@/components/chart/line-chart";
 import type { SparklinePoint } from "@/types";
 import type { ManualAccountHistory, ManualHistoryQueryIdentity, ManualLedgerRevision } from "../api/manual-accounts";
-import {
-	AccountComparisonEntry,
-	type ComparisonFocusKind,
-} from "./account-comparison-entry";
+import { AccountComparisonEntry, type ComparisonFocusKind } from "./account-comparison-entry";
 import { AccountHistoryRiskPanel } from "./account-history-risk-panel";
 
 const INPUT_CLASS =
@@ -112,11 +109,13 @@ export function AccountHistoryPanel({
 	readonly ledgerRevision: ManualLedgerRevision;
 	readonly queryKeyFor: (identity: ManualHistoryQueryIdentity) => readonly unknown[];
 	readonly fetchHistory: (identity: ManualHistoryQueryIdentity) => Promise<ManualAccountHistory>;
-	readonly comparisonEntry?: {
-		readonly kind: ComparisonFocusKind;
-		readonly accountId?: string | undefined;
-		readonly sessionId?: string | undefined;
-	} | undefined;
+	readonly comparisonEntry?:
+		| {
+				readonly kind: ComparisonFocusKind;
+				readonly accountId?: string | undefined;
+				readonly sessionId?: string | undefined;
+		  }
+		| undefined;
 	/** 提供时在历史结果上渲染「复盘本期间」入口，携带账户+期间+result_id 预填。 */
 	readonly reviewContext?: AccountReviewEntryContext | undefined;
 }) {
@@ -247,9 +246,7 @@ export function AccountHistoryPanel({
 					</button>
 				</div>
 			)}
-			{historyQuery.data && (
-				<AccountHistoryResult history={historyQuery.data} reviewContext={reviewContext} />
-			)}
+			{historyQuery.data && <AccountHistoryResult history={historyQuery.data} reviewContext={reviewContext} />}
 		</section>
 	);
 }
@@ -266,14 +263,7 @@ export function AccountHistoryResult({
 }: {
 	readonly history: Pick<
 		ManualAccountHistory,
-		| "result_id"
-		| "start_date"
-		| "end_date"
-		| "method"
-		| "valuation_policy_version"
-		| "points"
-		| "segments"
-		| "risk"
+		"result_id" | "start_date" | "end_date" | "method" | "valuation_policy_version" | "points" | "segments" | "risk"
 	>;
 	/** 提供时在结果区渲染「复盘本期间」入口（票 778）：带账户+期间+result_id 预填。 */
 	readonly reviewContext?: AccountReviewEntryContext | undefined;

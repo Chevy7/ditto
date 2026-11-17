@@ -474,6 +474,7 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 	if (
 		!dto ||
 		dto.run_id !== runId ||
+		(dto.data_version_id != null && !/^[a-f0-9]{64}$/u.test(dto.data_version_id)) ||
 		!["historical_reconstruction", "limited_historical_research", "strict_snapshot_replay", "unclassified"].includes(
 			dto.purpose,
 		) ||
@@ -481,7 +482,83 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 	) {
 		throw new Error("请求来源响应无效；请重试读取本次运行。");
 	}
-	const participation = dto.participation ?? [];
+	const summary = dto.participation_summary ?? null;
+	if (
+		summary &&
+		(!/^[a-f0-9]{64}$/u.test(summary.identity) ||
+			!Number.isSafeInteger(summary.rows) ||
+			summary.rows < 0 ||
+			!summary.statuses ||
+			Object.values(summary.statuses).some((count) => !Number.isSafeInteger(count) || count < 0) ||
+			Object.values(summary.statuses).reduce((sum, count) => sum + count, 0) !== summary.rows ||
+			(summary.rows > 0 && (!summary.start || !summary.end || summary.start > summary.end)))
+	) {
+		throw new Error("逐日参与摘要无效；请重试读取本次运行。");
+	}
+
+	return {
+		runId: dto.run_id,
+		purpose: dto.purpose,
+		startDate: dto.start_date ?? null,
+		endDate: dto.end_date ?? null,
+		initialCash: dto.initial_cash ?? null,
+		universe: dto.universe,
+		inputStatus: dto.input_status,
+		frozenAt: dto.frozen_at,
+		dataVersionId: dto.data_version_id ?? null,
+		reason: dto.reason,
+		members: dto.members ?? [],
+		limitations: dto.limitations ?? [],
+		participationSummary: summary,
+		sources: (dto.sources ?? []).map((source) => ({
+			dataset: source.dataset,
+			source: source.source,
+			snapshotId: source.snapshot_id,
+			checksum: source.checksum,
+			startDate: source.request_start,
+			endDate: source.request_end,
+			receivedAt: source.received_at,
+			observedAt: source.observed_at,
+			rows: source.rows,
+			verified: source.verified,
+		})),
+	};
+}
+
+export async function retryBacktestRun(input: { readonly runId: string; readonly idempotencyKey: string }) {
+	const dto = await apiClient.post("/api/v1/backtests/runs/{run_id}/retry", {
+		params: { path: { run_id: input.runId }, header: { "Idempotency-Key": input.idempotencyKey } },
+	});
+	if (
+		!dto ||
+		typeof dto.run_id !== "string" ||
+		!/^[A-Za-z0-9._:-]+$/u.test(dto.run_id) ||
+		dto.parent_run_id !== input.runId ||
+		!["pending", "running", "completed", "failed", "cancelled"].includes(dto.status)
+	) {
+		throw new Error("恢复响应无效；请重试核对同一次恢复。");
+	}
+	return { runId: dto.run_id };
+}
+
+export async function fetchBacktestParticipation(runId: string, identity: string, tradeDate: string, offset: number) {
+	const dto = await apiClient.get("/api/v1/backtests/runs/{run_id}/participation", {
+		params: { path: { run_id: runId }, query: { identity, trade_date: tradeDate, offset, limit: 100 } },
+	});
+	if (
+		!dto ||
+		dto.identity !== identity ||
+		dto.offset !== offset ||
+		!Number.isSafeInteger(dto.total) ||
+		dto.total < 0 ||
+		!Array.isArray(dto.items) ||
+		dto.items.length > 100 ||
+		dto.items.some((row) => row.trade_date !== tradeDate) ||
+		dto.items.length !== Math.min(100, Math.max(0, dto.total - offset))
+	) {
+		throw new Error("逐日参与分页响应无效；请重开请求。");
+	}
+	const participation = dto.items;
 	if (
 		!Array.isArray(participation) ||
 		participation.some(
@@ -515,18 +592,8 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 		throw new Error("逐日参与记录无效；请重试读取本次运行。");
 	}
 	return {
-		runId: dto.run_id,
-		purpose: dto.purpose,
-		startDate: dto.start_date ?? null,
-		endDate: dto.end_date ?? null,
-		initialCash: dto.initial_cash ?? null,
-		universe: dto.universe,
-		inputStatus: dto.input_status,
-		frozenAt: dto.frozen_at,
-		reason: dto.reason,
-		members: dto.members ?? [],
-		limitations: dto.limitations ?? [],
-		participation: participation.map((row) => ({
+		total: dto.total,
+		items: participation.map((row) => ({
 			instrumentId: row.instrument_id,
 			symbol: row.symbol,
 			tradeDate: row.trade_date,
@@ -536,33 +603,5 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 			evaluated: row.evaluated ?? false,
 			executionRule: row.execution_rule ?? null,
 		})),
-		sources: (dto.sources ?? []).map((source) => ({
-			dataset: source.dataset,
-			source: source.source,
-			snapshotId: source.snapshot_id,
-			checksum: source.checksum,
-			startDate: source.request_start,
-			endDate: source.request_end,
-			receivedAt: source.received_at,
-			observedAt: source.observed_at,
-			rows: source.rows,
-			verified: source.verified,
-		})),
 	};
-}
-
-export async function retryBacktestRun(input: { readonly runId: string; readonly idempotencyKey: string }) {
-	const dto = await apiClient.post("/api/v1/backtests/runs/{run_id}/retry", {
-		params: { path: { run_id: input.runId }, header: { "Idempotency-Key": input.idempotencyKey } },
-	});
-	if (
-		!dto ||
-		typeof dto.run_id !== "string" ||
-		!/^[A-Za-z0-9._:-]+$/u.test(dto.run_id) ||
-		dto.parent_run_id !== input.runId ||
-		!["pending", "running", "completed", "failed", "cancelled"].includes(dto.status)
-	) {
-		throw new Error("恢复响应无效；请重试核对同一次恢复。");
-	}
-	return { runId: dto.run_id };
 }

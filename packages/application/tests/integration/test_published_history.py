@@ -1,0 +1,106 @@
+"""Canonical history survives process restart and cannot fall back to raw replay."""
+
+from datetime import date
+
+import polars as pl
+import pytest
+from ditto_application.builders.frozen_history import (
+    FrozenHistoryProvider,
+    HistoryFreezeRequest,
+)
+from ditto_application.exceptions import AppBuilderError
+from ditto_data.provider import BarQuery
+from ditto_data.services.canonical_data import CanonicalDataService, PublicationInputs
+from packages.application.tests.unit.process.strategy import (
+    test_frozen_history_chunking as history_support,
+)
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_prepared_history_restarts_without_source_reader(tmp_path, monkeypatch):
+    snapshots, contents = history_support._stock_catalog()
+    prepared = history_support._freeze_stock_catalog(
+        snapshots, contents, scratch_root=tmp_path / "scratch", monkeypatch=monkeypatch
+    )
+    query = BarQuery(
+        instruments=tuple(history_support._IDS), start="2014-10-13", end="2014-10-17"
+    )
+    expected = prepared.get_bars(query)
+    inputs = PublicationInputs(
+        source_observations=tuple(str(row["snapshot_id"]) for row in prepared.sources),
+        source_cutoff=prepared.frozen_at,
+        mapping_hash="1" * 64,
+        rules_hash="2" * 64,
+        code_hash="3" * 64,
+        environment_hash="4" * 64,
+        limitations=("local historical possession unverified",),
+    )
+    service = CanonicalDataService(tmp_path / "canonical")
+    version_id = service.publish(
+        *prepared.publication(inputs, start=query.start, end=query.end)
+    )
+    prepared.release()
+    restarted = CanonicalDataService(service.root)
+    loaded = FrozenHistoryProvider.from_publication(
+        restarted, restarted.bind(version_id)
+    )
+    loaded.prepare_calendar(start="2014-10-14", end=query.end, warmup=1, lag=0)
+    loaded.freeze(
+        HistoryFreezeRequest(
+            ticker_ids=history_support._IDS,
+            asset_class="stock",
+            start=query.start,
+            end=query.end,
+            financial_datasets=("income_statement", "balance_sheet"),
+        )
+    )
+    assert loaded.get_bars(query).equals(expected)
+    instrument_id = next(iter(history_support._IDS.values()))
+    expected_financials = prepared.get_income_statement(
+        instrument_id, date(2014, 10, 17)
+    )
+    actual_financials = loaded.get_income_statement(instrument_id, date(2014, 10, 17))
+    assert actual_financials is not None
+    assert expected_financials is not None
+    assert not actual_financials.is_empty()
+    assert actual_financials.equals(expected_financials)
+    assert loaded.data_version_id == version_id
+    with pytest.raises(AppBuilderError, match="cannot replay raw data"):
+        loaded._reader.list_snapshots(dataset_id="stock_daily", source="tushare")
+    outside = FrozenHistoryProvider.from_publication(restarted, restarted.bind())
+    with pytest.raises(AppBuilderError, match="prepare data first"):
+        outside.freeze(
+            HistoryFreezeRequest(
+                ticker_ids=history_support._IDS,
+                asset_class="stock",
+                start="2013-01-01",
+                end=query.end,
+            )
+        )
+
+
+@pytest.mark.pit
+def test_batched_financial_selection_respects_revision_and_entity_cutoffs(
+    tmp_path, monkeypatch
+):
+    snapshots, contents = history_support._stock_catalog()
+    provider = history_support._freeze_stock_catalog(
+        snapshots, contents, scratch_root=tmp_path, monkeypatch=monkeypatch
+    )
+    first, second = tuple(history_support._IDS.values())[:2]
+    income = provider._frames["income_statement"]
+    assert isinstance(income, pl.DataFrame)
+    late = income.filter(pl.col("instrument_id") == first).with_columns(
+        pl.lit(date(2014, 10, 16)).alias("knowledge_date"),
+        pl.lit(999.0).alias("net_profit"),
+    )
+    provider._frames["income_statement"] = pl.concat([income, late])
+    early = provider.financial_snapshot((first, second), date(2014, 10, 15))
+    visible = provider.financial_snapshot((first, second), date(2014, 10, 16))
+    assert early["roe"].to_list() == [0.1, 0.1]
+    assert visible["roe"].to_list() == [9.99, 0.1]
+    provider._frames.pop("balance_sheet")
+    income_only = provider.financial_snapshot((first,), date(2014, 10, 15))
+    assert income_only["eps"].item() == 1.0
+    assert income_only["roe"].item() is None

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date
+from pathlib import Path
 
 import polars as pl
 from ditto_data.models import InstrumentIdRange
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.market_service import AdjType, MarketBarsQuery, MarketService
+from ditto_data.services.preflight_axes import run_preflight
 from ditto_features.technical_analysis.series import (
     SUPPORTED_OVERLAYS,
     compute_overlay_series,
@@ -43,9 +45,28 @@ class MarketQueryFacade:
         self,
         market_service: MarketService,
         capital_store: CapitalStore | None = None,
+        status_coverage: dict[str, str] | None = None,
     ) -> None:
         self._service = market_service
         self._capital_store = capital_store
+        self._status_coverage = status_coverage
+
+    def preflight(
+        self,
+        data_root: Path,
+        start: str,
+        end: str,
+        *,
+        trading_from: str | None = None,
+    ) -> dict[str, object]:
+        """Inspect the requested local window using configured coverage rulings."""
+        return run_preflight(
+            data_root,
+            start,
+            end,
+            trading_from=trading_from,
+            status_coverage=self._status_coverage,
+        )
 
     def find_bars(  # noqa: PLR0913 — 查询合同以显式关键字参数展开，调用方零组装
         self,

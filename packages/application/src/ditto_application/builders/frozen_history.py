@@ -6,11 +6,11 @@ import resource
 import shutil
 import sys
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import cast
+from typing import Literal, Self, cast
 
 import polars as pl
 from ditto_backtest.provenance import aggregate_source_snapshot_id
@@ -21,6 +21,13 @@ from ditto_data.config.data_source import (
     DividendDistributionRuling,
 )
 from ditto_data.provider import BarQuery, InstrumentQuery
+from ditto_data.services.canonical_data import (
+    BoundPublication,
+    CanonicalDataService,
+    CanonicalDataset,
+    CanonicalRead,
+    PublicationInputs,
+)
 from ditto_data.services.cash_dividends import (
     apply_dividend_amount_rulings,
     apply_dividend_distribution_rulings,
@@ -43,6 +50,7 @@ from ditto_portfolio.accounting.conversions import (
 )
 from ditto_portfolio.accounting.dividends import Distribution
 from loguru import logger
+from pydantic import BaseModel, ConfigDict, JsonValue
 
 from ditto_application.builders.data_provider import resolve_frozen_snapshot_rows
 from ditto_application.catalog_freshness import observed_at
@@ -147,6 +155,14 @@ def _registration_no_limit_until(ticker: str, list_date: str) -> str:
     return "9999-12-31"
 
 
+def _dataset_date_column(dataset: str) -> str:
+    return (
+        "knowledge_date"
+        if dataset in {*_FINANCIAL_DATASETS, "dividend", "etf_dividend"}
+        else "trade_date"
+    )
+
+
 def _no_rows(
     dataset: str,
     start: str | None,
@@ -169,6 +185,40 @@ class _LineageSelection:
     chunk_count: int = 0
 
 
+@dataclass(frozen=True)
+class HistoryFreezeRequest:
+    """Fixed identity, date window and actual input dependencies of a history read."""
+
+    ticker_ids: dict[str, InstrumentId]
+    asset_class: str
+    start: str
+    end: str
+    benchmark: dict[str, InstrumentId] | None = None
+    calendar_end: str | None = None
+    financial_datasets: tuple[str, ...] = ()
+    alias_ticker_ids: dict[str, InstrumentId] | None = None
+    primary_tickers: frozenset[str] | None = None
+
+
+class PublishedHistoryScope(BaseModel):
+    """Identity and event facts fixed alongside a canonical history publication."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    asset_class: Literal["stock", "etf"]
+    source: str
+    start: date
+    end: date
+    execution_start: date
+    ticker_ids: dict[str, int]
+    members: tuple[str, ...]
+    roster: list[dict[str, JsonValue]]
+    membership_intervals: list[dict[str, JsonValue]]
+    sources: list[dict[str, JsonValue]]
+    status_coverage: dict[str, str]
+    cash_dividends: tuple[Distribution, ...]
+    share_conversions: tuple[ShareConversion, ...]
+
+
 class FrozenHistoryProvider:
     """
     One request's verified bytes and source anchors, held fixed for the engine.
@@ -180,7 +230,7 @@ class FrozenHistoryProvider:
 
     def __init__(
         self,
-        reader: SnapshotReadService,
+        reader: SnapshotReadService | None,
         *,
         frozen_at: datetime,
         source: str = "tushare",
@@ -191,7 +241,9 @@ class FrozenHistoryProvider:
     ) -> None:
         if frozen_at.tzinfo is None:
             raise AppBuilderError("history freeze requires an aware receipt cutoff")
-        self._reader = reader
+        self._snapshot_reader = reader
+        self._publication: tuple[CanonicalDataService, BoundPublication] | None = None
+        self._published_scope: PublishedHistoryScope | None = None
         self._dividend_rulings = dividend_rulings
         self._dividend_amount_rulings = dividend_amount_rulings
         self.members: tuple[str, ...] = ()
@@ -200,7 +252,7 @@ class FrozenHistoryProvider:
         self.sources: list[dict[str, object]] = []
         self.roster: list[dict[str, object]] = []
         self.membership_intervals: list[dict[str, object]] = []
-        self.participation: list[dict[str, object]] = []
+        self.participation = pl.DataFrame()
         # 票 local-043 C2：迁码别名单（旧码→同 instrument_id 的市场 scope 扩张）。
         self._alias_tickers: frozenset[str] = frozenset()
         self._primary_tickers: frozenset[str] = frozenset()
@@ -224,6 +276,117 @@ class FrozenHistoryProvider:
         self._etf_reference: pl.DataFrame | None = None
         self.cash_dividends: tuple[Distribution, ...] = ()
         self.share_conversions: tuple[ShareConversion, ...] = ()
+
+    @property
+    def _reader(self) -> SnapshotReadService:
+        if self._snapshot_reader is None:
+            raise AppBuilderError(
+                "published input cannot replay raw data; prepare data first"
+            )
+        return self._snapshot_reader
+
+    @classmethod
+    def from_publication(
+        cls, service: CanonicalDataService, bound: BoundPublication
+    ) -> Self:
+        """Open fixed canonical inputs without acquiring a source replay reader."""
+        scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
+        provider = cls(
+            None, frozen_at=bound.manifest.inputs.source_cutoff, source=scope.source
+        )
+        provider._publication = (service, bound)
+        provider._published_scope = scope
+        provider._asset_class = scope.asset_class
+        provider._ticker_ids = {
+            ticker: InstrumentId(iid) for ticker, iid in scope.ticker_ids.items()
+        }
+        provider.members = scope.members
+        provider.instrument_ids = tuple(
+            sorted({scope.ticker_ids[t] for t in scope.members})
+        )
+        provider.roster = cast(list[dict[str, object]], scope.roster)
+        provider.membership_intervals = cast(
+            list[dict[str, object]], scope.membership_intervals
+        )
+        provider.sources = cast(list[dict[str, object]], scope.sources)
+        provider.status_coverage = dict(scope.status_coverage)
+        return provider
+
+    @property
+    def data_version_id(self) -> str | None:
+        """Canonical publication identity recorded with every consuming run."""
+        return (
+            self._publication[1].version_id if self._publication is not None else None
+        )
+
+    def publication(
+        self,
+        inputs: PublicationInputs,
+        *,
+        start: str,
+        end: str,
+    ) -> tuple[dict[str, CanonicalDataset], PublicationInputs]:
+        """Describe prepared facts while their private staging remains available."""
+        scope = PublishedHistoryScope(
+            asset_class=cast(Literal["stock", "etf"], self._asset_class),
+            source=self._source,
+            start=date.fromisoformat(start),
+            end=date.fromisoformat(end),
+            execution_start=date.fromisoformat(self.execution_required_from or start),
+            ticker_ids={ticker: int(iid) for ticker, iid in self._ticker_ids.items()},
+            members=self.members,
+            roster=cast(list[dict[str, JsonValue]], self.roster),
+            membership_intervals=cast(
+                list[dict[str, JsonValue]], self.membership_intervals
+            ),
+            sources=cast(list[dict[str, JsonValue]], self.sources),
+            status_coverage=self.status_coverage,
+            cash_dividends=self.cash_dividends,
+            share_conversions=self.share_conversions,
+        )
+        if inputs.source_cutoff != self.frozen_at:
+            raise AppBuilderError(
+                "publication source cutoff differs from prepared inputs"
+            )
+        frames = {
+            name: CanonicalDataset(
+                frame=frame,
+                date_column="knowledge_date"
+                if name in _FINANCIAL_DATASETS
+                else "effective_from"
+                if name == "etf_reference"
+                else "trade_date",
+                key_columns=("instrument_id", "report_date", "knowledge_date")
+                if name in _FINANCIAL_DATASETS
+                else ("instrument_id", "field", "effective_from")
+                if name == "etf_reference"
+                else (
+                    ("trade_date",)
+                    if name == "calendar"
+                    else ("instrument_id", "trade_date")
+                ),
+                time_semantics="calendar"
+                if name == "calendar"
+                else "execution"
+                if name in {"stock_status", "stock_limit", "etf_reference"}
+                else "publication",
+            )
+            for name, frame in self._frames.items()
+        }
+        return frames, inputs.model_copy(
+            update={"context": scope.model_dump(mode="json")}
+        )
+
+    def _load_publication(
+        self, dataset: str, query: CanonicalRead = CanonicalRead()
+    ) -> pl.DataFrame:
+        if self._publication is None:
+            raise AppBuilderError("canonical publication is not bound")
+        service, bound = self._publication
+        try:
+            return service.read(bound, dataset, query)
+        except ValueError as exc:
+            raise AppBuilderError(str(exc)) from exc
 
     def release(self) -> None:
         """删除本 run 的冻结 scratch 物化；幂等，纯内存冻结是 no-op。"""
@@ -262,6 +425,18 @@ class FrozenHistoryProvider:
 
     def freeze_cash_dividends(self, *, start: str, end: str) -> None:
         """Pin implementation facts selected by the raw announcement date."""
+        if self._published_scope is not None:
+            self.cash_dividends = tuple(
+                event
+                for event in self._published_scope.cash_dividends
+                if int(event.instrument_id) in self.instrument_ids
+                and date.fromisoformat(start) <= event.ex_date
+                and (
+                    event.record_date <= date.fromisoformat(end)
+                    or event.ex_date <= date.fromisoformat(end)
+                )
+            )
+            return
         dataset = "etf_dividend" if self._asset_class == "etf" else "dividend"
         if not self._reader.list_snapshots(dataset_id=dataset, source=self._source):
             raise AppBuilderError(f"missing retained {dataset} coverage")
@@ -278,7 +453,6 @@ class FrozenHistoryProvider:
             {ticker: self._ticker_ids[ticker] for ticker in self.members},
             start=None,
             end=end,
-            date_column="knowledge_date",
             coverage_start=coverage_start,
         )
         if isinstance(frame, pl.LazyFrame):
@@ -405,6 +579,16 @@ class FrozenHistoryProvider:
         retained declaration snapshot simply see no conversions, and any real
         factor jump stays fail-closed in execution validation.
         """
+        if self._published_scope is not None:
+            self.share_conversions = tuple(
+                event
+                for event in self._published_scope.share_conversions
+                if int(event.instrument_id) in self.instrument_ids
+                and date.fromisoformat(start)
+                <= event.effective_date
+                <= date.fromisoformat(end)
+            )
+            return
         selected = self._latest_config_snapshots("etf_share_conversions")
         if not selected:
             self.share_conversions = ()
@@ -480,6 +664,11 @@ class FrozenHistoryProvider:
         """Freeze dated declarations by receipt, not by the historical bar window."""
         if self._etf_reference is not None:
             return self._etf_reference
+        if self._publication is not None:
+            self._etf_reference = self._load_publication("etf_reference").filter(
+                pl.col("instrument_id").is_in(self.instrument_ids)
+            )
+            return self._etf_reference
         selected = self._latest_config_snapshots("etf_reference")
         covered = {ticker for _, tickers in selected.values() for ticker in tickers}
         missing = set(self.members) - covered
@@ -519,47 +708,106 @@ class FrozenHistoryProvider:
                     pl.lit(identity).alias("source_snapshot_id"),
                 )
             )
-        self._etf_reference = pl.concat(frames, how="diagonal_relaxed")
+        self._etf_reference = pl.concat(frames, how="diagonal_relaxed").with_columns(
+            pl.col("effective_from").cast(pl.Date)
+        )
+        self._frames["etf_reference"] = self._etf_reference
         return self._etf_reference
 
-    def freeze(  # noqa: PLR0913 - pass-stage orchestration shape (ticket local-043)
-        self,
-        *,
-        ticker_ids: dict[str, InstrumentId],
-        asset_class: str,
-        start: str,
-        end: str,
-        benchmark: dict[str, InstrumentId] | None = None,
-        calendar_end: str | None = None,
-        include_fundamentals: bool = False,
-        alias_ticker_ids: dict[str, InstrumentId] | None = None,
-        primary_tickers: frozenset[str] | None = None,
-    ) -> None:
-        """Resolve catalog windows once, then verify and retain their exact bytes."""
+    def freeze(self, request: HistoryFreezeRequest) -> None:
+        """Prepare source facts explicitly or load a fixed canonical publication."""
         if set(self._frames) - {"calendar"}:
             raise AppBuilderError("historical inputs are already frozen")
-        if self._source != "tushare" or asset_class not in {"stock", "etf"}:
+        if not set(request.financial_datasets).issubset(_FINANCIAL_DATASETS):
+            raise AppBuilderError("unsupported financial input dependency")
+        if self._published_scope is not None:
+            self._load_published_frames(request)
+        else:
+            self._freeze_source_frames(request)
+
+    def _load_published_frames(self, request: HistoryFreezeRequest) -> None:
+        """Materialize only this request's required canonical datasets."""
+        if self._published_scope is None:
+            raise AppBuilderError("canonical scope is not bound")
+        scope = self._published_scope
+        if (
+            self.execution_required_from is not None
+            and date.fromisoformat(self.execution_required_from) < scope.execution_start
+        ):
+            raise AppBuilderError(
+                "published execution checks do not cover requested start; "
+                + "prepare data first"
+            )
+        if (
+            request.asset_class != scope.asset_class
+            or date.fromisoformat(request.start) < scope.start
+            or date.fromisoformat(request.end) > scope.end
+        ):
+            raise AppBuilderError(
+                "published data misses requested asset/window; prepare data first"
+            )
+        requested = {**request.ticker_ids, **(request.benchmark or {})}
+        if any(
+            scope.ticker_ids.get(ticker) != int(iid)
+            for ticker, iid in requested.items()
+        ):
+            raise AppBuilderError(
+                "published data does not cover requested identities; prepare data first"
+            )
+        self.members = tuple(request.ticker_ids)
+        self.instrument_ids = tuple(int(iid) for iid in request.ticker_ids.values())
+        datasets = [
+            f"{request.asset_class}_daily",
+            "fund_adj" if request.asset_class == "etf" else "adj_factor",
+        ]
+        if request.asset_class == "stock":
+            datasets.extend(("stock_status", "stock_limit"))
+        if request.benchmark:
+            datasets.append("index_daily")
+        if request.financial_datasets:
+            datasets.extend(request.financial_datasets)
+        for dataset in datasets:
+            # Past quote anchors and disclosures can precede the warmup window.
+            first = (
+                None
+                if dataset in _FINANCIAL_DATASETS or dataset == "stock_daily"
+                else date.fromisoformat(request.start)
+            )
+            self._frames[dataset] = self._load_publication(
+                dataset,
+                CanonicalRead(
+                    start=first,
+                    end=date.fromisoformat(request.end),
+                    instrument_ids=tuple(int(iid) for iid in requested.values()),
+                ),
+            )
+
+    def _freeze_source_frames(self, request: HistoryFreezeRequest) -> None:
+        """Select source facts for an explicit preparation job."""
+        if self._source != "tushare" or request.asset_class not in {"stock", "etf"}:
             raise AppBuilderError("unverified historical source/asset time semantics")
-        self._asset_class = asset_class
+        self._asset_class = request.asset_class
         # 票 local-043 C2：迁码别名只扩大市场数据集 scope（成员/roster/财务
         # 仍按现码），旧码 payload 行归并到同一 instrument_id。
-        self._alias_tickers = frozenset(alias_ticker_ids or {})
-        self._primary_tickers = frozenset(primary_tickers or ())
-        market_scope = {**ticker_ids, **(alias_ticker_ids or {})}
-        self.members = tuple(ticker_ids)
-        self.instrument_ids = tuple(int(iid) for iid in ticker_ids.values())
-        self._ticker_ids = {**market_scope, **(benchmark or {})}
+        self._alias_tickers = frozenset(request.alias_ticker_ids or {})
+        self._primary_tickers = frozenset(request.primary_tickers or ())
+        market_scope = {**request.ticker_ids, **(request.alias_ticker_ids or {})}
+        self.members = tuple(request.ticker_ids)
+        self.instrument_ids = tuple(int(iid) for iid in request.ticker_ids.values())
+        self._ticker_ids = {**market_scope, **(request.benchmark or {})}
         datasets = {
-            f"{asset_class}_daily": market_scope,
-            "fund_adj" if asset_class == "etf" else "adj_factor": market_scope,
+            f"{request.asset_class}_daily": market_scope,
+            "fund_adj" if request.asset_class == "etf" else "adj_factor": market_scope,
             "calendar": {"": InstrumentId(0)},
         }
-        if asset_class == "stock":
+        if request.asset_class == "stock":
             datasets.update(stock_status=market_scope, stock_limit=market_scope)
-        if benchmark:
-            datasets["index_daily"] = benchmark
-        if include_fundamentals:
-            datasets.update(income_statement=ticker_ids, balance_sheet=ticker_ids)
+        if request.benchmark:
+            datasets["index_daily"] = request.benchmark
+        if request.financial_datasets:
+            datasets.update(
+                dict.fromkeys(request.financial_datasets, request.ticker_ids)
+            )
         for dataset, scope in datasets.items():
             if dataset == "calendar" and dataset in self._frames:
                 continue
@@ -567,9 +815,10 @@ class FrozenHistoryProvider:
             self._frames[dataset] = self._freeze_dataset(
                 dataset,
                 scope,
-                start=None if financial else start,
-                end=(calendar_end or end) if dataset == "calendar" else end,
-                date_column="knowledge_date" if financial else "trade_date",
+                start=None if financial else request.start,
+                end=(request.calendar_end or request.end)
+                if dataset == "calendar"
+                else request.end,
             )
             # #765：股票多因子普通运行实际消费财务输入；运行范围内一份披露
             # 都冻不到属于缺证，必须显式阻断并走补证恢复（#751 机制），
@@ -578,10 +827,10 @@ class FrozenHistoryProvider:
             if financial and cast("pl.DataFrame", self._frames[dataset]).is_empty():
                 raise AppBuilderError(
                     f"missing retained {dataset}: no disclosures frozen for "
-                    + f"{sorted(scope)} ..{end}"
+                    + f"{sorted(scope)} ..{request.end}"
                 )
-        if asset_class == "stock":
-            self._freeze_suspension_anchors(start)
+        if request.asset_class == "stock":
+            self._freeze_suspension_anchors(request.start)
 
     def _freeze_suspension_anchors(self, start: str) -> None:
         """Retain a past quote for halts already in progress at the warmup start."""
@@ -640,7 +889,6 @@ class FrozenHistoryProvider:
                     scope,
                     start=first,
                     end=end,
-                    date_column="trade_date",
                     spill_tag=tag,
                     allow_empty=True,
                 )
@@ -695,6 +943,18 @@ class FrozenHistoryProvider:
 
     def prepare_calendar(self, *, start: str, end: str, warmup: int, lag: int) -> str:
         """Expand verified calendar coverage until the required sessions exist."""
+        if self._published_scope is not None:
+            self._frames["calendar"] = self._load_publication("calendar")
+            frame = self._frames["calendar"]
+            earliest = cast(date, frame["trade_date"].min()).isoformat()
+            days = self.get_schedule(earliest, end)["trade_date"].to_list()
+            cutoff = (date.fromisoformat(start) - timedelta(days=lag)).isoformat()
+            prior = [day for day in days if day < cutoff]
+            if len(prior) < warmup:
+                raise AppBuilderError(
+                    "published calendar has insufficient warmup; prepare data first"
+                )
+            return prior[-warmup] if warmup else start
         candidates = [
             s
             for s in self._reader.list_snapshots(
@@ -716,7 +976,6 @@ class FrozenHistoryProvider:
                 {"": InstrumentId(0)},
                 start=first,
                 end=end,
-                date_column="trade_date",
             )
             days = self.get_schedule(first, end)["trade_date"].to_list()
             prior = [day for day in days if day < cutoff]
@@ -728,14 +987,13 @@ class FrozenHistoryProvider:
                 )
             span *= 2
 
-    def _freeze_dataset(  # noqa: PLR0913 - pass-stage orchestration shape (ticket local-041)
+    def _freeze_dataset(
         self,
         dataset: str,
         scope: dict[str, InstrumentId],
         *,
         start: str | None,
         end: str,
-        date_column: str,
         coverage_start: str | None = None,
         spill_tag: str = "main",
         allow_empty: bool = False,
@@ -748,6 +1006,7 @@ class FrozenHistoryProvider:
         数据集把结果按快照序物化到 run scratch 目录并返回 lazy 句柄。
         ``spill_tag`` 隔离主冻结与停牌锚点搜索的临时物化目录。
         """
+        date_column = _dataset_date_column(dataset)
         candidates = self._dataset_candidates(dataset, scope, start=start, end=end)
         if not candidates:
             if date_column == "knowledge_date":
@@ -773,18 +1032,14 @@ class FrozenHistoryProvider:
             coverage_start=coverage_start,
             end=end,
             spill_dir=spill_dir,
-            started=started,
         )
         frame = self._materialize_payload_frames(
             dataset,
             scope,
             candidates,
             selection,
-            start=start,
-            end=end,
-            date_column=date_column,
+            window=(start, end),
             spill_dir=spill_dir,
-            spill_tag=spill_tag,
             allow_empty=allow_empty,
         )
         logger.info(
@@ -823,7 +1078,7 @@ class FrozenHistoryProvider:
             and (not s.source_ticker_scope or s.source_ticker_scope.intersection(scope))
         )
 
-    def _resolve_lineage_chunks(  # noqa: PLR0913 - pass-stage orchestration shape (ticket local-002)
+    def _resolve_lineage_chunks(
         self,
         dataset: str,
         dates: pl.Series,
@@ -833,13 +1088,13 @@ class FrozenHistoryProvider:
         coverage_start: str | None,
         end: str,
         spill_dir: Path | None,
-        started: float,
     ) -> _LineageSelection:
         """Pass 1：分块解析 lineage，把每快照命中行分组（内存帧或落盘 part）。"""
         # 与活车道 ``_catalog_windows`` 的 consumable 语义对齐（票
         # local-002）：全部窗参与遮蔽解析，归属 payload 未留存快照的格子
         # 保持不可消费（不回落到被遮蔽的旧版本——那是 PIT 违例），由引
         # 擎消费侧 fail-closed；被消费的快照仍全过验证门。
+        started = time.monotonic()
         consumable_ids = [
             snapshot.snapshot_id for snapshot in candidates if snapshot.payload_retained
         ]
@@ -908,21 +1163,20 @@ class FrozenHistoryProvider:
             )
         return selection
 
-    def _materialize_payload_frames(  # noqa: PLR0913 - pass-stage orchestration shape (ticket local-002)
+    def _materialize_payload_frames(
         self,
         dataset: str,
         scope: dict[str, InstrumentId],
         candidates: tuple[ProviderSnapshot, ...],
         selection: _LineageSelection,
         *,
-        start: str | None,
-        end: str,
-        date_column: str,
+        window: tuple[str | None, str],
         spill_dir: Path | None,
-        spill_tag: str,
         allow_empty: bool = False,
     ) -> pl.DataFrame | pl.LazyFrame:
         """Pass 2：每快照只读一次已验证 payload，与命中行 join 出结果行。"""
+        start, end = window
+        date_column = _dataset_date_column(dataset)
         part_paths: list[Path] = []
         results: list[pl.DataFrame] = []
         schema: pl.Schema | None = self._spill_schema.get(dataset)
@@ -973,7 +1227,7 @@ class FrozenHistoryProvider:
             if not part_paths or schema is None:
                 return _no_rows(dataset, start, end, allow_empty)
             shutil.rmtree(spill_dir / "selected", ignore_errors=True)
-            if spill_tag == "main":
+            if spill_dir.parent.name == "main":
                 self._spill_schema[dataset] = schema
                 self._spill_parts.setdefault(dataset, []).extend(part_paths)
             return self._dedup_alias(pl.scan_parquet(part_paths), date_column)
@@ -1171,13 +1425,13 @@ class FrozenHistoryProvider:
         else:
             evidence = previous
         try:
-            frame = self._reader.read(
+            contents = self._reader.read(
                 snapshot.snapshot_id, completed_before=self.frozen_at
-            ).frame
+            )
         except ValueError as exc:
             raise AppBuilderError(f"{dataset} {snapshot.snapshot_id}: {exc}") from exc
         evidence["verified"] = True
-        return frame
+        return contents.frame
 
     def get_bars(self, query: BarQuery) -> pl.DataFrame:
         """Use source availability anchors with the unchanged causal history gate."""
@@ -1483,6 +1737,63 @@ class FrozenHistoryProvider:
             .sort(["report_date", "knowledge_date"], descending=True)
             .head(1)
             .collect()
+        )
+
+    def financial_snapshot(
+        self, instrument_ids: Sequence[InstrumentId], asof: date
+    ) -> pl.DataFrame:
+        """Select visible statements in a batch instead of scanning once per stock."""
+        result = pl.DataFrame(
+            {"instrument_id": instrument_ids}, schema={"instrument_id": pl.Int64}
+        )
+        for dataset, columns in (
+            ("income_statement", ("net_profit", "revenue", "eps")),
+            ("balance_sheet", ("net_assets",)),
+        ):
+            if dataset not in self._frames:
+                result = result.with_columns(
+                    pl.lit(None, dtype=pl.Float64).alias(column) for column in columns
+                )
+                continue
+            view = self._frame_view(dataset).filter(
+                pl.col("instrument_id").is_in(instrument_ids)
+                & (pl.col("knowledge_date") <= asof)
+                & (pl.col("report_date").cast(pl.Date) <= asof)
+            )
+            names = self._frame_columns(dataset)
+            if "effective_from" in names:
+                view = view.filter(pl.col("effective_from").cast(pl.Date) <= asof)
+            if "effective_to" in names:
+                view = view.filter(
+                    pl.col("effective_to").is_null()
+                    | (pl.col("effective_to").cast(pl.Date) > asof)
+                )
+            visible = (
+                view.sort("instrument_id", "report_date", "knowledge_date")
+                .unique("instrument_id", keep="last")
+                .select(
+                    "instrument_id",
+                    *(
+                        pl.col(column).cast(pl.Float64)
+                        if column in names
+                        else pl.lit(None, dtype=pl.Float64).alias(column)
+                        for column in columns
+                    ),
+                )
+                .collect()
+            )
+            result = result.join(
+                visible, on="instrument_id", how="left", validate="1:1"
+            )
+        return result.select(
+            "instrument_id",
+            pl.when(pl.col("net_assets") != 0)
+            .then(pl.col("net_profit") / pl.col("net_assets"))
+            .alias("roe"),
+            pl.when(pl.col("revenue") != 0)
+            .then(pl.col("net_profit") / pl.col("revenue"))
+            .alias("net_margin"),
+            "eps",
         )
 
     def get_income_statement(

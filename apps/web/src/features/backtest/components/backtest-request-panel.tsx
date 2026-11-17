@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { fetchBacktestRequest, retryBacktestRun } from "../api/backtests";
+import { fetchBacktestParticipation, fetchBacktestRequest, retryBacktestRun } from "../api/backtests";
 import { backtestKeys } from "../hooks/use-backtest-resources";
 import type { BacktestRun } from "../types";
 
@@ -33,6 +33,8 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 	const [open, setOpen] = useState(recoverable);
 	const [storageError, setStorageError] = useState("");
 	const [participationDate, setParticipationDate] = useState("");
+	const [showParticipation, setShowParticipation] = useState(false);
+	const [participationOffset, setParticipationOffset] = useState(0);
 	const storageKey = `ditto:backtest-recovery:${run.runId}`;
 	const [savedRun, setSavedRun] = useState(() => {
 		try {
@@ -61,6 +63,13 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 		},
 	});
 	const request = query.data;
+	const summary = request?.participationSummary;
+	const selectedDate = participationDate || summary?.start || "";
+	const details = useQuery({
+		queryKey: [...backtestKeys.run(run.runId), "participation", summary?.identity, selectedDate, participationOffset],
+		queryFn: () => fetchBacktestParticipation(run.runId, summary?.identity ?? "", selectedDate, participationOffset),
+		enabled: open && showParticipation && !!summary?.rows && !!selectedDate,
+	});
 	return (
 		<details
 			open={open}
@@ -91,60 +100,116 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 						<p>
 							证券池 {request.universe || "未记录"} · 冻结证券 {request.members.join("、") || "尚未解析"}
 						</p>
+						{request.dataVersionId ? (
+							<p title={request.dataVersionId}>数据版本 {request.dataVersionId.slice(0, 12)}</p>
+						) : null}
 						{request.frozenAt ? <p>本次冻结时刻 {request.frozenAt}（含时区）</p> : null}
 						{request.reason || run.errorMessage ? <p role="alert">{request.reason || run.errorMessage}</p> : null}
 						{request.limitations.map((text) => (
 							<p key={text}>{text}</p>
 						))}
-						{request.participation.length ? (
+						{summary?.rows ? (
 							<div className="space-y-2">
-								<label className="flex items-center gap-2">
-									逐日参与日期
-									<select
-										value={participationDate || request.participation[0]?.tradeDate}
-										onChange={(event) => setParticipationDate(event.target.value)}
-									>
-										{[...new Set(request.participation.map((row) => row.tradeDate))].map((day) => (
-											<option key={day} value={day}>
-												{day}
-											</option>
-										))}
-									</select>
-								</label>
 								<p>
-									可参与表示当日选股资格，不代表已买入；预热单位为交易日。退出证券池后仍保留持仓估值与卖出行情；终止上市后持仓按退出前最后已证报价估值，无卖出行情，不虚构清算。
+									逐日参与 {summary.rows.toLocaleString("zh-CN")} 条 · {summary.start} → {summary.end}
 								</p>
-								<table className="w-full text-left">
-									<caption className="text-left font-medium">逐日参与与排除</caption>
-									<thead>
-										<tr>
-											<th scope="col">证券</th>
-											<th scope="col">参与原因</th>
-											<th scope="col">预热（已有 / 所需）</th>
-											<th scope="col">执行证据</th>
-											<th scope="col">执行规则</th>
-										</tr>
-									</thead>
-									<tbody>
-										{request.participation
-											.filter((row) => row.tradeDate === (participationDate || request.participation[0]?.tradeDate))
-											.map((row) => (
-												<tr key={row.instrumentId}>
-													<th scope="row">{row.symbol}</th>
-													<td>{participationReasons[row.status] ?? "参与状态未确认"}</td>
-													<td>
-														{row.warmupAvailable} / {row.warmupRequired} 交易日
-													</td>
-													<td>{row.evaluated ? "当日已执行" : "预检；尚无执行证据"}</td>
-													<td>{row.executionRule ?? "尚无已保存规则"}</td>
-												</tr>
-											))}
-									</tbody>
-								</table>
+								<p>
+									{Object.entries(summary.statuses)
+										.map(
+											([status, count]) => `${participationReasons[status] ?? status} ${count.toLocaleString("zh-CN")}`,
+										)
+										.join(" · ")}
+								</p>
+								<Button size="sm" variant="outline" onClick={() => setShowParticipation(!showParticipation)}>
+									{showParticipation ? "收起逐日明细" : "查看逐日明细"}
+								</Button>
+								{showParticipation ? (
+									<>
+										<label className="flex items-center gap-2">
+											逐日参与日期
+											<input
+												type="date"
+												min={summary.start ?? undefined}
+												max={summary.end ?? undefined}
+												value={selectedDate}
+												onChange={(event) => {
+													setParticipationDate(event.target.value);
+													setParticipationOffset(0);
+												}}
+											/>
+										</label>
+										<p>
+											可参与表示当日选股资格，不代表已买入；预热单位为交易日。退出后持仓估值与卖出行情以保存的执行规则为准。
+										</p>
+										{details.isFetching ? <p role="status">正在读取逐日明细…</p> : null}
+										{details.error ? (
+											<p role="alert">
+												{details.error.message}{" "}
+												<Button size="sm" variant="outline" onClick={() => void details.refetch()}>
+													重试明细读取
+												</Button>
+											</p>
+										) : null}
+										{details.data ? (
+											<>
+												<table className="w-full text-left">
+													<caption className="text-left font-medium">逐日参与与排除</caption>
+													<thead>
+														<tr>
+															<th scope="col">证券</th>
+															<th scope="col">参与原因</th>
+															<th scope="col">预热（已有 / 所需）</th>
+															<th scope="col">执行证据</th>
+															<th scope="col">执行规则</th>
+														</tr>
+													</thead>
+													<tbody>
+														{(details.data?.items ?? []).map((row) => (
+															<tr key={row.instrumentId}>
+																<th scope="row">{row.symbol}</th>
+																<td>{participationReasons[row.status] ?? "参与状态未确认"}</td>
+																<td>
+																	{row.warmupAvailable} / {row.warmupRequired} 交易日
+																</td>
+																<td>{row.evaluated ? "当日已执行" : "预检；尚无执行证据"}</td>
+																<td>{row.executionRule ?? "尚无已保存规则"}</td>
+															</tr>
+														))}
+													</tbody>
+												</table>
+												{details.data.total === 0 ? (
+													<p>所选日期无参与记录。</p>
+												) : (
+													<p>
+														共 {details.data.total.toLocaleString("zh-CN")} 条 · 本页 {participationOffset + 1}–
+														{participationOffset + details.data.items.length}
+													</p>
+												)}
+												<Button
+													size="sm"
+													variant="outline"
+													disabled={participationOffset === 0}
+													onClick={() => setParticipationOffset(Math.max(0, participationOffset - 100))}
+												>
+													上一页
+												</Button>
+												<Button
+													size="sm"
+													variant="outline"
+													disabled={participationOffset + 100 >= details.data.total}
+													onClick={() => setParticipationOffset(participationOffset + 100)}
+												>
+													下一页
+												</Button>
+											</>
+										) : null}
+									</>
+								) : null}
 							</div>
 						) : (
 							<p>尚无已保存的逐日参与记录。</p>
 						)}
+
 						{request.sources.length ? (
 							<ul className="space-y-2">
 								{request.sources.map((source) => (

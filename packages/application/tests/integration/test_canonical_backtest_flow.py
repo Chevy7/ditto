@@ -1,0 +1,294 @@
+"""Retained SQLite/Parquet -> published inputs -> real trades -> restarted replay."""
+
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from unittest.mock import MagicMock
+
+import polars as pl
+import pytest
+from ditto_application.artifact_evidence import ArtifactFileLayout
+from ditto_application.builders.frozen_history import FreezeScratchLayout
+from ditto_application.builders.prepare_history import (
+    HistoryPreparationRequest,
+    PrepareCanonicalHistory,
+)
+from ditto_application.builders.service_factory import BacktestRuntimeBuilder
+from ditto_application.processes.execution.backtest_process import (
+    BacktestCatalogRequestConfig,
+    BacktestService,
+    BacktestServiceOptions,
+)
+from ditto_application.processes.execution.factor_bridge import FactorBridge
+from ditto_application.settings import ResearchExecutionSettings
+from ditto_data.catalog.contracts import DataAssetRef
+from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
+from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
+from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
+from ditto_data.config.data_source import DataSourceSettings
+from ditto_data.ingestion.partition_state import (
+    PartitionCheckpoint,
+    PartitionLifecycleStatus,
+)
+from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
+from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_platform.foundation import SQLiteClient, SQLitePool
+from ditto_strategy.alpha.pipeline import StrategyPipeline
+from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
+from ditto_strategy.storage.sqlite.strategy_artifact_store import (
+    SQLiteStrategyArtifactReader,
+    SQLiteStrategyArtifactWriter,
+)
+from packages.application.tests.unit.process.strategy import (
+    test_backtest_runtime_builder_unit as runtime_support,
+)
+from packages.application.tests.unit.process.strategy.ordinary_catalog_support import (
+    CatalogProvider,
+    make_metadata,
+)
+
+_RECEIPT = datetime(2026, 11, 1, tzinfo=UTC)
+
+
+class _HoldHalf:
+    def process(self, frame, context):
+        return frame.with_columns(pl.lit(0.5).alias("weight"))
+
+
+def _retain(client, root, frames):
+    snapshots = SQLiteProviderSnapshotStore(client, now=lambda: _RECEIPT)
+    lifecycle = SQLitePartitionLifecycleStore(client)
+    payloads = FilesystemProviderPayloadStore(root)
+    for dataset, frame in frames.items():
+        artifact = payloads.retain_payload(
+            dataset_id=dataset, source="tushare", payload=frame
+        )
+        first = "1991-04-03" if dataset == "dividend" else "2014-09-01"
+        snapshot = ProviderSnapshot.create(
+            ProviderSnapshotDraft(
+                dataset_id=dataset,
+                source="tushare",
+                request_start=first,
+                request_end="2014-11-30",
+                schema_version="test.v1",
+                checksum=artifact.checksum,
+                canonical_asset=DataAssetRef(dataset_id=dataset, namespace="market"),
+                request_parameters_hash="a" * 32,
+                response_metadata=(),
+                row_count=frame.height,
+                payload_uri=artifact.uri,
+                payload_retained=True,
+                created_at=_RECEIPT,
+                schema_fingerprint=artifact.schema_fingerprint,
+            )
+        )
+        snapshots.append_snapshot(snapshot)
+        lifecycle.plan_partition(
+            PartitionCheckpoint(
+                chunk_id=snapshot.snapshot_id,
+                dataset_id=dataset,
+                source="tushare",
+                request_start=first,
+                request_end="2014-11-30",
+                status=PartitionLifecycleStatus.PLANNED,
+                payload_id=None,
+                complete_evidence_id=None,
+                error_code=None,
+                updated_at=_RECEIPT,
+            )
+        )
+        lifecycle.advance_partition(
+            snapshot.snapshot_id,
+            PartitionLifecycleStatus.PAYLOAD_COMMITTED,
+            occurred_at=_RECEIPT,
+            evidence_id=f"payload:{artifact.checksum}:fixture:{snapshot.snapshot_id}",
+        )
+        lifecycle.advance_partition(
+            snapshot.snapshot_id,
+            PartitionLifecycleStatus.COMPLETE,
+            occurred_at=_RECEIPT,
+            evidence_id=snapshot.snapshot_id,
+        )
+    return SnapshotReadService(snapshots, payloads, lifecycle)
+
+
+def _frames():
+    days = pl.date_range(date(2014, 9, 1), date(2014, 11, 30), eager=True)
+    calendar = pl.DataFrame({"trade_date": days}).with_columns(
+        (pl.col("trade_date").dt.weekday() <= 5).alias("is_open")
+    )
+    dates = calendar.filter(pl.col("is_open"))["trade_date"]
+    bars = pl.DataFrame({"trade_date": dates}).with_columns(
+        pl.lit("000001.SZ").alias("source_ticker"),
+        (pl.col("trade_date") + timedelta(days=1)).alias("knowledge_date"),
+        *(
+            pl.lit(10.0).alias(column)
+            for column in ("open", "high", "low", "close", "pre_close")
+        ),
+        pl.lit(1_000_000.0).alias("volume"),
+        pl.lit(10_000_000.0).alias("amount"),
+    )
+    identity = bars.select("source_ticker", "trade_date")
+    dividend = pl.DataFrame(
+        {"source_ticker": ["000001.SZ"], "knowledge_date": [date(2014, 9, 1)]}
+    ).with_columns(
+        pl.lit("预案").alias("div_proc"),
+        *(
+            pl.lit(None, dtype=pl.Date).alias(column)
+            for column in (
+                "record_date",
+                "ex_dividend_date",
+                "pay_date",
+                "implementation_date",
+            )
+        ),
+        pl.lit(0.0).alias("gross_dividend_per_share"),
+        pl.lit(0.0).alias("stock_dividend_ratio"),
+    )
+    return {
+        "stock_daily": bars,
+        "calendar": calendar,
+        "adj_factor": bars.select(
+            "source_ticker", "trade_date", "knowledge_date"
+        ).with_columns(pl.lit(1.0).alias("adj_factor")),
+        "stock_status": identity.with_columns(
+            pl.lit(False).alias("is_suspended"),
+            pl.lit(False).alias("is_st"),
+            pl.lit("L").alias("list_status"),
+        ),
+        "stock_limit": identity.with_columns(
+            pl.lit(11.0).alias("up_limit"), pl.lit(9.0).alias("down_limit")
+        ),
+        "dividend": dividend,
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_publication_real_trades_and_restart(tmp_path):
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    client = SQLiteClient(pool)
+    try:
+        reader = _retain(client, tmp_path, _frames())
+        metadata = make_metadata("stock")
+        metadata.universe.get_constituent_history.return_value = [
+            {
+                "instrument_id": 1000001,
+                "effective_from": "2010-01-01",
+                "effective_to": None,
+            }
+        ]
+        metadata.instrument.get_ticker_aliases.return_value = [
+            ("000001.SZ", 1000001, True)
+        ]
+        # No unrelated financial source exists: the price workload must still run.
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        prepare = PrepareCanonicalHistory(
+            metadata,
+            reader,
+            canonical,
+            DataSourceSettings(),
+            FreezeScratchLayout(tmp_path / "scratch"),
+            ResearchExecutionSettings(
+                code_version="a" * 40, environment_lock_hash="b" * 64
+            ),
+        )
+        version_id = prepare.run(
+            HistoryPreparationRequest(
+                "cn_stock", "stock", "2014-09-01", "2014-10-24", "2014-10-13"
+            )
+        )
+        artifact_writer = SQLiteStrategyArtifactWriter(pool)
+        artifact_writer.init_schema()
+        artifacts = StrategyArtifactService(
+            SQLiteStrategyArtifactReader(pool), artifact_writer
+        )
+        spec = replace(
+            runtime_support._make_strategy_spec(
+                asset_class="stock", template="stock_selection", universe="cn_stock"
+            ),
+            benchmark=None,
+        )
+        strategy = replace(
+            runtime_support._make_published_strategy_runtime(spec, version=1),
+            pipeline=StrategyPipeline((_HoldHalf(),)),
+            compiled_expressions=FactorBridge().compile_and_validate(
+                expressions=("close",), weights=(1.0,)
+            ),
+        )
+        builder = MagicMock()
+        builder.build_published_runtime.return_value = strategy
+        # Published identities remain sufficient without mutable source lookup.
+        metadata.instrument.get_instrument.side_effect = AssertionError(
+            "mutable identity read"
+        )
+        metadata.instrument.get_source_ticker.side_effect = AssertionError(
+            "mutable mapping read"
+        )
+        reports = []
+        for run_id in ("first", "restarted"):
+            runtime = BacktestRuntimeBuilder(
+                strategy_runtime_builder=builder,
+                metadata_service=metadata,
+                data_provider=CatalogProvider(),
+                canonical_data=CanonicalDataService(canonical.root),
+                artifact_service=artifacts,
+                evidence_layout=ArtifactFileLayout(tmp_path / "evidence"),
+            ).build_published_runtime(
+                config=BacktestCatalogRequestConfig(
+                    strategy_id=spec.strategy_id,
+                    run_id=run_id,
+                    historical_reconstruction=True,
+                    start_date="2014-10-13",
+                    end_date="2014-10-17",
+                    initial_cash=100_000,
+                )
+            )
+            report = BacktestService(
+                runtime.config,
+                runtime.pipeline,
+                runtime.planner,
+                runtime.brokerage,
+                runtime.pre_trade_check,
+                runtime.data_feed,
+                BacktestServiceOptions(
+                    fee_model=runtime.fee_model,
+                    slippage_model=runtime.slippage_model,
+                    rule_provider=runtime.rule_provider,
+                    artifact_service=artifacts,
+                    artifact_dir=str(tmp_path / run_id),
+                    display_map=runtime.display_map,
+                    compiled_expressions=runtime.compiled_expressions,
+                ),
+            ).run()
+            reports.append(report)
+            evidence = artifacts.get_artifact(f"{run_id}:historical_inputs")
+            assert evidence is not None
+            assert evidence.metadata["data_version_id"] == version_id
+            assert runtime.brokerage.get_account().positions
+            assert runtime.brokerage.get_account().cash.available < 100_000
+        assert reports[0].fill_log
+        assert reports[1].fill_log
+        trades = [
+            [
+                (
+                    t.instrument_id,
+                    t.entry_date,
+                    t.entry_price,
+                    t.quantity,
+                    t.fees,
+                    t.exit_date,
+                    t.exit_price,
+                    t.net_pnl,
+                )
+                for t in report.trade_log
+            ]
+            for report in reports
+        ]
+        assert trades[0] == trades[1]
+        assert reports[0].final_account_state == reports[1].final_account_state
+        assert reports[0].nav_series == reports[1].nav_series
+    finally:
+        pool.close()

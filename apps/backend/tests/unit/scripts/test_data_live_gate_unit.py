@@ -372,7 +372,11 @@ class _SeededLifecycle:
         )
 
     def list_complete(
-        self, *, dataset_id: str | None = None, source: str | None = None
+        self,
+        *,
+        dataset_id: str | None = None,
+        source: str | None = None,
+        complete_evidence_id: str | None = None,
     ) -> tuple[PartitionCheckpoint, ...]:
         return self._filtered(
             include_complete=True, dataset_id=dataset_id, source=source

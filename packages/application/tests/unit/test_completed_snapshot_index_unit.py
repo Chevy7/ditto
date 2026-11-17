@@ -52,7 +52,11 @@ class _LifecycleReader:
         self._checkpoints = checkpoints
 
     def list_complete(
-        self, *, dataset_id: str | None = None, source: str | None = None
+        self,
+        *,
+        dataset_id: str | None = None,
+        source: str | None = None,
+        complete_evidence_id: str | None = None,
     ) -> tuple[PartitionCheckpoint, ...]:
         return tuple(
             item

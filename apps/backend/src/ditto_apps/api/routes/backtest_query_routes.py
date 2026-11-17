@@ -61,6 +61,7 @@ from ditto_apps.models.backtest import (
     BacktestRequestResponse,
     BenchmarkNavResponse,
     NavPointResponse,
+    ParticipationPageResponse,
     RunResponse,
     TradeResponse,
     to_audit_record_response,
@@ -405,6 +406,36 @@ async def get_request(
     if request is None:
         raise NotFoundError(f"Run not found: {run_id}")
     return APIResponse(data=BacktestRequestResponse.model_validate(request))
+
+
+@router.get(
+    "/runs/{run_id}/participation",
+    response_model=APIResponse[ParticipationPageResponse],
+    operation_id="backtests_get_participation",
+)
+@inject
+async def get_participation(
+    run_id: str,
+    facade: Annotated[BacktestQueryFacade, FromComponent()],
+    identity: str = Query(..., pattern="^[a-f0-9]{64}$"),
+    trade_date: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    status: str | None = Query(None),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
+) -> APIResponse[ParticipationPageResponse]:
+    """按原运行文件身份读取逐日参与明细；默认请求详情仅提供摘要。"""
+    page = await run_blocking(
+        facade.get_participation,
+        run_id,
+        identity=identity,
+        trade_date=trade_date,
+        status=status,
+        offset=offset,
+        limit=limit,
+    )
+    if page is None:
+        raise NotFoundError(f"Run not found: {run_id}")
+    return APIResponse(data=ParticipationPageResponse.model_validate(page))
 
 
 @router.get(

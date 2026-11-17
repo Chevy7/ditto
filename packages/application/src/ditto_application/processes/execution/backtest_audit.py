@@ -415,21 +415,17 @@ def persist_daily_participation(
     participation = data_feed.participation
     if participation is None:
         return
-    rows = (
-        participation.filter(pl.col("trade_date") >= start_date)
-        .select(
-            "instrument_id",
-            "symbol",
-            "trade_date",
-            "status",
-            "warmup_available",
-            "warmup_required",
-            pl.col("execution_rule")
-            if "execution_rule" in participation.columns
-            else pl.lit(None, dtype=pl.String).alias("execution_rule"),
-            pl.col("trade_date").is_in(sorted(completed_days)).alias("evaluated"),
-        )
-        .to_dicts()
+    rows = participation.filter(pl.col("trade_date") >= start_date).select(
+        "instrument_id",
+        "symbol",
+        "trade_date",
+        "status",
+        "warmup_available",
+        "warmup_required",
+        pl.col("execution_rule")
+        if "execution_rule" in participation.columns
+        else pl.lit(None, dtype=pl.String).alias("execution_rule"),
+        pl.col("trade_date").is_in(sorted(completed_days)).alias("evaluated"),
     )
     # 同族大字段文件化（票 local-034）：全市场池成员×日行内联会超 SQLite 上限。
     directory = evidence_layout.artifact_dir(run_id, "daily_participation")

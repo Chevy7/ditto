@@ -68,6 +68,7 @@ def _lifecycle(snapshot: ProviderSnapshot):
             *,
             dataset_id: str | None = None,
             source: str | None = None,
+            complete_evidence_id: str | None = None,
         ) -> tuple[PartitionCheckpoint, ...]:
             checkpoint = PartitionCheckpoint(
                 chunk_id="chunk-1",

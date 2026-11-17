@@ -3,8 +3,7 @@ import { downloadTextBlob } from "../lib/download";
 import { toYearlyCsv } from "../lib/yearly-csv";
 import type { BacktestYearlyRow } from "../types";
 
-const money = (value: number) =>
-	value.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (value: number) => value.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const signedPct = (value: number) => `${value.toFixed(2)}%`;
 
 /**

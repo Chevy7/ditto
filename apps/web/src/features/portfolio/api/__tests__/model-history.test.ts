@@ -155,13 +155,15 @@ describe("model history API", () => {
 	it("parses the machine-readable empty reason", async () => {
 		vi.stubGlobal(
 			"fetch",
-			stubFetch(historyPayload({
-				empty_reason: "no_visible_targets",
-				targets: [],
-				points: [],
-				segments: [],
-				risk: emptyAccountRiskPayload(),
-			})),
+			stubFetch(
+				historyPayload({
+					empty_reason: "no_visible_targets",
+					targets: [],
+					points: [],
+					segments: [],
+					risk: emptyAccountRiskPayload(),
+				}),
+			),
 		);
 		const history = await fetchModelHistory(identity);
 		expect(history.empty_reason).toBe("no_visible_targets");

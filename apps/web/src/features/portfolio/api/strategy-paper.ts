@@ -26,9 +26,7 @@ export function strategyVersionEligible(version: StrategyVersionOption): boolean
 	return version.state === "published" && version.reviewOutcome === "approved";
 }
 
-export async function fetchStrategyHandoffOptions(): Promise<
-	readonly StrategyHandoffOption[]
-> {
+export async function fetchStrategyHandoffOptions(): Promise<readonly StrategyHandoffOption[]> {
 	const result = await apiClient.get("/api/v1/strategies", {
 		params: { query: {} },
 	});
@@ -38,9 +36,7 @@ export async function fetchStrategyHandoffOptions(): Promise<
 	});
 }
 
-export async function fetchStrategyVersionOptions(
-	strategyId: string,
-): Promise<readonly StrategyVersionOption[]> {
+export async function fetchStrategyVersionOptions(strategyId: string): Promise<readonly StrategyVersionOption[]> {
 	const result = await apiClient.get("/api/v1/strategies/{strategy_id}/versions", {
 		params: { path: { strategy_id: strategyId } },
 	});
@@ -68,13 +64,10 @@ export async function authorizeStrategyPaper(
 	key: string,
 	body: components["schemas"]["StrategyPaperAuthorizeBody"],
 ): Promise<string> {
-	const result = await apiClient.post(
-		"/api/v1/strategies/{strategy_id}/versions/{version}/paper-authorizations",
-		{
-			params: { path: { strategy_id: strategyId, version }, header: { "Idempotency-Key": key } },
-			body,
-		},
-	);
+	const result = await apiClient.post("/api/v1/strategies/{strategy_id}/versions/{version}/paper-authorizations", {
+		params: { path: { strategy_id: strategyId, version }, header: { "Idempotency-Key": key } },
+		body,
+	});
 	if (
 		result.strategy_id !== strategyId ||
 		result.version !== version ||
@@ -91,13 +84,10 @@ export async function handoffStrategyPaper(
 	key: string,
 	body: components["schemas"]["StrategyPaperHandoffBody"],
 ): Promise<{ accountId: string; sessionId: string; status: string }> {
-	const result = await apiClient.post(
-		"/api/v1/strategies/{strategy_id}/versions/{version}/paper-handoffs",
-		{
-			params: { path: { strategy_id: strategyId, version }, header: { "Idempotency-Key": key } },
-			body,
-		},
-	);
+	const result = await apiClient.post("/api/v1/strategies/{strategy_id}/versions/{version}/paper-handoffs", {
+		params: { path: { strategy_id: strategyId, version }, header: { "Idempotency-Key": key } },
+		body,
+	});
 	if (
 		result.session.account_id !== body.account_id ||
 		result.session.session_id !== body.session_id ||

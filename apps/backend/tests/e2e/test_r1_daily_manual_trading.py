@@ -38,6 +38,9 @@ from ditto_application.commands.trade import (
     VoidFillHandler,
 )
 from ditto_application.eod_request import eod_request_from_strategy_spec
+from ditto_application.processes.execution.backtest_process import (
+    BacktestServiceOptions,
+)
 from ditto_application.processes.execution.eod_coordinator import (
     DatasetReadiness,
     EodCoordinator,
@@ -712,9 +715,11 @@ def test_catalog_backed_completed_rerun_reuses_signal_package_and_intents(
     r1_harness.import_baseline()
     facade = StrategyFacade(
         factory=StrategyServiceFactory(
-            audit_service=ExecutionAuditService(r1_harness.pool),
-            artifact_service=r1_harness.artifacts,
-            run_service=r1_harness.runs,
+            services=BacktestServiceOptions(
+                audit_service=ExecutionAuditService(r1_harness.pool),
+                artifact_service=r1_harness.artifacts,
+                run_service=r1_harness.runs,
+            ),
             runtime_builder=StrategyRuntimeBuilder(
                 catalog_service=r1_harness.catalog,
             ),

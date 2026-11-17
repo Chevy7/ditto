@@ -1,0 +1,139 @@
+"""Real SQLite/Parquet evidence through the HTTP summary and bounded page routes."""
+
+from __future__ import annotations
+
+import asyncio
+
+import polars as pl
+from dishka import Provider, Scope, make_async_container, provide
+from dishka.integrations.fastapi import setup_dishka
+from ditto_application.artifact_evidence import save_participation_file
+from ditto_application.queries.backtest import BacktestQueryFacade
+from ditto_application.queries.backtest_trade import BacktestTradeQueryFacade
+from ditto_application.queries.run import RunReadModel
+from ditto_apps.api.routes.backtest_query_routes import router
+from ditto_apps.middleware import configure_exception_handlers
+from ditto_execution.audit.execution_audit_service import ExecutionAuditService
+from ditto_platform.foundation import SQLitePool
+from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from ditto_strategy.storage.sqlite.services.backtest_artifact_reader import (
+    BacktestArtifactReader,
+)
+from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
+from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+    StrategyRunLifecycleStore,
+)
+from ditto_strategy.storage.sqlite.strategy_artifact_store import (
+    SQLiteStrategyArtifactReader,
+    SQLiteStrategyArtifactWriter,
+)
+from ditto_strategy.storage.sqlite.strategy_run_store import (
+    SQLiteStrategyRunReader,
+    SQLiteStrategyRunWriter,
+)
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+
+def test_saved_request_summary_and_verified_pages(tmp_path):
+    pool = SQLitePool(str(tmp_path / "runs.sqlite"))
+    writer = SQLiteStrategyRunWriter(pool)
+    writer.init_schema()
+    runs = StrategyRunLifecycleStore(SQLiteStrategyRunReader(pool), writer)
+    runs.create_run("bounded", "strategy", config_json='{"start_date":"2026-11-16"}')
+    artifacts_writer = SQLiteStrategyArtifactWriter(pool)
+    artifacts_writer.init_schema()
+    artifacts = StrategyArtifactService(
+        SQLiteStrategyArtifactReader(pool), artifacts_writer
+    )
+    # Reverse the input order: pages must still be stable and complete.
+    frame = pl.DataFrame({"instrument_id": range(203, 0, -1)}).with_columns(
+        pl.col("instrument_id").cast(pl.String).alias("symbol"),
+        pl.lit("2026-11-16").alias("trade_date"),
+        pl.lit("eligible").alias("status"),
+        pl.lit(60).alias("warmup_available"),
+        pl.lit(5).alias("warmup_required"),
+        pl.lit(True).alias("evaluated"),
+    )
+    evidence = tmp_path / "evidence"
+    entry = save_participation_file(evidence, frame)
+    artifacts.save_artifact(
+        StrategyArtifactRecord(
+            artifact_id="bounded:daily_participation",
+            strategy_id="strategy",
+            run_id="bounded",
+            artifact_type=ArtifactKind.DAILY_PARTICIPATION,
+            file_path=str(evidence),
+            metadata={"evidence_files": {"participation": entry}},
+        )
+    )
+    facade = BacktestQueryFacade(
+        BacktestTradeQueryFacade(artifacts),
+        RunReadModel(runs),
+        ExecutionAuditService(pool),
+        artifacts,
+        BacktestArtifactReader(),
+    )
+
+    class QueryProvider(Provider):
+        scope = Scope.APP
+
+        @provide
+        def query(self) -> BacktestQueryFacade:
+            return facade
+
+    container = make_async_container(QueryProvider())
+    app = FastAPI()
+    configure_exception_handlers(app)
+    app.include_router(router, prefix="/api/v1/backtests")
+    setup_dishka(container, app)
+    try:
+        with TestClient(app, raise_server_exceptions=False) as client:
+            summary_response = client.get("/api/v1/backtests/runs/bounded/request")
+            assert summary_response.status_code == 200, summary_response.text
+            saved = summary_response.json()["data"]
+            assert "participation" not in saved
+            assert saved["participation_summary"]["rows"] == 203
+            assert len(summary_response.content) < 1500
+            identity = saved["participation_summary"]["identity"]
+            rows = []
+            for offset in (0, 100, 200):
+                response = client.get(
+                    "/api/v1/backtests/runs/bounded/participation",
+                    params={
+                        "identity": identity,
+                        "offset": offset,
+                        "limit": 100,
+                        "trade_date": "2026-11-16",
+                        "status": "eligible",
+                    },
+                )
+                assert response.status_code == 200, response.text
+                page = response.json()["data"]
+                assert page["total"] == 203
+                rows.extend(page["items"])
+            assert [row["instrument_id"] for row in rows] == list(range(1, 204))
+            invalid = client.get(
+                "/api/v1/backtests/runs/bounded/participation",
+                params={
+                    "identity": identity,
+                    "limit": 501,
+                },
+            )
+            assert invalid.status_code == 422
+            swapped = client.get(
+                "/api/v1/backtests/runs/bounded/participation",
+                params={
+                    "identity": "0" * 64,
+                },
+            )
+            assert swapped.status_code >= 400
+            (evidence / "participation.parquet").write_bytes(b"tampered")
+            assert (
+                client.get("/api/v1/backtests/runs/bounded/request").status_code >= 400
+            )
+    finally:
+        asyncio.run(container.close())
+        pool.close()

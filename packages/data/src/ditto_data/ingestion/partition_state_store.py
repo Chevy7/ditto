@@ -92,6 +92,10 @@ class SQLitePartitionLifecycleStore:
             ON ingestion_partition_checkpoints(dataset_id, source, status)
             """
         )
+        self._client.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ingestion_partition_evidence "
+            + "ON ingestion_partition_checkpoints(complete_evidence_id, status)"
+        )
         self._client.commit()
 
     def _column_missing(self, table: str, column: str) -> bool:
@@ -257,24 +261,27 @@ class SQLitePartitionLifecycleStore:
         *,
         dataset_id: str | None = None,
         source: str | None = None,
+        complete_evidence_id: str | None = None,
     ) -> tuple[PartitionCheckpoint, ...]:
         """Return every immutable COMPLETE checkpoint in deterministic order."""
-        rows = self._client.fetchall(
-            """
-            SELECT * FROM ingestion_partition_checkpoints
-            WHERE status = ?
-              AND (? IS NULL OR dataset_id = ?)
+        parameters = [
+            PartitionLifecycleStatus.COMPLETE.value,
+            dataset_id,
+            dataset_id,
+            source,
+            source,
+        ]
+        query = """SELECT * FROM ingestion_partition_checkpoints
+            WHERE status = ? AND (? IS NULL OR dataset_id = ?)
               AND (? IS NULL OR source = ?)
-            ORDER BY request_start, request_end, chunk_id
-            """,
-            [
-                PartitionLifecycleStatus.COMPLETE.value,
-                dataset_id,
-                dataset_id,
-                source,
-                source,
-            ],
-        )
+            ORDER BY request_start, request_end, chunk_id"""
+        if complete_evidence_id is not None:
+            query = """SELECT * FROM ingestion_partition_checkpoints
+                WHERE complete_evidence_id = ? AND status = ?
+                  AND (? IS NULL OR dataset_id = ?) AND (? IS NULL OR source = ?)
+                ORDER BY request_start, request_end, chunk_id"""
+            parameters.insert(0, complete_evidence_id)
+        rows = self._client.fetchall(query, parameters)
         return tuple(_checkpoint_from_row(row) for row in rows)
 
     def list_events(self, chunk_id: str) -> tuple[PartitionLifecycleEvent, ...]:

@@ -1,9 +1,9 @@
 # ADR 0007: 回测引擎 DataFeed 数据加载策略
 
-> **[历史参考]** 本文档记录架构演进过程中的决策，包名引用可能已过时。当前包名请参考 AGENTS.md。
+> 2026-11-17 按 local-050 更新：保留预热与引擎步进分离，用固定发布中的实际交易日历替代近似覆盖承诺。
 
 **状态**: 已接受
-**日期**: 2026-04-13
+**日期**: 2026-04-13（2026-11-17 修订）
 **决策者**: 架构团队
 **相关 ADR**: [ADR 0003](0003-data-storage-strategy.md), [ADR 0006](0006-hybrid-plane-v2-accepted-deviations.md)
 
@@ -29,31 +29,13 @@
 
 ## 决策
 
-### 决策 1：DataFeed 数据加载起点向前扩展
+### 决策 1：固定发布，按实际交易日历计算预热范围
 
-`StrategyServiceFactory._build_backtest_runtime()` 在构造 `ProviderBackedDataFeed` 时，将 `start_date` 向前偏移 `max_lookback * 2` 个日历日：
+应用构建器从策略编译结果取得最大 lookback，并结合 knowledge lag，在同一发布版本的交易日历中定位预热起点。DataFeed 读取预热至请求结束的必要输入，真实覆盖不足时拒绝，不将 `max_lookback * 2` 日历日近似当成已经满足交易日要求。
 
-```python
-# packages/application/src/ditto_application/builders/service_factory.py
+价格、复权、停牌估值锚、公司行为、成员/上市区间及实际依赖的财务必须来自同一固定输入组合。价格策略不强制加载无关财务；财务修订仍按每个决策的可知截止和实体筛选。预热范围可以早于正式执行事实的必需起点，但交易窗内的执行事实不得缺失；预热中的缺格也不能冒充有效行情天数。
 
-max_lookback = _compute_max_lookback(runtime.compiled_expressions)
-data_start_date = _shift_back_calendar_days(config.start_date, max_lookback * 2)
-
-data_feed = ProviderBackedDataFeed(
-    self._data_provider,
-    tickers=tickers,
-    start_date=data_start_date,  # 向前扩展
-    end_date=config.end_date,
-    id_map=id_map,
-    benchmark_id=resolved_config.benchmark_id,
-)
-```
-
-`max_lookback` 的计算方式：
-
-- 优先取编译后因子表达式的最大 `expr.analysis.lookback`
-- 兜底值为 `_REGIME_DEFAULT_LOOKBACK = 60`（覆盖 MomentumIndicator 等内置 lookback）
-- `* 2` 将交易日转换为日历日（中国 A 股约 5/7 = 0.71 的交易日比例，乘以 2 留有余量）
+显式准备阶段承担来源裁决和发布业务检查；正常请求不下载、不重新解释全部源历史。缺少版本、日期覆盖、warmup 或必需依赖时提示先准备数据。逐 run scratch 不再作为规范消费的必要前置；源构建 scratch 仍私有且完成后回收。
 
 ### 决策 2：EngineLoop 步进区间不变
 
@@ -77,12 +59,12 @@ trading_days = [d for d in days if d >= self._config.start_date]
 - **因子预热问题解决**：回测首日即可获得完整的因子值，信号生成正常
 - **引擎步进区间不变**：用户配置的 `start_date` / `end_date` 语义不变
 - **自适应 lookback**：根据策略编译结果动态计算，无需用户手动指定
-- **向后兼容**：`get_slice()` / `get_history()` 接口无变更
+- **固定输入**：同一运行的预热与交易区间不受当前发布指针切换影响。
 
 ### 消极面
 
-- **数据加载量增加**：额外加载 `max_lookback * 2` 个日历日的行情数据，对长期回测（如 10 年）增加约 0.3-0.5% 的数据量
-- **交易日 / 日历日转换不精确**：`* 2` 是近似值，极端情况下可能多加载或不足。当前基于"宁可多加载"原则，影响可忽略
+- 额外历史窗口与完整性校验有实际 I/O 成本，必须在冷加载预算中度量。
+- 日历、估值锚或成员证据不足时会明确拒绝，不能靠扩大自然日估算或缩池掩盖。
 
 ---
 
@@ -115,5 +97,5 @@ EngineLoop 自动跳过前 `max_lookback` 个交易日，不生成订单。
 
 ---
 
-**文档版本**: 1.0
-**最后更新**: 2026-04-13
+**文档版本**: 2.0
+**最后更新**: 2026-11-17；全部消费者迁移与验收状态见 local-050。

@@ -139,6 +139,7 @@ class _Lifecycle:
         *,
         dataset_id: str | None = None,
         source: str | None = None,
+        complete_evidence_id: str | None = None,
     ) -> tuple[PartitionCheckpoint, ...]:
         del source
         return tuple(

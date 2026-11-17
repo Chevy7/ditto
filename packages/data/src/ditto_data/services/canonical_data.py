@@ -1,0 +1,441 @@
+"""
+Single-writer, immutable canonical Parquet publications and verified reads.
+
+This catalog proves file identity and structural quality. Domain coverage and PIT
+eligibility remain the responsibility of the publishing and consuming use cases.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import os
+import re
+import sqlite3
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import date, datetime
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Annotated, Literal, cast
+
+import orjson
+import polars as pl
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
+
+from ditto_data.catalog.provider_payload import schema_fingerprint
+
+_Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class PublicationInputs(BaseModel):
+    """Fixed source, interpretation and implementation identities for a build."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    source_observations: tuple[str, ...] = Field(min_length=1)
+    source_cutoff: datetime
+    mapping_hash: _Digest
+    rules_hash: _Digest
+    code_hash: _Digest
+    environment_hash: _Digest
+    limitations: tuple[str, ...]
+    scope_key: str = Field(default="market", pattern=r"^[a-zA-Z0-9_.-]+$")
+    context: dict[str, JsonValue] = Field(default_factory=dict)
+
+    @field_validator("source_cutoff")
+    @classmethod
+    def aware_cutoff(cls, value: datetime) -> datetime:
+        """Never interpret an ambiguous local receipt time as a cutoff."""
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("publication requires an aware source cutoff")
+        return value
+
+
+@dataclass(frozen=True)
+class CanonicalDataset:
+    """One normalized dataset, with its actual temporal and uniqueness axes."""
+
+    frame: pl.DataFrame | pl.LazyFrame
+    date_column: str
+    key_columns: tuple[str, ...]
+    time_semantics: Literal["publication", "execution", "calendar"] = "publication"
+
+
+class PublishedFile(BaseModel):
+    """A year partition whose actual bytes and physical schema are fixed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    sha256: _Digest
+    size: int = Field(gt=0)
+    rows: int = Field(gt=0)
+    start: date
+    end: date
+
+
+class PublishedDataset(BaseModel):
+    """Structural QC for the exact published files, not a coverage certificate."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    date_column: str
+    key_columns: tuple[str, ...]
+    time_semantics: Literal["publication", "execution", "calendar"]
+    schema_fingerprint: str
+    files: tuple[PublishedFile, ...] = Field(min_length=1)
+
+
+class PublicationManifest(BaseModel):
+    """The one complete dataset combination selected by a request."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    format_version: Literal[1] = 1
+    build_fingerprint: _Digest
+    inputs: PublicationInputs
+    datasets: dict[str, PublishedDataset]
+
+
+@dataclass(frozen=True)
+class BoundPublication:
+    """An exact completed version; latest is never re-resolved during its use."""
+
+    version_id: str
+    manifest: PublicationManifest
+
+
+@dataclass(frozen=True)
+class CanonicalRead:
+    """Projection and temporal/member pruning over one fixed dataset."""
+
+    start: date | None = None
+    end: date | None = None
+    instrument_ids: tuple[int, ...] | None = None
+    columns: tuple[str, ...] | None = None
+
+
+def _digest(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _encode(model: BaseModel) -> bytes:
+    return orjson.dumps(model.model_dump(mode="json"), option=orjson.OPT_SORT_KEYS)
+
+
+def _project(scan: pl.LazyFrame, axis: str, query: CanonicalRead) -> pl.DataFrame:
+    if query.start is not None:
+        scan = scan.filter(pl.col(axis) >= query.start)
+    if query.end is not None:
+        scan = scan.filter(pl.col(axis) <= query.end)
+    if query.instrument_ids is not None:
+        scan = scan.filter(pl.col("instrument_id").is_in(query.instrument_ids))
+    if query.columns is not None:
+        scan = scan.select(query.columns)
+    return scan.collect()
+
+
+def _sync_directory(directory: Path) -> None:
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _install(staging: Path, destination: Path, payload: bytes) -> None:
+    """Durably link a new content object, never overwrite an existing identity."""
+    if destination.exists():
+        if destination.read_bytes() != payload:
+            raise ValueError(f"canonical integrity mismatch: {destination.name}")
+        return
+    temporary = staging / destination.name
+    with temporary.open("xb") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.link(temporary, destination)
+    _sync_directory(destination.parent)
+
+
+class CanonicalDataService:
+    """Publish once, bind once, read exactly the verified bytes into owned frames."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root.resolve()
+
+    @contextmanager
+    def _reader(self) -> Generator[sqlite3.Connection]:
+        try:
+            connection = sqlite3.connect(
+                f"{(self.root / 'catalog.sqlite').as_uri()}?mode=ro", uri=True
+            )
+        except sqlite3.OperationalError as exc:
+            raise ValueError("no completed canonical data; prepare data first") from exc
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    def publish(
+        self, datasets: Mapping[str, CanonicalDataset], inputs: PublicationInputs
+    ) -> str:
+        """Install complete files before atomically switching the completed pointer."""
+        return self.publish_from(lambda: (datasets, inputs))
+
+    def publish_from(
+        self,
+        build: Callable[[], tuple[Mapping[str, CanonicalDataset], PublicationInputs]],
+    ) -> str:
+        """Hold the single-writer lock from source selection through publication."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        with (self.root / "publisher.lock").open("a+b") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError("canonical publication already in progress") from exc
+            datasets, inputs = build()
+            if not datasets:
+                raise ValueError("publication requires datasets")
+            inputs = PublicationInputs.model_validate_json(inputs.model_dump_json())
+            for name in ("objects", "versions", "staging"):
+                (self.root / name).mkdir(exist_ok=True)
+            _sync_directory(self.root)
+            with TemporaryDirectory(dir=self.root / "staging") as directory:
+                staging = Path(directory)
+                published = {
+                    name: self._write_dataset(staging, name, datasets[name], inputs)
+                    for name in sorted(datasets)
+                }
+                fingerprint = _digest(
+                    orjson.dumps(
+                        {
+                            "inputs": inputs.model_dump(
+                                mode="json", exclude={"source_cutoff"}
+                            ),
+                            "datasets": {
+                                name: dataset.model_dump(mode="json")
+                                for name, dataset in published.items()
+                            },
+                        },
+                        option=orjson.OPT_SORT_KEYS,
+                    )
+                )
+                if (self.root / "catalog.sqlite").exists():
+                    with self._reader() as connection:
+                        existing = connection.execute(
+                            "SELECT id FROM versions WHERE build_fingerprint=?",
+                            (fingerprint,),
+                        ).fetchone()
+                    if existing is not None:
+                        bound = self.bind(str(existing[0]), scope_key=inputs.scope_key)
+                        self._register(bound.version_id, fingerprint, inputs.scope_key)
+                        return bound.version_id
+                manifest = PublicationManifest(
+                    build_fingerprint=fingerprint,
+                    inputs=inputs,
+                    datasets=published,
+                )
+                payload = _encode(manifest)
+                version_id = _digest(payload)
+                _install(
+                    staging, self.root / "versions" / f"{version_id}.json", payload
+                )
+                self._register(version_id, fingerprint, inputs.scope_key)
+                return version_id
+
+    def _write_dataset(
+        self,
+        staging: Path,
+        name: str,
+        dataset: CanonicalDataset,
+        inputs: PublicationInputs,
+    ) -> PublishedDataset:
+        if re.fullmatch(r"[a-z][a-z0-9_]*", name) is None:
+            raise ValueError(f"invalid canonical dataset: {name}")
+        frame = (
+            dataset.frame.collect()
+            if isinstance(dataset.frame, pl.LazyFrame)
+            else dataset.frame
+        )
+        keys = dataset.key_columns
+        required = {*keys, dataset.date_column, "source_snapshot_id"}
+        if dataset.time_semantics == "publication":
+            required.add("knowledge_date")
+        if frame.is_empty() or not keys or not required.issubset(frame.columns):
+            raise ValueError(f"canonical {name} missing rows, identity or time columns")
+        if frame.select(
+            pl.any_horizontal(pl.col(sorted(required)).is_null()).any()
+        ).item():
+            raise ValueError(f"canonical {name} has null identity or time")
+        if frame.select(keys).is_duplicated().any():
+            raise ValueError(f"canonical {name} has duplicate keys")
+        if frame.schema[dataset.date_column] != pl.Date:
+            raise ValueError(f"canonical {name} partition axis must be Date")
+        if (
+            "knowledge_date" in frame.columns
+            and frame.schema["knowledge_date"] != pl.Date
+        ):
+            raise ValueError(f"canonical {name} knowledge axis must be Date")
+        if not set(frame["source_snapshot_id"].unique().to_list()).issubset(
+            inputs.source_observations
+        ):
+            raise ValueError(f"canonical {name} contains an unbound source snapshot")
+        ordered = frame.sort(keys)
+        files: list[PublishedFile] = []
+        for year in sorted(ordered[dataset.date_column].dt.year().unique().to_list()):
+            part = ordered.filter(pl.col(dataset.date_column).dt.year() == year)
+            buffer = BytesIO()
+            part.write_parquet(buffer, compression="zstd", statistics=True)
+            payload = buffer.getvalue()
+            digest = _digest(payload)
+            _install(staging, self.root / "objects" / f"{digest}.parquet", payload)
+            bounds = part[dataset.date_column]
+            files.append(
+                PublishedFile(
+                    sha256=digest,
+                    size=len(payload),
+                    rows=len(part),
+                    start=cast(date, bounds.min()),
+                    end=cast(date, bounds.max()),
+                )
+            )
+        return PublishedDataset(
+            date_column=dataset.date_column,
+            key_columns=keys,
+            time_semantics=dataset.time_semantics,
+            schema_fingerprint=schema_fingerprint(ordered),
+            files=tuple(files),
+        )
+
+    def _register(self, version_id: str, fingerprint: str, scope_key: str) -> None:
+        connection = sqlite3.connect(self.root / "catalog.sqlite")
+        try:
+            with connection:
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS versions "
+                    + "(id TEXT PRIMARY KEY, build_fingerprint TEXT NOT NULL UNIQUE, "
+                    + "revoked TEXT)"
+                )
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS current "
+                    + "(scope_key TEXT PRIMARY KEY, "
+                    + "version_id TEXT NOT NULL REFERENCES versions(id))"
+                )
+                connection.execute(
+                    "INSERT OR IGNORE INTO versions(id, build_fingerprint) "
+                    + "VALUES (?, ?)",
+                    (version_id, fingerprint),
+                )
+                revoked = connection.execute(
+                    "SELECT revoked FROM versions WHERE id=?", (version_id,)
+                ).fetchone()
+                if revoked[0] is not None:
+                    raise ValueError(f"canonical version revoked: {revoked[0]}")
+                connection.execute(
+                    "INSERT OR REPLACE INTO current VALUES (?, ?)",
+                    (scope_key, version_id),
+                )
+        finally:
+            connection.close()
+        _sync_directory(self.root)
+
+    def assert_usable(self, version_id: str) -> None:
+        """Recheck completion and revocation before consuming inputs or results."""
+        with self._reader() as connection:
+            row = connection.execute(
+                "SELECT revoked FROM versions WHERE id=?", (version_id,)
+            ).fetchone()
+        if row is None:
+            raise ValueError("canonical version is not completed; prepare data first")
+        if row[0] is not None:
+            raise ValueError(f"canonical version revoked: {row[0]}")
+
+    def bind(
+        self, version_id: str | None = None, *, scope_key: str = "market"
+    ) -> BoundPublication:
+        """Bind a complete combination; explicit IDs obey the same revocation gate."""
+        if version_id is None:
+            with self._reader() as connection:
+                row = connection.execute(
+                    "SELECT version_id FROM current WHERE scope_key=?", (scope_key,)
+                ).fetchone()
+            if row is None:
+                raise ValueError("no completed canonical data; prepare data first")
+            version_id = str(row[0])
+        if re.fullmatch(r"[0-9a-f]{64}", version_id) is None:
+            raise ValueError("invalid canonical version identity")
+        self.assert_usable(version_id)
+        try:
+            payload = (self.root / "versions" / f"{version_id}.json").read_bytes()
+        except OSError as exc:
+            raise ValueError("canonical manifest missing or unreadable") from exc
+        if _digest(payload) != version_id:
+            raise ValueError("canonical manifest integrity mismatch")
+        manifest = PublicationManifest.model_validate_json(payload)
+        if manifest.inputs.scope_key != scope_key:
+            raise ValueError("canonical publication belongs to a different scope")
+        return BoundPublication(version_id, manifest)
+
+    def read(
+        self,
+        bound: BoundPublication,
+        dataset: str,
+        query: CanonicalRead = CanonicalRead(),
+    ) -> pl.DataFrame:
+        """Hash and decode the same bytes; never return a disk-backed lazy handle."""
+        self.assert_usable(bound.version_id)
+        if _digest(_encode(bound.manifest)) != bound.version_id:
+            raise ValueError("canonical bound manifest integrity mismatch")
+        definition = bound.manifest.datasets.get(dataset)
+        if definition is None:
+            raise ValueError(
+                f"canonical dataset missing: {dataset}; prepare data first"
+            )
+        if (
+            query.start is not None
+            and query.end is not None
+            and query.start > query.end
+        ):
+            raise ValueError("canonical request start exceeds end")
+        frames: list[pl.DataFrame] = []
+        for part in definition.files:
+            if (query.start is not None and part.end < query.start) or (
+                query.end is not None and part.start > query.end
+            ):
+                continue
+            try:
+                payload = (
+                    self.root / "objects" / f"{part.sha256}.parquet"
+                ).read_bytes()
+            except OSError as exc:
+                raise ValueError(
+                    "canonical file integrity: missing or unreadable"
+                ) from exc
+            if len(payload) != part.size or _digest(payload) != part.sha256:
+                raise ValueError("canonical file integrity mismatch")
+            scan = pl.scan_parquet(payload)
+            schema = scan.collect_schema()
+            if (
+                schema_fingerprint(pl.DataFrame(schema=schema))
+                != definition.schema_fingerprint
+            ):
+                raise ValueError("canonical physical schema mismatch")
+            frames.append(_project(scan, definition.date_column, query))
+        if not frames:
+            raise ValueError(
+                f"canonical {dataset} has no partition for requested window"
+            )
+        return pl.concat(frames)
+
+    def revoke(self, version_id: str, reason: str) -> None:
+        """Restrict both latest and explicit use without changing historical files."""
+        if not reason.strip():
+            raise ValueError("revocation requires a reason")
+        self.assert_usable(version_id)
+        connection = sqlite3.connect(self.root / "catalog.sqlite")
+        try:
+            with connection:
+                connection.execute(
+                    "UPDATE versions SET revoked=? WHERE id=?", (reason, version_id)
+                )
+        finally:
+            connection.close()

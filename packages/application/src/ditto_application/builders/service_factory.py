@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 
 import polars as pl
 from ditto_backtest.brokerage import BacktestBrokerage
@@ -25,16 +25,9 @@ from ditto_backtest.simulation import BrokerageModel
 from ditto_backtest.simulation.fill import AShareFillModel
 from ditto_backtest.simulation.settlement import AShareSettlementModel
 from ditto_backtest.simulation.slippage import SlippageModel
-from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_data.config.data_source import (
-    DividendAmountRuling,
-    DividendDistributionRuling,
-    StockStatusCoverageRuling,
-)
-from ditto_data.lineage import DataLineageRecorder
 from ditto_data.provider import BarQuery, DataProvider
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.metadata_service import MetadataService
-from ditto_execution.audit import ExecutionAuditService
 from ditto_execution.brokerage import Brokerage
 from ditto_execution.orders.book import OrderBook
 from ditto_execution.orders.ids import ClientOrderId
@@ -75,13 +68,9 @@ from ditto_strategy.models import (
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
-    StrategyRunCheckpointWriterProtocol,
-)
 
 from ditto_application.artifact_evidence import (
     ArtifactFileLayout,
-    load_historical_inputs_scope,
     save_historical_inputs_files,
 )
 from ditto_application.builders._resolution import (
@@ -91,12 +80,8 @@ from ditto_application.builders._resolution import (
 )
 from ditto_application.builders.exit_valuation import exit_held_valuation_notes
 from ditto_application.builders.frozen_history import (
-    FreezeScratchLayout,
     FrozenHistoryProvider,
-)
-from ditto_application.builders.historical_members import (
-    freeze_membership_intervals,
-    freeze_roster,
+    HistoryFreezeRequest,
 )
 from ditto_application.builders.ordinary_backtest import (
     HistoricalRuleInputs,
@@ -122,13 +107,13 @@ from ditto_application.processes.execution.backtest_process import (
     BacktestServiceOptions,
 )
 from ditto_application.processes.execution.classification_snapshot import (
-    ClassificationReadFacade,
     build_classification_snapshot_fn,
 )
 from ditto_application.processes.execution.factor_bridge import CompiledExpressions
 from ditto_application.processes.execution.fee_override import build_slippage_model
 from ditto_application.processes.execution.fundamental_snapshot import (
     FundamentalReadFacade,
+    FundamentalSnapshotFn,
     build_fundamental_snapshot_fn,
 )
 from ditto_application.processes.execution.strategy_input import StrategyInputAssembler
@@ -136,7 +121,6 @@ from ditto_application.processes.execution.strategy_run_process import (
     StrategyRunService,
     StrategyRunServiceConfig,
 )
-from ditto_application.processes.execution.strategy_types import RunLifecycleService
 from ditto_application.processes.experiments._prediction_pipeline import (
     build_frozen_prediction_pipeline,
 )
@@ -316,6 +300,26 @@ def _compute_max_lookback(
             (expr.analysis.lookback for expr in compiled.expressions),
             default=REGIME_DEFAULT_LOOKBACK,
         ),
+    )
+
+
+def _financial_dependencies(compiled: CompiledExpressions | None) -> tuple[str, ...]:
+    """Price-only expressions do not acquire unrelated financial datasets."""
+    columns: set[str] = (
+        {
+            field
+            for expression in compiled.expressions
+            for field in expression.analysis.dependencies
+        }
+        if compiled
+        else set()
+    )
+    if "roe" in columns:
+        return ("income_statement", "balance_sheet")
+    return (
+        ("income_statement",)
+        if columns.intersection({"eps", "net_margin", "pe_ratio"})
+        else ()
     )
 
 
@@ -617,34 +621,25 @@ def _settlement_calendar(
 class BacktestRuntimeBuilder:
     """为 published strategy 组装最小可运行回测依赖。"""
 
-    def __init__(  # noqa: PLR0913 - constructor injection shape (ticket local-002)
+    def __init__(
         self,
         *,
         strategy_runtime_builder: StrategyRuntimeBuilder,
         metadata_service: MetadataService,
         data_provider: DataProvider,
         fundamental_read_facade: FundamentalReadFacade | None = None,
-        classification_read_facade: ClassificationReadFacade | None = None,
-        snapshot_read_service: SnapshotReadService | None = None,
+        canonical_data: CanonicalDataService | None = None,
         artifact_service: StrategyArtifactService | None = None,
-        freeze_scratch_layout: FreezeScratchLayout | None = None,
         evidence_layout: ArtifactFileLayout | None = None,
-        dividend_rulings: tuple[DividendDistributionRuling, ...] = (),
-        dividend_amount_rulings: tuple[DividendAmountRuling, ...] = (),
-        status_coverage_rulings: tuple[StockStatusCoverageRuling, ...] = (),
     ) -> None:
         self._strategy_runtime_builder = strategy_runtime_builder
         self._metadata_service = metadata_service
         self._data_provider = data_provider
         self._fundamental_read_facade = fundamental_read_facade
-        self._classification_read_facade = classification_read_facade
-        self._snapshot_read_service = snapshot_read_service
+        self._classification_read_facade = metadata_service.instrument
+        self._canonical_data = canonical_data
         self._artifact_service = artifact_service
-        self._freeze_scratch_layout = freeze_scratch_layout
         self._evidence_layout = evidence_layout
-        self._dividend_rulings = dividend_rulings
-        self._dividend_amount_rulings = dividend_amount_rulings
-        self._status_coverage_rulings = status_coverage_rulings
 
     def build_published_runtime(
         self,
@@ -657,6 +652,11 @@ class BacktestRuntimeBuilder:
         allow_experimental_data: bool = False,
     ) -> PublishedBacktestRuntime:
         """Persist the exact frozen-input preflight even when execution is blocked."""
+        strategy_runtime = self._strategy_runtime_builder.build_published_runtime(
+            config.strategy_id,
+            version,
+            candidate_parameters=config.candidate_parameters,
+        )
         historical = None
         evidence_layout: ArtifactFileLayout | None = None
         evidence: dict[str, object] = {}
@@ -664,12 +664,12 @@ class BacktestRuntimeBuilder:
             if (
                 not config.run_id
                 or self._artifact_service is None
-                or self._snapshot_read_service is None
+                or self._canonical_data is None
                 or self._evidence_layout is None
             ):
                 raise AppBuilderError(
                     "historical reconstruction requires durable "
-                    + "run/snapshot/evidence services"
+                    + "run/publication/evidence services"
                 )
             evidence_layout = self._evidence_layout
             if config.resume_from_run_id:
@@ -686,22 +686,41 @@ class BacktestRuntimeBuilder:
                     "historical inputs already frozen; "
                     + "create a new run to refresh evidence"
                 )
-            historical = FrozenHistoryProvider(
-                self._snapshot_read_service,
-                frozen_at=datetime.now(UTC),
-                source=source,
-                scratch_root=(
-                    self._freeze_scratch_layout.run_dir(config.run_id)
-                    if self._freeze_scratch_layout is not None
-                    else None
+            try:
+                requested_versions = [
+                    identity.removeprefix("canonical:")
+                    for identity in config.data_catalog_identities
+                    if identity.startswith("canonical:")
+                ]
+                if len(requested_versions) > 1:
+                    raise AppBuilderError(
+                        "one canonical data version is required per run"
+                    )
+                historical = FrozenHistoryProvider.from_publication(
+                    self._canonical_data,
+                    self._canonical_data.bind(
+                        requested_versions[0] if requested_versions else None,
+                        scope_key=strategy_runtime.spec.universe,
+                    ),
+                )
+            except ValueError as exc:
+                raise AppBuilderError(str(exc)) from exc
+            config = replace(
+                config,
+                data_catalog_identities=tuple(
+                    dict.fromkeys(
+                        (
+                            *config.data_catalog_identities,
+                            f"canonical:{historical.data_version_id}",
+                        )
+                    )
                 ),
-                dividend_rulings=self._dividend_rulings,
-                dividend_amount_rulings=self._dividend_amount_rulings,
             )
             evidence = {
                 "purpose": "historical_reconstruction",
                 "input_status": "blocked",
                 "frozen_at": historical.frozen_at.isoformat(),
+                "data_version_id": historical.data_version_id,
                 "start_date": config.start_date,
                 "end_date": config.end_date,
                 "members": [],
@@ -716,7 +735,7 @@ class BacktestRuntimeBuilder:
         try:
             runtime = self._build_published_runtime(
                 config=config,
-                version=version,
+                runtime=strategy_runtime,
                 source=source,
                 fee_model=fee_model,
                 slippage_model=slippage_model,
@@ -766,7 +785,7 @@ class BacktestRuntimeBuilder:
         self,
         *,
         config: BacktestCatalogRequestConfig,
-        version: int | None = None,
+        runtime: PublishedStrategyRuntime,
         source: str = "tushare",
         fee_model: FeeModel | None = None,
         slippage_model: SlippageModel | None = None,
@@ -778,11 +797,6 @@ class BacktestRuntimeBuilder:
             raise AppBuilderError(
                 "ordinary catalog rules cannot certify a strict research snapshot"
             )
-        runtime = self._strategy_runtime_builder.build_published_runtime(
-            config.strategy_id,
-            version,
-            candidate_parameters=config.candidate_parameters,
-        )
         assert_strategy_runtime_data_allowed(
             runtime.spec,
             allow_experimental_data=allow_experimental_data,
@@ -803,12 +817,6 @@ class BacktestRuntimeBuilder:
             config, runtime.spec.universe, historical_provider, source
         )
         _validate_resume_pool(universe_ids, account_state, runtime_state)
-        resolution = resolve_instrument_display(
-            universe_ids,
-            self._metadata_service,
-            source=source,
-            as_of=config.start_date,
-        )
         if historical_provider is not None:
             identities = {
                 int(str(row["instrument_id"])): row
@@ -826,6 +834,13 @@ class BacktestRuntimeBuilder:
                 },
             )
             historical_provider.members = tuple(resolution.tickers)
+        else:
+            resolution = resolve_instrument_display(
+                universe_ids,
+                self._metadata_service,
+                source=source,
+                as_of=config.start_date,
+            )
         display_map = resolution.display_map
         benchmark_id = resolve_benchmark(
             runtime.spec.benchmark,
@@ -964,40 +979,34 @@ class BacktestRuntimeBuilder:
     ) -> list[int]:
         """Freeze interval/identity facts before downstream input checks can fail."""
         if historical_provider is not None:
-            previous = (
-                self._artifact_service.get_artifact(
-                    f"{config.parent_run_id}:historical_inputs"
-                )
-                if config.parent_run_id and self._artifact_service is not None
-                else None
-            )
-            # 父 run 证据可能已是文件化形态（票 local-034）：先还原 scope 读取面。
-            original = (
-                load_historical_inputs_scope(previous) if previous is not None else None
-            )
-            historical_provider.membership_intervals = freeze_membership_intervals(
-                self._metadata_service,
-                universe,
-                start=config.start_date,
-                end=config.end_date,
-                original=original,
-            )
-            universe_ids = sorted(
-                {
-                    int(str(row["instrument_id"]))
+            if historical_provider.data_version_id is not None:
+                historical_provider.membership_intervals = [
+                    row
                     for row in historical_provider.membership_intervals
-                }
-            )
-            historical_provider.instrument_ids = tuple(universe_ids)
-            historical_provider.roster.extend(
-                freeze_roster(
-                    self._metadata_service,
-                    historical_provider.membership_intervals,
-                    start=config.start_date,
-                    source=source,
-                    original=original,
+                    if str(row["effective_from"]) <= config.end_date
+                    and (
+                        row.get("effective_to") is None
+                        or str(row["effective_to"]) > config.start_date
+                    )
+                ]
+                universe_ids = sorted(
+                    {
+                        int(str(row["instrument_id"]))
+                        for row in historical_provider.membership_intervals
+                    }
                 )
-            )
+                if not universe_ids:
+                    raise AppBuilderError(
+                        "published universe has no members in the requested window"
+                    )
+                historical_provider.roster = [
+                    row
+                    for row in historical_provider.roster
+                    if int(str(row["instrument_id"])) in universe_ids
+                ]
+                historical_provider.instrument_ids = tuple(universe_ids)
+                return universe_ids
+            raise AppBuilderError("ordinary backtests require published history")
         else:
             universe_ids = self._metadata_service.get_universe(
                 universe, asof=config.start_date
@@ -1042,37 +1051,22 @@ class BacktestRuntimeBuilder:
             # 票 local-043：涨跌停 fail-closed 只约束交易窗；lookback 段源端
             # （迁码史/NEEQ 史）本就无 limit 行。
             historical_provider.execution_required_from = config.start_date
-            historical_provider.status_coverage = {
-                ruling.source_ticker: ruling.coverage_from.isoformat()
-                for ruling in self._status_coverage_rulings
-            }
-            # 票 local-043 C2：迁码别名（旧码→同 instrument_id）扩市场 scope；
-            # 成员/roster/财务仍按现码。
-            code_rows = self._metadata_service.instrument.get_ticker_aliases(
-                [int(iid) for iid in resolution.id_map.values()], source="tushare"
-            )
-            alias_map = {
-                ticker: InstrumentId(iid)
-                for ticker, iid, _primary in code_rows
-                if ticker not in resolution.id_map
-            }
-            primary_codes = frozenset(
-                ticker for ticker, _iid, primary in code_rows if primary
-            )
             historical_provider.freeze(
-                ticker_ids=resolution.id_map,
-                alias_ticker_ids=alias_map or None,
-                primary_tickers=primary_codes or None,
-                asset_class=runtime.spec.asset_class,
-                start=data_start_date,
-                end=config.end_date,
-                benchmark={benchmark_ticker: InstrumentId(int(benchmark_id))}
-                if benchmark_ticker is not None and benchmark_id is not None
-                else None,
-                calendar_end=(
-                    date.fromisoformat(config.end_date) + timedelta(days=31)
-                ).isoformat(),
-                include_fundamentals=runtime.spec.asset_class == "stock",
+                HistoryFreezeRequest(
+                    ticker_ids=resolution.id_map,
+                    asset_class=runtime.spec.asset_class,
+                    start=data_start_date,
+                    end=config.end_date,
+                    benchmark={benchmark_ticker: InstrumentId(int(benchmark_id))}
+                    if benchmark_ticker is not None and benchmark_id is not None
+                    else None,
+                    calendar_end=(
+                        date.fromisoformat(config.end_date) + timedelta(days=31)
+                    ).isoformat(),
+                    financial_datasets=_financial_dependencies(
+                        runtime.compiled_expressions
+                    ),
+                )
             )
             historical_provider.freeze_cash_dividends(
                 start=config.start_date, end=config.end_date
@@ -1118,17 +1112,15 @@ class BacktestRuntimeBuilder:
                 )
                 .alias("symbol")
             )
-            historical_provider.participation = (
-                participation.filter(pl.col("trade_date") >= config.start_date)
-                .select(
-                    "instrument_id",
-                    "symbol",
-                    "trade_date",
-                    "status",
-                    "warmup_available",
-                    "warmup_required",
-                )
-                .to_dicts()
+            historical_provider.participation = participation.filter(
+                pl.col("trade_date") >= config.start_date
+            ).select(
+                "instrument_id",
+                "symbol",
+                "trade_date",
+                "status",
+                "warmup_available",
+                "warmup_required",
             )
         execution_facts = None
         if historical_provider is not None and participation is not None:
@@ -1152,17 +1144,15 @@ class BacktestRuntimeBuilder:
                 ),
                 knowledge_lag_days=config.knowledge_lag_days,
             )
-            historical_provider.participation = (
-                participation.filter(pl.col("trade_date") >= config.start_date)
-                .select(
-                    "instrument_id",
-                    "symbol",
-                    "trade_date",
-                    "status",
-                    "warmup_available",
-                    "warmup_required",
-                )
-                .to_dicts()
+            historical_provider.participation = participation.filter(
+                pl.col("trade_date") >= config.start_date
+            ).select(
+                "instrument_id",
+                "symbol",
+                "trade_date",
+                "status",
+                "warmup_available",
+                "warmup_required",
             )
         rule_provider = build_ordinary_rules(
             self._metadata_service,
@@ -1199,28 +1189,28 @@ class BacktestRuntimeBuilder:
                     execution_facts,
                     asset_class=runtime.spec.asset_class,
                 )
-            descriptions = participation.filter(
+            historical_provider.participation = participation.filter(
                 pl.col("trade_date") >= config.start_date
-            )["execution_rule"]
-            for row, description in zip(
-                historical_provider.participation, descriptions, strict=True
-            ):
-                row["execution_rule"] = description
+            ).select(
+                "instrument_id",
+                "symbol",
+                "trade_date",
+                "status",
+                "warmup_available",
+                "warmup_required",
+                "execution_rule",
+            )
 
         # 基本面快照闭包:注入 DataFeed 数据通道,供 quality_roe / value_pe 等因子引用。
         # maturity gate 经 facade 的 allow_experimental_data 生效。
-        fundamental_snapshot_fn = None
-        fundamental_facade = historical_provider or self._fundamental_read_facade
-        if fundamental_facade is not None:
-            fundamental_snapshot_fn = build_fundamental_snapshot_fn(
-                fundamental_facade,
-                allow_experimental_data=allow_experimental_data,
-            )
+        fundamental_snapshot_fn = self._fundamental_snapshot(
+            runtime.compiled_expressions, historical_provider, allow_experimental_data
+        )
         # 分类快照闭包:注入 DataFeed 数据通道,供 sector_id 列(stock_sector_rotation
         # 结构列校验 + 因子中性化 neutralize_by="sector_id")使用。industry 数据未进
         # catalog maturity,无需 allow_experimental_data gate。
         classification_snapshot_fn = None
-        if historical_provider is None and self._classification_read_facade is not None:
+        if historical_provider is None:
             classification_snapshot_fn = build_classification_snapshot_fn(
                 self._classification_read_facade,
             )
@@ -1259,6 +1249,26 @@ class BacktestRuntimeBuilder:
         data_feed.validate_inputs()
         return data_feed, provider, rule_provider
 
+    def _fundamental_snapshot(
+        self,
+        compiled: CompiledExpressions | None,
+        history: FrozenHistoryProvider | None,
+        allow_experimental_data: bool,
+    ) -> FundamentalSnapshotFn | None:
+        """Select the financial query path only when expressions require it."""
+        if not _financial_dependencies(compiled):
+            return None
+        if history is not None:
+            return history.financial_snapshot
+        if self._fundamental_read_facade is None:
+            raise AppBuilderError(
+                "financial input service is required by this strategy"
+            )
+        return build_fundamental_snapshot_fn(
+            self._fundamental_read_facade,
+            allow_experimental_data=allow_experimental_data,
+        )
+
 
 # ===========================================================================
 # StrategyServiceFactory
@@ -1268,26 +1278,29 @@ class BacktestRuntimeBuilder:
 class StrategyServiceFactory:
     """为 App 层策略服务预接控制面依赖的工厂。"""
 
-    def __init__(  # noqa: PLR0913 - 控制面依赖装配面（票 local-034 增证据布局注入）
+    def __init__(
         self,
         *,
-        audit_service: ExecutionAuditService,
-        artifact_service: StrategyArtifactService,
-        run_service: RunLifecycleService,
-        evidence_layout: ArtifactFileLayout | None = None,
+        services: BacktestServiceOptions,
         runtime_builder: StrategyRuntimeBuilder | None = None,
         backtest_runtime_builder: BacktestRuntimeBuilder | None = None,
-        lineage_recorder: DataLineageRecorder | None = None,
-        checkpoint_writer: StrategyRunCheckpointWriterProtocol | None = None,
     ) -> None:
-        self._audit_service = audit_service
-        self._artifact_service = artifact_service
-        self._run_service = run_service
-        self._evidence_layout = evidence_layout
+        if (
+            services.audit_service is None
+            or services.artifact_service is None
+            or services.run_service is None
+        ):
+            raise AppBuilderError(
+                "strategy services require audit, artifact and run persistence"
+            )
+        self._audit_service = services.audit_service
+        self._artifact_service = services.artifact_service
+        self._run_service = services.run_service
+        self._evidence_layout = services.evidence_layout
         self._runtime_builder = runtime_builder
         self._backtest_runtime_builder = backtest_runtime_builder
-        self._lineage_recorder = lineage_recorder
-        self._checkpoint_writer = checkpoint_writer
+        self._lineage_recorder = services.lineage_recorder
+        self._checkpoint_writer = services.checkpoint_writer
 
     def build_strategy_run_service(
         self,

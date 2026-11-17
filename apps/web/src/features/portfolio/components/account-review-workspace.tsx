@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
+	type AccountPeriodReviewSummary,
 	fetchAccountReview,
 	listAccountReviews,
-	type AccountPeriodReviewSummary,
 	recordAccountReview,
 } from "../api/account-reviews";
 
@@ -58,7 +58,10 @@ function kindLabel(kind: string): string {
 }
 
 /** 复盘的既有后续入口：研究/策略验证（回测比较视图）与次日计划（#743 同一对象）。 */
-function ReviewFollowUpLinks({ reviewId, evidenceIds }: {
+function ReviewFollowUpLinks({
+	reviewId,
+	evidenceIds,
+}: {
 	readonly reviewId: string;
 	readonly evidenceIds: readonly string[];
 }) {
@@ -107,7 +110,10 @@ function ReopenedReview({ reviewId }: { readonly reviewId: string }) {
 	});
 	if (review.isLoading) {
 		return (
-			<section aria-label="重开复盘" className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-4 text-sm text-(--color-foreground-tertiary)">
+			<section
+				aria-label="重开复盘"
+				className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-4 text-sm text-(--color-foreground-tertiary)"
+			>
 				正在按复盘身份读取原期间与证据…
 			</section>
 		);
@@ -153,7 +159,9 @@ function ReopenedReview({ reviewId }: { readonly reviewId: string }) {
 			</p>
 			<div className="mt-3 grid gap-2">
 				<div>
-					<p className="text-[11px] text-(--color-foreground-tertiary)">引用证据（{data.evidenceIds.length} 条，按身份现读，不复制内容）</p>
+					<p className="text-[11px] text-(--color-foreground-tertiary)">
+						引用证据（{data.evidenceIds.length} 条，按身份现读，不复制内容）
+					</p>
 					<EvidenceIdentityList evidenceIds={data.evidenceIds} />
 				</div>
 				<dl className="grid gap-2 text-xs leading-5">
@@ -186,8 +194,7 @@ function SavedReviewEntry({ summary }: { readonly summary: AccountPeriodReviewSu
 			<p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-(--color-foreground-tertiary)">
 				<span>
 					{kindLabel(summary.accountKind)} · <span className="font-mono">{summary.accountId}</span>
-					{summary.sessionId !== null ? ` · 会话 ${summary.sessionId}` : ""} · {summary.startDate} ~{" "}
-					{summary.endDate}
+					{summary.sessionId !== null ? ` · 会话 ${summary.sessionId}` : ""} · {summary.startDate} ~ {summary.endDate}
 				</span>
 				<span>{summary.evidenceCount} 条证据</span>
 				<a
@@ -232,9 +239,7 @@ function NewReviewForm({ prefill }: { readonly prefill: AccountReviewPrefill }) 
 				evidenceIds,
 				// 空 session 视为无会话身份；仅 paper 复盘携带（切换账户类型后
 				// 隐藏字段的残留值不提交，避免注定被拒的载荷）。
-				...(accountKind === "paper" && sessionId.trim() !== ""
-					? { sessionId: sessionId.trim() }
-					: {}),
+				...(accountKind === "paper" && sessionId.trim() !== "" ? { sessionId: sessionId.trim() } : {}),
 			}),
 		onSuccess: () => {
 			void queryClient.invalidateQueries({ queryKey: REVIEWS_KEY });
@@ -252,11 +257,13 @@ function NewReviewForm({ prefill }: { readonly prefill: AccountReviewPrefill }) 
 		improvement.trim().length > 0 &&
 		!save.isPending;
 	return (
-		<section aria-label="新建复盘" className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-4">
+		<section
+			aria-label="新建复盘"
+			className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-4"
+		>
 			<h2 className="text-sm font-semibold text-(--color-foreground)">复盘本期间</h2>
 			<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
-				保存针对该账户该期间的判断、偏差与改进；记录绑定原期间与证据身份，append-only
-				保存，重开不随当前数据改写。
+				保存针对该账户该期间的判断、偏差与改进；记录绑定原期间与证据身份，append-only 保存，重开不随当前数据改写。
 			</p>
 			<div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
@@ -412,8 +419,11 @@ export function AccountReviewWorkspace({ prefill = {} }: { readonly prefill?: Ac
 				<header>
 					<h1 className="text-sm font-semibold text-(--color-foreground)">事后复盘（账户期间）</h1>
 					<p className="mt-1 text-xs leading-5 text-(--color-foreground-tertiary)">
-						针对已结束的账户期间保存判断、偏差与改进，并引用证据身份；保存后可重开原期间与证据。
-						事前的信号复核入口在 <a href="/portfolio/review" className="text-(--color-accent) underline underline-offset-2">信号复核</a>，两者职责分开。
+						针对已结束的账户期间保存判断、偏差与改进，并引用证据身份；保存后可重开原期间与证据。 事前的信号复核入口在{" "}
+						<a href="/portfolio/review" className="text-(--color-accent) underline underline-offset-2">
+							信号复核
+						</a>
+						，两者职责分开。
 					</p>
 				</header>
 				{prefill.id !== undefined && prefill.id.trim() !== "" ? (
@@ -421,7 +431,10 @@ export function AccountReviewWorkspace({ prefill = {} }: { readonly prefill?: Ac
 				) : (
 					<NewReviewForm prefill={prefill} />
 				)}
-				<section aria-label="已保存复盘" className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-4">
+				<section
+					aria-label="已保存复盘"
+					className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-4"
+				>
 					<h2 className="text-sm font-semibold text-(--color-foreground)">已保存复盘</h2>
 					{reviews.isError && (
 						<button type="button" className="mt-2 text-xs underline" onClick={() => void reviews.refetch()}>

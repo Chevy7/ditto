@@ -43,6 +43,7 @@ from ditto_data.ingestion.quality_record_store import (
 from ditto_data.lineage import DataLineageReader, DataLineageRecorder
 from ditto_data.lineage.sqlite_store import SQLiteDataLineage
 from ditto_data.runtime.instrument_id_allocator import InstrumentIdAllocator
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.source_accessor import SourceAccessor
 from ditto_data.sources.sina.source import SinaSource
 from ditto_data.sources.source import DataSources
@@ -66,6 +67,11 @@ class RuntimeProvider(Provider):
     """Runtime Layer Provider - 基础设施和运行时服务."""
 
     scope = Scope.APP
+
+    @provide
+    def canonical_data(self, settings: DataStoreSettings) -> CanonicalDataService:
+        """Immutable publications share the host-configured state root."""
+        return CanonicalDataService(settings.data_root / "canonical")
 
     # ========================================================================
     # SQLite 基础设施

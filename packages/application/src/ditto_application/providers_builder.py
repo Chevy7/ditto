@@ -9,6 +9,7 @@ from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.config import DataSourceSettings
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.lineage import DataLineageRecorder
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.audit import ExecutionAuditService
@@ -41,9 +42,15 @@ from ditto_application.builders import (
 from ditto_application.builders.data_provider import ServiceBackedDataProvider
 from ditto_application.builders.frozen_history import FreezeScratchLayout
 from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
+from ditto_application.builders.prepare_history import (
+    PrepareCanonicalHistory,
+)
+from ditto_application.processes.execution.backtest_process import (
+    BacktestServiceOptions,
+)
 from ditto_application.processes.execution.strategy_run_process import StrategyFacade
 from ditto_application.queries.fundamental import FundamentalQueryFacade
-from ditto_application.settings import TradingSettings
+from ditto_application.settings import ResearchExecutionSettings, TradingSettings
 
 
 def get_trading_calendar_range(
@@ -153,17 +160,15 @@ class AppBuilderFactory(Provider):
         return SnapshotReadService(snapshots, payloads, lifecycle)
 
     @provide
-    def backtest_runtime_builder(  # noqa: PLR0913 - DI 装配面（票 local-027 增裁决注入）
+    def backtest_runtime_builder(
         self,
         runtime_builder: StrategyRuntimeBuilder,
         metadata_service: MetadataService,
         data_provider: ServiceBackedDataProvider,
         fundamental_query_facade: FundamentalQueryFacade,
-        snapshot_read_service: SnapshotReadService,
         artifacts: StrategyArtifactService,
-        freeze_scratch_layout: FreezeScratchLayout,
+        canonical_data: CanonicalDataService,
         evidence_layout: ArtifactFileLayout,
-        data_source_settings: DataSourceSettings,
     ) -> BacktestRuntimeBuilder:
         """回测运行时构建器."""
         return BacktestRuntimeBuilder(
@@ -171,20 +176,24 @@ class AppBuilderFactory(Provider):
             metadata_service=metadata_service,
             data_provider=data_provider,
             fundamental_read_facade=fundamental_query_facade,
-            snapshot_read_service=snapshot_read_service,
             artifact_service=artifacts,
-            freeze_scratch_layout=freeze_scratch_layout,
+            canonical_data=canonical_data,
             evidence_layout=evidence_layout,
-            # 票 local-027：dividend 缺 ex 行的裁决清单随数据源配置注入冻结。
-            dividend_rulings=data_source_settings.dividend_distribution_rulings,
-            status_coverage_rulings=(
-                data_source_settings.stock_status_coverage_rulings
-            ),
-            # 票 local-030：同事件经济变体裁决清单同路径注入。
-            dividend_amount_rulings=data_source_settings.dividend_amount_rulings,
-            # InstrumentService 满足 ClassificationReadFacade Protocol(其
-            # get_stock_industry 委托 IndustryMappingReader 做 PIT 行业查询)。
-            classification_read_facade=metadata_service.instrument,
+        )
+
+    @provide
+    def prepare_canonical_history(
+        self,
+        metadata: MetadataService,
+        snapshots: SnapshotReadService,
+        canonical: CanonicalDataService,
+        settings: DataSourceSettings,
+        scratch: FreezeScratchLayout,
+        implementation: ResearchExecutionSettings,
+    ) -> PrepareCanonicalHistory:
+        """Explicit local publication; ordinary runs receive only the read catalog."""
+        return PrepareCanonicalHistory(
+            metadata, snapshots, canonical, settings, scratch, implementation
         )
 
     @provide
@@ -202,27 +211,37 @@ class AppBuilderFactory(Provider):
         )
 
     @provide
-    def strategy_service_factory(  # noqa: PLR0913 - DI 装配面（票 local-034 增证据布局注入）
+    def backtest_services(
         self,
         audit_service: ExecutionAuditService,
         artifact_service: StrategyArtifactService,
         run_service: StrategyRunLifecycleStore,
         evidence_layout: ArtifactFileLayout,
         checkpoint_writer: StrategyRunCheckpointWriterProtocol,
-        runtime_builder: StrategyRuntimeBuilder,
-        backtest_runtime_builder: BacktestRuntimeBuilder,
         lineage_recorder: DataLineageRecorder,
-    ) -> StrategyServiceFactory:
-        """策略服务工厂."""
-        return StrategyServiceFactory(
+    ) -> BacktestServiceOptions:
+        """The existing options type binds the shared persistence dependencies."""
+        return BacktestServiceOptions(
             audit_service=audit_service,
             artifact_service=artifact_service,
             run_service=run_service,
             evidence_layout=evidence_layout,
             checkpoint_writer=checkpoint_writer,
+            lineage_recorder=lineage_recorder,
+        )
+
+    @provide
+    def strategy_service_factory(
+        self,
+        services: BacktestServiceOptions,
+        runtime_builder: StrategyRuntimeBuilder,
+        backtest_runtime_builder: BacktestRuntimeBuilder,
+    ) -> StrategyServiceFactory:
+        """策略服务工厂."""
+        return StrategyServiceFactory(
+            services=services,
             runtime_builder=runtime_builder,
             backtest_runtime_builder=backtest_runtime_builder,
-            lineage_recorder=lineage_recorder,
         )
 
     @provide

@@ -10,7 +10,11 @@ export type ComparisonFocusKind = "manual" | "paper" | "model";
 
 export function comparisonFocusHref(
 	kind: ComparisonFocusKind,
-	identity: { readonly accountId?: string | undefined; readonly sessionId?: string | undefined; readonly strategyId?: string | undefined },
+	identity: {
+		readonly accountId?: string | undefined;
+		readonly sessionId?: string | undefined;
+		readonly strategyId?: string | undefined;
+	},
 ): string {
 	const params = new URLSearchParams({ mode: "comparison" });
 	if (kind === "paper") {
@@ -36,8 +40,7 @@ export function AccountComparisonEntry({
 	};
 }) {
 	const href = comparisonFocusHref(kind, identity);
-	const label =
-		kind === "manual" ? "实盘账户" : kind === "paper" ? "模拟账户" : "策略目标";
+	const label = kind === "manual" ? "实盘账户" : kind === "paper" ? "模拟账户" : "策略目标";
 	return (
 		<a
 			href={href}

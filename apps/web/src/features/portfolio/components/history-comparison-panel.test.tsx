@@ -583,9 +583,7 @@ describe("HistoryComparisonPanel", () => {
 		await user.click(screen.getByTestId("history-comparison-submit"));
 
 		await screen.findByTestId("history-comparison-result");
-		const requestUrl = new URL(
-			base.requests.find((href) => href.includes("/portfolio/history-comparison")) ?? "",
-		);
+		const requestUrl = new URL(base.requests.find((href) => href.includes("/portfolio/history-comparison")) ?? "");
 		expect(requestUrl.searchParams.get("manual_account_id")).toBe("");
 		// 已有腿照常展示，缺腿解释成占位卡，不整面阻塞。
 		expect(screen.getByTestId("history-comparison-window-return-model")).toHaveTextContent("+21.00%");

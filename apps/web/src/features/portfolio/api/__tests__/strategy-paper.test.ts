@@ -24,20 +24,28 @@ afterEach(() => {
 describe("fetchStrategyHandoffOptions", () => {
 	it("returns the selectable strategies", async () => {
 		const fetch = fetchMock([
-			{ strategy_id: "momentum", name: "动量", spec_json: {}, version: 1, status: "published", created_at: "", tags: [] },
+			{
+				strategy_id: "momentum",
+				name: "动量",
+				spec_json: {},
+				version: 1,
+				status: "published",
+				created_at: "",
+				tags: [],
+			},
 		]);
 		vi.stubGlobal("fetch", fetch);
 
-		await expect(fetchStrategyHandoffOptions()).resolves.toEqual([
-			{ strategyId: "momentum", name: "动量" },
-		]);
+		await expect(fetchStrategyHandoffOptions()).resolves.toEqual([{ strategyId: "momentum", name: "动量" }]);
 		expect(requestPath(capturedRequest(fetch.mock.calls))).toBe("/api/v1/strategies");
 	});
 
 	it("rejects an entry without a strategy identity", async () => {
 		vi.stubGlobal(
 			"fetch",
-			fetchMock([{ strategy_id: "", name: "无名", spec_json: {}, version: 1, status: "draft", created_at: "", tags: [] }]),
+			fetchMock([
+				{ strategy_id: "", name: "无名", spec_json: {}, version: 1, status: "draft", created_at: "", tags: [] },
+			]),
 		);
 
 		await expect(fetchStrategyHandoffOptions()).rejects.toThrow("策略列表响应身份无效");
@@ -93,9 +101,7 @@ describe("authorizeStrategyPaper", () => {
 		);
 		vi.stubGlobal("fetch", fetch);
 
-		await expect(authorizeStrategyPaper("momentum", 3, "key", body)).resolves.toBe(
-			"strategy:momentum:v3:paper:hash",
-		);
+		await expect(authorizeStrategyPaper("momentum", 3, "key", body)).resolves.toBe("strategy:momentum:v3:paper:hash");
 		expect(requestPath(capturedRequest(fetch.mock.calls))).toBe(
 			"/api/v1/strategies/momentum/versions/3/paper-authorizations",
 		);
@@ -107,9 +113,7 @@ describe("authorizeStrategyPaper", () => {
 			fetchMock({ strategy_id: "other", version: 3, authorization_id: "strategy:other:v3:paper:hash" }, 201),
 		);
 
-		await expect(authorizeStrategyPaper("momentum", 3, "key", body)).rejects.toThrow(
-			"策略 Paper 授权响应身份不匹配",
-		);
+		await expect(authorizeStrategyPaper("momentum", 3, "key", body)).rejects.toThrow("策略 Paper 授权响应身份不匹配");
 	});
 });
 
@@ -175,8 +179,6 @@ describe("handoffStrategyPaper", () => {
 			),
 		);
 
-		await expect(handoffStrategyPaper("momentum", 3, "key", body)).rejects.toThrow(
-			"策略 Paper 会话响应身份不匹配",
-		);
+		await expect(handoffStrategyPaper("momentum", 3, "key", body)).rejects.toThrow("策略 Paper 会话响应身份不匹配");
 	});
 });

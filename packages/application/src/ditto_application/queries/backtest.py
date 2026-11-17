@@ -19,7 +19,10 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
-from ditto_application.artifact_evidence import load_daily_participation
+from ditto_application.artifact_evidence import (
+    participation_page,
+    participation_summary,
+)
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.artifact_utils import find_artifact
 from ditto_application.queries.backtest_trade import (
@@ -172,6 +175,7 @@ class BacktestQueryFacade:
         participation = self._artifact_service.get_artifact(
             f"{run_id}:daily_participation"
         )
+        participation_record = participation or evidence
         purpose = (
             "historical_reconstruction" if historical else "limited_historical_research"
         )
@@ -193,17 +197,42 @@ class BacktestQueryFacade:
                 else "unrecorded",
             ),
             "frozen_at": metadata.get("frozen_at", ""),
+            "data_version_id": metadata.get("data_version_id"),
             "reason": metadata.get("reason", record.error_message or ""),
             "members": metadata.get("members", []),
             "sources": metadata.get("sources", []),
             "limitations": metadata.get("limitations", []),
-            # 无 DAILY_PARTICIPATION 行 = 构建期被阻断的 run（预检失败场景）：
-            # 从 HISTORICAL_INPUTS 证据文件还原冻结的 participation（正确性轴
-            # F1），存量内联记录走 loader 的 legacy 分支；不能回退空行冒充。
-            "participation": load_daily_participation(participation)
-            if participation is not None
-            else (load_daily_participation(evidence) if evidence is not None else []),
+            "participation_summary": participation_summary(participation_record)
+            if participation_record is not None
+            else None,
         }
+
+    def get_participation(
+        self,
+        run_id: str,
+        *,
+        identity: str,
+        trade_date: str | None = None,
+        status: str | None = None,
+        offset: int = 0,
+        limit: int = 100,
+    ) -> dict[str, object] | None:
+        """Read one explicit page, bound to the request summary's evidence identity."""
+        if self._run_model.get_run(run_id) is None:
+            return None
+        record = self._artifact_service.get_artifact(f"{run_id}:daily_participation")
+        if record is None:
+            record = self._artifact_service.get_artifact(f"{run_id}:historical_inputs")
+        if record is None:
+            raise AppQueryError("participation evidence is unavailable")
+        return participation_page(
+            record,
+            identity=identity,
+            trade_date=trade_date,
+            status=status,
+            offset=offset,
+            limit=limit,
+        )
 
     # ------------------------------------------------------------------
     # 成交查询

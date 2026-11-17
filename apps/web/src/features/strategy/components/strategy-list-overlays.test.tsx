@@ -137,9 +137,7 @@ describe("StrategyDraftSheet template selection", () => {
 		const input = await screen.findByLabelText("Universe");
 		expect(input).toHaveAttribute("list", "strategy-universe-options");
 		const datalist = screen.getByTestId("strategy-universe-options");
-		await waitFor(() =>
-			expect(datalist.querySelectorAll("option").length).toBeGreaterThan(0),
-		);
+		await waitFor(() => expect(datalist.querySelectorAll("option").length).toBeGreaterThan(0));
 		const options = Array.from(datalist.querySelectorAll("option"));
 		expect(options.map((option) => option.getAttribute("value"))).toEqual([
 			"csi_a_share",

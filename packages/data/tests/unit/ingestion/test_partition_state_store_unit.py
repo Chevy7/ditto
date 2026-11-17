@@ -70,6 +70,14 @@ class TestSQLitePartitionLifecycleStore:
             assert current.complete_evidence_id == snapshot_id
             assert len(store.list_events(planned.chunk_id)) == 3
             assert store.list_incomplete(dataset_id="stock_daily") == ()
+            assert store.list_complete(complete_evidence_id=snapshot_id) == (current,)
+            assert store.list_complete(complete_evidence_id="another-revision") == ()
+            assert (
+                store.list_complete(
+                    dataset_id="etf_daily", complete_evidence_id=snapshot_id
+                )
+                == ()
+            )
         finally:
             pool.close()
 

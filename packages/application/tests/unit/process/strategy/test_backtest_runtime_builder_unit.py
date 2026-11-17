@@ -9,7 +9,6 @@ from unittest.mock import MagicMock
 import pytest
 from ditto_application.artifact_evidence import (
     ArtifactFileLayout,
-    load_historical_inputs_scope,
 )
 from ditto_application.builders import (
     BacktestRuntimeBuilder,
@@ -45,7 +44,7 @@ from ditto_strategy.alpha.parameters import (
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.alpha.spec_codec import adapt_legacy_strategy_spec
 from ditto_strategy.alpha.specs import StrategySpec
-from ditto_strategy.models import StrategyArtifactRecord, StrategySpecRecord
+from ditto_strategy.models import StrategySpecRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
@@ -689,88 +688,57 @@ class TestBacktestRuntimeBuilder:
         assert runtime.spec.asset_class == "stock"
 
 
-def test_missing_benchmark_keeps_original_security_scope_when_pool_changes(tmp_path):
+def test_missing_publication_requires_explicit_preparation(tmp_path):
+    from ditto_data.services.canonical_data import CanonicalDataService
+
     spec = _make_strategy_spec()
     strategy_builder = MagicMock()
     strategy_builder.build_published_runtime.return_value = (
         _make_published_strategy_runtime(spec, version=1)
     )
     metadata = make_metadata()
-    metadata.resolve_instrument_id.return_value = None
-    metadata.universe.get_constituent_history.return_value = [
-        {"instrument_id": iid, "effective_from": "2014-01-01", "effective_to": None}
-        for iid in [2000001, 2000002]
-    ]
-    saved: dict[str, StrategyArtifactRecord] = {}
     artifacts = MagicMock(spec=StrategyArtifactService)
-    artifacts.get_artifact.side_effect = saved.get
-    artifacts.save_artifact.side_effect = lambda record: saved.setdefault(
-        record.artifact_id, record
-    )
-    reader = MagicMock(spec=SnapshotReadService)
-    reader.list_snapshots.return_value = ()
+    artifacts.get_artifact.return_value = None
     builder = BacktestRuntimeBuilder(
         strategy_runtime_builder=strategy_builder,
         metadata_service=metadata,
         data_provider=CatalogProvider(),
         artifact_service=artifacts,
-        snapshot_read_service=reader,
-        evidence_layout=ArtifactFileLayout(tmp_path),
+        canonical_data=CanonicalDataService(tmp_path / "canonical"),
+        evidence_layout=ArtifactFileLayout(tmp_path / "evidence"),
     )
     request = BacktestCatalogRequestConfig(
         strategy_id=spec.strategy_id,
-        run_id="original",
+        run_id="missing",
         start_date="2014-10-13",
         end_date="2014-10-24",
-        initial_cash=1000000,
         historical_reconstruction=True,
     )
-    with pytest.raises(AppBuilderError, match="declared benchmark cannot be resolved"):
+    with pytest.raises(AppBuilderError, match="prepare data first"):
         builder.build_published_runtime(config=request)
-    original = saved["original:historical_inputs"]
-    assert original.metadata["members"] == ["510300.SH", "510500.SH"]
-    assert original.metadata["instrument_ids"] == [2000001, 2000002]
-    metadata.resolve_instrument_id.return_value = 3000001
-    metadata.get_universe.return_value = [2000001]
-    metadata.universe.get_constituent_history.return_value = []
-    with pytest.raises(AppBuilderError, match="missing retained calendar"):
-        builder.build_published_runtime(
-            config=replace(request, run_id="repaired", parent_run_id="original")
-        )
-    assert (
-        saved["repaired:historical_inputs"].metadata["members"]
-        == original.metadata["members"]
-    )
-    assert (
-        saved["repaired:historical_inputs"].metadata["instrument_ids"]
-        == original.metadata["instrument_ids"]
-    )
-    assert "benchmark cannot be resolved" in str(original.metadata["reason"])
+    metadata.universe.get_constituent_history.assert_not_called()
+    metadata.instrument.get_instrument.assert_not_called()
+    artifacts.save_artifact.assert_not_called()
 
 
 @pytest.mark.parametrize("missing", ["listing", "provider_identity"])
-def test_identity_failure_preserves_all_member_intervals_before_repair(
+def test_identity_failure_rejects_explicit_preparation_without_publication(
     missing, tmp_path
 ):
-    spec = _make_strategy_spec()
-    strategy_builder = MagicMock()
-    strategy_builder.build_published_runtime.return_value = (
-        _make_published_strategy_runtime(spec, version=1)
+    from ditto_application.builders.frozen_history import FreezeScratchLayout
+    from ditto_application.builders.prepare_history import (
+        HistoryPreparationRequest,
+        PrepareCanonicalHistory,
     )
+    from ditto_application.settings import ResearchExecutionSettings
+    from ditto_data.config.data_source import DataSourceSettings
+    from ditto_data.services.canonical_data import CanonicalDataService
+
     metadata = make_metadata()
-    intervals = [
-        {
-            "instrument_id": 2000001,
-            "effective_from": "2014-01-01",
-            "effective_to": None,
-        },
-        {
-            "instrument_id": 2000002,
-            "effective_from": "2014-10-20",
-            "effective_to": None,
-        },
+    metadata.universe.get_constituent_history.return_value = [
+        {"instrument_id": iid, "effective_from": "2014-01-01", "effective_to": None}
+        for iid in [2000001, 2000002]
     ]
-    metadata.universe.get_constituent_history.return_value = intervals
     if missing == "listing":
         metadata.instrument.get_instrument.side_effect = lambda iid: (
             None if iid == 2000002 else LISTINGS.get(iid)
@@ -779,62 +747,27 @@ def test_identity_failure_preserves_all_member_intervals_before_repair(
         metadata.instrument.get_source_ticker.side_effect = lambda iid, *_: (
             None if iid == 2000002 else "510300.SH"
         )
-    saved: dict[str, StrategyArtifactRecord] = {}
-    artifacts = MagicMock(spec=StrategyArtifactService)
-    artifacts.get_artifact.side_effect = saved.get
-    artifacts.save_artifact.side_effect = lambda record: saved.setdefault(
-        record.artifact_id, record
-    )
-    builder = BacktestRuntimeBuilder(
-        strategy_runtime_builder=strategy_builder,
-        metadata_service=metadata,
-        data_provider=CatalogProvider(),
-        artifact_service=artifacts,
-        snapshot_read_service=MagicMock(spec=SnapshotReadService),
-        evidence_layout=ArtifactFileLayout(tmp_path),
-    )
-    request = BacktestCatalogRequestConfig(
-        strategy_id=spec.strategy_id,
-        run_id="identity-failed",
-        start_date="2014-10-13",
-        end_date="2014-10-24",
-        historical_reconstruction=True,
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    snapshots = MagicMock(spec=SnapshotReadService)
+    prepare = PrepareCanonicalHistory(
+        metadata,
+        snapshots,
+        canonical,
+        DataSourceSettings(),
+        FreezeScratchLayout(tmp_path / "scratch"),
+        ResearchExecutionSettings(
+            code_version="a" * 40, environment_lock_hash="b" * 64
+        ),
     )
     with pytest.raises(AppBuilderError, match="missing historical"):
-        builder.build_published_runtime(config=request)
-    original = saved["identity-failed:historical_inputs"]
-    assert original.metadata["instrument_ids"] == [2000001, 2000002]
-    assert original.file_path != ""
-    # 大字段已文件化：断言走还原读取面而不是内联 metadata（票 local-034）。
-    original_scope = load_historical_inputs_scope(original)
-    assert original_scope["membership_intervals"] == intervals
-    metadata.universe.get_constituent_history.return_value = intervals[:1]
-    metadata.instrument.get_instrument.side_effect = lambda iid: (
-        {**LISTINGS[iid], "list_date": "2030-01-01"}
-        if iid == 2000001
-        else LISTINGS.get(iid)
-    )
-    metadata.instrument.get_source_ticker.side_effect = lambda iid, *_: {
-        2000001: "510300.SH",
-        2000002: "510500.SH",
-    }.get(iid)
-    metadata.resolve_instrument_id.return_value = None
-    with pytest.raises(AppBuilderError, match="benchmark cannot be resolved"):
-        builder.build_published_runtime(
-            config=replace(
-                request, run_id="identity-repaired", parent_run_id=request.run_id
+        prepare.run(
+            HistoryPreparationRequest(
+                "cn_etf", "etf", "2014-10-13", "2014-10-24", "2014-10-13"
             )
         )
-    repaired = saved["identity-repaired:historical_inputs"]
-    assert repaired.metadata["instrument_ids"] == original.metadata["instrument_ids"]
-    repaired_scope = load_historical_inputs_scope(repaired)
-    assert repaired_scope["membership_intervals"] == intervals
-    assert repaired.metadata["members"] == ["510300.SH", "510500.SH"]
-    repaired_roster = repaired_scope["roster"]
-    original_roster = original_scope["roster"]
-    assert isinstance(repaired_roster, list)
-    assert isinstance(original_roster, list)
-    assert repaired_roster[0] == original_roster[0]
+    snapshots.list_snapshots.assert_not_called()
+    with pytest.raises(ValueError, match="prepare data first"):
+        canonical.bind(scope_key="cn_etf")
 
 
 class TestShareConversionTransform:

@@ -1,0 +1,166 @@
+"""Real Parquet/SQLite publication, pinned reads and restart failure boundaries."""
+
+from dataclasses import replace
+from datetime import UTC, date, datetime
+
+import polars as pl
+import pytest
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    CanonicalRead,
+    PublicationInputs,
+)
+
+
+def _inputs():
+    return PublicationInputs(
+        source_observations=("snapshot:original",),
+        source_cutoff=datetime(2026, 11, 17, tzinfo=UTC),
+        mapping_hash="1" * 64,
+        rules_hash="2" * 64,
+        code_hash="3" * 64,
+        environment_hash="4" * 64,
+        limitations=("Historical local possession is not certified.",),
+    )
+
+
+def _dataset(value=10.0):
+    return CanonicalDataset(
+        frame=pl.DataFrame(
+            {
+                "instrument_id": [1, 1, 2],
+                "trade_date": [date(2025, 12, 31), date(2026, 1, 5), date(2026, 1, 5)],
+                "knowledge_date": [
+                    date(2025, 12, 31),
+                    date(2026, 1, 5),
+                    date(2026, 1, 5),
+                ],
+                "source_snapshot_id": ["snapshot:original"] * 3,
+                "close": [9.0, value, 20.0],
+            }
+        ),
+        date_column="trade_date",
+        key_columns=("instrument_id", "trade_date"),
+    )
+
+
+@pytest.mark.integration
+def test_publication_restart_pinning_recovery_and_corruption(tmp_path, monkeypatch):
+    service = CanonicalDataService(tmp_path)
+    first = service.publish({"stock_daily": _dataset()}, _inputs())
+    pinned = service.bind()
+    assert pinned.version_id == first
+    query = CanonicalRead(
+        start=date(2026, 1, 1),
+        end=date(2026, 1, 31),
+        instrument_ids=(1,),
+        columns=("instrument_id", "close"),
+    )
+    original = service.read(pinned, "stock_daily", query)
+    assert original.to_dicts() == [{"instrument_id": 1, "close": 10.0}]
+    assert service.publish({"stock_daily": _dataset()}, _inputs()) == first
+
+    def build_under_lock():
+        assert CanonicalDataService(tmp_path).bind().version_id == first
+        with pytest.raises(ValueError, match="already in progress"):
+            CanonicalDataService(tmp_path).publish(
+                {"stock_daily": _dataset()}, _inputs()
+            )
+        return {"stock_daily": _dataset()}, _inputs()
+
+    assert service.publish_from(build_under_lock) == first
+
+    # A failure after immutable files exist must leave the completed pointer alone.
+    register = service._register
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            service, "_register", lambda *_: (_ for _ in ()).throw(OSError("crash"))
+        )
+        with pytest.raises(OSError, match="crash"):
+            service.publish({"stock_daily": _dataset(11.0)}, _inputs())
+    assert CanonicalDataService(tmp_path).bind().version_id == first
+    monkeypatch.setattr(service, "_register", register)
+    second = service.publish({"stock_daily": _dataset(11.0)}, _inputs())
+    restarted = CanonicalDataService(tmp_path)
+    assert restarted.bind().version_id == second != first
+    assert restarted.read(pinned, "stock_daily", query).equals(original)
+    assert (
+        restarted.read(restarted.bind(), "stock_daily", query)["close"].item() == 11.0
+    )
+    # The unchanged year is shared by content identity, not copied for every version.
+    assert len(list((tmp_path / "objects").glob("*.parquet"))) == 3
+
+    restarted.revoke(second, "wrong source revision")
+    for version_id in (None, second):
+        with pytest.raises(ValueError, match="revoked"):
+            restarted.bind(version_id)
+    with pytest.raises(ValueError, match="revoked"):
+        restarted.assert_usable(second)
+    # Revocation cannot be erased by repeating an otherwise identical publication.
+    with pytest.raises(ValueError, match="revoked"):
+        restarted.publish({"stock_daily": _dataset(11.0)}, _inputs())
+
+    part = pinned.manifest.datasets["stock_daily"].files[-1]
+    target = tmp_path / "objects" / f"{part.sha256}.parquet"
+    payload = target.read_bytes()
+    target.write_bytes(bytes([payload[0] ^ 1]) + payload[1:])
+    with pytest.raises(ValueError, match="integrity"):
+        restarted.read(pinned, "stock_daily", query)
+    # A caller's already materialized object is isolated from storage replacement.
+    assert original["close"].item() == 10.0
+    target.write_bytes(payload[:20])
+    with pytest.raises(ValueError, match="integrity"):
+        restarted.read(pinned, "stock_daily", query)
+    target.write_bytes(payload)
+    (tmp_path / "versions" / f"{first}.json").unlink()
+    with pytest.raises(ValueError, match="manifest"):
+        restarted.bind(first)
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_publication_preserves_future_revisions_and_rejects_bad_inputs(tmp_path):
+    service = CanonicalDataService(tmp_path)
+    dataset = _dataset()
+    assert isinstance(dataset.frame, pl.DataFrame)
+    future = dataset.frame.tail(1).with_columns(
+        pl.lit(date(2026, 1, 6)).alias("knowledge_date"),
+        pl.lit("snapshot:future").alias("source_snapshot_id"),
+        pl.lit(999.0).alias("close"),
+    )
+    revisions = replace(
+        dataset,
+        frame=pl.concat([dataset.frame, future]),
+        date_column="knowledge_date",
+        key_columns=("instrument_id", "trade_date", "knowledge_date"),
+    )
+    inputs = _inputs().model_copy(
+        update={"source_observations": ("snapshot:original", "snapshot:future")}
+    )
+    service.publish({"revisions": revisions}, inputs)
+    binding = service.bind()
+    before = service.read(
+        binding, "revisions", CanonicalRead(end=date(2026, 1, 5), instrument_ids=(2,))
+    )
+    after = service.read(
+        binding, "revisions", CanonicalRead(end=date(2026, 1, 6), instrument_ids=(2,))
+    )
+    assert before["close"].to_list() == [20.0]
+    assert after["close"].to_list() == [20.0, 999.0]
+    for bad in (
+        replace(dataset, frame=pl.concat([dataset.frame, dataset.frame])),
+        replace(
+            dataset,
+            frame=dataset.frame.with_columns(pl.lit(None).alias("knowledge_date")),
+        ),
+        replace(
+            dataset,
+            frame=dataset.frame.with_columns(
+                pl.lit("absent").alias("source_snapshot_id")
+            ),
+        ),
+    ):
+        with pytest.raises(ValueError):
+            service.publish({"stock_daily": bad}, _inputs())
+    assert service.bind().version_id == binding.version_id

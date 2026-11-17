@@ -5,14 +5,7 @@ import { AccountHistoryResult } from "./account-history-panel";
 
 function historyFixture(): Pick<
 	ManualAccountHistory,
-	| "result_id"
-	| "start_date"
-	| "end_date"
-	| "method"
-	| "valuation_policy_version"
-	| "points"
-	| "segments"
-	| "risk"
+	"result_id" | "start_date" | "end_date" | "method" | "valuation_policy_version" | "points" | "segments" | "risk"
 > {
 	return {
 		result_id: "paper-history:sha256:result-1",

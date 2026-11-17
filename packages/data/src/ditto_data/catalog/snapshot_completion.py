@@ -50,7 +50,11 @@ def snapshot_completed(
         checkpoint_matches_snapshot(checkpoint, snapshot)
         and checkpoint.complete_evidence_id == snapshot.snapshot_id
         and (completed_before is None or checkpoint.updated_at <= completed_before)
-        for checkpoint in lifecycle.list_complete(dataset_id=snapshot.dataset_id)
+        for checkpoint in lifecycle.list_complete(
+            dataset_id=snapshot.dataset_id,
+            source=snapshot.source,
+            complete_evidence_id=snapshot.snapshot_id,
+        )
     )
 
 

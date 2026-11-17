@@ -31,9 +31,7 @@ describe("toYearlyCsv", () => {
 		expect(lines[1]).toBe(
 			"# source=GET /api/v1/backtests/runs/bt-001/report yearly_performance（与年度表现表同一读取结果）",
 		);
-		expect(lines[2]).toBe(
-			"year,start_nav,end_nav,period_return_pct,max_drawdown_pct,trade_count,total_fees_cny",
-		);
+		expect(lines[2]).toBe("year,start_nav,end_nav,period_return_pct,max_drawdown_pct,trade_count,total_fees_cny");
 		expect(lines[3]).toBe("2014,1,1.1,10,-8.333333,2,12.5");
 		expect(lines[4]).toBe("2015,1.05,1.26,20,0,1,5");
 	});

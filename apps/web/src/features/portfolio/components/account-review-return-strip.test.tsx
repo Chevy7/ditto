@@ -34,11 +34,7 @@ afterEach(() => server.resetHandlers());
 
 describe("AccountReviewReturnStrip（票 778 研究验证回程条）", () => {
 	it("shows the original window and evidence with the return link", async () => {
-		server.use(
-			http.get("/api/v1/portfolio/reviews/:id", () =>
-				HttpResponse.json({ data: storedReview }),
-			),
-		);
+		server.use(http.get("/api/v1/portfolio/reviews/:id", () => HttpResponse.json({ data: storedReview })));
 		render(<AccountReviewReturnStrip reviewId={REVIEW_ID} />, { wrapper: wrapper() });
 		// 等待复盘身份读取完成：期间与证据条出现在回程条上。
 		const strip = await screen.findByTestId("review-return-strip");

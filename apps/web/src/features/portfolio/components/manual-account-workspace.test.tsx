@@ -1209,28 +1209,26 @@ describe("ManualAccountWorkspace", () => {
 			),
 		);
 		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("冲正事件已追加"));
-		});
-
-		// 票 local-004 审查轴回归：更正事件自身被直接冲正（仅 API 可达）后，
-		// 原事件按原始载荷复活——不得残留「已更正/可再冲正」标注与死更正链守卫，
-		// 且复活的原事件恢复完整更正+冲正入口（与服务端重放语义一致）。
-		it("treats a correction's own reversal as killing the correction, not the original", async () => {
-			const user = userEvent.setup();
-			server.use(
-				http.get("/api/v1/manual/accounts/manual-a/ledger", () =>
-					HttpResponse.json({ data: correctionReversedLedger }),
-				),
-			);
-
-			render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
-			await screen.findByText("更正自 event-001");
-
-			expect(screen.queryByText("已更正：按更正事件重建，原文保留可审计")).not.toBeInTheDocument();
-			expect(screen.queryByText(/可再冲正/u)).not.toBeInTheDocument();
-			expect(screen.getByRole("button", { name: "更正 event-001" })).toBeInTheDocument();
-			await user.click(screen.getByRole("button", { name: "冲正 event-001" }));
-			expect(screen.queryByText(/将一并废止的更正/u)).not.toBeInTheDocument();
-			expect(screen.queryByText(/本次影响：冲正将使原事件与其更正一并退出重建/u)).not.toBeInTheDocument();
-			expect(screen.getByText("冲正 event-001")).toBeInTheDocument();
-		});
 	});
+
+	// 票 local-004 审查轴回归：更正事件自身被直接冲正（仅 API 可达）后，
+	// 原事件按原始载荷复活——不得残留「已更正/可再冲正」标注与死更正链守卫，
+	// 且复活的原事件恢复完整更正+冲正入口（与服务端重放语义一致）。
+	it("treats a correction's own reversal as killing the correction, not the original", async () => {
+		const user = userEvent.setup();
+		server.use(
+			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: correctionReversedLedger })),
+		);
+
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		await screen.findByText("更正自 event-001");
+
+		expect(screen.queryByText("已更正：按更正事件重建，原文保留可审计")).not.toBeInTheDocument();
+		expect(screen.queryByText(/可再冲正/u)).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "更正 event-001" })).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "冲正 event-001" }));
+		expect(screen.queryByText(/将一并废止的更正/u)).not.toBeInTheDocument();
+		expect(screen.queryByText(/本次影响：冲正将使原事件与其更正一并退出重建/u)).not.toBeInTheDocument();
+		expect(screen.getByText("冲正 event-001")).toBeInTheDocument();
+	});
+});

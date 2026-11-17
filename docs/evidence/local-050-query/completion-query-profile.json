@@ -1,0 +1,57 @@
+{
+  "source": "/Users/chevy/Desktop/code/ditto/data/metadata/metadata.sqlite",
+  "checkpoints": 99172,
+  "scope": "SQLite query and row decode only, isolated in-memory copy; excludes payload and normalization",
+  "measurements": {
+    "before": {
+      "rows": 5917,
+      "seconds": [
+        0.031299541937187314,
+        0.028522707987576723,
+        0.027742624981328845,
+        0.028492625104263425,
+        0.03121687495149672
+      ],
+      "median_s": 0.028522707987576723,
+      "plan": [
+        [
+          3,
+          0,
+          216,
+          "SCAN ingestion_partition_checkpoints"
+        ],
+        [
+          26,
+          0,
+          0,
+          "USE TEMP B-TREE FOR ORDER BY"
+        ]
+      ]
+    },
+    "after": {
+      "rows": 1,
+      "seconds": [
+        0.0006056658457964659,
+        7.917173206806183e-06,
+        7.333001121878624e-06,
+        4.333211109042168e-06,
+        4.083150997757912e-06
+      ],
+      "median_s": 7.333001121878624e-06,
+      "plan": [
+        [
+          4,
+          0,
+          61,
+          "SEARCH ingestion_partition_checkpoints USING INDEX evidence (complete_evidence_id=? AND status=?)"
+        ],
+        [
+          32,
+          0,
+          0,
+          "USE TEMP B-TREE FOR ORDER BY"
+        ]
+      ]
+    }
+  }
+}

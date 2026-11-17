@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -172,129 +172,124 @@ it("shows an old request without optional scope evidence as unrecorded", async (
 	expect(screen.queryByText(/载荷校验通过/)).not.toBeInTheDocument();
 });
 
-it("reads saved daily exclusions with keyboard selection and explicit trading-day units", async () => {
+const identity = "a".repeat(64);
+const row = {
+	instrument_id: 1,
+	symbol: "000001.SZ",
+	trade_date: "2014-10-13",
+	status: "warmup",
+	warmup_available: 3,
+	warmup_required: 60,
+	evaluated: false,
+	execution_rule: "XSHE/main/2014-10-13 · 涨跌幅 10% · 买入 100 股 · 报价 0.01 元 · T+1",
+};
+function serveSummary() {
 	server.use(
 		http.get("/api/v1/backtests/runs/:id/request", () =>
 			HttpResponse.json({
 				data: {
 					...request,
-					participation: [
-						{
-							instrument_id: 1,
-							symbol: "510300.SH",
-							trade_date: "2014-10-13",
-							status: "warmup",
-							warmup_available: 3,
-							warmup_required: 60,
-							evaluated: false,
-						},
-						{
-							instrument_id: 1,
-							symbol: "510300.SH",
-							trade_date: "2014-10-14",
-							status: "outside_universe",
-							warmup_available: 4,
-							warmup_required: 60,
-							evaluated: true,
-						},
-					],
+					participation_summary: {
+						identity,
+						rows: 17800000,
+						start: "2014-10-13",
+						end: "2026-11-16",
+						statuses: { warmup: 17800000 },
+					},
 				},
 			}),
 		),
 	);
+}
+it("loads only a bounded summary until asked, then pages a pinned date without omissions", async () => {
+	serveSummary();
+	const calls: URL[] = [];
+	server.use(
+		http.get("/api/v1/backtests/runs/:id/participation", ({ request: req }) => {
+			const url = new URL(req.url);
+			calls.push(url);
+			const offset = Number(url.searchParams.get("offset"));
+			const day = url.searchParams.get("trade_date");
+			return HttpResponse.json({
+				data: {
+					identity,
+					offset,
+					total: 101,
+					items: Array.from({ length: Math.min(100, 101 - offset) }, (_, index) => ({
+						...row,
+						instrument_id: offset + index + 1,
+						symbol: `${offset + index + 1}.SZ`,
+						trade_date: day,
+					})),
+				},
+			});
+		}),
+	);
 	const user = userEvent.setup();
 	render(<BacktestRequestPanel run={run} />, { wrapper });
-	const select = await screen.findByLabelText("逐日参与日期");
-	expect(screen.getByText("有效行情预热不足")).toBeVisible();
-	expect(screen.getByText("3 / 60 交易日")).toBeVisible();
-	expect(screen.getByText("预检；尚无执行证据")).toBeVisible();
-	select.focus();
-	await user.selectOptions(select, "2014-10-14");
-	expect(select).toHaveFocus();
-	expect(screen.getByText("当日不在证券池")).toBeVisible();
-	expect(screen.getByText("当日已执行")).toBeVisible();
+	await screen.findByText(/逐日参与 17,800,000 条/);
+	expect(calls).toHaveLength(0);
+	await user.click(screen.getByRole("button", { name: "查看逐日明细" }));
+	await screen.findByText(/本页 1–100/);
+	expect(screen.getAllByText("3 / 60 交易日")).toHaveLength(100);
+	expect(screen.getAllByText("预检；尚无执行证据")).toHaveLength(100);
+	expect(screen.getAllByText(/XSHE\/main\/2014-10-13/)).toHaveLength(100);
+	expect(calls[0]?.searchParams.get("identity")).toBe(identity);
+	expect(calls[0]?.searchParams.get("limit")).toBe("100");
+	await user.click(screen.getByRole("button", { name: "下一页" }));
+	await screen.findByText("101.SZ");
+	expect(screen.queryByText("1.SZ")).not.toBeInTheDocument();
+	expect(screen.getByRole("button", { name: "下一页" })).toBeDisabled();
+	const date = screen.getByLabelText("逐日参与日期");
+	date.focus();
+	fireEvent.change(date, { target: { value: "2014-10-14" } });
+	await screen.findByText(/本页 1–100/);
+	expect(date).toHaveFocus();
+	expect(calls.at(-1)?.searchParams.get("trade_date")).toBe("2014-10-14");
+	expect(calls.at(-1)?.searchParams.get("offset")).toBe("0");
 });
-
 it.each([{ evaluated: "false" }, { evaluated: true, execution_rule: 10 }])(
-	"rejects malformed saved eligibility or rule: %j",
+	"rejects malformed page evidence: %j",
 	async (invalid) => {
+		serveSummary();
 		server.use(
-			http.get("/api/v1/backtests/runs/:id/request", () =>
+			http.get("/api/v1/backtests/runs/:id/participation", () =>
 				HttpResponse.json({
 					data: {
-						...request,
-						participation: [
-							{
-								instrument_id: 1,
-								symbol: "510300.SH",
-								trade_date: "2014-10-13",
-								status: "eligible",
-								warmup_available: 60,
-								warmup_required: 60,
-								...invalid,
-							},
-						],
+						identity,
+						offset: 0,
+						total: 1,
+						items: [{ ...row, ...invalid }],
 					},
 				}),
 			),
 		);
 		render(<BacktestRequestPanel run={run} />, { wrapper });
-		expect(await screen.findByRole("alert")).toHaveTextContent("逐日参与记录无效");
+		await userEvent.click(await screen.findByRole("button", { name: "查看逐日明细" }));
+		expect(await screen.findByText(/逐日参与记录无效/)).toBeVisible();
 		expect(screen.queryByText("当日已执行")).not.toBeInTheDocument();
 	},
 );
-
-it("reopens the saved daily execution rule with dates and trading units", async () => {
-	server.use(
-		http.get("/api/v1/backtests/runs/:id/request", () =>
-			HttpResponse.json({
-				data: {
-					...request,
-					participation: [
-						{
-							instrument_id: 1005567,
-							symbol: "001246.SZ",
-							trade_date: "2026-10-14",
-							status: "eligible",
-							warmup_available: 5,
-							warmup_required: 1,
-							evaluated: true,
-							execution_rule: "XSHE/main/2026-10-14 · 涨跌幅 10% · 买入 100 股 · 报价 0.01 元 · T+1",
-						},
-					],
-				},
-			}),
-		),
-	);
-	render(<BacktestRequestPanel run={run} />, { wrapper });
-	expect(await screen.findByRole("columnheader", { name: "执行规则" })).toBeVisible();
-	expect(screen.getByText(/XSHE\/main\/2026-10-14/)).toBeVisible();
-});
-
 it.each([
 	["suspended", "已确认停牌；保留估值、不成交"],
 	["zero_volume", "零成交；保留报价、不成交"],
-])("reads saved market state %s without converting it to eligibility", async (status, label) => {
+	["outside_universe", "当日不在证券池"],
+])("keeps saved state %s and actual execution evidence", async (status, label) => {
+	serveSummary();
 	server.use(
-		http.get("/api/v1/backtests/runs/:id/request", () =>
+		http.get("/api/v1/backtests/runs/:id/participation", () =>
 			HttpResponse.json({
 				data: {
-					...request,
-					participation: [
-						{
-							instrument_id: 1,
-							symbol: "000001.SZ",
-							trade_date: "2014-10-13",
-							status,
-							warmup_available: 3,
-							warmup_required: 1,
-							evaluated: true,
-						},
-					],
+					identity,
+					offset: 0,
+					total: 1,
+					items: [{ ...row, status, evaluated: true }],
 				},
 			}),
 		),
 	);
 	render(<BacktestRequestPanel run={run} />, { wrapper });
+	await userEvent.click(await screen.findByRole("button", { name: "查看逐日明细" }));
 	expect(await screen.findByText(label)).toBeVisible();
+	expect(screen.getByText("当日已执行")).toBeVisible();
 });

@@ -1,0 +1,11 @@
+{
+  "source": {
+    "source": "/Users/chevy/Desktop/code/ditto/data/strategy-artifacts/c31d590a375609021755b438b4c1339f893c9d9a235c46cd67424e7f0814327b/historical_inputs/participation.parquet",
+    "sha256": "b8c6f6123c39d87dc92584146af917f14223cd318ff7f96f74327031f8437051",
+    "bytes": 22402916
+  },
+  "code_sha256": {
+    "scripts/evidence/participation_query_baseline.py": "b00d7b7b2198a195944c12ff2641225a6854908581cac99096d04ac88bf7f17c",
+    "packages/application/src/ditto_application/artifact_evidence.py": "4331de4fb582bd51130f1f5b85de9d28966fa3a6d6df2f8cc515e8502c213349"
+  }
+}

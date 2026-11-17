@@ -26,6 +26,7 @@ from ditto_application.exceptions import AppBuilderError
 
 _ROSTER_FILE = "roster.json"
 _INTERVALS_FILE = "membership_intervals.json"
+_MAX_PARTICIPATION_PAGE = 500
 _PARTICIPATION_FILE = "participation.parquet"
 # HISTORICAL_INPUTS 的 scope 读取面只有两字段；participation 无 metadata
 # 消费者（DAILY_PARTICIPATION 走专用 loader），仅留文件身份。
@@ -53,7 +54,7 @@ def save_historical_inputs_files(
     *,
     roster: list[dict[str, object]],
     membership_intervals: list[dict[str, object]],
-    participation: list[dict[str, object]],
+    participation: pl.DataFrame,
 ) -> dict[str, dict[str, object]]:
     """
     写三个大字段文件并返回紧凑摘要（文件名 + sha256 + 行数）.
@@ -76,17 +77,15 @@ def save_historical_inputs_files(
 
 def save_participation_file(
     directory: Path,
-    rows: list[dict[str, object]],
+    frame: pl.DataFrame,
 ) -> dict[str, object]:
     """写 participation parquet 并返回单字段摘要（DAILY_PARTICIPATION 同族复用）."""
     path = directory / _PARTICIPATION_FILE
-    # from_dicts 拒绝空列表（NoDataError）：0 行证据也要落可回读的空帧。
-    frame = pl.from_dicts(rows) if rows else pl.DataFrame()
     # 列序冻结为字典序：parquet 字节随首见键序漂移会让同内容重放的 sha256
     # 失配（正确性轴 F4），构造端未来加列/改序不再动摇证据身份。
     frame = frame.select(sorted(frame.columns))
     atomic_write(frame, path)
-    return _file_identity(path, len(rows))
+    return _file_identity(path, frame.height)
 
 
 def load_historical_inputs_scope(
@@ -135,36 +134,83 @@ def load_historical_inputs_scope(
     return scope
 
 
-def load_daily_participation(
-    record: StrategyArtifactRecord,
-) -> list[dict[str, object]]:
-    """
-    还原 DAILY_PARTICIPATION 行（查询面消费）.
-
-    新形态按文件身份校验回读 parquet；存量内联形态返回
-    ``metadata["participation"]``。校验失败 fail-closed：宁可查询报错也
-    不回退到空行冒充证据。
-    """
+def _participation_scan(record: StrategyArtifactRecord) -> tuple[str, pl.LazyFrame]:
+    """Verify the exact bytes scanned; never reopen a checked path for parsing."""
     files = record.metadata.get("evidence_files")
-    if not isinstance(files, dict) or not files:
-        rows = record.metadata.get("participation", [])
-        if not isinstance(rows, list) or not all(
-            isinstance(row, dict) for row in cast(list[object], rows)
-        ):
-            raise AppBuilderError("daily participation metadata is malformed")
-        return cast(list[dict[str, object]], rows)
-    if not record.file_path:
-        raise AppBuilderError(
-            "daily participation evidence files lack a file_path anchor"
-        )
+    if not isinstance(files, dict) or not record.file_path:
+        raise AppBuilderError("daily participation evidence files are missing")
     entry = cast(dict[str, object], files).get("participation")
     if not isinstance(entry, dict) or "file" not in entry or "sha256" not in entry:
         raise AppBuilderError("daily participation evidence summary is incomplete")
     fields = cast(dict[str, object], entry)
-    path = Path(record.file_path) / str(fields["file"])
-    if not path.is_file() or sha256_file(path) != str(fields["sha256"]):
+    if fields["file"] != _PARTICIPATION_FILE:
+        raise AppBuilderError("daily participation evidence filename is invalid")
+    path = Path(record.file_path) / _PARTICIPATION_FILE
+    try:
+        content = path.read_bytes()
+    except OSError as exc:
+        raise AppBuilderError("daily participation evidence file is missing") from exc
+    identity = hashlib.sha256(content).hexdigest()
+    if identity != fields["sha256"]:
         raise AppBuilderError("daily participation evidence file checksum mismatch")
-    return pl.read_parquet(path).to_dicts()
+    return identity, pl.scan_parquet(content)
+
+
+def participation_summary(record: StrategyArtifactRecord) -> dict[str, object]:
+    """A bounded summary, including the identity required for subsequent pages."""
+    identity, frame = _participation_scan(record)
+    if not frame.collect_schema():
+        return {
+            "identity": identity,
+            "rows": 0,
+            "start": None,
+            "end": None,
+            "statuses": {},
+        }
+    bounds = (
+        frame.select(
+            pl.len().alias("rows"),
+            pl.col("trade_date").min().alias("start"),
+            pl.col("trade_date").max().alias("end"),
+        )
+        .collect()
+        .row(0, named=True)
+    )
+    counts = frame.group_by("status").len().collect()
+    return {"identity": identity, **bounds, "statuses": dict(counts.iter_rows())}
+
+
+def participation_page(
+    record: StrategyArtifactRecord,
+    *,
+    identity: str,
+    trade_date: str | None = None,
+    status: str | None = None,
+    offset: int = 0,
+    limit: int = 100,
+) -> dict[str, object]:
+    """Filter and page a fixed run's file without expanding the full table."""
+    if not 1 <= limit <= _MAX_PARTICIPATION_PAGE or offset < 0:
+        raise AppBuilderError(
+            "participation page requires limit 1..500 and offset >= 0"
+        )
+    actual, frame = _participation_scan(record)
+    if identity != actual:
+        raise AppBuilderError("participation evidence changed; reopen the request")
+    if not frame.collect_schema():
+        return {"identity": actual, "total": 0, "offset": offset, "items": []}
+    if trade_date is not None:
+        frame = frame.filter(pl.col("trade_date") == trade_date)
+    if status is not None:
+        frame = frame.filter(pl.col("status") == status)
+    total = frame.select(pl.len()).collect().item()
+    rows = frame.sort("trade_date", "instrument_id").slice(offset, limit).collect()
+    return {
+        "identity": actual,
+        "total": total,
+        "offset": offset,
+        "items": rows.to_dicts(),
+    }
 
 
 def _file_identity(path: Path, rows: int) -> dict[str, object]:

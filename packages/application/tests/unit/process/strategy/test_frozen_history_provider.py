@@ -6,7 +6,10 @@ from unittest.mock import MagicMock, patch
 
 import polars as pl
 import pytest
-from ditto_application.builders.frozen_history import FrozenHistoryProvider
+from ditto_application.builders.frozen_history import (
+    FrozenHistoryProvider,
+    HistoryFreezeRequest,
+)
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.fundamental_snapshot import (
     build_fundamental_snapshot_fn,
@@ -190,11 +193,13 @@ def _provider(
         reader, frozen_at=_RECEIPT + timedelta(seconds=1) if newer else _RECEIPT
     )
     provider.freeze(
-        ticker_ids={"000001.SZ" if stock else "510300.SH": _IID},
-        asset_class="stock" if stock else "etf",
-        start=start,
-        end="2014-10-17",
-        include_fundamentals=True,
+        HistoryFreezeRequest(
+            ticker_ids={"000001.SZ" if stock else "510300.SH": _IID},
+            asset_class="stock" if stock else "etf",
+            start=start,
+            end="2014-10-17",
+            financial_datasets=("income_statement", "balance_sheet") if True else (),
+        )
     )
     return provider, snapshots, contents
 
@@ -515,17 +520,21 @@ def test_long_halt_search_crosses_empty_snapshot_windows_but_not_invalid_evidenc
     if incomplete:
         with pytest.raises(AppBuilderError, match="no COMPLETE checkpoint"):
             provider.freeze(
-                ticker_ids={"000001.SZ": _IID},
-                asset_class="stock",
-                start="2014-10-14",
-                end="2014-10-17",
+                HistoryFreezeRequest(
+                    ticker_ids={"000001.SZ": _IID},
+                    asset_class="stock",
+                    start="2014-10-14",
+                    end="2014-10-17",
+                )
             )
         return
     provider.freeze(
-        ticker_ids={"000001.SZ": _IID},
-        asset_class="stock",
-        start="2014-10-14",
-        end="2014-10-17",
+        HistoryFreezeRequest(
+            ticker_ids={"000001.SZ": _IID},
+            asset_class="stock",
+            start="2014-10-14",
+            end="2014-10-17",
+        )
     )
     execution = provider.get_bars(
         BarQuery(
@@ -1329,11 +1338,13 @@ def _financial_matrix_provider(
     reader.read.side_effect = lambda identity, **_: contents[identity]
     provider = FrozenHistoryProvider(reader, frozen_at=_RECEIPT)
     provider.freeze(
-        ticker_ids={_FIN_TICKER: _FIN_IID},
-        asset_class="stock",
-        start=_RUN_START,
-        end=end,
-        include_fundamentals=True,
+        HistoryFreezeRequest(
+            ticker_ids={_FIN_TICKER: _FIN_IID},
+            asset_class="stock",
+            start=_RUN_START,
+            end=end,
+            financial_datasets=("income_statement", "balance_sheet") if True else (),
+        )
     )
     return provider
 

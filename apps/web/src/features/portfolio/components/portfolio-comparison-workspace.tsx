@@ -413,11 +413,7 @@ export function PortfolioComparisonWorkspace({ identity }: PortfolioComparisonWo
 						必须同时提供 strategy、MODEL、PAPER、MANUAL、session、as_of、cutoff 和 source snapshot；不会回退到 latest。
 					</p>
 				</div>
-				<section
-					aria-label="三账本腿状态"
-					className="grid gap-2 md:grid-cols-3"
-					data-testid="comparison-leg-status"
-				>
+				<section aria-label="三账本腿状态" className="grid gap-2 md:grid-cols-3" data-testid="comparison-leg-status">
 					{legStatus.map((leg) => (
 						<div
 							key={leg.kind}

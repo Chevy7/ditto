@@ -11,8 +11,9 @@ import polars as pl
 import pytest
 from ditto_application.artifact_evidence import (
     ArtifactFileLayout,
-    load_daily_participation,
     load_historical_inputs_scope,
+    participation_page,
+    participation_summary,
     save_historical_inputs_files,
     save_participation_file,
 )
@@ -71,7 +72,7 @@ def _record(tmp_path: Path, **metadata_extra: object) -> StrategyArtifactRecord:
         directory,
         roster=list(_ROSTER),
         membership_intervals=list(_INTERVALS),
-        participation=list(_PARTICIPATION),
+        participation=pl.DataFrame(_PARTICIPATION),
     )
     return StrategyArtifactRecord(
         artifact_id="run-1:historical_inputs",
@@ -132,7 +133,7 @@ def test_missing_evidence_file_fails_closed(tmp_path: Path) -> None:
 def test_empty_payloads_write_loadable_files(tmp_path: Path) -> None:
     directory = ArtifactFileLayout(tmp_path).artifact_dir("empty", "historical_inputs")
     summary = save_historical_inputs_files(
-        directory, roster=[], membership_intervals=[], participation=[]
+        directory, roster=[], membership_intervals=[], participation=pl.DataFrame()
     )
     assert {name: entry["rows"] for name, entry in summary.items()} == {
         "membership_intervals": 0,
@@ -171,7 +172,7 @@ def test_metadata_size_is_independent_of_participation_scale(tmp_path: Path) -> 
         directory,
         roster=list(_ROSTER),
         membership_intervals=list(_INTERVALS),
-        participation=rows,
+        participation=pl.DataFrame(rows),
     )
     assert summary["participation"]["rows"] == 100_000
     assert len(orjson.dumps({"evidence_files": summary})) < 10_000
@@ -201,12 +202,12 @@ def test_service_replay_of_identical_file_identity_is_idempotent(
         service.save_artifact(conflicting)
 
 
-def test_daily_participation_roundtrip_and_legacy_inline(tmp_path: Path) -> None:
-    """DAILY_PARTICIPATION 同族文件化：查询面还原 + 存量内联兼容."""
+def test_daily_participation_summary_pages_and_tampering(tmp_path: Path) -> None:
+    """Bounded pages share the exact verified file identity and stable ordering."""
     directory = ArtifactFileLayout(tmp_path).artifact_dir(
         "run-9", "daily_participation"
     )
-    entry = save_participation_file(directory, list(_PARTICIPATION))
+    entry = save_participation_file(directory, pl.DataFrame(_PARTICIPATION))
     record = StrategyArtifactRecord(
         artifact_id="run-9:daily_participation",
         strategy_id="momentum-etf",
@@ -215,20 +216,33 @@ def test_daily_participation_roundtrip_and_legacy_inline(tmp_path: Path) -> None
         file_path=str(directory),
         metadata={"evidence_files": {"participation": entry}},
     )
-    assert load_daily_participation(record) == _PARTICIPATION
-    legacy = StrategyArtifactRecord(
-        artifact_id="legacy:daily_participation",
-        strategy_id="momentum-etf",
-        run_id="legacy",
-        artifact_type=ArtifactKind.DAILY_PARTICIPATION,
-        file_path="",
-        metadata={"participation": list(_PARTICIPATION)},
+    summary = participation_summary(record)
+    assert summary == {
+        "identity": entry["sha256"],
+        "rows": 2,
+        "start": "2014-10-13",
+        "end": "2014-10-14",
+        "statuses": {"listed": 2},
+    }
+    identity = str(summary["identity"])
+    first = participation_page(record, identity=identity, limit=1)
+    second = participation_page(record, identity=identity, offset=1, limit=1)
+    assert first["items"] == _PARTICIPATION[:1]
+    assert second["items"] == _PARTICIPATION[1:]
+    assert first["total"] == second["total"] == 2
+    assert (
+        participation_page(record, identity=identity, trade_date="2014-10-14")["items"]
+        == _PARTICIPATION[1:]
     )
-    assert load_daily_participation(legacy) == _PARTICIPATION
+    assert participation_page(record, identity=identity, status="absent")["total"] == 0
+    with pytest.raises(AppBuilderError, match="changed"):
+        participation_page(record, identity="0" * 64)
+    with pytest.raises(AppBuilderError, match="limit"):
+        participation_page(record, identity=identity, limit=501)
     # 篡改文件后查询 fail-closed，不回退空行冒充证据。
     (directory / "participation.parquet").write_bytes(b"tampered")
     with pytest.raises(AppBuilderError, match="daily participation"):
-        load_daily_participation(record)
+        participation_summary(record)
 
 
 def test_historical_evidence_record_serves_participation_fallback(
@@ -237,4 +251,4 @@ def test_historical_evidence_record_serves_participation_fallback(
     """无 DAILY 行的阻断 run：get_request 兜底经 HISTORICAL_INPUTS 还原（F1）."""
     blocked = _record(tmp_path)
     assert blocked.artifact_type == ArtifactKind.HISTORICAL_INPUTS
-    assert load_daily_participation(blocked) == _PARTICIPATION
+    assert participation_summary(blocked)["rows"] == 2

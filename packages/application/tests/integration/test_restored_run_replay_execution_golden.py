@@ -408,11 +408,13 @@ def _build_factory(
         data_provider=data_provider,
     )
     return StrategyServiceFactory(
-        audit_service=cast(ExecutionAuditService, _NoopAuditService()),
-        artifact_service=cast(StrategyArtifactService, artifact_service),
-        run_service=run_control,
+        services=BacktestServiceOptions(
+            audit_service=cast(ExecutionAuditService, _NoopAuditService()),
+            artifact_service=cast(StrategyArtifactService, artifact_service),
+            run_service=run_control,
+            checkpoint_writer=run_control,
+        ),
         backtest_runtime_builder=runtime_builder,
-        checkpoint_writer=run_control,
     )
 
 

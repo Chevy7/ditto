@@ -11,6 +11,7 @@ from ditto_analysis.research.catalog_service import ResearchCatalogService
 from ditto_data.catalog import DataCatalogReader
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
+from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.ingestion.ingestion_log_store import (
     IngestionLogStore,
@@ -248,11 +249,17 @@ class AppMarketQueryProvider(Provider):
         self,
         market_service: MarketService,
         capital_store: CapitalStore,
+        settings: DataSourceSettings,
     ) -> MarketQueryFacade:
         """行情数据查询 facade — 隐藏内部查询类型."""
         return MarketQueryFacade(
             market_service=market_service,
             capital_store=capital_store,
+            status_coverage={
+                ruling.source_ticker: ruling.coverage_from.isoformat()
+                for ruling in settings.stock_status_coverage_rulings
+            }
+            or None,
         )
 
     @provide

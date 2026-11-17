@@ -2,7 +2,7 @@
 
 Status: Accepted
 
-Date: 2024-01-01（2026-10-03 修订：移除 DuckDB 查询轨承诺，见 #396）
+Date: 2024-01-01（2026-11-17 修订：local-050 规范数据发布；此前 #396 移除 DuckDB 查询轨）
 
 ## Context
 
@@ -46,20 +46,23 @@ We adopt a **hybrid storage approach**:
 - 原承诺的"DuckDB Views over Parquet"查询轨从未在生产路径接线，库文件
   从未生成；#396 删除其引擎、装配与 `duckdb` 依赖。
 
-### Data Organization
+### 不可变规范发布（2026-11-17，local-050）
+
+源观察与规范消费版本承担不同职责。显式准备任务固定来源集合、身份映射、规则和代码/环境，完成业务检查后发布；运行固定已完成版本并直接读取 Parquet，不隐式重放来源。无满足范围的版本时返回“先准备数据”。生产迁移及验收状态以 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md) 为准，不以本 ADR 表示全部消费者已切换。
+
+首版由一个构建/发布锁保护，分区文件和清单按实际内容寻址、不可覆盖；文件落盘并校验完成后，短 SQLite 事务登记版本并切换对应范围的当前指针。失败可以留下不可见孤儿，不能暴露半版本或破坏当前版本。更新重建完整受影响分区，内容未变的文件共享；不能证明局部等价时扩大重建。
+
+首次读取完整校验实际解析的固定字节，日期/证券/列筛选仍由 Polars 完成。校验扫描必须计入性能测量，不以 mtime 或仍会读盘的 LazyFrame 作为已验证缓存。年分区为当前已测候选；全窗/窄窗和完整准备预算继续由实测验收，不引入新的数据库或存储引擎。
+
+```text
+state_root/canonical/
+├── objects/<sha256>.parquet   # 不可覆盖的规范分区
+├── versions/<sha256>.json    # 固定来源、范围、规则、环境及实际文件
+├── catalog.sqlite           # 已完成版本、撤销状态、按范围的当前指针
+└── publish.lock             # 单写者；读者消费已完成版本
 ```
-data_root/
-├── metadata/
-│   └── metadata.sqlite         # Metadata (security, calendar, etc.)
-├── stock_daily/
-│   ├── 2020.parquet
-│   ├── 2021.parquet
-│   └── ...
-├── etf_daily/
-│   └── ...
-└── adj_factor/
-    └── ...
-```
+
+发布服务与绑定版本的读取归 data；准备与运行编排归 application；apps 注入显式 state/cache 路径。旧方案尚未上线，不提供双轨兼容、旧产物迁移或历史环境恢复；当前正确版本、在途固定输入和 PIT 必需的披露/修订证据仍须保留。实际恢复演练和完整性能达标是交付条件。
 
 ## Consequences
 
@@ -74,7 +77,7 @@ data_root/
 - **SQLite** has limited write concurrency (acceptable for single-user)
 - **Year partitions** require manual management
 - **No built-in replication** (acceptable for single-user)
-- **Parquet** is not append-only (requires rewrite for updates)
+- 更正需要写新的完整分区；旧对象不原地覆盖。文件与 SQLite 不共享事务，故必须先完成文件再登记发布。
 - 跨年复杂分析失去 SQL 引擎选项（当前无此类生产查询；如出现按需评估）
 
 ## Alternatives Considered

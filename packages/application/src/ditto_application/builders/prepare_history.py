@@ -1,0 +1,212 @@
+"""Explicitly prepare a canonical history publication from retained local facts."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from typing import Literal
+from uuid import uuid4
+
+import orjson
+import polars as pl
+from ditto_backtest.participation import daily_participation
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
+from ditto_data.config.data_source import DataSourceSettings
+from ditto_data.provider import BarQuery
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
+from ditto_data.services.metadata_service import MetadataService
+from ditto_kernel.identity import InstrumentId
+
+from ditto_application.builders.frozen_history import (
+    FreezeScratchLayout,
+    FrozenHistoryProvider,
+    HistoryFreezeRequest,
+)
+from ditto_application.builders.historical_members import (
+    freeze_membership_intervals,
+    freeze_roster,
+)
+from ditto_application.exceptions import AppBuilderError
+from ditto_application.settings import ResearchExecutionSettings
+
+
+@dataclass(frozen=True)
+class HistoryPreparationRequest:
+    """A visible local build; the trading window can start after the warmup data."""
+
+    universe: str
+    asset_class: Literal["stock", "etf"]
+    start: str
+    end: str
+    trading_from: str
+    include_fundamentals: bool = False
+    benchmark: dict[str, InstrumentId] | None = None
+
+
+class PrepareCanonicalHistory:
+    """Keep expensive source selection and interpretation out of run startup."""
+
+    def __init__(
+        self,
+        metadata: MetadataService,
+        snapshots: SnapshotReadService,
+        canonical: CanonicalDataService,
+        settings: DataSourceSettings,
+        scratch: FreezeScratchLayout,
+        implementation: ResearchExecutionSettings,
+    ) -> None:
+        self._metadata = metadata
+        self._snapshots = snapshots
+        self._canonical = canonical
+        self._settings = settings
+        self._scratch = scratch
+        self._implementation = implementation
+
+    def run(self, request: HistoryPreparationRequest) -> str:
+        """Publish only after the actual prepared inputs pass execution checks."""
+        start, end, trading = map(
+            date.fromisoformat, (request.start, request.end, request.trading_from)
+        )
+        if not start <= trading <= end:
+            raise AppBuilderError("preparation requires start <= trading_from <= end")
+        if self._implementation.code_version == "unversioned":
+            raise AppBuilderError(
+                "canonical publication requires a fixed code/environment identity"
+            )
+        provider: FrozenHistoryProvider | None = None
+
+        def build() -> tuple[dict[str, CanonicalDataset], PublicationInputs]:
+            nonlocal provider
+            settings = self._settings.model_copy(deep=True)
+            provider = FrozenHistoryProvider(
+                self._snapshots,
+                frozen_at=datetime.now(UTC),
+                scratch_root=self._scratch.run_dir(f"publication-{uuid4().hex}"),
+                dividend_rulings=settings.dividend_distribution_rulings,
+                dividend_amount_rulings=settings.dividend_amount_rulings,
+            )
+            self._prepare(provider, request, settings)
+            source_ids = tuple(
+                sorted({str(row["snapshot_id"]) for row in provider.sources})
+            )
+            inputs = PublicationInputs(
+                scope_key=request.universe,
+                source_observations=source_ids,
+                source_cutoff=provider.frozen_at,
+                mapping_hash=hashlib.sha256(
+                    orjson.dumps(
+                        {
+                            "roster": provider.roster,
+                            "membership_intervals": provider.membership_intervals,
+                        },
+                        option=orjson.OPT_SORT_KEYS,
+                    )
+                ).hexdigest(),
+                rules_hash=hashlib.sha256(
+                    settings.model_dump_json().encode()
+                ).hexdigest(),
+                code_hash=hashlib.sha256(
+                    self._implementation.code_version.encode()
+                ).hexdigest(),
+                environment_hash=self._implementation.environment_lock_hash,
+                limitations=("历史信息重建;未认证原始修订完整性及本地历史持有。",),
+            )
+            return provider.publication(inputs, start=request.start, end=request.end)
+
+        try:
+            return self._canonical.publish_from(build)
+        finally:
+            if provider is not None:
+                provider.release()
+
+    def _prepare(
+        self,
+        provider: FrozenHistoryProvider,
+        request: HistoryPreparationRequest,
+        settings: DataSourceSettings,
+    ) -> None:
+        provider.membership_intervals = freeze_membership_intervals(
+            self._metadata, request.universe, start=request.start, end=request.end
+        )
+        provider.roster = list(
+            freeze_roster(
+                self._metadata,
+                provider.membership_intervals,
+                start=request.start,
+                source="tushare",
+            )
+        )
+        ticker_ids = {
+            str(row["source_ticker"]): InstrumentId(int(str(row["instrument_id"])))
+            for row in provider.roster
+        }
+        aliases = self._metadata.instrument.get_ticker_aliases(
+            list(ticker_ids.values()), source="tushare"
+        )
+        provider.execution_required_from = request.trading_from
+        provider.status_coverage = {
+            ruling.source_ticker: ruling.coverage_from.isoformat()
+            for ruling in settings.stock_status_coverage_rulings
+        }
+        provider.freeze(
+            HistoryFreezeRequest(
+                ticker_ids=ticker_ids,
+                asset_class=request.asset_class,
+                start=request.start,
+                end=request.end,
+                calendar_end=(
+                    date.fromisoformat(request.end) + timedelta(days=31)
+                ).isoformat(),
+                benchmark=request.benchmark,
+                financial_datasets=("income_statement", "balance_sheet")
+                if request.include_fundamentals
+                else (),
+                alias_ticker_ids={
+                    ticker: InstrumentId(iid)
+                    for ticker, iid, _ in aliases
+                    if ticker not in ticker_ids
+                },
+                primary_tickers=frozenset(
+                    ticker for ticker, _, primary in aliases if primary
+                ),
+            )
+        )
+        provider.freeze_cash_dividends(start=request.start, end=request.end)
+        if request.asset_class == "etf":
+            provider.freeze_share_conversions(start=request.start, end=request.end)
+            provider.freeze_etf_reference()
+        execution = provider.get_bars(
+            BarQuery(
+                instruments=tuple(ticker_ids),
+                start=request.start,
+                end=request.end,
+                with_execution_state=True,
+            )
+        )
+        expected = (
+            daily_participation(
+                provider.roster,
+                provider.get_schedule(request.trading_from, request.end)[
+                    "trade_date"
+                ].to_list(),
+                warmup_days=0,
+                knowledge_lag_days=0,
+            )
+            .filter(pl.col("requires_quote"))
+            .select("instrument_id", pl.col("trade_date").str.to_date())
+        )
+        missing = expected.join(
+            execution.select("instrument_id", "trade_date"),
+            on=["instrument_id", "trade_date"],
+            how="anti",
+        )
+        if missing.height:
+            raise AppBuilderError(
+                "canonical publication lacks required execution sessions: "
+                + f"{missing.head(5).to_dicts()}"
+            )

@@ -236,19 +236,17 @@ export interface BacktestRequest {
 	readonly universe: string;
 	readonly inputStatus: string;
 	readonly frozenAt: string;
+	readonly dataVersionId: string | null;
 	readonly reason: string;
 	readonly members: readonly string[];
 	readonly limitations: readonly string[];
-	readonly participation: readonly {
-		readonly instrumentId: number;
-		readonly symbol: string;
-		readonly tradeDate: string;
-		readonly status: string;
-		readonly warmupAvailable: number;
-		readonly warmupRequired: number;
-		readonly evaluated: boolean;
-		readonly executionRule: string | null;
-	}[];
+	readonly participationSummary: {
+		readonly identity: string;
+		readonly rows: number;
+		readonly start: string | null;
+		readonly end: string | null;
+		readonly statuses: Readonly<Record<string, number>>;
+	} | null;
 	readonly sources: readonly {
 		readonly dataset: string;
 		readonly source: string;
@@ -261,4 +259,15 @@ export interface BacktestRequest {
 		readonly rows: number;
 		readonly verified: boolean;
 	}[];
+}
+
+export interface ParticipationRow {
+	readonly instrumentId: number;
+	readonly symbol: string;
+	readonly tradeDate: string;
+	readonly status: string;
+	readonly warmupAvailable: number;
+	readonly warmupRequired: number;
+	readonly evaluated: boolean;
+	readonly executionRule: string | null;
 }

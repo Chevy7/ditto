@@ -33,11 +33,12 @@ describe("fetchUniverseOptions", () => {
 	});
 
 	it("keeps manual input available when the catalog is empty", async () => {
-		const fetchMock = vi.fn<typeof fetch>(async () =>
-			new Response(JSON.stringify({ data: [] }), {
-				status: 200,
-				headers: { "Content-Type": "application/json" },
-			}),
+		const fetchMock = vi.fn<typeof fetch>(
+			async () =>
+				new Response(JSON.stringify({ data: [] }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				}),
 		);
 		vi.stubGlobal("fetch", fetchMock);
 

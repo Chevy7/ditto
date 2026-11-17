@@ -72,9 +72,7 @@ describe("ManualCashFlowPanel", () => {
 		expect(screen.getByText("已实现损益")).toBeInTheDocument();
 		expect(screen.getByText("92.50")).toBeInTheDocument();
 		expect(screen.getByText("40.00")).toBeInTheDocument();
-		expect(
-			screen.getByText(/入金与取出只改变现金来源，不计入投资损益/u),
-		).toBeInTheDocument();
+		expect(screen.getByText(/入金与取出只改变现金来源，不计入投资损益/u)).toBeInTheDocument();
 		// 入金 50,000 只出现在外部资金流入桶，绝不出现在投资损益里。
 		expect(screen.queryByText("50,092.50")).toBeNull();
 		expect(screen.queryByText("50,040.00")).toBeNull();

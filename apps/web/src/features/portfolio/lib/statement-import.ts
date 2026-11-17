@@ -485,7 +485,10 @@ export function findDuplicateRows(
  * 仍是同一内容，必须重放而不是换键重记（票 772 correctness）。
  */
 export async function hashStatementContent(text: string): Promise<string> {
-	const normalized = text.replace(/\r\n?/gu, "\n").replace(/^\uFEFF/u, "").replace(/\n+$/u, "");
+	const normalized = text
+		.replace(/\r\n?/gu, "\n")
+		.replace(/^\uFEFF/u, "")
+		.replace(/\n+$/u, "");
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }

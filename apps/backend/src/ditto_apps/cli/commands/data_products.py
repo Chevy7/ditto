@@ -7,6 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import typer
+from ditto_application.builders.prepare_history import (
+    HistoryPreparationRequest,
+    PrepareCanonicalHistory,
+)
 from ditto_application.commands.data_product_operations import (
     DataProductOperation,
     confirm_data_product_operation,
@@ -24,6 +28,22 @@ from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.ingestion import create_ingestion_bundle
 
 app = typer.Typer(help="R2 数据产品回补与修复")
+
+
+@app.command("prepare-history")
+def prepare_history(
+    request_file: Path = typer.Argument(..., help="历史数据准备请求 JSON"),
+) -> None:
+    """从已有本地证据显式构建规范版本；不下载数据或启动回测。"""
+    request = TypeAdapter(HistoryPreparationRequest).validate_json(
+        request_file.read_bytes()
+    )
+    container = make_app_container()
+    try:
+        version_id = container.get(PrepareCanonicalHistory).run(request)
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
 
 
 @dataclass(frozen=True, slots=True)

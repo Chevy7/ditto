@@ -1331,43 +1331,43 @@ function FillInspector({ execution }: { readonly execution?: PaperExecutionRecei
 				</p>
 			</header>
 			{fill ? (
-					<div className="grid gap-4 p-4">
-						<div className="grid grid-cols-2 gap-2 text-xs">
-							<Metric label="参考 / 成交" value={`${fill.reference_price} / ${fill.fill_price}`} />
-							<Metric label="滑点" value={formatMoney(fill.slippage)} detail="成交价差总额" />
-							<Metric
-								label="佣金 / 过户费"
-								value={`${formatMoney(fill.commission)} / ${formatMoney(fill.transfer_fee)}`}
-							/>
-							<Metric label="税费 / 总成本" value={`${formatMoney(fill.tax)} / ${formatMoney(fill.total_cost)}`} />
-						</div>
-						<dl className="grid gap-2 text-xs">
-							{[
-								["market source", execution.market_source],
-								["assumption", fill.assumption_hash],
-								["market snapshot", fill.market_snapshot_hash],
-								["market lineage", fill.market_lineage_hash],
-								["ledger event", execution.ledger_event_id ?? "未入账"],
-							].map(([label, value]) => (
-								<div key={label} className="grid gap-1 rounded-(--radius-sm) bg-(--color-surface-strip) px-3 py-2">
-									<dt className="uppercase tracking-wide text-(--color-foreground-tertiary)">{label}</dt>
-									<dd className="break-all font-data text-(--color-foreground-secondary)">{value}</dd>
-								</div>
-							))}
-						</dl>
+				<div className="grid gap-4 p-4">
+					<div className="grid grid-cols-2 gap-2 text-xs">
+						<Metric label="参考 / 成交" value={`${fill.reference_price} / ${fill.fill_price}`} />
+						<Metric label="滑点" value={formatMoney(fill.slippage)} detail="成交价差总额" />
+						<Metric
+							label="佣金 / 过户费"
+							value={`${formatMoney(fill.commission)} / ${formatMoney(fill.transfer_fee)}`}
+						/>
+						<Metric label="税费 / 总成本" value={`${formatMoney(fill.tax)} / ${formatMoney(fill.total_cost)}`} />
 					</div>
-				) : (
-					<div className="p-4">
-						<p className="text-sm font-medium text-(--color-risk-warning-fg)">未生成成交</p>
-						<p className="mt-2 font-data text-xs text-(--color-foreground-secondary)">
-							{execution.reason ?? "撮合未成交"}
-						</p>
-						<p className="mt-3 text-xs text-(--color-foreground-tertiary)">
-							失败或推迟会保留执行记录，但不会伪造 Fill 或账本事件
-							{operatorGiven ? "；结果未经行情核验。" : "。"}
-						</p>
-					</div>
-				)}
+					<dl className="grid gap-2 text-xs">
+						{[
+							["market source", execution.market_source],
+							["assumption", fill.assumption_hash],
+							["market snapshot", fill.market_snapshot_hash],
+							["market lineage", fill.market_lineage_hash],
+							["ledger event", execution.ledger_event_id ?? "未入账"],
+						].map(([label, value]) => (
+							<div key={label} className="grid gap-1 rounded-(--radius-sm) bg-(--color-surface-strip) px-3 py-2">
+								<dt className="uppercase tracking-wide text-(--color-foreground-tertiary)">{label}</dt>
+								<dd className="break-all font-data text-(--color-foreground-secondary)">{value}</dd>
+							</div>
+						))}
+					</dl>
+				</div>
+			) : (
+				<div className="p-4">
+					<p className="text-sm font-medium text-(--color-risk-warning-fg)">未生成成交</p>
+					<p className="mt-2 font-data text-xs text-(--color-foreground-secondary)">
+						{execution.reason ?? "撮合未成交"}
+					</p>
+					<p className="mt-3 text-xs text-(--color-foreground-tertiary)">
+						失败或推迟会保留执行记录，但不会伪造 Fill 或账本事件
+						{operatorGiven ? "；结果未经行情核验。" : "。"}
+					</p>
+				</div>
+			)}
 		</section>
 	);
 }

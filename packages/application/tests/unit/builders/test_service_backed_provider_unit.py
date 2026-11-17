@@ -118,6 +118,7 @@ class _LifecycleReader:
         *,
         dataset_id: str | None = None,
         source: str | None = None,
+        complete_evidence_id: str | None = None,
     ) -> tuple[PartitionCheckpoint, ...]:
         return tuple(
             PartitionCheckpoint(

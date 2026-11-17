@@ -562,6 +562,27 @@ class DailyParticipationResponse(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
 
+class ParticipationSummaryResponse(BaseModel):
+    """Small, immutable-file-bound request summary."""
+
+    identity: str
+    rows: int
+    start: str | None
+    end: str | None
+    statuses: dict[str, int]
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+
+class ParticipationPageResponse(BaseModel):
+    """One explicit bounded page of a request's participation evidence."""
+
+    identity: str
+    total: int
+    offset: int
+    items: list[DailyParticipationResponse]
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+
 class BacktestRequestResponse(BaseModel):
     """Saved request remains readable even when no report can be produced."""
 
@@ -578,9 +599,10 @@ class BacktestRequestResponse(BaseModel):
     universe: str = ""
     input_status: Literal["pending", "ready", "blocked", "unrecorded"]
     frozen_at: str = ""
+    data_version_id: str | None = None
     reason: str = ""
     members: list[str] = Field(default_factory=list)
     sources: list[HistoricalSourceResponse] = Field(default_factory=list)
-    participation: list[DailyParticipationResponse] = Field(default_factory=list)
+    participation_summary: ParticipationSummaryResponse | None = None
     limitations: list[str] = Field(default_factory=list)
     model_config = ConfigDict(strict=True, extra="forbid")

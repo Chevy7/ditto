@@ -15,7 +15,10 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.builders import frozen_history as frozen_history_module
-from ditto_application.builders.frozen_history import FrozenHistoryProvider
+from ditto_application.builders.frozen_history import (
+    FrozenHistoryProvider,
+    HistoryFreezeRequest,
+)
 from ditto_application.exceptions import AppBuilderError
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.snapshot_reader import SnapshotContents, SnapshotReadService
@@ -261,11 +264,13 @@ def _freeze_stock_catalog(
         scratch_root=scratch_root,
     )
     provider.freeze(
-        ticker_ids=_IDS,
-        asset_class="stock",
-        start="2014-10-13",
-        end="2014-10-17",
-        include_fundamentals=True,
+        HistoryFreezeRequest(
+            ticker_ids=_IDS,
+            asset_class="stock",
+            start="2014-10-13",
+            end="2014-10-17",
+            financial_datasets=("income_statement", "balance_sheet") if True else (),
+        )
     )
     return provider
 
@@ -342,31 +347,39 @@ def test_spilled_freeze_requires_explicit_scratch_root(monkeypatch):
     provider = FrozenHistoryProvider(_reader(snapshots, contents), frozen_at=_RECEIPT)
     with pytest.raises(AppBuilderError, match="freeze scratch root required"):
         provider.freeze(
-            ticker_ids=_IDS,
-            asset_class="stock",
-            start="2014-10-13",
-            end="2014-10-17",
-            include_fundamentals=True,
+            HistoryFreezeRequest(
+                ticker_ids=_IDS,
+                asset_class="stock",
+                start="2014-10-13",
+                end="2014-10-17",
+                financial_datasets=("income_statement", "balance_sheet")
+                if True
+                else (),
+            )
         )
 
 
 def test_memory_watermark_guard_fails_closed_with_progress(monkeypatch):
     """RSS 预算越界先于 OS 终止触发结构化错误，消息带数据集与块进度。"""
     snapshots, contents = _stock_catalog()
+    readings = iter((100, 102))
+    monkeypatch.setattr(frozen_history_module, "peak_rss_bytes", lambda: next(readings))
     provider = FrozenHistoryProvider(
         _reader(snapshots, contents), frozen_at=_RECEIPT, rss_budget_bytes=1
     )
-    # 基线相对守卫在首个跨过 1 字节增长的守卫点触发；具体数据集取决于
-    # 分配时序，只钉「结构化消息带数据集与块进度」。
     with pytest.raises(
         AppBuilderError, match=r"freeze memory watermark exceeded.*dataset=\w+ "
     ):
         provider.freeze(
-            ticker_ids=_IDS,
-            asset_class="stock",
-            start="2014-10-13",
-            end="2014-10-17",
-            include_fundamentals=True,
+            HistoryFreezeRequest(
+                ticker_ids=_IDS,
+                asset_class="stock",
+                start="2014-10-13",
+                end="2014-10-17",
+                financial_datasets=("income_statement", "balance_sheet")
+                if True
+                else (),
+            )
         )
 
 
@@ -384,11 +397,15 @@ def test_freeze_emits_structured_progress_logs(monkeypatch):
             scratch_root=None,
         )
         provider.freeze(
-            ticker_ids=_IDS,
-            asset_class="stock",
-            start="2014-10-13",
-            end="2014-10-17",
-            include_fundamentals=True,
+            HistoryFreezeRequest(
+                ticker_ids=_IDS,
+                asset_class="stock",
+                start="2014-10-13",
+                end="2014-10-17",
+                financial_datasets=("income_statement", "balance_sheet")
+                if True
+                else (),
+            )
         )
     finally:
         loguru_logger.remove(sink)
@@ -410,11 +427,13 @@ def test_release_recovers_scratch_directory_idempotently(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(frozen_history_module, "_SPILL_CELL_THRESHOLD", 1)
     provider.freeze(
-        ticker_ids=_IDS,
-        asset_class="stock",
-        start="2014-10-13",
-        end="2014-10-17",
-        include_fundamentals=True,
+        HistoryFreezeRequest(
+            ticker_ids=_IDS,
+            asset_class="stock",
+            start="2014-10-13",
+            end="2014-10-17",
+            financial_datasets=("income_statement", "balance_sheet") if True else (),
+        )
     )
     assert scratch.exists()
     provider.release()
@@ -542,11 +561,13 @@ def test_unretained_payload_snapshot_window_falls_to_engine_fail_closed():
         _reader(snapshots, contents), frozen_at=_RECEIPT + timedelta(days=2)
     )
     provider.freeze(
-        ticker_ids=_IDS,
-        asset_class="stock",
-        start="2014-10-13",
-        end="2014-10-17",
-        include_fundamentals=True,
+        HistoryFreezeRequest(
+            ticker_ids=_IDS,
+            asset_class="stock",
+            start="2014-10-13",
+            end="2014-10-17",
+            financial_datasets=("income_statement", "balance_sheet") if True else (),
+        )
     )
     # 冻结完成；unretained 快照从未进入消费证据（I2 门对被消费者不弱化）。
     assert all(
@@ -583,11 +604,13 @@ def test_suspension_anchors_survive_chunking_and_spill(spill, tmp_path, monkeypa
         scratch_root=scratch,
     )
     provider.freeze(
-        ticker_ids=_IDS,
-        asset_class="stock",
-        start="2014-10-14",
-        end="2014-10-17",
-        include_fundamentals=False,
+        HistoryFreezeRequest(
+            ticker_ids=_IDS,
+            asset_class="stock",
+            start="2014-10-14",
+            end="2014-10-17",
+            financial_datasets=("income_statement", "balance_sheet") if False else (),
+        )
     )
     anchor_snapshot = next(s for s in snapshots if s.request_start == "2014-08-01")
     valuation = (
@@ -657,11 +680,13 @@ def test_suspension_anchor_search_skips_empty_middle_span(tmp_path):
         scratch_root=tmp_path / "scratch",
     )
     provider.freeze(
-        ticker_ids=_IDS,
-        asset_class="stock",
-        start="2014-10-14",
-        end="2014-10-17",
-        include_fundamentals=False,
+        HistoryFreezeRequest(
+            ticker_ids=_IDS,
+            asset_class="stock",
+            start="2014-10-14",
+            end="2014-10-17",
+            financial_datasets=("income_statement", "balance_sheet") if False else (),
+        )
     )
     valuation = (
         provider._frame_view("stock_daily")
@@ -775,10 +800,9 @@ def test_schema_drift_lanes_pin_intentional_divergence(tmp_path, monkeypatch):
         _reader(snapshots, contents), frozen_at=_RECEIPT + timedelta(seconds=2)
     )
     memory.freeze(
-        ticker_ids=_IDS,
-        asset_class="stock",
-        start="2014-10-13",
-        end="2014-10-17",
+        HistoryFreezeRequest(
+            ticker_ids=_IDS, asset_class="stock", start="2014-10-13", end="2014-10-17"
+        )
     )
     daily = _collect(memory._frames["stock_daily"])
     assert "extra_flag" in daily.columns
@@ -793,10 +817,12 @@ def test_schema_drift_lanes_pin_intentional_divergence(tmp_path, monkeypatch):
     )
     with pytest.raises(AppBuilderError, match="freeze spill schema drift"):
         spilled.freeze(
-            ticker_ids=_IDS,
-            asset_class="stock",
-            start="2014-10-13",
-            end="2014-10-17",
+            HistoryFreezeRequest(
+                ticker_ids=_IDS,
+                asset_class="stock",
+                start="2014-10-13",
+                end="2014-10-17",
+            )
         )
 
 
@@ -815,10 +841,12 @@ def test_spill_dtype_drift_raises_structured_error(tmp_path, monkeypatch):
     )
     with pytest.raises(AppBuilderError, match="freeze spill schema"):
         provider.freeze(
-            ticker_ids=_IDS,
-            asset_class="stock",
-            start="2014-10-13",
-            end="2014-10-17",
+            HistoryFreezeRequest(
+                ticker_ids=_IDS,
+                asset_class="stock",
+                start="2014-10-13",
+                end="2014-10-17",
+            )
         )
 
 
@@ -847,10 +875,9 @@ def test_watermark_guard_is_baseline_relative(monkeypatch):
         rss_budget_bytes=5 * 1024**3,
     )
     provider.freeze(
-        ticker_ids=_IDS,
-        asset_class="stock",
-        start="2014-10-13",
-        end="2014-10-17",
+        HistoryFreezeRequest(
+            ticker_ids=_IDS, asset_class="stock", start="2014-10-13", end="2014-10-17"
+        )
     )  # 绝对峰值 6.5 GiB > 预算 5 GiB，但本冻结只长 0.5 GiB——必须放行。
 
     # 对照：低基线起步、冻结自身长 6 GiB——必须结构化拒绝。
@@ -867,10 +894,12 @@ def test_watermark_guard_is_baseline_relative(monkeypatch):
     )
     with pytest.raises(AppBuilderError, match="freeze memory watermark exceeded"):
         strict.freeze(
-            ticker_ids=_IDS,
-            asset_class="stock",
-            start="2014-10-13",
-            end="2014-10-17",
+            HistoryFreezeRequest(
+                ticker_ids=_IDS,
+                asset_class="stock",
+                start="2014-10-13",
+                end="2014-10-17",
+            )
         )
 
 
@@ -936,11 +965,13 @@ def test_alias_scope_joins_old_code_status_and_dedups():
     )
     provider = FrozenHistoryProvider(_reader(snapshots, contents), frozen_at=_RECEIPT)
     provider.freeze(
-        ticker_ids=_IDS,
-        asset_class="stock",
-        start="2014-10-13",
-        end="2014-10-17",
-        alias_ticker_ids={old: _IDS[current]},
+        HistoryFreezeRequest(
+            ticker_ids=_IDS,
+            asset_class="stock",
+            start="2014-10-13",
+            end="2014-10-17",
+            alias_ticker_ids={old: _IDS[current]},
+        )
     )
     bars = provider.get_bars(
         BarQuery(
@@ -997,12 +1028,14 @@ def test_alias_dedup_prefers_primary_code_when_member_is_old_code():
     ids[old] = ids[current]
     provider = FrozenHistoryProvider(_reader(snapshots, contents), frozen_at=_RECEIPT)
     provider.freeze(
-        ticker_ids={old: _IDS[current]},  # 成员解析为旧码（起点早于迁码）
-        asset_class="stock",
-        start="2014-10-13",
-        end="2014-10-17",
-        alias_ticker_ids={current: _IDS[current]},
-        primary_tickers=frozenset({current}),
+        HistoryFreezeRequest(
+            ticker_ids={old: _IDS[current]},
+            asset_class="stock",
+            start="2014-10-13",
+            end="2014-10-17",
+            alias_ticker_ids={current: _IDS[current]},
+            primary_tickers=frozenset({current}),
+        )
     )
     bars = provider.get_bars(
         BarQuery(
