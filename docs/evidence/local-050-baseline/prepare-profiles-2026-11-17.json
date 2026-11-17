@@ -113,5 +113,28 @@
     "status": "refused_no_publication",
     "concurrent_validation_load": true,
     "configuration": "Development config_root is repository root; isolated copied metadata and provider payloads."
+  },
+  {
+    "code": "b685052e1b060b31eae5f8dc52806227f1a318bf",
+    "request": {
+      "universe": "csi_a_share",
+      "asset_class": "stock",
+      "start": "2013-01-01",
+      "end": "2026-11-06",
+      "trading_from": "2014-01-01",
+      "include_fundamentals": false,
+      "include_classification": false,
+      "benchmark": null
+    },
+    "cache": "OS cache uncontrolled",
+    "profiled": true,
+    "error": "AppBuilderError: missing frozen execution adjustment factors",
+    "elapsed_s": 319.3132206669543,
+    "max_rss_bytes": 5670010880,
+    "os_inblock": 0,
+    "os_oublock": 0,
+    "status": "refused_no_publication",
+    "concurrent_validation_load": true,
+    "configuration": "Development settings; isolated metadata and provider payloads. Concurrent full application/data test run."
   }
 ]

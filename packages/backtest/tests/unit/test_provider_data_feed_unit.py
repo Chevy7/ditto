@@ -528,6 +528,43 @@ class TestProviderBackedDataFeedClassificationSnapshot:
 
 
 @pytest.mark.pit
+@pytest.mark.parametrize("mature_listing", [False, True])
+def test_missing_mature_history_cannot_hide_behind_warmup_status(mature_listing):
+    from ditto_backtest.data_feed import FeedInputRequirements
+
+    days = ["2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05"]
+    bars = _make_bars_df(1, [days[-1]]).with_columns(
+        pl.col("trade_date").str.to_date().alias("knowledge_date"),
+        pl.lit("retained:quote").alias("source_snapshot_id"),
+    )
+    participation = pl.DataFrame(
+        {
+            "instrument_id": [1] * 4,
+            "trade_date": days,
+            "status": ["warmup"] * 4,
+            "requires_quote": [mature_listing] * 3 + [True],
+        }
+    )
+    feed = ProviderBackedDataFeed(
+        _StubProvider(bars, _make_schedule_df(days)),
+        tickers=("000001.SZ",),
+        start_date=days[0],
+        end_date=days[-1],
+        id_map={"000001.SZ": InstrumentId(1)},
+        snapshot_providers=SnapshotProviders(
+            require_source_snapshot_lineage=True,
+            participation=participation,
+            requirements=FeedInputRequirements(days[-1], 2, knowledge_lag_days=0),
+        ),
+    )
+    if mature_listing:
+        with pytest.raises(ValueError, match="missing visible history"):
+            feed.validate_inputs()
+    else:
+        feed.validate_inputs()  # Newly listed members can legitimately be warming up.
+
+
+@pytest.mark.pit
 def test_daily_membership_keeps_exit_quotes_and_blocks_real_quote_gaps() -> None:
     """Late listing is explicit; membership exit cannot erase valuation quotes."""
     from ditto_backtest.data_feed import FeedInputRequirements

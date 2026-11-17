@@ -444,11 +444,28 @@ class ProviderBackedDataFeed:
         _validate_input_rows(frame, expected)
         initial_ids = list(self._id_map.values())
         if self.participation is not None:
+            # A mature listing with missing observations must not evade history
+            # validation merely because the market pass labels it "warmup".
+            listed_for_warmup = (
+                self.participation.filter(
+                    pl.col("requires_quote") & (pl.col("trade_date") < cutoff)
+                )
+                .group_by("instrument_id")
+                .len()
+                .filter(pl.col("len") >= requirements.warmup_days)["instrument_id"]
+                .to_list()
+            )
             initial_ids = [
                 InstrumentId(int(iid))
                 for iid in self.participation.filter(
                     (pl.col("trade_date") == run_days[0])
-                    & (pl.col("status") == "eligible")
+                    & (
+                        (pl.col("status") == "eligible")
+                        | (
+                            (pl.col("status") == "warmup")
+                            & pl.col("instrument_id").is_in(listed_for_warmup)
+                        )
+                    )
                 )["instrument_id"].to_list()
             ]
         if initial_ids:

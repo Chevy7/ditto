@@ -36,6 +36,18 @@ def stock_quote_history(bars: pl.LazyFrame, status: pl.LazyFrame) -> pl.LazyFram
             how="semi",
         )
     )
+    conflicts = (
+        bars.join(placeholders, on=keys, how="semi")
+        .group_by(keys)
+        .len()
+        .filter(pl.col("len") > 1)
+        .head(10)
+        .collect()
+    )
+    if conflicts.height:
+        raise ValueError(
+            f"duplicate stock quotes at suspension print: {conflicts.to_dicts()}"
+        )
     return bars.join(placeholders, on=keys, how="anti")
 
 

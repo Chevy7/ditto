@@ -209,9 +209,12 @@ def _publish_corrected_prices(canonical, version_id):
 
 @pytest.mark.integration
 @pytest.mark.pit
-@pytest.mark.parametrize("missing_baseline", [False, True])
+@pytest.mark.parametrize(
+    ("missing_baseline", "conflicting_print"),
+    [(False, False), (True, False), (False, True)],
+)
 def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
-    tmp_path, missing_baseline
+    tmp_path, missing_baseline, conflicting_print
 ):
     frames = _frames()
     halted = pl.col("trade_date").is_between(date(2014, 9, 23), date(2014, 10, 14))
@@ -237,6 +240,15 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
         )
     )
     frames["stock_daily"] = pl.concat([frames["stock_daily"], placeholders])
+    if conflicting_print:
+        frames["stock_daily"] = pl.concat(
+            [
+                frames["stock_daily"],
+                _frames()["stock_daily"].filter(
+                    pl.col("trade_date") == date(2014, 10, 13)
+                ),
+            ]
+        )
     frames["stock_limit"] = (
         frames["stock_limit"]
         .filter(~halted)
@@ -299,6 +311,10 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
         request = HistoryPreparationRequest(
             "cn_stock", "stock", "2014-09-01", "2014-10-17", "2014-10-13"
         )
+        if conflicting_print:
+            with pytest.raises(AppBuilderError, match="duplicate stock quotes"):
+                prepare.run(request)
+            return
         if missing_baseline:
             with pytest.raises(
                 AppBuilderError,
@@ -336,8 +352,11 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
         ]
         assert carried["close"].to_list() == [9.0] * 3
         assert carried["valuation_date"].to_list() == [date(2014, 9, 22)] * 3
-        assert bars["adj_factor"].null_count() == 0
-        assert bars["adjustment_source_snapshot_id"].null_count() == 0
+        assert (
+            bars["adj_factor"].null_count()
+            == bars["adjustment_source_snapshot_id"].null_count()
+            == 0
+        )
         participation = apply_market_participation(
             daily_participation(
                 provider.roster,

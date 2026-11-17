@@ -905,15 +905,22 @@ class FrozenHistoryProvider:
         if request.include_classification:
             self._frames["industry_mapping"] = self._freeze_classification(request)
         if request.asset_class == "stock":
+            self._normalize_stock_quotes()
+            self._freeze_suspension_anchors(request.start)
+
+    def _normalize_stock_quotes(self) -> None:
+        """Keep proved no-trade prints out of both history and anchor selection."""
+        try:
             quotes = stock_quote_history(
                 self._frame_view("stock_daily"), self._frame_view("stock_status")
             )
-            self._frames["stock_daily"] = (
-                quotes.collect()
-                if isinstance(self._frames["stock_daily"], pl.DataFrame)
-                else quotes
-            )
-            self._freeze_suspension_anchors(request.start)
+        except ValueError as exc:
+            raise AppBuilderError(str(exc)) from exc
+        self._frames["stock_daily"] = (
+            quotes.collect()
+            if isinstance(self._frames["stock_daily"], pl.DataFrame)
+            else quotes
+        )
 
     def _freeze_classification(self, request: HistoryFreezeRequest) -> pl.DataFrame:
         """Keep first-level SW observations, including each known interval revision."""
@@ -1706,8 +1713,16 @@ class FrozenHistoryProvider:
             how="left",
             validate="1:1",
         )
-        if bars["adj_factor"].null_count():
-            raise AppBuilderError("missing frozen execution adjustment factors")
+        missing = bars.filter(pl.col("adj_factor").is_null())
+        if missing.height:
+            raise AppBuilderError(
+                "missing frozen execution adjustment factors: "
+                + str(
+                    missing.select("instrument_id", "trade_date", "source_ticker")
+                    .head(10)
+                    .to_dicts()
+                )
+            )
         return bars
 
     def _status_coverage_frame(self) -> pl.DataFrame | None:
