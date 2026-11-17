@@ -21,6 +21,8 @@ from ditto_data.config.data_source import (
     DividendAmountRuling,
     DividendDistributionRuling,
 )
+from ditto_data.errors.integrity import AdjustmentFactorMissingError
+from ditto_data.helpers.adjustment import validate_adjustment_factors
 from ditto_data.provider import BarQuery, InstrumentQuery
 from ditto_data.services.canonical_data import (
     BoundPublication,
@@ -1604,7 +1606,7 @@ class FrozenHistoryProvider:
         """Only verified warmup halts may lack both a trade and an execution mark."""
         keys = ["instrument_id", "trade_date"]
         try:
-            validate_quote_prices(bars.join(expected, on=keys, how="semi"))
+            validate_quote_prices(bars)
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc
         missing = expected.join(bars.select(keys), on=keys, how="anti")
@@ -1742,16 +1744,12 @@ class FrozenHistoryProvider:
             how="left",
             validate="1:1",
         )
-        missing = bars.filter(pl.col("adj_factor").is_null())
-        if missing.height:
+        try:
+            validate_adjustment_factors(bars)
+        except AdjustmentFactorMissingError as exc:
             raise AppBuilderError(
-                "missing frozen execution adjustment factors: "
-                + str(
-                    missing.select("instrument_id", "trade_date", "source_ticker")
-                    .head(10)
-                    .to_dicts()
-                )
-            )
+                f"missing or invalid frozen execution adjustment factors: {exc}"
+            ) from exc
         return bars
 
     def _status_coverage_frame(self) -> pl.DataFrame | None:

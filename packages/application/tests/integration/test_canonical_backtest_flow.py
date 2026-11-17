@@ -265,10 +265,10 @@ def _carried_dividend_frames(missing_baseline, conflicting_print, warmup_gap):
         frames["stock_status"] = frames["stock_status"].filter(
             pl.col("trade_date") != date(2014, 9, 24)
         )
-    elif warmup_gap in {"zero", "nan"}:
+    elif warmup_gap in {"zero", "nan", "prelisting_zero"}:
         frames["stock_daily"] = frames["stock_daily"].with_columns(
             pl.when(pl.col("trade_date") == date(2014, 9, 17))
-            .then(0.0 if warmup_gap == "zero" else float("nan"))
+            .then(float("nan") if warmup_gap == "nan" else 0.0)
             .otherwise(pl.col(column))
             .alias(column)
             for column in ("open", "high", "low", "close")
@@ -276,6 +276,13 @@ def _carried_dividend_frames(missing_baseline, conflicting_print, warmup_gap):
     frames["adj_factor"] = frames["adj_factor"].with_columns(
         pl.when(after_ex).then(10 / 9).otherwise(1.0).alias("adj_factor")
     )
+    if warmup_gap == "factor":
+        frames["adj_factor"] = frames["adj_factor"].with_columns(
+            pl.when(pl.col("trade_date") == date(2014, 9, 17))
+            .then(-1.0)
+            .otherwise(pl.col("adj_factor"))
+            .alias("adj_factor")
+        )
     frames["dividend"] = pl.DataFrame(
         {
             "source_ticker": ["000001.SZ"] * 2,
@@ -306,6 +313,8 @@ def _carried_dividend_frames(missing_baseline, conflicting_print, warmup_gap):
         (False, False, "status"),
         (False, False, "zero"),
         (False, False, "nan"),
+        (False, False, "prelisting_zero"),
+        (False, False, "factor"),
     ],
 )
 def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
@@ -326,6 +335,13 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
         metadata.instrument.get_ticker_aliases.return_value = [
             ("000001.SZ", 1000001, True)
         ]
+        if warmup_gap == "prelisting_zero":
+            listed = metadata.instrument.get_instrument(InstrumentId(1000001))
+            metadata.instrument.get_instrument.side_effect = None
+            metadata.instrument.get_instrument.return_value = {
+                **listed,
+                "list_date": "2014-09-18",
+            }
         canonical = CanonicalDataService(tmp_path / "canonical")
         prepare = PrepareCanonicalHistory(
             metadata,
@@ -354,8 +370,10 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
         if warmup_gap is not None:
             day = 17 if warmup_gap == "quote" else 24
             reason = (
-                r"invalid OHLC.*2014, 9, 17"
-                if warmup_gap in {"zero", "nan"}
+                "invalid.*adjustment factors"
+                if warmup_gap == "factor"
+                else r"invalid OHLC.*2014, 9, 17"
+                if warmup_gap in {"zero", "nan", "prelisting_zero"}
                 else rf"lacks required quotes.*2014, 9, {day}"
             )
             with pytest.raises(AppBuilderError, match=reason):

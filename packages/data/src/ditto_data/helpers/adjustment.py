@@ -25,19 +25,23 @@ from ditto_data.helpers.pit import (
 _SAMPLE_LIMIT = 5
 
 
-def _reject_missing_adjustment(
+def validate_adjustment_factors(
     df: pl.DataFrame,
     *,
     check_baseline: bool = False,
 ) -> None:
     """
-    Raise when any joined row lacks an adjustment factor.
+    Require positive finite factors for execution, QFQ and HFQ.
 
     行级缺失 = (instrument_id, trade_date) 行关联不到因子；baseline 缺失
     （仅 qfq）= 标的在 baseline 中完全没有因子，latest_factor 为 null。
     PIT 语义下（PIT contract）缺失 cutoff/可见数据即为错误，回退不安全。
     """
-    missing_rows = df.filter(pl.col("adj_factor").is_null())
+    missing_rows = df.filter(
+        pl.col("adj_factor").is_null()
+        | ~pl.col("adj_factor").is_finite()
+        | (pl.col("adj_factor") <= 0)
+    )
     if missing_rows.height:
         sample = sorted(
             {
@@ -49,17 +53,22 @@ def _reject_missing_adjustment(
         )
         instruments = sorted(missing_rows["instrument_id"].unique().to_list())
         raise AdjustmentFactorMissingError(
-            f"adj_factor missing for {missing_rows.height} bar row(s) "
+            f"adj_factor missing or invalid for {missing_rows.height} bar row(s) "
             + f"(instruments: {instruments}); "
             + f"sample: {sample[:_SAMPLE_LIMIT]} — refusing to emit unadjusted "
             + "prices as adjusted (#514)"
         )
     if check_baseline:
-        missing_baseline = df.filter(pl.col("latest_factor").is_null())
+        missing_baseline = df.filter(
+            pl.col("latest_factor").is_null()
+            | ~pl.col("latest_factor").is_finite()
+            | (pl.col("latest_factor") <= 0)
+        )
         if missing_baseline.height:
             instruments = sorted(missing_baseline["instrument_id"].unique().to_list())
             raise AdjustmentFactorMissingError(
-                "latest_factor missing (no factor rows in the qfq baseline "
+                "latest_factor missing or invalid (no valid factor rows in the "
+                + "qfq baseline "
                 + f"window) for instruments: {instruments} — refusing to emit "
                 + "unadjusted prices as adjusted (#514)"
             )
@@ -129,7 +138,7 @@ def apply_qfq_adj(
     )
     df = df.join(latest_factors, on="instrument_id", how="left")
 
-    _reject_missing_adjustment(df, check_baseline=True)
+    validate_adjustment_factors(df, check_baseline=True)
 
     # 应用 QFQ 公式
     df = df.with_columns(
@@ -176,7 +185,7 @@ def apply_hfq_adj(
         HFQ 调整后的 DataFrame.
 
     """
-    _reject_missing_adjustment(df)
+    validate_adjustment_factors(df)
 
     # 应用 HFQ 公式
     df = df.with_columns(

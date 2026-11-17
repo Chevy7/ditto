@@ -9,6 +9,28 @@ from ditto_data.helpers.adjustment import apply_hfq_adj, apply_qfq_adj
 from ditto_data.helpers.pit import filter_by_knowledge_date, parse_asof_date
 
 
+@pytest.mark.parametrize("value", [0.0, -1.0, float("nan"), float("inf")])
+@pytest.mark.parametrize("mode", ["hfq", "qfq", "qfq_baseline"])
+def test_adjustment_rejects_invalid_factors(value, mode):
+    row = pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "trade_date": [date(2024, 1, 2)],
+            "adj_factor": [1.0 if mode == "qfq_baseline" else value],
+            "open": [10.0],
+            "high": [10.0],
+            "low": [10.0],
+            "close": [10.0],
+        }
+    )
+    factors = row.select("instrument_id", "trade_date").with_columns(
+        pl.lit(value).alias("adj_factor")
+    )
+    adjust = apply_hfq_adj if mode == "hfq" else apply_qfq_adj
+    with pytest.raises(AdjustmentFactorMissingError, match="invalid"):
+        adjust(row, factors)
+
+
 class TestParseAsofDate:
     """Tests for parse_asof_date function."""
 
