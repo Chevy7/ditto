@@ -137,7 +137,17 @@ it("retries one save with the same identity and restores the saved version", asy
 			);
 		}),
 		http.post("/api/v1/portfolio/etf-allocations/:id/versions/:versionId/paper-handoffs", async ({ request }) => {
-			const body = (await request.json()) as { account_id: string; session_id: string; intended_trade_date: string };
+			const body = (await request.json()) as {
+				account_id: string;
+				session_id: string;
+				intended_trade_date: string;
+				decision_date: string;
+				knowledge_cutoff: string;
+				data_version_id: string;
+			};
+			expect(body.decision_date).toBe("2026-09-02");
+			expect(body.knowledge_cutoff).toBe("2026-09-02T00:00:00.000Z");
+			expect(body.data_version_id).toBe("a".repeat(64));
 			handoffAttempts.push(request.headers.get("Idempotency-Key") ?? "");
 			if (handoffAttempts.length === 1) return HttpResponse.json({ error: { code: "TEMPORARY" } }, { status: 503 });
 			return HttpResponse.json(
@@ -188,6 +198,7 @@ it("retries one save with the same identity and restores the saved version", asy
 	);
 	await user.selectOptions(await screen.findByLabelText("Paper 账户"), "paper-a");
 	fireEvent.change(screen.getByLabelText("下一交易日"), { target: { value: "2026-09-02" } });
+	fireEvent.change(screen.getByLabelText("交接证据截止时间"), { target: { value: "2026-09-02T08:00" } });
 	await user.type(screen.getByLabelText("信号日数据版本"), "a".repeat(64));
 	await user.type(screen.getByLabelText("Paper 授权人"), "operator");
 	await user.type(screen.getByLabelText("Paper 授权理由"), "approved for Paper");
@@ -490,6 +501,7 @@ it("labels manual weights and execution outcomes with business tickers", async (
 	await screen.findByText(/· review_approved ·/);
 	await user.selectOptions(await screen.findByLabelText("Paper 账户"), "paper-a");
 	fireEvent.change(screen.getByLabelText("下一交易日"), { target: { value: "2026-09-02" } });
+	fireEvent.change(screen.getByLabelText("交接证据截止时间"), { target: { value: "2026-09-02T08:00" } });
 	await user.type(screen.getByLabelText("信号日数据版本"), "a".repeat(64));
 	await user.type(screen.getByLabelText("Paper 授权人"), "operator");
 	await user.type(screen.getByLabelText("Paper 授权理由"), "approved for Paper");

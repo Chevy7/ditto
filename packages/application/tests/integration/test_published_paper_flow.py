@@ -1,9 +1,11 @@
 """Published inputs reach reviewed targets, actual Paper fills and restart recovery."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -16,6 +18,7 @@ from ditto_application.etf_paper_contracts import (
 )
 from ditto_application.etf_paper_execution import ETFPaperExecution
 from ditto_application.etf_paper_handoff import ETFPaperHandoff
+from ditto_application.exceptions import AppConflictError
 from ditto_application.processes.execution.manual_sizing import (
     AShareTradeDateResolver,
     ManualSizingService,
@@ -42,6 +45,7 @@ from ditto_application.queries.etf_paper_handoff_facts import (
 )
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
+from ditto_execution.paper.session import PaperSessionConflictError
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
@@ -108,7 +112,10 @@ def _environment(tmp_path, canonical):
             SqliteAccountEventJournal(str(tmp_path / "paper.sqlite")) as journal,
         ):
             metadata = MagicMock(spec=MetadataQueryFacade)
-            metadata.list_etf_candidates.return_value = [_candidate(IID)]
+            metadata.list_etf_candidates.return_value = [
+                _candidate(IID),
+                _candidate(IID + 1),
+            ]
             allocations = ETFAllocationCommand(metadata, artifacts)
             packages = SignalPackagePublisher(
                 snapshot_process=SignalSnapshotProcess(
@@ -156,13 +163,13 @@ def _environment(tmp_path, canonical):
         pool.close_all()
 
 
-def _handoff(env, identity):
+def _handoff(env, identity, *, rotation=False, cutoff=CUTOFF):
     version = env.allocations.save(
         replace(
             _request(),
             asof="2026-01-13",
             knowledge_cutoff=CUTOFF.isoformat(),
-            instrument_ids=(IID,),
+            instrument_ids=(IID + 1,) if rotation else (IID,),
             cash_weight=Decimal("0.5"),
         )
     )
@@ -197,9 +204,9 @@ def _handoff(env, identity):
         session_id="session",
         idempotency_key="handoff",
         signal_date="2026-01-13",
-        decision_date="2026-01-13",
+        decision_date=cutoff.date().isoformat(),
         intended_trade_date="2026-01-14",
-        knowledge_cutoff=CUTOFF,
+        knowledge_cutoff=cutoff,
         data_version_id=identity,
     )
     env.handoff.handoff(request)
@@ -320,3 +327,119 @@ def test_published_paper_refuses_invalid_inputs_before_money_event(
                 env.execution.execute(invalid)
         assert len(env.journal.list_events("paper")) == 2
         assert env.sessions.list_executions("session") == ()
+
+
+@pytest.mark.pit
+def test_partial_rotation_cannot_write_before_later_receipt_conflict(tmp_path):
+    canonical, signal, datasets, inputs = _publication(tmp_path)
+    corrected = _execution_publication(canonical, datasets, inputs)
+    bars = datasets["etf_execution"]
+    frame = bars.frame.with_columns(
+        pl.when(pl.col("instrument_id") == IID)
+        .then(0.0)
+        .otherwise(pl.col("volume"))
+        .alias("volume"),
+        pl.when(pl.col("instrument_id") == IID)
+        .then(0.0)
+        .otherwise(pl.col("amount"))
+        .alias("amount"),
+    )
+    initial = canonical.publish(
+        {
+            **datasets,
+            "etf_execution": CanonicalDataset(
+                frame, bars.date_column, bars.key_columns, bars.time_semantics
+            ),
+        },
+        inputs.model_copy(update={"source_cutoff": EXECUTION}),
+    )
+    with _environment(tmp_path, canonical) as env:
+        _seed(env.journal)
+        request = replace(_handoff(env, signal, rotation=True), data_version_id=initial)
+        result = env.execution.execute(request)
+        assert [row.status for row in result] == ["deferred", "filled"]
+        before = env.journal.list_events("paper")
+        receipts = env.sessions.list_executions("session")
+        with pytest.raises(AppConflictError, match="payload conflict"):
+            env.execution.execute(replace(request, data_version_id=corrected))
+        assert env.journal.list_events("paper") == before
+        assert env.sessions.list_executions("session") == receipts
+
+
+def test_concurrent_fill_publications_pin_one_session_batch(tmp_path):
+    canonical, signal, datasets, inputs = _publication(tmp_path)
+    execution = _execution_publication(canonical, datasets, inputs)
+    with _environment(tmp_path, canonical) as env:
+        _seed(env.journal)
+        request = replace(_handoff(env, signal), data_version_id=execution)
+        env.execution.execute(request)
+        record = env.sessions.list_executions("session")[0]
+        session = env.sessions.get_session("session")
+    race_path = str(tmp_path / "race.sqlite")
+    with SqlitePaperSessionStore(race_path) as store:
+        store.create_session(session)
+    barrier = Barrier(2)
+
+    def append(number):
+        with SqlitePaperSessionStore(race_path) as store:
+            barrier.wait(timeout=10)
+            try:
+                return store.append_execution(
+                    replace(
+                        record,
+                        execution_id=f"fill-{number}",
+                        idempotency_key=f"order-{number}",
+                        request_hash=f"request-{number}",
+                        batch_request_hash=f"batch-{number}",
+                        ledger_event_id=None,
+                    )
+                )
+            except PaperSessionConflictError:
+                return None
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        outcomes = list(threads.map(append, (1, 2)))
+    assert sum(row is not None for row in outcomes) == 1
+    with SqlitePaperSessionStore(race_path) as store:
+        assert len(store.list_executions("session")) == 1
+
+
+@pytest.mark.pit
+def test_production_next_day_knowledge_needs_later_handoff_cutoff(tmp_path):
+    canonical, _, datasets, inputs = _publication(tmp_path)
+    bars = datasets["etf_execution"]
+    datasets["etf_execution"] = CanonicalDataset(
+        bars.frame.with_columns(
+            (pl.col("trade_date") + timedelta(days=1)).alias("knowledge_date")
+        ),
+        bars.date_column,
+        bars.key_columns,
+        bars.time_semantics,
+    )
+    handoff_cutoff = CUTOFF + timedelta(hours=16)
+    signal = canonical.publish(
+        datasets, inputs.model_copy(update={"source_cutoff": handoff_cutoff})
+    )
+    with _environment(tmp_path, canonical) as env:
+        _seed(env.journal)
+        with pytest.raises(ValueError, match="future"):
+            _handoff(env, signal)
+        # D data becomes knowable on D+1; approval remains bound to the saved
+        # D research target, while the handoff records its actual decision day.
+        request = _handoff(env, signal, cutoff=handoff_cutoff)
+        with pytest.raises(ValueError, match="bar"):
+            env.execution.execute(request)
+        execution_cutoff = CUTOFF + timedelta(hours=40)
+        execution = canonical.publish(
+            datasets,
+            inputs.model_copy(
+                update={"source_cutoff": execution_cutoff, "code_hash": "7" * 64}
+            ),
+        )
+        result = env.execution.execute(
+            replace(
+                request, data_version_id=execution, execution_cutoff=execution_cutoff
+            )
+        )
+        assert [row.status for row in result] == ["filled"]
+        assert len(env.journal.list_events("paper")) == 3

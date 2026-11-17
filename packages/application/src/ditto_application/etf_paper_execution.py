@@ -10,7 +10,12 @@ from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
 import orjson
-from ditto_execution.paper.session import PaperSessionStatus, PaperSessionStorePort
+from ditto_execution.paper.session import (
+    PaperSessionConflictError,
+    PaperSessionStatus,
+    PaperSessionStorePort,
+    validate_execution_batch,
+)
 from ditto_kernel.trading import DEFAULT_SLIPPAGE_BPS
 
 from ditto_application.etf_paper_contracts import (
@@ -85,6 +90,13 @@ class ETFPaperExecution:
             request
         )
         strategy_id = f"etf-allocation:{request.allocation_id}"
+        try:
+            validate_execution_batch(
+                self._sessions.list_executions(request.session_id),
+                _request_hash(request, package.checksum, ""),
+            )
+        except PaperSessionConflictError as error:
+            raise AppConflictError(str(error)) from error
         outcomes: list[ETFPaperExecutionOutcome] = []
         for intent in sorted(
             package.intents,
@@ -297,6 +309,7 @@ class ETFPaperExecution:
             available_quantity=facts.execution_available_quantity,
             cash_available=facts.execution_cash_available,
             request_identity_hash=request_hash,
+            batch_request_hash=_request_hash(request, package.checksum, ""),
             expected_ledger_hash=facts.execution_ledger_hash,
             rule_snapshot_id=f"canonical:{request.data_version_id}",
             rule_cutoff=request.execution_cutoff.isoformat(),

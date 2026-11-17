@@ -35,6 +35,7 @@ from ditto_execution.paper.session import (
     PaperSessionConflictError,
     PaperSessionMutation,
     PaperSessionStatus,
+    validate_execution_batch,
 )
 
 __all__ = ["SqlitePaperSessionStore"]
@@ -218,12 +219,19 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
 
     def append_execution(self, record: PaperExecutionRecord) -> PaperExecutionRecord:
         """Append or exactly replay one persisted execution."""
-        existing = self.get_execution(record.session_id, record.idempotency_key)
-        if existing is not None:
-            if existing.request_hash != record.request_hash:
-                raise PaperSessionConflictError("paper execution idempotency conflict")
-            return existing
         try:
+            self._db.execute("BEGIN IMMEDIATE")
+            existing = self.get_execution(record.session_id, record.idempotency_key)
+            if existing is not None:
+                if existing.request_hash != record.request_hash:
+                    raise PaperSessionConflictError(
+                        "paper execution idempotency conflict"
+                    )
+                self._db.commit()
+                return existing
+            validate_execution_batch(
+                self.list_executions(record.session_id), record.batch_request_hash
+            )
             self._db.execute(
                 """
                 INSERT INTO paper_executions
@@ -246,6 +254,9 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
             raise PaperSessionConflictError(
                 "paper execution identity or idempotency conflict"
             ) from exc
+        except Exception:
+            self._db.rollback()
+            raise
         return record
 
     def get_execution(
@@ -494,6 +505,7 @@ def _execution(payload: dict[str, object]) -> PaperExecutionRecord:
         expected_ledger_hash=_optional_text(payload, "expected_ledger_hash"),
         rule_snapshot_id=_optional_text(payload, "rule_snapshot_id"),
         rule_cutoff=_optional_text(payload, "rule_cutoff"),
+        batch_request_hash=_optional_text(payload, "batch_request_hash"),
     )
 
 

@@ -27,6 +27,7 @@ type PendingSave = { id: string; key: string; fingerprint: string; body: SaveBod
 type ReviewAction = "submit" | "approve" | "reject";
 type PendingReview = { fingerprint: string; key: string };
 type PendingPaper = {
+	evidenceCutoff: string;
 	dataVersionId: string;
 	scope: string;
 	accountId: string;
@@ -74,7 +75,8 @@ function pendingPaper(): PendingPaper | null {
 	const value = state && typeof state === "object" ? (state as Record<string, unknown>)["etfPaperPending"] : null;
 	if (!value || typeof value !== "object") return null;
 	const pending = value as Partial<PendingPaper>;
-	return typeof pending.dataVersionId === "string" &&
+	return typeof pending.evidenceCutoff === "string" &&
+		typeof pending.dataVersionId === "string" &&
 		typeof pending.scope === "string" &&
 		typeof pending.accountId === "string" &&
 		typeof pending.tradeDate === "string" &&
@@ -142,6 +144,7 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 	const [executionCutoff, setExecutionCutoff] = useState(
 		new URLSearchParams(window.location.search).get("paperExecutionCutoff") ?? "",
 	);
+	const [paperCutoff, setPaperCutoff] = useState(pendingPaperState?.evidenceCutoff ?? cutoffInput);
 	const [paperDataVersion, setPaperDataVersion] = useState(pendingPaperState?.dataVersionId ?? "");
 	const [executionDataVersion, setExecutionDataVersion] = useState(
 		new URLSearchParams(window.location.search).get("paperExecutionVersion") ?? "",
@@ -294,6 +297,7 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 				cutoff,
 				snapshot,
 				paperDataVersion.trim(),
+				paperCutoff,
 			])
 		: "";
 	const authorizationId = paperRetry.current?.scope === paperScope ? paperRetry.current.authorizationId : undefined;
@@ -304,6 +308,7 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 				paperRetry.current = {
 					scope: paperScope,
 					dataVersionId: paperDataVersion.trim(),
+					evidenceCutoff: paperCutoff,
 					accountId: paperAccountId.trim(),
 					tradeDate: paperTradeDate,
 					actor: paperActor.trim(),
@@ -342,9 +347,9 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 				account_id: paperAccountId.trim(),
 				session_id: paperRetry.current.sessionId,
 				signal_date: asof,
-				decision_date: asof,
+				decision_date: paperCutoff.slice(0, 10),
 				intended_trade_date: paperTradeDate,
-				knowledge_cutoff: cutoff,
+				knowledge_cutoff: new Date(`${paperCutoff}+08:00`).toISOString(),
 				data_version_id: paperDataVersion.trim(),
 			});
 		},
@@ -671,6 +676,15 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 						<div className="space-y-2">
 							<h4>Paper 交接</h4>
 							<label className="block">
+								交接证据截止时间（北京时间）
+								<input
+									aria-label="交接证据截止时间"
+									type="datetime-local"
+									value={paperCutoff}
+									onChange={(event) => setPaperCutoff(event.target.value)}
+								/>
+							</label>
+							<label className="block">
 								信号日数据版本
 								<input
 									aria-label="信号日数据版本"
@@ -730,6 +744,7 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 									disabled={
 										!paperAccounts.data?.some((account) => account.account_id === paperAccountId) ||
 										!paperTradeDate ||
+										!paperCutoff ||
 										!paperActor.trim() ||
 										!paperReason.trim() ||
 										!/^[0-9a-f]{64}$/.test(paperDataVersion.trim()) ||

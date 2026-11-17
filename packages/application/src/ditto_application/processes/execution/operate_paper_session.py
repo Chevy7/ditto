@@ -93,6 +93,7 @@ class OperatePaperOrderCommand:
     available_quantity: int | None = None
     cash_available: float | None = None
     request_identity_hash: str | None = None
+    batch_request_hash: str | None = None
     expected_ledger_hash: str | None = None
     rule_snapshot_id: str | None = None
     rule_cutoff: str | None = None
@@ -134,7 +135,10 @@ class OperatePaperSession:
 
     def execute(self, command: OperatePaperOrderCommand) -> OperatePaperReceipt:
         """Execute once or recover the exact persisted execution."""
-        if command.request_identity_hash is not None:
+        if (
+            command.request_identity_hash is not None
+            or command.batch_request_hash is not None
+        ):
             raise AppConflictError(
                 "governed Paper request cannot use the generic order path"
             )
@@ -154,7 +158,7 @@ class OperatePaperSession:
 
     def execute_etf(self, command: OperatePaperOrderCommand) -> OperatePaperReceipt:
         """Execute a validated ETF intent through the shared ledger path."""
-        if not command.request_identity_hash:
+        if not command.request_identity_hash or not command.batch_request_hash:
             raise AppConflictError("ETF order requires a governed request identity")
         return self._execute(command, governed_etf=True)
 
@@ -243,6 +247,7 @@ class OperatePaperSession:
             expected_ledger_hash=expected_ledger_hash,
             rule_snapshot_id=command.rule_snapshot_id,
             rule_cutoff=command.rule_cutoff,
+            batch_request_hash=command.batch_request_hash,
         )
         try:
             persisted = self._store.append_execution(execution)

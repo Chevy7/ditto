@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import StrEnum
@@ -23,6 +24,7 @@ __all__ = [
     "PaperSessionMutation",
     "PaperSessionStatus",
     "PaperSessionStorePort",
+    "validate_execution_batch",
 ]
 
 
@@ -130,12 +132,25 @@ class PaperExecutionRecord:
     expected_ledger_hash: str | None = None
     rule_snapshot_id: str | None = None
     rule_cutoff: str | None = None
+    batch_request_hash: str | None = None
 
     def with_ledger_event(self, event_id: str) -> PaperExecutionRecord:
         """Attach one exact account-ledger event identity."""
         if self.ledger_event_id is not None and self.ledger_event_id != event_id:
             raise PaperSessionConflictError("paper execution ledger event conflict")
         return replace(self, ledger_event_id=event_id)
+
+
+def validate_execution_batch(
+    records: Sequence[PaperExecutionRecord], batch_hash: str | None
+) -> None:
+    """A persisted fill pins the batch even before its ledger event exists."""
+    if any(
+        (record.result.fill is not None or record.ledger_event_id is not None)
+        and record.batch_request_hash != batch_hash
+        for record in records
+    ):
+        raise PaperSessionConflictError("Paper batch execution payload conflict")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -325,6 +340,9 @@ class InMemoryPaperSessionStore:
             return existing
         if record.execution_id in self._executions:
             raise PaperSessionConflictError("paper execution identity conflict")
+        validate_execution_batch(
+            self.list_executions(record.session_id), record.batch_request_hash
+        )
         self._executions[record.execution_id] = record
         self._execution_keys[key] = record.execution_id
         return record
