@@ -20,6 +20,7 @@ from ditto_data.services.canonical_data import (
     CanonicalDataset,
     PublicationInputs,
 )
+from ditto_data.services.cash_dividends import cash_adjusted_suspension_marks
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.reality.ordinary_equity import cash_stock_board
 from ditto_kernel.identity import InstrumentId
@@ -241,22 +242,59 @@ class PrepareCanonicalHistory:
                 ),
             )
         )
-        provider.freeze_cash_dividends(start=request.start, end=request.end)
+        trading_days = provider.get_schedule(request.start, request.end)[
+            "trade_date"
+        ].to_list()
+        # One verified session seeds the first execution day's factor/price QC.
+        # Earlier warmup is actual quote history, without synthetic executions.
+        execution_start = max(
+            (day for day in trading_days if day < request.trading_from),
+            default=request.trading_from,
+        )
         etf_reference = None
         if request.asset_class == "etf":
-            provider.freeze_share_conversions(start=request.start, end=request.end)
+            provider.freeze_share_conversions(
+                start=request.trading_from, end=request.end
+            )
             etf_reference = provider.freeze_etf_reference()
         execution = provider.get_bars(
             BarQuery(
                 instruments=tuple(ticker_ids),
-                start=request.start,
+                start=execution_start,
                 end=request.end,
                 with_execution_state=True,
             )
         )
-        trading_days = provider.get_schedule(request.start, request.end)[
-            "trade_date"
-        ].to_list()
+        provider.freeze_cash_dividends(
+            start=request.trading_from, end=request.end, valuation_bars=execution
+        )
+        if request.asset_class == "stock":
+            try:
+                execution = cash_adjusted_suspension_marks(
+                    execution,
+                    tuple(
+                        (
+                            int(event.instrument_id),
+                            event.ex_date,
+                            event.gross_per_share,
+                            event.share_ratio,
+                        )
+                        for event in provider.cash_dividends
+                    ),
+                )
+            except ValueError as exc:
+                raise AppBuilderError(str(exc)) from exc
+        if request.start < execution_start:
+            warmup = provider.get_bars(
+                BarQuery(
+                    instruments=tuple(ticker_ids),
+                    start=request.start,
+                    end=(
+                        date.fromisoformat(execution_start) - timedelta(days=1)
+                    ).isoformat(),
+                )
+            )
+            execution = pl.concat([warmup, execution], how="diagonal_relaxed")
         participation = daily_participation(
             provider.roster,
             trading_days,

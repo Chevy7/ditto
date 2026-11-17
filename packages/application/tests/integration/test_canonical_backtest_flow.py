@@ -18,12 +18,22 @@ from ditto_application.processes.execution.factor_bridge import FactorBridge
 from ditto_application.processes.execution.prepare_strategy_inputs import (
     PrepareStrategyInputs,
 )
-from ditto_application.processes.ingestion.frozen_history import FreezeScratchLayout
+from ditto_application.processes.ingestion.frozen_history import (
+    FreezeScratchLayout,
+    FrozenHistoryProvider,
+    HistoryFreezeRequest,
+)
 from ditto_application.processes.ingestion.prepare_history import (
     HistoryPreparationRequest,
     PrepareCanonicalHistory,
 )
 from ditto_application.settings import ResearchExecutionSettings
+from ditto_backtest.data_feed import (
+    FeedInputRequirements,
+    ProviderBackedDataFeed,
+    SnapshotProviders,
+)
+from ditto_backtest.participation import apply_market_participation, daily_participation
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
@@ -35,6 +45,7 @@ from ditto_data.ingestion.partition_state import (
     PartitionLifecycleStatus,
 )
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
+from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
@@ -194,6 +205,144 @@ def _publish_corrected_prices(canonical, version_id):
         )
     corrected_id = canonical.publish(corrected, bound.manifest.inputs)
     assert canonical.bind(scope_key="cn_stock").version_id == corrected_id != version_id
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(tmp_path):
+    frames = _frames()
+    halted = pl.col("trade_date").is_between(date(2014, 9, 23), date(2014, 10, 14))
+    after_ex = pl.col("trade_date") >= date(2014, 9, 26)
+    frames["stock_daily"] = (
+        frames["stock_daily"]
+        .filter(~halted)
+        .with_columns(
+            pl.when(after_ex).then(9.0).otherwise(pl.col(column)).alias(column)
+            for column in ("open", "high", "low", "close", "pre_close")
+        )
+    )
+    frames["stock_limit"] = (
+        frames["stock_limit"]
+        .filter(~halted)
+        .with_columns(
+            pl.when(after_ex).then(9.9).otherwise(pl.col("up_limit")).alias("up_limit"),
+            pl.when(after_ex)
+            .then(8.1)
+            .otherwise(pl.col("down_limit"))
+            .alias("down_limit"),
+        )
+    )
+    frames["stock_status"] = frames["stock_status"].with_columns(
+        halted.alias("is_suspended")
+    )
+    frames["adj_factor"] = frames["adj_factor"].with_columns(
+        pl.when(after_ex).then(10 / 9).otherwise(1.0).alias("adj_factor")
+    )
+    frames["dividend"] = pl.DataFrame(
+        {
+            "source_ticker": ["000001.SZ"] * 2,
+            "div_proc": ["实施"] * 2,
+            "knowledge_date": [date(2014, 9, 24), date(2014, 9, 5)],
+            "implementation_date": [date(2014, 9, 24), date(2014, 9, 5)],
+            "record_date": [date(2014, 9, 25), date(2014, 9, 5)],
+            "ex_dividend_date": [date(2014, 9, 26), date(2014, 9, 8)],
+            "pay_date": [date(2014, 9, 26), date(2014, 9, 8)],
+            "gross_dividend_per_share": [1.0, 0.1],
+            "stock_dividend_ratio": [0.0] * 2,
+        }
+    )
+    # The earlier same-day notice is outside accounting and every carried anchor.
+    # It must remain in raw history, without broadening Distribution semantics.
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        reader = _retain(SQLiteClient(pool), tmp_path, frames)
+        metadata = make_metadata("stock")
+        metadata.universe.get_constituent_history.return_value = [
+            {
+                "instrument_id": 1000001,
+                "effective_from": "2010-01-01",
+                "effective_to": None,
+            }
+        ]
+        metadata.instrument.get_ticker_aliases.return_value = [
+            ("000001.SZ", 1000001, True)
+        ]
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        version = PrepareCanonicalHistory(
+            metadata,
+            reader,
+            canonical,
+            DataSourceSettings(),
+            FreezeScratchLayout(tmp_path / "scratch"),
+            ResearchExecutionSettings(
+                code_version="a" * 40, environment_lock_hash="b" * 64
+            ),
+        ).run(
+            HistoryPreparationRequest(
+                "cn_stock", "stock", "2014-09-01", "2014-10-17", "2014-10-13"
+            )
+        )
+        provider = FrozenHistoryProvider.from_publication(
+            canonical, canonical.bind(version, scope_key="cn_stock")
+        )
+        provider.execution_required_from = "2014-10-13"
+        provider.prepare_calendar(start="2014-10-13", end="2014-10-17", warmup=5, lag=1)
+        provider.freeze(
+            HistoryFreezeRequest(
+                ticker_ids={"000001.SZ": InstrumentId(1000001)},
+                asset_class="stock",
+                start="2014-09-01",
+                end="2014-10-17",
+                financial_datasets=(),
+            )
+        )
+        query = BarQuery(
+            instruments=("000001.SZ",), start="2014-09-01", end="2014-10-17"
+        )
+        bars = provider.get_bars(replace(query, with_execution_state=True))
+        assert bars.filter(
+            pl.col("trade_date").is_between(date(2014, 9, 23), date(2014, 10, 9))
+        ).is_empty()
+        carried = bars.filter(pl.col("is_valuation_only").fill_null(False))
+        assert carried["trade_date"].to_list() == [
+            date(2014, 10, 10),
+            date(2014, 10, 13),
+            date(2014, 10, 14),
+        ]
+        assert carried["close"].to_list() == [9.0] * 3
+        assert carried["valuation_date"].to_list() == [date(2014, 9, 22)] * 3
+        assert bars["adj_factor"].null_count() == 0
+        assert bars["adjustment_source_snapshot_id"].null_count() == 0
+        participation = apply_market_participation(
+            daily_participation(
+                provider.roster,
+                provider.get_schedule(query.start, query.end)["trade_date"].to_list(),
+                warmup_days=5,
+                knowledge_lag_days=1,
+            ),
+            bars,
+            provider.get_bars(query),
+            knowledge_lag_days=1,
+        )
+        feed = ProviderBackedDataFeed(
+            provider,
+            tickers=("000001.SZ",),
+            start_date=query.start,
+            end_date=query.end,
+            id_map={"000001.SZ": InstrumentId(1000001)},
+            snapshot_providers=SnapshotProviders(
+                requirements=FeedInputRequirements("2014-10-13", 5),
+                participation=participation,
+                require_source_snapshot_lineage=True,
+            ),
+        )
+        feed.validate_inputs()
+        history = feed.get_history([InstrumentId(1000001)], "2014-10-12", 5)
+        assert history["close"].to_list() == [9.0] * 5  # QFQ at the decision cutoff.
+        assert history["trade_date"].max() == date(2014, 9, 22)
+        assert feed.get_slice("2014-10-13").bars[InstrumentId(1000001)].close == 9.0
+    finally:
+        pool.close()
 
 
 def _assert_unchanged_preparation(prepare, request, reader, version_id, monkeypatch):

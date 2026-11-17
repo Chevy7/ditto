@@ -430,7 +430,12 @@ class ProviderBackedDataFeed:
         if self.participation is not None:
             expected = [
                 (int(iid), str(day))
-                for iid, day in self.participation.filter(pl.col("requires_quote"))
+                for iid, day in self.participation.filter(
+                    pl.col("requires_quote")
+                    & pl.col("trade_date").is_between(
+                        pl.lit(requirements.start_date), pl.lit(self._end_date)
+                    )
+                )
                 .select("instrument_id", "trade_date")
                 .iter_rows()
             ]
@@ -459,8 +464,18 @@ class ProviderBackedDataFeed:
             if ticker in self._tickers and iid != self._benchmark_id
         }
         if self.participation is not None:
+            start = (
+                self._requirements.start_date
+                if self._requirements
+                else self._start_date
+            )
             expected &= set(
-                self.participation.filter(pl.col("requires_quote"))["instrument_id"]
+                self.participation.filter(
+                    pl.col("requires_quote")
+                    & pl.col("trade_date").is_between(
+                        pl.lit(start), pl.lit(self._end_date)
+                    )
+                )["instrument_id"]
             )
         if _SOURCE_SNAPSHOT_ID_COLUMN not in df.columns:
             missing = sorted(int(item) for item in expected)

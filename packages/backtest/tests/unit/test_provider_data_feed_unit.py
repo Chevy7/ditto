@@ -543,10 +543,18 @@ def test_daily_membership_keeps_exit_quotes_and_blocks_real_quote_gaps() -> None
         {
             "instrument_id": [1] * 4 + [2] * 4,
             "trade_date": days * 2,
-            "status": ["warmup", "eligible", "outside_universe", "outside_universe"]
-            + ["not_listed"] * 4,
-            "requires_quote": [True] * 4 + [False] * 4,
-            "execution_available": [True] * 4 + [False] * 4,
+            "status": [
+                "warmup",
+                "eligible",
+                "outside_universe",
+                "outside_universe",
+                "warmup",
+                "delisted",
+                "delisted",
+                "delisted",
+            ],
+            "requires_quote": [True] * 4 + [True, False, False, False],
+            "execution_available": [True] * 4 + [True, False, False, False],
         }
     )
     provider = _StubProvider(bars, _make_schedule_df(days))

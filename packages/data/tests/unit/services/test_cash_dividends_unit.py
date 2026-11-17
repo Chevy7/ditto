@@ -684,6 +684,51 @@ def test_suspended_quote_is_adjusted_only_from_the_confirmed_ex_date():
     assert result["valuation_date"].to_list() == bars["valuation_date"].to_list()
 
 
+@pytest.mark.pit
+def test_old_dividends_are_selected_only_inside_actual_carried_anchor_intervals():
+    ex_dates = [date(2020, 6, day) for day in (3, 7, 13, 19, 25)]
+    facts = pl.DataFrame(
+        {
+            "instrument_id": [1] * 5,
+            "source_ticker": ["000001.SZ"] * 5,
+            "source_snapshot_id": ["retained:dividend"] * 5,
+            "div_proc": ["实施"] * 5,
+            "knowledge_date": [date(2020, 5, 1)] * 5,
+            "implementation_date": [date(2020, 5, 1)] * 5,
+            "record_date": [date(2020, 6, day) for day in (2, 6, 12, 18, 24)],
+            "ex_dividend_date": ex_dates,
+            "pay_date": ex_dates,
+            "gross_dividend_per_share": [0.1] * 5,
+            "stock_dividend_ratio": [0.0] * 5,
+        }
+    )
+    bars = pl.DataFrame(
+        {
+            "instrument_id": [1] * 3,
+            "trade_date": [date(2020, 6, day) for day in (6, 14, 20)],
+            "valuation_date": [date(2020, 6, day) for day in (4, 10, 10)],
+            "is_valuation_only": [True, True, False],
+        }
+    )
+    selected = implemented_cash_dividends(
+        facts, start="2020-06-21", end="2020-06-30", valuation_bars=bars
+    )
+    assert sorted(selected["ex_dividend_date"].to_list()) == [ex_dates[2], ex_dates[4]]
+    # Unknown dates cannot be proved irrelevant to either an anchor or the ledger.
+    with pytest.raises(ValueError, match="implemented dividend lacks ex date"):
+        implemented_cash_dividends(
+            facts.with_columns(
+                pl.when(pl.col("ex_dividend_date") == ex_dates[0])
+                .then(None)
+                .otherwise(pl.col("ex_dividend_date"))
+                .alias("ex_dividend_date")
+            ),
+            start="2020-06-21",
+            end="2020-06-30",
+            valuation_bars=bars,
+        )
+
+
 def test_implemented_shares_require_listing_and_matched_issuer_tax_evidence():
     from ditto_data.config.data_source import DataSourceSettings, StockDistributionTerms
     from ditto_data.sources.stock_distribution_terms import (

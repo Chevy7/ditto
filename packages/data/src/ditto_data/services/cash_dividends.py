@@ -547,7 +547,11 @@ def _drop_claim_free_rows(frame: pl.DataFrame) -> pl.DataFrame:
 
 
 def implemented_cash_dividends(
-    frame: pl.DataFrame, *, start: str, end: str
+    frame: pl.DataFrame,
+    *,
+    start: str,
+    end: str,
+    valuation_bars: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
     """Require independent dates, share ratios and issuer tax evidence."""
     facts = [
@@ -568,13 +572,36 @@ def implemented_cash_dividends(
     frame = _drop_claim_free_rows(frame)
     if frame["ex_dividend_date"].null_count():
         raise ValueError("implemented dividend lacks ex date")
+    original_columns = frame.columns
+    needed = pl.col("ex_dividend_date") >= date.fromisoformat(start)
+    if valuation_bars is not None and "is_valuation_only" in valuation_bars.columns:
+        intervals = (
+            valuation_bars.filter(pl.col("is_valuation_only"))
+            .group_by("instrument_id", "valuation_date")
+            .agg(pl.col("trade_date").max().alias("_valuation_end"))
+        )
+        carried = (
+            frame.filter(~needed)
+            .join(intervals, on="instrument_id")
+            .filter(
+                (pl.col("ex_dividend_date") > pl.col("valuation_date"))
+                & (pl.col("ex_dividend_date") <= pl.col("_valuation_end"))
+            )
+            .select("instrument_id", "ex_dividend_date")
+            .unique()
+            .with_columns(pl.lit(True).alias("_carried"))
+        )
+        frame = frame.join(
+            carried, on=["instrument_id", "ex_dividend_date"], how="left"
+        )
+        needed = needed | pl.col("_carried").fill_null(False)
     frame = frame.filter(
-        (pl.col("ex_dividend_date") >= date.fromisoformat(start))
+        needed
         & (
             (pl.col("record_date") <= date.fromisoformat(end))
             | (pl.col("ex_dividend_date") <= date.fromisoformat(end))
         )
-    )
+    ).select(original_columns)
     if frame.filter(
         pl.col("stock_dividend_ratio").is_null()
         | ~pl.col("stock_dividend_ratio").is_finite()

@@ -481,7 +481,9 @@ class FrozenHistoryProvider:
             return frame.columns
         return frame.collect_schema().names()
 
-    def freeze_cash_dividends(self, *, start: str, end: str) -> None:
+    def freeze_cash_dividends(
+        self, *, start: str, end: str, valuation_bars: pl.DataFrame | None = None
+    ) -> None:
         """Pin implementation facts selected by the raw announcement date."""
         if self._published_scope is not None:
             self.cash_dividends = tuple(
@@ -524,7 +526,9 @@ class FrozenHistoryProvider:
                 frame, self._dividend_amount_rulings, end=end
             )
             frame = apply_dividend_distribution_rulings(frame, self._dividend_rulings)
-            selected = implemented_cash_dividends(frame, start=start, end=end)
+            selected = implemented_cash_dividends(
+                frame, start=start, end=end, valuation_bars=valuation_bars
+            )
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc
         # A dividend or share distribution whose ex event lands on/after the
@@ -1621,7 +1625,7 @@ class FrozenHistoryProvider:
         return (
             self._execution_bars(bars, factors, query)
             if query.with_execution_state
-            else bars
+            else self._with_adjustment_factors(bars, factors)
         )
 
     def _execution_bars(
@@ -1671,6 +1675,12 @@ class FrozenHistoryProvider:
                 )
             except ValueError as error:
                 raise AppBuilderError(str(error)) from error
+        return self._with_adjustment_factors(bars, factors)
+
+    @staticmethod
+    def _with_adjustment_factors(
+        bars: pl.DataFrame, factors: pl.DataFrame
+    ) -> pl.DataFrame:
         keys = ["instrument_id", "trade_date"]
         bars = bars.join(
             factors.select(
