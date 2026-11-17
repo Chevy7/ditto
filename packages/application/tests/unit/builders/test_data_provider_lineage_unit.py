@@ -11,7 +11,9 @@ from datetime import UTC, date, datetime, timedelta
 
 import polars as pl
 import pytest
-from ditto_application.builders.data_provider import resolve_frozen_snapshot_rows
+from ditto_application.processes.ingestion.data_provider import (
+    resolve_frozen_snapshot_rows,
+)
 from ditto_data.catalog.source_snapshot import (
     DataAssetRef,
     ProviderSnapshot,
@@ -164,7 +166,7 @@ def test_ranged_pairs_overflow_falls_back_to_single_window_rewrite(
 ) -> None:
     """溢出路径（票 local-026b）：pairs 预算超限时逐窗列式重写，与批量
     路径输出逐位一致（wildcard 月度回补窗形态的内存护栏）。"""
-    import ditto_application.builders.data_provider as provider
+    import ditto_application.processes.ingestion.data_provider as provider
 
     wildcard_stale = _snapshot(
         checksum="6" * 32,

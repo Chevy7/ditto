@@ -244,3 +244,19 @@ GitHub 恢复前所有认领、讨论、状态与验证交接追加在本地，�
 - 当前工作树尚未完成全量验证与独立审查；数据发布用途资格、全市场/增量/恢复、日常与 Paper 一致性及至少 5 个真实交易日观察仍需推进。真实主数据未写入；所有新测试和测量产物隔离。
 
 本次 HTTP 移除 `BacktestRequestResponse.participation` 全量数组，改为 `participation_summary` 和 `/runs/{run_id}/participation` 明细。对应 oasdiff 唯一 finding 为 `response-optional-property-removed` / `44bc8736bf7e`；按票首用户明确授权登记精确例外，不保留旧数组兼容。
+
+
+#### 固定首审 2e34296fc..713613e3 后的修复（继续实施）
+
+两轴独立审查各发现 2 项，均按实际路径确认并修复：
+
+- Spec：固定发布内已有基准身份，运行仍读取可变映射。改为只从发布清单解析基准，并冻结股票池说明；集成测试在准备后禁止当前身份、基准与股票池读取，带基准仍完成真实成交。
+- Spec：输入物化后撤销未生效。执行开始与产物完成前重新检查固定版本；开始前/执行中撤销均拒绝成功结果。旧运行查询实时展示 `restricted` 和原因，不修改旧审计记录；HTTP 与 Web 场景覆盖。对应响应 enum 精确批准 finding：`response-property-enum-value-added` / `8b518c3bdf24`，适用票首用户无旧客户端兼容授权。
+- Standards：首次目录登记在 SQLite 创建文件、建表前中断后无法重试。初始化移至持有发布锁后、指纹查询前；真实空 SQLite 文件反例先失败，修复后成功发布、重启与读取。仅时钟变化不生成新内容版本。
+- Standards：发布写入用例不属于 builders。`prepare_history` 及其既有历史读取/成员/来源适配模块移至 `processes/ingestion`，更新全部 Python 消费者，不保留 re-export；43 条 import-linter 约束与 architecture smells 通过。
+
+本批还统一普通回测与重建回测：均显式绑定已发布版本；删除普通路径的可变行情/财务回退。停牌/公司行动解释后的 execution 表在发布时生成，消费不再重做状态解释。恢复运行仅接受原运行的版本；latest 在两次真实成交间切换后，显式原版本仍保持成交、持仓、现金与净值一致。
+
+验证：`task type-all` 源码/测试各 0 errors；`task arch-check` 通过；`task check-contract` 通过（含 4 conformance tests）；Web type 通过、请求面板 18 passed；存储/成交/恢复/HTTP 集成 9 passed；runtime/factory/digest/PIT/R5 相关 68 passed。应用层中间回归 5,040 passed / 1 failed；唯一失败为恢复夹具整数类型不一致，修复后该接缝通过。全库最终回归和生产浏览器尚未完成，不把这些分批结果写成全票通过。
+
+仍需继续：显式准备浏览器流程；日常/Paper 同版消费；新源有损标准化前留存；历史身份补齐；全市场及 P0/P1 分段 profile、财务/增量性能；当前正确数据备份恢复；至少 5 个真实交易日观察。没有写入主工作区真实数据。

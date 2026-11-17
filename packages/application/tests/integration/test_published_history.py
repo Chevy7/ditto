@@ -1,14 +1,15 @@
 """Canonical history survives process restart and cannot fall back to raw replay."""
 
+from dataclasses import replace
 from datetime import date
 
 import polars as pl
 import pytest
-from ditto_application.builders.frozen_history import (
+from ditto_application.exceptions import AppBuilderError
+from ditto_application.processes.ingestion.frozen_history import (
     FrozenHistoryProvider,
     HistoryFreezeRequest,
 )
-from ditto_application.exceptions import AppBuilderError
 from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import CanonicalDataService, PublicationInputs
 from packages.application.tests.unit.process.strategy import (
@@ -27,6 +28,8 @@ def test_prepared_history_restarts_without_source_reader(tmp_path, monkeypatch):
         instruments=tuple(history_support._IDS), start="2014-10-13", end="2014-10-17"
     )
     expected = prepared.get_bars(query)
+    execution_query = replace(query, with_execution_state=True)
+    expected_execution = prepared.get_bars(execution_query)
     inputs = PublicationInputs(
         source_observations=tuple(str(row["snapshot_id"]) for row in prepared.sources),
         source_cutoff=prepared.frozen_at,
@@ -38,7 +41,9 @@ def test_prepared_history_restarts_without_source_reader(tmp_path, monkeypatch):
     )
     service = CanonicalDataService(tmp_path / "canonical")
     version_id = service.publish(
-        *prepared.publication(inputs, start=query.start, end=query.end)
+        *prepared.publication(
+            inputs, start=query.start, end=query.end, execution=expected_execution
+        )
     )
     prepared.release()
     restarted = CanonicalDataService(service.root)
@@ -55,6 +60,15 @@ def test_prepared_history_restarts_without_source_reader(tmp_path, monkeypatch):
             financial_datasets=("income_statement", "balance_sheet"),
         )
     )
+
+    def prohibit_execution_rebuild(*args, **kwargs):
+        raise AssertionError("published runs must not rebuild daily execution facts")
+
+    monkeypatch.setattr(
+        "ditto_application.processes.ingestion.frozen_history.stock_execution_bars",
+        prohibit_execution_rebuild,
+    )
+    assert loaded.get_bars(execution_query).equals(expected_execution)
     assert loaded.get_bars(query).equals(expected)
     instrument_id = next(iter(history_support._IDS.values()))
     expected_financials = prepared.get_income_statement(

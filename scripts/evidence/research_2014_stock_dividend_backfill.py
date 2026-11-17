@@ -27,7 +27,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import orjson
-from ditto_application.builders.historical_members import (
+from ditto_application.processes.ingestion.historical_members import (
     freeze_membership_intervals,
     freeze_roster,
 )

@@ -29,8 +29,10 @@ from ditto_strategy.selection.policy_store import (
 )
 from ditto_strategy.selection.store import SelectionRunReader, SelectionRunWriter
 
-from ditto_application.builders.data_provider import ServiceBackedDataProvider
 from ditto_application.exceptions import AppProcessError
+from ditto_application.processes.ingestion.data_provider import (
+    ServiceBackedDataProvider,
+)
 from ditto_application.processes.selection.assemble_facts import (
     AssembleSelectionFacts,
     InstrumentIdentityReader,

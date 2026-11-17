@@ -7,6 +7,7 @@ from ditto_analysis.experiments import ExperimentReaderProtocol
 from ditto_data.catalog import DataCatalogReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.lineage import DataLineageReader
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.audit import ExecutionAuditService
 from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.storage.sqlite.services.backtest_artifact_reader import (
@@ -137,6 +138,7 @@ class AppStrategyQueryProvider(Provider):
         artifact_service: StrategyArtifactService,
         artifact_reader: BacktestArtifactReader,
         market: MarketQueryFacade,
+        canonical_data: CanonicalDataService,
     ) -> BacktestQueryFacade:
         """回测统一查询门面."""
         return BacktestQueryFacade(
@@ -146,6 +148,7 @@ class AppStrategyQueryProvider(Provider):
             artifact_service=artifact_service,
             artifact_reader=artifact_reader,
             market=market,
+            canonical_data=canonical_data,
         )
 
     @provide

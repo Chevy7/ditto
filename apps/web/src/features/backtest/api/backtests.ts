@@ -478,7 +478,7 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 		!["historical_reconstruction", "limited_historical_research", "strict_snapshot_replay", "unclassified"].includes(
 			dto.purpose,
 		) ||
-		!["pending", "ready", "blocked", "unrecorded"].includes(dto.input_status)
+		!["pending", "ready", "blocked", "restricted", "unrecorded"].includes(dto.input_status)
 	) {
 		throw new Error("请求来源响应无效；请重试读取本次运行。");
 	}

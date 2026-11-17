@@ -16,7 +16,6 @@ from ditto_application.builders import (
     StrategyServiceFactory,
     StrategySliceBuilder,
 )
-from ditto_application.builders.frozen_history import FreezeScratchLayout
 from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
 from ditto_application.builders.research_executor_probe import (
     BuilderBackedResearchExecutorProbe,
@@ -51,6 +50,7 @@ from ditto_application.processes.experiments.worker import (
     ResearchExperimentWorker,
     ResearchFoldRunner,
 )
+from ditto_application.processes.ingestion.frozen_history import FreezeScratchLayout
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
     MaterializationRuntimePorts,

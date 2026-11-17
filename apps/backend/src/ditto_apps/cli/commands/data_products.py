@@ -7,16 +7,16 @@ from pathlib import Path
 from typing import Any
 
 import typer
-from ditto_application.builders.prepare_history import (
-    HistoryPreparationRequest,
-    PrepareCanonicalHistory,
-)
 from ditto_application.commands.data_product_operations import (
     DataProductOperation,
     confirm_data_product_operation,
     preview_data_product_operation,
 )
 from ditto_application.exceptions import AppCommandError, AppProcessError, AppQueryError
+from ditto_application.processes.ingestion.prepare_history import (
+    HistoryPreparationRequest,
+    PrepareCanonicalHistory,
+)
 from ditto_application.queries.provider_snapshot import (
     ProviderSnapshotQuery,
     SnapshotReplayRequest,

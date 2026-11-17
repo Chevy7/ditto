@@ -6,13 +6,13 @@ from unittest.mock import MagicMock, patch
 
 import polars as pl
 import pytest
-from ditto_application.builders.frozen_history import (
-    FrozenHistoryProvider,
-    HistoryFreezeRequest,
-)
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.fundamental_snapshot import (
     build_fundamental_snapshot_fn,
+)
+from ditto_application.processes.ingestion.frozen_history import (
+    FrozenHistoryProvider,
+    HistoryFreezeRequest,
 )
 from ditto_backtest.data_feed import (
     FeedInputRequirements,

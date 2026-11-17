@@ -52,9 +52,11 @@ from ditto_portfolio.accounting.dividends import Distribution
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, JsonValue
 
-from ditto_application.builders.data_provider import resolve_frozen_snapshot_rows
 from ditto_application.catalog_freshness import observed_at
 from ditto_application.exceptions import AppBuilderError
+from ditto_application.processes.ingestion.data_provider import (
+    resolve_frozen_snapshot_rows,
+)
 
 # 财务披露数据集：披露锚（公告日）与快照拉取窗是两个时间轴，冻结按披露键
 # 直接归并全部可见 payload（票 765 F1），不随其余数据集走拉取窗格子 lineage。
@@ -210,7 +212,9 @@ class PublishedHistoryScope(BaseModel):
     end: date
     execution_start: date
     ticker_ids: dict[str, int]
+    benchmark_ids: dict[str, int]
     members: tuple[str, ...]
+    sample_pool: dict[str, JsonValue]
     roster: list[dict[str, JsonValue]]
     membership_intervals: list[dict[str, JsonValue]]
     sources: list[dict[str, JsonValue]]
@@ -247,6 +251,7 @@ class FrozenHistoryProvider:
         self._dividend_rulings = dividend_rulings
         self._dividend_amount_rulings = dividend_amount_rulings
         self.members: tuple[str, ...] = ()
+        self.sample_pool: dict[str, JsonValue] = {}
         self.instrument_ids: tuple[int, ...] = ()
         self.frozen_at, self._source = frozen_at, source
         self.sources: list[dict[str, object]] = []
@@ -272,6 +277,7 @@ class FrozenHistoryProvider:
         self._rss_baseline_bytes = peak_rss_bytes()
         self._rss_budget_bytes = rss_budget_bytes
         self._ticker_ids: dict[str, InstrumentId] = {}
+        self._benchmark_ids: dict[str, InstrumentId] = {}
         self._asset_class = ""
         self._etf_reference: pl.DataFrame | None = None
         self.cash_dividends: tuple[Distribution, ...] = ()
@@ -300,7 +306,11 @@ class FrozenHistoryProvider:
         provider._ticker_ids = {
             ticker: InstrumentId(iid) for ticker, iid in scope.ticker_ids.items()
         }
+        provider._benchmark_ids = {
+            ticker: InstrumentId(iid) for ticker, iid in scope.benchmark_ids.items()
+        }
         provider.members = scope.members
+        provider.sample_pool = dict(scope.sample_pool)
         provider.instrument_ids = tuple(
             sorted({scope.ticker_ids[t] for t in scope.members})
         )
@@ -313,11 +323,40 @@ class FrozenHistoryProvider:
         return provider
 
     @property
+    def source(self) -> str:
+        """Source identity carried by the fixed publication."""
+        return self._source
+
+    @property
     def data_version_id(self) -> str | None:
         """Canonical publication identity recorded with every consuming run."""
         return (
             self._publication[1].version_id if self._publication is not None else None
         )
+
+    def assert_usable(self) -> None:
+        """Recheck the fixed publication at execution and completion boundaries."""
+        if self._publication is None:
+            raise AppBuilderError("canonical publication is not bound")
+        service, bound = self._publication
+        try:
+            service.assert_usable(bound.version_id)
+        except ValueError as exc:
+            raise AppBuilderError(str(exc)) from exc
+
+    def resolve_benchmark(
+        self, ticker: str | None, explicit_id: InstrumentId | None
+    ) -> tuple[InstrumentId | None, str | None]:
+        """Resolve only benchmark identities present in this exact publication."""
+        if explicit_id is not None:
+            for symbol, iid in self._benchmark_ids.items():
+                if iid == explicit_id:
+                    return iid, symbol
+        elif ticker is None:
+            return None, None
+        elif ticker in self._benchmark_ids:
+            return self._benchmark_ids[ticker], ticker
+        raise AppBuilderError("benchmark not published; prepare data first")
 
     def publication(
         self,
@@ -325,6 +364,7 @@ class FrozenHistoryProvider:
         *,
         start: str,
         end: str,
+        execution: pl.DataFrame,
     ) -> tuple[dict[str, CanonicalDataset], PublicationInputs]:
         """Describe prepared facts while their private staging remains available."""
         scope = PublishedHistoryScope(
@@ -334,7 +374,11 @@ class FrozenHistoryProvider:
             end=date.fromisoformat(end),
             execution_start=date.fromisoformat(self.execution_required_from or start),
             ticker_ids={ticker: int(iid) for ticker, iid in self._ticker_ids.items()},
+            benchmark_ids={
+                ticker: int(iid) for ticker, iid in self._benchmark_ids.items()
+            },
             members=self.members,
+            sample_pool=self.sample_pool,
             roster=cast(list[dict[str, JsonValue]], self.roster),
             membership_intervals=cast(
                 list[dict[str, JsonValue]], self.membership_intervals
@@ -373,6 +417,12 @@ class FrozenHistoryProvider:
             )
             for name, frame in self._frames.items()
         }
+        frames[f"{self._asset_class}_execution"] = CanonicalDataset(
+            frame=execution,
+            date_column="trade_date",
+            key_columns=("instrument_id", "trade_date"),
+            time_semantics="execution",
+        )
         return frames, inputs.model_copy(
             update={"context": scope.model_dump(mode="json")}
         )
@@ -758,19 +808,18 @@ class FrozenHistoryProvider:
         self.instrument_ids = tuple(int(iid) for iid in request.ticker_ids.values())
         datasets = [
             f"{request.asset_class}_daily",
+            f"{request.asset_class}_execution",
             "fund_adj" if request.asset_class == "etf" else "adj_factor",
         ]
-        if request.asset_class == "stock":
-            datasets.extend(("stock_status", "stock_limit"))
         if request.benchmark:
             datasets.append("index_daily")
         if request.financial_datasets:
             datasets.extend(request.financial_datasets)
         for dataset in datasets:
-            # Past quote anchors and disclosures can precede the warmup window.
+            # Disclosures can precede warmup; execution already contains proved anchors.
             first = (
                 None
-                if dataset in _FINANCIAL_DATASETS or dataset == "stock_daily"
+                if dataset in _FINANCIAL_DATASETS
                 else date.fromisoformat(request.start)
             )
             self._frames[dataset] = self._load_publication(
@@ -794,7 +843,8 @@ class FrozenHistoryProvider:
         market_scope = {**request.ticker_ids, **(request.alias_ticker_ids or {})}
         self.members = tuple(request.ticker_ids)
         self.instrument_ids = tuple(int(iid) for iid in request.ticker_ids.values())
-        self._ticker_ids = {**market_scope, **(request.benchmark or {})}
+        self._benchmark_ids = dict(request.benchmark or {})
+        self._ticker_ids = {**market_scope, **self._benchmark_ids}
         datasets = {
             f"{request.asset_class}_daily": market_scope,
             "fund_adj" if request.asset_class == "etf" else "adj_factor": market_scope,
@@ -1438,6 +1488,13 @@ class FrozenHistoryProvider:
         if query.frequency != "daily" or query.adj not in {"none", "qfq", "hfq"}:
             raise AppBuilderError("unsupported frozen historical bar query")
         dataset = query.dataset_id or f"{self._asset_class}_daily"
+        if (
+            self._publication is not None
+            and dataset == f"{self._asset_class}_daily"
+            and query.with_execution_state
+            and query.adj == "none"
+        ):
+            return self._range(f"{self._asset_class}_execution", query)
         bars = self._range(dataset, query)
         if dataset == "index_daily":
             return bars

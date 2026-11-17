@@ -18,7 +18,6 @@ import orjson
 import polars as pl
 import pytest
 from ditto_application.builders import (
-    BacktestRuntimeBuilder,
     PublishedStrategyRuntime,
     StrategyRuntimeBuilder,
     StrategyServiceFactory,
@@ -64,8 +63,8 @@ INITIAL_CASH = 1_000_000.0
 STRATEGY_ID = "restored-replay-golden"
 TRADE_DATES = ("2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08")
 ID_MAP = {
-    "510300.XSHG": InstrumentId(2_000_001),
-    "510500.XSHG": InstrumentId(2_000_002),
+    "510300.SH": InstrumentId(2_000_001),
+    "510500.SH": InstrumentId(2_000_002),
 }
 
 
@@ -91,6 +90,7 @@ class _SyntheticDataProvider:
                 continue
             frame = self._data[instrument_id].with_columns(
                 instrument_id=pl.lit(int(instrument_id)),
+                source_ticker=pl.lit(ticker),
             )
             frames.append(frame)
         if not frames:
@@ -402,10 +402,17 @@ def _build_factory(
     )
     metadata_service = cast(MetadataService, _MetadataServiceStub())
     data_provider = cast(DataProvider, _SyntheticDataProvider(_make_data()))
-    runtime_builder = BacktestRuntimeBuilder(
+    from packages.application.tests.unit.process.strategy import (
+        ordinary_catalog_support,
+    )
+
+    runtime_builder = ordinary_catalog_support.catalog_runtime_builder(
+        artifact_dir,
+        universe=spec.universe,
+        artifacts=artifact_service,
+        data_provider=data_provider,
         strategy_runtime_builder=strategy_runtime_builder,
         metadata_service=metadata_service,
-        data_provider=data_provider,
     )
     return StrategyServiceFactory(
         services=BacktestServiceOptions(
@@ -478,8 +485,8 @@ class _InstrumentLookup:
     ) -> str | None:
         _ = (source, as_of)
         return {
-            2_000_001: "510300.XSHG",
-            2_000_002: "510500.XSHG",
+            2_000_001: "510300.SH",
+            2_000_002: "510500.SH",
         }.get(instrument_id)
 
 

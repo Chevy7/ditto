@@ -75,14 +75,8 @@ from ditto_application.artifact_evidence import (
 )
 from ditto_application.builders._resolution import (
     ResolutionResult,
-    resolve_benchmark,
-    resolve_instrument_display,
 )
 from ditto_application.builders.exit_valuation import exit_held_valuation_notes
-from ditto_application.builders.frozen_history import (
-    FrozenHistoryProvider,
-    HistoryFreezeRequest,
-)
 from ditto_application.builders.ordinary_backtest import (
     HistoricalRuleInputs,
     build_ordinary_rules,
@@ -100,22 +94,15 @@ from ditto_application.contracts import (
     CostConfig,
 )
 from ditto_application.exceptions import AppBuilderError, AppError
+from ditto_application.processes.execution.backtest_audit import resolve_run_id
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestService,
     BacktestServiceConfig,
     BacktestServiceOptions,
 )
-from ditto_application.processes.execution.classification_snapshot import (
-    build_classification_snapshot_fn,
-)
 from ditto_application.processes.execution.factor_bridge import CompiledExpressions
 from ditto_application.processes.execution.fee_override import build_slippage_model
-from ditto_application.processes.execution.fundamental_snapshot import (
-    FundamentalReadFacade,
-    FundamentalSnapshotFn,
-    build_fundamental_snapshot_fn,
-)
 from ditto_application.processes.execution.strategy_input import StrategyInputAssembler
 from ditto_application.processes.execution.strategy_run_process import (
     StrategyRunService,
@@ -131,6 +118,10 @@ from ditto_application.processes.experiments.baseline_registry import (
 )
 from ditto_application.processes.experiments.execution_bundle import (
     BaselineExecutorBinding,
+)
+from ditto_application.processes.ingestion.frozen_history import (
+    FrozenHistoryProvider,
+    HistoryFreezeRequest,
 )
 
 __all__ = [
@@ -323,12 +314,6 @@ def _financial_dependencies(compiled: CompiledExpressions | None) -> tuple[str, 
     )
 
 
-def _shift_back_calendar_days(date_str: str, days: int) -> str:
-    """将 YYYY-MM-DD 向前偏移 days 个日历日。"""
-    d = date.fromisoformat(date_str) - timedelta(days=days)
-    return d.isoformat()
-
-
 def _data_window_start(computed: str) -> str:
     """票 local-043: lookback 回推不得早于数据基线(2013 纯 lookback)。"""
     return max(computed, BACKTEST_DATA_BASELINE)
@@ -513,6 +498,7 @@ class PublishedBacktestRuntime:
     rule_provider: InstrumentRuleProvider | None = None
     slippage_model: SlippageModel | None = None
     frozen_inputs_release: Callable[[], None] | None = None
+    validate_inputs: Callable[[], None] | None = None
 
 
 def _resolve_backtest_catalog_request(
@@ -626,17 +612,12 @@ class BacktestRuntimeBuilder:
         *,
         strategy_runtime_builder: StrategyRuntimeBuilder,
         metadata_service: MetadataService,
-        data_provider: DataProvider,
-        fundamental_read_facade: FundamentalReadFacade | None = None,
         canonical_data: CanonicalDataService | None = None,
         artifact_service: StrategyArtifactService | None = None,
         evidence_layout: ArtifactFileLayout | None = None,
     ) -> None:
         self._strategy_runtime_builder = strategy_runtime_builder
         self._metadata_service = metadata_service
-        self._data_provider = data_provider
-        self._fundamental_read_facade = fundamental_read_facade
-        self._classification_read_facade = metadata_service.instrument
         self._canonical_data = canonical_data
         self._artifact_service = artifact_service
         self._evidence_layout = evidence_layout
@@ -652,86 +633,96 @@ class BacktestRuntimeBuilder:
         allow_experimental_data: bool = False,
     ) -> PublishedBacktestRuntime:
         """Persist the exact frozen-input preflight even when execution is blocked."""
+        if config.research_snapshot_id is not None:
+            raise AppBuilderError(
+                "ordinary catalog rules cannot certify a strict research snapshot"
+            )
         strategy_runtime = self._strategy_runtime_builder.build_published_runtime(
             config.strategy_id,
             version,
             candidate_parameters=config.candidate_parameters,
         )
-        historical = None
-        evidence_layout: ArtifactFileLayout | None = None
-        evidence: dict[str, object] = {}
-        if config.historical_reconstruction:
-            if (
-                not config.run_id
-                or self._artifact_service is None
-                or self._canonical_data is None
-                or self._evidence_layout is None
-            ):
-                raise AppBuilderError(
-                    "historical reconstruction requires durable "
-                    + "run/publication/evidence services"
-                )
-            evidence_layout = self._evidence_layout
+        config = replace(config, run_id=resolve_run_id(config.run_id))
+        if (
+            not config.run_id
+            or self._artifact_service is None
+            or self._canonical_data is None
+            or self._evidence_layout is None
+        ):
+            raise AppBuilderError(
+                "backtest requires durable " + "run/publication/evidence services"
+            )
+        evidence_layout = self._evidence_layout
+        if (
+            self._artifact_service.get_artifact(f"{config.run_id}:historical_inputs")
+            is not None
+        ):
+            raise AppBuilderError(
+                "historical inputs already frozen; "
+                + "create a new run to refresh evidence"
+            )
+        try:
+            requested_versions = [
+                identity.removeprefix("canonical:")
+                for identity in config.data_catalog_identities
+                if identity.startswith("canonical:")
+            ]
+            if len(requested_versions) > 1:
+                raise AppBuilderError("one canonical data version is required per run")
             if config.resume_from_run_id:
-                raise AppBuilderError(
-                    "补充历史证据后须创建新运行,不能以新输入续跑旧 checkpoint"
+                original = self._artifact_service.get_artifact(
+                    f"{config.resume_from_run_id}:historical_inputs"
                 )
-            if (
-                self._artifact_service.get_artifact(
-                    f"{config.run_id}:historical_inputs"
+                original_version = (
+                    original.metadata.get("data_version_id") if original else None
                 )
-                is not None
-            ):
-                raise AppBuilderError(
-                    "historical inputs already frozen; "
-                    + "create a new run to refresh evidence"
-                )
-            try:
-                requested_versions = [
-                    identity.removeprefix("canonical:")
-                    for identity in config.data_catalog_identities
-                    if identity.startswith("canonical:")
-                ]
-                if len(requested_versions) > 1:
+                if not isinstance(original_version, str) or (
+                    requested_versions and requested_versions != [original_version]
+                ):
                     raise AppBuilderError(
-                        "one canonical data version is required per run"
+                        "resume requires the original canonical data version"
                     )
-                historical = FrozenHistoryProvider.from_publication(
-                    self._canonical_data,
-                    self._canonical_data.bind(
-                        requested_versions[0] if requested_versions else None,
-                        scope_key=strategy_runtime.spec.universe,
-                    ),
-                )
-            except ValueError as exc:
-                raise AppBuilderError(str(exc)) from exc
-            config = replace(
-                config,
-                data_catalog_identities=tuple(
-                    dict.fromkeys(
-                        (
-                            *config.data_catalog_identities,
-                            f"canonical:{historical.data_version_id}",
-                        )
-                    )
+                requested_versions = [original_version]
+            historical = FrozenHistoryProvider.from_publication(
+                self._canonical_data,
+                self._canonical_data.bind(
+                    requested_versions[0] if requested_versions else None,
+                    scope_key=strategy_runtime.spec.universe,
                 ),
             )
-            evidence = {
-                "purpose": "historical_reconstruction",
-                "input_status": "blocked",
-                "frozen_at": historical.frozen_at.isoformat(),
-                "data_version_id": historical.data_version_id,
-                "start_date": config.start_date,
-                "end_date": config.end_date,
-                "members": [],
-                "sources": historical.sources,
-                "historical_availability": "not_certified",
-                "limitations": [
-                    "近期留存事实按原始业务/公告日期重建;真实入库时间保持不变。",
-                    "按冻结成员区间和上市日期逐日参与;未认证本地历史持有、原始版本完整性或严格快照重放。",
-                    "规则、公司行动和历史身份缺证仍阻止执行;补证后创建新运行。",
-                ],
-            }
+        except ValueError as exc:
+            raise AppBuilderError(str(exc)) from exc
+        if source != historical.source:
+            raise AppBuilderError("requested source differs from canonical publication")
+        config = replace(
+            config,
+            data_catalog_identities=tuple(
+                dict.fromkeys(
+                    (
+                        *config.data_catalog_identities,
+                        f"canonical:{historical.data_version_id}",
+                    )
+                )
+            ),
+        )
+        evidence: dict[str, object] = {
+            "purpose": "historical_reconstruction"
+            if config.historical_reconstruction
+            else "ordinary_backtest",
+            "input_status": "blocked",
+            "frozen_at": historical.frozen_at.isoformat(),
+            "data_version_id": historical.data_version_id,
+            "start_date": config.start_date,
+            "end_date": config.end_date,
+            "members": [],
+            "sources": historical.sources,
+            "historical_availability": "not_certified",
+            "limitations": [
+                "近期留存事实按原始业务/公告日期重建;真实入库时间保持不变。",
+                "按冻结成员区间和上市日期逐日参与;未认证本地历史持有、原始版本完整性或严格快照重放。",
+                "规则、公司行动和历史身份缺证仍阻止执行;补证后创建新运行。",
+            ],
+        }
         try:
             runtime = self._build_published_runtime(
                 config=config,
@@ -747,39 +738,33 @@ class BacktestRuntimeBuilder:
         except (AppError, ValueError, OSError) as exc:
             evidence["reason"] = str(exc)
             # 构建失败的 provider 不再进入执行；立即回收 scratch 物化。
-            if historical is not None:
-                historical.release()
+            historical.release()
             raise
         finally:
-            if (
-                historical is not None
-                and evidence_layout is not None
-                and self._artifact_service is not None
-            ):
-                evidence["members"] = list(historical.members)
-                evidence["instrument_ids"] = list(historical.instrument_ids)
-                # 大字段一律文件化（票 local-034）：内联 metadata 会超 SQLite
-                # ~1GiB 单字符串上限并吞掉主流程结果；摘要只留行数+文件身份。
-                evidence_directory = evidence_layout.artifact_dir(
-                    config.run_id, "historical_inputs"
+            evidence["members"] = list(historical.members)
+            evidence["instrument_ids"] = list(historical.instrument_ids)
+            # 大字段一律文件化（票 local-034）：内联 metadata 会超 SQLite
+            # ~1GiB 单字符串上限并吞掉主流程结果；摘要只留行数+文件身份。
+            evidence_directory = evidence_layout.artifact_dir(
+                config.run_id, "historical_inputs"
+            )
+            evidence["evidence_files"] = save_historical_inputs_files(
+                evidence_directory,
+                roster=historical.roster,
+                membership_intervals=historical.membership_intervals,
+                participation=historical.participation,
+            )
+            self._artifact_service.save_artifact(
+                StrategyArtifactRecord(
+                    artifact_id=f"{config.run_id}:historical_inputs",
+                    strategy_id=config.strategy_id,
+                    run_id=config.run_id,
+                    artifact_type=ArtifactKind.HISTORICAL_INPUTS,
+                    file_path=str(evidence_directory),
+                    metadata=evidence,
+                    created_at=historical.frozen_at.isoformat(),
                 )
-                evidence["evidence_files"] = save_historical_inputs_files(
-                    evidence_directory,
-                    roster=historical.roster,
-                    membership_intervals=historical.membership_intervals,
-                    participation=historical.participation,
-                )
-                self._artifact_service.save_artifact(
-                    StrategyArtifactRecord(
-                        artifact_id=f"{config.run_id}:historical_inputs",
-                        strategy_id=config.strategy_id,
-                        run_id=config.run_id,
-                        artifact_type=ArtifactKind.HISTORICAL_INPUTS,
-                        file_path=str(evidence_directory),
-                        metadata=evidence,
-                        created_at=historical.frozen_at.isoformat(),
-                    )
-                )
+            )
 
     def _build_published_runtime(
         self,
@@ -790,7 +775,7 @@ class BacktestRuntimeBuilder:
         fee_model: FeeModel | None = None,
         slippage_model: SlippageModel | None = None,
         allow_experimental_data: bool = False,
-        historical_provider: FrozenHistoryProvider | None = None,
+        historical_provider: FrozenHistoryProvider,
     ) -> PublishedBacktestRuntime:
         """从 published strategy catalog 构造回测运行时。"""
         if config.research_snapshot_id is not None:
@@ -813,41 +798,26 @@ class BacktestRuntimeBuilder:
         settlement_state = _load_settlement_state(config)
         runtime_state = _load_runtime_state(config)
         # 解析 universe → tickers + id_map + display_map
-        universe_ids = self._resolve_historical_members(
-            config, runtime.spec.universe, historical_provider, source
-        )
+        universe_ids = self._resolve_historical_members(config, historical_provider)
         _validate_resume_pool(universe_ids, account_state, runtime_state)
-        if historical_provider is not None:
-            identities = {
-                int(str(row["instrument_id"])): row
-                for row in historical_provider.roster
-            }
-            resolution = ResolutionResult(
-                tickers=tuple(str(row["source_ticker"]) for row in identities.values()),
-                id_map={
-                    str(row["source_ticker"]): InstrumentId(iid)
-                    for iid, row in identities.items()
-                },
-                display_map={
-                    InstrumentId(iid): f"{row['ticker']}.{row['exchange']}"
-                    for iid, row in identities.items()
-                },
-            )
-            historical_provider.members = tuple(resolution.tickers)
-        else:
-            resolution = resolve_instrument_display(
-                universe_ids,
-                self._metadata_service,
-                source=source,
-                as_of=config.start_date,
-            )
+        identities = {
+            int(str(row["instrument_id"])): row for row in historical_provider.roster
+        }
+        resolution = ResolutionResult(
+            tickers=tuple(str(row["source_ticker"]) for row in identities.values()),
+            id_map={
+                str(row["source_ticker"]): InstrumentId(iid)
+                for iid, row in identities.items()
+            },
+            display_map={
+                InstrumentId(iid): f"{row['ticker']}.{row['exchange']}"
+                for iid, row in identities.items()
+            },
+        )
+        historical_provider.members = tuple(resolution.tickers)
         display_map = resolution.display_map
-        benchmark_id = resolve_benchmark(
-            runtime.spec.benchmark,
-            self._metadata_service,
-            source,
-            config.start_date,
-            config_benchmark=config.benchmark_id,
+        benchmark_id, benchmark_ticker = historical_provider.resolve_benchmark(
+            runtime.spec.benchmark, config.benchmark_id
         )
         resolved_config = _resolve_backtest_catalog_request(
             config,
@@ -859,48 +829,31 @@ class BacktestRuntimeBuilder:
             effective_parameters=runtime.effective_parameters,
         )
 
-        pool = self._metadata_service.universe.get_universe_detail(
-            runtime.spec.universe
+        pool = historical_provider.sample_pool
+        pool_description = str(pool.get("description") or "")
+        pool_description += (
+            f" 普通规则核对时间 {RULES_OBSERVED_AT};仅覆盖已核实名单,"
+            + "未认证历史可得性。股票终止上市后持仓保留,"
+            + "估值锚定退出前最后已证报价,不虚构清算或回款;"
+            + "无报价停牌沿用停牌估值语义。"
+            + "ETF 状态以实际正成交量核验,缺报价/零成交量拒绝;"
+            + "ETF 终止上市后持仓保留,估值锚定终止前最后已证报价,"
+            + "不虚构终止上市清算。"
+            + "最低佣金 5 元为保守研究假设;拆并份或退市清算仍缺会计证据。"
+            + (
+                "股票分红、送转份额、可卖日期与税务假设见保存的分派账本;"
+                + "配股和零碎股分配仍需独立会计证据。"
+                if runtime.spec.asset_class == "stock"
+                else "本路径不模拟现金分配。"
+            )
         )
-        if isinstance(pool, dict):
-            pool_description = str(pool.get("description") or "")
-            pool_description += (
-                f" 普通规则核对时间 {RULES_OBSERVED_AT};仅覆盖已核实名单,"
-                + "未认证历史可得性。股票终止上市后持仓保留,"
-                + "估值锚定退出前最后已证报价,不虚构清算或回款;"
-                + "无报价停牌沿用停牌估值语义。"
-                + "ETF 状态以实际正成交量核验,缺报价/零成交量拒绝;"
-                + "ETF 终止上市后持仓保留,估值锚定终止前最后已证报价,"
-                + "不虚构终止上市清算。"
-                + "最低佣金 5 元为保守研究假设;拆并份或退市清算仍缺会计证据。"
-                + (
-                    "股票分红、送转份额、可卖日期与税务假设见保存的分派账本;"
-                    + "配股和零碎股分配仍需独立会计证据。"
-                    if historical_provider is not None
-                    and runtime.spec.asset_class == "stock"
-                    else "本路径不模拟现金分配。"
-                )
-            )
-            resolved_config = replace(
-                resolved_config,
-                sample_pool={
-                    **{
-                        key: pool.get(key)
-                        for key in ("universe_id", "name", "source_ref")
-                    },
-                    "description": pool_description,
-                },
-            )
-        benchmark_ticker = None
-        if benchmark_id is not None:
-            benchmark_resolution = resolve_instrument_display(
-                [int(benchmark_id)],
-                self._metadata_service,
-                source=source,
-                as_of=config.start_date,
-            )
-            benchmark_ticker = benchmark_resolution.tickers[0]
-
+        resolved_config = replace(
+            resolved_config,
+            sample_pool={
+                **{key: pool.get(key) for key in ("universe_id", "name", "source_ref")},
+                "description": pool_description,
+            },
+        )
         data_feed, provider, rule_provider = self._build_data_feed(
             config=config,
             runtime=runtime,
@@ -922,12 +875,8 @@ class BacktestRuntimeBuilder:
             account=_build_account(
                 initial_cash=config.initial_cash,
                 account_state=account_state,
-                dividends=historical_provider.cash_dividends
-                if historical_provider
-                else (),
-                conversions=historical_provider.share_conversions
-                if historical_provider
-                else (),
+                dividends=historical_provider.cash_dividends,
+                conversions=historical_provider.share_conversions,
             ),
             order_book=_build_order_book(runtime_state),
             model=BrokerageModel(
@@ -965,57 +914,40 @@ class BacktestRuntimeBuilder:
             compiled_expressions=runtime.compiled_expressions,
             rule_provider=rule_provider,
             slippage_model=resolved_slippage,
-            frozen_inputs_release=historical_provider.release
-            if historical_provider is not None
-            else None,
+            validate_inputs=historical_provider.assert_usable,
+            frozen_inputs_release=historical_provider.release,
         )
 
+    @staticmethod
     def _resolve_historical_members(
-        self,
-        config: BacktestCatalogRequestConfig,
-        universe: str,
-        historical_provider: FrozenHistoryProvider | None,
-        source: str,
+        config: BacktestCatalogRequestConfig, historical_provider: FrozenHistoryProvider
     ) -> list[int]:
-        """Freeze interval/identity facts before downstream input checks can fail."""
-        if historical_provider is not None:
-            if historical_provider.data_version_id is not None:
-                historical_provider.membership_intervals = [
-                    row
-                    for row in historical_provider.membership_intervals
-                    if str(row["effective_from"]) <= config.end_date
-                    and (
-                        row.get("effective_to") is None
-                        or str(row["effective_to"]) > config.start_date
-                    )
-                ]
-                universe_ids = sorted(
-                    {
-                        int(str(row["instrument_id"]))
-                        for row in historical_provider.membership_intervals
-                    }
-                )
-                if not universe_ids:
-                    raise AppBuilderError(
-                        "published universe has no members in the requested window"
-                    )
-                historical_provider.roster = [
-                    row
-                    for row in historical_provider.roster
-                    if int(str(row["instrument_id"])) in universe_ids
-                ]
-                historical_provider.instrument_ids = tuple(universe_ids)
-                return universe_ids
-            raise AppBuilderError("ordinary backtests require published history")
-        else:
-            universe_ids = self._metadata_service.get_universe(
-                universe, asof=config.start_date
+        """Select members from the bound half-open intervals, never current metadata."""
+        historical_provider.membership_intervals = [
+            row
+            for row in historical_provider.membership_intervals
+            if str(row["effective_from"]) <= config.end_date
+            and (
+                row.get("effective_to") is None
+                or str(row["effective_to"]) > config.start_date
             )
-            if not universe_ids:
-                raise AppBuilderError(
-                    f"universe for {config.strategy_id} 在 {config.start_date} "
-                    + "解析到 0 成员; 检查成员 PIT 区间"
-                )
+        ]
+        universe_ids = sorted(
+            {
+                int(str(row["instrument_id"]))
+                for row in historical_provider.membership_intervals
+            }
+        )
+        if not universe_ids:
+            raise AppBuilderError(
+                "published universe has no members in the requested window"
+            )
+        historical_provider.roster = [
+            row
+            for row in historical_provider.roster
+            if int(str(row["instrument_id"])) in universe_ids
+        ]
+        historical_provider.instrument_ids = tuple(universe_ids)
         return universe_ids
 
     def _build_data_feed(
@@ -1026,134 +958,124 @@ class BacktestRuntimeBuilder:
         resolution: ResolutionResult,
         benchmark_id: InstrumentId | None,
         benchmark_ticker: str | None,
-        historical_provider: FrozenHistoryProvider | None,
+        historical_provider: FrozenHistoryProvider,
         allow_experimental_data: bool,
     ) -> tuple[ProviderBackedDataFeed, DataProvider, InstrumentRuleProvider]:
         """Assemble verified price channels and preflight their consumers."""
         # 计算数据加载起点:考虑因子表达式 lookback + Regime 默认 lookback
         max_lookback = _compute_max_lookback(runtime.compiled_expressions)
+        provider: DataProvider = historical_provider
         data_start_date = _data_window_start(
-            _shift_back_calendar_days(config.start_date, max_lookback * 2)
+            historical_provider.prepare_calendar(
+                start=config.start_date,
+                end=(
+                    date.fromisoformat(config.end_date) + timedelta(days=31)
+                ).isoformat(),
+                warmup=max(max_lookback, 5),
+                lag=config.knowledge_lag_days,
+            )
         )
-
-        provider: DataProvider = historical_provider or self._data_provider
-        if historical_provider is not None:
-            data_start_date = _data_window_start(
-                historical_provider.prepare_calendar(
-                    start=config.start_date,
-                    end=(
-                        date.fromisoformat(config.end_date) + timedelta(days=31)
-                    ).isoformat(),
-                    warmup=max(max_lookback, 5),
-                    lag=config.knowledge_lag_days,
-                )
+        # 票 local-043：涨跌停 fail-closed 只约束交易窗；lookback 段源端
+        # （迁码史/NEEQ 史）本就无 limit 行。
+        historical_provider.execution_required_from = config.start_date
+        historical_provider.freeze(
+            HistoryFreezeRequest(
+                ticker_ids=resolution.id_map,
+                asset_class=runtime.spec.asset_class,
+                start=data_start_date,
+                end=config.end_date,
+                benchmark={benchmark_ticker: InstrumentId(int(benchmark_id))}
+                if benchmark_ticker is not None and benchmark_id is not None
+                else None,
+                calendar_end=(
+                    date.fromisoformat(config.end_date) + timedelta(days=31)
+                ).isoformat(),
+                financial_datasets=_financial_dependencies(
+                    runtime.compiled_expressions
+                ),
             )
-            # 票 local-043：涨跌停 fail-closed 只约束交易窗；lookback 段源端
-            # （迁码史/NEEQ 史）本就无 limit 行。
-            historical_provider.execution_required_from = config.start_date
-            historical_provider.freeze(
-                HistoryFreezeRequest(
-                    ticker_ids=resolution.id_map,
-                    asset_class=runtime.spec.asset_class,
-                    start=data_start_date,
-                    end=config.end_date,
-                    benchmark={benchmark_ticker: InstrumentId(int(benchmark_id))}
-                    if benchmark_ticker is not None and benchmark_id is not None
-                    else None,
-                    calendar_end=(
-                        date.fromisoformat(config.end_date) + timedelta(days=31)
-                    ).isoformat(),
-                    financial_datasets=_financial_dependencies(
-                        runtime.compiled_expressions
-                    ),
-                )
-            )
-            historical_provider.freeze_cash_dividends(
+        )
+        historical_provider.freeze_cash_dividends(
+            start=config.start_date, end=config.end_date
+        )
+        if runtime.spec.asset_class == "etf":
+            historical_provider.freeze_share_conversions(
                 start=config.start_date, end=config.end_date
             )
-            if runtime.spec.asset_class == "etf":
-                historical_provider.freeze_share_conversions(
-                    start=config.start_date, end=config.end_date
-                )
-        participation = None
         etf_reference = (
             historical_provider.freeze_etf_reference()
-            if historical_provider is not None and runtime.spec.asset_class == "etf"
+            if runtime.spec.asset_class == "etf"
             else None
         )
         trading_days = provider.get_schedule(data_start_date, config.end_date)[
             "trade_date"
         ].to_list()
-        if historical_provider is not None:
-            participation = daily_participation(
-                historical_provider.roster,
-                trading_days,
-                warmup_days=max_lookback,
-                knowledge_lag_days=config.knowledge_lag_days,
-                ipo_covered_ids=frozenset(
-                    int(str(row["instrument_id"]))
-                    for row in historical_provider.roster
-                    if (
-                        etf_reference is not None
-                        and int(str(row["instrument_id"]))
-                        in etf_reference["instrument_id"]
-                    )
-                    or cash_stock_board(
-                        str(row["asset_class"]),
-                        str(row["exchange"]),
-                        str(row["ticker"]),
-                    )
-                ),
-            ).with_columns(
-                pl.col("instrument_id")
-                .replace_strict(
-                    {int(iid): ticker for ticker, iid in resolution.id_map.items()},
-                    return_dtype=pl.String,
+        participation = daily_participation(
+            historical_provider.roster,
+            trading_days,
+            warmup_days=max_lookback,
+            knowledge_lag_days=config.knowledge_lag_days,
+            ipo_covered_ids=frozenset(
+                int(str(row["instrument_id"]))
+                for row in historical_provider.roster
+                if (
+                    etf_reference is not None
+                    and int(str(row["instrument_id"])) in etf_reference["instrument_id"]
                 )
-                .alias("symbol")
+                or cash_stock_board(
+                    str(row["asset_class"]),
+                    str(row["exchange"]),
+                    str(row["ticker"]),
+                )
+            ),
+        ).with_columns(
+            pl.col("instrument_id")
+            .replace_strict(
+                {int(iid): ticker for ticker, iid in resolution.id_map.items()},
+                return_dtype=pl.String,
             )
-            historical_provider.participation = participation.filter(
-                pl.col("trade_date") >= config.start_date
-            ).select(
-                "instrument_id",
-                "symbol",
-                "trade_date",
-                "status",
-                "warmup_available",
-                "warmup_required",
+            .alias("symbol")
+        )
+        historical_provider.participation = participation.filter(
+            pl.col("trade_date") >= config.start_date
+        ).select(
+            "instrument_id",
+            "symbol",
+            "trade_date",
+            "status",
+            "warmup_available",
+            "warmup_required",
+        )
+        execution_facts = historical_provider.get_bars(
+            BarQuery(
+                instruments=tuple(resolution.tickers),
+                start=data_start_date,
+                end=config.end_date,
+                with_execution_state=True,
             )
-        execution_facts = None
-        if historical_provider is not None and participation is not None:
-            execution_facts = historical_provider.get_bars(
+        )
+        participation = apply_market_participation(
+            participation,
+            execution_facts,
+            historical_provider.get_bars(
                 BarQuery(
                     instruments=tuple(resolution.tickers),
                     start=data_start_date,
                     end=config.end_date,
-                    with_execution_state=True,
                 )
-            )
-            participation = apply_market_participation(
-                participation,
-                execution_facts,
-                historical_provider.get_bars(
-                    BarQuery(
-                        instruments=tuple(resolution.tickers),
-                        start=data_start_date,
-                        end=config.end_date,
-                    )
-                ),
-                knowledge_lag_days=config.knowledge_lag_days,
-            )
-            historical_provider.participation = participation.filter(
-                pl.col("trade_date") >= config.start_date
-            ).select(
-                "instrument_id",
-                "symbol",
-                "trade_date",
-                "status",
-                "warmup_available",
-                "warmup_required",
-            )
+            ),
+            knowledge_lag_days=config.knowledge_lag_days,
+        )
+        historical_provider.participation = participation.filter(
+            pl.col("trade_date") >= config.start_date
+        ).select(
+            "instrument_id",
+            "symbol",
+            "trade_date",
+            "status",
+            "warmup_available",
+            "warmup_required",
+        )
         rule_provider = build_ordinary_rules(
             self._metadata_service,
             [int(iid) for iid in resolution.id_map.values()],
@@ -1165,55 +1087,49 @@ class BacktestRuntimeBuilder:
                 trading_days,
                 execution_facts if runtime.spec.asset_class == "stock" else None,
                 etf_reference,
-            )
-            if historical_provider is not None
-            else None,
+            ),
         )
-        if participation is not None and historical_provider is not None:
-            participation = participation.with_columns(
-                pl.Series(
-                    "execution_rule",
-                    [
-                        ordinary_rule_description(rule_provider, iid, day)
-                        for iid, day in participation.select(
-                            "instrument_id", "trade_date"
-                        ).iter_rows()
-                    ],
-                    dtype=pl.String,
-                )
-            )
-            if execution_facts is not None:
-                participation = _attach_participation_notes(
-                    participation,
-                    historical_provider.roster,
-                    execution_facts,
-                    asset_class=runtime.spec.asset_class,
-                )
-            historical_provider.participation = participation.filter(
-                pl.col("trade_date") >= config.start_date
-            ).select(
-                "instrument_id",
-                "symbol",
-                "trade_date",
-                "status",
-                "warmup_available",
-                "warmup_required",
+        participation = participation.with_columns(
+            pl.Series(
                 "execution_rule",
+                [
+                    ordinary_rule_description(rule_provider, iid, day)
+                    for iid, day in participation.select(
+                        "instrument_id", "trade_date"
+                    ).iter_rows()
+                ],
+                dtype=pl.String,
             )
+        )
+        participation = _attach_participation_notes(
+            participation,
+            historical_provider.roster,
+            execution_facts,
+            asset_class=runtime.spec.asset_class,
+        )
+        historical_provider.participation = participation.filter(
+            pl.col("trade_date") >= config.start_date
+        ).select(
+            "instrument_id",
+            "symbol",
+            "trade_date",
+            "status",
+            "warmup_available",
+            "warmup_required",
+            "execution_rule",
+        )
 
         # 基本面快照闭包:注入 DataFeed 数据通道,供 quality_roe / value_pe 等因子引用。
         # maturity gate 经 facade 的 allow_experimental_data 生效。
-        fundamental_snapshot_fn = self._fundamental_snapshot(
-            runtime.compiled_expressions, historical_provider, allow_experimental_data
+        fundamental_snapshot_fn = (
+            historical_provider.financial_snapshot
+            if _financial_dependencies(runtime.compiled_expressions)
+            else None
         )
         # 分类快照闭包:注入 DataFeed 数据通道,供 sector_id 列(stock_sector_rotation
         # 结构列校验 + 因子中性化 neutralize_by="sector_id")使用。industry 数据未进
         # catalog maturity,无需 allow_experimental_data gate。
         classification_snapshot_fn = None
-        if historical_provider is None:
-            classification_snapshot_fn = build_classification_snapshot_fn(
-                self._classification_read_facade,
-            )
         snapshot_providers = SnapshotProviders(
             fundamental=fundamental_snapshot_fn,
             classification=classification_snapshot_fn,
@@ -1222,12 +1138,8 @@ class BacktestRuntimeBuilder:
                 rule_provider,
                 start_date=config.start_date,
                 participation=participation,
-                cash_dividends=historical_provider.cash_dividends
-                if historical_provider
-                else (),
-                share_conversions=historical_provider.share_conversions
-                if historical_provider
-                else (),
+                cash_dividends=historical_provider.cash_dividends,
+                share_conversions=historical_provider.share_conversions,
             ),
             participation=participation,
             requirements=FeedInputRequirements(
@@ -1248,26 +1160,6 @@ class BacktestRuntimeBuilder:
         )
         data_feed.validate_inputs()
         return data_feed, provider, rule_provider
-
-    def _fundamental_snapshot(
-        self,
-        compiled: CompiledExpressions | None,
-        history: FrozenHistoryProvider | None,
-        allow_experimental_data: bool,
-    ) -> FundamentalSnapshotFn | None:
-        """Select the financial query path only when expressions require it."""
-        if not _financial_dependencies(compiled):
-            return None
-        if history is not None:
-            return history.financial_snapshot
-        if self._fundamental_read_facade is None:
-            raise AppBuilderError(
-                "financial input service is required by this strategy"
-            )
-        return build_fundamental_snapshot_fn(
-            self._fundamental_read_facade,
-            allow_experimental_data=allow_experimental_data,
-        )
 
 
 # ===========================================================================
@@ -1405,6 +1297,7 @@ class StrategyServiceFactory:
             rule_provider=runtime.rule_provider,
             slippage_model=runtime.slippage_model or resolved_options.slippage_model,
             frozen_inputs_release=runtime.frozen_inputs_release,
+            validate_inputs=runtime.validate_inputs,
         )
         if resolved_options.fee_model is None:
             resolved_options = replace(
@@ -1482,6 +1375,7 @@ class StrategyServiceFactory:
             allow_experimental_data=options.allow_experimental_data,
             restore_runtime_state=options.restore_runtime_state,
             frozen_inputs_release=options.frozen_inputs_release,
+            validate_inputs=options.validate_inputs,
         )
 
     @staticmethod

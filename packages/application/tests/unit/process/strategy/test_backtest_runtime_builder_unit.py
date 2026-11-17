@@ -49,7 +49,12 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
-from .ordinary_catalog_support import LISTINGS, CatalogProvider, make_metadata
+from .ordinary_catalog_support import (
+    LISTINGS,
+    CatalogProvider,
+    catalog_runtime_builder,
+    make_metadata,
+)
 
 
 def _make_strategy_spec(
@@ -107,7 +112,7 @@ class TestBacktestRuntimeBuilder:
 
     @pytest.mark.parametrize("gap", ["member", "warmup", "benchmark", "rule", "exit"])
     def test_catalog_entry_rejects_incomplete_inputs_before_execution(
-        self, gap: str
+        self, tmp_path, gap: str
     ) -> None:
         spec = _make_strategy_spec()
         strategy_builder = MagicMock()
@@ -129,12 +134,17 @@ class TestBacktestRuntimeBuilder:
             else:
                 records[2_000_001]["delist_date"] = "2026-01-12"
             metadata.instrument.get_instrument.side_effect = records.get
-        builder = BacktestRuntimeBuilder(
+        builder = catalog_runtime_builder(
+            tmp_path,
+            asset_class=spec.asset_class,
+            universe=spec.universe,
             strategy_runtime_builder=strategy_builder,
             metadata_service=metadata,
             data_provider=provider,
         )
-        with pytest.raises(ValueError, match=r"missing|incomplete|exit"):
+        with pytest.raises(
+            (ValueError, AppBuilderError), match=r"missing|incomplete|exit"
+        ):
             builder.build_published_runtime(
                 config=BacktestCatalogRequestConfig(
                     strategy_id=spec.strategy_id,
@@ -144,7 +154,7 @@ class TestBacktestRuntimeBuilder:
                 version=1,
             )
 
-    def test_catalog_stock_suspension_reaches_planner_and_fills(self) -> None:
+    def test_catalog_stock_suspension_reaches_planner_and_fills(self, tmp_path) -> None:
         from datetime import UTC, datetime
 
         from ditto_execution.brokerage import ProcessInput
@@ -160,7 +170,10 @@ class TestBacktestRuntimeBuilder:
         )
         provider = CatalogProvider()
         provider.suspended = True
-        runtime = BacktestRuntimeBuilder(
+        runtime = catalog_runtime_builder(
+            tmp_path,
+            asset_class=spec.asset_class,
+            universe=spec.universe,
             strategy_runtime_builder=strategy_builder,
             metadata_service=make_metadata("stock"),
             data_provider=provider,
@@ -234,7 +247,9 @@ class TestBacktestRuntimeBuilder:
         assert result["limit_down"].item() == 3.767
 
     @pytest.mark.parametrize("asset_class", ["stock", "etf"])
-    def test_catalog_execution_uses_seed_costs_and_t1(self, asset_class: str) -> None:
+    def test_catalog_execution_uses_seed_costs_and_t1(
+        self, tmp_path, asset_class: str
+    ) -> None:
         from datetime import UTC, datetime
         from decimal import Decimal
 
@@ -255,7 +270,10 @@ class TestBacktestRuntimeBuilder:
         builder.build_published_runtime.return_value = _make_published_strategy_runtime(
             spec, version=1
         )
-        runtime = BacktestRuntimeBuilder(
+        runtime = catalog_runtime_builder(
+            tmp_path,
+            asset_class=spec.asset_class,
+            universe=spec.universe,
             strategy_runtime_builder=builder,
             metadata_service=make_metadata(asset_class),
             data_provider=CatalogProvider(),
@@ -314,7 +332,6 @@ class TestBacktestRuntimeBuilder:
         builder = BacktestRuntimeBuilder(
             strategy_runtime_builder=MagicMock(),
             metadata_service=make_metadata(),
-            data_provider=CatalogProvider(),
         )
         with pytest.raises(AppBuilderError, match="cannot certify"):
             builder.build_published_runtime(
@@ -395,7 +412,9 @@ class TestBacktestRuntimeBuilder:
         assert resolved.benchmark_id == InstrumentId(3_000_001)
         assert resolved.spec_hash == "b" * 64
 
-    def test_build_published_runtime_creates_minimal_backtest_components(self) -> None:
+    def test_build_published_runtime_creates_minimal_backtest_components(
+        self, tmp_path
+    ) -> None:
         """builder 应从 published runtime 构造可跑的 backtest 依赖。"""
         canonical_spec_hash = "b" * 64
         spec = _make_strategy_spec()
@@ -426,7 +445,10 @@ class TestBacktestRuntimeBuilder:
             "000300.SH",
         )
         data_provider = CatalogProvider()
-        builder = BacktestRuntimeBuilder(
+        builder = catalog_runtime_builder(
+            tmp_path,
+            asset_class=spec.asset_class,
+            universe=spec.universe,
             strategy_runtime_builder=strategy_runtime_builder,
             metadata_service=metadata_service,
             data_provider=data_provider,
@@ -468,14 +490,7 @@ class TestBacktestRuntimeBuilder:
         assert isinstance(runtime.fee_model, AShareFeeModel)
         assert runtime.brokerage.get_account().cash.available == 2_000_000.0
         assert runtime.data_feed._tickers == ("510300.SH", "510500.SH")
-        assert [
-            item.args
-            for item in metadata_service.instrument.get_source_ticker.call_args_list
-        ] == [
-            (2_000_001, "tushare", "2026-01-10"),
-            (2_000_002, "tushare", "2026-01-10"),
-            (3_000_001, "tushare", "2026-01-10"),
-        ]
+        metadata_service.instrument.get_source_ticker.assert_not_called()
         fill_model = runtime.brokerage._model.fill_model
         assert isinstance(fill_model, AShareFillModel)
         assert fill_model.participation_rate == pytest.approx(0.05)
@@ -485,7 +500,9 @@ class TestBacktestRuntimeBuilder:
             candidate_parameters=(),
         )
 
-    def test_all_or_nothing_fill_mode_disables_participation_cap(self) -> None:
+    def test_all_or_nothing_fill_mode_disables_participation_cap(
+        self, tmp_path
+    ) -> None:
         """fill_mode=all_or_nothing 应保留旧的不限流成交行为。"""
         spec = _make_strategy_spec()
         strategy_runtime_builder = MagicMock()
@@ -500,7 +517,10 @@ class TestBacktestRuntimeBuilder:
             "exchange": "XSHG",
         }
         data_provider = CatalogProvider()
-        builder = BacktestRuntimeBuilder(
+        builder = catalog_runtime_builder(
+            tmp_path,
+            asset_class=spec.asset_class,
+            universe=spec.universe,
             strategy_runtime_builder=strategy_runtime_builder,
             metadata_service=metadata_service,
             data_provider=data_provider,
@@ -522,7 +542,7 @@ class TestBacktestRuntimeBuilder:
         assert isinstance(fill_model, AShareFillModel)
         assert fill_model.participation_rate == pytest.approx(0.0)
 
-    def test_build_published_runtime_restores_checkpoint_state(self) -> None:
+    def test_build_published_runtime_restores_checkpoint_state(self, tmp_path) -> None:
         """resume config 应恢复账户、结算冻结队列和 pending OMS orders。"""
         spec = _make_strategy_spec()
         strategy_runtime_builder = MagicMock()
@@ -585,7 +605,10 @@ class TestBacktestRuntimeBuilder:
                 ),
             )
         )
-        builder = BacktestRuntimeBuilder(
+        builder = catalog_runtime_builder(
+            tmp_path,
+            asset_class=spec.asset_class,
+            universe=spec.universe,
             strategy_runtime_builder=strategy_runtime_builder,
             metadata_service=metadata_service,
             data_provider=data_provider,
@@ -618,7 +641,7 @@ class TestBacktestRuntimeBuilder:
         assert pending[0].order.order_id == "restore-order-1"
         assert pending[0].leaves_quantity == 300
 
-    def test_core_lane_stock_data_available_by_default(self) -> None:
+    def test_core_lane_stock_data_available_by_default(self, tmp_path) -> None:
         """核心市场 lane 静态为 initial-focus,默认回测入口可用。"""
         spec = _make_strategy_spec(
             strategy_id="stock-alpha",
@@ -633,7 +656,10 @@ class TestBacktestRuntimeBuilder:
         )
         metadata_service = make_metadata(spec.asset_class)
         data_provider = CatalogProvider()
-        builder = BacktestRuntimeBuilder(
+        builder = catalog_runtime_builder(
+            tmp_path,
+            asset_class=spec.asset_class,
+            universe=spec.universe,
             strategy_runtime_builder=strategy_runtime_builder,
             metadata_service=metadata_service,
             data_provider=data_provider,
@@ -648,7 +674,7 @@ class TestBacktestRuntimeBuilder:
             version=1,
         )
 
-    def test_allows_experimental_stock_data_when_explicit(self) -> None:
+    def test_allows_experimental_stock_data_when_explicit(self, tmp_path) -> None:
         """研究场景可显式 opt in 使用 experimental 股票数据集。"""
         spec = _make_strategy_spec(
             strategy_id="stock-alpha",
@@ -669,7 +695,10 @@ class TestBacktestRuntimeBuilder:
             "exchange": "XSHG",
         }
         data_provider = CatalogProvider()
-        builder = BacktestRuntimeBuilder(
+        builder = catalog_runtime_builder(
+            tmp_path,
+            asset_class=spec.asset_class,
+            universe=spec.universe,
             strategy_runtime_builder=strategy_runtime_builder,
             metadata_service=metadata_service,
             data_provider=data_provider,
@@ -702,7 +731,6 @@ def test_missing_publication_requires_explicit_preparation(tmp_path):
     builder = BacktestRuntimeBuilder(
         strategy_runtime_builder=strategy_builder,
         metadata_service=metadata,
-        data_provider=CatalogProvider(),
         artifact_service=artifacts,
         canonical_data=CanonicalDataService(tmp_path / "canonical"),
         evidence_layout=ArtifactFileLayout(tmp_path / "evidence"),
@@ -725,8 +753,8 @@ def test_missing_publication_requires_explicit_preparation(tmp_path):
 def test_identity_failure_rejects_explicit_preparation_without_publication(
     missing, tmp_path
 ):
-    from ditto_application.builders.frozen_history import FreezeScratchLayout
-    from ditto_application.builders.prepare_history import (
+    from ditto_application.processes.ingestion.frozen_history import FreezeScratchLayout
+    from ditto_application.processes.ingestion.prepare_history import (
         HistoryPreparationRequest,
         PrepareCanonicalHistory,
     )

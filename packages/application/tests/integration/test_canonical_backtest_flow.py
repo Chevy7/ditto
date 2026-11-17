@@ -7,18 +7,19 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.artifact_evidence import ArtifactFileLayout
-from ditto_application.builders.frozen_history import FreezeScratchLayout
-from ditto_application.builders.prepare_history import (
-    HistoryPreparationRequest,
-    PrepareCanonicalHistory,
-)
 from ditto_application.builders.service_factory import BacktestRuntimeBuilder
+from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestService,
     BacktestServiceOptions,
 )
 from ditto_application.processes.execution.factor_bridge import FactorBridge
+from ditto_application.processes.ingestion.frozen_history import FreezeScratchLayout
+from ditto_application.processes.ingestion.prepare_history import (
+    HistoryPreparationRequest,
+    PrepareCanonicalHistory,
+)
 from ditto_application.settings import ResearchExecutionSettings
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
@@ -31,7 +32,8 @@ from ditto_data.ingestion.partition_state import (
     PartitionLifecycleStatus,
 )
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
+from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
@@ -45,7 +47,6 @@ from packages.application.tests.unit.process.strategy import (
     test_backtest_runtime_builder_unit as runtime_support,
 )
 from packages.application.tests.unit.process.strategy.ordinary_catalog_support import (
-    CatalogProvider,
     make_metadata,
 )
 
@@ -53,7 +54,13 @@ _RECEIPT = datetime(2026, 11, 1, tzinfo=UTC)
 
 
 class _HoldHalf:
+    def __init__(self, on_process=None):
+        self.on_process = on_process
+
     def process(self, frame, context):
+        if self.on_process is not None:
+            callback, self.on_process = self.on_process, None
+            callback()
         return frame.with_columns(pl.lit(0.5).alias("weight"))
 
 
@@ -149,6 +156,7 @@ def _frames():
     )
     return {
         "stock_daily": bars,
+        "index_daily": bars.with_columns(pl.lit("000300.SH").alias("source_ticker")),
         "calendar": calendar,
         "adj_factor": bars.select(
             "source_ticker", "trade_date", "knowledge_date"
@@ -165,9 +173,39 @@ def _frames():
     }
 
 
+def _publish_corrected_prices(canonical, version_id):
+    bound = canonical.bind(scope_key="cn_stock")
+    corrected = {}
+    for name, definition in bound.manifest.datasets.items():
+        frame = canonical.read(bound, name)
+        if "close" in frame.columns:
+            frame = frame.with_columns(
+                (pl.col(column) + 0.1).alias(column)
+                for column in ("open", "high", "low", "close", "pre_close")
+            )
+        corrected[name] = CanonicalDataset(
+            frame,
+            definition.date_column,
+            definition.key_columns,
+            definition.time_semantics,
+        )
+    corrected_id = canonical.publish(corrected, bound.manifest.inputs)
+    assert canonical.bind(scope_key="cn_stock").version_id == corrected_id != version_id
+
+
 @pytest.mark.integration
 @pytest.mark.pit
-def test_publication_real_trades_and_restart(tmp_path):
+@pytest.mark.parametrize(
+    ("historical", "benchmark", "revoke"),
+    [
+        (True, None, None),
+        (True, "000300.SH", None),
+        (False, "000300.SH", None),
+        (False, None, "before"),
+        (False, None, "during"),
+    ],
+)
+def test_publication_real_trades_and_restart(tmp_path, historical, benchmark, revoke):
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
@@ -197,7 +235,12 @@ def test_publication_real_trades_and_restart(tmp_path):
         )
         version_id = prepare.run(
             HistoryPreparationRequest(
-                "cn_stock", "stock", "2014-09-01", "2014-10-24", "2014-10-13"
+                "cn_stock",
+                "stock",
+                "2014-09-01",
+                "2014-10-24",
+                "2014-10-13",
+                benchmark={benchmark: InstrumentId(3000001)} if benchmark else None,
             )
         )
         artifact_writer = SQLiteStrategyArtifactWriter(pool)
@@ -209,11 +252,19 @@ def test_publication_real_trades_and_restart(tmp_path):
             runtime_support._make_strategy_spec(
                 asset_class="stock", template="stock_selection", universe="cn_stock"
             ),
-            benchmark=None,
+            benchmark=benchmark,
         )
         strategy = replace(
             runtime_support._make_published_strategy_runtime(spec, version=1),
-            pipeline=StrategyPipeline((_HoldHalf(),)),
+            pipeline=StrategyPipeline(
+                (
+                    _HoldHalf(
+                        (lambda: canonical.revoke(version_id, "incorrect source"))
+                        if revoke == "during"
+                        else None
+                    ),
+                )
+            ),
             compiled_expressions=FactorBridge().compile_and_validate(
                 expressions=("close",), weights=(1.0,)
             ),
@@ -227,12 +278,17 @@ def test_publication_real_trades_and_restart(tmp_path):
         metadata.instrument.get_source_ticker.side_effect = AssertionError(
             "mutable mapping read"
         )
+        metadata.resolve_instrument_id.side_effect = AssertionError(
+            "mutable benchmark resolution"
+        )
+        metadata.universe.get_universe_detail.side_effect = AssertionError(
+            "mutable pool read"
+        )
         reports = []
         for run_id in ("first", "restarted"):
             runtime = BacktestRuntimeBuilder(
                 strategy_runtime_builder=builder,
                 metadata_service=metadata,
-                data_provider=CatalogProvider(),
                 canonical_data=CanonicalDataService(canonical.root),
                 artifact_service=artifacts,
                 evidence_layout=ArtifactFileLayout(tmp_path / "evidence"),
@@ -240,13 +296,16 @@ def test_publication_real_trades_and_restart(tmp_path):
                 config=BacktestCatalogRequestConfig(
                     strategy_id=spec.strategy_id,
                     run_id=run_id,
-                    historical_reconstruction=True,
+                    historical_reconstruction=historical,
+                    data_catalog_identities=(f"canonical:{version_id}",)
+                    if run_id == "restarted"
+                    else (),
                     start_date="2014-10-13",
                     end_date="2014-10-17",
                     initial_cash=100_000,
                 )
             )
-            report = BacktestService(
+            service = BacktestService(
                 runtime.config,
                 runtime.pipeline,
                 runtime.planner,
@@ -261,9 +320,19 @@ def test_publication_real_trades_and_restart(tmp_path):
                     artifact_dir=str(tmp_path / run_id),
                     display_map=runtime.display_map,
                     compiled_expressions=runtime.compiled_expressions,
+                    validate_inputs=runtime.validate_inputs,
                 ),
-            ).run()
+            )
+            if revoke is not None:
+                if revoke == "before":
+                    canonical.revoke(version_id, "incorrect source")
+                with pytest.raises(AppBuilderError, match="revoked: incorrect source"):
+                    service.run()
+                return
+            report = service.run()
             reports.append(report)
+            if run_id == "first":
+                _publish_corrected_prices(canonical, version_id)
             evidence = artifacts.get_artifact(f"{run_id}:historical_inputs")
             assert evidence is not None
             assert evidence.metadata["data_version_id"] == version_id

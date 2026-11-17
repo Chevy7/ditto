@@ -123,3 +123,191 @@ class CatalogProvider:
         asof: str | None = None,
     ) -> pl.DataFrame:
         return pl.DataFrame()
+
+
+def catalog_runtime_builder(
+    root,
+    *,
+    strategy_runtime_builder,
+    metadata_service,
+    data_provider,
+    asset_class="etf",
+    universe="cn_etf",
+    artifacts=None,
+):
+    """Publish synthetic canonical tables for runtime assembly tests."""
+    from datetime import UTC, datetime
+
+    from ditto_application.artifact_evidence import ArtifactFileLayout
+    from ditto_application.builders.service_factory import BacktestRuntimeBuilder
+    from ditto_application.processes.ingestion.frozen_history import (
+        PublishedHistoryScope,
+    )
+    from ditto_data.services.canonical_data import (
+        CanonicalDataService,
+        CanonicalDataset,
+        PublicationInputs,
+    )
+    from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+        StrategyArtifactService,
+    )
+
+    assert asset_class in {"stock", "etf"}
+    first, last = "2025-09-01", "2026-12-31"
+    members = metadata_service.get_universe(universe, asof=first)
+    intervals = [
+        {"instrument_id": iid, "effective_from": first, "effective_to": None}
+        for iid in members
+    ]
+    roster = [
+        {
+            "delist_date": None,
+            **metadata_service.instrument.get_instrument(iid),
+            **interval,
+            "source_ticker": TICKERS[iid],
+        }
+        for iid, interval in zip(members, intervals, strict=True)
+    ]
+    frame = data_provider.get_bars(
+        BarQuery(
+            instruments=tuple(TICKERS.values()),
+            start=first,
+            end=last,
+        )
+    ).with_columns(
+        pl.col("trade_date").str.to_date(),
+        pl.col("knowledge_date").str.to_date(),
+        pl.col("instrument_id").cast(pl.Int64),
+    )
+    market_ids = members or [
+        iid for iid, row in LISTINGS.items() if row["asset_class"] == asset_class
+    ]
+    market = frame.filter(pl.col("instrument_id").is_in(market_ids))
+    datasets = {
+        f"{asset_class}_daily": CanonicalDataset(
+            market, "trade_date", ("instrument_id", "trade_date")
+        ),
+        f"{asset_class}_execution": CanonicalDataset(
+            market.with_columns(
+                pl.lit(False).alias("is_valuation_only"),
+                pl.col("trade_date").alias("valuation_date"),
+            ),
+            "trade_date",
+            ("instrument_id", "trade_date"),
+            "execution",
+        ),
+        "fund_adj" if asset_class == "etf" else "adj_factor": CanonicalDataset(
+            market.select(
+                "instrument_id",
+                "source_ticker",
+                "trade_date",
+                "knowledge_date",
+                "source_snapshot_id",
+                "adj_factor",
+            ),
+            "trade_date",
+            ("instrument_id", "trade_date"),
+        ),
+        "calendar": CanonicalDataset(
+            pl.DataFrame(
+                {
+                    "trade_date": pl.date_range(
+                        date.fromisoformat(first), date.fromisoformat(last), eager=True
+                    )
+                }
+            ).with_columns(
+                (pl.col("trade_date").dt.weekday() <= 5).alias("is_open"),
+                pl.lit("synthetic:calendar").alias("source_snapshot_id"),
+            ),
+            "trade_date",
+            ("trade_date",),
+            "calendar",
+        ),
+    }
+    benchmark = frame.filter(pl.col("instrument_id") == 3_000_001)
+    if not benchmark.is_empty():
+        datasets["index_daily"] = CanonicalDataset(
+            benchmark, "trade_date", ("instrument_id", "trade_date")
+        )
+    if asset_class == "etf":
+        declarations = {
+            "trading_category": ("equity", "text"),
+            "trading_currency": ("CNY", "text"),
+            "lot_size": ("100", "count"),
+            "tick_size": ("0.001", "price"),
+            "settlement_cycle": ("1", "days"),
+            "price_limit_pct": ("0.1", "ratio"),
+        }
+        facts = pl.DataFrame(
+            [
+                {
+                    "instrument_id": row["instrument_id"],
+                    "field": field,
+                    "value": value,
+                    "unit": unit,
+                    "effective_from": date(2014, 1, 1),
+                    "effective_to": None,
+                    "basis": "synthetic",
+                    "source_snapshot_id": "synthetic:reference",
+                }
+                for row in roster
+                if row["ticker"] in {"510300", "510500"}
+                for field, (value, unit) in declarations.items()
+            ]
+        )
+        datasets["etf_reference"] = CanonicalDataset(
+            facts,
+            "effective_from",
+            ("instrument_id", "field", "effective_from"),
+            "execution",
+        )
+    scope = PublishedHistoryScope(
+        asset_class="stock" if asset_class == "stock" else "etf",
+        source="tushare",
+        start=date.fromisoformat(first),
+        end=date.fromisoformat(last),
+        execution_start=date.fromisoformat(first),
+        ticker_ids={TICKERS[iid]: iid for iid in [*members, 3_000_001]},
+        benchmark_ids={"000300.SH": 3_000_001},
+        members=tuple(TICKERS[iid] for iid in members),
+        sample_pool=metadata_service.universe.get_universe_detail(universe),
+        roster=roster,
+        membership_intervals=intervals,
+        sources=[],
+        status_coverage={},
+        cash_dividends=(),
+        share_conversions=(),
+    )
+    canonical = CanonicalDataService(root / "canonical")
+    canonical.publish(
+        datasets,
+        PublicationInputs(
+            scope_key=universe,
+            source_observations=tuple(
+                sorted(
+                    {
+                        *frame["source_snapshot_id"],
+                        "synthetic:calendar",
+                        "synthetic:reference",
+                    }
+                )
+            ),
+            source_cutoff=datetime(2026, 11, 17, tzinfo=UTC),
+            mapping_hash="a" * 64,
+            rules_hash="b" * 64,
+            code_hash="c" * 64,
+            environment_hash="d" * 64,
+            context=scope.model_dump(mode="json"),
+            limitations=("synthetic test data",),
+        ),
+    )
+    if artifacts is None:
+        artifacts = MagicMock(spec=StrategyArtifactService)
+        artifacts.get_artifact.return_value = None
+    return BacktestRuntimeBuilder(
+        strategy_runtime_builder=strategy_runtime_builder,
+        metadata_service=metadata_service,
+        canonical_data=canonical,
+        artifact_service=artifacts,
+        evidence_layout=ArtifactFileLayout(root / "evidence"),
+    )

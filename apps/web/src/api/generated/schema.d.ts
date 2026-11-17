@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 49792b6f808835bcd40bbe81b492895928ce6cf211093a9e11466964286f805a
+ * Schema SHA-256: 71a1ff6769f22d9f0c26a66ff6625175547cb5c9bda45d31717cb0a349edd121
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -8249,7 +8249,7 @@ export interface components {
              * Input Status
              * @enum {string}
              */
-            input_status: "pending" | "ready" | "blocked" | "unrecorded";
+            input_status: "pending" | "ready" | "blocked" | "restricted" | "unrecorded";
             /** Limitations */
             limitations?: string[];
             /** Members */

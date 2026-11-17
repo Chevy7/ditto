@@ -32,7 +32,7 @@
 | 三轴 preflight 可以直接成为 EOD 发布门 | 当前工具明确为近似预检，未复刻正式版本/完成证据选择 | 保留诊断用途；发布认证检查最终待发布数据 |
 | LRU 三份即可，源观察保留最近 N 版即可 | 没有工作负载证明，且可能删掉重放依赖 | 承诺保留的版本受引用保护，缓存另设预算 |
 
-代码依据：[`post_ingest.py`](../../packages/application/src/ditto_application/processes/ingestion/post_ingest.py)、[`provider_payload.py`](../../packages/data/src/ditto_data/catalog/provider_payload.py)、[`checksum.py`](../../packages/platform/src/ditto_platform/foundation/util/checksum.py)、[`frozen_history.py`](../../packages/application/src/ditto_application/builders/frozen_history.py)、[`service_factory.py`](../../packages/application/src/ditto_application/builders/service_factory.py)、[`preflight_axes.py`](../../packages/data/src/ditto_data/services/preflight_axes.py)。本轮只读核查，不把这些路径的既有行为当成未来必须保留的实现。
+代码依据：[`post_ingest.py`](../../packages/application/src/ditto_application/processes/ingestion/post_ingest.py)、[`provider_payload.py`](../../packages/data/src/ditto_data/catalog/provider_payload.py)、[`checksum.py`](../../packages/platform/src/ditto_platform/foundation/util/checksum.py)、[`frozen_history.py`](../../packages/application/src/ditto_application/processes/ingestion/frozen_history.py)、[`service_factory.py`](../../packages/application/src/ditto_application/builders/service_factory.py)、[`preflight_axes.py`](../../packages/data/src/ditto_data/services/preflight_axes.py)。本轮只读核查，不把这些路径的既有行为当成未来必须保留的实现。
 
 行业证据支持复用模式：[Zipline](https://zipline.ml4trading.io/bundles.html) 将 ingest 与运行分开，保留旧 bundle；[Qlib PIT](https://qlib.readthedocs.io/en/latest/advanced/PIT.html) 保存发布时间、报表期和值的修订链。这些机制可借鉴，但都不能替数据源补造缺失历史。
 

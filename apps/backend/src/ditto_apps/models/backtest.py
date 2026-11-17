@@ -597,7 +597,7 @@ class BacktestRequestResponse(BaseModel):
     end_date: str | None = None
     initial_cash: float | None = None
     universe: str = ""
-    input_status: Literal["pending", "ready", "blocked", "unrecorded"]
+    input_status: Literal["pending", "ready", "blocked", "restricted", "unrecorded"]
     frozen_at: str = ""
     data_version_id: str | None = None
     reason: str = ""

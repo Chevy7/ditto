@@ -1,7 +1,8 @@
 """Real Parquet/SQLite publication, pinned reads and restart failure boundaries."""
 
+import sqlite3
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import polars as pl
 import pytest
@@ -47,6 +48,8 @@ def _dataset(value=10.0):
 
 @pytest.mark.integration
 def test_publication_restart_pinning_recovery_and_corruption(tmp_path, monkeypatch):
+    # A first publication can crash after SQLite creates its file, before DDL.
+    sqlite3.connect(tmp_path / "catalog.sqlite").close()
     service = CanonicalDataService(tmp_path)
     first = service.publish({"stock_daily": _dataset()}, _inputs())
     pinned = service.bind()
@@ -60,6 +63,15 @@ def test_publication_restart_pinning_recovery_and_corruption(tmp_path, monkeypat
     original = service.read(pinned, "stock_daily", query)
     assert original.to_dicts() == [{"instrument_id": 1, "close": 10.0}]
     assert service.publish({"stock_daily": _dataset()}, _inputs()) == first
+    assert (
+        service.publish(
+            {"stock_daily": _dataset()},
+            _inputs().model_copy(
+                update={"source_cutoff": _inputs().source_cutoff + timedelta(days=1)}
+            ),
+        )
+        == first
+    )
 
     def build_under_lock():
         assert CanonicalDataService(tmp_path).bind().version_id == first

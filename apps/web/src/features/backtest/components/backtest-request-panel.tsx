@@ -23,6 +23,7 @@ const participationReasons: Readonly<Record<string, string>> = {
 };
 const statuses: Readonly<Record<string, string>> = {
 	ready: "输入预检通过；运行结果以运行状态为准",
+	restricted: "版本受限",
 	blocked: "输入预检未通过",
 	pending: "等待冻结与预检",
 	unrecorded: "未记录冻结预检",

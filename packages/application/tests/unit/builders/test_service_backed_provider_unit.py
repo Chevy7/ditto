@@ -5,8 +5,10 @@ from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
-from ditto_application.builders.data_provider import ServiceBackedDataProvider
 from ditto_application.exceptions import AppBuilderError
+from ditto_application.processes.ingestion.data_provider import (
+    ServiceBackedDataProvider,
+)
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,

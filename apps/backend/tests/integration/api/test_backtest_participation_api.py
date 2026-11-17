@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, date, datetime
 
 import polars as pl
 from dishka import Provider, Scope, make_async_container, provide
@@ -13,6 +14,11 @@ from ditto_application.queries.backtest_trade import BacktestTradeQueryFacade
 from ditto_application.queries.run import RunReadModel
 from ditto_apps.api.routes.backtest_query_routes import router
 from ditto_apps.middleware import configure_exception_handlers
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_platform.foundation import SQLitePool
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
@@ -35,6 +41,19 @@ from ditto_strategy.storage.sqlite.strategy_run_store import (
 )
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+
+def _assert_revocation_visible(client, canonical, version_id, artifacts, saved):
+    assert saved["data_version_id"] == version_id
+    assert saved["input_status"] == "ready"
+    canonical.revoke(version_id, "incorrect source")
+    restricted = client.get("/api/v1/backtests/runs/bounded/request").json()["data"]
+    assert restricted["input_status"] == "restricted"
+    assert "incorrect source" in restricted["reason"]
+    assert "incorrect source" in restricted["limitations"][-1]
+    original = artifacts.get_artifact("bounded:historical_inputs")
+    assert original is not None
+    assert original.metadata["input_status"] == "ready"
 
 
 def test_saved_request_summary_and_verified_pages(tmp_path):
@@ -69,12 +88,52 @@ def test_saved_request_summary_and_verified_pages(tmp_path):
             metadata={"evidence_files": {"participation": entry}},
         )
     )
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    version_id = canonical.publish(
+        {
+            "calendar": CanonicalDataset(
+                pl.DataFrame(
+                    {
+                        "trade_date": [date(2026, 11, 16)],
+                        "source_snapshot_id": ["source:calendar"],
+                    }
+                ),
+                "trade_date",
+                ("trade_date",),
+                "calendar",
+            )
+        },
+        PublicationInputs(
+            source_observations=("source:calendar",),
+            source_cutoff=datetime(2026, 11, 17, tzinfo=UTC),
+            mapping_hash="a" * 64,
+            rules_hash="b" * 64,
+            code_hash="c" * 64,
+            environment_hash="d" * 64,
+            limitations=("synthetic",),
+        ),
+    )
+    artifacts.save_artifact(
+        StrategyArtifactRecord(
+            artifact_id="bounded:historical_inputs",
+            strategy_id="strategy",
+            run_id="bounded",
+            artifact_type=ArtifactKind.HISTORICAL_INPUTS,
+            file_path=str(evidence),
+            metadata={
+                "data_version_id": version_id,
+                "input_status": "ready",
+                "limitations": ["synthetic"],
+            },
+        )
+    )
     facade = BacktestQueryFacade(
         BacktestTradeQueryFacade(artifacts),
         RunReadModel(runs),
         ExecutionAuditService(pool),
         artifacts,
         BacktestArtifactReader(),
+        canonical_data=canonical,
     )
 
     class QueryProvider(Provider):
@@ -98,6 +157,7 @@ def test_saved_request_summary_and_verified_pages(tmp_path):
             assert saved["participation_summary"]["rows"] == 203
             assert len(summary_response.content) < 1500
             identity = saved["participation_summary"]["identity"]
+            _assert_revocation_visible(client, canonical, version_id, artifacts, saved)
             rows = []
             for offset in (0, 100, 200):
                 response = client.get(

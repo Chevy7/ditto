@@ -314,6 +314,7 @@ class BacktestServiceOptions:
     portfolio_constructor: PortfolioConstructor | None = None
     risk_runtime: BacktestRiskRuntime | None = None
     frozen_inputs_release: Callable[[], None] | None = None
+    validate_inputs: Callable[[], None] | None = None
 
 
 def _assert_resume_hash(*, label: str, expected: str, actual: str) -> None:
@@ -438,6 +439,10 @@ class BacktestService:
                         ],
                         "rebalance_freq": self._config.rebalance_freq,
                         "random_seed": self._config.random_seed,
+                        "data_catalog_identities": self._config.data_catalog_identities,
+                        "historical_reconstruction": (
+                            self._config.historical_reconstruction
+                        ),
                         "execution_delay": self._config.execution_delay,
                         "knowledge_lag_days": self._config.knowledge_lag_days,
                         "resume_from_run_id": self._config.resume_from_run_id,
@@ -494,6 +499,8 @@ class BacktestService:
             run_svc.mark_running(run_id)
 
         try:
+            if self._options.validate_inputs is not None:
+                self._options.validate_inputs()
             return self._execute_backtest(run_id)
         except Exception as exc:
             mark_run_failed(run_svc, run_id, exc)
@@ -571,6 +578,8 @@ class BacktestService:
             initial_cash=self._config.initial_cash,
         )
 
+        if self._options.validate_inputs is not None:
+            self._options.validate_inputs()
         # 持久化 + 更新状态
         self._post_process(run_id, report, engine_result)
 

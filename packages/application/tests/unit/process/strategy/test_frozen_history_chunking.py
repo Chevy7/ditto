@@ -14,12 +14,14 @@ from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
-from ditto_application.builders import frozen_history as frozen_history_module
-from ditto_application.builders.frozen_history import (
+from ditto_application.exceptions import AppBuilderError
+from ditto_application.processes.ingestion import (
+    frozen_history as frozen_history_module,
+)
+from ditto_application.processes.ingestion.frozen_history import (
     FrozenHistoryProvider,
     HistoryFreezeRequest,
 )
-from ditto_application.exceptions import AppBuilderError
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.snapshot_reader import SnapshotContents, SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft

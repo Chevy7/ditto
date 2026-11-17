@@ -26,15 +26,15 @@ from typing import Protocol
 
 import orjson
 import polars as pl
-from ditto_application.builders.frozen_history import (
+from ditto_application.exceptions import AppBuilderError
+from ditto_application.processes.ingestion.frozen_history import (
     FrozenHistoryProvider,
     peak_rss_bytes,
 )
-from ditto_application.builders.historical_members import (
+from ditto_application.processes.ingestion.historical_members import (
     freeze_membership_intervals,
     freeze_roster,
 )
-from ditto_application.exceptions import AppBuilderError
 from ditto_apps.registry.container import make_app_container
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.provider import BarQuery

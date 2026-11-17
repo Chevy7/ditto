@@ -32,7 +32,6 @@ from ditto_application.processes.experiments.execution_bundle import (
 from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.data_feed import DataFeed
 from ditto_data.lineage import InMemoryDataLineage
-from ditto_data.provider import DataProvider
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.audit import ExecutionAuditService
 from ditto_execution.planner import SimpleExecutionPlanner
@@ -47,6 +46,8 @@ from ditto_strategy.models import StrategySpecRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
+
+from .ordinary_catalog_support import CatalogProvider, catalog_runtime_builder
 
 
 def _make_runtime() -> PublishedBacktestRuntime:
@@ -481,7 +482,9 @@ class TestBuildPublishedRuntimeCostModels:
 class TestBacktestRuntimeBuilderUniverseGuard:
     """catalog 回测 runtime 对空宇宙成员 fail-closed（correctness F2）。"""
 
-    def test_build_published_runtime_fails_closed_on_empty_universe(self) -> None:
+    def test_build_published_runtime_fails_closed_on_empty_universe(
+        self, tmp_path
+    ) -> None:
         """宇宙成员解析为空时拒绝构造回测 runtime，不产出零标的"成功"回测。"""
         spec = StrategySpec(
             strategy_id="stock-alpha",
@@ -504,13 +507,17 @@ class TestBacktestRuntimeBuilderUniverseGuard:
         metadata = MagicMock(spec=MetadataService)
         metadata.resolve_instrument_id.return_value = 3_000_001
         metadata.get_universe.return_value = []
-        builder = BacktestRuntimeBuilder(
+        metadata.universe.get_universe_detail.return_value = {}
+        builder = catalog_runtime_builder(
+            tmp_path,
+            asset_class=spec.asset_class,
+            universe=spec.universe,
             strategy_runtime_builder=inner,
             metadata_service=metadata,
-            data_provider=MagicMock(spec=DataProvider),
+            data_provider=CatalogProvider(),
         )
 
-        with pytest.raises(AppBuilderError, match="0 成员"):
+        with pytest.raises(AppBuilderError, match="no members"):
             builder.build_published_runtime(
                 config=BacktestCatalogRequestConfig(
                     strategy_id="stock-alpha",

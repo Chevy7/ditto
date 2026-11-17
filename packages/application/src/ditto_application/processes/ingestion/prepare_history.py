@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal
+from typing import Literal, cast
 from uuid import uuid4
 
 import orjson
@@ -21,17 +21,18 @@ from ditto_data.services.canonical_data import (
 )
 from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.identity import InstrumentId
+from pydantic import JsonValue
 
-from ditto_application.builders.frozen_history import (
+from ditto_application.exceptions import AppBuilderError
+from ditto_application.processes.ingestion.frozen_history import (
     FreezeScratchLayout,
     FrozenHistoryProvider,
     HistoryFreezeRequest,
 )
-from ditto_application.builders.historical_members import (
+from ditto_application.processes.ingestion.historical_members import (
     freeze_membership_intervals,
     freeze_roster,
 )
-from ditto_application.exceptions import AppBuilderError
 from ditto_application.settings import ResearchExecutionSettings
 
 
@@ -90,7 +91,7 @@ class PrepareCanonicalHistory:
                 dividend_rulings=settings.dividend_distribution_rulings,
                 dividend_amount_rulings=settings.dividend_amount_rulings,
             )
-            self._prepare(provider, request, settings)
+            execution = self._prepare(provider, request, settings)
             source_ids = tuple(
                 sorted({str(row["snapshot_id"]) for row in provider.sources})
             )
@@ -116,7 +117,9 @@ class PrepareCanonicalHistory:
                 environment_hash=self._implementation.environment_lock_hash,
                 limitations=("历史信息重建;未认证原始修订完整性及本地历史持有。",),
             )
-            return provider.publication(inputs, start=request.start, end=request.end)
+            return provider.publication(
+                inputs, start=request.start, end=request.end, execution=execution
+            )
 
         try:
             return self._canonical.publish_from(build)
@@ -129,7 +132,11 @@ class PrepareCanonicalHistory:
         provider: FrozenHistoryProvider,
         request: HistoryPreparationRequest,
         settings: DataSourceSettings,
-    ) -> None:
+    ) -> pl.DataFrame:
+        provider.sample_pool = cast(
+            dict[str, JsonValue],
+            self._metadata.universe.get_universe_detail(request.universe),
+        )
         provider.membership_intervals = freeze_membership_intervals(
             self._metadata, request.universe, start=request.start, end=request.end
         )
@@ -210,3 +217,5 @@ class PrepareCanonicalHistory:
                 "canonical publication lacks required execution sessions: "
                 + f"{missing.head(5).to_dicts()}"
             )
+
+        return execution

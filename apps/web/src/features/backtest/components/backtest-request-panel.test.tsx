@@ -133,6 +133,25 @@ it.each([
 	);
 });
 
+it("shows current revocation restrictions on a saved run", async () => {
+	server.use(
+		http.get("/api/v1/backtests/runs/:id/request", () =>
+			HttpResponse.json({
+				data: {
+					...request,
+					input_status: "restricted",
+					reason: "canonical version revoked: incorrect source",
+					limitations: ["incorrect source"],
+					data_version_id: "a".repeat(64),
+				},
+			}),
+		),
+	);
+	render(<BacktestRequestPanel run={run} />, { wrapper });
+	await screen.findByText(/版本受限/);
+	expect(screen.getByText(/canonical version revoked: incorrect source/)).toBeVisible();
+});
+
 it.each([{ run_id: "another-run" }, { purpose: "unknown" }, { input_status: "unknown" }])(
 	"rejects mismatched request identity or semantics: %j",
 	async (invalid) => {

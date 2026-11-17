@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from unittest.mock import MagicMock
 
-from ditto_application.builders import BacktestRuntimeBuilder, StrategyRuntimeBuilder
+from ditto_application.builders import StrategyRuntimeBuilder
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestService,
@@ -29,7 +29,11 @@ from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 
-from .ordinary_catalog_support import CatalogProvider, make_metadata
+from .ordinary_catalog_support import (
+    CatalogProvider,
+    catalog_runtime_builder,
+    make_metadata,
+)
 
 _EXPECTED_MARKET_HASH = (
     "3d4383741997e61203b384ed755c06d8e05df64ea09d66af1cc36230d32b2ff1"
@@ -80,7 +84,7 @@ def _make_record(default_order_type: OrderType) -> StrategySpecRecord:
     )
 
 
-def _build_manifest_from_record(record: StrategySpecRecord) -> RunManifest:
+def _build_manifest_from_record(record: StrategySpecRecord, root) -> RunManifest:
     catalog_service = MagicMock(spec=StrategyCatalogService)
     catalog_service.get_spec.return_value = record
     strategy_builder = StrategyRuntimeBuilder(catalog_service=catalog_service)
@@ -90,7 +94,8 @@ def _build_manifest_from_record(record: StrategySpecRecord) -> RunManifest:
         "ticker": "510300",
         "exchange": "XSHG",
     }
-    runtime_builder = BacktestRuntimeBuilder(
+    runtime_builder = catalog_runtime_builder(
+        root,
         strategy_runtime_builder=strategy_builder,
         metadata_service=metadata_service,
         data_provider=CatalogProvider(),
@@ -133,10 +138,14 @@ def _build_manifest_from_record(record: StrategySpecRecord) -> RunManifest:
     return manifest
 
 
-def test_default_order_type_changes_real_catalog_to_manifest_digest() -> None:
+def test_default_order_type_changes_real_catalog_to_manifest_digest(tmp_path) -> None:
     """Record→adapter/runtime→service→engine→manifest 保留固定真实 digest。"""
-    market_manifest = _build_manifest_from_record(_make_record(OrderType.MARKET))
-    limit_manifest = _build_manifest_from_record(_make_record(OrderType.LIMIT))
+    market_manifest = _build_manifest_from_record(
+        _make_record(OrderType.MARKET), tmp_path / "market"
+    )
+    limit_manifest = _build_manifest_from_record(
+        _make_record(OrderType.LIMIT), tmp_path / "limit"
+    )
 
     assert market_manifest.spec_hash == _EXPECTED_MARKET_HASH
     assert limit_manifest.spec_hash == _EXPECTED_LIMIT_HASH

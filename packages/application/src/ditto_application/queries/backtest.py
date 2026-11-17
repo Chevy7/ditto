@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import orjson
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_strategy.models import ArtifactKind
 from ditto_strategy.runs.models import StrategyRunRecord
@@ -122,6 +123,7 @@ class BacktestQueryFacade:
         artifact_service: StrategyArtifactService,
         artifact_reader: BacktestArtifactReaderProtocol,
         market: MarketQueryFacade | None = None,
+        canonical_data: CanonicalDataService | None = None,
     ) -> None:
         self._trade_facade = trade_facade
         self._run_model = run_model
@@ -129,6 +131,7 @@ class BacktestQueryFacade:
         self._artifact_service = artifact_service
         self._artifact_reader = artifact_reader
         self._market = market
+        self._canonical_data = canonical_data
 
     # ------------------------------------------------------------------
     # 运行记录查询
@@ -171,7 +174,27 @@ class BacktestQueryFacade:
         config = cast("dict[str, object]", decoded)
         historical = config.get("historical_reconstruction") is True
         evidence = self._artifact_service.get_artifact(f"{run_id}:historical_inputs")
-        metadata = evidence.metadata if evidence is not None else {}
+        metadata = dict(evidence.metadata) if evidence is not None else {}
+        version_id = metadata.get("data_version_id")
+        if isinstance(version_id, str):
+            try:
+                if self._canonical_data is None:
+                    raise ValueError("canonical version status unavailable")
+                self._canonical_data.assert_usable(version_id)
+            except ValueError as exc:
+                limitations = metadata.get("limitations", [])
+                metadata.update(
+                    input_status="restricted",
+                    reason=str(exc),
+                    limitations=[
+                        *(
+                            cast(list[object], limitations)
+                            if isinstance(limitations, list)
+                            else []
+                        ),
+                        str(exc),
+                    ],
+                )
         participation = self._artifact_service.get_artifact(
             f"{run_id}:daily_participation"
         )

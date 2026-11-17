@@ -192,6 +192,7 @@ class CanonicalDataService:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise ValueError("canonical publication already in progress") from exc
+            self._initialize_catalog()
             datasets, inputs = build()
             if not datasets:
                 raise ValueError("publication requires datasets")
@@ -306,7 +307,8 @@ class CanonicalDataService:
             files=tuple(files),
         )
 
-    def _register(self, version_id: str, fingerprint: str, scope_key: str) -> None:
+    def _initialize_catalog(self) -> None:
+        """Recover an interrupted first registration while holding the writer lock."""
         connection = sqlite3.connect(self.root / "catalog.sqlite")
         try:
             with connection:
@@ -320,6 +322,14 @@ class CanonicalDataService:
                     + "(scope_key TEXT PRIMARY KEY, "
                     + "version_id TEXT NOT NULL REFERENCES versions(id))"
                 )
+        finally:
+            connection.close()
+        _sync_directory(self.root)
+
+    def _register(self, version_id: str, fingerprint: str, scope_key: str) -> None:
+        connection = sqlite3.connect(self.root / "catalog.sqlite")
+        try:
+            with connection:
                 connection.execute(
                     "INSERT OR IGNORE INTO versions(id, build_fingerprint) "
                     + "VALUES (?, ?)",

@@ -5,3 +5,8 @@ breaks:
     approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
     added: '2026-11-17'
     note: local-035 replaces the unbounded participation array with a summary and explicit identity-bound pages; user approved removal without legacy compatibility.
+  - id: response-property-enum-value-added
+    fingerprint: 8b518c3bdf24
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Saved requests expose current canonical version restrictions; the same change updates the typed Web consumer, without legacy compatibility.
