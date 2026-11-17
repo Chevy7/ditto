@@ -46,6 +46,7 @@ class HistoryPreparationRequest:
     end: str
     trading_from: str
     include_fundamentals: bool = False
+    include_classification: bool = False
     benchmark: dict[str, InstrumentId] | None = None
 
 
@@ -173,6 +174,7 @@ class PrepareCanonicalHistory:
                 financial_datasets=("income_statement", "balance_sheet")
                 if request.include_fundamentals
                 else (),
+                include_classification=request.include_classification,
                 alias_ticker_ids={
                     ticker: InstrumentId(iid)
                     for ticker, iid, _ in aliases

@@ -198,6 +198,7 @@ class HistoryFreezeRequest:
     benchmark: dict[str, InstrumentId] | None = None
     calendar_end: str | None = None
     financial_datasets: tuple[str, ...] = ()
+    include_classification: bool = False
     alias_ticker_ids: dict[str, InstrumentId] | None = None
     primary_tickers: frozenset[str] | None = None
 
@@ -396,11 +397,18 @@ class FrozenHistoryProvider:
             name: CanonicalDataset(
                 frame=frame,
                 date_column="knowledge_date"
-                if name in _FINANCIAL_DATASETS
+                if name in {*_FINANCIAL_DATASETS, "industry_mapping"}
                 else "effective_from"
                 if name == "etf_reference"
                 else "trade_date",
-                key_columns=("instrument_id", "report_date", "knowledge_date")
+                key_columns=(
+                    "instrument_id",
+                    "industry_id",
+                    "industry_date",
+                    "knowledge_date",
+                )
+                if name == "industry_mapping"
+                else ("instrument_id", "report_date", "knowledge_date")
                 if name in _FINANCIAL_DATASETS
                 else ("instrument_id", "field", "effective_from")
                 if name == "etf_reference"
@@ -815,11 +823,13 @@ class FrozenHistoryProvider:
             datasets.append("index_daily")
         if request.financial_datasets:
             datasets.extend(request.financial_datasets)
+        if request.include_classification:
+            datasets.append("industry_mapping")
         for dataset in datasets:
             # Disclosures can precede warmup; execution already contains proved anchors.
             first = (
                 None
-                if dataset in _FINANCIAL_DATASETS
+                if dataset in {*_FINANCIAL_DATASETS, "industry_mapping"}
                 else date.fromisoformat(request.start)
             )
             self._frames[dataset] = self._load_publication(
@@ -879,8 +889,76 @@ class FrozenHistoryProvider:
                     f"missing retained {dataset}: no disclosures frozen for "
                     + f"{sorted(scope)} ..{request.end}"
                 )
+        if request.include_classification:
+            self._frames["industry_mapping"] = self._freeze_classification(request)
         if request.asset_class == "stock":
             self._freeze_suspension_anchors(request.start)
+
+    def _freeze_classification(self, request: HistoryFreezeRequest) -> pl.DataFrame:
+        """Keep first-level SW observations, including each known interval revision."""
+        candidates = self._dataset_candidates(
+            "industry_mapping",
+            request.ticker_ids,
+            start=None,
+            end=self.frozen_at.date().isoformat(),
+        )
+        frames: list[pl.DataFrame] = []
+        keys = ["instrument_id", "industry_id", "industry_date", "knowledge_date"]
+        required = {
+            *keys,
+            "effective_to",
+            "industry_level",
+            "classification_version",
+            "source",
+        }
+        for snapshot in sorted(
+            candidates, key=lambda item: (observed_at(item), item.snapshot_id)
+        ):
+            frame = self._read_verified_snapshot(snapshot)
+            missing = required - set(frame.columns)
+            if missing:
+                raise AppBuilderError(
+                    f"industry_mapping retained payload lacks {sorted(missing)}"
+                )
+            frame = (
+                frame.with_columns(
+                    pl.col("industry_date", "effective_to", "knowledge_date").cast(
+                        pl.Date
+                    ),
+                )
+                .filter(
+                    (pl.col("industry_level") == 1)
+                    & (pl.col("classification_version") == "SW2021")
+                    & (pl.col("source") == "sw")
+                    & pl.col("instrument_id").is_in(sorted(request.ticker_ids))
+                    & (pl.col("knowledge_date") <= date.fromisoformat(request.end))
+                )
+                .with_columns(
+                    pl.col("instrument_id").alias("source_ticker"),
+                    pl.col("instrument_id").replace_strict(
+                        {
+                            ticker: int(iid)
+                            for ticker, iid in request.ticker_ids.items()
+                        },
+                        return_dtype=pl.Int64,
+                    ),
+                    pl.lit(snapshot.snapshot_id).alias("source_snapshot_id"),
+                )
+            )
+            frames.append(frame)
+        if not frames or not any(frame.height for frame in frames):
+            raise AppBuilderError(
+                "missing retained industry_mapping disclosures; prepare data first"
+            )
+        return (
+            pl.concat(frames, how="diagonal_relaxed")
+            .unique(
+                keys,
+                keep="last",
+                maintain_order=True,
+            )
+            .sort(keys)
+        )
 
     def _freeze_suspension_anchors(self, start: str) -> None:
         """Retain a past quote for halts already in progress at the warmup start."""
@@ -1795,6 +1873,53 @@ class FrozenHistoryProvider:
             .head(1)
             .collect()
         )
+
+    def classification_snapshot(
+        self, instrument_ids: Sequence[InstrumentId], asof: date
+    ) -> pl.DataFrame:
+        """Choose a known revision before testing its half-open effective interval."""
+        if "industry_mapping" not in self._frames:
+            raise AppBuilderError(
+                "missing published industry_mapping; prepare data first"
+            )
+        visible = (
+            self._frame_view("industry_mapping")
+            .filter(
+                pl.col("instrument_id").is_in(instrument_ids)
+                & (pl.col("knowledge_date") <= asof)
+            )
+            .sort("knowledge_date")
+            .unique(["instrument_id", "industry_id", "industry_date"], keep="last")
+            .filter(
+                (pl.col("industry_date") <= asof)
+                & (pl.col("effective_to").is_null() | (pl.col("effective_to") > asof))
+            )
+            .select("instrument_id", pl.col("industry_id").alias("sector_id"))
+            .collect()
+        )
+        if visible["instrument_id"].n_unique() != visible.height:
+            raise AppBuilderError(f"ambiguous classification at {asof}")
+        missing = set(map(int, instrument_ids)) - set(visible["instrument_id"])
+        if missing:
+            raise AppBuilderError(
+                f"missing classification at {asof}: {sorted(missing)[:5]}"
+            )
+        return visible
+
+    def validate_classification(
+        self, participation: pl.DataFrame, *, start: str, lag: int
+    ) -> None:
+        """Reject decisions without a visible classification before execution."""
+        eligible = participation.filter(
+            (pl.col("trade_date") >= start) & (pl.col("status") == "eligible")
+        )
+        # ponytail: one batched query per session; materialize intervals if profiles
+        # show classification preflight dominates a large sector-dependent run.
+        for (day,), frame in eligible.partition_by("trade_date", as_dict=True).items():
+            self.classification_snapshot(
+                tuple(InstrumentId(iid) for iid in frame["instrument_id"]),
+                date.fromisoformat(str(day)) - timedelta(days=lag),
+            )
 
     def financial_snapshot(
         self, instrument_ids: Sequence[InstrumentId], asof: date

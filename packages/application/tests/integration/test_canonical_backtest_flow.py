@@ -361,3 +361,150 @@ def test_publication_real_trades_and_restart(tmp_path, historical, benchmark, re
         assert reports[0].nav_series == reports[1].nav_series
     finally:
         pool.close()
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize("industry", ["visible", "future", "absent"])
+def test_published_industry_reaches_real_neutralization(tmp_path, industry):
+    """Source disclosure dates survive publication and guard the actual consumer."""
+    from ditto_strategy.alpha.templates.stock_selection_trend_stages import (
+        MultiFactorSignalStage,
+    )
+
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    client = SQLiteClient(pool)
+    try:
+        frames = _frames()
+        if industry != "absent":
+            frames["industry_mapping"] = pl.DataFrame(
+                {
+                    "instrument_id": ["000001.SZ"] * 3,
+                    "industry_id": ["801010.SI", "801010.SI", "801020.SI"],
+                    "industry_date": [date(2010, 1, 1)] * 2 + [date(2014, 10, 16)],
+                    "effective_to": [None, date(2014, 10, 16), None],
+                    "knowledge_date": [
+                        date(2014, 10, 10),
+                        date(2014, 10, 16),
+                        date(2014, 10, 16),
+                    ],
+                    "industry_level": [1] * 3,
+                    "classification_version": ["SW2021"] * 3,
+                    "source": ["sw"] * 3,
+                }
+            )
+            if industry == "future":
+                frames["industry_mapping"] = (
+                    frames["industry_mapping"]
+                    .with_columns(pl.lit(date(2014, 10, 16)).alias("knowledge_date"))
+                    .tail(2)
+                )
+        snapshots = _retain(client, tmp_path, frames)
+        metadata = make_metadata("stock")
+        metadata.universe.get_constituent_history.return_value = [
+            {
+                "instrument_id": 1000001,
+                "effective_from": "2010-01-01",
+                "effective_to": None,
+            }
+        ]
+        metadata.instrument.get_ticker_aliases.return_value = [
+            ("000001.SZ", 1000001, True)
+        ]
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        prepare = PrepareCanonicalHistory(
+            metadata,
+            snapshots,
+            canonical,
+            DataSourceSettings(),
+            FreezeScratchLayout(tmp_path / "scratch"),
+            ResearchExecutionSettings(
+                code_version="a" * 40, environment_lock_hash="b" * 64
+            ),
+        )
+        prepare.run(
+            HistoryPreparationRequest(
+                "cn_stock",
+                "stock",
+                "2014-09-01",
+                "2014-10-24",
+                "2014-10-13",
+                include_classification=industry != "absent",
+            )
+        )
+        spec = replace(
+            runtime_support._make_strategy_spec(
+                asset_class="stock", template="stock_selection", universe="cn_stock"
+            ),
+            benchmark=None,
+            params={},
+        )
+        strategy = replace(
+            runtime_support._make_published_strategy_runtime(spec, version=1),
+            pipeline=StrategyPipeline(
+                (MultiFactorSignalStage(neutralize_by="sector_id"), _HoldHalf())
+            ),
+            compiled_expressions=FactorBridge().compile_and_validate(
+                expressions=("close",), weights=(1.0,)
+            ),
+        )
+        builder = MagicMock()
+        builder.build_published_runtime.return_value = strategy
+        metadata.instrument.get_stock_industry.side_effect = AssertionError(
+            "mutable industry read"
+        )
+        writer = SQLiteStrategyArtifactWriter(pool)
+        writer.init_schema()
+        artifacts = StrategyArtifactService(SQLiteStrategyArtifactReader(pool), writer)
+        runtime_builder = BacktestRuntimeBuilder(
+            strategy_runtime_builder=builder,
+            metadata_service=metadata,
+            canonical_data=CanonicalDataService(canonical.root),
+            artifact_service=artifacts,
+            evidence_layout=ArtifactFileLayout(tmp_path / "evidence"),
+        )
+        config = BacktestCatalogRequestConfig(
+            strategy_id=spec.strategy_id,
+            run_id="industry",
+            start_date="2014-10-13",
+            end_date="2014-10-17",
+            initial_cash=100_000,
+        )
+        if industry != "visible":
+            with pytest.raises(
+                (ValueError, AppBuilderError), match=r"industry_mapping|classification"
+            ):
+                runtime_builder.build_published_runtime(config=config)
+            return
+        runtime = runtime_builder.build_published_runtime(config=config)
+        iid = InstrumentId(1000001)
+        assert (
+            runtime.data_feed.get_classification_snapshot([iid], date(2014, 10, 15))[
+                "sector_id"
+            ].item()
+            == "801010.SI"
+        )
+        assert (
+            runtime.data_feed.get_classification_snapshot([iid], date(2014, 10, 16))[
+                "sector_id"
+            ].item()
+            == "801020.SI"
+        )
+        report = BacktestService(
+            runtime.config,
+            runtime.pipeline,
+            runtime.planner,
+            runtime.brokerage,
+            runtime.pre_trade_check,
+            runtime.data_feed,
+            BacktestServiceOptions(
+                fee_model=runtime.fee_model,
+                slippage_model=runtime.slippage_model,
+                rule_provider=runtime.rule_provider,
+                compiled_expressions=runtime.compiled_expressions,
+                validate_inputs=runtime.validate_inputs,
+            ),
+        ).run()
+        assert report.fill_log
+    finally:
+        pool.close()

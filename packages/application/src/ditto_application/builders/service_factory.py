@@ -314,6 +314,15 @@ def _financial_dependencies(compiled: CompiledExpressions | None) -> tuple[str, 
     )
 
 
+def _requires_classification(runtime: PublishedStrategyRuntime) -> bool:
+    """Only actual industry consumers require a published classification input."""
+    return "industry_mapping" in runtime.spec.required_datasets or any(
+        getattr(stage, "neutralize_by", None) == "sector_id"
+        or getattr(stage, "sector_column", None) == "sector_id"
+        for stage in runtime.pipeline.stages
+    )
+
+
 def _data_window_start(computed: str) -> str:
     """票 local-043: lookback 回推不得早于数据基线(2013 纯 lookback)。"""
     return max(computed, BACKTEST_DATA_BASELINE)
@@ -993,6 +1002,7 @@ class BacktestRuntimeBuilder:
                 financial_datasets=_financial_dependencies(
                     runtime.compiled_expressions
                 ),
+                include_classification=_requires_classification(runtime),
             )
         )
         historical_provider.freeze_cash_dividends(
@@ -1126,10 +1136,12 @@ class BacktestRuntimeBuilder:
             if _financial_dependencies(runtime.compiled_expressions)
             else None
         )
-        # 分类快照闭包:注入 DataFeed 数据通道,供 sector_id 列(stock_sector_rotation
-        # 结构列校验 + 因子中性化 neutralize_by="sector_id")使用。industry 数据未进
-        # catalog maturity,无需 allow_experimental_data gate。
         classification_snapshot_fn = None
+        if _requires_classification(runtime):
+            historical_provider.validate_classification(
+                participation, start=config.start_date, lag=config.knowledge_lag_days
+            )
+            classification_snapshot_fn = historical_provider.classification_snapshot
         snapshot_providers = SnapshotProviders(
             fundamental=fundamental_snapshot_fn,
             classification=classification_snapshot_fn,
