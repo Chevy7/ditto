@@ -67,5 +67,51 @@
     "concurrent_validation_load": true,
     "configuration": "DITTO_CONFIG_ROOT=worktree; development rules and source configuration loaded.",
     "source_update": "Six missing historical dividend scopes ingested in isolated clone only; 215 retained rows verified."
+  },
+  {
+    "code": "2ec4ecde1c65c5c0be9e33c683d21af737cd9d17",
+    "request": {
+      "universe": "csi_a_share",
+      "asset_class": "stock",
+      "start": "2013-01-01",
+      "end": "2026-11-06",
+      "trading_from": "2014-01-01",
+      "include_fundamentals": false,
+      "include_classification": false,
+      "benchmark": null
+    },
+    "cache": "OS cache uncontrolled",
+    "profiled": true,
+    "error": "AppBuilderError: duplicate bars rows: [{'instrument_id': 1001791, 'trade_date': datetime.date(2018, 12, 12)}, {'instrument_id': 1001791, 'trade_date': datetime.date(2021, 8, 18)}, {'instrument_id': 1001791, 'trade_date': datetime.date(2015, 8, 17)}, {'instrument_id': 1000031, 'trade_date': datetime.date(2014, 6, 3)}, {'instrument_id': 1001791, 'trade_date': datetime.date(2022, 9, 8)}, {'instrument_id': 1001791, 'trade_date': datetime.date(2015, 8, 3)}, {'instrument_id': 1000016, 'trade_date': datetime.date(2017, 10, 9)}, {'instrument_id': 1001791, 'trade_date': datetime.date(2016, 10, 13)}, {'instrument_id': 1001791, 'trade_date': datetime.date(2023, 12, 18)}, {'instrument_id': 1000016, 'trade_date': datetime.date(2014, 7, 3)}]",
+    "elapsed_s": 150.95008666696958,
+    "max_rss_bytes": 6000607232,
+    "os_inblock": 0,
+    "os_oublock": 0,
+    "status": "refused_no_publication",
+    "concurrent_validation_load": true,
+    "configuration": "Development config_root is repository root; isolated copied metadata and provider payloads."
+  },
+  {
+    "code": "98020175e8c8ee75814e71cf07598ca275c5f97e",
+    "request": {
+      "universe": "csi_a_share",
+      "asset_class": "stock",
+      "start": "2013-01-01",
+      "end": "2026-11-06",
+      "trading_from": "2014-01-01",
+      "include_fundamentals": false,
+      "include_classification": false,
+      "benchmark": null
+    },
+    "cache": "OS cache uncontrolled",
+    "profiled": true,
+    "error": "AppBuilderError: cash dividend exceeds retained suspension valuation",
+    "elapsed_s": 151.43547362508252,
+    "max_rss_bytes": 5180932096,
+    "os_inblock": 0,
+    "os_oublock": 0,
+    "status": "refused_no_publication",
+    "concurrent_validation_load": true,
+    "configuration": "Development config_root is repository root; isolated copied metadata and provider payloads."
   }
 ]

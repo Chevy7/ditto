@@ -71,21 +71,68 @@ def cash_adjusted_suspension_marks(
     bars: pl.DataFrame, events: tuple[tuple[int, date, float, float], ...]
 ) -> pl.DataFrame:
     """Deduct known cash rights from carried cum-dividend quotes, never signal bars."""
-    for instrument, ex_date, gross, shares in sorted(events, key=lambda e: e[1]):
-        applies = (
-            pl.col("is_valuation_only")
-            & (pl.col("instrument_id") == instrument)
-            & (pl.col("valuation_date") < ex_date)
-            & (pl.col("trade_date") >= ex_date)
+    if events and bars.filter(pl.col("is_valuation_only").fill_null(False)).height:
+        keys = ["instrument_id", "valuation_date"]
+        valuation = pl.col("is_valuation_only").fill_null(False)
+        indexed = bars.with_row_index("_valuation_row")
+        marks = indexed.filter(valuation)
+        intervals = marks.group_by(keys).agg(
+            pl.col("trade_date").max().alias("_last_mark")
         )
-        bars = bars.with_columns(
-            pl.when(applies)
-            .then((pl.col(column) - gross) / (1 + shares))
-            .otherwise(pl.col(column))
-            .alias(column)
-            for column in ("open", "high", "low", "close", "pre_close")
+        changes = (
+            pl.DataFrame(
+                events,
+                schema={
+                    "instrument_id": pl.Int64,
+                    "_ex_date": pl.Date,
+                    "_cash": pl.Float64,
+                    "_shares": pl.Float64,
+                },
+                orient="row",
+            )
+            .with_row_index("_event")
+            .join(intervals, on="instrument_id")
+            .filter(
+                (pl.col("_ex_date") > pl.col("valuation_date"))
+                & (pl.col("_ex_date") <= pl.col("_last_mark"))
+            )
+            .sort("_ex_date", "_event")
+            .with_columns((1 + pl.col("_shares")).cum_prod().over(keys).alias("_ratio"))
+            .with_columns(
+                (pl.col("_cash") * pl.col("_ratio") / (1 + pl.col("_shares")))
+                .cum_sum()
+                .over(keys)
+                .alias("_deduction")
+            )
+            .select(*keys, "_ex_date", "_ratio", "_deduction")
+            .unique(subset=[*keys, "_ex_date"], keep="last", maintain_order=True)
+            .sort("_ex_date")
         )
-    if bars.filter(pl.col("close") <= 0).height:
+        # Composition of (price - cash) / (1 + shares), reset at each real
+        # quote anchor. Backward joins cannot apply a future ex event.
+        marks = (
+            marks.sort("trade_date")
+            .join_asof(
+                changes,
+                left_on="trade_date",
+                right_on="_ex_date",
+                by=keys,
+                check_sortedness=False,
+            )
+            .with_columns(
+                (
+                    (pl.col(column) - pl.col("_deduction").fill_null(0))
+                    / pl.col("_ratio").fill_null(1)
+                ).alias(column)
+                for column in ("open", "high", "low", "close", "pre_close")
+            )
+        )
+        bars = (
+            pl.concat([indexed.filter(~valuation), marks.select(indexed.columns)])
+            .sort("_valuation_row")
+            .drop("_valuation_row")
+        )
+    if bars.filter((pl.col("close") <= 0) | ~pl.col("close").is_finite()).height:
         raise ValueError("cash dividend exceeds retained suspension valuation")
     return bars
 

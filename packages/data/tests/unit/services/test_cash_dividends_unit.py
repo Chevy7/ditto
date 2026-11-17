@@ -14,6 +14,7 @@ from ditto_data.services.cash_dividends import (
     cash_adjusted_suspension_marks,
     implemented_cash_dividends,
 )
+from polars.testing import assert_frame_equal
 
 
 def test_dividend_amount_rulings_keep_adjudicated_variants():
@@ -682,6 +683,63 @@ def test_suspended_quote_is_adjusted_only_from_the_confirmed_ex_date():
     result = cash_adjusted_suspension_marks(bars, ((1, date(2020, 6, 3), 1, 0),))
     assert result["close"].to_list() == [10, 9, 9]
     assert result["valuation_date"].to_list() == bars["valuation_date"].to_list()
+
+
+@pytest.mark.pit
+def test_carried_dividends_compound_per_anchor_without_per_event_rescans(monkeypatch):
+    from datetime import timedelta
+
+    first = date(2020, 1, 1)
+    events = (
+        *(
+            (iid, first + timedelta(days=day), 0.01, 0.001)
+            for iid in (1, 2)
+            for day in range(2, 34)
+        ),
+        (1, first + timedelta(days=20), 0.3, 0.1),
+    )
+    rows = [
+        {
+            "instrument_id": iid,
+            "trade_date": first + timedelta(days=day),
+            "valuation_date": first + timedelta(days=day // 10 * 10),
+            "is_valuation_only": day % 7 != 0,
+            "source_snapshot_id": f"retained:{iid}",
+            **dict.fromkeys(("open", "high", "low", "close", "pre_close"), 20.0),
+        }
+        for iid in (1, 2, 3)
+        for day in range(1, 40)
+    ][::-1]
+    bars = pl.DataFrame(rows)
+    expected = []
+    for row in rows:
+        price = 20.0
+        for iid, ex, gross, shares in sorted(events, key=lambda event: event[1]):
+            if (
+                row["is_valuation_only"]
+                and row["instrument_id"] == iid
+                and row["valuation_date"] < ex <= row["trade_date"]
+            ):
+                price = (price - gross) / (1 + shares)
+        expected.append(
+            {
+                **row,
+                **dict.fromkeys(("open", "high", "low", "close", "pre_close"), price),
+            }
+        )
+    collect = pl.LazyFrame.collect
+    calls = 0
+
+    def counted(frame, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return collect(frame, *args, **kwargs)
+
+    monkeypatch.setattr(pl.LazyFrame, "collect", counted)
+    result = cash_adjusted_suspension_marks(bars, events)
+    # Fixed query work, rather than scanning the complete bar table per event.
+    assert calls <= 30
+    assert_frame_equal(result, pl.DataFrame(expected), rel_tol=1e-12, abs_tol=1e-12)
 
 
 @pytest.mark.pit
