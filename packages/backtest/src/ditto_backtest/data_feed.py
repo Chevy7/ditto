@@ -31,6 +31,7 @@ __all__ = [
     "ProviderBackedDataFeed",
     "Slice",
     "SnapshotProviders",
+    "validate_quote_prices",
 ]
 
 _SOURCE_SNAPSHOT_ID_COLUMN = "source_snapshot_id"
@@ -270,6 +271,25 @@ def _aggregate_source_snapshot_ids_by_instrument(
     return result
 
 
+def validate_quote_prices(frame: pl.DataFrame) -> None:
+    """Reject non-positive or non-finite quotes in execution and real warmup."""
+    bad = frame.filter(
+        pl.any_horizontal(
+            [
+                pl.col(column).is_null()
+                | ~pl.col(column).is_finite()
+                | (pl.col(column) <= 0)
+                for column in ("open", "high", "low", "close")
+            ]
+        )
+    )
+    if not bad.is_empty():
+        raise ValueError(
+            "invalid OHLC: "
+            + str(bad.select("instrument_id", "trade_date").head(10).to_dicts())
+        )
+
+
 def _validate_input_rows(frame: pl.DataFrame, expected: list[tuple[int, str]]) -> None:
     """Check required actual quotes without inventing missing trading prices."""
     expected_frame = pl.DataFrame(
@@ -295,21 +315,7 @@ def _validate_input_rows(frame: pl.DataFrame, expected: list[tuple[int, str]]) -
     relevant = actual.join(
         expected_frame, on=["instrument_id", "trade_date"], how="semi"
     )
-    bad = relevant.filter(
-        pl.any_horizontal(
-            [
-                pl.col(column).is_null()
-                | ~pl.col(column).is_finite()
-                | (pl.col(column) <= 0)
-                for column in ("open", "high", "low", "close")
-            ]
-        )
-    )
-    if not bad.is_empty():
-        raise ValueError(
-            "invalid OHLC: "
-            + str(bad.select("instrument_id", "trade_date").head(10).to_dicts())
-        )
+    validate_quote_prices(relevant)
     if (
         _SOURCE_SNAPSHOT_ID_COLUMN not in relevant.columns
         or relevant[_SOURCE_SNAPSHOT_ID_COLUMN].null_count()

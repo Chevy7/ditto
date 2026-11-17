@@ -265,6 +265,14 @@ def _carried_dividend_frames(missing_baseline, conflicting_print, warmup_gap):
         frames["stock_status"] = frames["stock_status"].filter(
             pl.col("trade_date") != date(2014, 9, 24)
         )
+    elif warmup_gap in {"zero", "nan"}:
+        frames["stock_daily"] = frames["stock_daily"].with_columns(
+            pl.when(pl.col("trade_date") == date(2014, 9, 17))
+            .then(0.0 if warmup_gap == "zero" else float("nan"))
+            .otherwise(pl.col(column))
+            .alias(column)
+            for column in ("open", "high", "low", "close")
+        )
     frames["adj_factor"] = frames["adj_factor"].with_columns(
         pl.when(after_ex).then(10 / 9).otherwise(1.0).alias("adj_factor")
     )
@@ -296,6 +304,8 @@ def _carried_dividend_frames(missing_baseline, conflicting_print, warmup_gap):
         (False, True, None),
         (False, False, "quote"),
         (False, False, "status"),
+        (False, False, "zero"),
+        (False, False, "nan"),
     ],
 )
 def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
@@ -343,9 +353,12 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
             return
         if warmup_gap is not None:
             day = 17 if warmup_gap == "quote" else 24
-            with pytest.raises(
-                AppBuilderError, match=rf"lacks required quotes.*2014, 9, {day}"
-            ):
+            reason = (
+                r"invalid OHLC.*2014, 9, 17"
+                if warmup_gap in {"zero", "nan"}
+                else rf"lacks required quotes.*2014, 9, {day}"
+            )
+            with pytest.raises(AppBuilderError, match=reason):
                 prepare.run(request)
             return
         version = prepare.run(request)

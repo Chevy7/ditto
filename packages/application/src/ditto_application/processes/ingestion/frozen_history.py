@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Literal, Self, cast
 
 import polars as pl
+from ditto_backtest.data_feed import validate_quote_prices
 from ditto_backtest.provenance import aggregate_source_snapshot_id
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
@@ -1602,6 +1603,10 @@ class FrozenHistoryProvider:
     ) -> None:
         """Only verified warmup halts may lack both a trade and an execution mark."""
         keys = ["instrument_id", "trade_date"]
+        try:
+            validate_quote_prices(bars.join(expected, on=keys, how="semi"))
+        except ValueError as exc:
+            raise AppBuilderError(str(exc)) from exc
         missing = expected.join(bars.select(keys), on=keys, how="anti")
         if self._asset_class == "stock" and missing.height:
             halts = (

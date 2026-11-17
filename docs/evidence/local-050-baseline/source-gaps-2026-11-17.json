@@ -1,0 +1,315 @@
+{
+  "scope": {
+    "universe": "csi_a_share",
+    "warmup": "2013-01-01..2013-12-31",
+    "execution": "2014-01-01..2026-11-06"
+  },
+  "code": "409e8ae3ce98e8faae165bbb2e31fb32d138fc79",
+  "adjustment_factors": {
+    "missing_cells": 78,
+    "instruments": 15,
+    "all_valuation_only": true,
+    "ticker_refetch": "15 exact requests completed; no missing cell supplied",
+    "date_refetch": "14 exact full-market day requests completed; no missing cell supplied",
+    "source_document": "https://tushare.pro/document/2?doc_id=28",
+    "policy": "No invented factors, forward fill, or weakened publication gate."
+  },
+  "warmup": {
+    "missing_before_halt_exemption": 23406,
+    "confirmed_halts": 21875,
+    "unproven_missing": 1531,
+    "unproven_status_false": 1219,
+    "unproven_status_absent": 312,
+    "instruments": [
+      {
+        "instrument_id": 1005655,
+        "start": "2013-01-04",
+        "end": "2013-12-31",
+        "len": 238,
+        "is_suspended": [
+          null,
+          false
+        ],
+        "ticker": "000693",
+        "exchange": "SZSE",
+        "list_date": "1997-02-26",
+        "delist_date": "2019-07-09"
+      },
+      {
+        "instrument_id": 1000253,
+        "start": "2013-05-08",
+        "end": "2013-12-31",
+        "len": 160,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "000751",
+        "exchange": "SZSE",
+        "list_date": "1997-06-26",
+        "delist_date": null
+      },
+      {
+        "instrument_id": 1005699,
+        "start": "2013-05-14",
+        "end": "2013-12-31",
+        "len": 156,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "600087",
+        "exchange": "SSE",
+        "list_date": "1997-06-12",
+        "delist_date": "2014-06-05"
+      },
+      {
+        "instrument_id": 1005739,
+        "start": "2013-05-14",
+        "end": "2013-12-31",
+        "len": 156,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "600385",
+        "exchange": "SSE",
+        "list_date": "2001-07-23",
+        "delist_date": "2022-07-07"
+      },
+      {
+        "instrument_id": 1000122,
+        "start": "2013-01-04",
+        "end": "2013-07-25",
+        "len": 132,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "000545",
+        "exchange": "SZSE",
+        "list_date": "1993-12-15",
+        "delist_date": null
+      },
+      {
+        "instrument_id": 1000925,
+        "start": "2013-01-04",
+        "end": "2013-07-04",
+        "len": 117,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "600698",
+        "exchange": "SSE",
+        "list_date": "1993-12-06",
+        "delist_date": null
+      },
+      {
+        "instrument_id": 1000211,
+        "start": "2013-01-04",
+        "end": "2013-04-25",
+        "len": 73,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "000688",
+        "exchange": "SZSE",
+        "list_date": "1997-01-20",
+        "delist_date": null
+      },
+      {
+        "instrument_id": 1000200,
+        "start": "2013-01-04",
+        "end": "2013-04-25",
+        "len": 73,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "000672",
+        "exchange": "SZSE",
+        "list_date": "1996-12-18",
+        "delist_date": null
+      },
+      {
+        "instrument_id": 1000299,
+        "start": "2013-01-04",
+        "end": "2013-04-25",
+        "len": 73,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "000820",
+        "exchange": "SZSE",
+        "list_date": "1998-06-30",
+        "delist_date": null
+      },
+      {
+        "instrument_id": 1005666,
+        "start": "2013-01-04",
+        "end": "2013-03-26",
+        "len": 53,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "000805",
+        "exchange": "SZSE",
+        "list_date": "1998-05-29",
+        "delist_date": "2013-03-27"
+      },
+      {
+        "instrument_id": 1005665,
+        "start": "2013-01-04",
+        "end": "2013-02-07",
+        "len": 25,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "000787",
+        "exchange": "SZSE",
+        "list_date": "1997-06-26",
+        "delist_date": "2013-02-08"
+      },
+      {
+        "instrument_id": 1000199,
+        "start": "2013-01-04",
+        "end": "2013-02-07",
+        "len": 25,
+        "is_suspended": [
+          null
+        ],
+        "ticker": "000670",
+        "exchange": "SZSE",
+        "list_date": "1996-12-17",
+        "delist_date": null
+      },
+      {
+        "instrument_id": 1000810,
+        "start": "2013-01-04",
+        "end": "2013-02-07",
+        "len": 25,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "600556",
+        "exchange": "SSE",
+        "list_date": "2001-08-07",
+        "delist_date": null
+      },
+      {
+        "instrument_id": 1005642,
+        "start": "2013-01-04",
+        "end": "2013-02-07",
+        "len": 25,
+        "is_suspended": [
+          null
+        ],
+        "ticker": "000622",
+        "exchange": "SZSE",
+        "list_date": "1996-11-07",
+        "delist_date": "2025-07-16"
+      },
+      {
+        "instrument_id": 1000206,
+        "start": "2013-01-04",
+        "end": "2013-02-07",
+        "len": 25,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "000681",
+        "exchange": "SZSE",
+        "list_date": "1997-01-21",
+        "delist_date": null
+      },
+      {
+        "instrument_id": 1001025,
+        "start": "2013-01-04",
+        "end": "2013-02-07",
+        "len": 25,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "600817",
+        "exchange": "SSE",
+        "list_date": "1994-01-28",
+        "delist_date": null
+      },
+      {
+        "instrument_id": 1005604,
+        "start": "2013-01-04",
+        "end": "2013-02-07",
+        "len": 25,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "000038",
+        "exchange": "SZSE",
+        "list_date": "1994-08-08",
+        "delist_date": "2023-07-12"
+      },
+      {
+        "instrument_id": 1000087,
+        "start": "2013-01-04",
+        "end": "2013-02-07",
+        "len": 25,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "000498",
+        "exchange": "SZSE",
+        "list_date": "1997-06-09",
+        "delist_date": null
+      },
+      {
+        "instrument_id": 1000192,
+        "start": "2013-01-04",
+        "end": "2013-02-07",
+        "len": 25,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "000657",
+        "exchange": "SZSE",
+        "list_date": "1996-12-05",
+        "delist_date": null
+      },
+      {
+        "instrument_id": 1000308,
+        "start": "2013-01-04",
+        "end": "2013-02-07",
+        "len": 25,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "000831",
+        "exchange": "SZSE",
+        "list_date": "1998-09-11",
+        "delist_date": null
+      },
+      {
+        "instrument_id": 1000067,
+        "start": "2013-01-04",
+        "end": "2013-02-07",
+        "len": 25,
+        "is_suspended": [
+          null
+        ],
+        "ticker": "000403",
+        "exchange": "SZSE",
+        "list_date": "1996-06-28",
+        "delist_date": null
+      },
+      {
+        "instrument_id": 1000258,
+        "start": "2013-01-04",
+        "end": "2013-02-07",
+        "len": 25,
+        "is_suspended": [
+          false
+        ],
+        "ticker": "000757",
+        "exchange": "SZSE",
+        "list_date": "1997-06-27",
+        "delist_date": null
+      }
+    ],
+    "interpretation": "Historical listing suspensions and provider gaps need evidence; not automatically classified as missing trades or genuine halts."
+  },
+  "writes": "Isolated profile clone only; normal ingestion coordinator retains raw/normalized payloads and observations."
+}
