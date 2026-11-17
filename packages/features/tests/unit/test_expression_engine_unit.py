@@ -698,10 +698,10 @@ class TestPhase2NewOperators:
         )
         assert "value" in result.columns
         values = result["value"].to_list()
-        # Sector B has constant x=[5.0, 5.0], std=0, should return 0.0
-        assert values[2] == 0.0
-        assert values[3] == 0.0
-        # Sector A has x=[10,20,50,60] with non-zero std
+        # One B member per date has undefined sample standard deviation.
+        assert values[2] is None
+        assert values[3] is None
+        # Sector A has [10,50] and [20,60] on separate dates.
         assert values[0] is not None
         # All values should be finite
         for v in values:

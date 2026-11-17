@@ -7,7 +7,7 @@ lifecycle.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import NamedTuple
@@ -410,6 +410,7 @@ class DerivedMaterializationOrchestrator:
                 plan = replace(
                     plan, compute_start=loaded.history_start or plan.compute_start
                 )
+            loaded.assert_covers(effective_request)
             effective_request = _request_with_source_snapshot(
                 effective_request, loaded.source_snapshot_id
             )
@@ -536,6 +537,7 @@ class DerivedMaterializationOrchestrator:
                 run=run,
                 rows_written=materialized_frame.height,
                 dependencies=ctx.compiled.analysis.dependencies,
+                validate=lambda: self._assert_inputs_usable(ctx.loaded),
             )
         manifest_record = build_manifest_record(
             spec=spec,
@@ -632,18 +634,13 @@ class DerivedMaterializationOrchestrator:
         )
         if ctx.loaded is not None:
             self._input_provider.assert_usable(ctx.loaded)
-        result = self._finalize_durable_run(
-            spec=spec,
-            request=request,
-            plan=plan,
-            run=run,
-            frame=materialized_frame,
-            partitions=partitions,
-            dependencies=ctx.compiled.analysis.dependencies,
+        return self._finalize_durable_run(
+            ctx=ctx, frame=materialized_frame, partitions=partitions
         )
-        if ctx.loaded is not None:
-            self._input_provider.assert_usable(ctx.loaded)
-        return result
+
+    def _assert_inputs_usable(self, loaded: DerivedInput | None) -> None:
+        if loaded is not None:
+            self._input_provider.assert_usable(loaded)
 
     def _finalize_derive_run(
         self,
@@ -654,6 +651,7 @@ class DerivedMaterializationOrchestrator:
         run: _RunIdentity,
         rows_written: int,
         dependencies: tuple[str, ...],
+        validate: Callable[[], None],
     ) -> DerivedMaterializationResult:
         finished_at = now_iso()
         self._persist_dependencies(
@@ -670,8 +668,8 @@ class DerivedMaterializationOrchestrator:
             status=DerivedRunStatus.SUCCESS,
             rows_written=rows_written,
             partitions_written=(),
-            coverage_start=plan.compute_start,
-            coverage_end=plan.compute_end,
+            coverage_start=request.request_start,
+            coverage_end=request.request_end,
         )
         self._record_materialization_lineage(
             spec=spec,
@@ -679,8 +677,8 @@ class DerivedMaterializationOrchestrator:
             finished_at=finished_at,
             dependencies=dependencies,
         )
-        self._catalog_service.save_run(
-            _make_run_record(
+        self._catalog_service.complete_run(
+            run=_make_run_record(
                 MaterializationRunRecordContext(
                     run_id=run.run_id,
                     spec=spec,
@@ -692,30 +690,29 @@ class DerivedMaterializationOrchestrator:
                     started_at=run.started_at,
                     finished_at=finished_at,
                 )
-            )
+            ),
+            state=None,
+            checkpoints=(),
+            validate=validate,
         )
         return result
 
     def _finalize_durable_run(
         self,
         *,
-        spec: DerivedSpec,
-        request: DerivedMaterializationRequest,
-        plan: DerivedExecutionPlan,
-        run: _RunIdentity,
+        ctx: MaterializedDataPersistenceContext,
         frame: pl.DataFrame,
         partitions: tuple[PartitionInfo, ...],
-        dependencies: tuple[str, ...],
     ) -> DerivedMaterializationResult:
+        spec, request, plan, run = ctx.spec, ctx.request, ctx.plan, ctx.run
+        dependencies = ctx.compiled.analysis.dependencies
         finished_at = now_iso()
-        self._catalog_service.save_checkpoints(
-            _checkpoint_records(
-                derived_id=spec.id,
-                version=spec.version,
-                run=run,
-                partitions=partitions,
-                status=DerivedCheckpointStatus.COMPLETE,
-            )
+        checkpoints = _checkpoint_records(
+            derived_id=spec.id,
+            version=spec.version,
+            run=run,
+            partitions=partitions,
+            status=DerivedCheckpointStatus.COMPLETE,
         )
         previous_state = self._catalog_service.get_state(spec.id)
         starts = [request.request_start]
@@ -725,34 +722,31 @@ class DerivedMaterializationOrchestrator:
                 starts.append(previous_state.coverage_start)
             if previous_state.coverage_end:
                 ends.append(previous_state.coverage_end)
-        self._catalog_service.save_state(
-            DerivedStateRecord(
-                derived_id=spec.id,
-                active_version=spec.version,
-                coverage_start=min(starts),
-                coverage_end=max(ends),
-                watermark=max(ends),
-                latest_run_id=run.run_id,
-                latest_run_status=DerivedRunStatus.SUCCESS.value,
-                total_rows=sum(
-                    item.rows_written or 0
-                    for item in self._catalog_service.list_checkpoints(
-                        spec.id, spec.version
+        state = DerivedStateRecord(
+            derived_id=spec.id,
+            active_version=spec.version,
+            coverage_start=min(starts),
+            coverage_end=max(ends),
+            watermark=max(ends),
+            latest_run_id=run.run_id,
+            latest_run_status=DerivedRunStatus.SUCCESS.value,
+            total_rows=sum(
+                item.rows_written or 0
+                for item in {
+                    row.partition_key: row
+                    for row in (
+                        *self._catalog_service.list_checkpoints(spec.id, spec.version),
+                        *checkpoints,
                     )
-                ),
-                updated_at=finished_at,
-            )
+                }.values()
+            ),
+            updated_at=finished_at,
         )
         self._persist_dependencies(
             derived_id=spec.id,
             version=spec.version,
             dependencies=dependencies,
             created_at=finished_at,
-        )
-        self._catalog_service.publish_version(
-            derived_id=spec.id,
-            version=spec.version,
-            updated_at=finished_at,
         )
         result = DerivedMaterializationResult(
             run_id=run.run_id,
@@ -764,8 +758,8 @@ class DerivedMaterializationOrchestrator:
             partitions_written=tuple(
                 partition.partition_key for partition in partitions
             ),
-            coverage_start=plan.compute_start,
-            coverage_end=plan.compute_end,
+            coverage_start=request.request_start,
+            coverage_end=request.request_end,
         )
         self._record_materialization_lineage(
             spec=spec,
@@ -773,8 +767,8 @@ class DerivedMaterializationOrchestrator:
             finished_at=finished_at,
             dependencies=dependencies,
         )
-        self._catalog_service.save_run(
-            _make_run_record(
+        self._catalog_service.complete_run(
+            run=_make_run_record(
                 MaterializationRunRecordContext(
                     run_id=run.run_id,
                     spec=spec,
@@ -787,7 +781,10 @@ class DerivedMaterializationOrchestrator:
                     started_at=run.started_at,
                     finished_at=finished_at,
                 )
-            )
+            ),
+            state=state,
+            checkpoints=checkpoints,
+            validate=lambda: self._assert_inputs_usable(ctx.loaded),
         )
         return result
 

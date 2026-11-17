@@ -220,7 +220,7 @@ def test_group_rank_matches_reference(
     group_frame: pl.DataFrame, cx: SimpleNamespace
 ) -> None:
     engine = cx.compile_call("group_rank", cx.col("close"), cx.col("sector"))
-    sector = pl.col("sector")
+    sector = [pl.col("trade_date"), pl.col("sector")]
     reference = pl.col("close").rank(method="ordinal").over(sector).cast(
         pl.Float64
     ) / pl.len().over(sector).cast(pl.Float64)
@@ -231,7 +231,7 @@ def test_group_zscore_matches_reference(
     group_frame: pl.DataFrame, cx: SimpleNamespace
 ) -> None:
     engine = cx.compile_call("group_zscore", cx.col("close"), cx.col("sector"))
-    sector = pl.col("sector")
+    sector = [pl.col("trade_date"), pl.col("sector")]
     mean = pl.col("close").mean().over(sector)
     std = pl.col("close").std().over(sector)
     reference = pl.when(std == 0).then(0.0).otherwise((pl.col("close") - mean) / std)

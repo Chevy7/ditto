@@ -323,7 +323,7 @@ class SQLiteDerivedCatalogWriter:
         self.execute_dependencies(records)
         self.commit()
 
-    def publish_version(
+    def execute_publish_version(
         self,
         derived_id: str,
         version: int,
@@ -351,7 +351,15 @@ class SQLiteDerivedCatalogWriter:
             """,
             (updated_at, derived_id, version),
         )
-        self.commit()
+
+    def publish_version(self, derived_id: str, version: int, updated_at: str) -> None:
+        """Commit the primary-version transition as one transaction."""
+        try:
+            self.execute_publish_version(derived_id, version, updated_at)
+            self.commit()
+        except BaseException:
+            self.rollback()
+            raise
 
     # --- delete methods ---
 

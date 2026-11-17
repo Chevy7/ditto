@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -163,6 +163,12 @@ class DerivedCatalogWriterProtocol(Protocol):
         """Execute dependency INSERTs without committing."""
         ...
 
+    def execute_publish_version(
+        self, derived_id: str, version: int, updated_at: str
+    ) -> None:
+        """Advance publication without committing the surrounding completion."""
+        ...
+
     # --- write methods (execute + commit) ---
 
     def write_spec(self, record: DerivedSpecRecord) -> None:
@@ -238,6 +244,30 @@ class DerivedCatalogService:
     ) -> None:
         self._catalog_reader = catalog_reader
         self._catalog_writer = catalog_writer
+
+    def complete_run(
+        self,
+        *,
+        run: DerivedRunRecord,
+        state: DerivedStateRecord | None,
+        checkpoints: tuple[DerivedCheckpointRecord, ...],
+        validate: Callable[[], None],
+    ) -> None:
+        """Publish run, state and completed checkpoints in one validated commit."""
+        writer = self._catalog_writer
+        try:
+            writer.execute_checkpoints(checkpoints)
+            if state is not None:
+                writer.execute_state(state)
+                writer.execute_publish_version(
+                    run.derived_id, run.version, state.updated_at
+                )
+            writer.execute_run(run)
+            validate()
+            writer.commit()
+        except BaseException:
+            writer.rollback()
+            raise
 
     def save_spec(self, record: DerivedSpecRecord) -> None:
         """Persist derived spec metadata."""

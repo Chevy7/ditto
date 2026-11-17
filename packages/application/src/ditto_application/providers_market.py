@@ -17,6 +17,7 @@ from ditto_data.ingestion.ingestion_log_store import (
     IngestionLogStore,
 )
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.services.macro_service import MacroService
@@ -198,18 +199,28 @@ class AppMarketQueryProvider(Provider):
         return ForwardReturnService(market_service=market_service)
 
     @provide
+    def derived_artifact_reader(
+        self,
+        catalog: DerivedCatalogService,
+        canonical: CanonicalDataService,
+        settings: DataStoreSettings,
+    ) -> DerivedArtifactReader:
+        """Bind every production factor consumer to live canonical qualification."""
+        return DerivedArtifactReader(
+            catalog_service=catalog,
+            artifact_root=Path(settings.data_root),
+            check_input_version=canonical.bind,
+        )
+
+    @provide
     def factor_evaluation_facade(
         self,
-        derived_catalog_service: DerivedCatalogService,
+        artifact_reader: DerivedArtifactReader,
         forward_return_service: ForwardReturnService,
-        settings: DataStoreSettings,
     ) -> FactorEvaluationFacade:
         """因子 IC 评估 facade — 物化 artifact 读取 + 前向收益 + 评估编排."""
         return FactorEvaluationFacade(
-            artifact_reader=DerivedArtifactReader(
-                catalog_service=derived_catalog_service,
-                artifact_root=Path(settings.data_root),
-            ),
+            artifact_reader=artifact_reader,
             forward_return_service=forward_return_service,
         )
 

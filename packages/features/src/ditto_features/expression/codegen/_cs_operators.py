@@ -30,7 +30,7 @@ def compile_cross_section(
     eligible: pl.Expr | None = None,
 ) -> pl.Expr | None:
     if name == "cs_rank":
-        return _compile_cs_rank(arguments[0], time_keys, eligible)
+        return _compile_rank(arguments[0], [pl.col(key) for key in time_keys], eligible)
     if name == "cs_scale":
         denominator = arguments[0].abs().sum().over(time_keys)
         return pl.when(denominator == 0).then(0.0).otherwise(arguments[0] / denominator)
@@ -45,8 +45,8 @@ def compile_cross_section(
     return None
 
 
-def _compile_cs_rank(
-    argument: pl.Expr, time_keys: list[str], eligible: pl.Expr | None = None
+def _compile_rank(
+    argument: pl.Expr, group_keys: list[pl.Expr], eligible: pl.Expr | None = None
 ) -> pl.Expr:
     """
     Rank values within each time grain without nesting window expressions.
@@ -59,8 +59,7 @@ def _compile_cs_rank(
     another window.  The row position makes Polars' ordinal tie ordering explicit.
     """
     time_fields = [
-        pl.col(key).alias(f"__ditto_cs_time_{index}")
-        for index, key in enumerate(time_keys)
+        key.alias(f"__ditto_cs_group_{index}") for index, key in enumerate(group_keys)
     ]
     present = argument.is_not_null()
     group_key = pl.when(present).then(pl.struct(time_fields)).otherwise(None)
@@ -79,7 +78,7 @@ def _compile_cs_rank(
     within_group_rank = global_rank - group_start + 1.0
     group_size = (
         (eligible.sum() if eligible is not None else pl.len())
-        .over(time_keys)
+        .over(group_keys)
         .cast(pl.Float64)
     )
     return within_group_rank / group_size
@@ -119,20 +118,16 @@ def compile_grouped_cross_section(
     *,
     name: str,
     arguments: tuple[pl.Expr, ...],
+    time_keys: list[str],
     eligible: pl.Expr | None = None,
 ) -> pl.Expr | None:
+    if name not in {"group_rank", "group_zscore"}:
+        return None
+    groups = [*[pl.col(key) for key in time_keys], arguments[1]]
     if name == "group_rank":
-        group_size = (
-            (eligible.sum() if eligible is not None else pl.len())
-            .over(arguments[1])
-            .cast(pl.Float64)
-        )
-        return (
-            arguments[0].rank(method="ordinal").over(arguments[1]).cast(pl.Float64)
-            / group_size
-        )
+        return _compile_rank(arguments[0], groups, eligible)
     if name == "group_zscore":
-        mean = arguments[0].mean().over(arguments[1])
-        std = arguments[0].std().over(arguments[1])
+        mean = arguments[0].mean().over(groups)
+        std = arguments[0].std().over(groups)
         return pl.when(std == 0).then(0.0).otherwise((arguments[0] - mean) / std)
     return None

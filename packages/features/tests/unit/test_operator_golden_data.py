@@ -793,12 +793,7 @@ class TestGroupZscore:
     """group_zscore(x, group): (x - mean) / std within group, zero std -> 0."""
 
     def test_group_zscore_sector(self) -> None:
-        """Two instruments per sector:
-        Sector A: x=[10,20], mean=15, std=sqrt(50)=7.0711...
-          zscore(10) = -5/7.0711 = -1/sqrt(2)
-          zscore(20) = 5/7.0711 = 1/sqrt(2)
-        Sector B: x=[5,5], std=0, zscore=0.0 for both.
-        """
+        """Sector A has two members per date; B has one per date."""
         df = pl.DataFrame(
             {
                 "instrument_id": [1, 1, 2, 2, 3, 3],
@@ -816,9 +811,9 @@ class TestGroupZscore:
         )
         result = _eval_expr(df, "group_zscore(x, sector)")
         values = result["value"].to_list()
-        # Sector B has constant x, std=0 -> 0.0
-        assert values[2] == 0.0
-        assert values[3] == 0.0
+        # One B member per date has undefined sample standard deviation.
+        assert values[2] is None
+        assert values[3] is None
         # Sector A has non-zero std
         assert values[0] is not None
         # All values finite

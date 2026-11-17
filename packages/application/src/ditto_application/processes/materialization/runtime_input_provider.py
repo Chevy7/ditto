@@ -188,6 +188,13 @@ class RuntimeDerivedInputProvider:
             } & remaining
             if not years:
                 continue
+            for year in years:
+                required_start = max(start, date(int(year), 1, 1)).isoformat()
+                required_end = min(end, date(int(year), 12, 31)).isoformat()
+                if run.request_start > required_start or run.request_end < required_end:
+                    raise ValueError(
+                        f"upstream {derived_id} lacks the required published prefix"
+                    )
             frame = self._artifact_reader.read_run_frame(
                 derived_id, version, run.run_id
             )

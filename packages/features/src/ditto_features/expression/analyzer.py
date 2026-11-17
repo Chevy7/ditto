@@ -131,7 +131,7 @@ def analyze_expression(expression: ExpressionNode) -> Analysis:
     _check_types(expression, warnings)
     operator_names = tuple(operators.keys())
     has_ts = any(name.startswith("ts_") for name in operator_names)
-    has_cs = any(name.startswith("cs_") for name in operator_names)
+    has_cs = any(name.startswith(("cs_", "group_")) for name in operator_names)
 
     return Analysis(
         dependencies=tuple(dependencies.keys()),

@@ -274,11 +274,27 @@ class TestDerivedMaterializationQueryRepairIntegration:
                 )
             )
             latest_run = catalog_service.get_latest_run("factor.alpha_repair", 3)
+            verify_container.get(CanonicalDataService).revoke(
+                corrected, "input withdrawn"
+            )
+            with pytest.raises(ValueError, match="revoked"):
+                query_service.find_series(
+                    DerivedSeriesQuery(
+                        derived_ids=("factor.alpha_repair",),
+                        instrument_ids=(1,),
+                        start="2026-03-11",
+                        end="2026-03-11",
+                    )
+                )
         finally:
             verify_container.close()
 
         assert materialize_result["summary"]["materialized_count"] == 1
         assert before_frame["value"].to_list() == [22.0]
+        assert before_frame["data_version_id"].to_list() == [original]
+        assert before_frame["data_limitations"].to_list() == [
+            ["historical reconstruction"]
+        ]
         assert rerun_result["summary"]["materialized_count"] == 1
         assert after_frame["value"].to_list() == [42.0]
         assert latest_run is not None

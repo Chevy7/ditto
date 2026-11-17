@@ -173,19 +173,15 @@ class AppProcessProvider(Provider):
         self,
         metadata_service: MetadataService,
         research_catalog_service: ResearchCatalogService,
-        derived_catalog_service: DerivedCatalogService,
+        artifact_reader: DerivedArtifactReader,
         research_artifact_service: ResearchArtifactService,
         historical_universe: HistoricalUniverseQuery,
-        settings: DataStoreSettings,
     ) -> ResearchDatasetBuildProcess:
         """研究数据集快照构建 facade."""
         return ResearchDatasetBuildProcess(
             metadata_service=metadata_service,
             research_catalog_service=research_catalog_service,
-            artifact_reader=DerivedArtifactReader(
-                catalog_service=derived_catalog_service,
-                artifact_root=Path(settings.data_root),
-            ),
+            artifact_reader=artifact_reader,
             research_artifact_service=research_artifact_service,
             historical_universe=historical_universe,
         )

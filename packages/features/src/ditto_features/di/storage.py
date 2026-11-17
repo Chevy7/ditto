@@ -1,7 +1,5 @@
 """Features storage DI Provider — 衍生数据 SQLite 存储装配."""
 
-from pathlib import Path
-
 from dishka import Provider, Scope, provide
 from ditto_platform.foundation import SQLiteClient
 
@@ -56,15 +54,12 @@ class FeaturesStorageProvider(Provider):
     def derived_query_service(
         self,
         derived_catalog_service: DerivedCatalogService,
-        data_root: Path,
+        artifact_reader: DerivedArtifactReader,
     ) -> DerivedQueryService:
         """衍生查询服务（组合 catalog 服务与 artifact reader）."""
         return DerivedQueryService(
             catalog_service=derived_catalog_service,
-            artifact_reader=DerivedArtifactReader(
-                catalog_service=derived_catalog_service,
-                artifact_root=data_root,
-            ),
+            artifact_reader=artifact_reader,
         )
 
     @provide

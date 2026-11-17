@@ -41,8 +41,8 @@ __all__ = [
     "detect_dependency_cycles",
 ]
 
-_ANALYSIS_VERSION = "analysis-v1"
-_CODEGEN_VERSION = "expr-v1"
+_ANALYSIS_VERSION = "analysis-v2"
+_CODEGEN_VERSION = "expr-v2"
 _EXPR_SERIALIZATION_FORMAT = "polars-expr-v1"
 _MAX_EXPRESSION_LENGTH = 500
 _MAX_EXPRESSION_DEPTH = 10

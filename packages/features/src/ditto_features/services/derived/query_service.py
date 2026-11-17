@@ -90,7 +90,9 @@ class DerivedQueryService:
                     version=version,
                 )
             )
-        return _concat_frames(frames, empty_latest_result())
+        return self._artifact_reader.assert_frame_usable(
+            _concat_frames(frames, empty_latest_result())
+        )
 
     def find_series(
         self,
@@ -133,7 +135,9 @@ class DerivedQueryService:
                     version=version,
                 )
             )
-        result = _concat_frames(frames, empty_series_result())
+        result = self._artifact_reader.assert_frame_usable(
+            _concat_frames(frames, empty_series_result())
+        )
         if query.limit is not None and not result.is_empty():
             return result.head(query.limit)
         return result
@@ -156,6 +160,7 @@ class DerivedQueryService:
         for source_scope in query.compare_sources:
             self._validate_source_scope(source_scope)
         frames: list[pl.DataFrame] = []
+        input_frames: list[pl.DataFrame] = []
         for derived_id in query.derived_ids:
             serving_version = self._artifact_reader.resolve_serving_version(derived_id)
             offline_version = self._artifact_reader.resolve_offline_version(
@@ -178,15 +183,34 @@ class DerivedQueryService:
                 end=query.end,
                 streaming=streaming,
             )
+            input_frames.extend((serving, offline))
             if serving.is_empty() and offline.is_empty():
                 continue
-            frames.append(
-                _shape_compare_frame(
-                    serving=serving,
-                    offline=offline,
-                    derived_id=derived_id,
-                )
+            compared = _shape_compare_frame(
+                serving=serving, offline=offline, derived_id=derived_id
             )
+            for label, source in (("serving", serving), ("offline", offline)):
+                columns = [
+                    name
+                    for name in ("data_version_id", "input_run_id", "data_limitations")
+                    if name in source.columns
+                ]
+                if columns:
+                    compared = compared.join(
+                        source.select(
+                            "instrument_id",
+                            "trade_date",
+                            *[
+                                pl.col(name).alias(f"{label}_{name}")
+                                for name in columns
+                            ],
+                        ),
+                        on=["instrument_id", "trade_date"],
+                        how="left",
+                    )
+            frames.append(compared)
+        for frame in input_frames:
+            self._artifact_reader.assert_frame_usable(frame)
         return _concat_frames(frames, empty_compare_result())
 
     def query_for_evaluation(
@@ -242,12 +266,15 @@ class DerivedQueryService:
                     pl.col("instrument_id").cast(pl.Int64),
                     pl.col("trade_date").cast(pl.Date),
                     pl.col("value").cast(pl.Float64),
+                    *_input_columns(frame),
                 )
             )
         if not frames:
             return _empty_evaluation_result()
-        return pl.concat(frames, how="vertical").sort(
-            ["derived_id", "instrument_id", "trade_date"]
+        return self._artifact_reader.assert_frame_usable(
+            pl.concat(frames, how="vertical").sort(
+                ["derived_id", "instrument_id", "trade_date"]
+            )
         )
 
     def query_as_lazy(
@@ -306,12 +333,28 @@ class DerivedQueryService:
                     pl.col("instrument_id").cast(pl.Int64),
                     pl.col("trade_date").cast(pl.Date),
                     pl.col("value").cast(pl.Float64),
+                    *[
+                        pl.col(name)
+                        for name in (
+                            "data_version_id",
+                            "input_run_id",
+                            "data_limitations",
+                            "availability_time",
+                        )
+                        if name in lf.collect_schema()
+                    ],
                 )
             )
         if not lazy_frames:
             return _empty_evaluation_result().lazy()
-        return pl.concat(lazy_frames, how="vertical").sort(
-            ["derived_id", "instrument_id", "trade_date"]
+        return (
+            pl.concat(lazy_frames, how="vertical")
+            .sort(["derived_id", "instrument_id", "trade_date"])
+            .map_batches(
+                self._artifact_reader.assert_frame_usable,
+                projection_pushdown=False,
+                predicate_pushdown=False,
+            )
         )
 
     def _resolve_query_version(
@@ -369,6 +412,7 @@ def _shape_latest_frame(
         _optional_column(frame, "bar_time", pl.Time()),
         _optional_column(frame, "asof_ts", pl.Datetime()),
         pl.lit(version).cast(pl.Int64).alias("version"),
+        *_input_columns(frame),
     )
 
 
@@ -386,6 +430,7 @@ def _shape_series_frame(
         pl.col("value").cast(pl.Float64),
         _optional_column(frame, "asof_ts", pl.Datetime()),
         pl.lit(version).cast(pl.Int64).alias("version"),
+        *_input_columns(frame),
     )
 
 
@@ -464,3 +509,17 @@ def _empty_evaluation_result() -> pl.DataFrame:
             "value": pl.Series("value", [], dtype=pl.Float64),
         }
     )
+
+
+def _input_columns(frame: pl.DataFrame) -> list[pl.Expr]:
+    """Keep actual publication qualification with any exposed factor values."""
+    return [
+        pl.col(name)
+        for name in (
+            "data_version_id",
+            "input_run_id",
+            "data_limitations",
+            "availability_time",
+        )
+        if name in frame.columns and "data_version_id" in frame.columns
+    ]

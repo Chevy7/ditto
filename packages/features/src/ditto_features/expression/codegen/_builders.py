@@ -203,7 +203,7 @@ def compile_call(
         )
 
     grouped = compile_grouped_cross_section(
-        name=name, arguments=arguments, eligible=eligible
+        name=name, arguments=arguments, eligible=eligible, time_keys=time_keys
     )
     if grouped is not None:
         return pl.when(eligible).then(grouped) if eligible is not None else grouped

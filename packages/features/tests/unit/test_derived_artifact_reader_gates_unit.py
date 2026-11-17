@@ -62,6 +62,11 @@ class _FakeCatalog:
         }
         self._checkpoints: dict[tuple[str, int, str], DerivedCheckpointRecord] = {}
 
+    def get_latest_successful_run(
+        self, derived_id: str, version: int
+    ) -> DerivedRunRecord | None:
+        raise AssertionError("reader gate tests must not query catalog runs")
+
     def get_run(
         self, derived_id: str, version: int, run_id: str
     ) -> DerivedRunRecord | None:

@@ -68,6 +68,18 @@ class DerivedInput:
     history_start: str | None = None
     history_end: str | None = None
 
+    def assert_covers(self, request: DerivedMaterializationRequest) -> None:
+        """Expanded output coverage must fit the actually bound publication."""
+        if self.data_version_id is not None and (
+            self.history_start is None
+            or self.history_end is None
+            or request.request_start < self.history_start
+            or request.request_end > self.history_end
+        ):
+            raise ValueError(
+                "canonical publication cannot cover retained output coverage"
+            )
+
 
 class DerivedInputProvider(Protocol):
     """Input seam used by the materialization orchestrator."""

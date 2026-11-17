@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from enum import StrEnum
@@ -63,9 +64,23 @@ class DerivedArtifactFrameRequest:
     as_lazy: bool = False
 
 
+@dataclass(frozen=True)
+class PublishedDerivedInput:
+    """One successful run's verified bytes and exact publication identity."""
+
+    derived_id: str
+    version: int
+    run_id: str
+    manifest: JsonDict
+    frame: pl.DataFrame
+
+
 class _CatalogReader(Protocol):
     """Minimal catalog read interface consumed by the artifact reader."""
 
+    def get_latest_successful_run(
+        self, derived_id: str, version: int
+    ) -> DerivedRunRecord | None: ...
     def get_run(
         self, derived_id: str, version: int, run_id: str
     ) -> DerivedRunRecord | None: ...
@@ -91,9 +106,45 @@ class DerivedArtifactReader:
         *,
         catalog_service: _CatalogReader,
         artifact_root: Path,
+        check_input_version: Callable[[str], object] | None = None,
     ) -> None:
         self._catalog_service = catalog_service
         self._artifact_root = Path(artifact_root)
+        self._check_input_version = check_input_version
+
+    def read_publication(self, derived_id: str, version: int) -> PublishedDerivedInput:
+        """Pin one successful run before loading its immutable manifest and files."""
+        self._require_published_version(derived_id, version)
+        run = self._catalog_service.get_latest_successful_run(derived_id, version)
+        if run is None:
+            raise ValueError("derived publication has no successful run")
+        manifest = self.read_run_manifest(derived_id, version, run.run_id)
+        if manifest is None:
+            raise ValueError("derived publication manifest missing")
+        self.assert_manifest_usable(manifest)
+        frame = self.read_run_frame(derived_id, version, run.run_id)
+        self.assert_manifest_usable(manifest)
+        return PublishedDerivedInput(derived_id, version, run.run_id, manifest, frame)
+
+    def assert_manifest_usable(self, manifest: JsonDict) -> None:
+        """Recheck source revocation at the consuming application boundary."""
+        identity = manifest.get("data_version_id")
+        if not isinstance(identity, str) or self._check_input_version is None:
+            raise ValueError("canonical derived input requires a version verifier")
+        self._check_input_version(identity)
+
+    def assert_frame_usable(self, frame: pl.DataFrame) -> pl.DataFrame:
+        """Validate a composite or deferred result after its last input read."""
+        if self._check_input_version is not None:
+            if frame.is_empty():
+                return frame
+            if "data_version_id" not in frame.columns:
+                raise ValueError("derived result lacks canonical data identity")
+            for identity in frame["data_version_id"].unique().to_list():
+                if not isinstance(identity, str):
+                    raise ValueError("derived result lacks canonical data identity")
+                self._check_input_version(identity)
+        return frame
 
     def resolve_offline_version(
         self,
@@ -300,6 +351,12 @@ class DerivedArtifactReader:
         if frame is None:
             return pl.DataFrame()
 
+        if self._check_input_version is not None:
+            frame = frame.map_batches(
+                self.assert_frame_usable,
+                projection_pushdown=False,
+                predicate_pushdown=False,
+            )
         if frame_request.as_lazy:
             return frame
 
@@ -344,30 +401,33 @@ class DerivedArtifactReader:
         Returns ``None`` when no parquet files exist for the requested
         date range (convenient for the ``as_lazy=False`` early-return).
         """
-        self._require_published_version(derived_id, version)
         spec_record = self._require_catalog_entry(derived_id, version)
-        version_root = (
-            self._artifact_root
-            / "derived"
-            / "artifacts"
-            / spec_record.materialization_profile.lower()
-            / derived_id
-            / f"v{version}"
-        )
-        parquet_paths = prune_parquet_paths(version_root, start=start, end=end)
-        if not parquet_paths:
-            return None
-        self._verify_partition_integrity(derived_id, version, parquet_paths)
+        if self._check_input_version is not None:
+            publication = self.read_publication(derived_id, version)
+            frame = publication.frame.with_columns(
+                pl.lit(publication.manifest["data_version_id"]).alias(
+                    "data_version_id"
+                ),
+                pl.lit(publication.run_id).alias("input_run_id"),
+                pl.lit(
+                    publication.manifest.get("data_limitations", []),
+                    dtype=pl.List(pl.String),
+                ).alias("data_limitations"),
+            ).lazy()
+        else:
+            frame = self._read_catalog_partitions(derived_id, version, start, end)
+            if frame is None:
+                return None
 
         time_key = _effective_time_key(spec_record)
-        frame = _scan_with_schema_evolution(parquet_paths)
         if instrument_ids:
             frame = frame.filter(pl.col("instrument_id").is_in(instrument_ids))
 
         # 时间列可能是 Date 或 ISO 字符串（按 artifact 物化形态）：
         # 按列 dtype 选择可比字面量（ISO 字符串序即时间序）。
+        schema = frame.collect_schema()
+
         def _bound(value: str) -> pl.Expr:
-            schema = frame.collect_schema()
             if schema.get(time_key) == pl.Utf8:
                 return pl.lit(value[:10])
             return pl.lit(_coerce_date(value))
@@ -389,6 +449,27 @@ class DerivedArtifactReader:
                 & (availability.dt.convert_time_zone("UTC") <= cutoff.astimezone(UTC))
             )
         return frame
+
+    def _read_catalog_partitions(
+        self, derived_id: str, version: int, start: str | None, end: str | None
+    ) -> pl.LazyFrame | None:
+        """Read feature-owned partitions for unqualified component consumers."""
+        self._require_published_version(derived_id, version)
+        spec_record = self._require_catalog_entry(derived_id, version)
+        version_root = (
+            self._artifact_root
+            / "derived"
+            / "artifacts"
+            / spec_record.materialization_profile.lower()
+            / derived_id
+            / f"v{version}"
+        )
+        parquet_paths = prune_parquet_paths(version_root, start=start, end=end)
+        if not parquet_paths:
+            return None
+        self._verify_partition_integrity(derived_id, version, parquet_paths)
+
+        return _scan_with_schema_evolution(parquet_paths)
 
     def _time_key(self, derived_id: str, version: int) -> str:
         """Resolve the effective time key for a given derived artifact."""

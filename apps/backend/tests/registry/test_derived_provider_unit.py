@@ -178,15 +178,7 @@ class TestStorageProviderWiring:
         """FeaturesStorageProvider should wire the DerivedQueryService."""
         monkeypatch.setenv("ENVIRONMENT", "testing")
         monkeypatch.setenv("DITTO_STATE_ROOT", tmp_path.as_posix())
-        container = make_container(
-            ConfigProvider(),
-            _sources_provider(),
-            RuntimeProvider(),
-            MetadataProvider(),
-            MarketProvider(),
-            CapitalProvider(),
-            FeaturesStorageProvider(),
-        )
+        container = _make_full_container()
 
         query_service = container.get(DerivedQueryService)
 

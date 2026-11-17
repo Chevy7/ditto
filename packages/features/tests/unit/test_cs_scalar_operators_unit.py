@@ -652,6 +652,7 @@ class TestCsDispatch:
 
         result = compile_grouped_cross_section(
             name="group_unknown",
+            time_keys=["trade_date"],
             arguments=(pl.col("close"), pl.col("sector")),
         )
         assert result is None

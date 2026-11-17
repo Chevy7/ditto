@@ -2067,3 +2067,230 @@ def test_upstream_reads_owned_verified_bytes_and_checks_manifest(
     metadata.write_bytes(orjson.dumps(payload))
     with pytest.raises(ValueError, match="manifest integrity"):
         reader.read_run_manifest(request.derived_id, 1, result.run_id)
+
+
+def test_qualified_factor_lazy_collection_rechecks_revocation(sqlite_client, tmp_path):
+    from ditto_features.services.derived.query_service import DerivedQueryService
+
+    service, _reader, canonical, catalog, _writer, request, _frame = (
+        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    )
+    service.materialize(request)
+    reader = DerivedArtifactReader(
+        catalog_service=catalog,
+        artifact_root=tmp_path,
+        check_input_version=canonical.bind,
+    )
+    query = DerivedQueryService(catalog_service=catalog, artifact_reader=reader)
+    deferred = query.query_as_lazy(derived_ids=(request.derived_id,))
+    assert request.source_snapshot_id is not None
+    canonical.revoke(
+        request.source_snapshot_id.removeprefix("canonical:"),
+        "withdrawn after planning",
+    )
+    with pytest.raises(ValueError, match="revoked"):
+        deferred.collect()
+
+
+def test_composite_factor_read_rechecks_earlier_input_after_last_io(
+    sqlite_client, tmp_path
+):
+    from ditto_features.services.derived.queries import DerivedSeriesQuery
+    from ditto_features.services.derived.query_service import DerivedQueryService
+
+    service, _reader, canonical, catalog, _writer, request, frame = (
+        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    )
+    service.materialize(request)
+    assert request.source_snapshot_id is not None
+    original = request.source_snapshot_id.removeprefix("canonical:")
+    other = DerivedSpec(
+        id="factor.other",
+        version=1,
+        role=DerivedRole.FACTOR,
+        materialization_profile=MaterializationProfile.SERIES,
+        expression="market.close",
+        universe_id="equities",
+    )
+    _seed_spec(catalog, other)
+    corrected = publish_market_inputs(
+        canonical,
+        {"stock_daily": frame.with_columns((pl.col("close") + 1).alias("close"))},
+    )
+    service.materialize(
+        replace(
+            request, derived_id=other.id, source_snapshot_id=f"canonical:{corrected}"
+        )
+    )
+    revoked = False
+
+    def check(identity):
+        nonlocal revoked
+        if identity == corrected and not revoked:
+            revoked = True
+            canonical.revoke(original, "withdrawn during composite read")
+        return canonical.bind(identity)
+
+    reader = DerivedArtifactReader(
+        catalog_service=catalog, artifact_root=tmp_path, check_input_version=check
+    )
+    query = DerivedQueryService(catalog_service=catalog, artifact_reader=reader)
+    with pytest.raises(ValueError, match="revoked"):
+        query.find_series(
+            DerivedSeriesQuery(derived_ids=(request.derived_id, other.id))
+        )
+
+
+def test_shorter_publication_cannot_erase_retained_coverage(sqlite_client, tmp_path):
+    service, reader, canonical, catalog, _writer, request, frame = (
+        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    )
+    original = service.materialize(request)
+    before = catalog.get_state(request.derived_id)
+    shorter = publish_market_inputs(canonical, {"stock_daily": frame.tail(2)})
+    with pytest.raises(ValueError, match="coverage"):
+        service.materialize(
+            replace(
+                request,
+                request_start="2026-01-07",
+                mode=DerivedRunMode.INCREMENTAL,
+                source_snapshot_id=f"canonical:{shorter}",
+            )
+        )
+    assert catalog.get_state(request.derived_id) == before
+    assert reader.read_frame(derived_id=request.derived_id, version=1)[
+        "value"
+    ].to_list() == [10.0, 12.0, 15.0, 20.0]
+    assert reader.read_run_frame(request.derived_id, 1, original.run_id).height == 4
+
+
+def test_partial_upstream_year_cannot_certify_recursive_prefix(sqlite_client, tmp_path):
+    service, reader, _canonical, catalog, _writer, request, _frame = (
+        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    )
+    partial = service.materialize(replace(request, request_start="2026-01-06"))
+    assert partial.coverage_start == "2026-01-06"
+    spec = DerivedSpec(
+        id="factor.downstream",
+        version=1,
+        role=DerivedRole.FACTOR,
+        materialization_profile=MaterializationProfile.SERIES,
+        expression="ts_ema(@factor.canonical, 2)",
+        universe_id="equities",
+    )
+    _seed_spec(catalog, spec)
+    downstream = replace(request, derived_id=spec.id, request_start="2026-01-07")
+    with pytest.raises(ValueError, match="prefix"):
+        service.materialize(downstream)
+    service.materialize(request)
+    full = service.materialize(downstream)
+    assert reader.read_run_frame(spec.id, 1, full.run_id)[
+        "value"
+    ].item() == pytest.approx(13.923076923)
+
+
+def test_revocation_during_completion_rolls_back_success_state(
+    sqlite_client, tmp_path, monkeypatch
+):
+    service, _reader, canonical, catalog, _writer, request, _frame = (
+        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    )
+    execute = catalog._catalog_writer.execute_state
+
+    def revoke_after_state(record):
+        execute(record)
+        assert request.source_snapshot_id is not None
+        canonical.revoke(
+            request.source_snapshot_id.removeprefix("canonical:"),
+            "withdrawn during completion",
+        )
+
+    monkeypatch.setattr(catalog._catalog_writer, "execute_state", revoke_after_state)
+    with pytest.raises(ValueError, match="revoked"):
+        service.materialize(request)
+    assert catalog.get_state(request.derived_id) is None
+    assert catalog.list_successful_runs(request.derived_id, 1) == ()
+    assert all(
+        row.status != DerivedCheckpointStatus.COMPLETE
+        for row in catalog.list_checkpoints(request.derived_id, 1)
+    )
+
+
+@pytest.mark.parametrize(
+    ("expression", "first_day"),
+    [
+        ("group_rank(market.close, market.volume)", [1.0]),
+        ("group_rank(ts_mean(market.close, 2), market.volume)", [None]),
+    ],
+)
+def test_group_rank_uses_each_dates_frozen_members(
+    sqlite_client, tmp_path, expression, first_day
+):
+    days = [date(2026, 1, d) for d in (2, 5, 6, 7)]
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1] * 4 + [2] * 4,
+            "trade_date": days * 2,
+            "close": [10.0, 12.0, 15.0, 20.0, 100.0, 120.0, 150.0, 200.0],
+            "volume": [1.0] * 8,
+        }
+    )
+    membership = [
+        {"instrument_id": 1, "effective_from": "2026-01-02", "effective_to": None},
+        {"instrument_id": 2, "effective_from": "2026-01-06", "effective_to": None},
+    ]
+    service, reader, _canonical, _catalog, _writer, request, _frame = (
+        _canonical_materializer(
+            sqlite_client,
+            tmp_path,
+            expression,
+            frame=frame,
+            membership=membership,
+        )
+    )
+    result = service.materialize(request)
+    output = reader.read_run_frame(request.derived_id, 1, result.run_id)
+    assert (
+        output.filter(pl.col("trade_date") == date(2026, 1, 2))["value"].to_list()
+        == first_day
+    )
+    assert output.filter(pl.col("trade_date") == date(2026, 1, 6)).sort(
+        "instrument_id"
+    )["value"].to_list() == [0.5, 1.0]
+
+
+def test_failed_completion_preserves_last_successful_publication(
+    sqlite_client, tmp_path, monkeypatch
+):
+    service, _reader, canonical, catalog, _writer, request, frame = (
+        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    )
+    first = service.materialize(request)
+    before = catalog.get_state(request.derived_id)
+    corrected = publish_market_inputs(
+        canonical,
+        {"stock_daily": frame.with_columns((pl.col("close") + 100).alias("close"))},
+    )
+    execute = catalog._catalog_writer.execute_state
+
+    def revoke_after_state(record):
+        execute(record)
+        canonical.revoke(corrected, "withdrawn during replacement completion")
+
+    monkeypatch.setattr(catalog._catalog_writer, "execute_state", revoke_after_state)
+    with pytest.raises(ValueError, match="revoked"):
+        service.materialize(
+            replace(request, source_snapshot_id=f"canonical:{corrected}")
+        )
+    assert catalog.get_state(request.derived_id) == before
+    assert [
+        run.run_id for run in catalog.list_successful_runs(request.derived_id, 1)
+    ] == [first.run_id]
+    reader = DerivedArtifactReader(
+        catalog_service=catalog,
+        artifact_root=tmp_path,
+        check_input_version=canonical.bind,
+    )
+    published = reader.read_publication(request.derived_id, 1)
+    assert published.run_id == first.run_id
+    assert published.frame["value"].to_list() == [10.0, 12.0, 15.0, 20.0]
