@@ -62,19 +62,19 @@ class _PositionReader:
         return dict(self._positions)
 
 
-def _baseline() -> AccountBaselineReadModel:
+def _baseline(*, cash_only: bool = False) -> AccountBaselineReadModel:
     account = AccountSnapshotRecord(
         snapshot_id="baseline-1",
         run_id="manual-paper-a-strategy-a",
         strategy_id="strategy-a",
         account_id="paper-a",
         snapshot_date="2026-02-13",
-        cash_available=6_000.0,
-        cash_settled=6_000.0,
+        cash_available=10_000.0 if cash_only else 6_000.0,
+        cash_settled=10_000.0 if cash_only else 6_000.0,
         cash_frozen=0.0,
         total_value=10_000.0,
         nav=1.0,
-        exposure=4_000.0,
+        exposure=0.0 if cash_only else 4_000.0,
     )
     position = PositionRecord(
         snapshot_id="position-1",
@@ -90,7 +90,9 @@ def _baseline() -> AccountBaselineReadModel:
         realized_pnl=0.0,
         total_fees=1.0,
     )
-    return AccountBaselineReadModel(account=account, positions=(position,))
+    return AccountBaselineReadModel(
+        account=account, positions=() if cash_only else (position,)
+    )
 
 
 def _request(**overrides: object) -> ManualSizingRequest:
@@ -692,9 +694,60 @@ def test_context_builder_uses_explicit_account_baseline_and_exact_close() -> Non
     ]
 
 
+@pytest.mark.parametrize("mark", [9.0, None])
+def test_sizing_revalues_all_holdings_without_changing_recorded_cash(mark):
+    from dataclasses import replace
+
+    baseline = _baseline()
+    baseline = replace(
+        baseline,
+        account=replace(baseline.account, cash_available=1100, total_value=2100),
+        positions=(
+            replace(
+                baseline.positions[0],
+                quantity=100,
+                available_quantity=100,
+                market_value=1000,
+            ),
+        ),
+    )
+    builder = manual_sizing.ManualSizingContextBuilder(
+        account_query=_AccountBaselineQuery(baseline),
+        market_query=_MarketQuery(
+            pl.DataFrame(
+                {
+                    "instrument_id": [510300, 159915],
+                    "trade_date": ["2026-02-13"] * 2,
+                    "close": [mark, 5.0],
+                    "is_suspended": [True, False],
+                }
+            )
+        ),
+    )
+    request = ManualSizingQuery(
+        account_id="paper-a",
+        strategy_id="strategy-a",
+        signal_date="2026-02-13",
+        instrument_ids=(159915,),
+    )
+    if mark is None:
+        with pytest.raises(AppProcessError, match="holding valuation price missing"):
+            builder.build(request)
+    else:
+        contexts = builder.build(request).contexts
+        held = contexts[510300]
+        assert (held.nav, held.current_quantity, held.cash_available) == (
+            2000,
+            100,
+            1100,
+        )
+        assert held.current_weight == pytest.approx(0.45)
+        assert contexts[159915].nav == 2000
+
+
 def test_context_builder_proves_normal_etf_day_from_trade_and_limit_evidence() -> None:
     builder = manual_sizing.ManualSizingContextBuilder(
-        account_query=_AccountBaselineQuery(_baseline()),
+        account_query=_AccountBaselineQuery(_baseline(cash_only=True)),
         market_query=_MarketQuery(
             pl.DataFrame(
                 {
@@ -741,7 +794,7 @@ def test_context_builder_proves_normal_etf_day_from_trade_and_limit_evidence() -
 
 def test_context_builder_blocks_zero_volume_etf_without_status_flags() -> None:
     builder = manual_sizing.ManualSizingContextBuilder(
-        account_query=_AccountBaselineQuery(_baseline()),
+        account_query=_AccountBaselineQuery(_baseline(cash_only=True)),
         market_query=_MarketQuery(
             pl.DataFrame(
                 {
@@ -770,7 +823,7 @@ def test_context_builder_blocks_zero_volume_etf_without_status_flags() -> None:
 
 def test_context_builder_fails_closed_for_non_finite_market_values() -> None:
     builder = manual_sizing.ManualSizingContextBuilder(
-        account_query=_AccountBaselineQuery(_baseline()),
+        account_query=_AccountBaselineQuery(_baseline(cash_only=True)),
         market_query=_MarketQuery(
             pl.DataFrame(
                 {
@@ -805,7 +858,7 @@ def test_context_builder_marks_exchange_fund_limit_prices_for_review(
     close: float,
 ) -> None:
     builder = manual_sizing.ManualSizingContextBuilder(
-        account_query=_AccountBaselineQuery(_baseline()),
+        account_query=_AccountBaselineQuery(_baseline(cash_only=True)),
         market_query=_MarketQuery(
             pl.DataFrame(
                 {
@@ -900,7 +953,9 @@ def test_context_builder_keeps_opposite_limit_trade_blocked_when_suspension_unkn
     target_weight: float,
 ) -> None:
     builder = manual_sizing.ManualSizingContextBuilder(
-        account_query=_AccountBaselineQuery(_baseline()),
+        account_query=_AccountBaselineQuery(
+            _baseline(cash_only=instrument_id != 510300)
+        ),
         market_query=_MarketQuery(
             pl.DataFrame(
                 {
@@ -1049,7 +1104,17 @@ def test_canonical_sizing_uses_published_close_and_limits(tmp_path, asset_class)
     iid = 1_000_001 if asset_class == "stock" else 2_000_001
     baseline = _baseline()
     baseline = replace(
-        baseline, positions=(replace(baseline.positions[0], instrument_id=iid),)
+        baseline,
+        account=replace(baseline.account, total_value=2200, cash_available=1100),
+        positions=(
+            replace(
+                baseline.positions[0],
+                instrument_id=iid,
+                quantity=100,
+                available_quantity=100,
+                market_value=1100,
+            ),
+        ),
     )
     mutable = _MarketQuery(
         pl.DataFrame(
@@ -1076,6 +1141,12 @@ def test_canonical_sizing_uses_published_close_and_limits(tmp_path, asset_class)
     )
     context = sizing.contexts[iid]
     assert context.reference_price == 10.0
+    assert (context.nav, context.cash_available, context.current_quantity) == (
+        2100,
+        1100,
+        100,
+    )
+    assert context.current_weight == pytest.approx(1000 / 2100)
     assert context.tradability_reason is None
     assert context.at_price_limit is False
     assert context.instrument_rules is not None

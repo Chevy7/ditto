@@ -183,13 +183,27 @@ class ManualSizingContextBuilder:
         positions = {
             position.instrument_id: position for position in baseline.positions
         }
+        market_values: dict[int, float] = {}
+        nav = account.total_value
+        for instrument_id, position in positions.items():
+            facts = market_facts.get(instrument_id)
+            if position.quantity == 0:
+                market_value = 0.0
+            elif facts is None or facts.reference_price is None:
+                raise AppProcessError(
+                    f"holding valuation price missing: instrument_id={instrument_id}"
+                )
+            else:
+                market_value = position.quantity * facts.reference_price
+            market_values[instrument_id] = market_value
+            # Preserve the complete baseline's cash and other value components;
+            # this read never invents corporate-action cash or ledger events.
+            nav += market_value - position.market_value
         contexts: dict[int, ManualSizingContext] = {}
         for instrument_id in unique_instruments:
             position = positions.get(instrument_id)
-            market_value = position.market_value if position is not None else 0.0
-            current_weight = (
-                market_value / account.total_value if account.total_value > 0 else 0.0
-            )
+            market_value = market_values.get(instrument_id, 0.0)
+            current_weight = market_value / nav if nav > 0 else 0.0
             facts = market_facts.get(
                 instrument_id,
                 _MarketSizingFacts(
@@ -202,7 +216,7 @@ class ManualSizingContextBuilder:
                 ),
             )
             contexts[instrument_id] = ManualSizingContext(
-                nav=account.total_value,
+                nav=nav,
                 current_quantity=position.quantity if position is not None else 0,
                 available_quantity=(
                     position.available_quantity if position is not None else 0
