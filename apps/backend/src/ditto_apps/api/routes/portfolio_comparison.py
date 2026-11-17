@@ -314,8 +314,7 @@ async def handoff_etf_paper(
                 decision_date=body.decision_date.isoformat(),
                 intended_trade_date=body.intended_trade_date.isoformat(),
                 knowledge_cutoff=body.knowledge_cutoff,
-                source_snapshot_id=body.source_snapshot_id,
-                input_snapshot_ids=body.input_snapshot_ids,
+                data_version_id=body.data_version_id,
             ),
         )
     except AppConflictError as exc:
@@ -354,9 +353,7 @@ async def execute_etf_paper(
                 signal_date=body.signal_date.isoformat(),
                 intended_trade_date=body.intended_trade_date.isoformat(),
                 execution_cutoff=body.execution_cutoff,
-                reference_snapshot_id=body.reference_snapshot_id,
-                market_snapshot_id=body.market_snapshot_id,
-                input_snapshot_ids=body.input_snapshot_ids,
+                data_version_id=body.data_version_id,
                 idempotency_key=idempotency_key,
             ),
         )

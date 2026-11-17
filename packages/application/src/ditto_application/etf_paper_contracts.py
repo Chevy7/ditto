@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Protocol
 
 from ditto_application.paper_contracts import (
@@ -26,9 +26,8 @@ class ETFPaperHandoffRequest:
     decision_date: str
     intended_trade_date: str
     knowledge_cutoff: datetime
-    source_snapshot_id: str
+    data_version_id: str
     ledger_cutoff: datetime | None = None
-    input_snapshot_ids: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -37,7 +36,7 @@ class ETFPaperHandoffFacts:
 
     signal_date: str
     knowledge_cutoff: datetime
-    source_snapshot_id: str
+    data_version_id: str
     current_positions: dict[int, float]
     investable_instrument_ids: frozenset[int]
     signal_ledger_hash: str
@@ -68,10 +67,8 @@ class ETFPaperExecutionRequest:
     signal_date: str
     intended_trade_date: str
     execution_cutoff: datetime
-    reference_snapshot_id: str
-    market_snapshot_id: str
+    data_version_id: str
     idempotency_key: str
-    input_snapshot_ids: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -97,15 +94,18 @@ class ETFPaperOrderFacts:
 class ETFPaperExecutionFactsPort(Protocol):
     """Read only exact retained, admitted market and account evidence."""
 
+    def assert_usable(self, data_version_ids: tuple[str, ...]) -> None:
+        """Refuse a new execution if either pinned publication was revoked."""
+        ...
+
     def resolve(
         self,
         request: ETFPaperExecutionRequest,
         *,
         instrument_id: int,
-        signal_snapshot_id: str,
+        signal_data_version_id: str,
         signal_cutoff: datetime,
         valuation_cutoff: datetime,
-        signal_input_snapshot_ids: dict[str, str] | None = None,
     ) -> ETFPaperOrderFacts:
         """Return exact signal and execution facts or fail closed."""
         ...
@@ -122,8 +122,3 @@ def etf_paper_run_id(
     replacing each other.
     """
     return f"eod-{signal_date}-{strategy_id}-{version_id}-{account_id}"
-
-
-def canonical_cutoff(value: datetime) -> str:
-    """Serialize a cutoff in the canonical UTC Z form queries require."""
-    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

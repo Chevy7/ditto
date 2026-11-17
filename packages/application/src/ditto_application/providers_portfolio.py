@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from dishka import Provider, Scope, provide
-from ditto_data.catalog.provider_payload import ProviderPayloadReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.contracts import (
     AccountDataPort,
     FillDataPort,
@@ -43,9 +43,11 @@ from ditto_application.queries.decision_evidence import DecisionEvidenceQueryFac
 from ditto_application.queries.deviation import SignalDeviationQueryFacade
 from ditto_application.queries.etf_allocation_review import GetETFAllocationReviewQuery
 from ditto_application.queries.etf_paper_execution_facts import (
-    LiveETFPaperExecutionFacts,
+    PublishedETFPaperExecutionFacts,
 )
-from ditto_application.queries.etf_paper_handoff_facts import LiveETFPaperHandoffFacts
+from ditto_application.queries.etf_paper_handoff_facts import (
+    PublishedETFPaperHandoffFacts,
+)
 from ditto_application.queries.history_comparison import GetHistoryComparisonQuery
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.model_history import GetModelHistoryQuery
@@ -66,15 +68,11 @@ from ditto_application.queries.portfolio_history import (
 )
 from ditto_application.queries.portfolio_scenario import PreviewPortfolioScenarioQuery
 from ditto_application.queries.signal import SignalQueryFacade
-from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_application.queries.strategy_signal_suggestions import (
     StrategySignalSuggestionQuery,
 )
 from ditto_application.queries.technical_analysis import TechnicalAnalysisSourcePort
-from ditto_application.queries.technical_analysis_source import (
-    ProviderPayloadTechnicalAnalysisSource,
-)
 from ditto_application.queries.trade import TradeQueryFacade
 from ditto_application.strategy_paper_handoff import (
     StrategyPaperAuthorization,
@@ -117,26 +115,17 @@ class AppPortfolioQueryProvider(Provider):
     @provide
     def etf_paper_handoff_facts(
         self,
-        metadata: MetadataQueryFacade,
-        readiness: SnapshotReadinessQuery,
-        snapshots: ProviderSnapshotReader,
-        payloads: ProviderPayloadReader,
+        canonical: CanonicalDataService,
         ledger: AccountLedgerQuery,
-    ) -> LiveETFPaperHandoffFacts:
-        """Resolve current, visible ETF and PAPER account facts."""
-        return LiveETFPaperHandoffFacts(
-            metadata=metadata,
-            readiness=readiness,
-            snapshots=snapshots,
-            payloads=payloads,
-            ledger=ledger,
-        )
+    ) -> PublishedETFPaperHandoffFacts:
+        """Resolve exact published inputs and the PAPER account."""
+        return PublishedETFPaperHandoffFacts(canonical=canonical, ledger=ledger)
 
     @provide
     def etf_paper_handoff(
         self,
         allocations: ETFAllocationCommand,
-        facts: LiveETFPaperHandoffFacts,
+        facts: PublishedETFPaperHandoffFacts,
         packages: SignalPackagePublisher,
         sessions: PaperSessionCommandHandler,
     ) -> ETFPaperHandoff:
@@ -151,24 +140,11 @@ class AppPortfolioQueryProvider(Provider):
     @provide
     def etf_paper_execution_facts(
         self,
-        metadata: MetadataQueryFacade,
-        readiness: SnapshotReadinessQuery,
-        snapshots: ProviderSnapshotReader,
-        payloads: ProviderPayloadReader,
+        canonical: CanonicalDataService,
         ledger: AccountLedgerQuery,
-    ) -> LiveETFPaperExecutionFacts:
-        """Provide the retained and visible ETF Paper fact reader."""
-        return LiveETFPaperExecutionFacts(
-            metadata=metadata,
-            readiness=readiness,
-            snapshots=snapshots,
-            payloads=payloads,
-            bars=ProviderPayloadTechnicalAnalysisSource(
-                snapshot_reader=snapshots,
-                payload_reader=payloads,
-            ),
-            ledger=ledger,
-        )
+    ) -> PublishedETFPaperExecutionFacts:
+        """Provide the exact published ETF Paper fact reader."""
+        return PublishedETFPaperExecutionFacts(canonical=canonical, ledger=ledger)
 
     @provide
     def etf_paper_execution(
@@ -176,7 +152,7 @@ class AppPortfolioQueryProvider(Provider):
         allocations: ETFAllocationCommand,
         packages: SignalPackagePublisher,
         sessions: PaperSessionStorePort,
-        facts: LiveETFPaperExecutionFacts,
+        facts: PublishedETFPaperExecutionFacts,
         operator: OperatePaperSession,
     ) -> ETFPaperExecution:
         """Provide the governed ETF Paper executor."""

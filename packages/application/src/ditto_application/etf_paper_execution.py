@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import UTC, datetime, time
 from hashlib import sha256
 from math import ceil
 from typing import Literal, cast
@@ -176,7 +176,7 @@ class ETFPaperExecution:
             != version.source_snapshot_id
         ):
             raise AppConflictError("ETF Paper package target source changed")
-        if not package.dataset_snapshot_ids.get("etf_reference"):
+        if not package.data_version_id:
             raise AppConflictError("ETF Paper package valuation source is missing")
         reference_cutoff = _package_reference_cutoff(package)
         if not signal_cutoff <= reference_cutoff <= request.execution_cutoff:
@@ -211,14 +211,9 @@ class ETFPaperExecution:
         facts = self._facts.resolve(
             request,
             instrument_id=intent.instrument_id,
-            signal_snapshot_id=package.dataset_snapshot_ids["etf_reference"],
+            signal_data_version_id=package.data_version_id or "",
             signal_cutoff=signal_cutoff,
             valuation_cutoff=reference_cutoff,
-            signal_input_snapshot_ids={
-                key.removeprefix("etf_input:"): value
-                for key, value in package.dataset_snapshot_ids.items()
-                if key.startswith("etf_input:")
-            },
         )
         if facts.signal_ledger_hash != package.dataset_snapshot_ids.get(
             "paper_signal_ledger"
@@ -257,6 +252,9 @@ class ETFPaperExecution:
                 f"ETF intent {intent.intent_id} cannot be sized: {sizing.reason}"
             )
         if sizing.rounded_quantity <= 0:
+            self._facts.assert_usable(
+                (package.data_version_id or "", request.data_version_id)
+            )
             return ETFPaperExecutionOutcome(
                 intent_id=intent.intent_id,
                 instrument_id=intent.instrument_id,
@@ -269,46 +267,44 @@ class ETFPaperExecution:
         _after_close(market.observed_at, request.intended_trade_date, "market")
         if (
             market.dataset_id != "etf_daily"
-            or market.source_snapshot_id != request.market_snapshot_id
+            or market.source_snapshot_id != f"canonical:{request.data_version_id}"
             or market.observed_at > request.execution_cutoff
             or market.publication_cutoff > request.execution_cutoff
         ):
             raise AppConflictError("ETF execution market evidence is not visible")
-        receipt = self._operator.execute_etf(
-            OperatePaperOrderCommand(
-                session_id=request.session_id,
-                idempotency_key=order_key,
-                order_id=order_key,
-                instrument_id=intent.instrument_id,
-                side=intent.direction,
-                order_type="market",
-                quantity=self._governed_quantity(
-                    intent.direction, sizing, facts, market
-                ),
-                price=None,
-                trade_date=request.intended_trade_date,
-                market=market,
-                rules=facts.execution_rules,
-                assumption=PaperFillAssumptionInput(
-                    assumption_id="etf-eod-close-v1",
-                    version=1,
-                    reference_price_field="close",
-                    slippage_bps=DEFAULT_SLIPPAGE_BPS,
-                ),
-                decision_at=reference_cutoff,
-                execution_at=request.execution_cutoff,
-                settlement_date=facts.settlement_date,
-                position_quantity=facts.execution_position_quantity,
-                available_quantity=facts.execution_available_quantity,
-                cash_available=facts.execution_cash_available,
-                request_identity_hash=request_hash,
-                expected_ledger_hash=facts.execution_ledger_hash,
-                rule_snapshot_id=request.input_snapshot_ids.get(
-                    "etf_reference", request.reference_snapshot_id
-                ),
-                rule_cutoff=request.execution_cutoff.isoformat(),
-            )
+        command = OperatePaperOrderCommand(
+            session_id=request.session_id,
+            idempotency_key=order_key,
+            order_id=order_key,
+            instrument_id=intent.instrument_id,
+            side=intent.direction,
+            order_type="market",
+            quantity=self._governed_quantity(intent.direction, sizing, facts, market),
+            price=None,
+            trade_date=request.intended_trade_date,
+            market=market,
+            rules=facts.execution_rules,
+            assumption=PaperFillAssumptionInput(
+                assumption_id="etf-eod-close-v1",
+                version=1,
+                reference_price_field="close",
+                slippage_bps=DEFAULT_SLIPPAGE_BPS,
+            ),
+            decision_at=reference_cutoff,
+            execution_at=request.execution_cutoff,
+            settlement_date=facts.settlement_date,
+            position_quantity=facts.execution_position_quantity,
+            available_quantity=facts.execution_available_quantity,
+            cash_available=facts.execution_cash_available,
+            request_identity_hash=request_hash,
+            expected_ledger_hash=facts.execution_ledger_hash,
+            rule_snapshot_id=f"canonical:{request.data_version_id}",
+            rule_cutoff=request.execution_cutoff.isoformat(),
         )
+        self._facts.assert_usable(
+            (package.data_version_id or "", request.data_version_id)
+        )
+        receipt = self._operator.execute_etf(command)
         return _outcome(intent.intent_id, intent.instrument_id, receipt)
 
 
@@ -400,6 +396,8 @@ def _request_hash(
         "signal_date": request.signal_date,
         "intended_trade_date": request.intended_trade_date,
         "package_checksum": package_checksum,
+        "data_version_id": request.data_version_id,
+        "execution_cutoff": request.execution_cutoff.astimezone(UTC).isoformat(),
         "intent_id": intent_id,
     }
     digest = sha256(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)).hexdigest()

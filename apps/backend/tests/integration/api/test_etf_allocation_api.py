@@ -289,7 +289,7 @@ def _check_paper_authorization(web: TestClient, endpoint: str, version_id: str) 
             "decision_date": "2026-09-01",
             "intended_trade_date": "2026-09-02",
             "knowledge_cutoff": "2026-09-01T09:00:00Z",
-            "source_snapshot_id": "snapshot:recorded:market",
+            "data_version_id": "a" * 64,
         },
         headers={"Idempotency-Key": "paper-handoff"},
     )
@@ -304,8 +304,7 @@ def _check_paper_authorization(web: TestClient, endpoint: str, version_id: str) 
             "signal_date": "2026-09-01",
             "intended_trade_date": "2026-09-02",
             "execution_cutoff": "2026-09-02T08:00:00Z",
-            "reference_snapshot_id": "snapshot:recorded:reference",
-            "market_snapshot_id": "snapshot:recorded:bar",
+            "data_version_id": "b" * 64,
         },
         headers={"Idempotency-Key": "paper-execution"},
     )

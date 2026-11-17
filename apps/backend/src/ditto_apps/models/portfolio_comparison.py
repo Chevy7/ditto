@@ -130,8 +130,7 @@ class ETFPaperHandoffBody(BaseModel):
     decision_date: date
     intended_trade_date: date
     knowledge_cutoff: datetime
-    source_snapshot_id: str = Field(min_length=1)
-    input_snapshot_ids: dict[str, str] = Field(default_factory=dict)
+    data_version_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class ETFPaperExecutionBody(BaseModel):
@@ -145,9 +144,7 @@ class ETFPaperExecutionBody(BaseModel):
     signal_date: date
     intended_trade_date: date
     execution_cutoff: datetime
-    reference_snapshot_id: str = Field(min_length=1)
-    market_snapshot_id: str = Field(min_length=1)
-    input_snapshot_ids: dict[str, str] = Field(default_factory=dict)
+    data_version_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class ETFPaperExecutionOutcomeResponse(BaseModel):

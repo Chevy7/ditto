@@ -117,7 +117,17 @@ class SignalPackagePublisher:
             for row in sources
             if isinstance(row, dict)
         }
-        if not set(snapshots.items()).issubset(available):
+        market_sources = {
+            (dataset, identity)
+            for dataset, identity in snapshots.items()
+            if dataset
+            not in {
+                "paper_signal_ledger",
+                "paper_signal_reference_cutoff",
+                "etf_research_reference",
+            }
+        }
+        if not market_sources.issubset(available):
             raise AppProcessError(
                 "EOD sources differ from the fixed publication; prepare data first"
             )

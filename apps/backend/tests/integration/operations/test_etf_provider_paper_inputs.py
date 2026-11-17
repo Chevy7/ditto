@@ -1,45 +1,26 @@
-"""Production ETF provider shape reaches storage, PIT queries and Paper valuation."""
+"""Production ETF ingestion retains exact prices, rule declarations and identity."""
 
 from __future__ import annotations
 
 import json
 import shutil
 from contextlib import closing
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 
 import httpx
+import polars as pl
 import pytest
-from ditto_application.etf_paper_contracts import ETFPaperHandoffRequest
-from ditto_application.exceptions import AppProcessError
-from ditto_application.queries.account_ledger import AccountLedgerQuery
-from ditto_application.queries.etf_paper_handoff_facts import LiveETFPaperHandoffFacts
-from ditto_application.queries.etf_paper_reference import (
-    _INPUT_FIELDS,
-    ETFPaperReferenceQuery,
-    paper_reference_candidates,
-)
 from ditto_application.queries.metadata import MetadataQueryFacade
-from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.ingestion import create_ingestion_bundle
 from ditto_apps.registry.infra.init_providers import MetadataDbInitProvider
-from ditto_data.catalog.provider_payload import ProviderPayloadReader
+from ditto_data.catalog.provider_payload import (
+    ProviderPayloadArtifact,
+    ProviderPayloadReader,
+)
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.sources.reference_config import ETF_REFERENCE_CONFIG_FIELDS
-from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
-from ditto_kernel.identity import InstrumentId
-from ditto_portfolio.account_ledger import (
-    AccountDefinition,
-    AccountEventDraft,
-    AccountEventSource,
-    AccountEventType,
-    AccountKind,
-    create_account_event,
-)
 
 
 def _response(request: httpx.Request) -> httpx.Response:
@@ -99,7 +80,7 @@ def _response(request: httpx.Request) -> httpx.Response:
 
 @pytest.mark.integration
 @pytest.mark.pit
-def test_provider_inputs_preserve_prices_and_refuse_missing_rules(
+def test_provider_inputs_preserve_prices_and_missing_rules(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     respx_mock,
@@ -123,37 +104,9 @@ def test_provider_inputs_preserve_prices_and_refuse_missing_rules(
             == "skipped"
         )
 
-    with (
-        closing(make_app_container()) as container,
-        SqliteAccountEventJournal(str(tmp_path / "paper.sqlite")) as journal,
-    ):
+    with closing(make_app_container()) as container:
         snapshots = container.get(ProviderSnapshotReader)
         by_dataset = {item.dataset_id: item for item in snapshots.list_snapshots()}
-        account = journal.create_account(
-            AccountDefinition(
-                account_id="isolated-paper",
-                kind=AccountKind.PAPER,
-                name="isolated test capital",
-                opened_at=datetime(2026, 9, 1, tzinfo=UTC),
-            )
-        )
-        now = datetime.now(UTC)
-        journal.append(
-            create_account_event(
-                account=account,
-                draft=AccountEventDraft(
-                    event_id="opening",
-                    event_type=AccountEventType.OPENING_CASH,
-                    trade_date="2026-09-30",
-                    settlement_date="2026-09-30",
-                    recorded_at=now,
-                    idempotency_key="opening",
-                    actor="test",
-                    source=AccountEventSource.PAPER_ENGINE,
-                    gross_amount=Decimal("10000"),
-                ),
-            )
-        )
         metadata = container.get(MetadataQueryFacade)
         instrument = metadata.list_etf_candidates(
             asof="2026-09-30",
@@ -162,75 +115,31 @@ def test_provider_inputs_preserve_prices_and_refuse_missing_rules(
             ),
             source_snapshot_id=by_dataset["etf_basic"].snapshot_id,
         )[0]
-        journal.append(
-            create_account_event(
-                account=account,
-                draft=AccountEventDraft(
-                    event_id="holding",
-                    event_type=AccountEventType.OPENING_POSITION,
-                    trade_date="2026-09-30",
-                    settlement_date="2026-09-30",
-                    recorded_at=now,
-                    idempotency_key="holding",
-                    actor="test",
-                    source=AccountEventSource.PAPER_ENGINE,
-                    instrument_id=InstrumentId(instrument.instrument_id),
-                    quantity=Decimal("100"),
-                    price=Decimal("4.432"),
-                    gross_amount=Decimal("443.2"),
-                ),
-            )
+        assert instrument.ticker == "510300"
+        assert instrument.fields["trading_restriction"].value is None
+        snapshot = by_dataset["etf_daily"]
+        assert snapshot.payload_uri is not None
+        artifact = ProviderPayloadArtifact(
+            dataset_id=snapshot.dataset_id,
+            source=snapshot.source,
+            checksum=snapshot.checksum,
+            row_count=snapshot.row_count,
+            uri=snapshot.payload_uri,
         )
-        facts = LiveETFPaperHandoffFacts(
-            metadata=container.get(MetadataQueryFacade),
-            readiness=container.get(SnapshotReadinessQuery),
-            snapshots=snapshots,
-            payloads=container.get(ProviderPayloadReader),
-            ledger=AccountLedgerQuery(journal=journal),
-        )
-        request = ETFPaperHandoffRequest(
-            allocation_id="target",
-            version_id="v1",
-            authorization_id="approved",
-            account_id=account.account_id,
-            session_id="session",
-            idempotency_key="once",
-            signal_date="2026-09-30",
-            decision_date=now.date().isoformat(),
-            intended_trade_date="2026-10-01",
-            knowledge_cutoff=datetime.now(UTC) + timedelta(seconds=2),
-            source_snapshot_id=by_dataset["etf_basic"].snapshot_id,
-            input_snapshot_ids={"etf_daily": by_dataset["etf_daily"].snapshot_id},
-        )
-        resolved = facts.resolve(request)
-        assert resolved.current_positions[instrument.instrument_id] == pytest.approx(
-            443.2 / 10443.2
-        )
-        assert resolved.investable_instrument_ids == frozenset()
-        assert tuple(resolved.unavailable_reasons.values()) == (
-            ("trading_restriction:missing", "trading_currency:missing"),
-        )
-        assert resolved.next_trading_day == "2026-10-01"
-        with pytest.raises(AppProcessError, match="mismatched"):
-            facts.resolve(
-                replace(
-                    request,
-                    input_snapshot_ids={"etf_daily": request.source_snapshot_id},
-                )
-            )
-        with pytest.raises(AppProcessError, match="future"):
-            facts.resolve(
-                replace(request, knowledge_cutoff=datetime(2026, 9, 30, tzinfo=UTC))
-            )
-        payload_uri = by_dataset["etf_daily"].payload_uri
-        assert payload_uri is not None
-        payload = root / payload_uri
-        payload.unlink()
-        with pytest.raises(AppProcessError, match="payload is unavailable"):
-            facts.resolve(request)
+        payloads = container.get(ProviderPayloadReader)
+        frame = payloads.read_payload(artifact)
+        assert frame["close"].to_list() == [4.432]
+        assert frame["source_ticker"].to_list() == ["510300.SH"]
+        assert frame["knowledge_date"].cast(pl.String).to_list() == ["2026-10-01"]
+        # Missing rules stay absent at the source; the published Paper seam
+        # separately refuses such a version rather than inventing defaults.
+        assert "etf_reference" not in by_dataset
+        (root / snapshot.payload_uri).unlink()
+        with pytest.raises(ValueError):
+            payloads.read_payload(artifact)
 
 
-_DECLARATION: dict[str, object] = {
+_DECLARATION = {
     "confirmed_at": "2026-09-30",
     "confirmed_by": "recorded integration test",
     "instruments": [
@@ -339,10 +248,7 @@ def test_config_declaration_supplements_paper_reference_facts(
             == "skipped"
         )
 
-    with (
-        closing(make_app_container()) as container,
-        SqliteAccountEventJournal(str(tmp_path / "paper.sqlite")) as journal,
-    ):
+    with closing(make_app_container()) as container:
         snapshots = container.get(ProviderSnapshotReader)
         by_dataset = {item.dataset_id: item for item in snapshots.list_snapshots()}
         declaration_snapshot = by_dataset["etf_reference"]
@@ -366,119 +272,24 @@ def test_config_declaration_supplements_paper_reference_facts(
             )
             == {}
         )
-        composed = paper_reference_candidates(
-            metadata=metadata,
-            readiness=container.get(SnapshotReadinessQuery),
-            snapshots=snapshots,
-            payloads=container.get(ProviderPayloadReader),
-            query=ETFPaperReferenceQuery(
-                asof="2026-09-30",
-                cutoff=datetime.now(UTC) + timedelta(seconds=2),
-                snapshot_id=by_dataset["etf_basic"].snapshot_id,
-                input_snapshot_ids={
-                    "etf_daily": by_dataset["etf_daily"].snapshot_id,
-                    "etf_reference": declaration_snapshot.snapshot_id,
-                },
-            ),
-        )[instrument.instrument_id]
-        rules = {
-            name: field.value
-            for name, field in composed.fields.items()
-            if field.source == "config"
-        }
-        assert rules["trading_currency"] == "CNY"
-        assert rules["trading_restriction"] == "none"
-        assert {
-            name: value
-            for name, value in rules.items()
-            if name not in ("trading_currency", "trading_restriction")
-        } == pytest.approx(
-            {
-                "lot_size": 100.0,
-                "tick_size": 0.001,
-                "settlement_cycle": 1.0,
-                "price_limit_pct": 0.1,
-                "commission_rate": 0.0001,
-                "min_commission": 5.0,
-                "stamp_duty_rate": 0.0,
-                "transfer_fee_rate": 0.00001,
-            }
-        )
-        account = journal.create_account(
-            AccountDefinition(
-                account_id="isolated-paper",
-                kind=AccountKind.PAPER,
-                name="isolated test capital",
-                opened_at=datetime(2026, 9, 1, tzinfo=UTC),
+        assert declaration_snapshot.payload_uri is not None
+        frame = container.get(ProviderPayloadReader).read_payload(
+            ProviderPayloadArtifact(
+                dataset_id="etf_reference",
+                source="config",
+                checksum=declaration_snapshot.checksum,
+                row_count=declaration_snapshot.row_count,
+                uri=declaration_snapshot.payload_uri,
             )
         )
-        journal.append(
-            create_account_event(
-                account=account,
-                draft=AccountEventDraft(
-                    event_id="opening",
-                    event_type=AccountEventType.OPENING_CASH,
-                    trade_date="2026-09-30",
-                    settlement_date="2026-09-30",
-                    recorded_at=datetime.now(UTC),
-                    idempotency_key="opening",
-                    actor="test",
-                    source=AccountEventSource.PAPER_ENGINE,
-                    gross_amount=Decimal("10000"),
-                ),
-            )
-        )
-        facts = LiveETFPaperHandoffFacts(
-            metadata=metadata,
-            readiness=container.get(SnapshotReadinessQuery),
-            snapshots=snapshots,
-            payloads=container.get(ProviderPayloadReader),
-            ledger=AccountLedgerQuery(journal=journal),
-        )
-        resolved = facts.resolve(
-            ETFPaperHandoffRequest(
-                allocation_id="target",
-                version_id="v1",
-                authorization_id="approved",
-                account_id=account.account_id,
-                session_id="session",
-                idempotency_key="once",
-                signal_date="2026-09-30",
-                decision_date=datetime.now(UTC).date().isoformat(),
-                intended_trade_date="2026-10-01",
-                knowledge_cutoff=datetime.now(UTC) + timedelta(seconds=2),
-                source_snapshot_id=by_dataset["etf_basic"].snapshot_id,
-                input_snapshot_ids={
-                    "etf_daily": by_dataset["etf_daily"].snapshot_id,
-                    "etf_reference": declaration_snapshot.snapshot_id,
-                },
-            )
-        )
-        assert resolved.investable_instrument_ids == frozenset(
-            {instrument.instrument_id}
-        )
-        assert tuple(resolved.unavailable_reasons.values()) == ((),)
-        # 声明缺失的字段：补充快照不给 undisclosed 标的可投资性。
-        with pytest.raises(AppProcessError, match="absent, mismatched or future"):
-            facts.resolve(
-                ETFPaperHandoffRequest(
-                    allocation_id="target",
-                    version_id="v1",
-                    authorization_id="approved",
-                    account_id=account.account_id,
-                    session_id="session",
-                    idempotency_key="once",
-                    signal_date="2026-09-30",
-                    decision_date=datetime.now(UTC).date().isoformat(),
-                    intended_trade_date="2026-10-01",
-                    knowledge_cutoff=datetime.now(UTC) + timedelta(seconds=2),
-                    source_snapshot_id=by_dataset["etf_basic"].snapshot_id,
-                    input_snapshot_ids={
-                        "etf_daily": by_dataset["etf_daily"].snapshot_id,
-                        "etf_reference": by_dataset["etf_basic"].snapshot_id,
-                    },
-                )
-            )
+        facts = {row["field"]: row["value"] for row in frame.to_dicts()}
+        expected = _DECLARATION["instruments"][0]["facts"]
+        assert facts == {name: fact["value"] for name, fact in expected.items()}
+        assert frame["source_ticker"].unique().to_list() == ["510300.SH"]
+        assert frame.filter(pl.col("field") == "trading_currency")[
+            "effective_from"
+        ].to_list() == ["2026-09-15"]
+        assert all(frame["basis"].str.starts_with("recorded test basis"))
 
 
 @pytest.mark.integration
@@ -556,8 +367,3 @@ def test_config_declaration_refuses_unresolved_identity(
         assert all(
             item.dataset_id != "etf_reference" for item in snapshots.list_snapshots()
         )
-
-
-def test_config_declaration_whitelist_matches_application_read_contract() -> None:
-    """写侧声明白名单与应用层 etf_reference 补充字段合同一致。"""
-    assert set(_INPUT_FIELDS["etf_reference"]) == ETF_REFERENCE_CONFIG_FIELDS

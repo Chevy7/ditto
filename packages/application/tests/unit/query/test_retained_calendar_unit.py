@@ -7,10 +7,10 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from ditto_application.exceptions import AppProcessError
-from ditto_application.queries.etf_paper_handoff_facts import _next_trading_day
 from ditto_application.queries.retained_calendar import (
     RetainedCalendarAbsent,
+    calendar_has_complete_authority,
+    calendar_has_single_source,
     retained_calendar_window,
     retained_trading_days,
 )
@@ -186,13 +186,13 @@ def test_newer_calendar_revision_cannot_inherit_a_missing_date() -> None:
     )
     assert window.revision_gaps == frozenset({"2026-06-02"})
 
-    with pytest.raises(AppProcessError, match="calendar is incomplete"):
-        _next_trading_day(
-            snapshots=snapshots,
-            payloads=payloads,
-            cutoff=datetime(2026, 6, 3, tzinfo=UTC),
-            signal_date="2026-06-01",
-        )
+    calendar = retained_trading_days(
+        snapshots=snapshots,
+        payloads=payloads,
+        cutoff=datetime(2026, 6, 3, tzinfo=UTC),
+        first_day="2026-06-01",
+    )
+    assert not calendar_has_complete_authority(calendar, "2026-06-01", "2026-06-03")
 
 
 @pytest.mark.pit
@@ -204,13 +204,13 @@ def test_paper_handoff_rejects_a_gap_in_its_first_calendar_shard() -> None:
     )
     snapshots, payloads = _readers([incomplete])
 
-    with pytest.raises(AppProcessError, match="calendar is incomplete"):
-        _next_trading_day(
-            snapshots=snapshots,
-            payloads=payloads,
-            cutoff=datetime(2026, 6, 3, tzinfo=UTC),
-            signal_date="2026-06-01",
-        )
+    calendar = retained_trading_days(
+        snapshots=snapshots,
+        payloads=payloads,
+        cutoff=datetime(2026, 6, 3, tzinfo=UTC),
+        first_day="2026-06-01",
+    )
+    assert not calendar_has_complete_authority(calendar, "2026-06-01", "2026-06-03")
 
 
 def test_paper_calendar_ignores_newer_observation_of_old_shard() -> None:
@@ -253,13 +253,13 @@ def test_paper_handoff_rejects_mixed_source_next_session() -> None:
     )
     snapshots, payloads = _readers([primary, secondary])
 
-    with pytest.raises(AppProcessError, match="mixes provider sources"):
-        _next_trading_day(
-            snapshots=snapshots,
-            payloads=payloads,
-            cutoff=datetime(2026, 9, 2, 2, tzinfo=UTC),
-            signal_date="2026-09-02",
-        )
+    calendar = retained_trading_days(
+        snapshots=snapshots,
+        payloads=payloads,
+        cutoff=datetime(2026, 9, 2, 2, tzinfo=UTC),
+        first_day="2026-09-02",
+    )
+    assert not calendar_has_single_source(calendar, "2026-09-02", "2026-09-03")
 
 
 @pytest.mark.pit

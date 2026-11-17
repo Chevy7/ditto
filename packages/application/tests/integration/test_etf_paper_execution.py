@@ -14,6 +14,7 @@ import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
 from ditto_application.etf_paper_contracts import (
+    ETFPaperExecutionFactsPort,
     ETFPaperExecutionRequest,
     ETFPaperOrderFacts,
 )
@@ -65,8 +66,7 @@ def _request() -> ETFPaperExecutionRequest:
         signal_date="2026-09-01",
         intended_trade_date="2026-09-02",
         execution_cutoff=EXECUTION,
-        reference_snapshot_id="reference-exec",
-        market_snapshot_id="market-exec",
+        data_version_id="b" * 64,
         idempotency_key="execute-once",
     )
 
@@ -104,7 +104,7 @@ def _facts(
         execution_market=PaperMarketSnapshotInput(
             dataset_id="etf_daily",
             source="recorded",
-            source_snapshot_id="market-exec",
+            source_snapshot_id="canonical:" + "b" * 64,
             observed_at=EXECUTION,
             publication_cutoff=EXECUTION,
             open=10.0,
@@ -124,7 +124,7 @@ def _facts(
 
 def _live_facts(journal: SqliteAccountEventJournal) -> MagicMock:
     """Fake facts whose execution ledger hash tracks the real journal stream."""
-    facts = MagicMock()
+    facts = MagicMock(spec=ETFPaperExecutionFactsPort)
 
     def resolve(
         request: ETFPaperExecutionRequest, *, instrument_id: int, **_: object
@@ -154,8 +154,8 @@ def _package() -> SignalPackage:
                 delta_weight=0.5,
             ),
         ),
+        data_version_id="a" * 64,
         dataset_snapshot_ids={
-            "etf_reference": "reference-signal",
             "etf_research_reference": "reference-signal",
             "paper_signal_ledger": "ledger-before",
             "paper_signal_reference_cutoff": SIGNAL.isoformat(),
@@ -238,7 +238,7 @@ def test_etf_paper_fill_replays_without_a_second_ledger_event(
         assert first[0].status == "filled"
         assert first[0].ledger_event_id is not None
         resolve = facts.resolve.call_args.kwargs
-        assert resolve["signal_snapshot_id"] == "reference-signal"
+        assert resolve["signal_data_version_id"] == "a" * 64
         assert resolve["signal_cutoff"] == SIGNAL
         assert resolve["valuation_cutoff"] == SIGNAL
         packages = _package_publisher_mock(process)
@@ -259,17 +259,11 @@ def test_etf_paper_fill_replays_without_a_second_ledger_event(
             lambda _: paused.pause(updated_at=EXECUTION, reason="review"),
         )
         assert process.execute(_request()) == first
-        assert (
-            process.execute(
-                ETFPaperExecutionRequest(
-                    **{**_request().__dict__, "market_snapshot_id": "new-evidence"}
-                )
-            )
-            == first
-        )
+        with pytest.raises(AppConflictError, match="payload conflict"):
+            process.execute(replace(_request(), data_version_id="c" * 64))
         assert len(journal.list_events("paper-a")) == 1
         record = sessions.list_executions("session-a")[0]
-        assert record.rule_snapshot_id == "reference-exec"
+        assert record.rule_snapshot_id == "canonical:" + "b" * 64
         assert record.rule_cutoff == EXECUTION.isoformat()
 
 
@@ -329,7 +323,7 @@ def test_etf_rejected_attempt_reevaluates_with_corrected_evidence(
         SqlitePaperSessionStore(str(path)) as sessions,
         SqliteAccountEventJournal(str(path)) as journal,
     ):
-        facts = MagicMock()
+        facts = MagicMock(spec=ETFPaperExecutionFactsPort)
 
         def resolve(
             request: ETFPaperExecutionRequest, *, instrument_id: int, **_: object
@@ -337,12 +331,12 @@ def test_etf_rejected_attempt_reevaluates_with_corrected_evidence(
             base = _facts(
                 execution_ledger_hash=ledger_hash(journal.list_events("paper-a"))
             )
-            if request.market_snapshot_id == "market-rejected":
+            if request.data_version_id == "c" * 64:
                 return replace(
                     base,
                     execution_market=replace(
                         base.execution_market,
-                        source_snapshot_id="market-rejected",
+                        source_snapshot_id="canonical:" + "c" * 64,
                         open=10.8,
                         high=11.0,
                         low=10.7,
@@ -353,20 +347,18 @@ def test_etf_rejected_attempt_reevaluates_with_corrected_evidence(
             return replace(
                 base,
                 execution_market=replace(
-                    base.execution_market, source_snapshot_id="market-fixed"
+                    base.execution_market, source_snapshot_id="canonical:" + "d" * 64
                 ),
             )
 
         facts.resolve.side_effect = resolve
         process = _process(sessions, journal, facts)
-        rejected = process.execute(
-            replace(_request(), market_snapshot_id="market-rejected")
-        )
+        rejected = process.execute(replace(_request(), data_version_id="c" * 64))
         assert rejected[0].status == "deferred"
         assert rejected[0].reason == "limit_up_no_buy"
         assert journal.list_events("paper-a") == ()
 
-        filled = process.execute(replace(_request(), market_snapshot_id="market-fixed"))
+        filled = process.execute(replace(_request(), data_version_id="d" * 64))
         assert filled[0].status == "filled"
         assert filled[0].ledger_event_id is not None
         assert len(journal.list_events("paper-a")) == 1
@@ -420,7 +412,7 @@ def test_etf_rotation_funds_the_buy_with_execution_day_proceeds(
             )
         )
         query = AccountLedgerQuery(journal=journal)
-        facts = MagicMock()
+        facts = MagicMock(spec=ETFPaperExecutionFactsPort)
 
         def resolve(
             request: ETFPaperExecutionRequest, *, instrument_id: int, **_: object
@@ -493,7 +485,7 @@ def test_etf_execution_fails_closed_when_holdings_diverged_from_signal_basis(
         SqlitePaperSessionStore(str(path)) as sessions,
         SqliteAccountEventJournal(str(path)) as journal,
     ):
-        facts = MagicMock()
+        facts = MagicMock(spec=ETFPaperExecutionFactsPort)
         facts.resolve.return_value = replace(
             _facts(execution_ledger_hash=ledger_hash(())),
             execution_position_quantity=500,
@@ -513,7 +505,7 @@ def test_etf_sizing_rounds_to_the_execution_day_lot(tmp_path: Path) -> None:
         SqlitePaperSessionStore(str(path)) as sessions,
         SqliteAccountEventJournal(str(path)) as journal,
     ):
-        facts = MagicMock()
+        facts = MagicMock(spec=ETFPaperExecutionFactsPort)
         base = _facts(execution_ledger_hash=ledger_hash(()))
         facts.resolve.return_value = replace(
             base,
@@ -544,7 +536,7 @@ def test_etf_buy_caps_to_the_largest_affordable_execution_lot(tmp_path: Path) ->
         SqlitePaperSessionStore(str(path)) as sessions,
         SqliteAccountEventJournal(str(path)) as journal,
     ):
-        facts = MagicMock()
+        facts = MagicMock(spec=ETFPaperExecutionFactsPort)
         base = _facts(execution_ledger_hash=ledger_hash(()))
         facts.resolve.return_value = replace(
             base,
@@ -594,7 +586,7 @@ def test_etf_paper_rejects_preclose_execution(tmp_path: Path) -> None:
 def test_etf_paper_rejects_changed_signal_ledger_before_sizing(tmp_path: Path) -> None:
     path = tmp_path / "paper.db"
     _seed(path)
-    facts = MagicMock()
+    facts = MagicMock(spec=ETFPaperExecutionFactsPort)
     facts.resolve.return_value = ETFPaperOrderFacts(
         **{**_facts().__dict__, "signal_ledger_hash": "retroactive-change"}
     )
@@ -609,7 +601,7 @@ def test_etf_paper_rejects_changed_signal_ledger_before_sizing(tmp_path: Path) -
         assert journal.list_events("paper-a") == ()
 
 
-def test_etf_partial_fill_recovers_with_new_evidence_for_pending_intent(
+def test_etf_partial_fill_recovers_only_with_original_published_inputs(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "paper.db"
@@ -618,23 +610,17 @@ def test_etf_partial_fill_recovers_with_new_evidence_for_pending_intent(
         SqlitePaperSessionStore(str(path)) as sessions,
         SqliteAccountEventJournal(str(path)) as journal,
     ):
-        facts = MagicMock()
+        facts = MagicMock(spec=ETFPaperExecutionFactsPort)
+        missing = True
 
         def resolve(
             request: ETFPaperExecutionRequest, *, instrument_id: int, **_: object
         ) -> ETFPaperOrderFacts:
-            if instrument_id == 2 and request.market_snapshot_id == "market-exec":
+            if instrument_id == 2 and missing:
                 raise AppProcessError("second bar is missing")
             base = _facts(
                 execution_ledger_hash=ledger_hash(journal.list_events("paper-a"))
             )
-            if request.market_snapshot_id == "market-corrected":
-                return replace(
-                    base,
-                    execution_market=replace(
-                        base.execution_market, source_snapshot_id="market-corrected"
-                    ),
-                )
             return base
 
         facts.resolve.side_effect = resolve
@@ -657,9 +643,11 @@ def test_etf_partial_fill_recovers_with_new_evidence_for_pending_intent(
         first = sessions.list_executions("session-a")
         assert len(first) == 1
         assert len(journal.list_events("paper-a")) == 1
-        completed = process.execute(
-            replace(_request(), market_snapshot_id="market-corrected")
-        )
+        with pytest.raises(AppConflictError, match="payload conflict"):
+            process.execute(replace(_request(), data_version_id="c" * 64))
+        assert len(journal.list_events("paper-a")) == 1
+        missing = False
+        completed = process.execute(_request())
         assert [item.status for item in completed] == ["filled", "filled"]
         assert completed[0].execution_id == first[0].execution_id
         assert len(sessions.list_executions("session-a")) == 2
@@ -698,8 +686,7 @@ def test_etf_paper_http_reaches_real_execution_and_sqlite_ledger(
             "signal_date": "2026-09-01",
             "intended_trade_date": "2026-09-02",
             "execution_cutoff": EXECUTION.isoformat(),
-            "reference_snapshot_id": "reference-exec",
-            "market_snapshot_id": "market-exec",
+            "data_version_id": "b" * 64,
         }
         with TestClient(app) as web:
             first = web.post(
@@ -732,7 +719,7 @@ def test_etf_paper_execution_conflicts_when_ledger_moves_after_facts(
         account = journal.get_account("paper-a")
         assert account is not None
         stale_hash = ledger_hash(journal.list_events("paper-a"))
-        facts = MagicMock()
+        facts = MagicMock(spec=ETFPaperExecutionFactsPort)
         facts.resolve.return_value = _facts(execution_ledger_hash=stale_hash)
         process = _process(sessions, journal, facts)
         journal.append(

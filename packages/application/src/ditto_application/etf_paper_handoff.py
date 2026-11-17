@@ -77,8 +77,7 @@ class ETFPaperHandoff:
                 "decision_date": request.decision_date,
                 "intended_trade_date": request.intended_trade_date,
                 "knowledge_cutoff": request.knowledge_cutoff.isoformat(),
-                "source_snapshot_id": request.source_snapshot_id,
-                "input_snapshot_ids": request.input_snapshot_ids,
+                "data_version_id": request.data_version_id,
             },
         )
         session_key = sha256(
@@ -107,8 +106,8 @@ class ETFPaperHandoff:
         if (
             facts.signal_date != request.signal_date
             or facts.knowledge_cutoff != request.knowledge_cutoff
-            or facts.source_snapshot_id != request.source_snapshot_id
-            or not facts.source_snapshot_id
+            or facts.data_version_id != request.data_version_id
+            or not facts.data_version_id
             or not facts.signal_ledger_hash
             or facts.next_trading_day != request.intended_trade_date
         ):
@@ -168,14 +167,10 @@ class ETFPaperHandoff:
                 sizing_contexts={},
                 decision_date=request.decision_date,
                 intended_trade_date=request.intended_trade_date,
-                required_datasets=("etf_reference",),
+                required_datasets=(),
                 required_dataset_states=(),
+                data_version_id=facts.data_version_id,
                 dataset_snapshot_ids={
-                    "etf_reference": facts.source_snapshot_id,
-                    **{
-                        f"etf_input:{dataset}": identity
-                        for dataset, identity in request.input_snapshot_ids.items()
-                    },
                     "etf_research_reference": version.source_snapshot_id,
                     "paper_signal_ledger": facts.signal_ledger_hash,
                     "paper_signal_reference_cutoff": (

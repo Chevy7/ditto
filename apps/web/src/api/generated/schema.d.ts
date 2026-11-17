@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 71a1ff6769f22d9f0c26a66ff6625175547cb5c9bda45d31717cb0a349edd121
+ * Schema SHA-256: 44d3c26657c707cef7514eb0c74dd559f3e719dd9c88b4cb004a905fae215640
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -11287,24 +11287,18 @@ export interface components {
             account_id: string;
             /** Authorization Id */
             authorization_id: string;
+            /** Data Version Id */
+            data_version_id: string;
             /**
              * Execution Cutoff
              * Format: date-time
              */
             execution_cutoff: string;
-            /** Input Snapshot Ids */
-            input_snapshot_ids?: {
-                [key: string]: string;
-            };
             /**
              * Intended Trade Date
              * Format: date
              */
             intended_trade_date: string;
-            /** Market Snapshot Id */
-            market_snapshot_id: string;
-            /** Reference Snapshot Id */
-            reference_snapshot_id: string;
             /** Session Id */
             session_id: string;
             /**
@@ -11348,15 +11342,13 @@ export interface components {
             account_id: string;
             /** Authorization Id */
             authorization_id: string;
+            /** Data Version Id */
+            data_version_id: string;
             /**
              * Decision Date
              * Format: date
              */
             decision_date: string;
-            /** Input Snapshot Ids */
-            input_snapshot_ids?: {
-                [key: string]: string;
-            };
             /**
              * Intended Trade Date
              * Format: date
@@ -11374,8 +11366,6 @@ export interface components {
              * Format: date
              */
             signal_date: string;
-            /** Source Snapshot Id */
-            source_snapshot_id: string;
         };
         /**
          * ETFTrackingResponse

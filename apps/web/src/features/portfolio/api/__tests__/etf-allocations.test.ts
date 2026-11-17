@@ -146,9 +146,7 @@ describe("executeETFPaper", () => {
 		signal_date: "2026-09-01",
 		intended_trade_date: "2026-09-02",
 		execution_cutoff: "2026-09-02T08:00:00Z",
-		reference_snapshot_id: "reference",
-		market_snapshot_id: "bar",
-		input_snapshot_ids: { etf_reference: "rules-and-fees" },
+		data_version_id: "b".repeat(64),
 	};
 
 	const outcome = (overrides: Record<string, unknown> = {}) => ({

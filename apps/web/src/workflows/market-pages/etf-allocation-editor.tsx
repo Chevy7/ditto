@@ -27,6 +27,7 @@ type PendingSave = { id: string; key: string; fingerprint: string; body: SaveBod
 type ReviewAction = "submit" | "approve" | "reject";
 type PendingReview = { fingerprint: string; key: string };
 type PendingPaper = {
+	dataVersionId: string;
 	scope: string;
 	accountId: string;
 	tradeDate: string;
@@ -73,7 +74,8 @@ function pendingPaper(): PendingPaper | null {
 	const value = state && typeof state === "object" ? (state as Record<string, unknown>)["etfPaperPending"] : null;
 	if (!value || typeof value !== "object") return null;
 	const pending = value as Partial<PendingPaper>;
-	return typeof pending.scope === "string" &&
+	return typeof pending.dataVersionId === "string" &&
+		typeof pending.scope === "string" &&
 		typeof pending.accountId === "string" &&
 		typeof pending.tradeDate === "string" &&
 		typeof pending.actor === "string" &&
@@ -137,9 +139,13 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 	});
 	const paperRetry = useRef<PendingPaper | null>(pendingPaperState);
 	const [paperReady, setPaperReady] = useState<ReadyPaper | null>(initialReadyPaper);
-	const [executionCutoff, setExecutionCutoff] = useState("");
-	const [executionReference, setExecutionReference] = useState("");
-	const [executionMarket, setExecutionMarket] = useState("");
+	const [executionCutoff, setExecutionCutoff] = useState(
+		new URLSearchParams(window.location.search).get("paperExecutionCutoff") ?? "",
+	);
+	const [paperDataVersion, setPaperDataVersion] = useState(pendingPaperState?.dataVersionId ?? "");
+	const [executionDataVersion, setExecutionDataVersion] = useState(
+		new URLSearchParams(window.location.search).get("paperExecutionVersion") ?? "",
+	);
 	const executionKey = useRef(crypto.randomUUID());
 	const reviewRetry = useRef<PendingReview | null>(pendingReview());
 	const retry = useRef<{ body: string; key: string } | null>(
@@ -287,6 +293,7 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 				asof,
 				cutoff,
 				snapshot,
+				paperDataVersion.trim(),
 			])
 		: "";
 	const authorizationId = paperRetry.current?.scope === paperScope ? paperRetry.current.authorizationId : undefined;
@@ -296,6 +303,7 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 			if (paperRetry.current?.scope !== paperScope) {
 				paperRetry.current = {
 					scope: paperScope,
+					dataVersionId: paperDataVersion.trim(),
 					accountId: paperAccountId.trim(),
 					tradeDate: paperTradeDate,
 					actor: paperActor.trim(),
@@ -337,7 +345,7 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 				decision_date: asof,
 				intended_trade_date: paperTradeDate,
 				knowledge_cutoff: cutoff,
-				source_snapshot_id: snapshot,
+				data_version_id: paperDataVersion.trim(),
 			});
 		},
 		onSuccess: (session) => {
@@ -365,6 +373,10 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 			if (!saved || !paperReady || saved.reviewStatus !== "review_approved") {
 				throw new Error("请先完成此版本的 Paper 授权与交接");
 			}
+			const url = new URL(window.location.href);
+			url.searchParams.set("paperExecutionVersion", executionDataVersion.trim());
+			url.searchParams.set("paperExecutionCutoff", executionCutoff);
+			window.history.replaceState(window.history.state, "", url);
 			return executeETFPaper(allocationId, saved.versionId, executionKey.current, {
 				authorization_id: paperReady.authorizationId,
 				account_id: paperReady.accountId,
@@ -372,8 +384,7 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 				signal_date: saved.asof,
 				intended_trade_date: paperReady.tradeDate,
 				execution_cutoff: new Date(`${executionCutoff}+08:00`).toISOString(),
-				reference_snapshot_id: executionReference.trim(),
-				market_snapshot_id: executionMarket.trim(),
+				data_version_id: executionDataVersion.trim(),
 			});
 		},
 	});
@@ -659,7 +670,15 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 					{saved.reviewStatus === "review_approved" && (
 						<div className="space-y-2">
 							<h4>Paper 交接</h4>
-							<p>请使用现有 Paper 账户。交接前会复查所选工具在当前快照的交易资格；缺少证据时需重新选择工具。</p>
+							<label className="block">
+								信号日数据版本
+								<input
+									aria-label="信号日数据版本"
+									value={paperDataVersion}
+									onChange={(event) => setPaperDataVersion(event.target.value)}
+								/>
+							</label>
+							<p>请使用现有 Paper 账户。交接使用已发布的数据版本；缺少当前行情或规则时，请先准备数据。</p>
 							<label className="block">
 								Paper 账户{" "}
 								<select
@@ -713,6 +732,7 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 										!paperTradeDate ||
 										!paperActor.trim() ||
 										!paperReason.trim() ||
+										!/^[0-9a-f]{64}$/.test(paperDataVersion.trim()) ||
 										authorizePaper.isPending
 									}
 									onClick={() => authorizePaper.mutate()}
@@ -720,7 +740,11 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 									{authorizePaper.isPending ? "授权中…" : "授权此版本进入 Paper"}
 								</button>
 								{authorizationId && (
-									<button type="button" disabled={handoffPaper.isPending} onClick={() => handoffPaper.mutate()}>
+									<button
+										type="button"
+										disabled={handoffPaper.isPending || !/^[0-9a-f]{64}$/.test(paperDataVersion.trim())}
+										onClick={() => handoffPaper.mutate()}
+									>
 										{handoffPaper.isPending ? "交接中…" : "创建 Paper 会话"}
 									</button>
 								)}
@@ -758,7 +782,7 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 						<div className="space-y-2">
 							<h4>Paper 执行日复核</h4>
 							<p>仅在下一交易日收盘数据已留存并准入后模拟成交；缺少行情、规则或账户事实时会停止。</p>
-							<p>重试时已成交意图返回原账本事件，新快照只用于尚未执行的意图。</p>
+							<p>重试保持相同数据版本和截止时间；已成交意图返回原账本事件。</p>
 							<label className="block">
 								执行日证据截止时间（北京时间）
 								<input
@@ -769,25 +793,17 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 								/>
 							</label>
 							<label className="block">
-								执行日 ETF 参考快照 ID
+								执行日数据版本
 								<input
-									aria-label="执行日 ETF 参考快照 ID"
-									value={executionReference}
-									onChange={(event) => setExecutionReference(event.target.value)}
-								/>
-							</label>
-							<label className="block">
-								执行日 ETF 行情快照 ID
-								<input
-									aria-label="执行日 ETF 行情快照 ID"
-									value={executionMarket}
-									onChange={(event) => setExecutionMarket(event.target.value)}
+									aria-label="执行日数据版本"
+									value={executionDataVersion}
+									onChange={(event) => setExecutionDataVersion(event.target.value)}
 								/>
 							</label>
 							<button
 								type="button"
 								disabled={
-									!executionCutoff || !executionReference.trim() || !executionMarket.trim() || executePaper.isPending
+									!executionCutoff || !/^[0-9a-f]{64}$/.test(executionDataVersion.trim()) || executePaper.isPending
 								}
 								onClick={() => executePaper.mutate()}
 							>

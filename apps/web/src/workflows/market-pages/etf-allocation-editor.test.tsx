@@ -164,7 +164,7 @@ it("retries one save with the same identity and restores the saved version", asy
 		http.post("/api/v1/portfolio/etf-allocations/:id/versions/:versionId/paper-executions", async ({ request }) => {
 			const body = (await request.json()) as Record<string, unknown>;
 			expect(body["authorization_id"]).toBe("version-one:paper:receipt");
-			expect(body["market_snapshot_id"]).toBe("bar-snapshot");
+			expect(body["data_version_id"]).toBe("b".repeat(64));
 			executionAttempts.push(request.headers.get("Idempotency-Key") ?? "");
 			if (executionAttempts.length === 1) return HttpResponse.json({ error: { code: "TEMPORARY" } }, { status: 503 });
 			return HttpResponse.json(
@@ -188,6 +188,7 @@ it("retries one save with the same identity and restores the saved version", asy
 	);
 	await user.selectOptions(await screen.findByLabelText("Paper 账户"), "paper-a");
 	fireEvent.change(screen.getByLabelText("下一交易日"), { target: { value: "2026-09-02" } });
+	await user.type(screen.getByLabelText("信号日数据版本"), "a".repeat(64));
 	await user.type(screen.getByLabelText("Paper 授权人"), "operator");
 	await user.type(screen.getByLabelText("Paper 授权理由"), "approved for Paper");
 	await user.click(screen.getByRole("button", { name: "授权此版本进入 Paper" }));
@@ -203,8 +204,7 @@ it("retries one save with the same identity and restores the saved version", asy
 	expect(handoffAttempts).toHaveLength(2);
 	expect(handoffAttempts[0]).toBe(handoffAttempts[1]);
 	fireEvent.change(screen.getByLabelText("执行日证据截止时间"), { target: { value: "2026-09-02T17:00" } });
-	await user.type(screen.getByLabelText("执行日 ETF 参考快照 ID"), "reference-snapshot");
-	await user.type(screen.getByLabelText("执行日 ETF 行情快照 ID"), "bar-snapshot");
+	await user.type(screen.getByLabelText("执行日数据版本"), "b".repeat(64));
 	await user.click(screen.getByRole("button", { name: "按已批准意图模拟成交" }));
 	await screen.findByText(/Paper 执行失败/);
 	await user.click(screen.getByRole("button", { name: "按已批准意图模拟成交" }));
@@ -490,13 +490,13 @@ it("labels manual weights and execution outcomes with business tickers", async (
 	await screen.findByText(/· review_approved ·/);
 	await user.selectOptions(await screen.findByLabelText("Paper 账户"), "paper-a");
 	fireEvent.change(screen.getByLabelText("下一交易日"), { target: { value: "2026-09-02" } });
+	await user.type(screen.getByLabelText("信号日数据版本"), "a".repeat(64));
 	await user.type(screen.getByLabelText("Paper 授权人"), "operator");
 	await user.type(screen.getByLabelText("Paper 授权理由"), "approved for Paper");
 	await user.click(screen.getByRole("button", { name: "授权此版本进入 Paper" }));
 	await user.click(await screen.findByRole("button", { name: "创建 Paper 会话" }));
 	fireEvent.change(await screen.findByLabelText("执行日证据截止时间"), { target: { value: "2026-09-02T17:00" } });
-	await user.type(screen.getByLabelText("执行日 ETF 参考快照 ID"), "reference-snapshot");
-	await user.type(screen.getByLabelText("执行日 ETF 行情快照 ID"), "bar-snapshot");
+	await user.type(screen.getByLabelText("执行日数据版本"), "b".repeat(64));
 	await user.click(screen.getByRole("button", { name: "按已批准意图模拟成交" }));
 	expect(await screen.findByText(/工具 510300：filled/)).toBeInTheDocument();
 });

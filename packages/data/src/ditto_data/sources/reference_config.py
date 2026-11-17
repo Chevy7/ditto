@@ -27,8 +27,7 @@ __all__ = [
     "get_default_etf_reference_config_path",
 ]
 
-# 与应用层读侧合同（etf_paper_reference._INPUT_FIELDS["etf_reference"]）
-# 保持一致的字段白名单；两侧一致性由集成测试锁定。
+# Retain declared facts for the canonical publication; consumers use dated rules.
 ETF_REFERENCE_CONFIG_FIELDS: frozenset[str] = frozenset(
     {
         "trading_currency",

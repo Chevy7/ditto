@@ -1,12 +1,47 @@
 schema: ditto.approved-breaks.v1
 breaks:
   - id: response-optional-property-removed
-    fingerprint: 44bc8736bf7e
+    fingerprint: '44bc8736bf7e'
     approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
     added: '2026-11-17'
     note: local-035 replaces the unbounded participation array with a summary and explicit identity-bound pages; user approved removal without legacy compatibility.
   - id: response-property-enum-value-added
-    fingerprint: 8b518c3bdf24
+    fingerprint: '8b518c3bdf24'
     approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
     added: '2026-11-17'
     note: Saved requests expose current canonical version restrictions; the same change updates the typed Web consumer, without legacy compatibility.
+  - id: new-required-request-property
+    fingerprint: 'a20e8936def8'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Paper binds one published data_version_id instead of assembling raw snapshots; user approved direct replacement before launch, and the typed Web consumer changes in the same commit.
+  - id: new-required-request-property
+    fingerprint: '514331cdd0d7'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Paper binds one published data_version_id instead of assembling raw snapshots; user approved direct replacement before launch, and the typed Web consumer changes in the same commit.
+  - id: request-property-removed
+    fingerprint: 'd79783b51d7b'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Paper binds one published data_version_id instead of assembling raw snapshots; user approved direct replacement before launch, and the typed Web consumer changes in the same commit.
+  - id: request-property-removed
+    fingerprint: '2207a7ab82e6'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Paper binds one published data_version_id instead of assembling raw snapshots; user approved direct replacement before launch, and the typed Web consumer changes in the same commit.
+  - id: request-property-removed
+    fingerprint: '30cbe5eb852f'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Paper binds one published data_version_id instead of assembling raw snapshots; user approved direct replacement before launch, and the typed Web consumer changes in the same commit.
+  - id: request-property-removed
+    fingerprint: 'ffdcf5ad0bd3'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Paper binds one published data_version_id instead of assembling raw snapshots; user approved direct replacement before launch, and the typed Web consumer changes in the same commit.
+  - id: request-property-removed
+    fingerprint: '274065939354'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Paper binds one published data_version_id instead of assembling raw snapshots; user approved direct replacement before launch, and the typed Web consumer changes in the same commit.
