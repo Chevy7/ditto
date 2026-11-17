@@ -73,8 +73,8 @@ def test_retired_ingestion_repeats_without_duplicate_or_reassigned_rows(
                 pl.lit(-1.0).alias("close")
             )
         )
-        rejected = coordinator.ingest_by_instrument("stock_daily", params)
-        assert rejected.status == "failed"
+        with pytest.raises(AssertionError):
+            coordinator.ingest_by_instrument("stock_daily", params)
         assert runtime.store.read("market/stock/bars").equals(rows)
         assert runtime.ports.lifecycle_reader.list_complete() == evidence
 
