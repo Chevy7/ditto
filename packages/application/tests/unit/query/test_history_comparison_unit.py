@@ -25,7 +25,6 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotDraft,
 )
-from ditto_data.query.contracts import PITQueryContext
 from ditto_execution.paper.session import (
     InMemoryPaperSessionStore,
     PaperSession,
@@ -46,6 +45,7 @@ from ditto_portfolio.account_ledger import (
     ledger_hash,
 )
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from scripts.evidence.valuation_reader_fixture import valuation_service
 
 _D = Decimal
 _STRATEGY_ID = "strategy-compare"
@@ -175,49 +175,6 @@ class _Journal:
 
     def list_events(self, account_id: str) -> tuple[AccountEvent, ...]:
         return tuple(event for event in self.events if event.account_id == account_id)
-
-
-class _SnapshotReader:
-    def __init__(self, snapshot: ProviderSnapshot):
-        self._snapshot = snapshot
-
-    def get_snapshot(self, snapshot_id: str) -> ProviderSnapshot | None:
-        return self._snapshot if snapshot_id == self._snapshot.snapshot_id else None
-
-    def get_observed_at(self, snapshot_id: str) -> datetime | None:
-        del snapshot_id
-        return None
-
-    def get_predecessor(self, snapshot_id: str) -> str | None:
-        del snapshot_id
-        return None
-
-    def list_snapshots(
-        self,
-        *,
-        dataset_id: str | None = None,
-        source: str | None = None,
-        canonical_asset: DataAssetRef | None = None,
-    ) -> tuple[ProviderSnapshot, ...]:
-        del dataset_id, source, canonical_asset
-        return ()
-
-
-class _ValuationSource:
-    def __init__(self, bars: dict[int, tuple[TechnicalBar, ...]]):
-        self._bars = bars
-        self.contexts: list[PITQueryContext] = []
-
-    def load(
-        self,
-        context: PITQueryContext,
-        *,
-        instrument_id: InstrumentId,
-        instrument_code: str,
-    ) -> tuple[TechnicalBar, ...]:
-        self.contexts.append(context)
-        assert instrument_code == str(instrument_id)
-        return self._bars.get(int(instrument_id), ())
 
 
 class _ArtifactReader:
@@ -436,28 +393,23 @@ def _query(
             updated_at=_RECORDED_AT,
         )
     )
-    snapshot_reader = _SnapshotReader(_SNAPSHOT)
-    valuation_source = _ValuationSource(bars or _base_bars())
+    canonical = valuation_service(bars or _base_bars(), _SNAPSHOT_ID)
     query = GetHistoryComparisonQuery(
         manual_query=GetManualHistoryQuery(
             journal=journal,
-            snapshot_reader=snapshot_reader,
-            valuation_source=valuation_source,
+            canonical=canonical,
         ),
         paper_query=GetPaperHistoryQuery(
             journal=journal,
             session_store=sessions,
-            snapshot_reader=snapshot_reader,
-            valuation_source=valuation_source,
+            canonical=canonical,
         ),
         model_query=GetModelHistoryQuery(
             artifact_reader=_ArtifactReader(records or _records()),
-            snapshot_reader=snapshot_reader,
-            valuation_source=valuation_source,
+            canonical=canonical,
         ),
         journal=journal,
-        snapshot_reader=snapshot_reader,
-        valuation_source=valuation_source,
+        canonical=canonical,
     )
     return query, journal
 
@@ -481,7 +433,7 @@ def _request(**overrides: Any) -> HistoryComparisonRequest:
         model_initial_capital=_D("100"),
         knowledge_cutoff=_KNOWLEDGE,
         publication_cutoff=_KNOWLEDGE,
-        source_snapshot_ids=(_SNAPSHOT_ID,),
+        data_version_ids=(_SNAPSHOT_ID,),
     )
     return replace(base, **overrides)
 
@@ -496,7 +448,7 @@ def test_composes_three_legs_into_hand_computed_common_window() -> None:
     assert view.empty_reason is None
     assert view.currency == "CNY"
     assert view.method == "twr-linked-v1"
-    assert view.valuation_policy_version == "account-valuation-stale-evidence-v1"
+    assert view.valuation_policy_version == "account-valuation-published-v2"
     assert view.comparison_policy_version == "common-window-twr-v1"
     assert view.result_id.startswith("history-comparison:sha256:")
     assert len(view.runs) == 1
@@ -808,10 +760,10 @@ def test_invalid_requests_fail_closed() -> None:
             "publication after knowledge",
             {"publication_cutoff": datetime(2026, 3, 5, 17, 0, tzinfo=UTC)},
         ),
-        ("no snapshots", {"source_snapshot_ids": ()}),
+        ("no snapshots", {"data_version_ids": ()}),
         (
             "duplicate snapshots",
-            {"source_snapshot_ids": (_SNAPSHOT_ID, _SNAPSHOT_ID)},
+            {"data_version_ids": (_SNAPSHOT_ID, _SNAPSHOT_ID)},
         ),
         ("zero capital", {"model_initial_capital": _D("0")}),
         (
@@ -873,7 +825,7 @@ def test_single_leg_reports_insufficient_legs_without_fabricating_runs() -> None
 
 
 def test_gap_day_in_one_leg_limits_the_common_window() -> None:
-    # Paper holds only instrument 2, whose 03-04 bar carries an invalid close:
+    # Paper holds only instrument 2, whose 03-04 prepared mark is missing:
     # the day stays a visible gap row instead of being silently dropped.
     bars = {
         1: (
@@ -884,7 +836,6 @@ def test_gap_day_in_one_leg_limits_the_common_window() -> None:
         2: (
             _bar("2026-03-02", 20.0),
             _bar("2026-03-03", 22.0),
-            _bar("2026-03-04", 0.0),
         ),
     }
     query, _ = _query(
@@ -1001,22 +952,16 @@ def test_omitted_benchmark_keeps_the_view_without_overlay() -> None:
     assert view.benchmark is None
 
 
-def test_benchmark_without_visible_prices_is_an_explicit_empty() -> None:
+def test_benchmark_outside_the_fixed_publication_fails_closed() -> None:
     query, _ = _query(bars=_benchmark_bars())
-
-    view = query.history(_request(benchmark_symbol="999999", benchmark_type="price"))
-
-    assert view.benchmark is not None
-    benchmark = view.benchmark
-    assert benchmark.empty_reason == "benchmark_price_not_visible"
-    assert all(point.growth is None for run in benchmark.runs for point in run.points)
-    assert all(run.window_return is None for run in benchmark.runs)
-    # The three-leg comparison itself stays comparable.
-    assert view.status == "comparable"
+    with pytest.raises(AppQueryError, match="instruments absent"):
+        query.history(_request(benchmark_symbol="999999", benchmark_type="price"))
 
 
 def test_benchmark_declaration_replays_stably() -> None:
-    query, _ = _query(bars=_benchmark_bars())
+    bars = _benchmark_bars()
+    bars[159915] = bars[510300]
+    query, _ = _query(bars=bars)
     request = _request(benchmark_symbol="510300", benchmark_type="price")
 
     first = query.history(request)

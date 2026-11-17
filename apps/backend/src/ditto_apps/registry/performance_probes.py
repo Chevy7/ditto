@@ -184,7 +184,7 @@ def _valuation(kind: str) -> PortfolioValuationInput:
         portfolio_kind=kind,
         as_of="2026-08-31",
         valuation_snapshot_id="valuation:performance",
-        source_snapshot_ids=("market:sha256:performance",),
+        source_snapshot_ids=("canonical:performance",),
         currency="CNY",
         cash=Decimal("10000"),
         total_value=Decimal("100000"),
@@ -227,7 +227,7 @@ def _comparison_operation() -> tuple[
         as_of="2026-08-31",
         knowledge_cutoff=cutoff,
         publication_cutoff=cutoff,
-        source_snapshot_ids=("market:sha256:performance",),
+        data_version_ids=("performance",),
         valuation_snapshot_id="valuation:performance",
     )
     return GetPortfolioComparisonQuery(source=_ComparisonSource(source)), request

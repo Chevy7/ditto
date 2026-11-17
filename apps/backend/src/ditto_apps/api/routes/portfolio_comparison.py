@@ -101,7 +101,7 @@ async def get_etf_allocation_review(
                 account_id=params.account_id,
                 as_of=params.as_of.isoformat(),
                 knowledge_cutoff=params.knowledge_cutoff,
-                source_snapshot_ids=tuple(params.source_snapshot_ids),
+                data_version_ids=tuple(params.data_version_ids),
             ),
         )
     except (AppQueryError, ValueError) as exc:
@@ -380,7 +380,7 @@ def _request(
         as_of=value.as_of.isoformat(),
         knowledge_cutoff=value.knowledge_cutoff,
         publication_cutoff=value.publication_cutoff,
-        source_snapshot_ids=tuple(value.source_snapshot_ids),
+        data_version_ids=tuple(value.data_version_ids),
         valuation_snapshot_id=value.valuation_snapshot_id,
     )
 
@@ -432,6 +432,7 @@ async def get_model_history(
                 initial_capital=params.initial_capital,
                 knowledge_cutoff=params.knowledge_cutoff,
                 publication_cutoff=params.publication_cutoff,
+                data_version_ids=tuple(params.data_version_ids),
                 artifact_ids=tuple(params.artifact_ids),
             ),
         )
@@ -469,7 +470,7 @@ async def get_history_comparison(
                 model_initial_capital=params.model_initial_capital,
                 knowledge_cutoff=params.knowledge_cutoff,
                 publication_cutoff=params.publication_cutoff,
-                source_snapshot_ids=tuple(params.source_snapshot_ids),
+                data_version_ids=tuple(params.data_version_ids),
                 model_artifact_ids=tuple(params.model_artifact_ids),
                 origin_version_id=params.origin_version_id,
                 paper_ledger_event_count=params.paper_ledger_event_count,

@@ -38,7 +38,6 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotDraft,
 )
-from ditto_data.query.contracts import PITQueryContext
 from ditto_execution.paper.session import PaperSession, PaperSessionStatus
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
@@ -59,6 +58,7 @@ from ditto_portfolio.portfolio_comparison import (
     PortfolioValuationInput,
 )
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from scripts.evidence.valuation_reader_fixture import valuation_service
 
 NOW = datetime(2026, 8, 31, 15, tzinfo=UTC)
 
@@ -69,7 +69,7 @@ def _valuation(kind: str) -> PortfolioValuationInput:
         portfolio_kind=kind,
         as_of="2026-08-31",
         valuation_snapshot_id="portfolio-valuation:sha256:abc",
-        source_snapshot_ids=("snapshot:stock",),
+        source_snapshot_ids=("canonical:snapshot:stock",),
         currency="CNY",
         cash=Decimal("10000"),
         total_value=Decimal("100000"),
@@ -133,7 +133,7 @@ def test_routes_return_comparison_and_read_only_scenario() -> None:
                     as_of=date(2026, 8, 31),
                     knowledge_cutoff=NOW,
                     publication_cutoff=NOW,
-                    source_snapshot_ids=("snapshot:stock",),
+                    data_version_ids=("snapshot:stock",),
                 ),
                 query=comparison,
             )
@@ -149,7 +149,7 @@ def test_routes_return_comparison_and_read_only_scenario() -> None:
                     as_of=date(2026, 8, 31),
                     knowledge_cutoff=NOW,
                     publication_cutoff=NOW,
-                    source_snapshot_ids=("snapshot:stock",),
+                    data_version_ids=("snapshot:stock",),
                     baseline_kind="model",
                     excluded_instrument_ids=(),
                     max_position_weight=Decimal("0.50"),
@@ -179,7 +179,7 @@ def test_openapi_registers_stable_portfolio_comparison_operations() -> None:
     source_snapshots = next(
         parameter
         for parameter in comparison["parameters"]
-        if parameter["name"] == "source_snapshot_ids"
+        if parameter["name"] == "data_version_ids"
     )
     assert source_snapshots["in"] == "query"
     assert source_snapshots["required"] is True
@@ -206,7 +206,7 @@ def test_scenario_body_accepts_json_array_fields() -> None:
             "as_of": "2026-08-31",
             "knowledge_cutoff": NOW.isoformat(),
             "publication_cutoff": NOW.isoformat(),
-            "source_snapshot_ids": ["snapshot:stock"],
+            "data_version_ids": ["snapshot:stock"],
             "baseline_kind": "model",
             "excluded_instrument_ids": [600519],
             "max_position_weight": "0.50",
@@ -214,7 +214,7 @@ def test_scenario_body_accepts_json_array_fields() -> None:
         }
     )
 
-    assert body.source_snapshot_ids == ("snapshot:stock",)
+    assert body.data_version_ids == ("snapshot:stock",)
     assert body.excluded_instrument_ids == (600519,)
 
 
@@ -224,49 +224,6 @@ class _ArtifactReader:
 
     def list_by_strategy(self, strategy_id: str) -> tuple[StrategyArtifactRecord, ...]:
         return tuple(r for r in self._records if r.strategy_id == strategy_id)
-
-
-class _ModelSnapshotReader:
-    def __init__(self, snapshot: ProviderSnapshot) -> None:
-        self._snapshot = snapshot
-
-    def get_snapshot(self, snapshot_id: str) -> ProviderSnapshot | None:
-        snapshot = self._snapshot
-        return snapshot if snapshot.snapshot_id == snapshot_id else None
-
-    def get_observed_at(self, snapshot_id: str) -> datetime | None:
-        del snapshot_id
-        return None
-
-    def get_predecessor(self, snapshot_id: str) -> str | None:
-        del snapshot_id
-        return None
-
-    def list_snapshots(
-        self,
-        *,
-        dataset_id: str | None = None,
-        source: str | None = None,
-        canonical_asset: DataAssetRef | None = None,
-    ) -> tuple[ProviderSnapshot, ...]:
-        del dataset_id, source, canonical_asset
-        return ()
-
-
-class _ModelValuationSource:
-    def __init__(self, bars: dict[int, tuple[TechnicalBar, ...]]) -> None:
-        self._bars = bars
-
-    def load(
-        self,
-        context: PITQueryContext,
-        *,
-        instrument_id: InstrumentId,
-        instrument_code: str,
-    ) -> tuple[TechnicalBar, ...]:
-        del context
-        assert instrument_code == str(instrument_id)
-        return self._bars.get(int(instrument_id), ())
 
 
 def _model_bar(day: str, close: float, snapshot_id: str) -> TechnicalBar:
@@ -358,14 +315,15 @@ def _model_fixture() -> tuple[GetModelHistoryQuery, ProviderSnapshot]:
     }
     query = GetModelHistoryQuery(
         artifact_reader=_ArtifactReader(tuple(records)),
-        snapshot_reader=_ModelSnapshotReader(snapshot),
-        valuation_source=_ModelValuationSource(bars),
+        canonical=valuation_service(
+            bars, snapshot.snapshot_id, start="2026-08-31", end="2026-09-30"
+        ),
     )
     return query, snapshot
 
 
 def test_model_history_route_replays_saved_targets() -> None:
-    query, _ = _model_fixture()
+    query, snapshot = _model_fixture()
     with patch(
         "ditto_apps.api.routes.portfolio_comparison.asyncio.to_thread",
         side_effect=_inline,
@@ -373,12 +331,13 @@ def test_model_history_route_replays_saved_targets() -> None:
         result = asyncio.run(
             _original(get_model_history)(
                 params=ModelHistoryQueryParams(
+                    data_version_ids=(snapshot.snapshot_id,),
                     strategy_id="strategy-model",
                     start_date=date(2026, 8, 31),
                     end_date=date(2026, 9, 2),
                     initial_capital=Decimal("100"),
-                    knowledge_cutoff=NOW,
-                    publication_cutoff=NOW,
+                    knowledge_cutoff=datetime(2026, 9, 3, tzinfo=UTC),
+                    publication_cutoff=datetime(2026, 9, 3, tzinfo=UTC),
                 ),
                 query=query,
             )
@@ -408,6 +367,7 @@ def test_model_history_query_params_coerce_plain_query_strings() -> None:
             "knowledge_cutoff": "2026-09-01T12:00:00+08:00",
             "publication_cutoff": "2026-09-01T12:00:00+08:00",
             "artifact_ids": ["model-route-a"],
+            "data_version_ids": ["version-a"],
         }
     )
     assert params.start_date == date(2026, 8, 31)
@@ -538,8 +498,7 @@ def _comparison_fixture(
                     ),
                 )
             )
-    snapshot_reader = _ModelSnapshotReader(snapshot)
-    valuation_source = _ModelValuationSource(
+    canonical = valuation_service(
         {
             600519: tuple(
                 _model_bar(day, close, snapshot.snapshot_id)
@@ -557,24 +516,24 @@ def _comparison_fixture(
                     ("2026-09-02", 20.0),
                 )
             ),
-        }
+        },
+        snapshot.snapshot_id,
+        start="2026-08-31",
+        end="2026-09-30",
     )
     query = GetHistoryComparisonQuery(
         manual_query=GetManualHistoryQuery(
             journal=journal,
-            snapshot_reader=snapshot_reader,
-            valuation_source=valuation_source,
+            canonical=canonical,
         ),
         paper_query=GetPaperHistoryQuery(
             journal=journal,
             session_store=store,
-            snapshot_reader=snapshot_reader,
-            valuation_source=valuation_source,
+            canonical=canonical,
         ),
         model_query=model_query,
         journal=journal,
-        snapshot_reader=snapshot_reader,
-        valuation_source=valuation_source,
+        canonical=canonical,
     )
     return query, snapshot, journal, store
 
@@ -600,7 +559,7 @@ def _comparison_params(
         model_initial_capital=Decimal("100"),
         knowledge_cutoff=datetime(2026, 9, 3, 12, tzinfo=UTC),
         publication_cutoff=datetime(2026, 9, 3, 12, tzinfo=UTC),
-        source_snapshot_ids=(snapshot_id,),
+        data_version_ids=(snapshot_id,),
         paper_ledger_event_count=paper_ledger_event_count,
         paper_ledger_hash=paper_ledger_hash,
         manual_ledger_event_count=manual_ledger_event_count,
@@ -852,7 +811,7 @@ def test_history_comparison_query_params_coerce_plain_query_strings() -> None:
             "model_initial_capital": "100.00",
             "knowledge_cutoff": "2026-09-01T12:00:00+08:00",
             "publication_cutoff": "2026-09-01T12:00:00+08:00",
-            "source_snapshot_ids": ["snapshot:stock_daily:1"],
+            "data_version_ids": ["snapshot:stock_daily:1"],
             "model_artifact_ids": ["model-route-a"],
             "paper_ledger_event_count": "3",
             "paper_ledger_hash": "account-ledger:sha256:paper",
@@ -864,7 +823,7 @@ def test_history_comparison_query_params_coerce_plain_query_strings() -> None:
     )
     assert params.start_date == date(2026, 8, 31)
     assert params.model_initial_capital == Decimal("100.00")
-    assert params.source_snapshot_ids == ("snapshot:stock_daily:1",)
+    assert params.data_version_ids == ("snapshot:stock_daily:1",)
     assert params.model_artifact_ids == ("model-route-a",)
     assert params.paper_ledger_event_count == 3
     assert params.paper_ledger_hash == "account-ledger:sha256:paper"
@@ -884,7 +843,7 @@ def test_history_comparison_query_params_coerce_plain_query_strings() -> None:
             "model_initial_capital": "100.00",
             "knowledge_cutoff": "2026-09-01T12:00:00+08:00",
             "publication_cutoff": "2026-09-01T12:00:00+08:00",
-            "source_snapshot_ids": ["snapshot:stock_daily:1"],
+            "data_version_ids": ["snapshot:stock_daily:1"],
         }
     )
     assert omitted.paper_ledger_event_count is None
@@ -911,7 +870,7 @@ def test_history_comparison_openapi_declares_the_contract() -> None:
         "paper_session_id",
         "manual_account_id",
         "model_initial_capital",
-        "source_snapshot_ids",
+        "data_version_ids",
         "model_artifact_ids",
         "paper_ledger_event_count",
         "paper_ledger_hash",

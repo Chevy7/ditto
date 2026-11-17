@@ -71,7 +71,7 @@ function portfolioAgentContext(identity: PortfolioComparisonIdentity) {
 		identity.paper_session_id,
 		identity.as_of,
 	].join(":");
-	const snapshots = identity.source_snapshot_ids.join(",");
+	const snapshots = identity.data_version_ids.join(",");
 	return {
 		contextId,
 		objective:
@@ -79,7 +79,7 @@ function portfolioAgentContext(identity: PortfolioComparisonIdentity) {
 			`strategy_id=${identity.strategy_id}，model_portfolio_id=${identity.model_portfolio_id}，` +
 			`paper_account_id=${identity.paper_account_id}，manual_account_id=${identity.manual_account_id}，` +
 			`paper_session_id=${identity.paper_session_id}，as_of=${identity.as_of}，` +
-			`source_snapshot_ids=${snapshots}。只解释工具返回的事实，所有数值必须引用 evidence。`,
+			`data_version_ids=${snapshots}。只解释工具返回的事实，所有数值必须引用 evidence。`,
 	};
 }
 
@@ -410,7 +410,7 @@ export function PortfolioComparisonWorkspace({ identity }: PortfolioComparisonWo
 				>
 					<p className="font-semibold text-(--color-foreground)">缺少精确组合身份</p>
 					<p className="mt-1 text-(--color-foreground-secondary)">
-						必须同时提供 strategy、MODEL、PAPER、MANUAL、session、as_of、cutoff 和 source snapshot；不会回退到 latest。
+						必须同时提供 strategy、MODEL、PAPER、MANUAL、session、as_of、cutoff 和规范数据版本；不会回退到 latest。
 					</p>
 				</div>
 				<section aria-label="三账本腿状态" className="grid gap-2 md:grid-cols-3" data-testid="comparison-leg-status">
@@ -491,8 +491,9 @@ export function PortfolioComparisonWorkspace({ identity }: PortfolioComparisonWo
 					<p className="mt-1 max-w-[34rem] truncate font-data" title={comparison.data.valuation_snapshot_id}>
 						{comparison.data.valuation_snapshot_id}
 					</p>
-					<p className="mt-1 max-w-[34rem] truncate font-data" title={comparison.data.source_snapshot_ids.join(" + ")}>
-						{comparison.data.source_snapshot_ids.join(" + ")}
+					<p className="mt-1 max-w-[34rem] truncate font-data" title={comparison.data.data_version_ids.join(" + ")}>
+						{comparison.data.data_version_ids.join(" + ")}
+						{comparison.data.data_limitations.join("；")}
 					</p>
 				</div>
 			</header>

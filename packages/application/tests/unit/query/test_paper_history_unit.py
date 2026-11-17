@@ -17,7 +17,6 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotDraft,
 )
-from ditto_data.query.contracts import PITQueryContext
 from ditto_execution.paper.session import (
     InMemoryPaperSessionStore,
     PaperSession,
@@ -37,6 +36,7 @@ from ditto_portfolio.account_ledger import (
     create_account_event,
     ledger_hash,
 )
+from scripts.evidence.valuation_reader_fixture import valuation_service
 
 _D = Decimal
 _ACCOUNT_ID = "paper-history-account"
@@ -160,55 +160,6 @@ class _Journal:
         return (self._account,)
 
 
-class _SnapshotReader:
-    def __init__(
-        self,
-        snapshot: ProviderSnapshot,
-        *,
-        expected_id: str | None = None,
-    ):
-        self._snapshot = snapshot
-        self._expected_id = expected_id or snapshot.snapshot_id
-
-    def get_snapshot(self, snapshot_id: str) -> ProviderSnapshot | None:
-        return self._snapshot if snapshot_id == self._expected_id else None
-
-    def get_observed_at(self, snapshot_id: str) -> datetime | None:
-        del snapshot_id
-        return None
-
-    def get_predecessor(self, snapshot_id: str) -> str | None:
-        del snapshot_id
-        return None
-
-    def list_snapshots(
-        self,
-        *,
-        dataset_id: str | None = None,
-        source: str | None = None,
-        canonical_asset: DataAssetRef | None = None,
-    ) -> tuple[ProviderSnapshot, ...]:
-        del dataset_id, source, canonical_asset
-        return ()
-
-
-class _ValuationSource:
-    def __init__(self, bars: dict[int, tuple[TechnicalBar, ...]]):
-        self._bars = bars
-        self.contexts: list[PITQueryContext] = []
-
-    def load(
-        self,
-        context: PITQueryContext,
-        *,
-        instrument_id: InstrumentId,
-        instrument_code: str,
-    ) -> tuple[TechnicalBar, ...]:
-        self.contexts.append(context)
-        assert instrument_code == str(instrument_id)
-        return self._bars.get(int(instrument_id), ())
-
-
 def _bar(
     day: str,
     close: float,
@@ -293,8 +244,7 @@ def _query(
         session_store=_session_store(
             session_id=session_id, account_id=session_account_id
         ),
-        snapshot_reader=_SnapshotReader(_SNAPSHOT),
-        valuation_source=_ValuationSource(bars),
+        canonical=valuation_service(bars, _SNAPSHOT_ID),
     )
     return query, journal
 
@@ -314,7 +264,7 @@ def _request(
         end_date=end_date,
         knowledge_cutoff=_KNOWLEDGE,
         publication_cutoff=_KNOWLEDGE,
-        source_snapshot_ids=(_SNAPSHOT_ID,),
+        data_version_ids=(_SNAPSHOT_ID,),
         ledger_event_count=event_count,
         ledger_hash=ledger_hash_value,
     )
@@ -438,7 +388,7 @@ def test_empty_session_id_is_rejected() -> None:
 
 
 def test_paper_replays_simulated_fills_and_external_flows() -> None:
-    view = _run(_base_events(), _base_bars())
+    view = _run(_base_events(), _base_bars(), end_date="2026-03-04")
     values = [point.total_value for point in view.points]
     assert values == [_D("100"), _D("110"), _D("221")]
     assert [point.cash for point in view.points] == [_D("0"), _D("0"), _D("100")]

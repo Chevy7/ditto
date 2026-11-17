@@ -2,7 +2,9 @@ import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 
 type RunSummaryDTO = components["schemas"]["FactorEvaluationRunSummaryResponse"];
-type RunDetailDTO = components["schemas"]["FactorEvaluationRunDetailResponse"];
+export type FactorEvaluationRunDetail = components["schemas"]["FactorEvaluationRunDetailResponse"];
+export type FactorEvaluationSeries = FactorEvaluationRunDetail["series"];
+
 type CreateRunBody = components["schemas"]["CreateFactorEvaluationRunBody"];
 
 export type FactorEvaluationRunSummary = {
@@ -107,7 +109,7 @@ export async function fetchFactorEvaluationRuns(factorId: string, limit = 20): P
 }
 
 /** 读取单个已保存运行的序列与汇总（按存储原样，不重算）。 */
-export async function fetchFactorEvaluationRun(factorId: string, runId: string): Promise<RunDetailDTO> {
+export async function fetchFactorEvaluationRun(factorId: string, runId: string): Promise<FactorEvaluationRunDetail> {
 	const result = await apiClient.get("/api/v1/research/factors/{factor_id}/evaluation-runs/{run_id}", {
 		params: { path: { factor_id: factorId, run_id: runId } },
 	});

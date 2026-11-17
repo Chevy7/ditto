@@ -30,7 +30,7 @@ def _valuation(kind: str, *, as_of: str = "2026-08-31") -> PortfolioValuationInp
         portfolio_kind=kind,
         as_of=as_of,
         valuation_snapshot_id="valuation:snapshot-1",
-        source_snapshot_ids=("snapshot:stock",),
+        source_snapshot_ids=("canonical:snapshot:stock",),
         currency="CNY",
         cash=Decimal("10000"),
         total_value=Decimal("100000"),
@@ -75,7 +75,7 @@ def _request() -> PortfolioComparisonRequest:
         as_of="2026-08-31",
         knowledge_cutoff=datetime(2026, 8, 31, 15, tzinfo=UTC),
         publication_cutoff=datetime(2026, 8, 31, 15, tzinfo=UTC),
-        source_snapshot_ids=("snapshot:stock",),
+        data_version_ids=("snapshot:stock",),
         valuation_snapshot_id="valuation:snapshot-1",
     )
 
@@ -129,7 +129,7 @@ def test_query_rejects_future_sentinel_snapshot_even_if_source_echoes_request() 
     request = PortfolioComparisonRequest(
         **{
             **_request().__dict__,
-            "source_snapshot_ids": ("snapshot:future:2026-09-01",),
+            "data_version_ids": ("snapshot:future:2026-09-01",),
         }
     )
     source = _Source(

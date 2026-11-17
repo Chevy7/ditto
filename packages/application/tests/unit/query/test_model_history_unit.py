@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import cast
 
 import pytest
 from ditto_application.exceptions import AppQueryError
@@ -18,10 +17,9 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotDraft,
 )
-from ditto_data.query.contracts import PITQueryContext
 from ditto_features.technical_analysis.contracts import TechnicalBar
-from ditto_kernel.identity import InstrumentId
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from scripts.evidence.valuation_reader_fixture import valuation_service
 
 _D = Decimal
 _STRATEGY_ID = "strategy-model-history"
@@ -41,55 +39,6 @@ class _ArtifactReader:
         return tuple(
             record for record in self.records if record.strategy_id == strategy_id
         )
-
-
-class _SnapshotReader:
-    def __init__(
-        self,
-        snapshot: ProviderSnapshot,
-        *,
-        expected_id: str | None = None,
-    ):
-        self._snapshot = snapshot
-        self._expected_id = expected_id or snapshot.snapshot_id
-
-    def get_snapshot(self, snapshot_id: str) -> ProviderSnapshot | None:
-        return self._snapshot if snapshot_id == self._expected_id else None
-
-    def get_observed_at(self, snapshot_id: str) -> datetime | None:
-        del snapshot_id
-        return None
-
-    def get_predecessor(self, snapshot_id: str) -> str | None:
-        del snapshot_id
-        return None
-
-    def list_snapshots(
-        self,
-        *,
-        dataset_id: str | None = None,
-        source: str | None = None,
-        canonical_asset: DataAssetRef | None = None,
-    ) -> tuple[ProviderSnapshot, ...]:
-        del dataset_id, source, canonical_asset
-        return ()
-
-
-class _ValuationSource:
-    def __init__(self, bars: dict[int, tuple[TechnicalBar, ...]]):
-        self._bars = bars
-        self.contexts: list[PITQueryContext] = []
-
-    def load(
-        self,
-        context: PITQueryContext,
-        *,
-        instrument_id: InstrumentId,
-        instrument_code: str,
-    ) -> tuple[TechnicalBar, ...]:
-        self.contexts.append(context)
-        assert instrument_code == str(instrument_id)
-        return self._bars.get(int(instrument_id), ())
 
 
 def _bar(day: str, close: float) -> TechnicalBar:
@@ -205,8 +154,11 @@ def _query(
 ) -> GetModelHistoryQuery:
     return GetModelHistoryQuery(
         artifact_reader=_ArtifactReader(records),
-        snapshot_reader=_SnapshotReader(snapshot or _SNAPSHOT),
-        valuation_source=_ValuationSource(bars or _BARS),
+        canonical=valuation_service(
+            bars or _BARS,
+            _SNAPSHOT_ID,
+            source_cutoff=(snapshot or _SNAPSHOT).created_at,
+        ),
     )
 
 
@@ -225,6 +177,7 @@ def _request(
         initial_capital=_D(initial_capital),
         knowledge_cutoff=_KNOWLEDGE,
         publication_cutoff=_KNOWLEDGE,
+        data_version_ids=(_SNAPSHOT_ID,),
         artifact_ids=artifact_ids,
         origin_version_id=origin_version_id,
     )
@@ -268,7 +221,7 @@ def test_replays_saved_targets_with_drift_between_rebalances() -> None:
         ("2026-03-03", "model-b"),
     ]
     assert view.method == "twr-linked-v1"
-    assert view.valuation_policy_version == "account-valuation-stale-evidence-v1"
+    assert view.valuation_policy_version == "account-valuation-published-v2"
     assert view.initial_capital == _D("100.00")
     assert view.empty_reason is None
     assert view.result_id.startswith("model-history:sha256:")
@@ -353,11 +306,14 @@ def test_days_before_the_first_saved_target_leave_explicit_gaps() -> None:
 def test_range_without_visible_packages_reports_missing_targets() -> None:
     records = [_artifact("model-early", "2026-03-01", _FIRST)]
     view = _query(records).history(_request())
-    # Prices load only through package-declared snapshots: with no resolved
-    # target there is nothing to value, and no day is fabricated.
+    # The fixed calendar exposes each missing target without inventing a NAV.
     assert view.targets == ()
     assert view.segments == ()
-    assert view.points == ()
+    assert len(view.points) == 3
+    assert all(
+        point.total_value is None and point.quality[0].code == "target_missing"
+        for point in view.points
+    )
     assert view.empty_reason == "no_visible_targets"
 
 
@@ -385,37 +341,20 @@ def test_pinned_artifact_must_stay_inside_the_range() -> None:
     assert error.value.details["code"] == "MODEL_HISTORY_ARTIFACT_DATE_OUT_OF_RANGE"
 
 
-def test_declared_snapshot_must_exist() -> None:
-    missing = _SnapshotReader(_snapshot(), expected_id="snapshot:absent")
+def test_declared_valuation_version_must_exist() -> None:
+    service = valuation_service(_BARS, "different-version")
     query = GetModelHistoryQuery(
-        artifact_reader=_ArtifactReader(_base_records()),
-        snapshot_reader=missing,
-        valuation_source=_ValuationSource(_BARS),
+        artifact_reader=_ArtifactReader(_base_records()), canonical=service
     )
-    with pytest.raises(AppQueryError) as error:
+    with pytest.raises(AppQueryError, match="publication not found"):
         query.history(_request())
-    assert error.value.details["code"] == "MODEL_HISTORY_SOURCE_SNAPSHOT_NOT_FOUND"
 
 
-def test_package_snapshot_after_knowledge_cutoff_is_rejected() -> None:
-    late = _snapshot(created_at=_LATE_CREATED_AT)
-    late_id = late.snapshot_id
-    records = [_artifact("model-a", "2026-03-02", _FIRST)]
-    # Point the package at a snapshot created after the knowledge cutoff.
-    for record in records:
-        payload = cast(dict[str, object], record.metadata["business_payload"])
-        payload["dataset_snapshot_ids"] = {"stock_daily": late_id}
-        record.metadata["dataset_snapshot_ids"] = {"stock_daily": late_id}
-        record.metadata["business_payload"] = payload
-        record.metadata["checksum"] = compute_signal_package_checksum(payload)
-    query = GetModelHistoryQuery(
-        artifact_reader=_ArtifactReader(records),
-        snapshot_reader=_SnapshotReader(late),
-        valuation_source=_ValuationSource(_BARS),
-    )
-    with pytest.raises(AppQueryError) as error:
-        query.history(_request())
-    assert error.value.details["code"] == "MODEL_HISTORY_SOURCE_SNAPSHOT_FUTURE"
+def test_valuation_inputs_after_cutoff_are_rejected() -> None:
+    with pytest.raises(AppQueryError, match="future"):
+        _query(
+            _base_records(), snapshot=_snapshot(created_at=_LATE_CREATED_AT)
+        ).history(_request())
 
 
 def test_future_published_package_is_invisible_to_fresh_resolution() -> None:
@@ -462,3 +401,9 @@ def test_non_positive_initial_capital_is_rejected() -> None:
     with pytest.raises(AppQueryError) as error:
         _query(_base_records()).history(_request(initial_capital="0"))
     assert error.value.details["code"] == "MODEL_HISTORY_REQUEST_INVALID"
+
+
+def test_pinning_a_future_target_cannot_bypass_knowledge_cutoff() -> None:
+    record = _artifact("future", "2026-03-02", _FIRST, created_at=_LATE_CREATED_AT)
+    with pytest.raises(AppQueryError, match="created after the cutoff"):
+        _query([record]).history(_request(artifact_ids=("future",)))

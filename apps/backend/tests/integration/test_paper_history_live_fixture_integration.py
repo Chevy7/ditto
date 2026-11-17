@@ -42,6 +42,7 @@ from ditto_portfolio.account_ledger import (
     create_account_event,
     ledger_hash,
 )
+from scripts.evidence.published_valuation_fixture import publish_fixture_prices
 
 ACCOUNT_ID = "live-paper-history"
 OTHER_ACCOUNT_ID = "live-paper-history-other"
@@ -112,6 +113,7 @@ def _seed(root: Path) -> str:
             )
         )
         SQLiteProviderSnapshotStore(client).append_snapshot(snapshot)
+        data_version = publish_fixture_prices(root, payload, snapshot.snapshot_id, NOW)
 
         journal = SqliteAccountEventJournal(trading_client)
         store = SqlitePaperSessionStore(trading_client)
@@ -219,7 +221,7 @@ def _seed(root: Path) -> str:
         )
         store.close()
         journal.close()
-        return snapshot.snapshot_id
+        return data_version
     finally:
         client.close()
         trading_client.close()
@@ -239,7 +241,7 @@ def _request(
         end_date="2026-03-04",
         knowledge_cutoff=KNOWLEDGE,
         publication_cutoff=KNOWLEDGE,
-        source_snapshot_ids=(snapshot_id,),
+        data_version_ids=(snapshot_id,),
         ledger_event_count=event_count,
         ledger_hash=revision_hash,
     )

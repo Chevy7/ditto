@@ -27,7 +27,7 @@ test("exact portfolios survive refresh and a real Agent query preserves business
 		}
 		await expect(page.getByText(`AS OF ${comparison.as_of}`, { exact: true })).toBeVisible();
 		await expect(page.getByTitle(identity.valuation_snapshot_id, { exact: true })).toBeVisible();
-		await expect(page.getByTitle(identity.source_snapshot_id, { exact: true })).toBeVisible();
+		await expect(page.getByTitle(identity.data_version_id, { exact: true })).toBeVisible();
 		expect(new URL(page.url()).search).toBe(new URL(identity.frontend_path, origin).search);
 		if (attempt === 0) await page.reload();
 	}
@@ -65,7 +65,8 @@ test("exact portfolios survive refresh and a real Agent query preserves business
 	expect(after.model_evidence[0].result.payload).toMatchObject({
 		as_of: comparison.as_of,
 		valuation_snapshot_id: identity.valuation_snapshot_id,
-		source_snapshot_ids: [identity.source_snapshot_id],
+		source_snapshot_ids: [`canonical:${identity.data_version_id}`],
+        data_version_ids: [identity.data_version_id],
 		model_vs_paper: { attribution: { fee_amount: "15.51" } },
 		model_vs_manual: { attribution: { user_choice_bps: "2277.48" } },
 	});

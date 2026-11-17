@@ -22,8 +22,7 @@ from decimal import Decimal
 from hashlib import sha256
 
 import orjson
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_kernel.identity import InstrumentId
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_portfolio.account_ledger import (
     AccountEvent,
     AccountEventJournalPort,
@@ -47,7 +46,6 @@ from ditto_application.queries.history_valuation import (
     HistoryPointView,
     PricedBar,
     price_at,
-    trade_day,
 )
 from ditto_application.queries.model_history import (
     GetModelHistoryQuery,
@@ -60,11 +58,8 @@ from ditto_application.queries.portfolio_history import (
     GetManualHistoryQuery,
     GetPaperHistoryQuery,
     PaperHistoryRequest,
-    pit_context,
 )
-from ditto_application.queries.technical_analysis import (
-    TechnicalAnalysisSourcePort,
-)
+from ditto_application.queries.published_valuation import PublishedValuation
 
 __all__ = [
     "COMPARISON_POLICY_VERSION",
@@ -136,7 +131,7 @@ class HistoryComparisonRequest:
     model_initial_capital: Decimal
     knowledge_cutoff: datetime
     publication_cutoff: datetime
-    source_snapshot_ids: tuple[str, ...]
+    data_version_ids: tuple[str, ...]
     model_artifact_ids: tuple[str, ...] = ()
     origin_version_id: str | None = None
     paper_ledger_event_count: int | None = None
@@ -173,7 +168,7 @@ class HistoryComparisonRequest:
             "model_initial_capital": str(self.model_initial_capital),
             "knowledge_cutoff": self.knowledge_cutoff.isoformat(),
             "publication_cutoff": self.publication_cutoff.isoformat(),
-            "source_snapshot_ids": list(self.source_snapshot_ids),
+            "data_version_ids": list(self.data_version_ids),
             "model_artifact_ids": list(self.model_artifact_ids),
             "origin_version_id": self.origin_version_id,
         }
@@ -250,6 +245,9 @@ class HistoryComparisonBenchmarkView:
 class HistoryComparisonView:
     """Complete replayable common-window comparison result."""
 
+    data_version_ids: tuple[str, ...]
+    data_limitations: tuple[str, ...]
+
     result_id: str
     strategy_id: str
     paper_account_id: str
@@ -320,12 +318,12 @@ def _validate_research_context(request: HistoryComparisonRequest) -> None:
             "REQUEST_INVALID",
             "publication_cutoff cannot exceed knowledge_cutoff",
         )
-    if not request.source_snapshot_ids:
+    if not request.data_version_ids:
         raise _error(
             "REQUEST_INVALID",
             "at least one price source snapshot is required",
         )
-    if len(set(request.source_snapshot_ids)) != len(request.source_snapshot_ids):
+    if len(set(request.data_version_ids)) != len(request.data_version_ids):
         raise _error("REQUEST_INVALID", "price source snapshots must be unique")
     capital = request.model_initial_capital
     if not capital.is_finite() or capital <= _ZERO:
@@ -378,15 +376,13 @@ class GetHistoryComparisonQuery:
         paper_query: GetPaperHistoryQuery,
         model_query: GetModelHistoryQuery,
         journal: AccountEventJournalPort,
-        snapshot_reader: ProviderSnapshotReader,
-        valuation_source: TechnicalAnalysisSourcePort,
+        canonical: CanonicalDataService,
     ) -> None:
         self._manual = manual_query
         self._paper = paper_query
         self._model = model_query
         self._journal = journal
-        self._snapshot_reader = snapshot_reader
-        self._valuation_source = valuation_source
+        self._canonical = canonical
 
     def history(self, request: HistoryComparisonRequest) -> HistoryComparisonView:
         """
@@ -427,7 +423,7 @@ class GetHistoryComparisonQuery:
                     end_date=request.end_date,
                     knowledge_cutoff=request.knowledge_cutoff,
                     publication_cutoff=request.publication_cutoff,
-                    source_snapshot_ids=request.source_snapshot_ids,
+                    data_version_ids=request.data_version_ids,
                     ledger_event_count=manual_revision.event_count,
                     ledger_hash=manual_revision.ledger_hash,
                 )
@@ -442,7 +438,7 @@ class GetHistoryComparisonQuery:
                     end_date=request.end_date,
                     knowledge_cutoff=request.knowledge_cutoff,
                     publication_cutoff=request.publication_cutoff,
-                    source_snapshot_ids=request.source_snapshot_ids,
+                    data_version_ids=request.data_version_ids,
                     ledger_event_count=paper_revision.event_count,
                     ledger_hash=paper_revision.ledger_hash,
                 )
@@ -458,6 +454,7 @@ class GetHistoryComparisonQuery:
                     knowledge_cutoff=request.knowledge_cutoff,
                     publication_cutoff=request.publication_cutoff,
                     artifact_ids=request.model_artifact_ids,
+                    data_version_ids=request.data_version_ids,
                     origin_version_id=request.origin_version_id,
                 )
             )
@@ -529,6 +526,17 @@ class GetHistoryComparisonQuery:
         method = self._shared_method(tuple(facts.method for facts in replays.values()))
         benchmark_prices = self._benchmark_prices(request, comparison)
         return HistoryComparisonView(
+            data_version_ids=request.data_version_ids,
+            data_limitations=tuple(
+                sorted(
+                    {
+                        item
+                        for leg in (manual, paper, model)
+                        if leg is not None
+                        for item in leg.data_limitations
+                    }
+                )
+            ),
             result_id=_result_id(
                 request, manual, paper, model, comparison, benchmark_prices
             ),
@@ -570,21 +578,17 @@ class GetHistoryComparisonQuery:
         if request.benchmark_symbol is None or request.benchmark_type is None:
             return None
         symbol_id = int(request.benchmark_symbol)
-        context = pit_context(
-            snapshot_reader=self._snapshot_reader,
-            source_snapshot_ids=request.source_snapshot_ids,
+        valuation = PublishedValuation(
+            self._canonical,
+            request.data_version_ids,
+            start=_parse_date(request.start_date, "start_date"),
             end=_parse_date(request.end_date, "end_date"),
+            instrument_ids=(symbol_id,),
             knowledge_cutoff=request.knowledge_cutoff,
             publication_cutoff=request.publication_cutoff,
-            error=_error,
-            mixed_version_code="HISTORY_COMPARISON_SNAPSHOT_SCHEMA_MIXED",
         )
-        bars = self._valuation_source.load(
-            context,
-            instrument_id=InstrumentId(symbol_id),
-            instrument_code=request.benchmark_symbol,
-        )
-        bar_days = {trade_day(bar.occurred_at) for bar in bars}
+        bars = valuation.bars[symbol_id]
+        bar_days = valuation.trading_days
         run_days = sorted(
             {
                 date.fromisoformat(point.on_date)
@@ -603,6 +607,7 @@ class GetHistoryComparisonQuery:
             prices[day.isoformat()] = (
                 priced.price if isinstance(priced, PricedBar) else None
             )
+        valuation.assert_usable()
         return prices
 
     def _pinned_revision(

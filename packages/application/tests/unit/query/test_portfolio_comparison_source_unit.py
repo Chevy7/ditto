@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from unittest.mock import MagicMock
 
 import pytest
 from ditto_application.exceptions import AppQueryError
@@ -36,6 +37,7 @@ from ditto_portfolio.account_ledger import (
     create_account_event,
 )
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from scripts.evidence.valuation_reader_fixture import valuation_service
 
 _AS_OF = "2026-08-31"
 _NOW = datetime(2026, 8, 31, 8, 0, tzinfo=UTC)
@@ -109,43 +111,6 @@ class _AccountJournal:
         return tuple(
             sorted(self._accounts.values(), key=lambda account: account.account_id)
         )
-
-
-class _SnapshotReader:
-    def __init__(self, snapshot: ProviderSnapshot) -> None:
-        self._snapshot = snapshot
-
-    def get_snapshot(self, snapshot_id: str) -> ProviderSnapshot | None:
-        return self._snapshot if snapshot_id == self._snapshot.snapshot_id else None
-
-    def get_observed_at(self, snapshot_id: str) -> datetime | None:
-        # 协议最小实现：本测试不依赖 catalog 观察时间。
-        del snapshot_id
-        return None
-
-    def get_predecessor(self, snapshot_id: str) -> str | None:
-        # 协议最小实现：本测试不依赖前驱快照链。
-        del snapshot_id
-        return None
-
-    def list_snapshots(
-        self,
-        *,
-        dataset_id: str | None = None,
-        source: str | None = None,
-        canonical_asset: DataAssetRef | None = None,
-    ) -> tuple[ProviderSnapshot, ...]:
-        # 协议最小实现：按产品/提供方过滤器原样返回唯一快照。
-        if (
-            (dataset_id is not None and dataset_id != self._snapshot.dataset_id)
-            or (source is not None and source != self._snapshot.source)
-            or (
-                canonical_asset is not None
-                and canonical_asset != self._snapshot.canonical_asset
-            )
-        ):
-            return ()
-        return (self._snapshot,)
 
 
 class _ValuationSource:
@@ -314,7 +279,7 @@ def _request(
         as_of=_AS_OF,
         knowledge_cutoff=cutoff,
         publication_cutoff=cutoff,
-        source_snapshot_ids=(snapshot_id,),
+        data_version_ids=(snapshot_id,),
     )
 
 
@@ -322,7 +287,7 @@ def _source(
     snapshot: ProviderSnapshot,
     *,
     target_weight: object = 0.6,
-) -> tuple[LivePortfolioComparisonSource, _ValuationSource]:
+) -> tuple[LivePortfolioComparisonSource, MagicMock]:
     accounts, events = _account_fixture()
     paper_store = InMemoryPaperSessionStore()
     paper_store.create_session(
@@ -337,7 +302,20 @@ def _source(
             updated_at=_NOW,
         )
     )
-    valuation_source = _ValuationSource(snapshot.snapshot_id)
+    raw = _ValuationSource(snapshot.snapshot_id)
+    bars = {
+        iid: raw.load(
+            MagicMock(), instrument_id=InstrumentId(iid), instrument_code=str(iid)
+        )
+        for iid in (1, 2)
+    }
+    valuation_source = valuation_service(
+        bars,
+        snapshot.snapshot_id,
+        source_cutoff=snapshot.created_at,
+        start="2026-08-31",
+        end="2026-08-31",
+    )
     return (
         LivePortfolioComparisonSource(
             artifact_reader=_ArtifactReader(
@@ -345,8 +323,7 @@ def _source(
             ),
             account_query=AccountLedgerQuery(journal=_AccountJournal(accounts, events)),
             paper_store=paper_store,
-            snapshot_reader=_SnapshotReader(snapshot),
-            valuation_source=valuation_source,
+            canonical=valuation_source,
         ),
         valuation_source,
     )
@@ -370,18 +347,15 @@ def test_live_source_joins_package_ledgers_session_and_exact_pit_prices() -> Non
     assert result.paper.valuation_snapshot_id == result.model.valuation_snapshot_id
     assert result.manual.valuation_snapshot_id == result.model.valuation_snapshot_id
     assert result.paper_attribution.unfilled_bps == Decimal("9000.0")
-    assert len(valuation_source.contexts) == 2
-    assert all(
-        context.source_snapshots[0].source_snapshot_ids == (snapshot.snapshot_id,)
-        for context in valuation_source.contexts
-    )
+    assert valuation_source.read.call_count == 2
+    assert result.model.source_snapshot_ids == (f"canonical:{snapshot.snapshot_id}",)
 
 
-def test_live_source_rejects_future_snapshot_before_reading_payload() -> None:
+def test_live_source_rejects_future_target_before_reading_prices() -> None:
     snapshot = _snapshot()
     source, valuation_source = _source(snapshot)
 
-    with pytest.raises(AppQueryError, match="after knowledge cutoff"):
+    with pytest.raises(AppQueryError, match="after the cutoff"):
         source.load(
             _request(
                 snapshot.snapshot_id,
@@ -389,7 +363,7 @@ def test_live_source_rejects_future_snapshot_before_reading_payload() -> None:
             )
         )
 
-    assert valuation_source.contexts == []
+    valuation_source.read.assert_not_called()
 
 
 def test_live_source_maps_malformed_target_weight_to_fail_closed_query_error() -> None:
@@ -399,4 +373,4 @@ def test_live_source_maps_malformed_target_weight_to_fail_closed_query_error() -
     with pytest.raises(AppQueryError, match="target weight is malformed"):
         source.load(_request(snapshot.snapshot_id))
 
-    assert valuation_source.contexts == []
+    valuation_source.read.assert_not_called()

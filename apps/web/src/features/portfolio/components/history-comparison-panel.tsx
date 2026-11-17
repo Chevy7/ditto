@@ -111,9 +111,9 @@ function restoredIdentity(): HistoryComparisonIdentity | null {
 		];
 		if (required.some((field) => typeof record[field] !== "string" || !record[field])) return null;
 		if (
-			!Array.isArray(record["source_snapshot_ids"]) ||
-			record["source_snapshot_ids"].length === 0 ||
-			!record["source_snapshot_ids"].every((id) => typeof id === "string" && id)
+			!Array.isArray(record["data_version_ids"]) ||
+			record["data_version_ids"].length === 0 ||
+			!record["data_version_ids"].every((id) => typeof id === "string" && id)
 		)
 			return null;
 		if (
@@ -456,7 +456,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 	const [endDate, setEndDate] = useState(restored?.end_date ?? "");
 	const [cutoff, setCutoff] = useState(restored?.knowledge_cutoff ?? new Date().toISOString());
 	const [capitalText, setCapitalText] = useState(String(restored?.model_initial_capital ?? 100000));
-	const [snapshotsText, setSnapshotsText] = useState(restored?.source_snapshot_ids.join(",") ?? "");
+	const [versionsText, setVersionsText] = useState(restored?.data_version_ids.join(",") ?? "");
 	const [artifactsText, setArtifactsText] = useState(restored?.model_artifact_ids?.join(",") ?? "");
 	const [benchmarkText, setBenchmarkText] = useState(restored?.benchmark_symbol ?? "");
 	const [identity, setIdentity] = useState<HistoryComparisonIdentity | null>(restored);
@@ -481,7 +481,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 	const paperAccounts = paperAccountsQuery.data ?? [];
 	const sessions = sessionsQuery.data ?? [];
 	const capital = Number(capitalText);
-	const snapshots = splitList(snapshotsText);
+	const snapshots = splitList(versionsText);
 	const artifactIds = splitList(artifactsText);
 
 	// Auto-select the first option once catalogs arrive; still user-changeable.
@@ -560,7 +560,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 				model_initial_capital: 0,
 				knowledge_cutoff: "",
 				publication_cutoff: "",
-				source_snapshot_ids: [],
+				data_version_ids: [],
 			},
 		),
 		queryFn: () => fetchHistoryComparison(identity as HistoryComparisonIdentity),
@@ -750,13 +750,13 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 					/>
 				</label>
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary) sm:col-span-2">
-					价格快照（逗号分隔）
+					规范数据版本（逗号分隔）
 					<input
-						aria-label="比较价格快照"
+						aria-label="比较规范数据版本"
 						className={INPUT_CLASS}
-						placeholder="snapshot:stock_daily:…"
-						value={snapshotsText}
-						onChange={(event) => setSnapshotsText(event.currentTarget.value)}
+						placeholder="已发布的规范数据版本 ID"
+						value={versionsText}
+						onChange={(event) => setVersionsText(event.currentTarget.value)}
 					/>
 				</label>
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary) sm:col-span-2">
@@ -799,7 +799,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 								model_initial_capital: capital,
 								knowledge_cutoff: cutoff,
 								publication_cutoff: cutoff,
-								source_snapshot_ids: [...snapshots],
+								data_version_ids: [...snapshots],
 								...(artifactIds.length > 0 ? { model_artifact_ids: [...artifactIds] } : {}),
 								...(etfAllocationId
 									? { origin_version_id: new URLSearchParams(window.location.search).get("etfVersion") ?? "" }
@@ -886,8 +886,8 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 						</span>
 					</div>
 					<p className="break-all font-data text-xs text-(--color-foreground-tertiary)">
-						{comparison.result_id} · {comparison.method} · {comparison.valuation_policy_version} ·{" "}
-						{comparison.comparison_policy_version}
+						{comparison.data_limitations.join("；")} · {comparison.result_id} · {comparison.method} ·{" "}
+						{comparison.valuation_policy_version} · {comparison.comparison_policy_version}
 					</p>
 					{comparison.status === "incomparable" && (
 						<p className="text-xs text-(--color-foreground-secondary)">

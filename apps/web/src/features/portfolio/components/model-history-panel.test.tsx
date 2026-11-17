@@ -22,7 +22,7 @@ describe("ModelHistoryPanel", () => {
 		renderPanel();
 		expect(screen.getByText("模型目标（Model）")).toBeInTheDocument();
 		expect(screen.getByText(/填写区间与初始资本后重放/)).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "重放目标" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "重放目标" })).toBeDisabled();
 	});
 
 	it("replays with the committed identity and renders saved targets and numbers", async () => {
@@ -52,7 +52,9 @@ describe("ModelHistoryPanel", () => {
 								},
 							],
 							method: "twr-linked-v1",
-							valuation_policy_version: "account-valuation-stale-evidence-v1",
+							valuation_policy_version: "account-valuation-published-v2",
+							data_version_ids: ["snapshot:stock_daily:1"],
+							data_limitations: [],
 							points: [
 								{
 									on_date: "2026-03-02",
@@ -115,6 +117,7 @@ describe("ModelHistoryPanel", () => {
 		await user.type(screen.getByLabelText("Model 知识截止"), "2026-03-04T08:00:00Z");
 		await user.clear(screen.getByLabelText("Model 初始资本"));
 		await user.type(screen.getByLabelText("Model 初始资本"), "100000");
+		await user.type(screen.getByLabelText("Model 规范数据版本"), "snapshot:stock_daily:1");
 		await user.click(screen.getByRole("button", { name: "重放目标" }));
 
 		await waitFor(() => {
@@ -148,7 +151,9 @@ describe("ModelHistoryPanel", () => {
 								empty_reason: "no_visible_targets",
 								targets: [],
 								method: "twr-linked-v1",
-								valuation_policy_version: "account-valuation-stale-evidence-v1",
+								valuation_policy_version: "account-valuation-published-v2",
+								data_version_ids: ["snapshot:stock_daily:1"],
+								data_limitations: [],
 								points: [
 									{
 										on_date: "2026-03-02",
@@ -179,6 +184,7 @@ describe("ModelHistoryPanel", () => {
 		await user.type(screen.getByLabelText("Model 重放开始日期"), "2026-03-02");
 		await user.clear(screen.getByLabelText("Model 知识截止"));
 		await user.type(screen.getByLabelText("Model 知识截止"), "2026-03-04T08:00:00Z");
+		await user.type(screen.getByLabelText("Model 规范数据版本"), "snapshot:stock_daily:1");
 		await user.click(screen.getByRole("button", { name: "重放目标" }));
 
 		await waitFor(() => {
@@ -195,6 +201,7 @@ describe("ModelHistoryPanel", () => {
 		);
 		renderPanel();
 
+		await user.type(screen.getByLabelText("Model 规范数据版本"), "snapshot:stock_daily:1");
 		await user.click(screen.getByRole("button", { name: "重放目标" }));
 
 		await waitFor(() => {

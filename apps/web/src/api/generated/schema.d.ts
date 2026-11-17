@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 44d3c26657c707cef7514eb0c74dd559f3e719dd9c88b4cb004a905fae215640
+ * Schema SHA-256: 1c98fc57c54b24ae10b726a8a83fd542e5584efce197280ff0c179acca172eaa
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -11134,6 +11134,10 @@ export interface components {
             allocation_id: string;
             /** As Of */
             as_of: string;
+            /** Data Limitations */
+            data_limitations: string[];
+            /** Data Version Ids */
+            data_version_ids: string[];
             drift: components["schemas"]["PortfolioDriftResponse"];
             /** Knowledge Cutoff */
             knowledge_cutoff: string;
@@ -13230,6 +13234,10 @@ export interface components {
              * @constant
              */
             currency: "CNY";
+            /** Data Limitations */
+            data_limitations: string[];
+            /** Data Version Ids */
+            data_version_ids: string[];
             /** Empty Reason */
             empty_reason: string | null;
             /** End Date */
@@ -14113,6 +14121,10 @@ export interface components {
              * @constant
              */
             currency: "CNY";
+            /** Data Limitations */
+            data_limitations: string[];
+            /** Data Version Ids */
+            data_version_ids: string[];
             /** End Date */
             end_date: string;
             /**
@@ -14503,6 +14515,10 @@ export interface components {
              * @constant
              */
             currency: "CNY";
+            /** Data Limitations */
+            data_limitations: string[];
+            /** Data Version Ids */
+            data_version_ids: string[];
             /** Empty Reason */
             empty_reason: string | null;
             /** End Date */
@@ -15123,6 +15139,10 @@ export interface components {
              * @constant
              */
             currency: "CNY";
+            /** Data Limitations */
+            data_limitations: string[];
+            /** Data Version Ids */
+            data_version_ids: string[];
             /** End Date */
             end_date: string;
             /**
@@ -15633,6 +15653,10 @@ export interface components {
         PortfolioComparisonResponse: {
             /** As Of */
             as_of: string;
+            /** Data Limitations */
+            data_limitations: string[];
+            /** Data Version Ids */
+            data_version_ids: string[];
             manual: components["schemas"]["NormalizedPortfolioResponse"];
             model: components["schemas"]["NormalizedPortfolioResponse"];
             model_vs_manual: components["schemas"]["PortfolioDriftResponse"];
@@ -15725,6 +15749,8 @@ export interface components {
             baseline_kind: "model" | "paper" | "manual";
             /** Cash Reserve Weight */
             cash_reserve_weight: number | string;
+            /** Data Version Ids */
+            data_version_ids: string[];
             /**
              * Excluded Instrument Ids
              * @default []
@@ -15759,8 +15785,6 @@ export interface components {
              * Format: date-time
              */
             publication_cutoff: string;
-            /** Source Snapshot Ids */
-            source_snapshot_ids: string[];
             /** Strategy Id */
             strategy_id: string;
             /** Valuation Snapshot Id */
@@ -15778,6 +15802,10 @@ export interface components {
              * @enum {string}
              */
             baseline_kind: "model" | "paper" | "manual";
+            /** Data Limitations */
+            data_limitations: string[];
+            /** Data Version Ids */
+            data_version_ids: string[];
             /** Proposed Weights */
             proposed_weights: {
                 [key: string]: string;
@@ -25383,7 +25411,7 @@ export interface operations {
                 end_date: string;
                 knowledge_cutoff: string;
                 publication_cutoff: string;
-                source_snapshot_ids: string[];
+                data_version_ids: string[];
                 ledger_event_count: number;
                 ledger_hash: string;
             };
@@ -28693,7 +28721,7 @@ export interface operations {
                 end_date: string;
                 knowledge_cutoff: string;
                 publication_cutoff: string;
-                source_snapshot_ids: string[];
+                data_version_ids: string[];
                 ledger_event_count: number;
                 ledger_hash: string;
             };
@@ -29609,7 +29637,7 @@ export interface operations {
                 as_of: string;
                 knowledge_cutoff: string;
                 publication_cutoff: string;
-                source_snapshot_ids: string[];
+                data_version_ids: string[];
                 valuation_snapshot_id?: string | null;
             };
             header?: {
@@ -30251,7 +30279,7 @@ export interface operations {
                 account_id: string;
                 as_of: string;
                 knowledge_cutoff: string;
-                source_snapshot_ids: string[];
+                data_version_ids: string[];
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -30445,7 +30473,7 @@ export interface operations {
                 model_initial_capital: number | string;
                 knowledge_cutoff: string;
                 publication_cutoff: string;
-                source_snapshot_ids: string[];
+                data_version_ids: string[];
                 model_artifact_ids?: string[];
                 origin_version_id?: string | null;
                 paper_ledger_event_count?: number | null;
@@ -30547,6 +30575,7 @@ export interface operations {
                 initial_capital: number | string;
                 knowledge_cutoff: string;
                 publication_cutoff: string;
+                data_version_ids: string[];
                 artifact_ids?: string[];
             };
             header?: {

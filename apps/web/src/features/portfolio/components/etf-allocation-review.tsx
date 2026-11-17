@@ -14,7 +14,7 @@ function selection() {
 		// Offset-bearing instant: the cutoff is PIT identity, so the URL must
 		// survive reopening in a browser with a different timezone.
 		cutoff: query.get("etfReviewCutoff") ?? new Date().toISOString(),
-		priceSnapshots: query.get("etfReviewPriceSnapshots") ?? "",
+		dataVersions: query.get("etfReviewPriceSnapshots") ?? "",
 	};
 }
 
@@ -53,7 +53,7 @@ export function ETFAllocationReview({
 		else url.searchParams.delete("etfReviewAccount");
 		url.searchParams.set("etfReviewAsOf", next.asOf);
 		url.searchParams.set("etfReviewCutoff", next.cutoff);
-		if (next.priceSnapshots) url.searchParams.set("etfReviewPriceSnapshots", next.priceSnapshots);
+		if (next.dataVersions) url.searchParams.set("etfReviewPriceSnapshots", next.dataVersions);
 		else url.searchParams.delete("etfReviewPriceSnapshots");
 		if (field === "versionId" || field === "account") {
 			url.searchParams.delete("historyComparison");
@@ -100,7 +100,7 @@ export function ETFAllocationReview({
 		retry: false,
 	});
 	const snapshot = ledger.data?.snapshot;
-	const snapshotIds = selected.priceSnapshots
+	const dataVersionIds = selected.dataVersions
 		.split(",")
 		.map((item) => item.trim())
 		.filter(Boolean);
@@ -113,7 +113,7 @@ export function ETFAllocationReview({
 			accountId,
 			selected.asOf,
 			cutoffInstant,
-			snapshotIds,
+			dataVersionIds,
 		],
 		queryFn: () =>
 			fetchETFAllocationReview(allocationId, selected.versionId, {
@@ -121,9 +121,9 @@ export function ETFAllocationReview({
 				account_id: accountId,
 				as_of: selected.asOf,
 				knowledge_cutoff: cutoffInstant ?? "",
-				source_snapshot_ids: snapshotIds,
+				data_version_ids: dataVersionIds,
 			}),
-		enabled: Boolean(version && accountKnown && snapshotIds.length && cutoffInstant),
+		enabled: Boolean(version && accountKnown && dataVersionIds.length && cutoffInstant),
 		retry: false,
 	});
 	// 业务标签：目标权重、估值差异与账本持仓都按业务代码展示；解析不到时
@@ -257,14 +257,14 @@ export function ETFAllocationReview({
 				/>
 			</label>
 			<label className="block">
-				价格快照 ID（多个用逗号分隔）{" "}
+				规范数据版本 ID（多个用逗号分隔）{" "}
 				<input
-					aria-label="复盘价格快照"
-					value={selected.priceSnapshots}
-					onChange={(event) => choose("priceSnapshots", event.target.value)}
+					aria-label="复盘规范数据版本"
+					value={selected.dataVersions}
+					onChange={(event) => choose("dataVersions", event.target.value)}
 				/>
 			</label>
-			{!snapshotIds.length && <p>未选择价格快照，以下仅显示账本单时点，无法计算实际权重和差异。</p>}
+			{!dataVersionIds.length && <p>未选择规范数据版本，以下仅显示账本单时点，无法计算实际权重和差异。</p>}
 			{valuation.isLoading && <p>正在核对估值证据…</p>}
 			{valuation.isError && (
 				<p role="alert">
@@ -278,7 +278,8 @@ export function ETFAllocationReview({
 			{valuation.data && (
 				<section aria-label="ETF 目标与实际估值">
 					<p>
-						估值快照 {valuation.data.valuationSnapshotId} · 账本 {valuation.data.ledgerHash}
+						{valuation.data.dataLimitations.join("；")} · 估值快照 {valuation.data.valuationSnapshotId} · 账本{" "}
+						{valuation.data.ledgerHash}
 					</p>
 					<p>
 						目标现金 {valuation.data.targetCashWeight}；实际现金 {valuation.data.actualCashWeight}；现金差异{" "}
@@ -337,10 +338,12 @@ export function ETFAllocationReview({
 							? "目标与实际来自不同来源；账户持仓由账本重建。"
 							: "缺少同日价格证据，无法计算实际权重或目标差异；不以目标权重代替实际持仓。"}
 					</p>
-					<p>上方账本按交易日与所选知识截止重建，与估值共用同一 PIT 截止；缺价格快照时市值与实际权重仍不可得。</p>
+					<p>上方账本按交易日与所选知识截止重建，与估值共用同一 PIT 截止；缺规范数据版本时市值与实际权重仍不可得。</p>
 				</div>
 			)}
-			<p>历史曲线需要 Model 目标工件、Paper/Manual 账本、共同有效估值点和独立价格快照；当前配置目标不会回填历史。</p>
+			<p>
+				历史曲线需要 Model 目标工件、Paper/Manual 账本、共同有效估值点和独立规范数据版本；当前配置目标不会回填历史。
+			</p>
 			<a
 				href={`/markets?${new URLSearchParams({ etfAllocation: allocationId, etfVersion: selected.versionId, etfAsof: version?.asof ?? "", etfCutoff: version ? localCutoff(version.knowledgeCutoff) : "", etfSnapshot: version?.sourceSnapshotId ?? "" }).toString()}`}
 			>

@@ -6,12 +6,12 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import type { FactorDiagnosticsScope } from "../api/factor-diagnostics";
 import {
 	type FactorEvaluationRunCreateRequest,
+	type FactorEvaluationRunDetail,
 	type FactorEvaluationRunSummary,
 	fetchFactorEvaluationRun,
 } from "../api/factor-evaluation-runs";
 import { factorEvaluationRunKeys } from "../api/query-keys";
 import {
-	type RunDetailDTO,
 	useCreateFactorEvaluationRun,
 	useFactorEvaluationRun,
 	useFactorEvaluationRuns,
@@ -238,7 +238,7 @@ function FactorRunCompareSection({
 	});
 	const summaryByRun = useMemo(() => new Map(runs.map((run) => [run.runId, run])), [runs]);
 	const detailByRun = useMemo(() => {
-		const map = new Map<string, RunDetailDTO>();
+		const map = new Map<string, FactorEvaluationRunDetail>();
 		selected.forEach((run, index) => {
 			const detail = details[index]?.data;
 			if (detail !== undefined) map.set(run.runId, detail);
@@ -432,7 +432,7 @@ function IcOverlay({
 }: {
 	readonly factorId: string;
 	readonly partition: RunComparabilityPartition;
-	readonly detailByRun: ReadonlyMap<string, RunDetailDTO>;
+	readonly detailByRun: ReadonlyMap<string, FactorEvaluationRunDetail>;
 }) {
 	const series: CockpitSeriesSpec[] = partition.members.map((runId, index) => {
 		const detail = detailByRun.get(runId);

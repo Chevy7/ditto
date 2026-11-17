@@ -4,17 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from hashlib import sha256
 from typing import Protocol, cast
-from zoneinfo import ZoneInfo
 
 import orjson
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
-from ditto_data.query.contracts import PITQueryContext
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.paper.session import PaperSessionStorePort
-from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_projection import PortfolioSnapshot
 from ditto_portfolio.portfolio_comparison import (
@@ -26,12 +23,12 @@ from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.account_ledger import AccountLedgerQuery
-from ditto_application.queries.pit_snapshots import group_dataset_snapshots
+from ditto_application.queries.history_valuation import PricedBar, price_at
 from ditto_application.queries.portfolio_comparison import (
     PortfolioComparisonRequest,
     PortfolioComparisonSource,
 )
-from ditto_application.queries.technical_analysis import TechnicalAnalysisSourcePort
+from ditto_application.queries.published_valuation import PublishedValuation
 from ditto_application.signal_package_contract import (
     canonical_signal_package_metadata,
     verify_signal_package_metadata,
@@ -39,7 +36,6 @@ from ditto_application.signal_package_contract import (
 
 __all__ = ["LivePortfolioComparisonSource"]
 
-_SHANGHAI = ZoneInfo("Asia/Shanghai")
 _MONEY = Decimal("0.01")
 _QUANTITY = Decimal("0.0001")
 _BPS = Decimal("10000")
@@ -64,46 +60,6 @@ def _error(code: str, reason: str, **details: object) -> AppQueryError:
     )
 
 
-def context(
-    request: PortfolioComparisonRequest,
-    snapshot_reader: ProviderSnapshotReader,
-) -> PITQueryContext:
-    """Build a fail-closed PIT context from exact source snapshots."""
-    try:
-        as_of_date = date.fromisoformat(request.as_of)
-    except ValueError as exc:
-        raise _error("PORTFOLIO_AS_OF_INVALID", "as_of must be YYYY-MM-DD") from exc
-    snapshots: list[ProviderSnapshot] = []
-    for snapshot_id in request.source_snapshot_ids:
-        snapshot = snapshot_reader.get_snapshot(snapshot_id)
-        if snapshot is None or snapshot.snapshot_id != snapshot_id:
-            raise _error(
-                "PORTFOLIO_SOURCE_SNAPSHOT_NOT_FOUND",
-                "exact source snapshot was not found",
-                snapshot_id=snapshot_id,
-            )
-        if snapshot.created_at > request.knowledge_cutoff:
-            raise _error(
-                "PORTFOLIO_SOURCE_SNAPSHOT_FUTURE",
-                "source snapshot is after knowledge cutoff",
-                snapshot_id=snapshot_id,
-            )
-        snapshots.append(snapshot)
-    try:
-        return PITQueryContext(
-            as_of=datetime.combine(as_of_date, time.max, tzinfo=_SHANGHAI),
-            knowledge_cutoff=request.knowledge_cutoff,
-            publication_cutoff=request.publication_cutoff,
-            source_snapshots=group_dataset_snapshots(
-                snapshots,
-                error=_error,
-                mixed_version_code="PORTFOLIO_VALUATION_SCHEMA_MIXED",
-            ),
-        )
-    except ValueError as exc:
-        raise _error("PORTFOLIO_PIT_CONTEXT_INVALID", str(exc)) from exc
-
-
 def _package(
     reader: _SignalPackageReader,
     request: PortfolioComparisonRequest,
@@ -122,6 +78,9 @@ def _package(
             model_portfolio_id=request.model_portfolio_id,
         )
     artifact = matches[0]
+    created_at = datetime.fromisoformat(artifact.created_at.replace("Z", "+00:00"))
+    if created_at.utcoffset() is None or created_at > request.knowledge_cutoff:
+        raise _error("MODEL_PORTFOLIO_FUTURE", "target was created after the cutoff")
     if not verify_signal_package_metadata(artifact.metadata):
         raise _error(
             "MODEL_PORTFOLIO_INTEGRITY_INVALID",
@@ -139,17 +98,6 @@ def _package(
         raise _error(
             "MODEL_PORTFOLIO_LINEAGE_INVALID",
             "signal package dataset snapshot mapping is absent",
-        )
-    package_snapshots = tuple(
-        sorted(
-            str(value) for value in cast(dict[object, object], raw_snapshots).values()
-        )
-    )
-    if package_snapshots != tuple(sorted(request.source_snapshot_ids)):
-        raise _error(
-            "MODEL_PORTFOLIO_LINEAGE_MISMATCH",
-            "signal package and valuation source snapshots differ",
-            package_snapshot_ids=package_snapshots,
         )
     return metadata
 
@@ -202,53 +150,30 @@ def _instrument_ids(
     )
 
 
-def _latest_price(
-    bars: tuple[TechnicalBar, ...],
-    *,
-    instrument_id: int,
-) -> _ValuationPrice:
-    if not bars:
-        raise _error(
-            "PORTFOLIO_VALUATION_PRICE_MISSING",
-            "no PIT-visible valuation price exists",
-            instrument_id=instrument_id,
-        )
-    latest = max(bars, key=lambda item: item.occurred_at)
-    price = Decimal(str(latest.close))
-    if not price.is_finite() or price <= 0:
-        raise _error(
-            "PORTFOLIO_VALUATION_PRICE_INVALID",
-            "valuation close is not positive and finite",
-            instrument_id=instrument_id,
-        )
-    return _ValuationPrice(
-        instrument_id=instrument_id,
-        price=price,
-        occurred_at=latest.occurred_at,
-        source_snapshot_id=latest.source_snapshot_id,
-    )
-
-
 def valuation_prices(
-    source: TechnicalAnalysisSourcePort,
-    context: PITQueryContext,
+    valuation: PublishedValuation,
+    on_date: date,
     instrument_ids: tuple[int, ...],
-    instrument_codes: Mapping[int, str] | None = None,
 ) -> tuple[_ValuationPrice, ...]:
-    """Read the latest visible positive price for each instrument."""
-    return tuple(
-        _latest_price(
-            source.load(
-                context,
-                instrument_id=InstrumentId(instrument_id),
-                instrument_code=(instrument_codes or {}).get(
-                    instrument_id, str(instrument_id)
-                ),
-            ),
-            instrument_id=instrument_id,
+    """Require each account price at the same published valuation date."""
+    result: list[_ValuationPrice] = []
+    for iid in instrument_ids:
+        price = price_at(
+            instrument_id=iid,
+            bars=valuation.bars.get(iid, ()),
+            on_date=on_date,
+            market_traded_on_date=on_date in valuation.trading_days,
         )
-        for instrument_id in instrument_ids
-    )
+        if not isinstance(price, PricedBar):
+            raise _error(
+                "PORTFOLIO_VALUATION_PRICE_MISSING", price.detail, instrument_id=iid
+            )
+        result.append(
+            _ValuationPrice(
+                iid, price.price, price.occurred_at, price.source_snapshot_id
+            )
+        )
+    return tuple(result)
 
 
 def valuation_snapshot_id(
@@ -258,7 +183,9 @@ def valuation_snapshot_id(
     """Hash the complete price and source identity of one valuation."""
     payload = {
         "as_of": request.as_of,
-        "source_snapshot_ids": request.source_snapshot_ids,
+        "source_snapshot_ids": tuple(
+            f"canonical:{v}" for v in request.data_version_ids
+        ),
         "prices": [
             (
                 item.instrument_id,
@@ -348,7 +275,7 @@ def model_valuation(
         portfolio_kind="model",
         as_of=request.as_of,
         valuation_snapshot_id=valuation_snapshot_id,
-        source_snapshot_ids=request.source_snapshot_ids,
+        source_snapshot_ids=tuple(f"canonical:{v}" for v in request.data_version_ids),
         currency="CNY",
         cash=cash,
         total_value=reference_total,
@@ -416,14 +343,12 @@ class LivePortfolioComparisonSource:
         artifact_reader: _SignalPackageReader,
         account_query: AccountLedgerQuery,
         paper_store: PaperSessionStorePort,
-        snapshot_reader: ProviderSnapshotReader,
-        valuation_source: TechnicalAnalysisSourcePort,
+        canonical: CanonicalDataService,
     ) -> None:
         self._artifact_reader = artifact_reader
         self._account_query = account_query
         self._paper_store = paper_store
-        self._snapshot_reader = snapshot_reader
-        self._valuation_source = valuation_source
+        self._canonical = canonical
 
     def load(self, request: PortfolioComparisonRequest) -> PortfolioComparisonSource:
         """Load all exact facts and reject any missing or drifted identity."""
@@ -437,16 +362,20 @@ class LivePortfolioComparisonSource:
             account_id=request.manual_account_id,
             as_of=request.as_of,
         )
-        pit_context = context(request, self._snapshot_reader)
-        price_rows = valuation_prices(
-            self._valuation_source,
-            pit_context,
-            _instrument_ids(
-                weights,
-                paper_unvalued.snapshot,
-                manual_unvalued.snapshot,
-            ),
+        instrument_ids = _instrument_ids(
+            weights, paper_unvalued.snapshot, manual_unvalued.snapshot
         )
+        day = date.fromisoformat(request.as_of)
+        valuation = PublishedValuation(
+            self._canonical,
+            request.data_version_ids,
+            start=day,
+            end=day,
+            instrument_ids=instrument_ids,
+            knowledge_cutoff=request.knowledge_cutoff,
+            publication_cutoff=request.publication_cutoff,
+        )
+        price_rows = valuation_prices(valuation, day, instrument_ids)
         prices = {InstrumentId(item.instrument_id): item.price for item in price_rows}
         computed_snapshot_id = valuation_snapshot_id(request, price_rows)
         if (
@@ -483,7 +412,8 @@ class LivePortfolioComparisonSource:
                 "MODEL_PORTFOLIO_REFERENCE_INVALID",
                 "paper account total value must be positive",
             )
-        return PortfolioComparisonSource(
+        result = PortfolioComparisonSource(
+            data_limitations=valuation.limitations,
             model=model_valuation(
                 request=request,
                 weights=weights,
@@ -495,13 +425,17 @@ class LivePortfolioComparisonSource:
                 paper.snapshot,
                 kind="paper",
                 valuation_snapshot_id=computed_snapshot_id,
-                source_snapshot_ids=request.source_snapshot_ids,
+                source_snapshot_ids=tuple(
+                    f"canonical:{v}" for v in request.data_version_ids
+                ),
             ),
             manual=account_valuation(
                 manual.snapshot,
                 kind="manual",
                 valuation_snapshot_id=computed_snapshot_id,
-                source_snapshot_ids=request.source_snapshot_ids,
+                source_snapshot_ids=tuple(
+                    f"canonical:{v}" for v in request.data_version_ids
+                ),
             ),
             paper_attribution=_paper_attribution(
                 request=request,
@@ -509,3 +443,6 @@ class LivePortfolioComparisonSource:
                 model_weights=weights,
             ),
         )
+
+        valuation.assert_usable()
+        return result

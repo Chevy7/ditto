@@ -317,7 +317,7 @@ class ManualHistoryQueryParams(BaseModel):
     end_date: date = Field(strict=False)
     knowledge_cutoff: datetime = Field(strict=False)
     publication_cutoff: datetime = Field(strict=False)
-    source_snapshot_ids: tuple[str, ...] = Field(min_length=1, strict=False)
+    data_version_ids: tuple[str, ...] = Field(min_length=1, strict=False)
     ledger_event_count: int = Field(ge=1, strict=False)
     ledger_hash: str = Field(min_length=1)
 
@@ -415,6 +415,9 @@ class ManualHistoryResponse(BaseModel):
     """Complete replayable historical result for one MANUAL account."""
 
     model_config = _RESPONSE_CONFIG
+
+    data_version_ids: tuple[str, ...]
+    data_limitations: tuple[str, ...]
 
     result_id: str
     account_id: str

@@ -781,6 +781,7 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
                 "ditto_data.catalog",
                 "ditto_data.catalog.provider_payload",
                 "ditto_data.catalog.source_snapshot",
+                "ditto_data.services.canonical_data",
                 "ditto_execution.paper.session",
                 "ditto_portfolio.account_projection",
                 "ditto_strategy.storage.sqlite.services.strategy_run_service",
@@ -791,7 +792,9 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
             "The exact-approval acceptance runtime binds one frozen provider "
             "payload and snapshot to the published strategy, canonical Paper and "
             "Manual projections, EOD lifecycle, and read-only comparison evidence; "
-            "ordinary API and CLI paths remain behind Application contracts."
+            "the approved canonical valuation is preflighted through Application "
+            "before writes; ordinary API and CLI paths remain behind Application "
+            "contracts."
         ),
     ),
     CompositionImportAllowance(

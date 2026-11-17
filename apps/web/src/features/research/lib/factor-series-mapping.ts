@@ -1,7 +1,5 @@
-import type { components } from "@/api/generated/schema";
 import type { CockpitBar, CockpitSeriesSpec } from "@/components/chart";
-
-export type FactorEvaluationSeriesResponse = components["schemas"]["FactorEvaluationSeriesResponse"];
+import type { FactorEvaluationSeries } from "../api/factor-evaluation-runs";
 
 /**
  * 因子评估序列视图模型：列式响应 → Cockpit 序列与热力图模型的纯函数映射。
@@ -26,7 +24,7 @@ function toBars(dates: readonly string[], values: ReadonlyArray<number | null>):
 }
 
 /** IC（左轴）+ 滚动 IR（右轴）双轴序列。 */
-export function icSeries(response: FactorEvaluationSeriesResponse): CockpitSeriesSpec[] {
+export function icSeries(response: FactorEvaluationSeries): CockpitSeriesSpec[] {
 	const dates = response.dates;
 	const formatIc = (value: number): string => `${value > 0 ? "+" : ""}${value.toFixed(3)}`;
 	return [
@@ -52,7 +50,7 @@ export function icSeries(response: FactorEvaluationSeriesResponse): CockpitSerie
 }
 
 /** Q1–QN 分位净值 + 多空 spread（同一净值尺度）。 */
-export function quantileSeries(response: FactorEvaluationSeriesResponse): CockpitSeriesSpec[] {
+export function quantileSeries(response: FactorEvaluationSeries): CockpitSeriesSpec[] {
 	const dates = response.dates;
 	const quantiles: CockpitSeriesSpec[] = response.quantile_nav.map((column, index) => ({
 		id: `q_${column.quantile}`,
@@ -77,7 +75,7 @@ export function quantileSeries(response: FactorEvaluationSeriesResponse): Cockpi
 }
 
 /** 月度 IC 热力图模型：按年份分行的 12 月网格（缺月为 null）。 */
-export function monthlyIcRows(response: FactorEvaluationSeriesResponse): MonthlyIcRow[] {
+export function monthlyIcRows(response: FactorEvaluationSeries): MonthlyIcRow[] {
 	const byYear = new Map<number, Map<number, { meanIc: number | null; days: number }>>();
 	for (const cell of response.monthly_ic) {
 		const months = byYear.get(cell.year) ?? new Map();

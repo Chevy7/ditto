@@ -356,6 +356,7 @@ class ApprovedLivePortfolioAcceptance:
     provider_rows: tuple[Mapping[str, object], ...]
     raw_provider_row_count: int
     provider_snapshot_id: str
+    valuation_data_version_id: str
     provider_payload_checksum: str
     paper_snapshot_alias: str
     target_positions: Mapping[int, float]
@@ -375,6 +376,7 @@ class LivePortfolioAcceptanceProposalInput:
     trading_database: Path
     evidence_root: Path
     generated_at: datetime
+    valuation_data_version_id: str
     q3_evidence_path: Path
     account_evidence_path: Path
     provider_rows: Sequence[Mapping[str, object]]
@@ -447,6 +449,9 @@ def build_live_portfolio_acceptance_proposal(
             "provider_rows": list(rows),
             "provider_rows_hash": canonical_hash(rows),
             "snapshot_id": snapshot.snapshot_id,
+            "valuation_data_version_id": canonical_text(
+                request.valuation_data_version_id, field="valuation_data_version_id"
+            ),
             "payload_checksum": snapshot.checksum,
             "payload_uri": snapshot.payload_uri,
             "schema_version": snapshot.schema_version,
@@ -599,6 +604,9 @@ def approved_live_portfolio_acceptance_request(  # noqa: C901 - exact approval a
         provider_rows=tuple(MappingProxyType(dict(item)) for item in rows),
         raw_provider_row_count=raw_count,
         provider_snapshot_id=snapshot.snapshot_id,
+        valuation_data_version_id=canonical_text(
+            provider.get("valuation_data_version_id"), field="valuation_data_version_id"
+        ),
         provider_payload_checksum=snapshot.checksum,
         paper_snapshot_alias=paper_alias,
         target_positions=MappingProxyType(

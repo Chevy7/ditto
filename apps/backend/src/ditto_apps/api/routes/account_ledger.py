@@ -265,7 +265,7 @@ async def get_manual_account_history(
                 end_date=params.end_date.isoformat(),
                 knowledge_cutoff=params.knowledge_cutoff,
                 publication_cutoff=params.publication_cutoff,
-                source_snapshot_ids=tuple(params.source_snapshot_ids),
+                data_version_ids=tuple(params.data_version_ids),
                 ledger_event_count=params.ledger_event_count,
                 ledger_hash=params.ledger_hash,
             ),

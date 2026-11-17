@@ -38,7 +38,7 @@ function readComparisonIdentity(search: URLSearchParams): PortfolioComparisonIde
 		publication_cutoff: search.get("publication_cutoff"),
 	};
 	if (Object.values(required).some((value) => !value || value.trim() !== value)) return undefined;
-	const sourceSnapshotIds = search.getAll("source_snapshot_ids").filter((value) => value && value.trim() === value);
+	const sourceSnapshotIds = search.getAll("data_version_ids").filter((value) => value && value.trim() === value);
 	if (sourceSnapshotIds.length === 0 || new Set(sourceSnapshotIds).size !== sourceSnapshotIds.length) return undefined;
 	const valuationSnapshotId = search.get("valuation_snapshot_id");
 	return {
@@ -50,7 +50,7 @@ function readComparisonIdentity(search: URLSearchParams): PortfolioComparisonIde
 		as_of: required.as_of as string,
 		knowledge_cutoff: required.knowledge_cutoff as string,
 		publication_cutoff: required.publication_cutoff as string,
-		source_snapshot_ids: sourceSnapshotIds,
+		data_version_ids: sourceSnapshotIds,
 		...(valuationSnapshotId ? { valuation_snapshot_id: valuationSnapshotId } : {}),
 	};
 }

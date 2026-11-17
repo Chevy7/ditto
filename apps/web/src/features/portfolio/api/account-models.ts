@@ -203,6 +203,8 @@ export interface ManualHistorySegment {
 }
 
 export interface ManualAccountHistory {
+	readonly data_version_ids: readonly string[];
+	readonly data_limitations: readonly string[];
 	readonly result_id: string;
 	readonly account_id: string;
 	readonly currency: "CNY";
@@ -224,7 +226,7 @@ export interface ManualHistoryQueryIdentity {
 	readonly end_date: string;
 	readonly knowledge_cutoff: string;
 	readonly publication_cutoff: string;
-	readonly source_snapshot_ids: readonly string[];
+	readonly data_version_ids: readonly string[];
 	readonly ledger_event_count: number;
 	readonly ledger_hash: string;
 }
@@ -271,6 +273,8 @@ export interface ModelHistoryTarget {
 }
 
 export interface ModelHistory {
+	readonly data_version_ids: readonly string[];
+	readonly data_limitations: readonly string[];
 	readonly result_id: string;
 	readonly strategy_id: string;
 	readonly currency: "CNY";
@@ -367,6 +371,8 @@ export interface HistoryComparisonBenchmark {
 }
 
 export interface HistoryComparison {
+	readonly data_version_ids: readonly string[];
+	readonly data_limitations: readonly string[];
 	readonly result_id: string;
 	readonly strategy_id: string;
 	readonly paper_account_id: string;

@@ -28,6 +28,7 @@ from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactReader,
     SQLiteStrategyArtifactWriter,
 )
+from scripts.evidence.published_valuation_fixture import publish_fixture_prices
 
 STRATEGY_ID = "live-model-history"
 NOW = datetime(2026, 3, 1, 1, 0, tzinfo=UTC)
@@ -135,6 +136,7 @@ def _seed(root: Path) -> str:
             )
         )
         SQLiteProviderSnapshotStore(client).append_snapshot(snapshot)
+        data_version = publish_fixture_prices(root, payload, snapshot.snapshot_id, NOW)
 
         writer = SQLiteStrategyArtifactWriter(pool)
         writer.init_schema()
@@ -159,17 +161,19 @@ def _seed(root: Path) -> str:
             )
         )
         client.close()
-        return snapshot.snapshot_id
+        return data_version
     finally:
         client.close()
 
 
 def _request(
+    snapshot_id: str,
     *,
     artifact_ids: tuple[str, ...] = (),
     initial_capital: str = "100",
 ) -> ModelHistoryRequest:
     return ModelHistoryRequest(
+        data_version_ids=(snapshot_id,),
         strategy_id=STRATEGY_ID,
         start_date="2026-03-02",
         end_date="2026-03-04",
@@ -186,7 +190,7 @@ def test_model_history_live_fixture_replays_and_pins_saved_targets(
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="ditto-model-history-") as temporary:
         root = Path(temporary)
-        _seed(root)
+        snapshot_id = _seed(root)
         for name, path in {
             "DITTO_STATE_ROOT": root,
             "DITTO_CONFIG_ROOT": root / "config",
@@ -201,8 +205,8 @@ def test_model_history_live_fixture_replays_and_pins_saved_targets(
         container = make_app_container()
         try:
             query = container.get(GetModelHistoryQuery)
-            view = query.history(_request())
-            replay = query.history(_request())
+            view = query.history(_request(snapshot_id))
+            replay = query.history(_request(snapshot_id))
         finally:
             container.close()
         # GET-style replays leave the artifact and payload stores untouched.
@@ -259,13 +263,14 @@ def test_model_history_live_fixture_replays_and_pins_saved_targets(
             query = container.get(GetModelHistoryQuery)
             pinned = query.history(
                 _request(
+                    snapshot_id,
                     artifact_ids=(
                         "signal-package-live-a",
                         "signal-package-live-b",
-                    )
+                    ),
                 )
             )
-            fresh = query.history(_request())
+            fresh = query.history(_request(snapshot_id))
         finally:
             container.close()
 

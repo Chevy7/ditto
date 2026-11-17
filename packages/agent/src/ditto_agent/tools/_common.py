@@ -527,7 +527,14 @@ def seal_portfolio_comparison_evidence(
         raise ValueError("portfolio comparison payload as_of mismatch")
     if payload.get("valuation_snapshot_id") != read_model.valuation_snapshot_id:
         raise ValueError("portfolio comparison payload valuation mismatch")
-    if payload.get("source_snapshot_ids") != read_model.source_snapshot_ids:
+    if (
+        not read_model.data_version_ids
+        or payload.get("data_version_ids") != read_model.data_version_ids
+    ):
+        raise ValueError("portfolio comparison payload versions mismatch")
+    if payload.get("source_snapshot_ids") != tuple(
+        f"canonical:{item}" for item in read_model.data_version_ids
+    ):
         raise ValueError("portfolio comparison payload snapshots mismatch")
     return _seal(
         _EnvelopeSource(
@@ -539,6 +546,7 @@ def seal_portfolio_comparison_evidence(
                 "valuation_snapshot_id": read_model.valuation_snapshot_id,
                 "source_snapshot_set_id": read_model.source_snapshot_set_id,
                 "source_snapshot_ids": read_model.source_snapshot_ids,
+                "data_version_ids": read_model.data_version_ids,
             },
             payload_schema_version=read_model.payload.schema_version,
             payload_hash=read_model.payload.payload_hash,
@@ -572,7 +580,14 @@ def seal_portfolio_scenario_evidence(
         raise ValueError("portfolio scenario payload as_of mismatch")
     if risk.get("valuation_snapshot_id") != read_model.valuation_snapshot_id:
         raise ValueError("portfolio scenario payload valuation mismatch")
-    if risk.get("source_snapshot_ids") != read_model.source_snapshot_ids:
+    if (
+        not read_model.data_version_ids
+        or payload.get("data_version_ids") != read_model.data_version_ids
+    ):
+        raise ValueError("portfolio scenario payload versions mismatch")
+    if risk.get("source_snapshot_ids") != tuple(
+        f"canonical:{item}" for item in read_model.data_version_ids
+    ):
         raise ValueError("portfolio scenario payload snapshots mismatch")
     return _seal(
         _EnvelopeSource(
@@ -585,6 +600,7 @@ def seal_portfolio_scenario_evidence(
                 "valuation_snapshot_id": read_model.valuation_snapshot_id,
                 "source_snapshot_set_id": read_model.source_snapshot_set_id,
                 "source_snapshot_ids": read_model.source_snapshot_ids,
+                "data_version_ids": read_model.data_version_ids,
             },
             payload_schema_version=read_model.payload.schema_version,
             payload_hash=read_model.payload.payload_hash,

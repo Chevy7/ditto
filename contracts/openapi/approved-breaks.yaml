@@ -45,3 +45,68 @@ breaks:
     approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
     added: '2026-11-17'
     note: Paper binds one published data_version_id instead of assembling raw snapshots; user approved direct replacement before launch, and the typed Web consumer changes in the same commit.
+  - id: new-required-request-parameter
+    fingerprint: '815f5be2dbc6'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Account and target valuation now require fixed canonical data versions; all request consumers move together without a legacy adapter.
+  - id: new-required-request-parameter
+    fingerprint: '630443cef9eb'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Account and target valuation now require fixed canonical data versions; all request consumers move together without a legacy adapter.
+  - id: new-required-request-parameter
+    fingerprint: '95e684389629'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Account and target valuation now require fixed canonical data versions; all request consumers move together without a legacy adapter.
+  - id: new-required-request-parameter
+    fingerprint: '44e0104db4d8'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Account and target valuation now require fixed canonical data versions; all request consumers move together without a legacy adapter.
+  - id: new-required-request-parameter
+    fingerprint: 'c25fb07f0a00'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Account and target valuation now require fixed canonical data versions; all request consumers move together without a legacy adapter.
+  - id: new-required-request-parameter
+    fingerprint: 'a58ec6e22922'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Account and target valuation now require fixed canonical data versions; all request consumers move together without a legacy adapter.
+  - id: new-required-request-property
+    fingerprint: '9d6c082aa38e'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Account and target valuation now require fixed canonical data versions; all request consumers move together without a legacy adapter.
+  - id: request-parameter-removed
+    fingerprint: '078066f1479b'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Account and target valuation now require fixed canonical data versions; all request consumers move together without a legacy adapter.
+  - id: request-parameter-removed
+    fingerprint: '97655dc291af'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Account and target valuation now require fixed canonical data versions; all request consumers move together without a legacy adapter.
+  - id: request-parameter-removed
+    fingerprint: 'b3994b496008'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Account and target valuation now require fixed canonical data versions; all request consumers move together without a legacy adapter.
+  - id: request-parameter-removed
+    fingerprint: 'cd796deda7c9'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Account and target valuation now require fixed canonical data versions; all request consumers move together without a legacy adapter.
+  - id: request-parameter-removed
+    fingerprint: '7e95c100adae'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Account and target valuation now require fixed canonical data versions; all request consumers move together without a legacy adapter.
+  - id: request-property-removed
+    fingerprint: 'a7549491f504'
+    approved-by: docs/evidence/734-local-handoff/local-tickets/local-050.md#2026-11-17-实施中用户调整优先于下文原规格
+    added: '2026-11-17'
+    note: Account and target valuation now require fixed canonical data versions; all request consumers move together without a legacy adapter.

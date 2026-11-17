@@ -53,6 +53,8 @@ class PortfolioScenarioPreviewView:
     """Deterministic proposed weights and risk changes with no side effects."""
 
     baseline_kind: ScenarioBaselineKind
+    data_version_ids: tuple[str, ...]
+    data_limitations: tuple[str, ...]
     proposed_weights: Mapping[int, Decimal]
     risk: ScenarioPreview
     applied_constraints: tuple[str, ...]
@@ -140,6 +142,8 @@ class PreviewPortfolioScenarioQuery:
         )
         return PortfolioScenarioPreviewView(
             baseline_kind=request.baseline_kind,
+            data_version_ids=comparison.data_version_ids,
+            data_limitations=comparison.data_limitations,
             proposed_weights=proposed,
             risk=risk,
             applied_constraints=constraints,

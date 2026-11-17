@@ -1,5 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { components } from "@/api/generated/schema";
 import {
 	createFactorEvaluationRun,
 	type FactorEvaluationRunCreateRequest,
@@ -8,8 +7,6 @@ import {
 	fetchFactorEvaluationRuns,
 } from "../api/factor-evaluation-runs";
 import { factorEvaluationRunKeys } from "../api/query-keys";
-
-type RunDetailDTO = components["schemas"]["FactorEvaluationRunDetailResponse"];
 
 function newRunIdempotencyKey(): string {
 	return `factor-evaluation-run-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
@@ -55,5 +52,3 @@ export function useCreateFactorEvaluationRun(factorId: string) {
 		},
 	});
 }
-
-export type { RunDetailDTO };

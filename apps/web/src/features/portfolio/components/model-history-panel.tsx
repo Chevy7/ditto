@@ -15,6 +15,7 @@ const FALLBACK_IDENTITY: ModelHistoryIdentity = {
 	initial_capital: "0",
 	knowledge_cutoff: "",
 	publication_cutoff: "",
+	data_version_ids: [],
 };
 
 function shiftDate(isoDate: string, days: number): string {
@@ -30,6 +31,8 @@ export function ModelHistoryPanel({ strategyId, asOf }: { readonly strategyId: s
 	const [endDate, setEndDate] = useState(asOf);
 	const [cutoff, setCutoff] = useState(new Date().toISOString());
 	const [initialCapital, setInitialCapital] = useState("100000");
+	const [versionsText, setVersionsText] = useState("");
+	const dataVersionIds = versionsText.split(/[,，\s]+/).filter(Boolean);
 	const [artifactIdsText, setArtifactIdsText] = useState("");
 	const [identity, setIdentity] = useState<ModelHistoryIdentity | null>(null);
 
@@ -45,7 +48,8 @@ export function ModelHistoryPanel({ strategyId, asOf }: { readonly strategyId: s
 		cutoff !== "" &&
 		initialCapital !== "" &&
 		Number.isFinite(capital) &&
-		capital > 0;
+		capital > 0 &&
+		dataVersionIds.length > 0;
 
 	const historyQuery = useQuery({
 		queryKey: tradingKeys.modelHistory(identity ?? FALLBACK_IDENTITY),
@@ -73,6 +77,15 @@ export function ModelHistoryPanel({ strategyId, asOf }: { readonly strategyId: s
 				</p>
 			</header>
 			<div className="grid gap-2 px-4 py-3 sm:grid-cols-2 xl:grid-cols-5">
+				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+					规范数据版本（逗号分隔）
+					<input
+						aria-label="Model 规范数据版本"
+						className={INPUT_CLASS}
+						value={versionsText}
+						onChange={(event) => setVersionsText(event.currentTarget.value)}
+					/>
+				</label>
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 					开始日期
 					<input
@@ -126,6 +139,7 @@ export function ModelHistoryPanel({ strategyId, asOf }: { readonly strategyId: s
 								initial_capital: capital.toFixed(2),
 								knowledge_cutoff: cutoff,
 								publication_cutoff: cutoff,
+								data_version_ids: dataVersionIds,
 								...(artifactIds.length > 0 ? { artifact_ids: artifactIds } : {}),
 							});
 						}}

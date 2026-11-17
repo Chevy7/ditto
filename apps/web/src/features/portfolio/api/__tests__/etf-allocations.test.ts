@@ -85,7 +85,7 @@ describe("fetchETFAllocationReview", () => {
 		account_id: "paper-a",
 		as_of: "2026-09-02",
 		knowledge_cutoff: "2026-09-02T09:00:00Z",
-		source_snapshot_ids: ["price-1"],
+		data_version_ids: ["price-1"],
 	};
 	const response = {
 		allocation_id: "demo",
@@ -94,8 +94,9 @@ describe("fetchETFAllocationReview", () => {
 		account_id: "paper-a",
 		as_of: "2026-09-02",
 		knowledge_cutoff: "2026-09-02T09:00:00Z",
-		source_snapshot_ids: ["price-1"],
+		data_version_ids: ["price-1"],
 		valuation_snapshot_id: "valuation-1",
+		data_limitations: [],
 		ledger_hash: "ledger-1",
 		target: { valuation_snapshot_id: "valuation-1", cash_weight: "0.2" },
 		actual: { valuation_snapshot_id: "valuation-1", cash_weight: "0.1" },
@@ -112,6 +113,7 @@ describe("fetchETFAllocationReview", () => {
 		await expect(fetchETFAllocationReview("demo", "version-one", query)).resolves.toEqual({
 			knowledgeCutoff: "2026-09-02T09:00:00Z",
 			valuationSnapshotId: "valuation-1",
+			dataLimitations: [],
 			ledgerHash: "ledger-1",
 			targetCashWeight: "0.2",
 			actualCashWeight: "0.1",
@@ -129,7 +131,7 @@ describe("fetchETFAllocationReview", () => {
 		["account_id", "other"],
 		["as_of", "2026-09-03"],
 		["knowledge_cutoff", "2026-09-02T10:00:00Z"],
-		["source_snapshot_ids", ["other"]],
+		["data_version_ids", ["other"]],
 		["valuation_snapshot_id", "other"],
 		["actual", { valuation_snapshot_id: "other", cash_weight: "0.1" }],
 	])("rejects a review with mismatched %s", async (field, value) => {

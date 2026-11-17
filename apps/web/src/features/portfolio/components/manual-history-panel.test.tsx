@@ -19,7 +19,9 @@ function historyPayload() {
 		source_snapshot_ids: ["snapshot:stock_daily:1"],
 		ledger_revision: LEDGER_REVISION,
 		method: "twr-linked-v1",
-		valuation_policy_version: "account-valuation-stale-evidence-v1",
+		valuation_policy_version: "account-valuation-published-v2",
+		data_version_ids: ["snapshot:stock_daily:1"],
+		data_limitations: [],
 		points: [
 			{
 				on_date: "2026-03-02",
@@ -114,7 +116,7 @@ describe("ManualHistoryPanel", () => {
 		renderPanel();
 		expect(screen.getByText("实盘记录（Manual）")).toBeInTheDocument();
 		expect(screen.queryByText("模拟成交（Paper）")).not.toBeInTheDocument();
-		expect(screen.getByText(/填写区间与价格快照后查询/)).toBeInTheDocument();
+		expect(screen.getByText(/填写区间与规范数据版本后查询/)).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "查询历史" })).toBeDisabled();
 	});
 
@@ -137,7 +139,7 @@ describe("ManualHistoryPanel", () => {
 		await user.type(screen.getByLabelText("历史开始日期"), "2026-03-02");
 		await user.clear(screen.getByLabelText("知识截止"));
 		await user.type(screen.getByLabelText("知识截止"), "2026-03-04T08:00:00Z");
-		await user.type(screen.getByLabelText("价格快照"), "snapshot:stock_daily:1");
+		await user.type(screen.getByLabelText("规范数据版本"), "snapshot:stock_daily:1");
 		await user.click(screen.getByRole("button", { name: "查询历史" }));
 
 		await waitFor(() => {
@@ -162,7 +164,7 @@ describe("ManualHistoryPanel", () => {
 		);
 		renderPanel();
 
-		await user.type(screen.getByLabelText("价格快照"), "snapshot:stock_daily:1");
+		await user.type(screen.getByLabelText("规范数据版本"), "snapshot:stock_daily:1");
 		await user.click(screen.getByRole("button", { name: "查询历史" }));
 
 		await waitFor(() => {

@@ -39,11 +39,10 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotDraft,
 )
-from ditto_data.query.contracts import PITQueryContext
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
-from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_kernel.identity import InstrumentId
 from pydantic import ValidationError
+from scripts.evidence.valuation_reader_fixture import valuation_service
 
 NOW = datetime(2026, 8, 31, 9, 30, tzinfo=UTC)
 
@@ -546,50 +545,12 @@ def test_manual_catalog_route_lists_only_manual_accounts(tmp_path) -> None:
     journal.close()
 
 
-class _SnapshotReader:
-    def __init__(self) -> None:
-        self._snapshot = _history_snapshot()
-
-    def get_snapshot(self, snapshot_id: str) -> ProviderSnapshot | None:
-        snapshot = self._snapshot
-        return snapshot if snapshot.snapshot_id == snapshot_id else None
-
-    def get_observed_at(self, snapshot_id: str) -> datetime | None:
-        del snapshot_id
-        return None
-
-    def get_predecessor(self, snapshot_id: str) -> str | None:
-        del snapshot_id
-        return None
-
-    def list_snapshots(
-        self,
-        *,
-        dataset_id: str | None = None,
-        source: str | None = None,
-        canonical_asset: DataAssetRef | None = None,
-    ) -> tuple[ProviderSnapshot, ...]:
-        del dataset_id, source, canonical_asset
-        return ()
-
-
-class _EmptyBars:
-    def load(
-        self,
-        context: PITQueryContext,
-        *,
-        instrument_id: InstrumentId,
-        instrument_code: str,
-    ) -> tuple[TechnicalBar, ...]:
-        del context, instrument_id, instrument_code
-        return ()
-
-
 def _history_query(journal: SqliteAccountEventJournal) -> GetManualHistoryQuery:
     return GetManualHistoryQuery(
         journal=journal,
-        snapshot_reader=_SnapshotReader(),
-        valuation_source=_EmptyBars(),
+        canonical=valuation_service(
+            {}, _history_snapshot().snapshot_id, start="2026-08-31", end="2026-09-30"
+        ),
     )
 
 
@@ -677,7 +638,7 @@ def test_manual_history_route_replays_cash_flow_adjusted_series(tmp_path) -> Non
                     end_date=date(2026, 9, 1),
                     knowledge_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
                     publication_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
-                    source_snapshot_ids=(_history_snapshot().snapshot_id,),
+                    data_version_ids=(_history_snapshot().snapshot_id,),
                     ledger_event_count=ledger.data.ledger_revision.event_count,
                     ledger_hash=ledger.data.ledger_revision.ledger_hash,
                 ),
@@ -719,7 +680,7 @@ def test_manual_history_query_params_coerce_plain_query_strings() -> None:
             "end_date": "2026-09-01",
             "knowledge_cutoff": "2026-09-01T12:00:00+08:00",
             "publication_cutoff": "2026-09-01T12:00:00+08:00",
-            "source_snapshot_ids": ["snapshot:stock_daily:1"],
+            "data_version_ids": ["snapshot:stock_daily:1"],
             "ledger_event_count": "2",
             "ledger_hash": "account-ledger:sha256:x",
         }
@@ -727,7 +688,7 @@ def test_manual_history_query_params_coerce_plain_query_strings() -> None:
     assert params.start_date == date(2026, 8, 31)
     assert params.end_date == date(2026, 9, 1)
     assert params.ledger_event_count == 2
-    assert params.source_snapshot_ids == ("snapshot:stock_daily:1",)
+    assert params.data_version_ids == ("snapshot:stock_daily:1",)
 
 
 def test_manual_history_openapi_declares_flow_position_and_revision() -> None:

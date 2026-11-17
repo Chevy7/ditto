@@ -59,6 +59,7 @@ class PortfolioComparisonEvidenceReadModel:
     valuation_snapshot_id: str
     source_snapshot_set_id: str
     source_snapshot_ids: tuple[str, ...]
+    data_version_ids: tuple[str, ...]
     temporal_context: EvidenceTemporalContext
     payload: EvidencePayloadReadModel
     artifact_refs: tuple[EvidenceArtifactReference, ...]
@@ -75,6 +76,7 @@ class PortfolioScenarioEvidenceReadModel:
     valuation_snapshot_id: str
     source_snapshot_set_id: str
     source_snapshot_ids: tuple[str, ...]
+    data_version_ids: tuple[str, ...]
     temporal_context: EvidenceTemporalContext
     payload: EvidencePayloadReadModel
     artifact_refs: tuple[EvidenceArtifactReference, ...]

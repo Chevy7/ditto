@@ -5,14 +5,25 @@ import { AccountHistoryResult } from "./account-history-panel";
 
 function historyFixture(): Pick<
 	ManualAccountHistory,
-	"result_id" | "start_date" | "end_date" | "method" | "valuation_policy_version" | "points" | "segments" | "risk"
+	| "data_version_ids"
+	| "data_limitations"
+	| "result_id"
+	| "start_date"
+	| "end_date"
+	| "method"
+	| "valuation_policy_version"
+	| "points"
+	| "segments"
+	| "risk"
 > {
 	return {
 		result_id: "paper-history:sha256:result-1",
 		start_date: "2026-03-02",
 		end_date: "2026-03-04",
 		method: "twr",
-		valuation_policy_version: "account-history-v1",
+		valuation_policy_version: "account-valuation-published-v2",
+		data_version_ids: ["version-1"],
+		data_limitations: [],
 		points: [],
 		segments: [],
 		risk: {

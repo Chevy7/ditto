@@ -10,7 +10,7 @@ const portfolioIdentity = {
 	as_of: "2026-09-04",
 	knowledge_cutoff: "2026-09-04T08:00:00Z",
 	publication_cutoff: "2026-09-04T07:30:00Z",
-	source_snapshot_ids: ["snapshot-z", "snapshot-a"],
+	data_version_ids: ["snapshot-z", "snapshot-a"],
 } as const;
 
 describe("tradingKeys", () => {
@@ -122,7 +122,7 @@ describe("tradingKeys", () => {
 			model_initial_capital: 100000,
 			knowledge_cutoff: "2026-09-04T08:00:00Z",
 			publication_cutoff: "2026-09-04T08:00:00Z",
-			source_snapshot_ids: ["snapshot-1"],
+			data_version_ids: ["snapshot-1"],
 		} as const;
 		expect(tradingKeys.historyComparison({ ...historyIdentity, origin_version_id: "v1" })).not.toEqual(
 			tradingKeys.historyComparison({ ...historyIdentity, origin_version_id: "v2" }),

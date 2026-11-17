@@ -49,6 +49,7 @@ def _parser() -> argparse.ArgumentParser:
     proposal.add_argument("--evidence-root", type=Path, required=True)
     proposal.add_argument("--q3-evidence", type=Path, required=True)
     proposal.add_argument("--account-evidence", type=Path, required=True)
+    proposal.add_argument("--valuation-data-version-id", required=True)
     proposal.add_argument("--output", type=Path)
     run = subparsers.add_parser("run")
     run.add_argument("--proposal", type=Path, required=True)
@@ -69,6 +70,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 evidence_root=args.evidence_root,
                 q3_evidence=args.q3_evidence,
                 account_evidence=args.account_evidence,
+                valuation_data_version_id=args.valuation_data_version_id,
                 observed_at=datetime.now(UTC),
             )
         )

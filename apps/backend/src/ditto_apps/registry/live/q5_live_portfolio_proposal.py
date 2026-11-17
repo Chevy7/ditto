@@ -60,6 +60,7 @@ class LivePortfolioProposalRequest:
     q3_evidence: Path
     account_evidence: Path
     observed_at: datetime
+    valuation_data_version_id: str
 
 
 def _date_text(value: object, *, field: str) -> str:
@@ -192,6 +193,7 @@ def build_live_portfolio_proposal(
                 trading_database=request.trading_database,
                 evidence_root=request.evidence_root,
                 generated_at=request.observed_at,
+                valuation_data_version_id=request.valuation_data_version_id,
                 q3_evidence_path=request.q3_evidence,
                 account_evidence_path=request.account_evidence,
                 provider_rows=rows,

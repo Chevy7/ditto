@@ -40,7 +40,7 @@ interface JourneyIdentity {
 	readonly gap_paper_account_id: string;
 	readonly gap_paper_session_id: string;
 	readonly manual_account_id: string;
-	readonly snapshot_id: string;
+	readonly data_version_id: string;
 	readonly start_date: string;
 	readonly end_date: string;
 	readonly knowledge_cutoff: string;
@@ -71,7 +71,7 @@ test.describe.serial("portfolio history comparison over the live fixture", () =>
 		await page.getByLabel("比较开始日期").fill(identity.start_date);
 		await page.getByLabel("比较结束日期").fill(identity.end_date);
 		await page.getByLabel("比较知识截止").fill(identity.knowledge_cutoff);
-		await page.getByLabel("比较价格快照").fill(identity.snapshot_id);
+		await page.getByLabel("比较规范数据版本").fill(identity.data_version_id);
 
 		// 一次性注入失败 → 真实浏览器里走错误与重试恢复。
 		await request.post(`${apiOrigin}/system-fixture/portfolio-history/arm-failure`);
@@ -117,7 +117,7 @@ test.describe.serial("portfolio history comparison over the live fixture", () =>
 		const png = await pngDownload;
 		expect(png.suggestedFilename()).toMatch(/\.png$/);
 
-		// 缺口旅程：切到只持有 510300 的模拟账户，03-04 无效收盘价把共同
+		// 缺口旅程：切到只持有 510300 的模拟账户，03-04 缺少收盘价把共同
 		// 窗口截断在 03-03，收益变为两位个位数百分比。
 		await page.getByLabel("Paper 账户").selectOption(identity.gap_paper_account_id);
 		await expect(page.getByLabel("Paper 会话")).toHaveValue(identity.gap_paper_session_id);

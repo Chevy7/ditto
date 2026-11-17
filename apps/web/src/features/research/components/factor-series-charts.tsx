@@ -1,11 +1,9 @@
 import { useMemo } from "react";
-import type { components } from "@/api/generated/schema";
 import { ChartCockpit } from "@/components/chart";
+import type { FactorEvaluationSeries } from "../api/factor-evaluation-runs";
 import { heatmapBucket, icSeries, monthlyIcRows, quantileSeries } from "../lib/factor-series-mapping";
 
 const MONTH_LABELS = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
-
-export type FactorEvaluationSeriesPayload = components["schemas"]["FactorEvaluationSeriesResponse"];
 
 /**
  * 已保存因子评价序列图表（票 749）：IC/滚动 IR 双轴、Q1–QN 分位净值 +
@@ -18,7 +16,7 @@ export function FactorSeriesCharts({
 	sourceNote,
 }: {
 	readonly factorId: string;
-	readonly series: FactorEvaluationSeriesPayload;
+	readonly series: FactorEvaluationSeries;
 	readonly sourceNote: string;
 }) {
 	const icSpecs = useMemo(() => icSeries(series), [series]);

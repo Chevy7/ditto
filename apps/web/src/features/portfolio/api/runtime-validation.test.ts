@@ -73,6 +73,8 @@ describe("portfolio runtime validation", () => {
 	it.each([1, "NaN", "Infinity"])("rejects a non-decimal scenario weight %j", (weight) => {
 		expect(() =>
 			assertPortfolioScenarioPreview({
+				data_version_ids: ["valuation-version"],
+				data_limitations: [],
 				baseline_kind: "paper",
 				proposed_weights: { "510300": weight },
 				risk: {},
@@ -84,6 +86,8 @@ describe("portfolio runtime validation", () => {
 	it("requires scenario constraints to remain an array", () => {
 		expect(() =>
 			assertPortfolioScenarioPreview({
+				data_version_ids: ["valuation-version"],
+				data_limitations: [],
 				baseline_kind: "paper",
 				proposed_weights: { "510300": "0.5" },
 				risk: {},

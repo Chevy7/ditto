@@ -2,8 +2,8 @@
 Model-portfolio historical target replay (read-only, exact identities).
 
 The query replays saved SIGNAL_PACKAGE artifacts — never the current
-weights — against retained PIT-visible prices: from an explicit initial
-capital, targets are applied at their own signal-date close and the
+weights — against fixed prepared prices visible at the requested cutoff. From an
+explicit initial capital, targets are applied at their own signal-date close and the
 portfolio drifts at raw closes in between.  Rebalancing is cost-free and
 dividend-free by construction; no registered cost rule exists today, so
 none is simulated.  Days without an effective saved target stay explicit
@@ -26,12 +26,7 @@ from hashlib import sha256
 from typing import Protocol, cast
 
 import orjson
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotReader,
-)
-from ditto_data.query.contracts import PITQueryContext
-from ditto_features.technical_analysis.contracts import TechnicalBar
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_portfolio.account_ledger import AccountLedgerError, ledger_parse_date
 from ditto_portfolio.account_returns import (
     ReturnSeries,
@@ -53,16 +48,13 @@ from ditto_application.queries.history_valuation import (
     HistoryQuality,
     HistorySegmentView,
     PricedBar,
-    bars_by_instrument,
     build_history_points,
     build_history_segments,
-    end_of_day,
     price_at,
-    trade_day,
 )
-from ditto_application.queries.pit_snapshots import group_dataset_snapshots
-from ditto_application.queries.technical_analysis import (
-    TechnicalAnalysisSourcePort,
+from ditto_application.queries.published_valuation import (
+    PublishedValuation,
+    ValuationBar,
 )
 from ditto_application.signal_package_contract import (
     canonical_signal_package_metadata,
@@ -108,6 +100,7 @@ class ModelHistoryRequest:
     initial_capital: Decimal
     knowledge_cutoff: datetime
     publication_cutoff: datetime
+    data_version_ids: tuple[str, ...]
     artifact_ids: tuple[str, ...] = ()
     origin_version_id: str | None = None
 
@@ -138,6 +131,8 @@ class ModelHistoryView:
     initial_capital: Decimal
     knowledge_cutoff: datetime
     publication_cutoff: datetime
+    data_version_ids: tuple[str, ...]
+    data_limitations: tuple[str, ...]
     empty_reason: str | None
     targets: tuple[ModelTargetView, ...]
     method: str
@@ -155,7 +150,6 @@ class _ReplayPackage:
     artifact_id: str
     checksum: str
     weights: dict[int, Decimal]
-    snapshot_ids: tuple[str, ...]
 
 
 @dataclass
@@ -314,12 +308,6 @@ def _package(record: StrategyArtifactRecord) -> _ReplayPackage:
         artifact_id=record.artifact_id,
         checksum=checksum,
         weights=_target_weights(metadata, record.artifact_id),
-        snapshot_ids=tuple(
-            sorted(
-                str(value)
-                for value in cast(dict[object, object], raw_snapshots).values()
-            )
-        ),
     )
 
 
@@ -341,7 +329,13 @@ def _resolve_packages(
         )
     )
     if request.artifact_ids:
-        return _pin_packages(records, request.artifact_ids, start=start, end=end)
+        return _pin_packages(
+            records,
+            request.artifact_ids,
+            start=start,
+            end=end,
+            cutoff=request.knowledge_cutoff,
+        )
     return _resolve_active_packages(records, request, start=start, end=end)
 
 
@@ -351,6 +345,7 @@ def _pin_packages(
     *,
     start: date,
     end: date,
+    cutoff: datetime,
 ) -> tuple[_ReplayPackage, ...]:
     by_id = {record.artifact_id: record for record in records}
     pinned: list[_ReplayPackage] = []
@@ -361,6 +356,10 @@ def _pin_packages(
                 "ARTIFACT_NOT_FOUND",
                 "pinned signal package was not found for this strategy",
                 artifact_id=artifact_id,
+            )
+        if _created_at(record) > cutoff:
+            raise _error(
+                "ARTIFACT_FUTURE", "pinned target was created after the cutoff"
             )
         package = _package(record)
         if not (start <= package.signal_date <= end):
@@ -416,56 +415,9 @@ def _resolve_active_packages(
     return tuple(resolved)
 
 
-def _pit_context(
-    package: _ReplayPackage,
-    request: ModelHistoryRequest,
-    snapshot_reader: ProviderSnapshotReader,
-    *,
-    end: date,
-) -> PITQueryContext:
-    """Build the PIT context pinned to this package's declared snapshots."""
-    snapshots: list[ProviderSnapshot] = []
-    for snapshot_id in package.snapshot_ids:
-        snapshot = snapshot_reader.get_snapshot(snapshot_id)
-        if snapshot is None or snapshot.snapshot_id != snapshot_id:
-            raise _error(
-                "SOURCE_SNAPSHOT_NOT_FOUND",
-                "declared price source snapshot was not found",
-                snapshot_id=snapshot_id,
-                artifact_id=package.artifact_id,
-            )
-        if snapshot.created_at > request.knowledge_cutoff:
-            raise _error(
-                "SOURCE_SNAPSHOT_FUTURE",
-                "declared price source snapshot is after knowledge cutoff",
-                snapshot_id=snapshot_id,
-                artifact_id=package.artifact_id,
-            )
-        snapshots.append(snapshot)
-
-    def snapshot_error(code: str, reason: str, **details: object) -> AppQueryError:
-        return _error(code, reason, **details)
-
-    try:
-        return PITQueryContext(
-            as_of=max(end_of_day(end), request.knowledge_cutoff),
-            knowledge_cutoff=request.knowledge_cutoff,
-            publication_cutoff=request.publication_cutoff,
-            source_snapshots=group_dataset_snapshots(
-                snapshots,
-                error=snapshot_error,
-                mixed_version_code=f"{_CODE_PREFIX}_SNAPSHOT_SCHEMA_MIXED",
-            ),
-        )
-    except ValueError as exc:
-        raise _error(
-            "PIT_CONTEXT_INVALID", str(exc), artifact_id=package.artifact_id
-        ) from exc
-
-
 def _held_prices_or_missing(
     quantities: Mapping[int, Decimal],
-    bars: Mapping[int, tuple[TechnicalBar, ...]],
+    bars: Mapping[int, tuple[ValuationBar, ...]],
     day: date,
 ) -> tuple[list[PricedBar], list[HistoryQuality]]:
     """Price every held instrument, collecting missing-price reasons."""
@@ -488,7 +440,7 @@ def _held_prices_or_missing(
 
 def _price_targets(
     weights: Mapping[int, Decimal],
-    bars: Mapping[int, tuple[TechnicalBar, ...]],
+    bars: Mapping[int, tuple[ValuationBar, ...]],
     day: date,
 ) -> tuple[list[PricedBar | None], list[HistoryQuality]]:
     """Price every target instrument; None marks an unpriceable target."""
@@ -516,12 +468,10 @@ class GetModelHistoryQuery:
         self,
         *,
         artifact_reader: ModelArtifactReaderPort,
-        snapshot_reader: ProviderSnapshotReader,
-        valuation_source: TechnicalAnalysisSourcePort,
+        canonical: CanonicalDataService,
     ) -> None:
         self._artifact_reader = artifact_reader
-        self._snapshot_reader = snapshot_reader
-        self._valuation_source = valuation_source
+        self._canonical = canonical
 
     def history(self, request: ModelHistoryRequest) -> ModelHistoryView:
         """Return the exact replayable series or fail closed."""
@@ -544,21 +494,16 @@ class GetModelHistoryQuery:
         instrument_ids = tuple(
             sorted({i for package in packages for i in package.weights})
         )
-        bars = {
-            package.artifact_id: bars_by_instrument(
-                self._valuation_source,
-                _pit_context(package, request, self._snapshot_reader, end=end),
-                instrument_ids,
-            )
-            for package in packages
-        }
-        bar_dates = {
-            trade_day(bar.occurred_at)
-            for package_bars in bars.values()
-            for instrument_bars in package_bars.values()
-            for bar in instrument_bars
-        }
-        valuation_dates = sorted(day for day in bar_dates if start <= day <= end)
+        valuation = PublishedValuation(
+            self._canonical,
+            request.data_version_ids,
+            start=start,
+            end=end,
+            instrument_ids=instrument_ids,
+            knowledge_cutoff=request.knowledge_cutoff,
+            publication_cutoff=request.publication_cutoff,
+        )
+        valuation_dates = sorted(valuation.trading_days)
         walk = _ReplayWalk(
             quantities={},
             cash=request.initial_capital.quantize(_MONEY, rounding=ROUND_HALF_UP),
@@ -578,7 +523,7 @@ class GetModelHistoryQuery:
                 previous_valued = False
                 continue
             package = packages[effective_at]
-            package_bars = bars[package.artifact_id]
+            package_bars = valuation.bars
             held_prices, missing = _held_prices_or_missing(
                 walk.quantities, package_bars, day
             )
@@ -641,7 +586,16 @@ class GetModelHistoryQuery:
             gap_quality=gap_quality,
             flows_by_date={},
         )
-        return self._view(request, packages, series, points, tuple(priced_dates))
+        result = self._view(
+            request,
+            packages,
+            series,
+            points,
+            tuple(priced_dates),
+            valuation.limitations,
+        )
+        valuation.assert_usable()
+        return result
 
     @staticmethod
     def _apply_rebalance(
@@ -694,6 +648,7 @@ class GetModelHistoryQuery:
         series: ReturnSeries,
         points: tuple[HistoryPointView, ...],
         priced_dates: tuple[tuple[str, tuple[PricedBar, ...]], ...],
+        data_limitations: tuple[str, ...],
     ) -> ModelHistoryView:
         segments = build_history_segments(series)
         return ModelHistoryView(
@@ -707,6 +662,8 @@ class GetModelHistoryQuery:
             ),
             knowledge_cutoff=request.knowledge_cutoff,
             publication_cutoff=request.publication_cutoff,
+            data_version_ids=request.data_version_ids,
+            data_limitations=data_limitations,
             empty_reason=None if packages else "no_visible_targets",
             targets=tuple(
                 ModelTargetView(
@@ -739,6 +696,7 @@ class GetModelHistoryQuery:
             ),
             "knowledge_cutoff": request.knowledge_cutoff.isoformat(),
             "publication_cutoff": request.publication_cutoff.isoformat(),
+            "data_version_ids": request.data_version_ids,
             "targets": [
                 (p.signal_date.isoformat(), p.artifact_id, p.checksum) for p in packages
             ],

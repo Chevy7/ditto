@@ -19,7 +19,7 @@ const identity: PortfolioComparisonIdentity = {
 	as_of: "2026-08-31",
 	knowledge_cutoff: "2026-08-31T15:00:00+08:00",
 	publication_cutoff: "2026-08-31T15:00:00+08:00",
-	source_snapshot_ids: ["snapshot:stock", "snapshot:fund"],
+	data_version_ids: ["snapshot:stock", "snapshot:fund"],
 	valuation_snapshot_id: "valuation:abc",
 };
 
@@ -31,8 +31,8 @@ describe("portfolio comparison API", () => {
 	it.each([
 		["strategy_id", "other", "strategy_id"],
 		["as_of", "2026-09-01", "as_of"],
-		["source_snapshot_ids", ["snapshot:other", "snapshot:fund"], "source snapshot"],
-		["source_snapshot_ids", [], "source snapshot"],
+		["data_version_ids", ["snapshot:other", "snapshot:fund"], "data version"],
+		["data_version_ids", [], "data version"],
 		["valuation_snapshot_id", "valuation:other", "valuation snapshot"],
 	] as const)("rejects comparison identity drift in %s", async (key, value, message) => {
 		vi.stubGlobal(
@@ -42,7 +42,7 @@ describe("portfolio comparison API", () => {
 					data: {
 						strategy_id: identity.strategy_id,
 						as_of: identity.as_of,
-						source_snapshot_ids: identity.source_snapshot_ids,
+						data_version_ids: identity.data_version_ids,
 						valuation_snapshot_id: identity.valuation_snapshot_id,
 						[key]: value,
 					},
@@ -57,7 +57,7 @@ describe("portfolio comparison API", () => {
 		const payload = {
 			strategy_id: identity.strategy_id,
 			as_of: identity.as_of,
-			source_snapshot_ids: [...identity.source_snapshot_ids].reverse(),
+			data_version_ids: [...identity.data_version_ids].reverse(),
 			valuation_snapshot_id: "valuation:chosen",
 		};
 		vi.stubGlobal(
@@ -74,13 +74,15 @@ describe("portfolio comparison API", () => {
 	] as const)("rejects scenario identity drift in %s", async (key, value, message) => {
 		const payload = {
 			baseline_kind: key === "baseline_kind" ? value : "paper",
+			data_version_ids: identity.data_version_ids,
+			data_limitations: [],
 			proposed_weights: {},
 			applied_constraints: [],
 			risk: {
 				before: { cash_weight: 0.1, gross_exposure: 0.9, industry_exposure: {}, stressed_return: -0.04 },
 				after: { cash_weight: 0.15, gross_exposure: 0.85, industry_exposure: {}, stressed_return: -0.03 },
 				as_of: identity.as_of,
-				source_snapshot_ids: identity.source_snapshot_ids,
+				source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 				valuation_snapshot_id: identity.valuation_snapshot_id,
 				constraint_findings: [],
 				turnover: 0.05,
@@ -105,9 +107,10 @@ describe("portfolio comparison API", () => {
 
 	it("sends every exact identity field and repeats source snapshot query parameters", async () => {
 		const payload = {
+			data_version_ids: identity.data_version_ids,
 			strategy_id: identity.strategy_id,
 			as_of: identity.as_of,
-			source_snapshot_ids: identity.source_snapshot_ids,
+			source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 			valuation_snapshot_id: identity.valuation_snapshot_id,
 		} as Comparison;
 		const fetchMock = vi.fn<typeof fetch>(
@@ -126,7 +129,7 @@ describe("portfolio comparison API", () => {
 		expect(requestUrl.pathname).toBe("/api/v1/portfolio/comparison");
 		expect(requestUrl.searchParams.get("model_portfolio_id")).toBe("model-main");
 		expect(requestUrl.searchParams.get("paper_session_id")).toBe("paper-session-1");
-		expect(requestUrl.searchParams.getAll("source_snapshot_ids")).toEqual(["snapshot:stock", "snapshot:fund"]);
+		expect(requestUrl.searchParams.getAll("data_version_ids")).toEqual(["snapshot:stock", "snapshot:fund"]);
 		expect(request.method).toBe("GET");
 	});
 
@@ -138,7 +141,7 @@ describe("portfolio comparison API", () => {
 						data: {
 							strategy_id: identity.strategy_id,
 							as_of: "2026-09-01",
-							source_snapshot_ids: identity.source_snapshot_ids,
+							source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 							valuation_snapshot_id: identity.valuation_snapshot_id,
 						},
 					}),
@@ -153,6 +156,8 @@ describe("portfolio comparison API", () => {
 	it("posts a preview-only scenario body without an apply target or write identifier", async () => {
 		const payload = {
 			baseline_kind: "paper",
+			data_version_ids: identity.data_version_ids,
+			data_limitations: [],
 			proposed_weights: {},
 			applied_constraints: [],
 			risk: {
@@ -160,7 +165,7 @@ describe("portfolio comparison API", () => {
 				after: { cash_weight: 0.15, gross_exposure: 0.85, industry_exposure: {}, stressed_return: -0.03 },
 				as_of: identity.as_of,
 				constraint_findings: [],
-				source_snapshot_ids: identity.source_snapshot_ids,
+				source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 				turnover: 0.05,
 				valuation_snapshot_id: "valuation:abc",
 			},
@@ -209,12 +214,14 @@ describe("portfolio comparison API", () => {
 					JSON.stringify({
 						data: {
 							baseline_kind: "model",
+							data_version_ids: identity.data_version_ids,
+							data_limitations: [],
 							proposed_weights: {},
 							applied_constraints: [],
 							risk: {
 								as_of: identity.as_of,
 								valuation_snapshot_id: "valuation:other",
-								source_snapshot_ids: identity.source_snapshot_ids,
+								source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 							},
 						},
 					}),

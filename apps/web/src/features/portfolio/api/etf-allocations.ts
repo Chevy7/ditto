@@ -8,6 +8,7 @@ type ReviewDTO = components["schemas"]["ETFAllocationReviewResponse"];
 export type ETFAllocationReviewView = {
 	readonly knowledgeCutoff: string;
 	readonly valuationSnapshotId: string;
+	readonly dataLimitations: readonly string[];
 	readonly ledgerHash: string;
 	readonly targetCashWeight: string;
 	readonly actualCashWeight: string;
@@ -101,7 +102,7 @@ export async function fetchETFAllocationReview(
 		account_id: string;
 		as_of: string;
 		knowledge_cutoff: string;
-		source_snapshot_ids: string[];
+		data_version_ids: string[];
 	},
 ): Promise<ETFAllocationReviewView> {
 	const result: ReviewDTO = await apiClient.get(
@@ -119,7 +120,7 @@ export async function fetchETFAllocationReview(
 		// The cutoff bounds both ledger visibility and eligible prices; a
 		// response minted for another cutoff must not pass as this evidence.
 		Date.parse(result.knowledge_cutoff) !== Date.parse(query.knowledge_cutoff) ||
-		result.source_snapshot_ids.join("\0") !== query.source_snapshot_ids.join("\0") ||
+		result.data_version_ids.join("\0") !== query.data_version_ids.join("\0") ||
 		// Both legs must carry the endpoint's own top-level valuation identity.
 		result.target.valuation_snapshot_id !== result.valuation_snapshot_id ||
 		result.actual.valuation_snapshot_id !== result.valuation_snapshot_id
@@ -128,6 +129,7 @@ export async function fetchETFAllocationReview(
 	return {
 		knowledgeCutoff: result.knowledge_cutoff,
 		valuationSnapshotId: result.valuation_snapshot_id,
+		dataLimitations: result.data_limitations,
 		ledgerHash: result.ledger_hash,
 		targetCashWeight: result.target.cash_weight,
 		actualCashWeight: result.actual.cash_weight,

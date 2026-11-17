@@ -49,11 +49,13 @@ from ditto_apps.registry.live import q5_live_portfolio_acceptance_runtime as run
 from ditto_backtest.data_feed import Slice
 from ditto_data.catalog.provider_payload import ProviderPayloadWriter
 from ditto_data.catalog.source_snapshot import ProviderSnapshotWriter
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
+from scripts.evidence.published_valuation_fixture import publish_fixture_prices
 
 _T = TypeVar("_T")
 _OBSERVED_AT = datetime(2026, 9, 2, 8, tzinfo=UTC)
@@ -78,6 +80,14 @@ def _provider_row() -> dict[str, object]:
 
 def _approved(tmp_path: Path) -> ApprovedLivePortfolioAcceptance:
     return ApprovedLivePortfolioAcceptance(
+        valuation_data_version_id=publish_fixture_prices(
+            tmp_path / "state",
+            pl.DataFrame([_provider_row()]).with_columns(
+                pl.lit(_OBSERVED_AT).alias("available_at"),
+            ),
+            "snapshot-approved",
+            _OBSERVED_AT,
+        ),
         request_hash="a" * 64,
         data_root=(tmp_path / "state").resolve(),
         trading_database=(tmp_path / "trading.sqlite").resolve(),
@@ -704,6 +714,9 @@ def test_runtime_closes_persistence_and_withholds_receipt_on_drift(
     container = _Container(
         {
             StrategyFacade: object(),
+            CanonicalDataService: CanonicalDataService(
+                approved.data_root / "canonical"
+            ),
             ProviderPayloadWriter: payload_writer,
             ProviderSnapshotWriter: snapshot_writer,
             GetPortfolioComparisonQuery: SimpleNamespace(get=lambda _request: {}),
@@ -755,6 +768,9 @@ def test_runtime_success_closes_both_containers_and_authenticates_evidence(
     main_container = _Container(
         {
             StrategyFacade: object(),
+            CanonicalDataService: CanonicalDataService(
+                approved.data_root / "canonical"
+            ),
             ProviderPayloadWriter: payload_writer,
             ProviderSnapshotWriter: snapshot_writer,
             GetPortfolioComparisonQuery: SimpleNamespace(get=comparison),
@@ -789,7 +805,7 @@ def test_runtime_success_closes_both_containers_and_authenticates_evidence(
     assert snapshot_writer.snapshots == ["provider-snapshot"]
     assert len(comparison_requests) == 1
     request = comparison_requests[0]
-    assert request.source_snapshot_ids == (approved.provider_snapshot_id,)
+    assert request.data_version_ids == (approved.valuation_data_version_id,)
     assert result["operator_id"] == "operator"
     strategy_run = result["strategy_run"]
     assert isinstance(strategy_run, dict)

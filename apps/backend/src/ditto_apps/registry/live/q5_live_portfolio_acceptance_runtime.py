@@ -43,6 +43,7 @@ from ditto_application.queries.portfolio_comparison import (
     GetPortfolioComparisonQuery,
     PortfolioComparisonRequest,
 )
+from ditto_application.queries.published_valuation import PublishedValuation
 from ditto_application.queries.source import SourceDataPort
 from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_backtest.data_feed import Slice
@@ -53,6 +54,7 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshotDraft,
     ProviderSnapshotWriter,
 )
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import MarketSnapshot
@@ -649,6 +651,18 @@ def run_live_portfolio_acceptance(
 
     container = container_factory()
     try:
+        # Resolve the approved valuation before any acceptance writes.
+        PublishedValuation(
+            container.get(CanonicalDataService),
+            (approved.valuation_data_version_id,),
+            start=date.fromisoformat(approved.signal_date),
+            end=date.fromisoformat(approved.signal_date),
+            instrument_ids=tuple(
+                int(str(row["instrument_id"])) for row in approved.provider_rows
+            ),
+            knowledge_cutoff=approved.observed_at,
+            publication_cutoff=approved.observed_at,
+        )
         _validate_strategy_and_accounts(container, approved)
         facade = container.get(StrategyFacade)
         preview = _run_strategy(
@@ -683,17 +697,16 @@ def run_live_portfolio_acceptance(
             approved,
             sizing_contexts=_sizing_contexts(approved, manual_snapshot),
         )
-        model_portfolio_id = cast(str, outcome.artifact_id)
         comparison_request = PortfolioComparisonRequest(
             strategy_id=_STRATEGY_ID,
-            model_portfolio_id=model_portfolio_id,
+            model_portfolio_id=cast(str, outcome.artifact_id),
             paper_account_id=_PAPER_ACCOUNT_ID,
             manual_account_id=_MANUAL_ACCOUNT_ID,
             paper_session_id=_PAPER_SESSION_ID,
             as_of=approved.signal_date,
             knowledge_cutoff=approved.observed_at,
             publication_cutoff=approved.observed_at,
-            source_snapshot_ids=(approved.provider_snapshot_id,),
+            data_version_ids=(approved.valuation_data_version_id,),
         )
         comparison = container.get(GetPortfolioComparisonQuery).get(comparison_request)
         decision = container.get(DailyDecisionQueryFacade).get_report_v2(
@@ -732,7 +745,7 @@ def run_live_portfolio_acceptance(
                 "target": _result_payload(strategy_result),
             },
             "signal_package": {
-                "artifact_id": model_portfolio_id,
+                "artifact_id": outcome.artifact_id,
                 "checksum": outcome.checksum,
                 "source_snapshot_ids": [approved.provider_snapshot_id],
             },

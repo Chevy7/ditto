@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { capturedRequest } from "@/test/request";
+import { LEG_ABSENT_REASON } from "../account-models";
 import { fetchHistoryComparison, fetchStrategyOptions, type HistoryComparisonIdentity } from "../portfolio-comparison";
 
 const identity: HistoryComparisonIdentity = {
@@ -12,7 +13,7 @@ const identity: HistoryComparisonIdentity = {
 	model_initial_capital: 100,
 	knowledge_cutoff: "2026-03-04T08:00:00Z",
 	publication_cutoff: "2026-03-04T08:00:00Z",
-	source_snapshot_ids: ["snapshot:stock_daily:1"],
+	data_version_ids: ["snapshot:stock_daily:1"],
 };
 
 function runPayload() {
@@ -98,7 +99,9 @@ function comparisonPayload(overrides?: Record<string, unknown>) {
 		model_initial_capital: "100.00",
 		currency: "CNY",
 		method: "twr-linked-v1",
-		valuation_policy_version: "account-valuation-stale-evidence-v1",
+		valuation_policy_version: "account-valuation-published-v2",
+		data_version_ids: ["snapshot:stock_daily:1"],
+		data_limitations: [],
 		comparison_policy_version: "common-window-twr-v1",
 		status: "comparable",
 		empty_reason: null,
@@ -473,4 +476,56 @@ describe("strategy options API", () => {
 		);
 		await expect(fetchStrategyOptions()).rejects.toThrow(/name/);
 	});
+});
+
+it.each(["model", "paper", "manual"] as const)(
+	"preserves versions and limitations with only the %s leg",
+	async (kind) => {
+		const request: HistoryComparisonIdentity = {
+			data_version_ids: identity.data_version_ids,
+			start_date: identity.start_date,
+			end_date: identity.end_date,
+			knowledge_cutoff: identity.knowledge_cutoff,
+			publication_cutoff: identity.publication_cutoff,
+			model_initial_capital: identity.model_initial_capital,
+			...(kind === "model" ? { strategy_id: identity.strategy_id } : {}),
+			...(kind === "paper"
+				? { paper_account_id: identity.paper_account_id, paper_session_id: identity.paper_session_id }
+				: {}),
+			...(kind === "manual" ? { manual_account_id: identity.manual_account_id } : {}),
+		};
+		vi.stubGlobal(
+			"fetch",
+			stubFetch(
+				comparisonPayload({
+					strategy_id: request.strategy_id ?? "",
+					paper_account_id: request.paper_account_id ?? "",
+					paper_session_id: request.paper_session_id ?? "",
+					manual_account_id: request.manual_account_id ?? "",
+					runs: [],
+					status: "incomparable",
+					empty_reason: "no common interval",
+					data_limitations: ["historical reconstruction"],
+					legs: legPayload().map((leg) =>
+						leg.kind === kind ? leg : { ...leg, result_id: "", empty_reason: LEG_ABSENT_REASON, ledger_revision: null },
+					),
+				}),
+			),
+		);
+		const result = await fetchHistoryComparison(request);
+		expect(result.data_version_ids).toEqual(identity.data_version_ids);
+		expect(result.data_limitations).toEqual(["historical reconstruction"]);
+		expect(result.legs.filter((leg) => leg.empty_reason === LEG_ABSENT_REASON)).toHaveLength(2);
+	},
+);
+
+it.each([
+	{ data_version_ids: ["another-version"] },
+	{ legs: legPayload().slice(0, 2) },
+	{ legs: legPayload().map((leg) => ({ ...leg, result_id: null })) },
+	{ legs: legPayload().map((leg) => ({ ...leg, result_id: "" })) },
+	{ legs: legPayload().map((leg) => ({ ...leg, empty_reason: LEG_ABSENT_REASON })) },
+])("rejects changed valuation identity or missing declared comparison legs: %j", async (overrides) => {
+	vi.stubGlobal("fetch", stubFetch(comparisonPayload(overrides)));
+	await expect(fetchHistoryComparison(identity)).rejects.toThrow();
 });

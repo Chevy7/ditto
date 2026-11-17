@@ -1,6 +1,6 @@
 """Isolated live fixture for the three-leg history-comparison browser journey.
 
-Seeds one retained price snapshot (with an invalid 510300 close on 2026-03-04),
+Seeds one retained price snapshot (with a missing 510300 close on 2026-03-04),
 two PAPER accounts (one exposed to the gap), one MANUAL account, and two saved
 signal packages, then returns the exact identities the UI journey compares.
 """
@@ -60,6 +60,7 @@ from ditto_strategy.storage.sqlite.strategy_artifact_store import (
 from ditto_strategy.storage.sqlite.strategy_spec_store import (
     SQLiteStrategySpecWriter,
 )
+from scripts.evidence.published_valuation_fixture import publish_fixture_prices
 
 STRATEGY_ID = "live-history-comparison"
 PAPER_ACCOUNT = "cmp-live-paper-main"
@@ -76,8 +77,7 @@ _BARS = (
     ("2026-03-04", 600519, 12.1),
     ("2026-03-02", 510300, 20.0),
     ("2026-03-03", 510300, 22.0),
-    # An invalid close keeps 2026-03-04 a visible gap row for 510300 holders.
-    ("2026-03-04", 510300, 0.0),
+    # The independent calendar keeps the missing 03-04 quote visible as a gap.
 )
 
 
@@ -226,6 +226,7 @@ def seed(root: Path, *, include_manual: bool = True) -> dict[str, object]:
             )
         )
         SQLiteProviderSnapshotStore(client).append_snapshot(snapshot)
+        data_version = publish_fixture_prices(root, payload, snapshot.snapshot_id, NOW)
 
         writer = SQLiteStrategyArtifactWriter(pool)
         writer.init_schema()
@@ -379,7 +380,7 @@ def seed(root: Path, *, include_manual: bool = True) -> dict[str, object]:
             "gap_paper_account_id": GAP_PAPER_ACCOUNT,
             "gap_paper_session_id": GAP_PAPER_SESSION,
             "manual_account_id": MANUAL_ACCOUNT if include_manual else "",
-            "snapshot_id": snapshot.snapshot_id,
+            "data_version_id": data_version,
             "start_date": "2026-03-02",
             "end_date": "2026-03-04",
             "knowledge_cutoff": KNOWLEDGE.isoformat(),

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, cast
 
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.portfolio_comparison import (
     NormalizedPortfolio,
@@ -27,12 +27,11 @@ from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.portfolio_comparison import PortfolioComparisonRequest
 from ditto_application.queries.portfolio_comparison_source import (
     account_valuation,
-    context,
     model_valuation,
     valuation_prices,
     valuation_snapshot_id,
 )
-from ditto_application.queries.technical_analysis import TechnicalAnalysisSourcePort
+from ditto_application.queries.published_valuation import PublishedValuation
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -45,7 +44,7 @@ class ETFAllocationReviewRequest:
     account_id: str
     as_of: str
     knowledge_cutoff: datetime
-    source_snapshot_ids: tuple[str, ...]
+    data_version_ids: tuple[str, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -60,6 +59,8 @@ class ETFAllocationReviewView:
     knowledge_cutoff: str
     valuation_snapshot_id: str
     source_snapshot_ids: tuple[str, ...]
+    data_limitations: tuple[str, ...]
+    data_version_ids: tuple[str, ...]
     ledger_hash: str
     target: NormalizedPortfolio
     actual: NormalizedPortfolio
@@ -132,22 +133,20 @@ class GetETFAllocationReviewQuery:
         artifacts: StrategyArtifactService,
         accounts: AccountLedgerQuery,
         metadata: MetadataQueryFacade,
-        snapshots: ProviderSnapshotReader,
-        valuation: TechnicalAnalysisSourcePort,
+        canonical: CanonicalDataService,
     ) -> None:
         self._artifacts = artifacts
         self._accounts = accounts
         self._metadata = metadata
-        self._snapshots = snapshots
-        self._valuation = valuation
+        self._canonical = canonical
 
     def get(self, request: ETFAllocationReviewRequest) -> ETFAllocationReviewView:
         """Return a comparison only when all required evidence is visible."""
-        if not request.source_snapshot_ids or len(
-            set(request.source_snapshot_ids)
-        ) != len(request.source_snapshot_ids):
+        if not request.data_version_ids or len(set(request.data_version_ids)) != len(
+            request.data_version_ids
+        ):
             raise AppQueryError(
-                "one or more distinct price snapshots are required",
+                "one or more distinct data versions are required",
                 code="ETF_REVIEW_SNAPSHOTS_INVALID",
             )
         if request.knowledge_cutoff.tzinfo is None:
@@ -182,7 +181,7 @@ class GetETFAllocationReviewQuery:
             as_of=request.as_of,
             knowledge_cutoff=request.knowledge_cutoff,
             publication_cutoff=request.knowledge_cutoff,
-            source_snapshot_ids=request.source_snapshot_ids,
+            data_version_ids=request.data_version_ids,
         )
         account_query = (
             self._accounts.get_paper
@@ -216,33 +215,19 @@ class GetETFAllocationReviewQuery:
                 }
             )
         )
-        pit_context = context(comparison, self._snapshots)
-        sources = {
-            snapshot.source
-            for snapshot_id in request.source_snapshot_ids
-            if (snapshot := self._snapshots.get_snapshot(snapshot_id)) is not None
-        }
-        if len(sources) != 1:
-            raise AppQueryError(
-                "price snapshots must share one provider source",
-                code="ETF_REVIEW_SOURCE_MIXED",
-            )
-        source = next(iter(sources))
-        instrument_codes = {
-            instrument_id: self._metadata.get_source_ticker(
-                instrument_id,
-                source=source,
-                asof=request.as_of,
-                # The provider identity itself is PIT evidence: a mapping
-                # recorded after the cutoff must stay invisible so a
-                # corrected identity cannot select a different price row.
-                cutoff=request.knowledge_cutoff.isoformat(),
-            )
-            or str(instrument_id)
-            for instrument_id in instrument_ids
-        }
-        price_rows = valuation_prices(
-            self._valuation, pit_context, instrument_ids, instrument_codes
+        day = date.fromisoformat(request.as_of)
+        valuation = PublishedValuation(
+            self._canonical,
+            request.data_version_ids,
+            start=day,
+            end=day,
+            instrument_ids=instrument_ids,
+            knowledge_cutoff=request.knowledge_cutoff,
+            publication_cutoff=request.knowledge_cutoff,
+        )
+        price_rows = valuation_prices(valuation, day, instrument_ids)
+        provenance = tuple(
+            f"canonical:{version}" for version in request.data_version_ids
         )
         prices = {InstrumentId(row.instrument_id): row.price for row in price_rows}
         computed_snapshot_id = valuation_snapshot_id(comparison, price_rows)
@@ -263,7 +248,7 @@ class GetETFAllocationReviewQuery:
                     valued.snapshot,
                     kind=request.account_kind,
                     valuation_snapshot_id=computed_snapshot_id,
-                    source_snapshot_ids=request.source_snapshot_ids,
+                    source_snapshot_ids=provenance,
                 )
             )
             target = normalize_portfolio(
@@ -297,6 +282,7 @@ class GetETFAllocationReviewQuery:
                 unknown.append(position.instrument_id)
                 continue
             exposure[index] = exposure.get(index, Decimal("0")) + position.weight
+        valuation.assert_usable()
         return ETFAllocationReviewView(
             allocation_id=request.allocation_id,
             version_id=version.artifact_id,
@@ -305,7 +291,9 @@ class GetETFAllocationReviewQuery:
             as_of=request.as_of,
             knowledge_cutoff=request.knowledge_cutoff.isoformat(),
             valuation_snapshot_id=computed_snapshot_id,
-            source_snapshot_ids=request.source_snapshot_ids,
+            source_snapshot_ids=provenance,
+            data_version_ids=request.data_version_ids,
+            data_limitations=valuation.limitations,
             ledger_hash=valued.snapshot.ledger_hash,
             target=target,
             actual=actual,

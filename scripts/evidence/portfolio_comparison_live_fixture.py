@@ -52,14 +52,12 @@ from ditto_application.queries.portfolio_scenario import (
     PortfolioScenarioRequest,
     PreviewPortfolioScenarioQuery,
 )
-from ditto_application.queries.technical_analysis_source import (
-    ProviderPayloadTechnicalAnalysisSource,
-)
 from ditto_application.signal_package_contract import compute_signal_package_checksum
 from ditto_data.catalog import DataAssetRef
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
 from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
@@ -72,6 +70,7 @@ from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactReader,
     SQLiteStrategyArtifactWriter,
 )
+from scripts.evidence.published_valuation_fixture import publish_fixture_prices
 
 AS_OF = "2026-08-31"
 NOW = datetime(2026, 8, 31, 7, 0, tzinfo=UTC)
@@ -99,7 +98,7 @@ def _fresh_temporary_root(raw: str) -> Path:
 def _payload_and_snapshot(
     root: Path,
     snapshot_store: SQLiteProviderSnapshotStore,
-) -> ProviderSnapshot:
+) -> tuple[ProviderSnapshot, str]:
     payload = pl.DataFrame(
         {
             "instrument_id": [STOCK_ID, ETF_ID],
@@ -141,15 +140,17 @@ def _payload_and_snapshot(
         )
     )
     snapshot_store.append_snapshot(snapshot)
-    return snapshot
+    return snapshot, publish_fixture_prices(root, payload, snapshot.snapshot_id, NOW)
 
 
 def _signal_package(
     artifacts: StrategyArtifactService,
     snapshot_id: str,
+    data_version: str,
 ) -> StrategyArtifactRecord:
     payload: dict[str, object] = {
         "dataset_snapshot_ids": {"stock_daily": snapshot_id},
+        "data_version_id": data_version,
         "factor_ids": [],
         "factor_values": {},
         "intents": [],
@@ -353,15 +354,14 @@ def seed(root: Path) -> dict[str, object]:
     client = SQLiteClient(pool)
     try:
         snapshot_store = SQLiteProviderSnapshotStore(client)
-        payload_store = FilesystemProviderPayloadStore(root)
-        snapshot = _payload_and_snapshot(root, snapshot_store)
+        snapshot, data_version = _payload_and_snapshot(root, snapshot_store)
         artifact_writer = SQLiteStrategyArtifactWriter(pool)
         artifact_writer.init_schema()
         artifacts = StrategyArtifactService(
             reader=SQLiteStrategyArtifactReader(pool),
             writer=artifact_writer,
         )
-        artifact = _signal_package(artifacts, snapshot.snapshot_id)
+        artifact = _signal_package(artifacts, snapshot.snapshot_id, data_version)
         trading_client = SQLiteClient(trading_pool)
         journal = SqliteAccountEventJournal(trading_client)
         sessions = SqlitePaperSessionStore(trading_client)
@@ -375,18 +375,14 @@ def seed(root: Path) -> dict[str, object]:
             as_of=AS_OF,
             knowledge_cutoff=CUTOFF,
             publication_cutoff=CUTOFF,
-            source_snapshot_ids=(snapshot.snapshot_id,),
+            data_version_ids=(data_version,),
         )
         query = GetPortfolioComparisonQuery(
             source=LivePortfolioComparisonSource(
                 artifact_reader=artifacts,
                 account_query=AccountLedgerQuery(journal=journal),
                 paper_store=sessions,
-                snapshot_reader=snapshot_store,
-                valuation_source=ProviderPayloadTechnicalAnalysisSource(
-                    snapshot_reader=snapshot_store,
-                    payload_reader=payload_store,
-                ),
+                canonical=CanonicalDataService(root / "canonical"),
             )
         )
         comparison = query.get(request)
@@ -410,7 +406,7 @@ def seed(root: Path) -> dict[str, object]:
             ("as_of", AS_OF),
             ("knowledge_cutoff", CUTOFF.isoformat()),
             ("publication_cutoff", CUTOFF.isoformat()),
-            ("source_snapshot_ids", snapshot.snapshot_id),
+            ("data_version_ids", data_version),
             ("valuation_snapshot_id", comparison.valuation_snapshot_id),
         ]
         return {
@@ -419,6 +415,7 @@ def seed(root: Path) -> dict[str, object]:
             "artifact_id": artifact.artifact_id,
             "artifact_checksum": artifact.metadata["checksum"],
             "source_snapshot_id": snapshot.snapshot_id,
+            "data_version_id": data_version,
             "valuation_snapshot_id": comparison.valuation_snapshot_id,
             "paper_unfilled_bps": str(
                 comparison.model_vs_paper.attribution.unfilled_bps

@@ -75,7 +75,7 @@ const FALLBACK_IDENTITY: ManualHistoryQueryIdentity = {
 	end_date: "",
 	knowledge_cutoff: "",
 	publication_cutoff: "",
-	source_snapshot_ids: [],
+	data_version_ids: [],
 	ledger_event_count: 0,
 	ledger_hash: "",
 };
@@ -122,10 +122,10 @@ export function AccountHistoryPanel({
 	const [startDate, setStartDate] = useState(shiftDate(asOf, -30));
 	const [endDate, setEndDate] = useState(asOf);
 	const [cutoff, setCutoff] = useState(new Date().toISOString());
-	const [snapshotsText, setSnapshotsText] = useState("");
+	const [versionsText, setVersionsText] = useState("");
 	const [identity, setIdentity] = useState<ManualHistoryQueryIdentity | null>(null);
 
-	const snapshots = snapshotsText
+	const snapshots = versionsText
 		.split(/[,,，\s]+/)
 		.map((value) => value.trim())
 		.filter(Boolean);
@@ -199,13 +199,13 @@ export function AccountHistoryPanel({
 					/>
 				</label>
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary) sm:col-span-2 xl:col-span-5">
-					价格快照（逗号分隔）
+					规范数据版本（逗号分隔）
 					<input
-						aria-label="价格快照"
+						aria-label="规范数据版本"
 						className={`${INPUT_CLASS} w-full`}
-						placeholder="snapshot:stock_daily:…"
-						value={snapshotsText}
-						onChange={(event) => setSnapshotsText(event.currentTarget.value)}
+						placeholder="已发布的规范数据版本 ID"
+						value={versionsText}
+						onChange={(event) => setVersionsText(event.currentTarget.value)}
 					/>
 				</label>
 				<div className="flex items-end">
@@ -220,7 +220,7 @@ export function AccountHistoryPanel({
 								end_date: endDate,
 								knowledge_cutoff: cutoff,
 								publication_cutoff: cutoff,
-								source_snapshot_ids: snapshots,
+								data_version_ids: snapshots,
 								ledger_event_count: ledgerRevision.event_count,
 								ledger_hash: ledgerRevision.ledger_hash,
 							});
@@ -232,7 +232,7 @@ export function AccountHistoryPanel({
 			</div>
 			{identity === null && (
 				<p className="px-4 pb-4 text-xs text-(--color-foreground-tertiary)">
-					填写区间与价格快照后查询；外部资金流需要在录入时声明时点，否则该日收益留空。
+					填写区间与规范数据版本后查询；外部资金流需要在录入时声明时点，否则该日收益留空。
 				</p>
 			)}
 			{historyQuery.isError && (
@@ -263,7 +263,16 @@ export function AccountHistoryResult({
 }: {
 	readonly history: Pick<
 		ManualAccountHistory,
-		"result_id" | "start_date" | "end_date" | "method" | "valuation_policy_version" | "points" | "segments" | "risk"
+		| "data_version_ids"
+		| "data_limitations"
+		| "result_id"
+		| "start_date"
+		| "end_date"
+		| "method"
+		| "valuation_policy_version"
+		| "points"
+		| "segments"
+		| "risk"
 	>;
 	/** 提供时在结果区渲染「复盘本期间」入口（票 778）：带账户+期间+result_id 预填。 */
 	readonly reviewContext?: AccountReviewEntryContext | undefined;
@@ -284,6 +293,9 @@ export function AccountHistoryResult({
 		<div className="grid gap-4 border-t border-(--color-border-subtle) px-4 py-4">
 			<p className="break-all font-data text-xs text-(--color-foreground-tertiary)">
 				{history.result_id} · {history.method} · {history.valuation_policy_version}
+				<br />
+				规范数据版本：{history.data_version_ids.join("、")}
+				{history.data_limitations.length > 0 && <span> · {history.data_limitations.join("；")}</span>}
 			</p>
 			{reviewHref && (
 				<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">

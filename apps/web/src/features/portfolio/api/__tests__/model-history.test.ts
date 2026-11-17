@@ -4,6 +4,7 @@ import { emptyAccountRiskPayload, singleSegmentRiskPayload } from "../account-ri
 import { fetchModelHistory, type ModelHistoryIdentity } from "../portfolio-comparison";
 
 const identity: ModelHistoryIdentity = {
+	data_version_ids: ["snapshot:stock_daily:1"],
 	strategy_id: "strategy-model",
 	start_date: "2026-03-02",
 	end_date: "2026-03-04",
@@ -36,7 +37,9 @@ function historyPayload(overrides?: Record<string, unknown>) {
 			},
 		],
 		method: "twr-linked-v1",
-		valuation_policy_version: "account-valuation-stale-evidence-v1",
+		valuation_policy_version: "account-valuation-published-v2",
+		data_version_ids: ["snapshot:stock_daily:1"],
+		data_limitations: [],
 		points: [
 			{
 				on_date: "2026-03-02",
@@ -130,6 +133,7 @@ describe("model history API", () => {
 	});
 
 	it.each([
+		["data_version_ids", ["other-version"]],
 		["end_date", "2026-03-09"],
 		["strategy_id", "strategy-other"],
 	] as const)("rejects identity drift in %s", async (key, value) => {

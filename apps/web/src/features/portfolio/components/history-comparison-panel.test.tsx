@@ -13,7 +13,9 @@ const COMPARISON_PAYLOAD = {
 	model_initial_capital: "100000.00",
 	currency: "CNY",
 	method: "twr-linked-v1",
-	valuation_policy_version: "account-valuation-stale-evidence-v1",
+	valuation_policy_version: "account-valuation-published-v2",
+	data_version_ids: ["snapshot:stock_daily:1"],
+	data_limitations: [],
 	comparison_policy_version: "common-window-twr-v1",
 	status: "comparable",
 	empty_reason: null,
@@ -194,8 +196,8 @@ async function fillFormAndSubmit(user: ReturnType<typeof userEvent.setup>) {
 	await user.type(screen.getByLabelText("比较结束日期"), "2026-03-04");
 	await user.clear(screen.getByLabelText("比较知识截止"));
 	await user.type(screen.getByLabelText("比较知识截止"), "2026-03-04T08:00:00Z");
-	await user.clear(screen.getByLabelText("比较价格快照"));
-	await user.type(screen.getByLabelText("比较价格快照"), "snapshot:stock_daily:1");
+	await user.clear(screen.getByLabelText("比较规范数据版本"));
+	await user.type(screen.getByLabelText("比较规范数据版本"), "snapshot:stock_daily:1");
 	await user.click(screen.getByTestId("history-comparison-submit"));
 }
 
@@ -216,7 +218,7 @@ describe("HistoryComparisonPanel", () => {
 		await fillFormAndSubmit(user);
 		await screen.findByTestId("history-comparison-result");
 		const saved = new URLSearchParams(window.location.search).get("historyComparison");
-		expect(saved).toContain('"source_snapshot_ids":["snapshot:stock_daily:1"]');
+		expect(saved).toContain('"data_version_ids":["snapshot:stock_daily:1"]');
 		expect(saved).toContain('"origin_version_id":"v1"');
 		expect(saved).not.toContain("etfVersion");
 		expect(requests.some((href) => href.includes("origin_version_id=v1"))).toBe(true);
@@ -427,7 +429,7 @@ describe("HistoryComparisonPanel", () => {
 			model_initial_capital: 100000,
 			knowledge_cutoff: "2026-03-04T08:00:00Z",
 			publication_cutoff: "2026-03-04T08:00:00Z",
-			source_snapshot_ids: ["snapshot:stock_daily:1"],
+			data_version_ids: ["snapshot:stock_daily:1"],
 			origin_version_id: "v1",
 			paper_ledger_event_count: 3,
 			paper_ledger_hash: "account-ledger:sha256:abc",
@@ -578,8 +580,8 @@ describe("HistoryComparisonPanel", () => {
 		await user.type(screen.getByLabelText("比较结束日期"), "2026-03-04");
 		await user.clear(screen.getByLabelText("比较知识截止"));
 		await user.type(screen.getByLabelText("比较知识截止"), "2026-03-04T08:00:00Z");
-		await user.clear(screen.getByLabelText("比较价格快照"));
-		await user.type(screen.getByLabelText("比较价格快照"), "snapshot:stock_daily:1");
+		await user.clear(screen.getByLabelText("比较规范数据版本"));
+		await user.type(screen.getByLabelText("比较规范数据版本"), "snapshot:stock_daily:1");
 		await user.click(screen.getByTestId("history-comparison-submit"));
 
 		await screen.findByTestId("history-comparison-result");

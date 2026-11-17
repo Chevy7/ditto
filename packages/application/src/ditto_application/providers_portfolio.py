@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dishka import Provider, Scope, provide
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.contracts import (
     AccountDataPort,
@@ -72,7 +71,6 @@ from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_application.queries.strategy_signal_suggestions import (
     StrategySignalSuggestionQuery,
 )
-from ditto_application.queries.technical_analysis import TechnicalAnalysisSourcePort
 from ditto_application.queries.trade import TradeQueryFacade
 from ditto_application.strategy_paper_handoff import (
     StrategyPaperAuthorization,
@@ -100,16 +98,14 @@ class AppPortfolioQueryProvider(Provider):
         artifacts: StrategyArtifactService,
         accounts: AccountLedgerQuery,
         metadata: MetadataQueryFacade,
-        snapshots: ProviderSnapshotReader,
-        valuation: TechnicalAnalysisSourcePort,
+        canonical: CanonicalDataService,
     ) -> GetETFAllocationReviewQuery:
         """Value one immutable ETF target against one exact account ledger."""
         return GetETFAllocationReviewQuery(
             artifacts=artifacts,
             accounts=accounts,
             metadata=metadata,
-            snapshots=snapshots,
-            valuation=valuation,
+            canonical=canonical,
         )
 
     @provide
@@ -208,16 +204,14 @@ class AppPortfolioQueryProvider(Provider):
         artifact_reader: StrategyArtifactService,
         account_query: AccountLedgerQuery,
         paper_store: PaperSessionStorePort,
-        snapshot_reader: ProviderSnapshotReader,
-        valuation_source: TechnicalAnalysisSourcePort,
+        canonical: CanonicalDataService,
     ) -> PortfolioComparisonSourcePort:
         """Bind comparison facts to exact packages, ledgers, sessions, and PIT bars."""
         return LivePortfolioComparisonSource(
             artifact_reader=artifact_reader,
             account_query=account_query,
             paper_store=paper_store,
-            snapshot_reader=snapshot_reader,
-            valuation_source=valuation_source,
+            canonical=canonical,
         )
 
     @provide
@@ -240,14 +234,12 @@ class AppPortfolioQueryProvider(Provider):
     def manual_history_query(
         self,
         journal: AccountEventJournalPort,
-        snapshot_reader: ProviderSnapshotReader,
-        valuation_source: TechnicalAnalysisSourcePort,
+        canonical: CanonicalDataService,
     ) -> GetManualHistoryQuery:
         """Replay one MANUAL ledger revision into flow-adjusted returns."""
         return GetManualHistoryQuery(
             journal=journal,
-            snapshot_reader=snapshot_reader,
-            valuation_source=valuation_source,
+            canonical=canonical,
         )
 
     @provide
@@ -255,29 +247,25 @@ class AppPortfolioQueryProvider(Provider):
         self,
         journal: AccountEventJournalPort,
         paper_store: PaperSessionStorePort,
-        snapshot_reader: ProviderSnapshotReader,
-        valuation_source: TechnicalAnalysisSourcePort,
+        canonical: CanonicalDataService,
     ) -> GetPaperHistoryQuery:
         """Replay one session-bound PAPER ledger revision into returns."""
         return GetPaperHistoryQuery(
             journal=journal,
             session_store=paper_store,
-            snapshot_reader=snapshot_reader,
-            valuation_source=valuation_source,
+            canonical=canonical,
         )
 
     @provide
     def model_history_query(
         self,
         artifact_reader: StrategyArtifactService,
-        snapshot_reader: ProviderSnapshotReader,
-        valuation_source: TechnicalAnalysisSourcePort,
+        canonical: CanonicalDataService,
     ) -> GetModelHistoryQuery:
         """Replay saved strategy targets into a cost-free return series."""
         return GetModelHistoryQuery(
             artifact_reader=artifact_reader,
-            snapshot_reader=snapshot_reader,
-            valuation_source=valuation_source,
+            canonical=canonical,
         )
 
     @provide
@@ -287,8 +275,7 @@ class AppPortfolioQueryProvider(Provider):
         paper_history: GetPaperHistoryQuery,
         model_history: GetModelHistoryQuery,
         journal: AccountEventJournalPort,
-        snapshot_reader: ProviderSnapshotReader,
-        valuation_source: TechnicalAnalysisSourcePort,
+        canonical: CanonicalDataService,
     ) -> GetHistoryComparisonQuery:
         """Compose the three leg replays into one common-window comparison."""
         return GetHistoryComparisonQuery(
@@ -296,8 +283,7 @@ class AppPortfolioQueryProvider(Provider):
             paper_query=paper_history,
             model_query=model_history,
             journal=journal,
-            snapshot_reader=snapshot_reader,
-            valuation_source=valuation_source,
+            canonical=canonical,
         )
 
     @provide

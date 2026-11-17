@@ -42,7 +42,7 @@ export const tradingKeys = {
 		readonly as_of: string;
 		readonly knowledge_cutoff: string;
 		readonly publication_cutoff: string;
-		readonly source_snapshot_ids: readonly string[];
+		readonly data_version_ids: readonly string[];
 		readonly valuation_snapshot_id?: string | null;
 	}) =>
 		[
@@ -56,10 +56,11 @@ export const tradingKeys = {
 			identity.as_of,
 			identity.knowledge_cutoff,
 			identity.publication_cutoff,
-			[...identity.source_snapshot_ids].sort().join("|"),
+			[...identity.data_version_ids].sort().join("|"),
 			identity.valuation_snapshot_id ?? "valuation-unresolved",
 		] as const,
 	modelHistory: (identity: {
+		readonly data_version_ids: readonly string[];
 		readonly strategy_id: string;
 		readonly start_date: string;
 		readonly end_date: string;
@@ -71,6 +72,7 @@ export const tradingKeys = {
 		[
 			...tradingKeys.all,
 			"model-history",
+			[...identity.data_version_ids].sort().join("|"),
 			identity.strategy_id,
 			identity.start_date,
 			identity.end_date,
@@ -89,7 +91,7 @@ export const tradingKeys = {
 			identity.end_date,
 			identity.knowledge_cutoff,
 			identity.publication_cutoff,
-			identity.source_snapshot_ids.join(","),
+			identity.data_version_ids.join(","),
 			identity.ledger_event_count,
 			identity.ledger_hash,
 		] as const,
@@ -104,7 +106,7 @@ export const tradingKeys = {
 			identity.end_date,
 			identity.knowledge_cutoff,
 			identity.publication_cutoff,
-			identity.source_snapshot_ids.join(","),
+			identity.data_version_ids.join(","),
 			identity.ledger_event_count,
 			identity.ledger_hash,
 		] as const,
@@ -125,7 +127,7 @@ export const tradingKeys = {
 		readonly model_initial_capital: number | string;
 		readonly knowledge_cutoff: string;
 		readonly publication_cutoff: string;
-		readonly source_snapshot_ids: readonly string[];
+		readonly data_version_ids: readonly string[];
 		readonly model_artifact_ids?: readonly string[];
 		readonly origin_version_id?: string | null;
 		readonly paper_ledger_event_count?: number | null;
@@ -147,7 +149,7 @@ export const tradingKeys = {
 			String(identity.model_initial_capital),
 			identity.knowledge_cutoff,
 			identity.publication_cutoff,
-			[...identity.source_snapshot_ids].sort().join("|"),
+			[...identity.data_version_ids].sort().join("|"),
 			(identity.model_artifact_ids ?? []).join(","),
 			identity.origin_version_id ?? "",
 			identity.paper_ledger_event_count ?? "",

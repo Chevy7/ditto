@@ -68,7 +68,7 @@ def _valuation(kind: str) -> PortfolioValuationInput:
         portfolio_kind=kind,
         as_of="2026-08-31",
         valuation_snapshot_id="portfolio-valuation:sha256:" + "c" * 64,
-        source_snapshot_ids=_SNAPSHOTS,
+        source_snapshot_ids=("canonical:valuation-version",),
         currency="CNY",
         cash=Decimal("10000"),
         total_value=Decimal("100000"),
@@ -114,6 +114,7 @@ class _ComparisonSource:
 class _ArtifactReader:
     def __init__(self) -> None:
         payload: dict[str, object] = {
+            "data_version_id": "valuation-version",
             "dataset_snapshot_ids": {
                 "stock_daily": "provider-snapshot:stock",
                 "etf_daily": "provider-snapshot:etf",
@@ -192,7 +193,7 @@ def test_comparison_evidence_resolves_exact_snapshots_from_checksum_bound_packag
         context=_context(),
     )
 
-    assert source.requests[0].source_snapshot_ids == _SNAPSHOTS
+    assert source.requests[0].data_version_ids == ("valuation-version",)
     assert source.requests[0].valuation_snapshot_id is None
     assert evidence.source_snapshot_set_id == _SNAPSHOT_SET
     assert evidence.source_snapshot_ids == _SNAPSHOTS

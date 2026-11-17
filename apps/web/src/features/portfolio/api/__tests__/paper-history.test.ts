@@ -9,7 +9,7 @@ const identity: PaperHistoryQueryIdentity = {
 	end_date: "2026-03-04",
 	knowledge_cutoff: "2026-03-04T08:00:00Z",
 	publication_cutoff: "2026-03-04T08:00:00Z",
-	source_snapshot_ids: ["snapshot:stock_daily:1"],
+	data_version_ids: ["snapshot:stock_daily:1"],
 	ledger_event_count: 3,
 	ledger_hash: "account-ledger:sha256:abc",
 };
@@ -23,13 +23,15 @@ function historyPayload(overrides?: Record<string, unknown>) {
 		end_date: identity.end_date,
 		knowledge_cutoff: identity.knowledge_cutoff,
 		publication_cutoff: identity.publication_cutoff,
-		source_snapshot_ids: [...identity.source_snapshot_ids],
+		source_snapshot_ids: [...identity.data_version_ids],
 		ledger_revision: {
 			event_count: identity.ledger_event_count,
 			ledger_hash: identity.ledger_hash,
 		},
 		method: "twr-linked-v1",
-		valuation_policy_version: "account-valuation-stale-evidence-v1",
+		valuation_policy_version: "account-valuation-published-v2",
+		data_version_ids: ["snapshot:stock_daily:1"],
+		data_limitations: [],
 		points: [
 			{
 				on_date: "2026-03-02",
@@ -104,7 +106,7 @@ describe("paper history API", () => {
 		expect(url.searchParams.get("session_id")).toBe("paper-session-1");
 		expect(url.searchParams.get("ledger_event_count")).toBe("3");
 		expect(url.searchParams.get("ledger_hash")).toBe("account-ledger:sha256:abc");
-		expect(url.searchParams.getAll("source_snapshot_ids")).toEqual(["snapshot:stock_daily:1"]);
+		expect(url.searchParams.getAll("data_version_ids")).toEqual(["snapshot:stock_daily:1"]);
 		expect(request.method).toBe("GET");
 
 		expect(history.result_id).toBe("paper-history:sha256:result-1");
@@ -113,6 +115,7 @@ describe("paper history API", () => {
 	});
 
 	it.each([
+		["data_version_ids", ["other-version"]],
 		["end_date", "2026-03-09"],
 		["account_id", "paper-other"],
 	] as const)("rejects identity drift in %s", async (key, value) => {

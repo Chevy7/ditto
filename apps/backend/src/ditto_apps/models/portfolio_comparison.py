@@ -255,6 +255,10 @@ class PortfolioComparisonResponse(BaseModel):
 
     model_config = _RESPONSE_CONFIG
 
+    data_limitations: tuple[str, ...]
+
+    data_version_ids: tuple[str, ...]
+
     strategy_id: str
     as_of: str
     valuation_snapshot_id: str
@@ -276,13 +280,17 @@ class ETFAllocationReviewQueryParams(BaseModel):
     account_id: str = Field(min_length=1)
     as_of: date
     knowledge_cutoff: datetime
-    source_snapshot_ids: tuple[str, ...] = Field(min_length=1)
+    data_version_ids: tuple[str, ...] = Field(min_length=1)
 
 
 class ETFAllocationReviewResponse(BaseModel):
     """One PIT-bound target versus actual account observation."""
 
     model_config = _RESPONSE_CONFIG
+
+    data_limitations: tuple[str, ...]
+
+    data_version_ids: tuple[str, ...]
 
     allocation_id: str
     version_id: str
@@ -312,7 +320,7 @@ class PortfolioComparisonQueryParams(BaseModel):
     as_of: date
     knowledge_cutoff: datetime
     publication_cutoff: datetime
-    source_snapshot_ids: tuple[str, ...] = Field(min_length=1)
+    data_version_ids: tuple[str, ...] = Field(min_length=1)
     valuation_snapshot_id: str | None = None
 
 
@@ -329,7 +337,7 @@ class PortfolioScenarioBody(BaseModel):
     as_of: date = Field(strict=False)
     knowledge_cutoff: datetime = Field(strict=False)
     publication_cutoff: datetime = Field(strict=False)
-    source_snapshot_ids: tuple[str, ...] = Field(strict=False, min_length=1)
+    data_version_ids: tuple[str, ...] = Field(strict=False, min_length=1)
     valuation_snapshot_id: str | None = None
     baseline_kind: Literal["model", "paper", "manual"]
     excluded_instrument_ids: tuple[int, ...] = Field(default=(), strict=False)
@@ -369,6 +377,8 @@ class PortfolioScenarioPreviewResponse(BaseModel):
 
     model_config = _RESPONSE_CONFIG
 
+    data_version_ids: tuple[str, ...]
+    data_limitations: tuple[str, ...]
     baseline_kind: Literal["model", "paper", "manual"]
     proposed_weights: dict[int, Decimal]
     risk: ScenarioRiskPreviewResponse
@@ -391,6 +401,7 @@ class ModelHistoryQueryParams(BaseModel):
     initial_capital: Decimal = Field(gt=0, strict=False)
     knowledge_cutoff: datetime = Field(strict=False)
     publication_cutoff: datetime = Field(strict=False)
+    data_version_ids: tuple[str, ...] = Field(min_length=1, strict=False)
     artifact_ids: tuple[str, ...] = Field(default=(), strict=False)
 
 
@@ -408,6 +419,9 @@ class ModelHistoryResponse(BaseModel):
     """Complete replayable MODEL target-replay result."""
 
     model_config = _RESPONSE_CONFIG
+
+    data_version_ids: tuple[str, ...]
+    data_limitations: tuple[str, ...]
 
     result_id: str
     strategy_id: str
@@ -453,7 +467,7 @@ class HistoryComparisonQueryParams(BaseModel):
     model_initial_capital: Decimal = Field(gt=0, strict=False)
     knowledge_cutoff: datetime = Field(strict=False)
     publication_cutoff: datetime = Field(strict=False)
-    source_snapshot_ids: tuple[str, ...] = Field(strict=False, min_length=1)
+    data_version_ids: tuple[str, ...] = Field(strict=False, min_length=1)
     model_artifact_ids: tuple[str, ...] = Field(default=(), strict=False)
     origin_version_id: str | None = Field(default=None, min_length=1)
     paper_ledger_event_count: int | None = Field(default=None, ge=1, strict=False)
@@ -541,6 +555,9 @@ class HistoryComparisonResponse(BaseModel):
     """Complete replayable common-window comparison result."""
 
     model_config = _RESPONSE_CONFIG
+
+    data_version_ids: tuple[str, ...]
+    data_limitations: tuple[str, ...]
 
     result_id: str
     strategy_id: str

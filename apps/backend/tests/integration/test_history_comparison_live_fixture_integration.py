@@ -54,6 +54,7 @@ from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactReader,
     SQLiteStrategyArtifactWriter,
 )
+from scripts.evidence.published_valuation_fixture import publish_fixture_prices
 
 STRATEGY_ID = "live-history-comparison"
 PAPER_ACCOUNT = "live-cmp-paper"
@@ -211,6 +212,9 @@ def _seed(root: Path, *, gap: bool = False, manual_start: str = "2026-03-02") ->
             )
         )
         SQLiteProviderSnapshotStore(client).append_snapshot(snapshot)
+        data_version = publish_fixture_prices(
+            root, payload.filter(pl.col("close") > 0), snapshot.snapshot_id, NOW
+        )
 
         writer = SQLiteStrategyArtifactWriter(pool)
         writer.init_schema()
@@ -315,7 +319,7 @@ def _seed(root: Path, *, gap: bool = False, manual_start: str = "2026-03-02") ->
         )
         store.close()
         journal.close()
-        return snapshot.snapshot_id
+        return data_version
     finally:
         client.close()
         trading_client.close()
@@ -342,7 +346,7 @@ def _request(
         model_initial_capital=_D("100"),
         knowledge_cutoff=KNOWLEDGE,
         publication_cutoff=KNOWLEDGE,
-        source_snapshot_ids=(snapshot_id,),
+        data_version_ids=(snapshot_id,),
         paper_ledger_event_count=paper_ledger_event_count,
         paper_ledger_hash=paper_ledger_hash,
         manual_ledger_event_count=manual_ledger_event_count,
@@ -626,18 +630,14 @@ def test_history_comparison_live_fixture_invisible_benchmark_is_explicit(
         container = make_app_container()
         try:
             query = container.get(GetHistoryComparisonQuery)
-            view = query.history(
-                _request(snapshot_id, benchmark_symbol="999999", benchmark_type="price")
-            )
+            with pytest.raises(AppQueryError, match="instruments absent"):
+                query.history(
+                    _request(
+                        snapshot_id, benchmark_symbol="999999", benchmark_type="price"
+                    )
+                )
         finally:
             container.close()
-
-        assert view.status == "comparable"
-        assert view.benchmark is not None
-        assert view.benchmark.empty_reason == "benchmark_price_not_visible"
-        assert all(
-            point.growth is None for run in view.benchmark.runs for point in run.points
-        )
 
 
 @pytest.mark.integration
@@ -760,7 +760,7 @@ def test_history_comparison_live_fixture_single_leg_reports_insufficient(
                     model_initial_capital=_D("100"),
                     knowledge_cutoff=KNOWLEDGE,
                     publication_cutoff=KNOWLEDGE,
-                    source_snapshot_ids=(snapshot_id,),
+                    data_version_ids=(snapshot_id,),
                 )
             )
         finally:
@@ -804,7 +804,7 @@ def test_history_comparison_live_fixture_no_legs_fails_closed(
                         model_initial_capital=_D("100"),
                         knowledge_cutoff=KNOWLEDGE,
                         publication_cutoff=KNOWLEDGE,
-                        source_snapshot_ids=(snapshot_id,),
+                        data_version_ids=(snapshot_id,),
                     )
                 )
         finally:

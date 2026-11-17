@@ -16214,6 +16214,20 @@
             "title": "As Of",
             "type": "string"
           },
+          "data_limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Limitations",
+            "type": "array"
+          },
+          "data_version_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Version Ids",
+            "type": "array"
+          },
           "drift": {
             "$ref": "#/components/schemas/PortfolioDriftResponse"
           },
@@ -16259,6 +16273,8 @@
           }
         },
         "required": [
+          "data_limitations",
+          "data_version_ids",
           "allocation_id",
           "version_id",
           "account_kind",
@@ -20808,6 +20824,20 @@
             "title": "Currency",
             "type": "string"
           },
+          "data_limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Limitations",
+            "type": "array"
+          },
+          "data_version_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Version Ids",
+            "type": "array"
+          },
           "empty_reason": {
             "anyOf": [
               {
@@ -20895,6 +20925,8 @@
           }
         },
         "required": [
+          "data_version_ids",
+          "data_limitations",
           "result_id",
           "strategy_id",
           "paper_account_id",
@@ -22720,6 +22752,20 @@
             "title": "Currency",
             "type": "string"
           },
+          "data_limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Limitations",
+            "type": "array"
+          },
+          "data_version_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Version Ids",
+            "type": "array"
+          },
           "end_date": {
             "title": "End Date",
             "type": "string"
@@ -22779,6 +22825,8 @@
           }
         },
         "required": [
+          "data_version_ids",
+          "data_limitations",
           "result_id",
           "account_id",
           "currency",
@@ -23525,6 +23573,20 @@
             "title": "Currency",
             "type": "string"
           },
+          "data_limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Limitations",
+            "type": "array"
+          },
+          "data_version_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Version Ids",
+            "type": "array"
+          },
           "empty_reason": {
             "anyOf": [
               {
@@ -23601,6 +23663,8 @@
           }
         },
         "required": [
+          "data_version_ids",
+          "data_limitations",
           "result_id",
           "strategy_id",
           "currency",
@@ -24877,6 +24941,20 @@
             "title": "Currency",
             "type": "string"
           },
+          "data_limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Limitations",
+            "type": "array"
+          },
+          "data_version_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Version Ids",
+            "type": "array"
+          },
           "end_date": {
             "title": "End Date",
             "type": "string"
@@ -24936,6 +25014,8 @@
           }
         },
         "required": [
+          "data_version_ids",
+          "data_limitations",
           "result_id",
           "account_id",
           "currency",
@@ -26085,6 +26165,20 @@
             "title": "As Of",
             "type": "string"
           },
+          "data_limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Limitations",
+            "type": "array"
+          },
+          "data_version_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Version Ids",
+            "type": "array"
+          },
           "manual": {
             "$ref": "#/components/schemas/NormalizedPortfolioResponse"
           },
@@ -26120,6 +26214,8 @@
           }
         },
         "required": [
+          "data_limitations",
+          "data_version_ids",
           "strategy_id",
           "as_of",
           "valuation_snapshot_id",
@@ -26319,6 +26415,14 @@
             ],
             "title": "Cash Reserve Weight"
           },
+          "data_version_ids": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Data Version Ids",
+            "type": "array"
+          },
           "excluded_instrument_ids": {
             "default": [],
             "items": {
@@ -26383,14 +26487,6 @@
             "title": "Publication Cutoff",
             "type": "string"
           },
-          "source_snapshot_ids": {
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1,
-            "title": "Source Snapshot Ids",
-            "type": "array"
-          },
           "strategy_id": {
             "minLength": 1,
             "title": "Strategy Id",
@@ -26417,7 +26513,7 @@
           "as_of",
           "knowledge_cutoff",
           "publication_cutoff",
-          "source_snapshot_ids",
+          "data_version_ids",
           "baseline_kind",
           "max_position_weight",
           "cash_reserve_weight"
@@ -26444,6 +26540,20 @@
             "title": "Baseline Kind",
             "type": "string"
           },
+          "data_limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Limitations",
+            "type": "array"
+          },
+          "data_version_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Version Ids",
+            "type": "array"
+          },
           "proposed_weights": {
             "additionalProperties": {
               "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
@@ -26457,6 +26567,8 @@
           }
         },
         "required": [
+          "data_version_ids",
+          "data_limitations",
           "baseline_kind",
           "proposed_weights",
           "risk",
@@ -42675,14 +42787,14 @@
           },
           {
             "in": "query",
-            "name": "source_snapshot_ids",
+            "name": "data_version_ids",
             "required": true,
             "schema": {
               "items": {
                 "type": "string"
               },
               "minItems": 1,
-              "title": "Source Snapshot Ids",
+              "title": "Data Version Ids",
               "type": "array"
             }
           },
@@ -47815,14 +47927,14 @@
           },
           {
             "in": "query",
-            "name": "source_snapshot_ids",
+            "name": "data_version_ids",
             "required": true,
             "schema": {
               "items": {
                 "type": "string"
               },
               "minItems": 1,
-              "title": "Source Snapshot Ids",
+              "title": "Data Version Ids",
               "type": "array"
             }
           },
@@ -49167,14 +49279,14 @@
           },
           {
             "in": "query",
-            "name": "source_snapshot_ids",
+            "name": "data_version_ids",
             "required": true,
             "schema": {
               "items": {
                 "type": "string"
               },
               "minItems": 1,
-              "title": "Source Snapshot Ids",
+              "title": "Data Version Ids",
               "type": "array"
             }
           },
@@ -50152,14 +50264,14 @@
           },
           {
             "in": "query",
-            "name": "source_snapshot_ids",
+            "name": "data_version_ids",
             "required": true,
             "schema": {
               "items": {
                 "type": "string"
               },
               "minItems": 1,
-              "title": "Source Snapshot Ids",
+              "title": "Data Version Ids",
               "type": "array"
             }
           },
@@ -50512,14 +50624,14 @@
           },
           {
             "in": "query",
-            "name": "source_snapshot_ids",
+            "name": "data_version_ids",
             "required": true,
             "schema": {
               "items": {
                 "type": "string"
               },
               "minItems": 1,
-              "title": "Source Snapshot Ids",
+              "title": "Data Version Ids",
               "type": "array"
             }
           },
@@ -50828,6 +50940,19 @@
               "format": "date-time",
               "title": "Publication Cutoff",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "data_version_ids",
+            "required": true,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "title": "Data Version Ids",
+              "type": "array"
             }
           },
           {

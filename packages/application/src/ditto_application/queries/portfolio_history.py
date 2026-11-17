@@ -7,30 +7,24 @@ the pure portfolio contract (:mod:`ditto_portfolio.account_returns`).  The
 engine is account-kind agnostic: MANUAL and PAPER accounts share one replay
 machine and differ only in the account-kind gate, the paper-session binding,
 and the error/result identities.  It is read-only: no backtest runs, no
-ledger writes, no silent "latest" fallback — prices come from exact source
-snapshots and the ledger from an exact append-order revision.
+ledger writes, no silent "latest" fallback — prices come from exact canonical
+publications and the ledger from an exact append-order revision.
 
-Carry-forward eligibility (whether a stale price may bridge a day) may consult bars
-dated after the valuation day as long as they are visible under the knowledge cutoff;
-the carried price value itself never comes from a bar published after that day's close.
+Valuation is retrospective under the explicit knowledge/publication cutoffs; it does
+not claim that D+1 data was available for a decision at D's close. Open sessions
+require their prepared valuation marks; closed dates can carry verified prior marks.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
 
 import orjson
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotReader,
-)
-from ditto_data.query.contracts import PITQueryContext
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.paper.session import PaperSessionStorePort
-from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -69,16 +63,12 @@ from ditto_application.queries.history_valuation import (
     HistoryQuality,
     HistorySegmentView,
     PricedBar,
-    bars_by_instrument,
     build_history_points,
     build_history_segments,
-    end_of_day,
     price_at,
-    trade_day,
 )
-from ditto_application.queries.pit_snapshots import group_dataset_snapshots
-from ditto_application.queries.technical_analysis import (
-    TechnicalAnalysisSourcePort,
+from ditto_application.queries.published_valuation import (
+    PublishedValuation,
 )
 
 __all__ = [
@@ -92,7 +82,6 @@ __all__ = [
     "HistoryQuality",
     "HistorySegmentView",
     "PaperHistoryRequest",
-    "pit_context",
 ]
 
 _LEDGER_HASH_PREFIX = "account-ledger:sha256:"
@@ -151,7 +140,7 @@ class AccountHistoryRequest:
     end_date: str
     knowledge_cutoff: datetime
     publication_cutoff: datetime
-    source_snapshot_ids: tuple[str, ...]
+    data_version_ids: tuple[str, ...]
     ledger_event_count: int
     ledger_hash: str
 
@@ -163,7 +152,7 @@ class AccountHistoryRequest:
             "end_date": self.end_date,
             "knowledge_cutoff": self.knowledge_cutoff.isoformat(),
             "publication_cutoff": self.publication_cutoff.isoformat(),
-            "source_snapshot_ids": list(self.source_snapshot_ids),
+            "data_version_ids": list(self.data_version_ids),
         }
 
 
@@ -190,6 +179,8 @@ class AccountHistoryView:
     knowledge_cutoff: datetime
     publication_cutoff: datetime
     source_snapshot_ids: tuple[str, ...]
+    data_version_ids: tuple[str, ...]
+    data_limitations: tuple[str, ...]
     ledger_revision: LedgerRevision
     method: str
     valuation_policy_version: str
@@ -226,67 +217,6 @@ def _parse_request_date(value: str, field: str, flavor: _HistoryFlavor) -> date:
         ) from exc
 
 
-def pit_context(
-    *,
-    snapshot_reader: ProviderSnapshotReader,
-    source_snapshot_ids: tuple[str, ...],
-    end: date,
-    knowledge_cutoff: datetime,
-    publication_cutoff: datetime,
-    error: Callable[..., AppQueryError],
-    mixed_version_code: str,
-) -> PITQueryContext:
-    """Build the shared PIT query context for exact price snapshots."""
-    snapshots: list[ProviderSnapshot] = []
-    for snapshot_id in source_snapshot_ids:
-        snapshot = snapshot_reader.get_snapshot(snapshot_id)
-        if snapshot is None or snapshot.snapshot_id != snapshot_id:
-            raise error(
-                "SOURCE_SNAPSHOT_NOT_FOUND",
-                "exact price source snapshot was not found",
-                snapshot_id=snapshot_id,
-            )
-        if snapshot.created_at > knowledge_cutoff:
-            raise error(
-                "SOURCE_SNAPSHOT_FUTURE",
-                "price source snapshot is after knowledge cutoff",
-                snapshot_id=snapshot_id,
-            )
-        snapshots.append(snapshot)
-    try:
-        return PITQueryContext(
-            as_of=max(end_of_day(end), knowledge_cutoff),
-            knowledge_cutoff=knowledge_cutoff,
-            publication_cutoff=publication_cutoff,
-            source_snapshots=group_dataset_snapshots(
-                snapshots,
-                error=error,
-                mixed_version_code=mixed_version_code,
-            ),
-        )
-    except ValueError as exc:
-        raise error("PIT_CONTEXT_INVALID", str(exc)) from exc
-
-
-def _pit_context(
-    request: AccountHistoryRequest,
-    snapshot_reader: ProviderSnapshotReader,
-    flavor: _HistoryFlavor,
-) -> PITQueryContext:
-    def flavor_error(code: str, reason: str, **details: object) -> AppQueryError:
-        return _error(flavor, code, reason, **details)
-
-    return pit_context(
-        snapshot_reader=snapshot_reader,
-        source_snapshot_ids=request.source_snapshot_ids,
-        end=_parse_request_date(request.end_date, "end_date", flavor),
-        knowledge_cutoff=request.knowledge_cutoff,
-        publication_cutoff=request.publication_cutoff,
-        error=flavor_error,
-        mixed_version_code=f"{flavor.code_prefix}_SNAPSHOT_SCHEMA_MIXED",
-    )
-
-
 def _validate_request(request: AccountHistoryRequest, flavor: _HistoryFlavor) -> None:
     if not request.account_id.strip():
         raise _error(flavor, "REQUEST_INVALID", "account_id must be non-empty")
@@ -316,13 +246,13 @@ def _validate_request(request: AccountHistoryRequest, flavor: _HistoryFlavor) ->
             "REQUEST_INVALID",
             "publication_cutoff cannot exceed knowledge_cutoff",
         )
-    if not request.source_snapshot_ids:
+    if not request.data_version_ids:
         raise _error(
             flavor,
             "REQUEST_INVALID",
             "at least one price source snapshot is required",
         )
-    if len(set(request.source_snapshot_ids)) != len(request.source_snapshot_ids):
+    if len(set(request.data_version_ids)) != len(request.data_version_ids):
         raise _error(
             flavor,
             "REQUEST_INVALID",
@@ -430,14 +360,12 @@ class _AccountHistoryEngine:
         self,
         *,
         journal: AccountEventJournalPort,
-        snapshot_reader: ProviderSnapshotReader,
-        valuation_source: TechnicalAnalysisSourcePort,
+        canonical: CanonicalDataService,
         rebuilder: AccountLedgerRebuilder,
         flavor: _HistoryFlavor,
     ) -> None:
         self._journal = journal
-        self._snapshot_reader = snapshot_reader
-        self._valuation_source = valuation_source
+        self._canonical = canonical
         self._rebuilder = rebuilder
         self._flavor = flavor
 
@@ -447,13 +375,11 @@ class _AccountHistoryEngine:
         account = self._account(request.account_id)
         prefix = self._ledger_prefix(request)
         effective = resolve_effective_events(prefix)
-        context = _pit_context(request, self._snapshot_reader, self._flavor)
         return self._build(
             request=request,
             account=account,
             prefix=prefix,
             effective=effective,
-            context=context,
         )
 
     def _account(self, account_id: str) -> AccountDefinition:
@@ -503,7 +429,6 @@ class _AccountHistoryEngine:
         account: AccountDefinition,
         prefix: tuple[AccountEvent, ...],
         effective: tuple[AccountEvent, ...],
-        context: PITQueryContext,
     ) -> AccountHistoryView:
         flavor = self._flavor
         start = _parse_request_date(request.start_date, "start_date", flavor)
@@ -520,12 +445,16 @@ class _AccountHistoryEngine:
                 }
             )
         )
-        bars = bars_by_instrument(self._valuation_source, context, instrument_ids)
-        bar_dates = {
-            trade_day(bar.occurred_at)
-            for instrument_bars in bars.values()
-            for bar in instrument_bars
-        }
+        valuation = PublishedValuation(
+            self._canonical,
+            request.data_version_ids,
+            start=start,
+            end=end,
+            instrument_ids=instrument_ids,
+            knowledge_cutoff=request.knowledge_cutoff,
+            publication_cutoff=request.publication_cutoff,
+        )
+        bar_dates = valuation.trading_days
         event_dates = {
             ledger_parse_date(event.trade_date, "trade_date") for event in effective
         }
@@ -535,15 +464,16 @@ class _AccountHistoryEngine:
             for day in bar_dates | event_dates
             if start <= day <= end and (inception is None or day >= inception)
         )
-        return self._series(
+        result = self._series(
             request=request,
             account=account,
             prefix=prefix,
             valuation_dates=valuation_dates,
-            bars=bars,
-            bar_dates=bar_dates,
+            valuation=valuation,
             flows=flows,
         )
+        valuation.assert_usable()
+        return result
 
     def _series(
         self,
@@ -552,10 +482,10 @@ class _AccountHistoryEngine:
         account: AccountDefinition,
         prefix: tuple[AccountEvent, ...],
         valuation_dates: list[date],
-        bars: dict[int, tuple[TechnicalBar, ...]],
-        bar_dates: set[date],
+        valuation: PublishedValuation,
         flows: tuple[ExternalFlow, ...],
     ) -> AccountHistoryView:
+        bars, bar_dates = valuation.bars, valuation.trading_days
         observations: list[ValuationObservation] = []
         priced_dates: list[tuple[str, tuple[PricedBar, ...]]] = []
         display_cash: dict[str, Decimal] = {}
@@ -655,7 +585,11 @@ class _AccountHistoryEngine:
             end_date=request.end_date,
             knowledge_cutoff=request.knowledge_cutoff,
             publication_cutoff=request.publication_cutoff,
-            source_snapshot_ids=request.source_snapshot_ids,
+            source_snapshot_ids=tuple(
+                f"canonical:{v}" for v in request.data_version_ids
+            ),
+            data_version_ids=request.data_version_ids,
+            data_limitations=valuation.limitations,
             ledger_revision=revision,
             method=series.method,
             valuation_policy_version=VALUATION_POLICY_VERSION,
@@ -693,14 +627,12 @@ class GetManualHistoryQuery:
         self,
         *,
         journal: AccountEventJournalPort,
-        snapshot_reader: ProviderSnapshotReader,
-        valuation_source: TechnicalAnalysisSourcePort,
+        canonical: CanonicalDataService,
         rebuilder: AccountLedgerRebuilder | None = None,
     ) -> None:
         self._engine = _AccountHistoryEngine(
             journal=journal,
-            snapshot_reader=snapshot_reader,
-            valuation_source=valuation_source,
+            canonical=canonical,
             rebuilder=rebuilder or AccountLedgerRebuilder(),
             flavor=_MANUAL_FLAVOR,
         )
@@ -718,15 +650,13 @@ class GetPaperHistoryQuery:
         *,
         journal: AccountEventJournalPort,
         session_store: PaperSessionStorePort,
-        snapshot_reader: ProviderSnapshotReader,
-        valuation_source: TechnicalAnalysisSourcePort,
+        canonical: CanonicalDataService,
         rebuilder: AccountLedgerRebuilder | None = None,
     ) -> None:
         self._session_store = session_store
         self._engine = _AccountHistoryEngine(
             journal=journal,
-            snapshot_reader=snapshot_reader,
-            valuation_source=valuation_source,
+            canonical=canonical,
             rebuilder=rebuilder or AccountLedgerRebuilder(),
             flavor=_PAPER_FLAVOR,
         )

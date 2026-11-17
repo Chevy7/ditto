@@ -29,7 +29,7 @@ interface PartialIdentity {
 	readonly paper_account_id: string;
 	readonly paper_session_id: string;
 	readonly manual_account_id: string;
-	readonly snapshot_id: string;
+	readonly data_version_id: string;
 	readonly start_date: string;
 	readonly end_date: string;
 	readonly knowledge_cutoff: string;
@@ -59,7 +59,7 @@ test.describe.serial("portfolio two-leg journey without any MANUAL account", () 
 		await page.getByLabel("历史开始日期").fill(identity.start_date);
 		await page.getByLabel("历史结束日期").fill(identity.end_date);
 		await page.getByLabel("知识截止").fill(identity.knowledge_cutoff);
-		await page.getByLabel("价格快照").fill(identity.snapshot_id);
+		await page.getByLabel("规范数据版本").fill(identity.data_version_id);
 		await page.getByRole("button", { name: "查询历史" }).click();
 		const riskPanel = page.getByTestId("account-history-risk-panel");
 		await expect(riskPanel).toBeVisible();
@@ -86,7 +86,7 @@ test.describe.serial("portfolio two-leg journey without any MANUAL account", () 
 		await page.getByLabel("比较开始日期").fill(identity.start_date);
 		await page.getByLabel("比较结束日期").fill(identity.end_date);
 		await page.getByLabel("比较知识截止").fill(identity.knowledge_cutoff);
-		await page.getByLabel("比较价格快照").fill(identity.snapshot_id);
+		await page.getByLabel("比较规范数据版本").fill(identity.data_version_id);
 		await page.getByTestId("history-comparison-submit").click();
 
 		const result = page.getByTestId("history-comparison-result");

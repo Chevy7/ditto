@@ -34,6 +34,7 @@ from ditto_portfolio.account_ledger import (
     FlowPosition,
     ledger_hash,
 )
+from scripts.evidence.published_valuation_fixture import publish_fixture_prices
 
 ACCOUNT_ID = "live-manual-history"
 INSTRUMENT = 600519
@@ -101,6 +102,9 @@ def _seed(root: Path) -> tuple[str, str]:
             )
         )
         SQLiteProviderSnapshotStore(client).append_snapshot(snapshot)
+        data_version = publish_fixture_prices(
+            root, payload, snapshot.snapshot_id, RECORDED_AT
+        )
 
         journal = SqliteAccountEventJournal(trading_client)
         handlers = ManualAccountCommandHandler(
@@ -160,7 +164,7 @@ def _seed(root: Path) -> tuple[str, str]:
         )
         events = journal.list_events(ACCOUNT_ID)
         journal.close()
-        return snapshot.snapshot_id, ledger_hash(events)
+        return data_version, ledger_hash(events)
     finally:
         client.close()
         trading_client.close()
@@ -178,7 +182,7 @@ def _request(
         end_date="2026-03-04",
         knowledge_cutoff=KNOWLEDGE,
         publication_cutoff=KNOWLEDGE,
-        source_snapshot_ids=(snapshot_id,),
+        data_version_ids=(snapshot_id,),
         ledger_event_count=event_count,
         ledger_hash=revision_hash,
     )

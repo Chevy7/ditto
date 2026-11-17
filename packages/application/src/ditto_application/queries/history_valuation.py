@@ -1,8 +1,8 @@
 """
-Shared retained-price valuation machinery for historical replay queries.
+Shared published-price valuation machinery for historical replay queries.
 
 Manual, Paper, and Model history all price instruments from PIT-visible
-retained bars under one stale-carry policy and render one point/segment
+fixed prepared marks under one valuation policy and render one point/segment
 view shape; this module is the single authority for those helpers.
 """
 
@@ -14,14 +14,9 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from ditto_data.query.contracts import PITQueryContext
-from ditto_features.technical_analysis.contracts import TechnicalBar
-from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_returns import ReturnSeries
 
-from ditto_application.queries.technical_analysis import (
-    TechnicalAnalysisSourcePort,
-)
+from ditto_application.queries.published_valuation import ValuationBar
 
 __all__ = [
     "VALUATION_POLICY_VERSION",
@@ -29,7 +24,6 @@ __all__ = [
     "HistoryQuality",
     "HistorySegmentView",
     "PricedBar",
-    "bars_by_instrument",
     "build_history_points",
     "build_history_segments",
     "end_of_day",
@@ -38,7 +32,7 @@ __all__ = [
     "visible_bars",
 ]
 
-VALUATION_POLICY_VERSION = "account-valuation-stale-evidence-v1"
+VALUATION_POLICY_VERSION = "account-valuation-published-v2"
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _ZERO = Decimal("0")
@@ -102,36 +96,31 @@ def end_of_day(day: date) -> datetime:
 
 
 def trade_day(instant: datetime) -> date:
-    """Bars carry a Shanghai-midnight occurred_at; map it to the trade date."""
+    """Map the published close to its Shanghai trade date."""
     return instant.astimezone(_SHANGHAI).date()
 
 
 def visible_bars(
-    bars: tuple[TechnicalBar, ...],
+    bars: tuple[ValuationBar, ...],
     on_date: date,
-) -> tuple[TechnicalBar, ...]:
-    """Bars PIT-visible at the close of one valuation date."""
-    day_end = end_of_day(on_date)
-    return tuple(
-        bar
-        for bar in bars
-        if trade_day(bar.occurred_at) <= on_date and bar.publication_at <= day_end
-    )
+) -> tuple[ValuationBar, ...]:
+    """Previously cutoff-checked valuations on or before the accounting date."""
+    return tuple(bar for bar in bars if trade_day(bar.occurred_at) <= on_date)
 
 
 def price_at(
     *,
     instrument_id: int,
-    bars: tuple[TechnicalBar, ...],
+    bars: tuple[ValuationBar, ...],
     on_date: date,
     market_traded_on_date: bool,
 ) -> PricedBar | HistoryQuality:
     """
-    Price one instrument on one date under the stale-carry policy.
+    Price one instrument from its prepared session or a known closed date.
 
     Failures return a ``price_missing`` quality mark with the reason in its
-    detail; the carried price is only offered while trading demonstrably
-    resumed after the candidate bar or the candidate row is suspended.
+    detail. Open sessions require an exact published mark; only known closed
+    dates carry a prior mark, and known delistings always terminate valuation.
     """
     visible = visible_bars(bars, on_date)
     if not visible:
@@ -144,45 +133,20 @@ def price_at(
         )
     candidate_day = trade_day(latest.occurred_at)
     carried = candidate_day < on_date
-    if carried:
-        # Carry-forward is only defensible while trading demonstrably
-        # continued after the candidate bar (or the candidate itself is a
-        # suspended row); an unknown delisting residual must stay a gap.
-        resumed_after_candidate = any(
-            trade_day(bar.occurred_at) > candidate_day for bar in bars
+    if latest.delist_date is not None and on_date >= latest.delist_date:
+        return HistoryQuality(code="price_missing", detail=f"{instrument_id}:delisted")
+    if carried and market_traded_on_date:
+        return HistoryQuality(
+            code="price_missing", detail=f"{instrument_id}:missing_published_session"
         )
-        if not (resumed_after_candidate or latest.suspended):
-            return HistoryQuality(
-                code="price_missing",
-                detail=(
-                    f"{instrument_id}:unknown_trading_status_after_"
-                    f"{candidate_day.isoformat()}"
-                ),
-            )
     return PricedBar(
         instrument_id=instrument_id,
         price=price,
         occurred_at=latest.occurred_at,
         source_snapshot_id=latest.source_snapshot_id,
-        price_date=candidate_day.isoformat(),
-        carried=carried and market_traded_on_date,
+        price_date=latest.valuation_date.isoformat(),
+        carried=latest.valuation_date < on_date and market_traded_on_date,
     )
-
-
-def bars_by_instrument(
-    source: TechnicalAnalysisSourcePort,
-    context: PITQueryContext,
-    instrument_ids: tuple[int, ...],
-) -> dict[int, tuple[TechnicalBar, ...]]:
-    """Load retained bars per instrument under one PIT context."""
-    bars: dict[int, tuple[TechnicalBar, ...]] = {}
-    for instrument_id in instrument_ids:
-        bars[instrument_id] = source.load(
-            context,
-            instrument_id=InstrumentId(instrument_id),
-            instrument_code=str(instrument_id),
-        )
-    return bars
 
 
 def build_history_points(

@@ -341,12 +341,14 @@ def _comparison_model() -> PortfolioComparisonEvidenceReadModel:
         valuation_snapshot_id="valuation-1",
         source_snapshot_set_id=_context().source_snapshot_id,
         source_snapshot_ids=("snapshot-one",),
+        data_version_ids=("valuation-version",),
         temporal_context=application_context(_context()),
         payload=_payload(
             {
+                "data_version_ids": ("valuation-version",),
                 "as_of": "2026-08-31",
                 "valuation_snapshot_id": "valuation-1",
-                "source_snapshot_ids": ("snapshot-one",),
+                "source_snapshot_ids": ("canonical:valuation-version",),
             }
         ),
         artifact_refs=(),
@@ -359,6 +361,7 @@ def _comparison_model() -> PortfolioComparisonEvidenceReadModel:
     [
         ("context", "temporal context mismatch"),
         ("snapshot_set", "snapshot set mismatch"),
+        ("versions", "payload versions mismatch"),
         ("as_of", "payload as_of mismatch"),
         ("valuation", "payload valuation mismatch"),
         ("snapshots", "payload snapshots mismatch"),
@@ -371,6 +374,8 @@ def test_portfolio_comparison_seal_rejects_projection_drift(
     model = _comparison_model()
     if mutation == "context":
         model = replace(model, temporal_context=_other_context())
+    elif mutation == "versions":
+        model = replace(model, data_version_ids=("other-version",))
     elif mutation == "snapshot_set":
         model = replace(model, source_snapshot_set_id="snapshot-other")
     else:
@@ -398,14 +403,16 @@ def _scenario_model() -> PortfolioScenarioEvidenceReadModel:
         valuation_snapshot_id="valuation-1",
         source_snapshot_set_id=_context().source_snapshot_id,
         source_snapshot_ids=("snapshot-one",),
+        data_version_ids=("valuation-version",),
         temporal_context=application_context(_context()),
         payload=_payload(
             {
+                "data_version_ids": ("valuation-version",),
                 "baseline_kind": "model",
                 "risk": {
                     "as_of": "2026-08-31",
                     "valuation_snapshot_id": "valuation-1",
-                    "source_snapshot_ids": ("snapshot-one",),
+                    "source_snapshot_ids": ("canonical:valuation-version",),
                 },
             }
         ),
@@ -419,6 +426,7 @@ def _scenario_model() -> PortfolioScenarioEvidenceReadModel:
     [
         ("context", "temporal context mismatch"),
         ("snapshot_set", "snapshot set mismatch"),
+        ("versions", "payload versions mismatch"),
         ("baseline", "payload baseline mismatch"),
         ("risk", "risk payload is invalid"),
         ("as_of", "payload as_of mismatch"),
@@ -433,6 +441,8 @@ def test_portfolio_scenario_seal_rejects_projection_drift(
     model = _scenario_model()
     if mutation == "context":
         model = replace(model, temporal_context=_other_context())
+    elif mutation == "versions":
+        model = replace(model, data_version_ids=("other-version",))
     elif mutation == "snapshot_set":
         model = replace(model, source_snapshot_set_id="snapshot-other")
     else:

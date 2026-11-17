@@ -31,7 +31,7 @@ const identity: PortfolioComparisonIdentity = {
 	as_of: "2026-08-31",
 	knowledge_cutoff: "2026-08-31T15:00:00+08:00",
 	publication_cutoff: "2026-08-31T15:00:00+08:00",
-	source_snapshot_ids: ["snapshot:stock", "snapshot:fund"],
+	data_version_ids: ["snapshot:stock", "snapshot:fund"],
 	valuation_snapshot_id: "valuation:abc",
 };
 
@@ -41,7 +41,7 @@ function portfolio(kind: "model" | "paper" | "manual", totalValue: string, weigh
 		portfolio_kind: kind,
 		as_of: identity.as_of,
 		valuation_snapshot_id: "valuation:abc",
-		source_snapshot_ids: identity.source_snapshot_ids,
+		source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 		currency: "CNY" as const,
 		cash: kind === "model" ? "10000" : kind === "paper" ? "19800" : "29400",
 		cash_weight: kind === "model" ? "0.10" : kind === "paper" ? "0.20" : "0.30",
@@ -90,10 +90,12 @@ const zeroAttribution = {
 };
 
 const comparison: Comparison = {
+	data_limitations: [],
+	data_version_ids: identity.data_version_ids,
 	strategy_id: identity.strategy_id,
 	as_of: identity.as_of,
 	valuation_snapshot_id: "valuation:abc",
-	source_snapshot_ids: identity.source_snapshot_ids,
+	source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 	model: portfolio("model", "100000", ["0.50", "0.40"]),
 	paper: portfolio("paper", "99000", ["0.45", "0.35"]),
 	manual: portfolio("manual", "98000", ["0.40", "0.30"]),
@@ -171,7 +173,7 @@ describe("PortfolioComparisonWorkspace", () => {
 		expect(diagnostic.getAttribute("data-objective")).toContain(identity.paper_account_id);
 		expect(diagnostic.getAttribute("data-objective")).toContain(identity.manual_account_id);
 		expect(diagnostic.getAttribute("data-objective")).toContain(identity.paper_session_id);
-		expect(diagnostic.getAttribute("data-objective")).toContain(identity.source_snapshot_ids[0] ?? "");
+		expect(diagnostic.getAttribute("data-objective")).toContain(identity.data_version_ids[0] ?? "");
 	});
 
 	it("previews constraints and stress without exposing any apply action", async () => {
@@ -183,6 +185,8 @@ describe("PortfolioComparisonWorkspace", () => {
 				return HttpResponse.json({
 					data: {
 						baseline_kind: "paper",
+						data_version_ids: identity.data_version_ids,
+						data_limitations: [],
 						proposed_weights: { "510300": "0.35", "600519": "0.35" },
 						applied_constraints: [
 							"cash_reserve_weight=0.15",
@@ -192,7 +196,7 @@ describe("PortfolioComparisonWorkspace", () => {
 						risk: {
 							as_of: identity.as_of,
 							valuation_snapshot_id: "valuation:abc",
-							source_snapshot_ids: identity.source_snapshot_ids,
+							source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 							before: {
 								gross_exposure: 0.8,
 								cash_weight: 0.2,
@@ -254,7 +258,7 @@ describe("PortfolioComparisonWorkspace", () => {
 			publication_cutoff: identity.publication_cutoff,
 			valuation_snapshot_id: identity.valuation_snapshot_id ?? "",
 		});
-		for (const snapshotId of identity.source_snapshot_ids) search.append("source_snapshot_ids", snapshotId);
+		for (const snapshotId of identity.data_version_ids) search.append("data_version_ids", snapshotId);
 		window.history.replaceState({}, "", `/portfolio?${search.toString()}`);
 		server.use(http.get("/api/v1/portfolio/comparison", () => HttpResponse.json({ data: comparison })));
 

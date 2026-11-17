@@ -509,6 +509,10 @@ function parseAccountHistoryPayload(
 	sameValue(record["end_date"], identity.end_date, boundary, "end_date");
 	sameInstant(record["knowledge_cutoff"], identity.knowledge_cutoff, boundary, "knowledge_cutoff");
 	sameInstant(record["publication_cutoff"], identity.publication_cutoff, boundary, "publication_cutoff");
+	const versions = parseStringArray(record, "data_version_ids", boundary);
+	if (JSON.stringify([...versions].sort()) !== JSON.stringify([...identity.data_version_ids].sort())) {
+		throw new RuntimeValidationError(boundary, "data_version_ids", "differs from the request");
+	}
 	const resultId = stringValue(record, "result_id", boundary);
 	if (!resultId.startsWith(resultIdPrefix)) {
 		throw new RuntimeValidationError(boundary, "result_id", `must start with ${resultIdPrefix}`);
@@ -517,6 +521,8 @@ function parseAccountHistoryPayload(
 	sameValue(ledgerRevision.ledger_hash, identity.ledger_hash, `${boundary}.ledger_revision`, "ledger_hash");
 	return {
 		result_id: resultId,
+		data_version_ids: versions,
+		data_limitations: parseStringArray(record, "data_limitations", boundary),
 		account_id: expectedAccountId,
 		currency: enumValue(record, "currency", ["CNY"] as const, boundary),
 		start_date: identity.start_date,
@@ -561,6 +567,7 @@ export function parseModelHistory(
 	value: unknown,
 	strategyId: string,
 	identity: {
+		readonly data_version_ids: readonly string[];
 		readonly start_date: string;
 		readonly end_date: string;
 		readonly knowledge_cutoff: string;
@@ -582,6 +589,10 @@ export function parseModelHistory(
 	if (Number(initialCapital) !== requestedCapital) {
 		throw new RuntimeValidationError(boundary, "initial_capital", "differs from the request");
 	}
+	const versions = parseStringArray(record, "data_version_ids", boundary);
+	if (JSON.stringify([...versions].sort()) !== JSON.stringify([...identity.data_version_ids].sort())) {
+		throw new RuntimeValidationError(boundary, "data_version_ids", "differs from the request");
+	}
 	const resultId = stringValue(record, "result_id", boundary);
 	if (!resultId.startsWith("model-history:sha256:")) {
 		throw new RuntimeValidationError(boundary, "result_id", "must start with model-history:sha256:");
@@ -589,6 +600,8 @@ export function parseModelHistory(
 	const emptyReason = record["empty_reason"] === null ? null : stringValue(record, "empty_reason", boundary);
 	return {
 		result_id: resultId,
+		data_version_ids: versions,
+		data_limitations: parseStringArray(record, "data_limitations", boundary),
 		strategy_id: strategyId,
 		currency: enumValue(record, "currency", ["CNY"] as const, boundary),
 		start_date: identity.start_date,
@@ -725,6 +738,7 @@ export function parseHistoryComparison(
 		readonly paper_account_id?: string | undefined;
 		readonly paper_session_id?: string | undefined;
 		readonly manual_account_id?: string | undefined;
+		readonly data_version_ids: readonly string[];
 		readonly start_date: string;
 		readonly end_date: string;
 		readonly model_initial_capital: number | string;
@@ -752,6 +766,10 @@ export function parseHistoryComparison(
 	const capital = decimalValue(record, "model_initial_capital", boundary);
 	if (Number(capital) !== Number(identity.model_initial_capital)) {
 		throw new RuntimeValidationError(boundary, "model_initial_capital", "differs from the request");
+	}
+	const versions = parseStringArray(record, "data_version_ids", boundary);
+	if (JSON.stringify([...versions].sort()) !== JSON.stringify([...identity.data_version_ids].sort())) {
+		throw new RuntimeValidationError(boundary, "data_version_ids", "differs from the request");
 	}
 	const resultId = stringValue(record, "result_id", boundary);
 	if (!resultId.startsWith("history-comparison:sha256:")) {
@@ -854,6 +872,8 @@ export function parseHistoryComparison(
 		boundary,
 	);
 	return {
+		data_version_ids: versions,
+		data_limitations: parseStringArray(record, "data_limitations", boundary),
 		result_id: resultId,
 		strategy_id: identity.strategy_id ?? "",
 		paper_account_id: identity.paper_account_id ?? "",
@@ -1387,6 +1407,8 @@ export function assertDailyDecisionV3(value: unknown): asserts value is DailyDec
 export function assertPortfolioScenarioPreview(value: unknown): asserts value is PortfolioScenarioPreview {
 	const boundary = "portfolioScenarioPreview";
 	const record = recordValue(value, boundary);
+	parseStringArray(record, "data_version_ids", boundary);
+	parseStringArray(record, "data_limitations", boundary);
 	enumValue(record, "baseline_kind", ["model", "paper", "manual"] as const, boundary);
 	const weights = recordValue(record["proposed_weights"], boundary, "proposed_weights");
 	for (const [instrument, weight] of Object.entries(weights)) {

@@ -59,7 +59,7 @@ def test_portfolio_comparison_live_fixture_uses_production_read_paths(
                     publication_cutoff=datetime.fromisoformat(
                         params["publication_cutoff"][0]
                     ),
-                    source_snapshot_ids=tuple(params["source_snapshot_ids"]),
+                    data_version_ids=tuple(params["data_version_ids"]),
                 )
             )
             assert comparison.valuation_snapshot_id == evidence["valuation_snapshot_id"]
@@ -68,7 +68,7 @@ def test_portfolio_comparison_live_fixture_uses_production_read_paths(
             container.close()
 
     assert evidence["artifact_checksum"] == (
-        "sha256:a7ddd52a672dc03e303a537e6a8dec9294fedbbb56b9c2900173e034d1f1d93f"
+        "sha256:3f4f2225e12a1abdadc4e027d785ac0155ef85c87376981618e9a87757ba92fa"
     )
     assert Decimal(cast("str", evidence["paper_unfilled_bps"])) == Decimal("3000")
     assert Decimal(cast("str", evidence["paper_fee_amount"])) == Decimal("15.51")

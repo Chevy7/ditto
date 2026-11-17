@@ -18,7 +18,6 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotDraft,
 )
-from ditto_data.query.contracts import PITQueryContext
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
@@ -33,6 +32,7 @@ from ditto_portfolio.account_ledger import (
     create_account_event,
     ledger_hash,
 )
+from scripts.evidence.valuation_reader_fixture import valuation_service
 
 _D = Decimal
 _ACCOUNT_ID = "manual-history-account"
@@ -153,55 +153,6 @@ class _Journal:
         return (self._account,)
 
 
-class _SnapshotReader:
-    def __init__(
-        self,
-        snapshot: ProviderSnapshot,
-        *,
-        expected_id: str | None = None,
-    ):
-        self._snapshot = snapshot
-        self._expected_id = expected_id or snapshot.snapshot_id
-
-    def get_snapshot(self, snapshot_id: str) -> ProviderSnapshot | None:
-        return self._snapshot if snapshot_id == self._expected_id else None
-
-    def get_observed_at(self, snapshot_id: str) -> datetime | None:
-        del snapshot_id
-        return None
-
-    def get_predecessor(self, snapshot_id: str) -> str | None:
-        del snapshot_id
-        return None
-
-    def list_snapshots(
-        self,
-        *,
-        dataset_id: str | None = None,
-        source: str | None = None,
-        canonical_asset: DataAssetRef | None = None,
-    ) -> tuple[ProviderSnapshot, ...]:
-        del dataset_id, source, canonical_asset
-        return ()
-
-
-class _ValuationSource:
-    def __init__(self, bars: dict[int, tuple[TechnicalBar, ...]]):
-        self._bars = bars
-        self.contexts: list[PITQueryContext] = []
-
-    def load(
-        self,
-        context: PITQueryContext,
-        *,
-        instrument_id: InstrumentId,
-        instrument_code: str,
-    ) -> tuple[TechnicalBar, ...]:
-        self.contexts.append(context)
-        assert instrument_code == str(instrument_id)
-        return self._bars.get(int(instrument_id), ())
-
-
 def _bar(
     day: str,
     close: float,
@@ -261,8 +212,7 @@ def _query(
     journal = _Journal(account or _account(), events)
     query = GetManualHistoryQuery(
         journal=journal,
-        snapshot_reader=_SnapshotReader(_SNAPSHOT),
-        valuation_source=_ValuationSource(bars),
+        canonical=valuation_service(bars, _SNAPSHOT_ID),
     )
     return query, journal
 
@@ -280,7 +230,7 @@ def _request(
         end_date=end_date,
         knowledge_cutoff=_KNOWLEDGE,
         publication_cutoff=_KNOWLEDGE,
-        source_snapshot_ids=(_SNAPSHOT_ID,),
+        data_version_ids=(_SNAPSHOT_ID,),
         ledger_event_count=event_count,
         ledger_hash=ledger_hash_value,
     )
@@ -340,7 +290,7 @@ def _run(
 
 
 def test_query_replays_flow_adjusted_returns_from_prices_and_ledger() -> None:
-    view = _run(_base_events(), _base_bars())
+    view = _run(_base_events(), _base_bars(), end_date="2026-03-04")
     assert [point.on_date for point in view.points] == [
         "2026-03-02",
         "2026-03-03",
@@ -361,7 +311,7 @@ def test_query_replays_flow_adjusted_returns_from_prices_and_ledger() -> None:
 def test_history_view_carries_honest_risk_summary() -> None:
     # 票 777：重放结果携带服务端派生的风险视图——区间 TWR、波动率、
     # 回撤（单调上行链回撤为真 0）与缺口计数同源给出。
-    view = _run(_base_events(), _base_bars())
+    view = _run(_base_events(), _base_bars(), end_date="2026-03-04")
 
     risk = view.risk
     assert risk.risk_policy_version == "account-history-risk-v1"
@@ -559,7 +509,7 @@ def test_missing_prices_leave_null_rows_without_fabricating_values() -> None:
     assert by_date["2026-03-03"].total_value == _D("107")
 
 
-def test_suspended_carry_marks_stale_with_actual_price_day() -> None:
+def test_future_resumption_cannot_authorize_a_missing_session() -> None:
     bars = {
         1: (
             _bar("2026-03-02", 10.0),
@@ -600,11 +550,11 @@ def test_suspended_carry_marks_stale_with_actual_price_day() -> None:
     view = _run(events, bars)
     by_date = {point.on_date: point for point in view.points}
     stale_point = by_date["2026-03-04"]
-    assert stale_point.stale is True
-    stale_marks = [mark for mark in stale_point.quality if mark.code == "stale_price"]
-    assert any(mark.detail.startswith("1:2026-03-03") for mark in stale_marks)
-    # Carried 11.0 for instrument 1, fresh 22.0 for instrument 2, 10 cash.
-    assert stale_point.total_value == _D("109")
+    assert stale_point.stale is False
+    assert stale_point.total_value is None
+    assert any(
+        mark.detail == "1:missing_published_session" for mark in stale_point.quality
+    )
 
 
 def test_inverted_range_is_rejected() -> None:
@@ -632,7 +582,7 @@ def test_retrospective_knowledge_cutoff_after_range_end_is_accepted() -> None:
         end_date="2026-03-03",
         knowledge_cutoff=datetime(2026, 3, 7, 0, 0, tzinfo=UTC),
         publication_cutoff=datetime(2026, 3, 7, 0, 0, tzinfo=UTC),
-        source_snapshot_ids=(_SNAPSHOT_ID,),
+        data_version_ids=(_SNAPSHOT_ID,),
         ledger_event_count=len(events),
         ledger_hash=ledger_hash(tuple(events)),
     )
@@ -648,8 +598,9 @@ def test_price_snapshot_after_knowledge_cutoff_is_rejected() -> None:
     journal = _Journal(_account(), events)
     query = GetManualHistoryQuery(
         journal=journal,
-        snapshot_reader=_SnapshotReader(late_snapshot, expected_id=_SNAPSHOT_ID),
-        valuation_source=_ValuationSource(_base_bars()),
+        canonical=valuation_service(
+            _base_bars(), _SNAPSHOT_ID, source_cutoff=late_snapshot.created_at
+        ),
     )
     request = _request(
         event_count=len(events),
@@ -657,12 +608,12 @@ def test_price_snapshot_after_knowledge_cutoff_is_rejected() -> None:
     )
     with pytest.raises(AppQueryError) as error:
         query.history(request)
-    assert error.value.details["code"] == "MANUAL_HISTORY_SOURCE_SNAPSHOT_FUTURE"
+    assert error.value.details["code"] == "PUBLISHED_VALUATION_UNAVAILABLE"
 
 
-def test_republished_bar_is_invisible_at_earlier_valuation_dates() -> None:
-    # The 03-03 close is republished on 03-05: at the 03-03 close valuation
-    # only the 03-02 bar is visible, so the carried 10.0 prices the position.
+def test_retrospective_prices_use_the_explicit_publication_cutoff() -> None:
+    # A March 5 cutoff admits the republished March 3 close for retrospective
+    # accounting; it does not assert this price was knowable on March 3.
     bars = {
         1: (
             _bar("2026-03-02", 10.0),
@@ -688,7 +639,7 @@ def test_republished_bar_is_invisible_at_earlier_valuation_dates() -> None:
     view = _run(events, bars, end_date="2026-03-03")
     by_date = {point.on_date: point for point in view.points}
     assert by_date["2026-03-02"].total_value == _D("100")
-    assert by_date["2026-03-03"].total_value == _D("100")
+    assert by_date["2026-03-03"].total_value == _D("110")
 
 
 def test_ex_dividend_drop_with_dividend_cash_is_zero_return() -> None:

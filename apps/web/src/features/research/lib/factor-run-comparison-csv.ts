@@ -1,5 +1,4 @@
-import type { components } from "@/api/generated/schema";
-import type { FactorEvaluationRunSummary } from "../api/factor-evaluation-runs";
+import type { FactorEvaluationRunDetail, FactorEvaluationRunSummary } from "../api/factor-evaluation-runs";
 import {
 	RUN_CALIBER_AXIS_LABELS,
 	type RunCaliberAxis,
@@ -21,10 +20,11 @@ export type FactorRunMetricsRow = {
 	readonly nSeriesDates: number;
 };
 
-type RunDetailDTO = components["schemas"]["FactorEvaluationRunDetailResponse"];
-
 /** 表格与 CSV 同一格式化函数——导出与表图同值的单一事实源。 */
-export function factorRunMetricsRow(summary: FactorEvaluationRunSummary, detail: RunDetailDTO): FactorRunMetricsRow {
+export function factorRunMetricsRow(
+	summary: FactorEvaluationRunSummary,
+	detail: FactorEvaluationRunDetail,
+): FactorRunMetricsRow {
 	const decimals = (value: number): string => value.toFixed(4);
 	return {
 		runId: summary.runId,

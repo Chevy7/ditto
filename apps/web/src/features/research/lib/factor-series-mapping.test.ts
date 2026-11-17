@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { FactorEvaluationSeriesResponse } from "./factor-series-mapping";
+import type { FactorEvaluationSeries } from "../api/factor-evaluation-runs";
 import { heatmapBucket, icSeries, monthlyIcRows, quantileSeries } from "./factor-series-mapping";
 
-const RESPONSE: FactorEvaluationSeriesResponse = {
+const RESPONSE: FactorEvaluationSeries = {
 	factor_id: "momentum_20",
 	factor_version: 1,
 	holding_period: 5,

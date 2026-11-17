@@ -22,8 +22,8 @@ function sameSnapshotSet(left: readonly string[], right: readonly string[]): boo
 function assertComparisonIdentity(identity: PortfolioComparisonIdentity, comparison: PortfolioComparison): void {
 	if (comparison.strategy_id !== identity.strategy_id) throw new Error("comparison strategy_id mismatch");
 	if (comparison.as_of !== identity.as_of) throw new Error("comparison as_of mismatch");
-	if (!sameSnapshotSet(comparison.source_snapshot_ids, identity.source_snapshot_ids)) {
-		throw new Error("comparison source snapshot mismatch");
+	if (!sameSnapshotSet(comparison.data_version_ids, identity.data_version_ids)) {
+		throw new Error("comparison data version mismatch");
 	}
 	if (identity.valuation_snapshot_id && comparison.valuation_snapshot_id !== identity.valuation_snapshot_id) {
 		throw new Error("comparison valuation snapshot mismatch");
@@ -82,9 +82,16 @@ export async function fetchStrategyOptions(): Promise<readonly StrategyOption[]>
 export async function previewPortfolioScenario(request: PortfolioScenarioRequest): Promise<PortfolioScenarioPreview> {
 	const preview = await apiClient.post("/api/v1/portfolio/scenario-previews", { body: request });
 	assertPortfolioScenarioPreview(preview);
+	if (!sameSnapshotSet(preview.data_version_ids, request.data_version_ids))
+		throw new Error("scenario data version mismatch");
 	if (preview.baseline_kind !== request.baseline_kind) throw new Error("scenario baseline mismatch");
 	if (preview.risk.as_of !== request.as_of) throw new Error("scenario as_of mismatch");
-	if (!sameSnapshotSet(preview.risk.source_snapshot_ids, request.source_snapshot_ids)) {
+	if (
+		!sameSnapshotSet(
+			preview.risk.source_snapshot_ids,
+			request.data_version_ids.map((version) => `canonical:${version}`),
+		)
+	) {
 		throw new Error("scenario source snapshot mismatch");
 	}
 	if (request.valuation_snapshot_id && preview.risk.valuation_snapshot_id !== request.valuation_snapshot_id) {

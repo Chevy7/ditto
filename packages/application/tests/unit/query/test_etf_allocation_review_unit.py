@@ -16,6 +16,7 @@ from ditto_data.query.contracts import PITQueryContext
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from scripts.evidence.valuation_reader_fixture import valuation_service
 
 
 @pytest.mark.pit
@@ -41,8 +42,7 @@ def test_future_target_sentinel_and_visible_control() -> None:
         artifacts=artifacts,
         accounts=accounts,
         metadata=MagicMock(),
-        snapshots=MagicMock(),
-        valuation=MagicMock(),
+        canonical=MagicMock(),
     )
 
     def request(cutoff: datetime) -> ETFAllocationReviewRequest:
@@ -53,7 +53,7 @@ def test_future_target_sentinel_and_visible_control() -> None:
             account_id="paper-a",
             as_of="2026-09-02",
             knowledge_cutoff=cutoff,
-            source_snapshot_ids=("price-1",),
+            data_version_ids=("price-1",),
         )
 
     with pytest.raises(AppQueryError, match="ETF target was not yet known"):
@@ -88,8 +88,7 @@ def test_cutoff_before_saved_evidence_cutoff_fails_closed() -> None:
         artifacts=artifacts,
         accounts=accounts,
         metadata=MagicMock(),
-        snapshots=MagicMock(),
-        valuation=MagicMock(),
+        canonical=MagicMock(),
     )
 
     def request(cutoff: datetime) -> ETFAllocationReviewRequest:
@@ -100,7 +99,7 @@ def test_cutoff_before_saved_evidence_cutoff_fails_closed() -> None:
             account_id="paper-a",
             as_of="2026-09-02",
             knowledge_cutoff=cutoff,
-            source_snapshot_ids=("price-1",),
+            data_version_ids=("price-1",),
         )
 
     with pytest.raises(AppQueryError, match="ETF target was not yet known"):
@@ -126,8 +125,7 @@ def test_unreadable_saved_cutoff_fails_closed() -> None:
         artifacts=artifacts,
         accounts=MagicMock(),
         metadata=MagicMock(),
-        snapshots=MagicMock(),
-        valuation=MagicMock(),
+        canonical=MagicMock(),
     )
     request = ETFAllocationReviewRequest(
         allocation_id="demo",
@@ -136,7 +134,7 @@ def test_unreadable_saved_cutoff_fails_closed() -> None:
         account_id="paper-a",
         as_of="2026-09-02",
         knowledge_cutoff=datetime(2026, 9, 2, 9, 0, tzinfo=UTC),
-        source_snapshot_ids=("price-1",),
+        data_version_ids=("price-1",),
     )
     with pytest.raises(AppQueryError, match="saved ETF knowledge cutoff"):
         query.get(request)
@@ -185,7 +183,7 @@ class _ValuationSource:
         assert instrument_code == "600519.SH"
         return (
             TechnicalBar(
-                occurred_at=datetime(2026, 9, 1, 7, 0, tzinfo=UTC),
+                occurred_at=datetime(2026, 9, 2, 7, 0, tzinfo=UTC),
                 knowledge_at=datetime(2026, 9, 2, 1, 0, tzinfo=UTC),
                 publication_at=datetime(2026, 9, 2, 1, 0, tzinfo=UTC),
                 source_snapshot_id="price-1",
@@ -237,14 +235,6 @@ def test_zero_weight_target_without_price_or_holding_does_not_fail_review() -> N
     )
     accounts = MagicMock()
     accounts.get_paper.return_value = SimpleNamespace(snapshot=account_snapshot)
-    snapshots = MagicMock()
-    snapshots.get_snapshot.return_value = SimpleNamespace(
-        snapshot_id="price-1",
-        dataset_id="stock_daily",
-        schema_version="1",
-        source="tushare",
-        created_at=datetime(2026, 9, 2, 8, 0, tzinfo=UTC),
-    )
     metadata = MagicMock()
     metadata.get_source_ticker.return_value = "600519.SH"
     valuation = _ValuationSource()
@@ -253,8 +243,19 @@ def test_zero_weight_target_without_price_or_holding_does_not_fail_review() -> N
         artifacts=artifacts,
         accounts=accounts,
         metadata=metadata,
-        snapshots=snapshots,
-        valuation=valuation,
+        canonical=valuation_service(
+            {
+                2000001: valuation.load(
+                    MagicMock(),
+                    instrument_id=InstrumentId(2000001),
+                    instrument_code="600519.SH",
+                )
+            },
+            "price-1",
+            start="2026-09-01",
+            end="2026-09-02",
+            asset="etf",
+        ),
     )
     view = query.get(
         ETFAllocationReviewRequest(
@@ -264,7 +265,7 @@ def test_zero_weight_target_without_price_or_holding_does_not_fail_review() -> N
             account_id="paper-a",
             as_of="2026-09-02",
             knowledge_cutoff=cutoff,
-            source_snapshot_ids=("price-1",),
+            data_version_ids=("price-1",),
         )
     )
     # Only the positive-weight instrument was priced; the zero-weight ETF did

@@ -60,11 +60,8 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotDraft,
 )
-from ditto_data.query.contracts import PITQueryContext
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
-from ditto_features.technical_analysis.contracts import TechnicalBar
-from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
     AccountEventDraft,
     AccountEventSource,
@@ -74,6 +71,7 @@ from ditto_portfolio.account_ledger import (
     ledger_hash,
 )
 from pydantic import ValidationError
+from scripts.evidence.valuation_reader_fixture import valuation_service
 
 NOW = datetime(2026, 8, 31, 7, 0, tzinfo=UTC)
 
@@ -416,45 +414,6 @@ def test_paper_openapi_surface_has_stable_operation_ids() -> None:
         }
 
 
-class _SnapshotReader:
-    def __init__(self) -> None:
-        self._snapshot = _history_snapshot()
-
-    def get_snapshot(self, snapshot_id: str) -> ProviderSnapshot | None:
-        snapshot = self._snapshot
-        return snapshot if snapshot.snapshot_id == snapshot_id else None
-
-    def get_observed_at(self, snapshot_id: str) -> datetime | None:
-        del snapshot_id
-        return None
-
-    def get_predecessor(self, snapshot_id: str) -> str | None:
-        del snapshot_id
-        return None
-
-    def list_snapshots(
-        self,
-        *,
-        dataset_id: str | None = None,
-        source: str | None = None,
-        canonical_asset: DataAssetRef | None = None,
-    ) -> tuple[ProviderSnapshot, ...]:
-        del dataset_id, source, canonical_asset
-        return ()
-
-
-class _EmptyBars:
-    def load(
-        self,
-        context: PITQueryContext,
-        *,
-        instrument_id: InstrumentId,
-        instrument_code: str,
-    ) -> tuple[TechnicalBar, ...]:
-        del context, instrument_id, instrument_code
-        return ()
-
-
 def _history_snapshot() -> ProviderSnapshot:
     return ProviderSnapshot.create(
         ProviderSnapshotDraft(
@@ -513,8 +472,9 @@ def test_paper_history_route_replays_session_bound_series(tmp_path: Path) -> Non
     history_query = GetPaperHistoryQuery(
         journal=journal,
         session_store=store,
-        snapshot_reader=_SnapshotReader(),
-        valuation_source=_EmptyBars(),
+        canonical=valuation_service(
+            {}, _history_snapshot().snapshot_id, start="2026-08-31", end="2026-09-30"
+        ),
     )
 
     with patch("ditto_apps.api.routes.paper.asyncio.to_thread", side_effect=_inline):
@@ -555,7 +515,7 @@ def test_paper_history_route_replays_session_bound_series(tmp_path: Path) -> Non
                     end_date=date(2026, 9, 1),
                     knowledge_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
                     publication_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
-                    source_snapshot_ids=(_history_snapshot().snapshot_id,),
+                    data_version_ids=(_history_snapshot().snapshot_id,),
                     ledger_event_count=len(events),
                     ledger_hash=ledger_hash(events),
                 ),
@@ -572,7 +532,7 @@ def test_paper_history_route_replays_session_bound_series(tmp_path: Path) -> Non
     assert points[1].period_return == Decimal("0")
     assert result.data.result_id.startswith("paper-history:sha256:")
     assert result.data.method == "twr-linked-v1"
-    assert result.data.valuation_policy_version == "account-valuation-stale-evidence-v1"
+    assert result.data.valuation_policy_version == "account-valuation-published-v2"
     store.close()
     journal.close()
 
@@ -591,8 +551,9 @@ def test_paper_history_route_rejects_session_account_conflict(tmp_path: Path) ->
     history_query = GetPaperHistoryQuery(
         journal=journal,
         session_store=store,
-        snapshot_reader=_SnapshotReader(),
-        valuation_source=_EmptyBars(),
+        canonical=valuation_service(
+            {}, _history_snapshot().snapshot_id, start="2026-08-31", end="2026-09-30"
+        ),
     )
 
     with patch("ditto_apps.api.routes.paper.asyncio.to_thread", side_effect=_inline):
@@ -639,7 +600,7 @@ def test_paper_history_route_rejects_session_account_conflict(tmp_path: Path) ->
                         end_date=date(2026, 9, 1),
                         knowledge_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
                         publication_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
-                        source_snapshot_ids=(_history_snapshot().snapshot_id,),
+                        data_version_ids=(_history_snapshot().snapshot_id,),
                         ledger_event_count=len(events),
                         ledger_hash=ledger_hash(events),
                     ),
@@ -659,8 +620,9 @@ def test_paper_history_route_maps_missing_session_to_not_found(tmp_path: Path) -
     history_query = GetPaperHistoryQuery(
         journal=journal,
         session_store=store,
-        snapshot_reader=_SnapshotReader(),
-        valuation_source=_EmptyBars(),
+        canonical=valuation_service(
+            {}, _history_snapshot().snapshot_id, start="2026-08-31", end="2026-09-30"
+        ),
     )
 
     with patch("ditto_apps.api.routes.paper.asyncio.to_thread", side_effect=_inline):
@@ -688,7 +650,7 @@ def test_paper_history_route_maps_missing_session_to_not_found(tmp_path: Path) -
                         end_date=date(2026, 9, 1),
                         knowledge_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
                         publication_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
-                        source_snapshot_ids=(_history_snapshot().snapshot_id,),
+                        data_version_ids=(_history_snapshot().snapshot_id,),
                         ledger_event_count=len(events),
                         ledger_hash=ledger_hash(events),
                     ),
@@ -709,7 +671,7 @@ def test_paper_history_query_params_coerce_plain_query_strings() -> None:
             "end_date": "2026-09-01",
             "knowledge_cutoff": "2026-09-01T12:00:00+08:00",
             "publication_cutoff": "2026-09-01T12:00:00+08:00",
-            "source_snapshot_ids": ["snapshot:stock_daily:1"],
+            "data_version_ids": ["snapshot:stock_daily:1"],
             "ledger_event_count": "2",
             "ledger_hash": "account-ledger:sha256:x",
         }
@@ -717,7 +679,7 @@ def test_paper_history_query_params_coerce_plain_query_strings() -> None:
     assert params.session_id == "paper-session-1"
     assert params.start_date == date(2026, 8, 31)
     assert params.ledger_event_count == 2
-    assert params.source_snapshot_ids == ("snapshot:stock_daily:1",)
+    assert params.data_version_ids == ("snapshot:stock_daily:1",)
 
 
 def test_paper_history_openapi_declares_the_series_contract() -> None:

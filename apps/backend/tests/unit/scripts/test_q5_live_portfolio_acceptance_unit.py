@@ -121,6 +121,7 @@ def _proposal(tmp_path: Path) -> dict[str, object]:
     q3, account, rows = _inputs(tmp_path)
     return build_live_portfolio_acceptance_proposal(
         LivePortfolioAcceptanceProposalInput(
+            valuation_data_version_id="fixture-valuation",
             data_root=tmp_path / "data-root",
             trading_database=tmp_path / "trading.sqlite",
             evidence_root=tmp_path / "evidence",

@@ -40,7 +40,7 @@ class PortfolioComparisonRequest:
     as_of: str
     knowledge_cutoff: datetime
     publication_cutoff: datetime
-    source_snapshot_ids: tuple[str, ...]
+    data_version_ids: tuple[str, ...]
     valuation_snapshot_id: str | None = None
 
 
@@ -51,6 +51,7 @@ class PortfolioComparisonSource:
     model: PortfolioValuationInput
     paper: PortfolioValuationInput
     manual: PortfolioValuationInput
+    data_limitations: tuple[str, ...] = ()
     paper_attribution: PortfolioAttribution = field(
         default_factory=PortfolioAttribution
     )
@@ -76,6 +77,8 @@ class PortfolioComparisonView:
     as_of: str
     valuation_snapshot_id: str
     source_snapshot_ids: tuple[str, ...]
+    data_version_ids: tuple[str, ...]
+    data_limitations: tuple[str, ...]
     model: NormalizedPortfolio
     paper: NormalizedPortfolio
     manual: NormalizedPortfolio
@@ -100,7 +103,7 @@ def _request_error(reason: str, request: PortfolioComparisonRequest) -> AppQuery
         strategy_id=request.strategy_id,
         as_of=request.as_of,
         valuation_snapshot_id=request.valuation_snapshot_id,
-        source_snapshot_ids=request.source_snapshot_ids,
+        data_version_ids=request.data_version_ids,
         reason=reason,
     )
 
@@ -117,10 +120,10 @@ def _validate_request(request: PortfolioComparisonRequest) -> None:
         value = getattr(request, field_name)
         if not value or value.strip() != value:
             raise _request_error(f"{field_name} is invalid", request)
-    if not request.source_snapshot_ids or len(set(request.source_snapshot_ids)) != len(
-        request.source_snapshot_ids
+    if not request.data_version_ids or len(set(request.data_version_ids)) != len(
+        request.data_version_ids
     ):
-        raise _request_error("source snapshot IDs are ambiguous", request)
+        raise _request_error("data version IDs are ambiguous", request)
 
 
 def _assert_request_identity(
@@ -141,7 +144,9 @@ def _assert_request_identity(
         and portfolio.valuation_snapshot_id != request.valuation_snapshot_id
     ):
         raise _request_error(f"{expected_kind} valuation snapshot mismatch", request)
-    if portfolio.source_snapshot_ids != request.source_snapshot_ids:
+    if portfolio.source_snapshot_ids != tuple(
+        f"canonical:{v}" for v in request.data_version_ids
+    ):
         raise _request_error(f"{expected_kind} source snapshot mismatch", request)
 
 
@@ -186,7 +191,11 @@ class GetPortfolioComparisonQuery:
                 strategy_id=request.strategy_id,
                 as_of=request.as_of,
                 valuation_snapshot_id=resolved_valuation_snapshot_id,
-                source_snapshot_ids=request.source_snapshot_ids,
+                source_snapshot_ids=tuple(
+                    f"canonical:{v}" for v in request.data_version_ids
+                ),
+                data_version_ids=request.data_version_ids,
+                data_limitations=source.data_limitations,
                 model=model,
                 paper=paper,
                 manual=manual,

@@ -57,6 +57,7 @@ class _ResolvedPackage:
     request: PortfolioComparisonRequest
     artifact: EvidenceArtifactReference
     source_snapshot_set_id: str
+    source_snapshot_ids: tuple[str, ...]
 
 
 def _error(code: str, reason: str, **details: object) -> AppQueryError:
@@ -167,6 +168,12 @@ def _resolve_package(
             expected=snapshot_set_id,
             actual=context.source_snapshot_id,
         )
+    data_version = metadata.get("data_version_id")
+    if not isinstance(data_version, str) or not data_version.strip():
+        raise _error(
+            "PORTFOLIO_EVIDENCE_LINEAGE_INVALID",
+            "Signal Package data version is absent",
+        )
     return _ResolvedPackage(
         request=PortfolioComparisonRequest(
             strategy_id=identity.strategy_id,
@@ -177,10 +184,11 @@ def _resolve_package(
             as_of=host_date,
             knowledge_cutoff=context.knowledge_cutoff,
             publication_cutoff=context.publication_cutoff,
-            source_snapshot_ids=snapshots,
+            data_version_ids=(data_version,),
         ),
         artifact=_artifact_reference(artifact, metadata),
         source_snapshot_set_id=snapshot_set_id,
+        source_snapshot_ids=snapshots,
     )
 
 
@@ -236,7 +244,7 @@ def _lineage(
     return (
         f"signal-package:{resolved.artifact.artifact_id}",
         f"valuation:{valuation_snapshot_id}",
-        *(f"snapshot:{item}" for item in resolved.request.source_snapshot_ids),
+        *(f"canonical:{item}" for item in resolved.request.data_version_ids),
     )
 
 
@@ -272,7 +280,8 @@ class PortfolioComparisonEvidenceQueryFacade:
             as_of=comparison.as_of,
             valuation_snapshot_id=comparison.valuation_snapshot_id,
             source_snapshot_set_id=resolved.source_snapshot_set_id,
-            source_snapshot_ids=comparison.source_snapshot_ids,
+            source_snapshot_ids=resolved.source_snapshot_ids,
+            data_version_ids=resolved.request.data_version_ids,
             temporal_context=context,
             payload=_payload(comparison),
             artifact_refs=(resolved.artifact,),
@@ -311,7 +320,8 @@ class PortfolioComparisonEvidenceQueryFacade:
             as_of=preview.risk.as_of,
             valuation_snapshot_id=preview.risk.valuation_snapshot_id,
             source_snapshot_set_id=resolved.source_snapshot_set_id,
-            source_snapshot_ids=preview.risk.source_snapshot_ids,
+            source_snapshot_ids=resolved.source_snapshot_ids,
+            data_version_ids=resolved.request.data_version_ids,
             temporal_context=context,
             payload=_payload(
                 preview,

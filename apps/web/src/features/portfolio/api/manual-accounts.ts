@@ -72,7 +72,7 @@ export async function fetchManualAccountHistory(
 				end_date: identity.end_date,
 				knowledge_cutoff: identity.knowledge_cutoff,
 				publication_cutoff: identity.publication_cutoff,
-				source_snapshot_ids: [...identity.source_snapshot_ids],
+				data_version_ids: [...identity.data_version_ids],
 				ledger_event_count: identity.ledger_event_count,
 				ledger_hash: identity.ledger_hash,
 			},

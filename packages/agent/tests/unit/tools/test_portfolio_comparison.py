@@ -98,13 +98,15 @@ class _Facade:
             valuation_snapshot_id="portfolio-valuation:sha256:" + "c" * 64,
             source_snapshot_set_id=_SNAPSHOT_SET,
             source_snapshot_ids=("snapshot-stock",),
+            data_version_ids=("valuation-version",),
             temporal_context=context,
             payload=EvidencePayloadReadModel.seal(
                 schema_version=1,
                 value={
+                    "data_version_ids": ("valuation-version",),
                     "as_of": "2026-08-31",
                     "valuation_snapshot_id": ("portfolio-valuation:sha256:" + "c" * 64),
-                    "source_snapshot_ids": ("snapshot-stock",),
+                    "source_snapshot_ids": ("canonical:valuation-version",),
                     "model": {"total_value": "100000.00"},
                     "paper": {"total_value": "99500.00"},
                     "manual": {"total_value": "98000.00"},
@@ -137,10 +139,12 @@ class _Facade:
             valuation_snapshot_id="portfolio-valuation:sha256:" + "c" * 64,
             source_snapshot_set_id=_SNAPSHOT_SET,
             source_snapshot_ids=("snapshot-stock",),
+            data_version_ids=("valuation-version",),
             temporal_context=context,
             payload=EvidencePayloadReadModel.seal(
                 schema_version=1,
                 value={
+                    "data_version_ids": ("valuation-version",),
                     "baseline_kind": request.baseline_kind,
                     "scenario_inputs": {
                         "cash_reserve_weight": "0.45",
@@ -152,7 +156,7 @@ class _Facade:
                         "valuation_snapshot_id": (
                             "portfolio-valuation:sha256:" + "c" * 64
                         ),
-                        "source_snapshot_ids": ("snapshot-stock",),
+                        "source_snapshot_ids": ("canonical:valuation-version",),
                         "turnover": 0.125,
                         "constraint_findings": (),
                     },
@@ -216,6 +220,7 @@ def test_tools_seal_host_comparison_and_preview_without_temporal_arguments() -> 
         "source_snapshot_id",
         "source_snapshot_ids",
         "valuation_snapshot_id",
+        "data_version_ids",
         "target_weights",
     }
     assert forbidden.isdisjoint(_obj(comparison_tool.spec.input_schema["properties"]))
@@ -301,4 +306,28 @@ def test_portfolio_diagnostic_accepts_only_numbers_present_in_sealed_evidence() 
         validate_portfolio_diagnostic(
             fabricated,
             evidence=(comparison, scenario),
+        )
+
+
+@pytest.mark.parametrize("versions", [(), ("other-version",)])
+def test_comparison_sealing_rejects_valuation_version_drift(
+    versions: tuple[str, ...],
+) -> None:
+    from ditto_agent.tools._common import seal_portfolio_comparison_evidence
+
+    record = _Facade().get_comparison_evidence(
+        identity=PortfolioComparisonEvidenceIdentity(
+            strategy_id="strategy-1",
+            model_portfolio_id="model-main",
+            paper_account_id="paper-main",
+            manual_account_id="manual-main",
+            paper_session_id="paper-session-1",
+        ),
+        context=_application_context(),
+    )
+    with pytest.raises(ValueError, match="versions mismatch"):
+        seal_portfolio_comparison_evidence(
+            tool_name="portfolio_comparison_evidence",
+            read_model=replace(record, data_version_ids=versions),
+            context=_context(),
         )

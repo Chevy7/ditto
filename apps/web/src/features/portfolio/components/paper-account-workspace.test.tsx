@@ -320,7 +320,9 @@ describe("PaperAccountWorkspace", () => {
 							ledger_hash: "account-ledger:sha256:paper-ledger-1",
 						},
 						method: "twr-linked-v1",
-						valuation_policy_version: "account-valuation-stale-evidence-v1",
+						valuation_policy_version: "account-valuation-published-v2",
+						data_version_ids: ["snapshot:stock_daily:1"],
+						data_limitations: [],
 						points: [
 							{
 								on_date: "2026-08-31",
@@ -381,7 +383,7 @@ describe("PaperAccountWorkspace", () => {
 		await screen.findByText("模拟成交（Paper）");
 		expect(screen.getByText(/会话 paper-s-1 已绑定账户/)).toBeInTheDocument();
 		expect(screen.queryByText("实盘记录（Manual）")).not.toBeInTheDocument();
-		await user.type(screen.getByLabelText("价格快照"), "snapshot:stock_daily:1");
+		await user.type(screen.getByLabelText("规范数据版本"), "snapshot:stock_daily:1");
 		await user.click(screen.getByRole("button", { name: "查询历史" }));
 
 		await screen.findByText(/paper-history:sha256:paper-1/);
