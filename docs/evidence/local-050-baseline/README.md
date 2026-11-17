@@ -270,3 +270,32 @@ main `5a9098532` 单独复现：`test_apps_non_registry_code_does_not_import_for
 Spec 1 项（同一复跑缺口）。集中修复后按 `a47ccdb7a…136e01b82` 独立复审：
 **Standards 原 2 项闭合，新增 0；Spec 原 1 项闭合，新增 0。**
 这是修复复审，不把两个轴无发现解释成全库绿、可合并或迭代 0 完成。
+
+
+## 2026-11-18 正式读取服务配对测量
+
+固定实现 `3b82de587547906fb33f4e55569b71d8ea826bf0`，正式 `CanonicalDataService` 与直接 Polars Parquet scanner 读取同一组已发布对象、同日期/列/成员，计时至实际物化。复用既有 layout-2 的已固定真实输入，共15,787,973行；每个源文件先验其既有SHA。股票/ETF保留原稳定ID，财务/分红按这些原ID映射；693个无法映射的财务源代码共60,055行仍完整保留，ID为null，不缩小原始数据量。额外的来源摘要及行序号只用于这个存储工作负载。它不是正式历史准备、全市场覆盖或PIT资格发布。
+
+复跑（输出目录须不存在，命令均在仓库根执行）：
+
+```sh
+uv run --no-sync python -m scripts.evidence.canonical_read_baseline prepare .cache/local-050/layout-2/manifest.json .cache/local-050/reader-baseline-2
+uv run --no-sync python -m scripts.evidence.canonical_read_baseline measure .cache/local-050/reader-baseline-2/config.json .cache/local-050/reader-baseline-2/measurements.json
+```
+
+八个工作负载×三种模式×五组交替配对，120样本均非空、逐帧相等；[完整逐次记录](canonical-reader-pairs-2026-11-18.json)包含工具/读取器/lock/config摘要、精确发布ID、行列数、实际校验读取字节和RSS；[工作负载准备记录](canonical-reader-inputs-2026-11-18.json)记录输入摘要与未解析行数。机器仍为Apple M1/16GiB、Polars八线程。每个样本新进程，OS文件缓存未控制；repeat在同进程一次正式加载后再请求，保持生产256MiB默认预算。
+
+| 工作负载 | 直接P0（秒） | 首次含完整性校验（秒） | 同进程再请求（秒） |
+| --- | ---: | ---: | ---: |
+| prices_full | 0.219364 | 0.451263 | 0.438702 |
+| prices_short | 0.003023 | 0.021344 | 0.000205 |
+| etf_prices_full | 0.031055 | 0.069369 | 0.064592 |
+| etf_prices_short | 0.003026 | 0.008057 | 0.000223 |
+| income_statement_full | 0.029675 | 0.071423 | 0.000369 |
+| income_statement_short | 0.004387 | 0.017504 | 0.000225 |
+| etf_dividend_full | 0.002891 | 0.010412 | 0.000206 |
+| etf_dividend_short | 0.001815 | 0.002530 | 0.000201 |
+
+目录绑定120次p95为0.000592秒。所有首次及重复装载均满足票面相对/绝对组合预算；股票全窗最大RSS为2,319,351,808字节。股票和ETF全窗超过缓存预算，repeat确实重新读取完整所选对象；其余六类工作负载repeat的对象读取字节均为0。没有为全窗缓存抬高内存预算。
+
+已验证读取字节按实际`Path.read_bytes`返回的对象缓冲精确累加；原生scanner逻辑读取字节和物理磁盘字节仍未测。两类字节不能用分区大小替代。当前只验收存储装载预算，不宣称应用P1、全源构建、全市场成功回放、真正冷磁盘或连续运行通过。工具两个真实文件反例测试通过，覆盖投影/非空/内容相等、冷读损坏、物化复用字节及未解析原始行保留。

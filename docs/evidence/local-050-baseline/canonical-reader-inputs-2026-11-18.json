@@ -1,0 +1,30 @@
+{
+  "purpose": "storage workload only, not full source preparation",
+  "identities": {
+    "script": "786f974c74f73047f0fd241577ef79afea2d50a9461143a128c33245b8d05351",
+    "reader": "572c6a7016c5ab6455bb585c1f01a9044898737f0065df0559a2eb9242dc21f4",
+    "lock": "755d7b95e428e176a45298139768f8f2d47edd921052590b36ca6fb2d86cbf26"
+  },
+  "layout_manifest_sha256": "47584c1972197cb82aa4e3015e64fb5384c8572b106ea40a40dc5a82784fd15f",
+  "datasets": {
+    "prices": {
+      "rows": 13084716,
+      "unmapped_instrument_rows": 0
+    },
+    "etf_prices": {
+      "rows": 1638167,
+      "unmapped_instrument_rows": 0
+    },
+    "income_statement": {
+      "rows": 1064964,
+      "unmapped_instrument_rows": 60055
+    },
+    "etf_dividend": {
+      "rows": 126,
+      "unmapped_instrument_rows": 0
+    }
+  },
+  "version_id": "88df6337cf4ef961aab1760f06d370454fb2cb205cd97e100e5a12bd7f4e96eb",
+  "publication_s": 2.3887055828236043,
+  "peak_rss_bytes": 3773890560
+}
