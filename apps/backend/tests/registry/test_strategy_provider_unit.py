@@ -310,8 +310,18 @@ class TestAppBuilderFactory:
         )
 
         builder = container.get(BacktestRuntimeBuilder)
-        monkeypatch.setattr(builder, "_data_provider", catalog.CatalogProvider())
-        monkeypatch.setattr(builder, "_metadata_service", catalog.make_metadata())
+        from ditto_application.builders.runtime_builder import StrategyRuntimeBuilder
+        from ditto_data.services.canonical_data import CanonicalDataService
+
+        catalog.catalog_runtime_builder(
+            tmp_path,
+            strategy_runtime_builder=container.get(StrategyRuntimeBuilder),
+            metadata_service=catalog.make_metadata(),
+            data_provider=catalog.CatalogProvider(),
+        )
+        monkeypatch.setattr(
+            builder, "_canonical_data", CanonicalDataService(tmp_path / "canonical")
+        )
         factory = container.get(StrategyServiceFactory)
         service = factory.build_backtest_service_from_catalog(
             config=BacktestCatalogRequestConfig(

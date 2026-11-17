@@ -1,305 +1,200 @@
-"""StrategySliceBuilder 单元测试。"""
+"""Single-day inputs bind a publication, never mutable market/identity services."""
 
-from __future__ import annotations
-
-from dataclasses import asdict
+from dataclasses import replace
 from unittest.mock import MagicMock
 
-import polars as pl
 import pytest
-from ditto_application.builders import (
-    PublishedStrategyRuntime,
-    StrategySliceBuilder,
-)
+from ditto_application.builders.runtime_builder import StrategyRuntimeBuilder
+from ditto_application.builders.slice_builder import StrategySliceBuilder
 from ditto_application.exceptions import AppBuilderError
-from ditto_data.provider import DataProvider
-from ditto_data.services.metadata_service import MetadataService
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_kernel.identity import InstrumentId
-from ditto_strategy.alpha.node_registry import default_node_registry
-from ditto_strategy.alpha.parameters import ParameterBinder
-from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.alpha.spec_codec import adapt_legacy_strategy_spec
-from ditto_strategy.alpha.specs import StrategySpec
-from ditto_strategy.models import StrategySpecRecord
+from packages.application.tests.unit.process.strategy.ordinary_catalog_support import (
+    CatalogProvider,
+    catalog_runtime_builder,
+    make_metadata,
+)
+
+from .test_backtest_runtime_builder_unit import (
+    _make_published_strategy_runtime,
+    _make_strategy_spec,
+)
 
 
-def _make_strategy_spec(
-    *,
-    strategy_id: str = "momentum-etf",
-    name: str = "Momentum ETF",
-    template: str = "etf_rotation",
-    universe: str = "cn_etf",
-    asset_class: str = "etf",
-    required_datasets: tuple[str, ...] = (),
-) -> StrategySpec:
-    return StrategySpec(
-        strategy_id=strategy_id,
-        name=name,
-        template=template,
-        universe=universe,
-        asset_class=asset_class,
-        benchmark="000300.SH",
-        params={"top_k": 3},
-        tags=("momentum", asset_class),
-        required_datasets=required_datasets,
+def _published(
+    tmp_path, *, asset_class="etf", required_datasets=(), empty=False, suspended=False
+):
+    spec = _make_strategy_spec(asset_class=asset_class, universe=f"cn_{asset_class}")
+    spec = replace(spec, required_datasets=required_datasets)
+    runtime = MagicMock(spec=StrategyRuntimeBuilder)
+    runtime.build_published_runtime.return_value = _make_published_strategy_runtime(
+        spec, version=2
     )
-
-
-def _make_published_runtime(
-    spec: StrategySpec,
-    *,
-    version: int,
-) -> PublishedStrategyRuntime:
-    binding = ParameterBinder(registry=default_node_registry()).bind(
-        adapt_legacy_strategy_spec(spec),
-        candidate_parameters=(),
-    )
-    return PublishedStrategyRuntime(
-        record=StrategySpecRecord(
-            strategy_id=spec.strategy_id,
-            name=spec.name,
-            spec_json=asdict(spec),
-            version=version,
-            tags=spec.tags,
-        ),
-        spec=spec,
-        base_spec=binding.base_spec,
-        resolved_spec=binding.resolved_spec,
-        pipeline=MagicMock(spec=StrategyPipeline),
-        base_spec_hash=binding.base_spec_hash,
-        spec_hash=binding.resolved_spec_hash,
-        parameter_hash=binding.parameter_hash,
-        effective_parameters=binding.effective_parameters,
-    )
-
-
-def _make_metadata_service() -> MagicMock:
-    service = MagicMock(spec=MetadataService)
-    service.get_universe.return_value = [2_000_001, 2_000_002]
-    service.resolve_instrument_id.return_value = 3_000_001
-    _instrument_map = {
-        2_000_001: {"ticker": "510300", "exchange": "XSHG", "asset_class": "etf"},
-        2_000_002: {"ticker": "159919", "exchange": "XSHE", "asset_class": "etf"},
-        3_000_001: {"ticker": "000300", "exchange": "XSHG", "asset_class": "index"},
-    }
-    service.instrument.get_instrument.side_effect = _instrument_map.get
-    return service
-
-
-def _make_data_provider() -> MagicMock:
-    """构造 DataProvider mock，返回行情和交易日历。"""
-    provider = MagicMock(spec=DataProvider)
-    provider.get_bars.return_value = pl.DataFrame(
-        {
-            "instrument_id": [
-                2_000_001,
-                2_000_001,
-                2_000_002,
-                2_000_002,
-                3_000_001,
-                3_000_001,
-            ],
-            "trade_date": [
-                "2026-01-10",
-                "2026-01-13",
-                "2026-01-10",
-                "2026-01-13",
-                "2026-01-10",
-                "2026-01-13",
-            ],
-            "open": [10.1, 10.6, 19.8, 19.6, 3010.0, 3020.0],
-            "high": [10.6, 10.9, 20.0, 19.9, 3020.0, 3030.0],
-            "low": [10.0, 10.4, 19.4, 19.5, 3000.0, 3010.0],
-            "close": [10.5, 10.8, 19.5, 19.7, 3015.0, 3025.0],
-            "volume": [1100, 1200, 2100, 2200, 1, 1],
-            "amount": [11550.0, 12960.0, 40950.0, 43340.0, 3015.0, 3025.0],
-        }
-    )
-    provider.get_schedule.return_value = pl.DataFrame(
-        {
-            "trade_date": ["2026-01-10", "2026-01-13"],
-        }
-    )
-    return provider
-
-
-class TestStrategySliceBuilder:
-    """catalog-backed 单日 Slice 组装测试。"""
-
-    def test_build_published_slice_returns_single_day_slice(self) -> None:
-        spec = _make_strategy_spec()
-        runtime_builder = MagicMock()
-        runtime_builder.build_published_runtime.return_value = _make_published_runtime(
-            spec,
-            version=2,
-        )
-        builder = StrategySliceBuilder(
-            strategy_runtime_builder=runtime_builder,
-            metadata_service=_make_metadata_service(),
-            data_provider=_make_data_provider(),
-        )
-
-        slice_ = builder.build_published_slice(
-            "momentum-etf",
-            trade_date="2026-01-13",
-            version=2,
-        )
-
-        assert slice_.trade_date == "2026-01-13"
-        assert set(slice_.bars) == {2_000_001, 2_000_002}
-        assert slice_.bars[InstrumentId(2_000_001)].prev_close == 10.5
-        assert slice_.benchmark_close == 3025.0
-        runtime_builder.build_published_runtime.assert_called_once_with(
-            "momentum-etf",
-            2,
-        )
-
-    def test_allows_core_lane_stock_data_by_default(self) -> None:
-        """核心市场 lane 静态为 initial-focus,单日 slice 默认可用。"""
-        spec = _make_strategy_spec(
-            strategy_id="stock-alpha",
-            name="Stock Alpha",
-            template="stock_selection",
-            universe="cn_stock",
-            asset_class="stock",
-        )
-        runtime_builder = MagicMock()
-        runtime_builder.build_published_runtime.return_value = _make_published_runtime(
-            spec,
-            version=1,
-        )
-        data_provider = _make_data_provider()
-        builder = StrategySliceBuilder(
-            strategy_runtime_builder=runtime_builder,
-            metadata_service=_make_metadata_service(),
-            data_provider=data_provider,
-        )
-
-        builder.build_published_slice(
-            "stock-alpha",
-            trade_date="2026-01-13",
-            version=1,
-        )
-
-    def test_allows_experimental_stock_data_when_explicit(self) -> None:
-        """研究场景可显式 opt in 构造股票数据 slice。"""
-        spec = _make_strategy_spec(
-            strategy_id="stock-alpha",
-            name="Stock Alpha",
-            template="stock_selection",
-            universe="cn_stock",
-            asset_class="stock",
-        )
-        runtime_builder = MagicMock()
-        runtime_builder.build_published_runtime.return_value = _make_published_runtime(
-            spec,
-            version=1,
-        )
-        builder = StrategySliceBuilder(
-            strategy_runtime_builder=runtime_builder,
-            metadata_service=_make_metadata_service(),
-            data_provider=_make_data_provider(),
-        )
-
-        slice_ = builder.build_published_slice(
-            "stock-alpha",
-            trade_date="2026-01-13",
-            version=1,
-            allow_experimental_data=True,
-        )
-
-        assert slice_.trade_date == "2026-01-13"
-
-    def test_allows_stock_data_with_explicit_research_opt_in(self) -> None:
-        """显式研究放行后,股票数据可进入运行时。"""
-        spec = _make_strategy_spec(
-            strategy_id="stock-alpha",
-            name="Stock Alpha",
-            template="stock_selection",
-            universe="cn_stock",
-            asset_class="stock",
-            required_datasets=("stock_daily", "adj_factor"),
-        )
-        runtime_builder = MagicMock()
-        runtime_builder.build_published_runtime.return_value = _make_published_runtime(
-            spec,
-            version=1,
-        )
-        builder = StrategySliceBuilder(
-            strategy_runtime_builder=runtime_builder,
-            metadata_service=_make_metadata_service(),
-            data_provider=_make_data_provider(),
-        )
-
-        slice_ = builder.build_published_slice(
-            "stock-alpha",
-            trade_date="2026-01-13",
-            version=1,
-            allow_experimental_data=True,
-        )
-
-        assert slice_.trade_date == "2026-01-13"
-
-    def test_blocks_experimental_required_spec_in_default_runtime(self) -> None:
-        """声明 experimental 数据集（如 cash_flow）的规格不得进入默认运行时。"""
-        spec = _make_strategy_spec(
-            strategy_id="stock-alpha",
-            name="Stock Alpha",
-            template="stock_selection",
-            universe="cn_stock",
-            asset_class="stock",
-            required_datasets=("stock_daily", "adj_factor", "cash_flow"),
-        )
-        runtime_builder = MagicMock()
-        runtime_builder.build_published_runtime.return_value = _make_published_runtime(
-            spec,
-            version=1,
-        )
-        data_provider = _make_data_provider()
-        builder = StrategySliceBuilder(
-            strategy_runtime_builder=runtime_builder,
-            metadata_service=_make_metadata_service(),
-            data_provider=data_provider,
-        )
-
-        with pytest.raises(AppBuilderError, match="cash_flow=experimental"):
-            builder.build_published_slice(
-                "stock-alpha",
-                trade_date="2026-01-13",
-                version=1,
-            )
-
-        data_provider.get_bars.assert_not_called()
-
-    def test_fails_closed_when_universe_resolves_empty(self) -> None:
-        """宇宙成员解析为空（缺失/区间不覆盖/物化残留）时拒绝构造空切片。"""
-        spec = _make_strategy_spec(
-            strategy_id="stock-alpha",
-            name="Stock Alpha",
-            template="stock_selection",
-            universe="csi_a_share",
-            asset_class="stock",
-            required_datasets=("stock_daily",),
-        )
-        runtime_builder = MagicMock()
-        runtime_builder.build_published_runtime.return_value = _make_published_runtime(
-            spec,
-            version=1,
-        )
-        data_provider = _make_data_provider()
-        metadata = _make_metadata_service()
+    metadata = make_metadata(asset_class)
+    if empty:
         metadata.get_universe.return_value = []
+    provider = CatalogProvider()
+    provider.suspended = suspended
+    catalog_runtime_builder(
+        tmp_path,
+        strategy_runtime_builder=runtime,
+        metadata_service=metadata,
+        data_provider=provider,
+        asset_class=asset_class,
+        universe=spec.universe,
+    )
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    builder = StrategySliceBuilder(
+        strategy_runtime_builder=runtime, canonical_data=canonical
+    )
+    return builder, canonical, runtime
+
+
+@pytest.mark.parametrize("asset_class", ["stock", "etf"])
+def test_single_day_reads_published_execution_and_identity(tmp_path, asset_class):
+    builder, canonical, runtime = _published(tmp_path, asset_class=asset_class)
+    bound = canonical.bind(scope_key=f"cn_{asset_class}")
+    slice_ = builder.build_published_slice(
+        "strategy", trade_date="2026-01-13", version=2
+    )
+    assert slice_.data_version_id == bound.version_id
+    assert slice_.trade_date == "2026-01-13"
+    expected = {1_000_001} if asset_class == "stock" else {2_000_001, 2_000_002}
+    assert set(slice_.bars) == expected
+    for bar in slice_.bars.values():
+        assert (bar.close, bar.prev_close, bar.volume) == (10.0, 10.0, 1_000_000.0)
+        assert (bar.limit_up, bar.limit_down) == (11.0, 9.0)
+    assert slice_.benchmark_close == 10.0
+    assert set(slice_.source_snapshot_ids) == {InstrumentId(iid) for iid in expected}
+    runtime.build_published_runtime.assert_called_once_with("strategy", 2)
+
+
+@pytest.mark.parametrize(
+    "scenario", ["missing", "revoked", "window", "source", "empty"]
+)
+def test_single_day_rejects_unavailable_publication(tmp_path, scenario):
+    builder, canonical, runtime = _published(
+        tmp_path,
+        asset_class="stock" if scenario == "empty" else "etf",
+        empty=scenario == "empty",
+    )
+    if scenario == "revoked":
+        canonical.revoke(canonical.bind(scope_key="cn_etf").version_id, "bad source")
+    if scenario == "missing":
         builder = StrategySliceBuilder(
-            strategy_runtime_builder=runtime_builder,
-            metadata_service=metadata,
-            data_provider=data_provider,
+            strategy_runtime_builder=runtime,
+            canonical_data=CanonicalDataService(tmp_path / "missing"),
+        )
+    with pytest.raises((AppBuilderError, ValueError)):
+        builder.build_published_slice(
+            "strategy",
+            trade_date="2027-01-13" if scenario == "window" else "2026-01-13",
+            source="other" if scenario == "source" else "tushare",
         )
 
-        with pytest.raises(AppBuilderError, match="0 成员"):
-            builder.build_published_slice(
-                "stock-alpha",
-                trade_date="2026-01-13",
-                version=1,
-            )
 
-        data_provider.get_bars.assert_not_called()
+def test_single_day_preserves_experimental_gate(tmp_path):
+    builder, _, _ = _published(tmp_path, required_datasets=("cash_flow",))
+    with pytest.raises(AppBuilderError, match="cash_flow=experimental"):
+        builder.build_published_slice("strategy", trade_date="2026-01-13")
+
+
+@pytest.mark.parametrize("revoke", [None, "before", "during"])
+def test_daily_signal_records_publication_and_rechecks_before_persist(tmp_path, revoke):
+    from ditto_application.processes.execution.strategy_input import (
+        StrategyInputAssembler,
+    )
+    from ditto_application.processes.execution.strategy_run_process import (
+        StrategyRunMode,
+        StrategyRunService,
+        StrategyRunServiceConfig,
+    )
+    from ditto_platform.foundation import SQLitePool
+    from ditto_strategy.alpha.pipeline import StrategyPipeline
+    from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+        StrategyArtifactService,
+    )
+    from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+        StrategyRunLifecycleStore,
+    )
+    from ditto_strategy.storage.sqlite.strategy_artifact_store import (
+        SQLiteStrategyArtifactReader,
+        SQLiteStrategyArtifactWriter,
+    )
+    from ditto_strategy.storage.sqlite.strategy_run_store import (
+        SQLiteStrategyRunReader,
+        SQLiteStrategyRunWriter,
+    )
+    from packages.application.tests.integration.test_canonical_backtest_flow import (
+        _HoldHalf,
+    )
+
+    builder, canonical, _ = _published(tmp_path)
+    slice_ = builder.build_published_slice("strategy", trade_date="2026-01-13")
+    version_id = slice_.data_version_id
+    assert version_id is not None
+    pool = SQLitePool(str(tmp_path / "runs.sqlite"))
+    try:
+        writer = SQLiteStrategyArtifactWriter(pool)
+        writer.init_schema()
+        artifacts = StrategyArtifactService(SQLiteStrategyArtifactReader(pool), writer)
+        run_writer = SQLiteStrategyRunWriter(pool)
+        run_writer.init_schema()
+        runs = StrategyRunLifecycleStore(SQLiteStrategyRunReader(pool), run_writer)
+        if revoke == "before":
+            canonical.revoke(version_id, "incorrect source")
+        service = StrategyRunService(
+            StrategyRunServiceConfig(
+                strategy_id="strategy",
+                run_id="daily",
+                mode=StrategyRunMode.RECOMMENDATION,
+            ),
+            StrategyPipeline(
+                (
+                    _HoldHalf(
+                        (lambda: canonical.revoke(version_id, "incorrect source"))
+                        if revoke == "during"
+                        else None
+                    ),
+                )
+            ),
+            StrategyInputAssembler(strategy_id="strategy"),
+            canonical_data=canonical,
+            artifact_service=artifacts,
+            run_service=runs,
+        )
+        if revoke is None:
+            result = service.run(slice_.trade_date, slice_)
+            assert result.target.positions == {2_000_001: 0.5, 2_000_002: 0.5}
+            assert result.data_version_id == version_id
+            signal = artifacts.get_artifact("signal-daily-2026-01-13")
+            assert signal is not None
+            assert signal.metadata["data_version_id"] == version_id
+            run = runs.get_run("daily")
+            assert run is not None
+            assert run.status == "completed"
+        else:
+            with pytest.raises(ValueError, match="revoked: incorrect source"):
+                service.run(slice_.trade_date, slice_)
+            assert artifacts.get_artifact("signal-daily-2026-01-13") is None
+            run = runs.get_run("daily")
+            assert run is not None
+            assert run.status == "failed"
+    finally:
+        pool.close()
+
+
+def test_suspended_marks_remain_visible_but_do_not_become_new_signals(tmp_path):
+    from ditto_application.processes.execution.strategy_input import (
+        StrategyInputAssembler,
+    )
+
+    builder, _, _ = _published(tmp_path, asset_class="stock", suspended=True)
+    slice_ = builder.build_published_slice("strategy", trade_date="2026-01-13")
+    assert slice_.bars[InstrumentId(1_000_001)].is_suspended
+    assert slice_.eligible_ids == frozenset()
+    bundle = StrategyInputAssembler().assemble(slice_.trade_date, slice_)
+    assert bundle.instruments.is_empty()
+    assert bundle.market_data.is_empty()
+    assert bundle.signal_values is not None
+    assert bundle.signal_values.is_empty()

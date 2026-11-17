@@ -15,8 +15,10 @@ from enum import StrEnum
 from math import isfinite
 from typing import Protocol
 
+import orjson
 from ditto_backtest.data_feed import Slice
 from ditto_backtest.statistics import BacktestReport
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
@@ -116,6 +118,7 @@ class StrategyRunResult:
     factor_values: dict[int, dict[str, float]] = field(default_factory=dict)
     risk_flags: tuple[str, ...] = ()
     risk_locked_instruments: tuple[int, ...] = ()
+    data_version_id: str | None = None
 
 
 def _factor_evidence(
@@ -188,12 +191,14 @@ class StrategyRunService:
         *,
         artifact_service: StrategyArtifactService | None = None,
         run_service: RunLifecycleService | None = None,
+        canonical_data: CanonicalDataService | None = None,
     ) -> None:
         self._config = config
         self._pipeline = pipeline
         self._assembler = assembler
         self._artifact_service = artifact_service
         self._run_service = run_service
+        self._canonical_data = canonical_data
 
     @property
     def mode(self) -> StrategyRunMode:
@@ -223,6 +228,12 @@ class StrategyRunService:
                     strategy_version=self._config.strategy_version,
                     mode=str(self._config.mode),
                     parent_run_id="",
+                    config_json=orjson.dumps(
+                        {
+                            "trade_date": trade_date,
+                            "data_version_id": slice_.data_version_id,
+                        }
+                    ).decode(),
                 )
             run_svc.mark_running(run_id)
 
@@ -243,11 +254,13 @@ class StrategyRunService:
         if self._config.spec is not None:
             self._validate_params(self._config.spec)
 
+        self._validate_publication(slice_)
         input_bundle = self._assembler.assemble(trade_date, slice_, run_id=run_id)
 
         context = StrategyContext()
         target = self._pipeline.run(context, input_bundle)
         factor_ids, factor_values = _factor_evidence(input_bundle, target)
+        self._validate_publication(slice_)
 
         result = StrategyRunResult(
             run_id=run_id,
@@ -255,6 +268,7 @@ class StrategyRunService:
             strategy_id=self._config.strategy_id,
             target=target,
             mode=self._config.mode,
+            data_version_id=slice_.data_version_id,
             factor_ids=factor_ids,
             factor_values=factor_values,
             risk_flags=tuple(
@@ -277,13 +291,20 @@ class StrategyRunService:
         )
 
         if self._config.mode == StrategyRunMode.RECOMMENDATION:
-            self._persist_signal(run_id, trade_date, target)
+            self._persist_signal(run_id, trade_date, target, slice_.data_version_id)
 
         run_svc = self._run_service if self._config.manage_run_lifecycle else None
         if run_svc is not None:
             run_svc.mark_completed(run_id)
 
         return result
+
+    def _validate_publication(self, slice_: Slice) -> None:
+        if slice_.data_version_id is None:
+            return
+        if self._canonical_data is None:
+            raise AppProcessError("canonical publication validation is not configured")
+        self._canonical_data.assert_usable(slice_.data_version_id)
 
     def _resolve_run_id(self) -> str:
         """在运行前固化真实 run_id。"""
@@ -306,6 +327,7 @@ class StrategyRunService:
         run_id: str,
         trade_date: str,
         target: TargetPortfolio,
+        data_version_id: str | None,
     ) -> None:
         """持久化信号到 StrategyArtifactService。"""
         if self._artifact_service is None:
@@ -320,6 +342,7 @@ class StrategyRunService:
                 "trade_date": trade_date,
                 "positions": dict(target.positions),
                 "cash_target": target.cash_target,
+                "data_version_id": data_version_id,
             },
             created_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         )

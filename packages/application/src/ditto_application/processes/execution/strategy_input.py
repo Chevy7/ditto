@@ -242,13 +242,13 @@ class StrategyInputAssembler:
             包含标的列表、市场数据、信号值的 StrategyInputBundle
 
         """
-        instrument_ids = list(slice_.bars.keys())
+        instrument_ids = list(slice_.strategy_bars)
         instruments = pl.DataFrame({"instrument_id": instrument_ids})
 
         market_rows: list[dict[str, object]] = []
         signal_rows: list[dict[str, object]] = []
 
-        for iid, bar in slice_.bars.items():
+        for iid, bar in slice_.strategy_bars.items():
             market_rows.append(
                 {
                     "instrument_id": iid,

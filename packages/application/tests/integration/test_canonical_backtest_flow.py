@@ -8,6 +8,7 @@ import polars as pl
 import pytest
 from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.service_factory import BacktestRuntimeBuilder
+from ditto_application.builders.slice_builder import StrategySliceBuilder
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
@@ -253,6 +254,16 @@ def _assert_public_replay_keeps_version(
     assert saved.metadata["data_version_id"] == version_id
 
 
+def _assert_daily_matches_backtest(builder, canonical, spec, version_id, runtime):
+    daily = StrategySliceBuilder(
+        strategy_runtime_builder=builder, canonical_data=canonical
+    ).build_published_slice(
+        spec.strategy_id, trade_date="2014-10-17", data_version_id=version_id
+    )
+    assert daily.data_version_id == version_id
+    assert daily.bars == runtime.data_feed.get_slice("2014-10-17").bars
+
+
 @pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize(
@@ -391,8 +402,10 @@ def test_publication_real_trades_and_restart(tmp_path, historical, benchmark, re
                 with pytest.raises(AppBuilderError, match="revoked: incorrect source"):
                     service.run()
                 return
-            report = service.run()
-            reports.append(report)
+            _assert_daily_matches_backtest(
+                builder, canonical, spec, version_id, runtime
+            )
+            reports.append(service.run())
             if run_id == "first":
                 _publish_corrected_prices(canonical, version_id)
             evidence = artifacts.get_artifact(f"{run_id}:historical_inputs")

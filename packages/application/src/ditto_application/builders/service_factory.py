@@ -1169,6 +1169,7 @@ class StrategyServiceFactory:
         services: BacktestServiceOptions,
         runtime_builder: StrategyRuntimeBuilder | None = None,
         backtest_runtime_builder: BacktestRuntimeBuilder | None = None,
+        canonical_data: CanonicalDataService | None = None,
     ) -> None:
         if (
             services.audit_service is None
@@ -1184,6 +1185,7 @@ class StrategyServiceFactory:
         self._evidence_layout = services.evidence_layout
         self._runtime_builder = runtime_builder
         self._backtest_runtime_builder = backtest_runtime_builder
+        self._canonical_data = canonical_data
         self._lineage_recorder = services.lineage_recorder
         self._checkpoint_writer = services.checkpoint_writer
 
@@ -1200,6 +1202,7 @@ class StrategyServiceFactory:
             config=config,
             pipeline=pipeline,
             assembler=resolved_assembler,
+            canonical_data=self._canonical_data,
             artifact_service=self._artifact_service,
             run_service=self._run_service,
         )

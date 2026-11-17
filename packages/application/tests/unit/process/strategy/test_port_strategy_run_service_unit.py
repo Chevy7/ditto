@@ -307,6 +307,7 @@ class TestRecommendationMode:
             strategy_version="2026.03",
             mode="recommendation",
             parent_run_id="",
+            config_json='{"trade_date":"2026-01-15","data_version_id":null}',
         )
         mock_run_service.mark_running.assert_called_once_with("run-001")
         mock_run_service.mark_completed.assert_called_once_with("run-001")
@@ -394,6 +395,7 @@ class TestRecommendationMode:
             strategy_version="",
             mode="recommendation",
             parent_run_id="",
+            config_json='{"trade_date":"2026-01-15","data_version_id":null}',
         )
         mock_run_service.mark_running.assert_called_once_with("run-001")
         mock_run_service.mark_failed.assert_called_once_with(

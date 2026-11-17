@@ -197,14 +197,12 @@ class AppBuilderFactory(Provider):
     def strategy_slice_builder(
         self,
         runtime_builder: StrategyRuntimeBuilder,
-        metadata_service: MetadataService,
-        data_provider: ServiceBackedDataProvider,
+        canonical_data: CanonicalDataService,
     ) -> StrategySliceBuilder:
         """策略切片构建器."""
         return StrategySliceBuilder(
             strategy_runtime_builder=runtime_builder,
-            metadata_service=metadata_service,
-            data_provider=data_provider,
+            canonical_data=canonical_data,
         )
 
     @provide
@@ -233,12 +231,14 @@ class AppBuilderFactory(Provider):
         services: BacktestServiceOptions,
         runtime_builder: StrategyRuntimeBuilder,
         backtest_runtime_builder: BacktestRuntimeBuilder,
+        canonical_data: CanonicalDataService,
     ) -> StrategyServiceFactory:
         """策略服务工厂."""
         return StrategyServiceFactory(
             services=services,
             runtime_builder=runtime_builder,
             backtest_runtime_builder=backtest_runtime_builder,
+            canonical_data=canonical_data,
         )
 
     @provide

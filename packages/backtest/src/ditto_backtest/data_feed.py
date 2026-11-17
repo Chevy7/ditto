@@ -113,6 +113,7 @@ class Slice:
     benchmark_close: float | None = None
     source_snapshot_ids: dict[InstrumentId, str] = field(default_factory=dict)
     eligible_ids: frozenset[InstrumentId] | None = None
+    data_version_id: str | None = None
 
     @property
     def strategy_bars(self) -> dict[InstrumentId, _MarketSnapshot]:
