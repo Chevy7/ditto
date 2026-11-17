@@ -145,11 +145,11 @@ class TestCompileAndValidate:
 
         compiled_expr = result.expressions[0]
         # expr 必须是 pl.Expr 实例，且可以在 DataFrame 上执行
-        assert isinstance(compiled_expr.expr, pl.Expr)
+        assert isinstance(compiled_expr.steps[-1], pl.Expr)
 
         # 验证 expr 可以在真实 DataFrame 上求值
         df = pl.DataFrame({"close": [1.0, 2.0, 3.0]})
-        computed = df.select(compiled_expr.expr.alias("result"))
+        computed = df.select(compiled_expr.steps[-1].alias("result"))
         assert "result" in computed.columns
         assert computed.height == 3
 
@@ -164,7 +164,7 @@ class TestCompileAndValidate:
             expressions=("close",),
             weights=(1.0,),
         )
-        expression = compiled.expressions[0].expr
+        expression = compiled.expressions[0].steps[-1]
         before = expression.meta.serialize()
         object.__setattr__(
             expression,
@@ -274,7 +274,7 @@ class TestCompileAndValidate:
         mock_compiled = CompiledDerivedExpression(
             derived_id="mock_signal_0",
             version=1,
-            expr=pl.col("close"),
+            steps=(pl.col("close"),),
             analysis=Analysis(
                 dependencies=("close",),
                 operator_names=(),
@@ -702,3 +702,45 @@ class TestFactorIdResolution:
         bridge = FactorBridge(factor_registry={})
         assert bridge._resolve_expression("quality_roe") == "quality_roe"
         assert bridge._resolve_expression("close") == "close"
+
+
+def test_nested_window_program_executes_and_hashes_every_step():
+    bridge = FactorBridge()
+    compiled = bridge.compile_and_validate(
+        expressions=("cs_zscore(ts_mean(close, 2))",), weights=(1.0,)
+    )
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1] * 4 + [2] * 4 + [3] * 4,
+            "trade_date": [1, 2, 3, 4] * 3,
+            "close": [
+                10.0,
+                12.0,
+                15.0,
+                20.0,
+                100.0,
+                120.0,
+                150.0,
+                200.0,
+                50.0,
+                60.0,
+                75.0,
+                100.0,
+            ],
+        }
+    )
+    before = compiled_expressions_execution_hash(compiled)
+    result = bridge.compute_signals(frame, compiled).sort("instrument_id")
+    assert result["signal_value"].to_list() == pytest.approx([1 / 3, 1.0, 2 / 3])
+    program = compiled.expressions[0]
+    assert len(program.steps) == 2
+    name = program.steps[0].meta.output_name()
+    modified = replace(program, steps=(pl.lit(99.0).alias(name), *program.steps[1:]))
+    modified_bundle = replace(compiled, expressions=(modified,))
+    assert compiled_expressions_execution_hash(modified_bundle) != before
+    assert bridge.compute_signals(frame, modified_bundle)[
+        "signal_value"
+    ].to_list() == pytest.approx([2 / 3] * 3)
+    assert not any(
+        column.startswith("__ditto_expr_") for column in program.evaluate(frame).columns
+    )

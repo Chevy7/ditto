@@ -161,6 +161,19 @@ def _require_exact_dataclass_state(value: object, *, reason: str) -> None:
         )
 
 
+def _require_exact_polars_program_state(steps: object) -> None:
+    if type(steps) is not tuple or not steps:
+        raise AppProcessError(
+            "compiled expression has invalid steps",
+            details={
+                "code": "REPRODUCIBILITY_FAILED",
+                "reason": "compiled_factor_expression_state_drift",
+            },
+        )
+    for step in cast(tuple[object, ...], steps):
+        _require_exact_polars_expression_state(step)
+
+
 def _require_exact_polars_expression_state(expression: object) -> pl.Expr:
     if type(expression) is not pl.Expr:
         raise AppProcessError(
@@ -302,9 +315,9 @@ def compiled_expressions_execution_hash(
                         "reason": "compiled_factor_expression_state_drift",
                     },
                 )
-            polars_expression = _require_exact_polars_expression_state(expression.expr)
+            _require_exact_polars_program_state(expression.steps)
             try:
-                serialized = polars_expression.meta.serialize()
+                serialized = expression.serialize()
             except (AttributeError, TypeError, ValueError, pl.exceptions.PolarsError):
                 raise AppProcessError(
                     "compiled factor expression cannot be serialized",
@@ -602,14 +615,25 @@ class FactorBridge:
             return pl.DataFrame(schema=schema)
 
         # Step 1: 计算各因子列
-        factor_columns: list[str] = []
-        factor_exprs: list[pl.Expr] = []
-        for i, compiled_expr in enumerate(compiled.expressions):
-            col_name = factor_value_column(i)
-            factor_columns.append(col_name)
-            factor_exprs.append(pl.Expr.alias(compiled_expr.expr, col_name))
-
-        enriched = df.with_columns(factor_exprs)
+        factor_columns = [
+            factor_value_column(i) for i in range(len(compiled.expressions))
+        ]
+        if all(len(expression.steps) == 1 for expression in compiled.expressions):
+            enriched = df.with_columns(
+                [
+                    expression.steps[0].alias(name)
+                    for name, expression in zip(
+                        factor_columns, compiled.expressions, strict=True
+                    )
+                ]
+            )
+        else:
+            # ponytail: mixed windows run sequentially; fuse only after profiling.
+            enriched = df
+            for name, expression in zip(
+                factor_columns, compiled.expressions, strict=True
+            ):
+                enriched = expression.evaluate(enriched, name)
         # A finite frozen input can still produce NaN/Inf (for example PE when
         # earnings per share is zero).  Such values are undefined factor
         # observations, not rankable extremes, so normalize them to null before

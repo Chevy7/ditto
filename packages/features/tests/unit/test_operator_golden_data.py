@@ -138,7 +138,7 @@ def _eval_expr(
     )
     compiled = _COMPILER.compile(spec)
     return df.sort(["instrument_id", "trade_date"]).with_columns(
-        compiled.expr.alias(col_name),
+        compiled.steps[-1].alias(col_name),
     )
 
 

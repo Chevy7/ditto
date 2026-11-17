@@ -1541,7 +1541,7 @@ class TestBuildFactorAwareBundleBuilder:
         compiled_expr = CompiledDerivedExpression(
             derived_id="signal_0",
             version=1,
-            expr=pl.col("close"),
+            steps=(pl.col("close"),),
             analysis=Analysis(
                 dependencies=("close",),
                 operator_names=(),
@@ -1614,7 +1614,7 @@ class TestBuildFactorAwareBundleBuilder:
         compiled_expr = CompiledDerivedExpression(
             derived_id="signal_0",
             version=1,
-            expr=pl.col("close"),
+            steps=(pl.col("close"),),
             analysis=Analysis(
                 dependencies=("close",),
                 operator_names=(),
@@ -1697,7 +1697,7 @@ class TestBuildFactorAwareBundleBuilder:
         compiled_expr = CompiledDerivedExpression(
             derived_id="signal_0",
             version=1,
-            expr=pl.col("nonexistent_column"),
+            steps=(pl.col("nonexistent_column"),),
             analysis=Analysis(
                 dependencies=("nonexistent_column",),
                 operator_names=(),
@@ -1782,7 +1782,7 @@ class TestBuildFactorAwareBundleBuilder:
         compiled_expr_61 = CompiledDerivedExpression(
             derived_id="signal_0",
             version=1,
-            expr=pl.col("close"),
+            steps=(pl.col("close"),),
             analysis=Analysis(
                 dependencies=("close",),
                 operator_names=("ts_mean",),
@@ -1804,7 +1804,7 @@ class TestBuildFactorAwareBundleBuilder:
         compiled_expr_21 = CompiledDerivedExpression(
             derived_id="signal_1",
             version=1,
-            expr=pl.col("volume"),
+            steps=(pl.col("volume"),),
             analysis=Analysis(
                 dependencies=("volume",),
                 operator_names=("ts_std",),

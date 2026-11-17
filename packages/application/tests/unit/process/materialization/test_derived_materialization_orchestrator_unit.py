@@ -17,9 +17,6 @@ from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
     RuntimeDerivedInputProvider,
 )
-from ditto_application.processes.materialization.source_snapshot_resolver import (
-    SourceSnapshotProvenance,
-)
 from ditto_application.processes.materialization.types import (
     DerivedInput,
     InMemoryDerivedInputProvider,
@@ -50,6 +47,9 @@ from ditto_features.materialization.models import (
     DerivedRunStatus,
     DerivedRunTrigger,
     DerivedVersionStatus,
+)
+from ditto_features.materialization.provenance import (
+    SourceSnapshotProvenance,
 )
 from ditto_features.materialization.publication import CompatibilityManifest
 from ditto_features.models.derived import (
@@ -106,7 +106,7 @@ def _compiled_expression(spec: DerivedSpec) -> CompiledDerivedExpression:
     return CompiledDerivedExpression(
         derived_id=spec.id,
         version=spec.version,
-        expr=pl.col("close"),
+        steps=(pl.col("close"),),
         analysis=Analysis(
             dependencies=("market.close",),
             operator_names=("identity",),
@@ -2333,3 +2333,148 @@ def test_valid_manifest_from_another_run_cannot_hide_revoked_source(
     )
     with pytest.raises(ValueError, match="identity"):
         reader.read_publication(request.derived_id, 1)
+
+
+@pytest.mark.parametrize(
+    "operator",
+    [
+        "cs_rank",
+        "group_rank",
+        "cs_zscore",
+        "group_zscore",
+        "cs_scale",
+        "cs_demean",
+        "cs_winsorize",
+    ],
+)
+def test_nested_cross_section_uses_complete_history_before_grouping(
+    sqlite_client, tmp_path, operator
+):
+    days = [date(2026, 1, d) for d in (2, 5, 6, 7)]
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1] * 4 + [2] * 4 + [3] * 4,
+            "trade_date": days * 3,
+            "close": [
+                10.0,
+                12.0,
+                15.0,
+                20.0,
+                100.0,
+                120.0,
+                150.0,
+                200.0,
+                50.0,
+                60.0,
+                75.0,
+                100.0,
+            ],
+            "volume": [1.0] * 12,
+        }
+    )
+    membership = [
+        {
+            "instrument_id": iid,
+            "effective_from": "2026-01-06" if iid == 2 else "2026-01-02",
+            "effective_to": None,
+        }
+        for iid in (1, 2, 3)
+    ]
+    group_arg = ", market.volume" if operator.startswith("group_") else ""
+    service, reader, _canonical, _catalog, _writer, request, _frame = (
+        _canonical_materializer(
+            sqlite_client,
+            tmp_path,
+            f"{operator}(ts_mean(market.close, 2){group_arg})",
+            frame=frame,
+            membership=membership,
+        )
+    )
+    result = service.materialize(request)
+    output = reader.read_run_frame(request.derived_id, 1, result.run_id).sort(
+        ["instrument_id", "trade_date"]
+    )
+    expected = frame.with_columns(
+        pl.col("close").shift(1).rolling_mean(2).over("instrument_id").alias("history")
+    ).filter(
+        (pl.col("instrument_id") != 2) | (pl.col("trade_date") >= date(2026, 1, 6))
+    )
+    value = pl.col("history")
+    mean, std = value.mean().over("trade_date"), value.std().over("trade_date")
+    reference = {
+        "cs_rank": value.rank(method="ordinal").over("trade_date")
+        / pl.len().over("trade_date"),
+        "group_rank": value.rank(method="ordinal").over(["trade_date", "volume"])
+        / pl.len().over(["trade_date", "volume"]),
+        "cs_zscore": (value - mean) / std,
+        "group_zscore": (value - value.mean().over(["trade_date", "volume"]))
+        / value.std().over(["trade_date", "volume"]),
+        "cs_scale": value / value.abs().sum().over("trade_date"),
+        "cs_demean": value - mean,
+        "cs_winsorize": value.clip(mean - 3 * std, mean + 3 * std),
+    }[operator]
+    expected = expected.with_columns(reference.alias("value")).sort(
+        ["instrument_id", "trade_date"]
+    )
+    assert output["value"].to_list() == pytest.approx(expected["value"].to_list())
+
+
+@pytest.mark.parametrize("tamper", ["canonical_id", "source_collection"])
+def test_aggregate_source_proves_its_canonical_identity(
+    sqlite_client, tmp_path, tamper
+):
+    service, _reader, canonical, catalog, _writer, request, frame = (
+        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    )
+    assert request.source_snapshot_id is not None
+    original = request.source_snapshot_id.removeprefix("canonical:")
+    corrected = publish_market_inputs(
+        canonical,
+        {"stock_daily": frame.with_columns((pl.col("close") + 100).alias("close"))},
+    )
+    service.materialize(replace(request, source_snapshot_id=f"canonical:{corrected}"))
+    spec = DerivedSpec(
+        id="factor.child",
+        version=1,
+        role=DerivedRole.FACTOR,
+        materialization_profile=MaterializationProfile.SERIES,
+        expression="@factor.canonical + 1",
+        universe_id="equities",
+    )
+    _seed_spec(catalog, spec)
+    result = service.materialize(
+        replace(
+            request, derived_id=spec.id, source_snapshot_id=f"canonical:{corrected}"
+        )
+    )
+    path = (
+        tmp_path / catalog.list_partitions(spec.id, 1, result.run_id)[0].partition_path
+    )
+    metadata_path = path.with_name("artifact_metadata.json")
+    payload = orjson.loads(metadata_path.read_bytes())
+    manifest = payload["publication"]["compatibility_manifest"]
+    manifest["data_version_id"] = original
+    if tamper == "source_collection":
+        sources = sorted(
+            original if item == corrected else item.replace(corrected, original)
+            for item in manifest["source_snapshot_ids"]
+        )
+        manifest["source_snapshot_ids"] = sources
+        payload["input_snapshots"] = sources
+    digest = sha256(
+        orjson.dumps(
+            {key: value for key, value in manifest.items() if key != "manifest_hash"},
+            option=orjson.OPT_SORT_KEYS,
+        )
+    ).hexdigest()
+    manifest["manifest_hash"] = digest
+    payload["publication"]["manifest_hash"] = digest
+    metadata_path.write_bytes(orjson.dumps(payload))
+    canonical.revoke(corrected, "actual upstream source withdrawn")
+    reader = DerivedArtifactReader(
+        catalog_service=catalog,
+        artifact_root=tmp_path,
+        check_input_version=canonical.bind,
+    )
+    with pytest.raises(ValueError, match="identity"):
+        reader.read_publication(spec.id, 1)

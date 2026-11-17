@@ -48,40 +48,11 @@ def compile_cross_section(
 def _compile_rank(
     argument: pl.Expr, group_keys: list[pl.Expr], eligible: pl.Expr | None = None
 ) -> pl.Expr:
-    """
-    Rank values within each time grain without nesting window expressions.
-
-    Polars evaluates an outer ``over(time_keys)`` wrapped around an argument that
-    already contains ``over(entity_keys)`` as all-null.  Ranking the composite
-    ``(time_keys, value, row_position)`` globally and subtracting the first
-    non-null rank of the time group is algebraically equivalent to an ordinal
-    rank within that group, while keeping a nested time-series argument outside
-    another window.  The row position makes Polars' ordinal tie ordering explicit.
-    """
-    time_fields = [
-        key.alias(f"__ditto_cs_group_{index}") for index, key in enumerate(group_keys)
-    ]
-    present = argument.is_not_null()
-    group_key = pl.when(present).then(pl.struct(time_fields)).otherwise(None)
-    row_position = pl.int_range(pl.len(), dtype=pl.UInt32).alias(
-        "__ditto_cs_row_position"
+    """Rank an already evaluated argument within its current groups."""
+    group_size = (eligible.sum() if eligible is not None else pl.len()).over(group_keys)
+    return (
+        argument.rank(method="ordinal").over(group_keys).cast(pl.Float64) / group_size
     )
-    ranked_key = (
-        pl.when(present)
-        .then(
-            pl.struct([*time_fields, argument.alias("__ditto_cs_value"), row_position])
-        )
-        .otherwise(None)
-    )
-    group_start = group_key.rank(method="min").cast(pl.Float64)
-    global_rank = ranked_key.rank(method="ordinal").cast(pl.Float64)
-    within_group_rank = global_rank - group_start + 1.0
-    group_size = (
-        (eligible.sum() if eligible is not None else pl.len())
-        .over(group_keys)
-        .cast(pl.Float64)
-    )
-    return within_group_rank / group_size
 
 
 def _compile_cs_winsorize(

@@ -126,7 +126,7 @@ def _require_compiled_expression_parity(
     if type(expression) is not CompiledDerivedExpression:
         raise _error("compiled_factor_runtime_drift")
     try:
-        serialized = expression.expr.meta.serialize()
+        serialized = expression.serialize()
     except (AttributeError, TypeError, ValueError, pl.exceptions.PolarsError):
         raise _error("compiled_factor_serialization_unavailable") from None
     if type(serialized) is not bytes:

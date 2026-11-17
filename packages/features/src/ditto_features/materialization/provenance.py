@@ -1,4 +1,4 @@
-"""Source snapshot provenance resolution for derived materialization."""
+"""Canonical source-set identity for derived publication and consumption."""
 
 from __future__ import annotations
 

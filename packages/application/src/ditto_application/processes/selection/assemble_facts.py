@@ -784,9 +784,7 @@ class AssembleSelectionFacts:
                         "factor_id": node.factor_id,
                     },
                 )
-            evaluation = evaluation.with_columns(
-                node.compiled.expr.alias(node.factor_id)
-            )
+            evaluation = node.compiled.evaluate(evaluation, node.factor_id)
         return evaluation, tickers
 
     def _validate_bar_schema(

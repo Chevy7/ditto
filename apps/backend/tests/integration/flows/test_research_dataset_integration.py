@@ -1063,8 +1063,9 @@ def test_export_refuses_corrupt_or_forged_snapshot(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("fmt", ["csv", "sqlite"])
+@pytest.mark.parametrize("failure_stage", ["data", "manifest"])
 def test_export_publish_failure_recovers(
-    export_snapshot, research_state: Path, monkeypatch, fmt: str
+    export_snapshot, research_state: Path, monkeypatch, fmt: str, failure_stage: str
 ) -> None:
     import os
 
@@ -1076,8 +1077,14 @@ def test_export_publish_failure_recovers(
         command.export(export_snapshot, "csv", old_path)
         old = old_path.read_bytes()
 
+        failure_path = (
+            path
+            if failure_stage == "data"
+            else path.with_name(path.name + ".manifest.json")
+        )
+
         def fail_data(source, destination, **kwargs):
-            if Path(destination) == path:
+            if Path(destination) == failure_path:
                 raise OSError("simulated disk failure")
             return original(source, destination, **kwargs)
 
@@ -1085,7 +1092,8 @@ def test_export_publish_failure_recovers(
             patch.setattr(os, "link", fail_data)
             with pytest.raises(OSError, match="simulated disk failure"):
                 command.export(export_snapshot, fmt, path)
-        assert not path.exists()
+        assert path.exists() == (failure_stage == "manifest")
+        assert not path.with_name(path.name + ".manifest.json").exists()
         assert old_path.read_bytes() == old
         assert not list(path.parent.glob(".*.tmp"))
         receipt = command.export(export_snapshot, fmt, path)
@@ -1590,3 +1598,28 @@ def test_research_rejects_incomplete_published_calendar(research_state):
         _invoke_research_build_flow(
             dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
         )
+
+
+def test_export_revoked_after_data_write_has_no_completion_marker(
+    export_snapshot, research_state, monkeypatch
+):
+    with closing(_make_test_container()) as container:
+        artifacts = container.get(ResearchArtifactService)
+        canonical = container.get(CanonicalDataService)
+        publish = artifacts.publish_immutable_artifact
+
+        def revoke_after_data(path, payload):
+            result = publish(path, payload)
+            if path == "exports/interrupted.csv":
+                canonical.revoke(
+                    str(export_snapshot.resolved_inputs[0]["data_version_id"]),
+                    "withdrawn after data write",
+                )
+            return result
+
+        monkeypatch.setattr(artifacts, "publish_immutable_artifact", revoke_after_data)
+        with pytest.raises(ValueError, match="revoked"):
+            container.get(ResearchDatasetExport).export(
+                export_snapshot, "csv", Path("exports/interrupted.csv")
+            )
+    assert not (research_state / "exports/interrupted.csv.manifest.json").exists()

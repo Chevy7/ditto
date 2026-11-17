@@ -119,7 +119,7 @@ class TestCompileCacheKeyBeforeCompile:
         assert isinstance(result, CompiledDerivedExpression)
         assert result.derived_id == spec.id
         assert result.version == spec.version
-        assert isinstance(result.expr, pl.Expr)
+        assert isinstance(result.steps[-1], pl.Expr)
         # L1 populated
         assert len(service._memory_cache) == 1
         # L2 persisted
@@ -181,7 +181,7 @@ class TestL2SQLiteReadPath:
         assert isinstance(second, CompiledDerivedExpression)
         assert second.derived_id == spec.id
         assert second.version == spec.version
-        assert isinstance(second.expr, pl.Expr)
+        assert isinstance(second.steps[-1], pl.Expr)
         assert second.compile_identity.cache_key == original_cache_key
         # L1 should be populated after L2 hit
         assert len(service2._memory_cache) == 1

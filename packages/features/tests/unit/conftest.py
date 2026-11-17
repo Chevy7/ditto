@@ -29,6 +29,7 @@ from ditto_features.expression.ast import (
     StringNode,
 )
 from ditto_features.expression.codegen import compile_expression
+from ditto_features.expression.contracts import evaluate_expression_steps
 from ditto_features.expression.diagnostics import SourcePosition, Span
 
 ENTITY_KEYS: tuple[str, ...] = ("instrument_id",)
@@ -68,12 +69,12 @@ def _call_node(name: str, *arguments: ExpressionNode) -> CallNode:
     return CallNode(name=name, arguments=tuple(arguments), span=_ZERO_SPAN)
 
 
-def _compile_call(name: str, *arguments: ExpressionNode) -> pl.Expr:
+def _compile_call(name: str, *arguments: ExpressionNode) -> tuple[pl.Expr, ...]:
     node = CallNode(name=name, arguments=tuple(arguments), span=_ZERO_SPAN)
     return compile_expression(node, _spec(), source=f"{name}(...)")
 
 
-def _compile(node: ExpressionNode) -> pl.Expr:
+def _compile(node: ExpressionNode) -> tuple[pl.Expr, ...]:
     """Compile an arbitrary (possibly nested) AST node via the codegen engine."""
     return compile_expression(node, _spec(), source="crosscheck")
 
@@ -81,7 +82,7 @@ def _compile(node: ExpressionNode) -> pl.Expr:
 def _assert_expr_matches_reference(
     df: pl.DataFrame,
     *,
-    engine: pl.Expr,
+    engine: pl.Expr | tuple[pl.Expr, ...],
     reference: pl.Expr,
     column: str = "_cmp",
 ) -> None:
@@ -91,7 +92,11 @@ def _assert_expr_matches_reference(
     rounding (relative + absolute tolerance). Row-level divergence is reported
     with its index so PIT / window-edge leaks point at the offender.
     """
-    engine_vals = df.select(engine.alias(column)).to_series().to_list()
+    engine_vals = (
+        evaluate_expression_steps(df, engine, output=column)[column].to_list()
+        if isinstance(engine, tuple)
+        else df.select(engine.alias(column)).to_series().to_list()
+    )
     reference_vals = df.select(reference.alias(column)).to_series().to_list()
     assert len(engine_vals) == len(reference_vals)
     for index, (engine_val, reference_val) in enumerate(

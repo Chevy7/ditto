@@ -5,6 +5,7 @@ from __future__ import annotations
 import operator
 from collections.abc import Callable
 from dataclasses import dataclass
+from hashlib import sha256
 
 import polars as pl
 
@@ -37,6 +38,8 @@ class _CodegenContext:
     source: str
     entity_keys: list[str]
     time_keys: list[str]
+    steps: list[pl.Expr]
+    temporary_prefix: str
     membership_column: str | None = None
 
 
@@ -62,15 +65,19 @@ def compile_expression(
     *,
     source: str,
     membership_column: str | None = None,
-) -> pl.Expr:
-    """Compile an AST into a Polars expression."""
+) -> tuple[pl.Expr, ...]:
+    """Compile a native sequence, staging nested windows before their parents."""
     context = _CodegenContext(
         source=source,
         entity_keys=list(spec.entity_keys),
         time_keys=list(spec.effective_time_keys),
         membership_column=membership_column,
+        steps=[],
+        temporary_prefix="__ditto_expr_"
+        + sha256(f"{spec.id}:{spec.version}:{source}".encode()).hexdigest()[:16],
     )
-    return _build_expression(expression, context)
+    result = _build_expression(expression, context)
+    return (*context.steps, result)
 
 
 def _build_expression(node: ExpressionNode, context: _CodegenContext) -> pl.Expr:
@@ -154,9 +161,17 @@ def _compile_call_node(node: CallNode, context: _CodegenContext) -> pl.Expr:
         source=context.source,
         span=node.span,
     )
-    compiled_args = tuple(
-        _build_expression(argument, context) for argument in node.arguments
-    )
+    arguments: list[pl.Expr] = []
+    for argument in node.arguments:
+        compiled = _build_expression(argument, context)
+        if node.name.startswith(("ts_", "cs_", "group_")) and _contains_window(
+            argument
+        ):
+            name = f"{context.temporary_prefix}_{len(context.steps)}"
+            context.steps.append(compiled.alias(name))
+            compiled = pl.col(name)
+        arguments.append(compiled)
+    compiled_args = tuple(arguments)
     eligible = pl.col(context.membership_column) if context.membership_column else None
     return compile_call(
         node=node,
@@ -166,6 +181,20 @@ def _compile_call_node(node: CallNode, context: _CodegenContext) -> pl.Expr:
         time_keys=context.time_keys,
         source=context.source,
     )
+
+
+def _contains_window(node: ExpressionNode) -> bool:
+    match node:
+        case CallNode(name=name, arguments=arguments):
+            return name.startswith(("ts_", "cs_", "group_")) or any(
+                _contains_window(arg) for arg in arguments
+            )
+        case UnaryOpNode(operand=operand):
+            return _contains_window(operand)
+        case BinaryOpNode(left=left, right=right):
+            return _contains_window(left) or _contains_window(right)
+        case _:
+            return False
 
 
 def _compile_binary(

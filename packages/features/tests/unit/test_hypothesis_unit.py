@@ -89,4 +89,4 @@ class TestHypothesisToExpression:
         result = compiler.compile(spec)
         assert result.derived_id == "hypothesis_test_close"
         assert result.version == 1
-        assert result.expr is not None
+        assert result.steps[-1] is not None

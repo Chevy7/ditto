@@ -207,13 +207,13 @@ def _canonical_hash(payload: object) -> str:
 
 def _compiled_expression_hash(expression: object) -> str:
     """Hash the executable Polars expression bytes, not compiler claims."""
-    if type(expression) is not pl.Expr:
+    if type(expression) is not CompiledDerivedExpression:
         raise _registry_error(
             "compiled research factor must contain an exact Polars expression",
             reason="invalid_compiled_research_factor_expression",
         )
     try:
-        serialized = expression.meta.serialize()
+        serialized = expression.serialize()
     except (OSError, ValueError, pl.exceptions.PolarsError):
         raise _registry_error(
             "compiled research factor expression cannot be serialized",
@@ -601,7 +601,7 @@ class ResearchFactorRegistry:
                     version=registration.version,
                     spec_hash=registration.spec_hash,
                     compile_identity=expression.compile_identity,
-                    compiled_expression_hash=_compiled_expression_hash(expression.expr),
+                    compiled_expression_hash=_compiled_expression_hash(expression),
                     analysis_execution_hash=analysis_execution_hash(
                         expression.analysis
                     ),

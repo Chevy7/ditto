@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import polars as pl
 import pytest
+from ditto_features.expression.contracts import evaluate_expression_steps
 
 _ENTITY = "instrument_id"
 _TIME = "trade_date"
@@ -61,7 +62,7 @@ def test_cs_rank_single_date_matches_reference(cx: SimpleNamespace) -> None:
             "close": [40.0, 10.0, 30.0, 20.0],
         }
     )
-    engine = cx.compile_call("cs_rank", cx.col("close"))
+    (engine,) = cx.compile_call("cs_rank", cx.col("close"))
     reference = _cs_rank(pl.col("close"))
     cx.assert_expr_matches_reference(df, engine=engine, reference=reference)
 
@@ -71,7 +72,7 @@ def test_cs_rank_multi_date_matches_reference(
     sample_frame: pl.DataFrame, cx: SimpleNamespace
 ) -> None:
     """Later trade dates must not participate in an earlier date's rank."""
-    engine = cx.compile_call("cs_rank", cx.col("close"))
+    (engine,) = cx.compile_call("cs_rank", cx.col("close"))
     reference = _cs_rank(pl.col("close"))
     cx.assert_expr_matches_reference(sample_frame, engine=engine, reference=reference)
 
@@ -98,7 +99,7 @@ def test_cs_rank_excludes_future_date_and_includes_same_date_peer(
     same_date_peer = pl.DataFrame(
         {"instrument_id": ["D"], "trade_date": [1], "close": [15.0]}
     )
-    engine = cx.compile_call("cs_rank", cx.col("close"))
+    (engine,) = cx.compile_call("cs_rank", cx.col("close"))
 
     baseline = decision_rows.select(engine.alias("rank"))["rank"].to_list()
     with_future = (
@@ -134,7 +135,7 @@ def test_cs_rank_preserves_ordinal_tie_order(cx: SimpleNamespace) -> None:
             "close": [float(index % 2) for index in range(21)],
         }
     )
-    engine = cx.compile_call("cs_rank", cx.col("close"))
+    (engine,) = cx.compile_call("cs_rank", cx.col("close"))
     reference = _cs_rank(pl.col("close"))
     cx.assert_expr_matches_reference(df, engine=engine, reference=reference)
 
@@ -163,6 +164,38 @@ def test_cs_scale_matches_reference(
     engine = cx.compile_call("cs_scale", cx.col("close"))
     reference = _cs_scale(pl.col("close"))
     cx.assert_expr_matches_reference(sample_frame, engine=engine, reference=reference)
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("inner", ["cs_rank", "ts_mean"])
+def test_outer_history_materializes_inner_window_and_ignores_future(
+    sample_frame: pl.DataFrame, cx: SimpleNamespace, inner: str
+) -> None:
+    arguments = (
+        (cx.col("close"),) if inner == "cs_rank" else (cx.col("close"), cx.num(2))
+    )
+    engine = cx.compile(
+        cx.call_node("ts_mean", cx.call_node(inner, *arguments), cx.num(2))
+    )
+    inner_value = (
+        _cs_rank(pl.col("close"))
+        if inner == "cs_rank"
+        else pl.col("close").shift(1).rolling_mean(2).over(_ENTITY)
+    )
+    materialized = sample_frame.with_columns(inner_value.alias("_inner"))
+    reference = pl.col("_inner").shift(1).rolling_mean(2).over(_ENTITY)
+    cx.assert_expr_matches_reference(materialized, engine=engine, reference=reference)
+    cutoff = sample_frame[_TIME].max()
+    past = sample_frame.filter(pl.col(_TIME) < cutoff)
+    baseline = evaluate_expression_steps(past, engine)
+    changed = sample_frame.with_columns(
+        pl.when(pl.col(_TIME) == cutoff)
+        .then(1.0e12)
+        .otherwise(pl.col("close"))
+        .alias("close")
+    )
+    actual = evaluate_expression_steps(changed, engine).filter(pl.col(_TIME) < cutoff)
+    assert actual["value"].to_list() == baseline["value"].to_list()
 
 
 def test_cs_zscore_matches_reference(

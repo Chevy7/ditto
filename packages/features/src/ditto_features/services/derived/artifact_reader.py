@@ -22,6 +22,7 @@ from ditto_features.errors import (
     DerivedNotFoundError,
     DerivedVersionError,
 )
+from ditto_features.materialization.provenance import SourceSnapshotProvenance
 from ditto_features.models.derived import (
     DerivedCheckpointRecord,
     DerivedCheckpointStatus,
@@ -264,16 +265,22 @@ class DerivedArtifactReader:
         if manifest.get("source_snapshot_id") != source:
             raise ValueError("derived run source identity mismatch")
         sources = manifest.get("source_snapshot_ids")
-        if payload.get("input_snapshots") != sources:
+        if not isinstance(sources, list) or any(
+            not isinstance(item, str) for item in sources
+        ):
             raise ValueError("derived run source collection identity mismatch")
+        source_ids = cast(list[str], sources)
+        provenance = SourceSnapshotProvenance.from_ids(source_ids)
         if (
-            source is not None
-            and source.startswith("canonical:")
-            and (
-                manifest.get("data_version_id") != source.removeprefix("canonical:")
-                or not isinstance(sources, list)
-                or source not in sources
-            )
+            payload.get("input_snapshots") != sources
+            or tuple(source_ids) != provenance.source_snapshot_ids
+            or source != provenance.source_snapshot_id
+        ):
+            raise ValueError("derived run source collection identity mismatch")
+        canonical_ids = {item for item in source_ids if item.startswith("canonical:")}
+        identity = manifest.get("data_version_id")
+        if (canonical_ids or identity is not None) and (
+            not isinstance(identity, str) or canonical_ids != {f"canonical:{identity}"}
         ):
             raise ValueError("derived run canonical identity mismatch")
         return manifest

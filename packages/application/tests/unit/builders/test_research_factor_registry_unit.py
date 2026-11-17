@@ -142,7 +142,7 @@ def test_binding_hash_covers_actual_serialized_expression_not_compiler_claim() -
         return CompiledDerivedExpression(
             derived_id=factor_id,
             version=registration.version,
-            expr=expr,
+            steps=(expr,),
             analysis=Analysis(
                 dependencies=("close",),
                 operator_names=(),
@@ -190,7 +190,7 @@ def test_binding_hash_covers_actual_analysis_that_drives_history_window() -> Non
         return CompiledDerivedExpression(
             derived_id=factor_id,
             version=registration.version,
-            expr=pl.col("close"),
+            steps=(pl.col("close"),),
             analysis=Analysis(
                 dependencies=("close",),
                 operator_names=("ts_mean",),

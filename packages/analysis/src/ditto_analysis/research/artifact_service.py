@@ -587,11 +587,11 @@ class ResearchArtifactService:
         """
         Export data with immutable publication and a checksum sidecar.
 
-        The sidecar reserves the target identity before the complete data file is
-        published. A failed final publication can be retried with identical inputs.
-        Consumers require both files and verify the sidecar's content checksum.
+        The sidecar is the final completion marker, published after input checks
+        and data bytes. An interrupted write has no complete receipt; retrying the
+        same content is safe. Consumers require both files and verify the checksum.
         """
-        target = self._path(relative_path)
+        self._path(relative_path)
         writer_name = _EXPORT_WRITERS.get(fmt)
         if writer_name is None and fmt != "sqlite":
             supported = (*_EXPORT_WRITERS, "sqlite")
@@ -628,23 +628,27 @@ class ResearchArtifactService:
         if fmt == "sqlite":
             receipt["table_name"] = table_name
         manifest_path = f"{relative_path}.manifest.json"
-        self._path(manifest_path)
-        if target.exists():
-            self._validate_immutable_replay(
-                relative_path=relative_path,
-                existing=target.read_bytes(),
-                incoming=payload,
-                incoming_sha256=digest,
-            )
+        receipt_bytes = orjson.dumps(
+            receipt, option=orjson.OPT_SORT_KEYS | orjson.OPT_INDENT_2
+        )
+        for existing_path, incoming in (
+            (relative_path, payload),
+            (manifest_path, receipt_bytes),
+        ):
+            existing = self._path(existing_path)
+            if existing.exists():
+                self._validate_immutable_replay(
+                    relative_path=existing_path,
+                    existing=existing.read_bytes(),
+                    incoming=incoming,
+                    incoming_sha256=hashlib.sha256(incoming).hexdigest(),
+                )
         if validate is not None:
             validate()
-        self.publish_immutable_artifact(
-            manifest_path,
-            orjson.dumps(receipt, option=orjson.OPT_SORT_KEYS | orjson.OPT_INDENT_2),
-        )
         self.publish_immutable_artifact(relative_path, payload)
         if validate is not None:
             validate()
+        self.publish_immutable_artifact(manifest_path, receipt_bytes)
         return receipt
 
     # -- JSON --

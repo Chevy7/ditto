@@ -148,10 +148,8 @@ class TestExpressionCompiler:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
 
-        result = (
-            _sample_frame()
-            .sort(["instrument_id", "trade_date"])
-            .with_columns(compiled.expr.alias("value"))
+        result = compiled.evaluate(
+            _sample_frame().sort(["instrument_id", "trade_date"])
         )
 
         assert "value" in result.columns
@@ -180,10 +178,8 @@ class TestExpressionCompiler:
         compiler = ExpressionCompiler()
 
         compiled = compiler.compile(spec)
-        result = (
-            _sample_frame()
-            .sort(["instrument_id", "trade_date"])
-            .with_columns(compiled.expr.alias("value"))
+        result = compiled.evaluate(
+            _sample_frame().sort(["instrument_id", "trade_date"])
         )
 
         assert result["value"].null_count() == 0
@@ -201,10 +197,8 @@ class TestExpressionCompiler:
         compiler = ExpressionCompiler()
 
         compiled = compiler.compile(spec)
-        result = (
-            _sample_frame()
-            .sort(["instrument_id", "trade_date"])
-            .with_columns(compiled.expr.alias("value"))
+        result = compiled.evaluate(
+            _sample_frame().sort(["instrument_id", "trade_date"])
         )
 
         assert result["value"][0] == -4.5
@@ -225,10 +219,8 @@ class TestExpressionCompiler:
         compiler = ExpressionCompiler()
 
         compiled = compiler.compile(spec)
-        result = (
-            _sample_frame()
-            .sort(["instrument_id", "trade_date"])
-            .with_columns(compiled.expr.alias("value"))
+        result = compiled.evaluate(
+            _sample_frame().sort(["instrument_id", "trade_date"])
         )
 
         assert result["value"].to_list() == [
@@ -258,10 +250,8 @@ class TestExpressionCompiler:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
 
-        result = (
-            _sample_frame()
-            .sort(["instrument_id", "trade_date"])
-            .with_columns(compiled.expr.alias("value"))
+        result = compiled.evaluate(
+            _sample_frame().sort(["instrument_id", "trade_date"])
         )
 
         assert "value" in result.columns
@@ -287,10 +277,8 @@ class TestExpressionCompiler:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
 
-        result = (
-            _sample_frame()
-            .sort(["instrument_id", "trade_date"])
-            .with_columns(compiled.expr.alias("value"))
+        result = compiled.evaluate(
+            _sample_frame().sort(["instrument_id", "trade_date"])
         )
 
         assert "value" in result.columns
@@ -311,10 +299,8 @@ class TestExpressionCompiler:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
 
-        result = (
-            _sample_frame()
-            .sort(["instrument_id", "trade_date"])
-            .with_columns(compiled.expr.alias("value"))
+        result = compiled.evaluate(
+            _sample_frame().sort(["instrument_id", "trade_date"])
         )
 
         assert "value" in result.columns
@@ -347,7 +333,7 @@ class TestPhase1P0Fixes:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
-            compiled.expr.alias("value")
+            compiled.steps[-1].alias("value")
         )
         values = result["value"].to_list()
         assert all(v is None or not _is_non_finite(v) for v in values), (
@@ -373,7 +359,7 @@ class TestPhase1P0Fixes:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
-            compiled.expr.alias("value")
+            compiled.steps[-1].alias("value")
         )
         values = result["value"].to_list()
         assert all(v is None or not _is_non_finite(v) for v in values), (
@@ -404,7 +390,7 @@ class TestPhase1P0Fixes:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
-            compiled.expr.alias("value")
+            compiled.steps[-1].alias("value")
         )
         non_null = result.drop_nulls("value")
         assert non_null.height > 0
@@ -440,7 +426,7 @@ class TestPhase1P0Fixes:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
-            compiled.expr.alias("value")
+            compiled.steps[-1].alias("value")
         )
         assert "value" in result.columns
         non_null = result.drop_nulls("value")
@@ -478,7 +464,7 @@ class TestPhase1P0Fixes:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
-            compiled.expr.alias("value")
+            compiled.steps[-1].alias("value")
         )
         assert "value" in result.columns
         non_null = result.drop_nulls("value")
@@ -560,7 +546,7 @@ class TestPhase2NewOperators:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
-            compiled.expr.alias("value")
+            compiled.steps[-1].alias("value")
         )
         assert "value" in result.columns
         non_null = result.drop_nulls("value")
@@ -594,7 +580,7 @@ class TestPhase2NewOperators:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
-            compiled.expr.alias("value")
+            compiled.steps[-1].alias("value")
         )
         assert "value" in result.columns
         non_null = result.drop_nulls("value")
@@ -628,7 +614,7 @@ class TestPhase2NewOperators:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
-            compiled.expr.alias("value")
+            compiled.steps[-1].alias("value")
         )
         assert result["value"].to_list() == [1.0, 2.0, 3.0, 4.0]
 
@@ -659,7 +645,7 @@ class TestPhase2NewOperators:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
-            compiled.expr.alias("value")
+            compiled.steps[-1].alias("value")
         )
         assert "value" in result.columns
         values = result["value"].to_list()
@@ -694,7 +680,7 @@ class TestPhase2NewOperators:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
-            compiled.expr.alias("value")
+            compiled.steps[-1].alias("value")
         )
         assert "value" in result.columns
         values = result["value"].to_list()
@@ -761,10 +747,8 @@ class TestPhase4ScalarAndValidation:
         )
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
-        result = (
-            _sample_frame()
-            .sort(["instrument_id", "trade_date"])
-            .with_columns(compiled.expr.alias("value"))
+        result = compiled.evaluate(
+            _sample_frame().sort(["instrument_id", "trade_date"])
         )
         assert result["value"].null_count() == 0
 
@@ -779,10 +763,8 @@ class TestPhase4ScalarAndValidation:
         )
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
-        result = (
-            _sample_frame()
-            .sort(["instrument_id", "trade_date"])
-            .with_columns(compiled.expr.alias("value"))
+        result = compiled.evaluate(
+            _sample_frame().sort(["instrument_id", "trade_date"])
         )
         assert result["value"].null_count() == 0
 
@@ -835,7 +817,7 @@ class TestPhase4ScalarAndValidation:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
-            compiled.expr.alias("value")
+            compiled.steps[-1].alias("value")
         )
         assert result["value"].null_count() == 0
 
@@ -858,7 +840,7 @@ class TestPhase4ScalarAndValidation:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
-            compiled.expr.alias("value")
+            compiled.steps[-1].alias("value")
         )
         values = result["value"].to_list()
         assert all(v is not None and not _is_non_finite(v) for v in values)
@@ -883,7 +865,7 @@ class TestPhase4ScalarAndValidation:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
-            compiled.expr.alias("value")
+            compiled.steps[-1].alias("value")
         )
         values = result["value"].to_list()
         # 5th percentile of [1..10] with linear interpolation ≈ 1.45
@@ -913,7 +895,7 @@ class TestPhase4ScalarAndValidation:
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
-            compiled.expr.alias("value")
+            compiled.steps[-1].alias("value")
         )
         values = result["value"].to_list()
         # -1000 and 1000 should be clipped to the 10th/90th percentile bounds

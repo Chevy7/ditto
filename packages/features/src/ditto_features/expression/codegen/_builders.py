@@ -195,18 +195,16 @@ def compile_call(
         time_keys=time_keys,
         eligible=eligible,
     )
-    if cross_section is not None:
-        return (
-            pl.when(eligible).then(cross_section)
-            if eligible is not None
-            else cross_section
+    if cross_section is None:
+        cross_section = compile_grouped_cross_section(
+            name=name,
+            arguments=arguments,
+            time_keys=time_keys,
+            eligible=eligible,
         )
-
-    grouped = compile_grouped_cross_section(
-        name=name, arguments=arguments, eligible=eligible, time_keys=time_keys
-    )
-    if grouped is not None:
-        return pl.when(eligible).then(grouped) if eligible is not None else grouped
+    if cross_section is not None:
+        # Missing input is not a zero observation, even when the group sum/std is zero.
+        return pl.when(arguments[0].is_not_null()).then(cross_section).otherwise(None)
 
     scalar = compile_scalar(
         name=name,

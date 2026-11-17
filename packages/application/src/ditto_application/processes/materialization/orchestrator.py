@@ -425,9 +425,7 @@ class DerivedMaterializationOrchestrator:
                 spec=spec,
                 dependencies=compiled.analysis.dependencies,
             )
-            materialized_frame = prepared_frame.with_columns(
-                compiled.expr.alias("value")
-            )
+            materialized_frame = compiled.evaluate(prepared_frame)
             materialized_frame = _propagate_availability(materialized_frame, spec, plan)
             if "__ditto_member" in materialized_frame.columns:
                 materialized_frame = materialized_frame.filter(

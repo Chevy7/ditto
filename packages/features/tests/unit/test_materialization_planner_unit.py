@@ -42,7 +42,7 @@ def _make_compiled(lookback: int = 0) -> CompiledDerivedExpression:
     return CompiledDerivedExpression(
         derived_id="test_feature",
         version=1,
-        expr=pl.col("close"),
+        steps=(pl.col("close"),),
         analysis=Analysis(
             lookback=lookback,
             requires_full_day=False,
@@ -209,7 +209,7 @@ class TestDerivedExecutionPlanner:
         compiled = CompiledDerivedExpression(
             derived_id="test_feature",
             version=1,
-            expr=pl.col("close"),
+            steps=(pl.col("close"),),
             analysis=Analysis(
                 lookback=5,
                 requires_full_day=True,

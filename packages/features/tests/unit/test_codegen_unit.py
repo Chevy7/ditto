@@ -48,7 +48,9 @@ def _make_spec() -> DerivedSpec:
 
 
 def _compile(node, source: str = "test") -> pl.Expr:
-    return compile_expression(node, _make_spec(), source=source)
+    steps = compile_expression(node, _make_spec(), source=source)
+    assert len(steps) == 1
+    return steps[0]
 
 
 class TestCompileExpressionAPI:
@@ -237,7 +239,7 @@ class TestExpressionCompilerIntegration:
         df = pl.DataFrame(
             {"close": [1.0, 2.0], "instrument_id": [1, 1], "trade_date": [1, 2]}
         )
-        result = df.select(compiled.expr).to_series().to_list()
+        result = df.select(compiled.steps[-1]).to_series().to_list()
         assert result == [2.0, 3.0]
 
     def test_compile_rolling(self) -> None:
@@ -259,7 +261,7 @@ class TestExpressionCompilerIntegration:
                 "trade_date": [1, 2, 3, 4],
             }
         )
-        result = df.select(compiled.expr).to_series().to_list()
+        result = df.select(compiled.steps[-1]).to_series().to_list()
         # shift(1) + rolling_mean(3, min_samples=3): first non-null at index 3
         assert result[0] is None
         assert result[1] is None

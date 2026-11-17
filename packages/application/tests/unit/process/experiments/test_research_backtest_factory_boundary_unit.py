@@ -637,7 +637,7 @@ def _factor_fixture() -> tuple[
     expression = CompiledDerivedExpression(
         derived_id="momentum_1m",
         version=1,
-        expr=pl.col("close"),
+        steps=(pl.col("close"),),
         analysis=Analysis(
             dependencies=("close",),
             operator_names=(),
@@ -647,7 +647,7 @@ def _factor_fixture() -> tuple[
         ),
         compile_identity=fixtures._compile_identity(),
     )
-    serialized = expression.expr.meta.serialize()
+    serialized = expression.serialize()
     assert type(serialized) is bytes
     runtime_factor = ResearchFactorBinding(
         factor_id="momentum_1m",
@@ -764,13 +764,13 @@ def test_factory_rejects_factor_runtime_port_drift(poison: str, reason: str) -> 
         elif poison == "serialization_missing":
             assert runtime.compiled_expressions is not None
             object.__setattr__(
-                runtime.compiled_expressions.expressions[0], "expr", object()
+                runtime.compiled_expressions.expressions[0], "steps", object()
             )
         elif poison == "serialization_type":
             assert runtime.compiled_expressions is not None
             object.__setattr__(
                 runtime.compiled_expressions.expressions[0],
-                "expr",
+                "steps",
                 _ExpressionReturningText(),
             )
         elif poison == "analysis":

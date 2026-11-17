@@ -14,6 +14,9 @@ from ditto_data.services.canonical_data import (
 from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_types import AdjType
 from ditto_features.materialization.dependency_registry import dependency_contracts
+from ditto_features.materialization.provenance import (
+    SourceSnapshotProvenance,
+)
 from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
 
@@ -24,9 +27,6 @@ from ditto_application.processes.materialization.dependencies import (
     prepare_derived_frame,
     prepare_market_frame,
     resolve_adj_type,
-)
-from ditto_application.processes.materialization.source_snapshot_resolver import (
-    SourceSnapshotProvenance,
 )
 from ditto_application.processes.materialization.types import DerivedInput, InputContext
 

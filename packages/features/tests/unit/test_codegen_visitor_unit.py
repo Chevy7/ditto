@@ -68,7 +68,9 @@ def _make_spec() -> DerivedSpec:
 
 
 def _compile(node) -> pl.Expr:
-    return compile_expression(node, _make_spec(), source="test")
+    steps = compile_expression(node, _make_spec(), source="test")
+    assert len(steps) == 1
+    return steps[0]
 
 
 # ---------------------------------------------------------------------------

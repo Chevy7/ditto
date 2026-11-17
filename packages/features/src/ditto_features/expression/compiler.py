@@ -42,8 +42,8 @@ __all__ = [
 ]
 
 _ANALYSIS_VERSION = "analysis-v2"
-_CODEGEN_VERSION = "expr-v2"
-_EXPR_SERIALIZATION_FORMAT = "polars-expr-v1"
+_CODEGEN_VERSION = "expr-v3"
+_EXPR_SERIALIZATION_FORMAT = "polars-program-v1"
 _MAX_EXPRESSION_LENGTH = 500
 _MAX_EXPRESSION_DEPTH = 10
 _MAX_EXPRESSION_NODES = 100
@@ -138,7 +138,7 @@ class ExpressionCompiler:
 
         ast_to_use = ast if ast is not None else parsed_ast
         self._enforce_limits(spec.expression, ast_to_use, analysis.lookback)
-        expr = compile_expression(
+        steps = compile_expression(
             ast_to_use,
             spec,
             source=spec.expression,
@@ -148,7 +148,7 @@ class ExpressionCompiler:
         return CompiledDerivedExpression(
             derived_id=spec.id,
             version=spec.version,
-            expr=expr,
+            steps=steps,
             analysis=analysis,
             compile_identity=compile_identity,
         )
