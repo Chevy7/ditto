@@ -77,6 +77,10 @@ def _cohort_environment(root: Path, *, git_sha: str | None = None) -> dict[str, 
         )
     contract = (root / "contracts" / "openapi" / "v1.json").read_bytes()
     return {
+        "DITTO_RESEARCH_CODE_VERSION": git_sha,
+        "DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH": hashlib.sha256(
+            (root / "uv.lock").read_bytes()
+        ).hexdigest(),
         "DITTO_PRODUCT_VERSION": product_version,
         "DITTO_GIT_SHA": git_sha,
         "DITTO_API_CONTRACT_VERSION": "v1",

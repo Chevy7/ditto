@@ -171,11 +171,14 @@ def test_cohort_environment_binds_web_and_api_to_the_same_commit(
         '{"name":"@ditto/workspace","version":"1.2.3"}\n',
         encoding="utf-8",
     )
+    (tmp_path / "uv.lock").write_bytes(b"version = 1\n")
     git_sha = "a" * 40
 
     values = _cohort_environment(tmp_path, git_sha=git_sha)
 
     assert values == {
+        "DITTO_RESEARCH_CODE_VERSION": git_sha,
+        "DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH": sha256(b"version = 1\n").hexdigest(),
         "DITTO_PRODUCT_VERSION": "1.2.3",
         "DITTO_GIT_SHA": git_sha,
         "DITTO_API_CONTRACT_VERSION": "v1",

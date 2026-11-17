@@ -9,6 +9,12 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import polars as pl
+from ditto_application.exceptions import AppError
+from ditto_application.processes.ingestion.prepare_history import (
+    HistoryPreparationRequest,
+    PrepareCanonicalHistory,
+)
+from ditto_apps.registry.container import make_app_container
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
@@ -23,6 +29,7 @@ from ditto_data.sources.reference_config import EtfReferenceConfigSource
 from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
 from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
+from fastapi import HTTPException
 
 from tests.system.fixtures.backtest_nav_app import app
 
@@ -237,3 +244,15 @@ def repair() -> dict[str, bool]:
         "fund_adj", frame.with_columns(pl.lit(1.0).alias("adj_factor"))
     )
     return {"repaired": True}
+
+
+@app.post("/system-fixture/history/prepare")
+def prepare_history(request: HistoryPreparationRequest) -> dict[str, str]:
+    """Exercise the explicit preparation use case before a production run request."""
+    container = make_app_container()
+    try:
+        return {"data_version_id": container.get(PrepareCanonicalHistory).run(request)}
+    except (AppError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        container.close()
