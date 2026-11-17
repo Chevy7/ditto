@@ -25,11 +25,6 @@ from ditto_kernel.identity import InstrumentId
 from pydantic import JsonValue
 
 from ditto_application.exceptions import AppBuilderError
-from ditto_application.processes.execution.ordinary_backtest import (
-    HistoricalRuleInputs,
-    build_ordinary_rules,
-    ordinary_market_transform,
-)
 from ditto_application.processes.ingestion.frozen_history import (
     FreezeScratchLayout,
     FrozenHistoryProvider,
@@ -38,6 +33,11 @@ from ditto_application.processes.ingestion.frozen_history import (
 from ditto_application.processes.ingestion.historical_members import (
     freeze_membership_intervals,
     freeze_roster,
+)
+from ditto_application.processes.ingestion.ordinary_market import (
+    HistoricalRuleInputs,
+    build_ordinary_rules,
+    ordinary_market_transform,
 )
 from ditto_application.settings import ResearchExecutionSettings
 

@@ -8,7 +8,6 @@ import polars as pl
 import pytest
 from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.service_factory import BacktestRuntimeBuilder
-from ditto_application.builders.slice_builder import StrategySliceBuilder
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
@@ -16,6 +15,9 @@ from ditto_application.processes.execution.backtest_process import (
     BacktestServiceOptions,
 )
 from ditto_application.processes.execution.factor_bridge import FactorBridge
+from ditto_application.processes.execution.prepare_strategy_inputs import (
+    PrepareStrategyInputs,
+)
 from ditto_application.processes.ingestion.frozen_history import FreezeScratchLayout
 from ditto_application.processes.ingestion.prepare_history import (
     HistoryPreparationRequest,
@@ -255,11 +257,10 @@ def _assert_public_replay_keeps_version(
 
 
 def _assert_daily_matches_backtest(builder, canonical, spec, version_id, runtime):
-    daily = StrategySliceBuilder(
-        strategy_runtime_builder=builder, canonical_data=canonical
-    ).build_published_slice(
-        spec.strategy_id, trade_date="2014-10-17", data_version_id=version_id
-    )
+    daily = PrepareStrategyInputs(
+        resolve_runtime=builder.build_published_runtime,
+        canonical_data=canonical,
+    ).prepare(spec.strategy_id, trade_date="2014-10-17", data_version_id=version_id)
     assert daily.data_version_id == version_id
     assert daily.bars == runtime.data_feed.get_slice("2014-10-17").bars
 

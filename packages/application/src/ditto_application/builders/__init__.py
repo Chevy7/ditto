@@ -23,7 +23,6 @@ from ditto_application.builders.research_runtime_builder import (
     ResearchStrategyRuntime,
 )
 from ditto_application.builders.runtime_builder import (
-    PublishedStrategyRuntime,
     StrategyRuntimeBuilder,
 )
 from ditto_application.builders.service_factory import (
@@ -31,7 +30,6 @@ from ditto_application.builders.service_factory import (
     PublishedBacktestRuntime,
     StrategyServiceFactory,
 )
-from ditto_application.builders.slice_builder import StrategySliceBuilder
 
 __all__ = [
     "BacktestRuntimeBuilder",
@@ -41,13 +39,11 @@ __all__ = [
     "IndexedResearchInputsResolver",
     "PublishedBacktestRuntime",
     "PublishedBaselineRuntimeBuilder",
-    "PublishedStrategyRuntime",
     "ResearchEvidenceReplayRuntimeBuilder",
     "ResearchRuntimeBuilder",
     "ResearchSnapshotIdentity",
     "ResearchStrategyRuntime",
     "StrategyRuntimeBuilder",
     "StrategyServiceFactory",
-    "StrategySliceBuilder",
     "build_code_environment_lock",
 ]

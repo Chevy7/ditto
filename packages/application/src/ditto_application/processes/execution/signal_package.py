@@ -263,13 +263,37 @@ class SignalPackagePublisher:
 
     def finalize(self, package: SignalPackage) -> SignalPackage:
         """Atomically expose a staged package after its run is durably completed."""
-        self._validate_publication(
-            package.data_version_id, package.dataset_snapshot_ids
-        )
         candidate = self._artifact_service.get_artifact(package.artifact_id)
         if candidate is None:
             raise AppProcessError("staged signal package disappeared")
         self._validate_candidate(package, candidate)
+        try:
+            self._validate_publication(
+                package.data_version_id, package.dataset_snapshot_ids
+            )
+            return self._finalize_candidate(package, candidate)
+        except (ValueError, AppProcessError):
+            current = self._artifact_service.get_artifact(package.artifact_id)
+            if current is not None and current.status == "replacing":
+                supersedes = current.metadata.get("supersedes_artifact_id")
+                existing = (
+                    self._artifact_service.get_artifact(supersedes)
+                    if isinstance(supersedes, str)
+                    else None
+                )
+                if existing is not None:
+                    self._abort_replacement(
+                        package,
+                        _artifact_business_payload(candidate),
+                        existing,
+                        "INVALID_REPLACEMENT_INPUTS",
+                    )
+            raise
+
+    def _finalize_candidate(
+        self, package: SignalPackage, candidate: StrategyArtifactRecord
+    ) -> SignalPackage:
+        """Recover or activate a validated candidate through the existing protocol."""
         if candidate.status == "conflict" and package.outcome == "rerun_conflict":
             return package
 

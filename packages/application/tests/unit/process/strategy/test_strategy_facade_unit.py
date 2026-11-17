@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from ditto_application.builders import StrategyServiceFactory, StrategySliceBuilder
+from ditto_application.builders.service_factory import StrategyServiceFactory
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
+)
+from ditto_application.processes.execution.prepare_strategy_inputs import (
+    PrepareStrategyInputs,
 )
 from ditto_application.processes.execution.strategy_run_process import (
     StrategyFacade,
@@ -87,9 +90,9 @@ class TestStrategyFacade:
         run_service.run.return_value = MagicMock(spec=StrategyRunResult)
         factory = MagicMock(spec=StrategyServiceFactory)
         factory.build_strategy_run_service_from_catalog.return_value = run_service
-        slice_builder = MagicMock(spec=StrategySliceBuilder)
+        slice_builder = MagicMock(spec=PrepareStrategyInputs)
         slice_ = MagicMock(spec=Slice)
-        slice_builder.build_published_slice.return_value = slice_
+        slice_builder.prepare.return_value = slice_
         facade = StrategyFacade(factory=factory, slice_builder=slice_builder)
 
         result = facade.run_strategy_for_date_from_catalog(
@@ -103,7 +106,7 @@ class TestStrategyFacade:
         )
 
         assert result is run_service.run.return_value
-        slice_builder.build_published_slice.assert_called_once_with(
+        slice_builder.prepare.assert_called_once_with(
             "momentum-etf",
             trade_date="2026-03-24",
             version=3,
@@ -121,8 +124,8 @@ class TestStrategyFacade:
         run_service.run.return_value = MagicMock(spec=StrategyRunResult)
         factory = MagicMock(spec=StrategyServiceFactory)
         factory.build_strategy_run_service_from_catalog.return_value = run_service
-        slice_builder = MagicMock(spec=StrategySliceBuilder)
-        slice_builder.build_published_slice.return_value = MagicMock(spec=Slice)
+        slice_builder = MagicMock(spec=PrepareStrategyInputs)
+        slice_builder.prepare.return_value = MagicMock(spec=Slice)
         facade = StrategyFacade(factory=factory, slice_builder=slice_builder)
 
         facade.run_strategy_for_date_from_catalog(
@@ -135,9 +138,4 @@ class TestStrategyFacade:
             allow_experimental_data=True,
         )
 
-        assert (
-            slice_builder.build_published_slice.call_args.kwargs[
-                "allow_experimental_data"
-            ]
-            is True
-        )
+        assert slice_builder.prepare.call_args.kwargs["allow_experimental_data"] is True

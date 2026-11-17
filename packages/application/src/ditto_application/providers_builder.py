@@ -37,11 +37,13 @@ from ditto_application.builders import (
     ResearchRuntimeBuilder,
     StrategyRuntimeBuilder,
     StrategyServiceFactory,
-    StrategySliceBuilder,
 )
 from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
 from ditto_application.processes.execution.backtest_process import (
     BacktestServiceOptions,
+)
+from ditto_application.processes.execution.prepare_strategy_inputs import (
+    PrepareStrategyInputs,
 )
 from ditto_application.processes.execution.strategy_run_process import StrategyFacade
 from ditto_application.processes.ingestion.data_provider import (
@@ -194,15 +196,15 @@ class AppBuilderFactory(Provider):
         )
 
     @provide
-    def strategy_slice_builder(
+    def prepare_strategy_inputs(
         self,
         runtime_builder: StrategyRuntimeBuilder,
         canonical_data: CanonicalDataService,
         artifacts: StrategyArtifactService,
-    ) -> StrategySliceBuilder:
+    ) -> PrepareStrategyInputs:
         """策略切片构建器."""
-        return StrategySliceBuilder(
-            strategy_runtime_builder=runtime_builder,
+        return PrepareStrategyInputs(
+            resolve_runtime=runtime_builder.build_published_runtime,
             canonical_data=canonical_data,
             artifact_service=artifacts,
         )
@@ -247,7 +249,7 @@ class AppBuilderFactory(Provider):
     def strategy_facade(
         self,
         factory: StrategyServiceFactory,
-        slice_builder: StrategySliceBuilder,
+        slice_builder: PrepareStrategyInputs,
     ) -> StrategyFacade:
         """策略运行门面."""
         return StrategyFacade(factory=factory, slice_builder=slice_builder)

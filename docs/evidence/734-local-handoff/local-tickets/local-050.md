@@ -334,3 +334,11 @@ Slice、运行结果、信号产物及新建运行的配置记录数据版本；
 - Signal Package checksum 包含 `data_version_id`，实际来源必须匹配发布清单；生成、恢复和最终激活前复核撤销，来源错配或期间撤销均不能激活包。
 - 新真实 SQLite/Parquet/策略/包存储接缝覆盖成功、错配、sizing 中撤销、最终激活前撤销及 latest 切换后的同批恢复。相关 921 项回归与 8 项既有端到端测试通过；`arch-check` 通过。五日测试仍是合成接缝，不计真实连续运行。
 - 本批不宣称 Paper 输入统一、全部交易规则 sizing 或全量性能验收完成；后续继续处理。
+
+### 2026-11-17 EOD 两轴复审与恢复修复
+
+- 规格轴独立复跑 `d048a216` 的真实 EOD 四场景和 sizing 哨兵后无新增发现；规范轴发现两项 P2，均进入修复。
+- 单日输入准备/恢复/持久化从 builder 移至 `processes/execution/prepare_strategy_inputs.py`，调用方直接导入定义模块，不保留旧转发。
+- 新版本在换包中被撤销会触发既有 abort/restore，恢复仍有效旧包的 pending intents，归档新候选；包括已中断并处于 replacing 的恢复。真实 SQLite/Parquet 两反例先失败后通过，相关 44 项测试通过。临时 SQLite 激活故障仍保持原有可重试行为。
+
+- 模块归属调整同时消除真实导入环：已解析的策略运行值对象归 execution；规范行情解释归 ingestion，发布准备和回测共用；执行流程通过已装配解析函数取得策略，不反向导入 builders。机器架构门通过；相关现有 468 项回归通过（同轮新 Paper 输入用例仍在开发，未计入本批）。

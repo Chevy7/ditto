@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -20,32 +21,34 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
-from ditto_application.builders.runtime_builder import StrategyRuntimeBuilder
 from ditto_application.catalog_maturity import assert_strategy_runtime_data_allowed
 from ditto_application.exceptions import AppBuilderError
+from ditto_application.processes.execution.strategy_runtime import (
+    PublishedStrategyRuntime,
+)
 from ditto_application.processes.ingestion.frozen_history import (
     FrozenHistoryProvider,
     HistoryFreezeRequest,
 )
 
-__all__ = ["StrategySliceBuilder"]
+__all__ = ["PrepareStrategyInputs"]
 
 
-class StrategySliceBuilder:
+class PrepareStrategyInputs:
     """Read the same prepared execution facts used by ordinary backtests."""
 
     def __init__(
         self,
         *,
-        strategy_runtime_builder: StrategyRuntimeBuilder,
+        resolve_runtime: Callable[[str, int | None], PublishedStrategyRuntime],
         canonical_data: CanonicalDataService,
         artifact_service: StrategyArtifactService | None = None,
     ) -> None:
-        self._strategy_runtime_builder = strategy_runtime_builder
+        self._resolve_runtime = resolve_runtime
         self._canonical_data = canonical_data
         self._artifacts = artifact_service
 
-    def build_published_slice(
+    def prepare(
         self,
         strategy_id: str,
         *,
@@ -57,9 +60,7 @@ class StrategySliceBuilder:
         run_id: str = "",
     ) -> Slice:
         """Bind once; missing coverage requires an explicit data preparation."""
-        runtime = self._strategy_runtime_builder.build_published_runtime(
-            strategy_id, version
-        )
+        runtime = self._resolve_runtime(strategy_id, version)
         assert_strategy_runtime_data_allowed(
             runtime.spec,
             allow_experimental_data=allow_experimental_data,

@@ -10,6 +10,9 @@ import ditto_application.builders as strategy_services
 import pytest
 from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
 from ditto_application.exceptions import AppBuilderError
+from ditto_application.processes.execution.strategy_runtime import (
+    PublishedStrategyRuntime,
+)
 from ditto_kernel.order import OrderType
 from ditto_kernel.strategy import ImpactModel
 from ditto_strategy.alpha.builtins.scoring import ScoringStage
@@ -92,7 +95,7 @@ class TestStrategyRuntimeBuilder:
 
     def test_published_runtime_requires_canonical_spec_hash(self) -> None:
         """运行时值对象不得以空 hash 作为隐式 fallback。"""
-        runtime_signature = signature(strategy_services.PublishedStrategyRuntime)
+        runtime_signature = signature(PublishedStrategyRuntime)
 
         assert runtime_signature.parameters["spec_hash"].default is Parameter.empty
 

@@ -6,58 +6,25 @@ Facade 委托到 deserialization + template_builders 子模块.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from ditto_strategy.alpha.node_registry import NodeRegistry, default_node_registry
 from ditto_strategy.alpha.parameters import (
     CandidateParameter,
-    EffectiveParameter,
 )
-from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.alpha.selection_evidence import SelectionEvidenceSink
-from ditto_strategy.alpha.specs import StrategySpec, StrategySpecV2
 from ditto_strategy.contracts import StrategyCatalogReader
-from ditto_strategy.models import StrategySpecRecord
 
 from ditto_application.builders._typed_runtime import (
     build_typed_legacy_runtime,
 )
 from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
 from ditto_application.exceptions import AppBuilderError
-from ditto_application.processes.execution.factor_bridge import (
-    CompiledExpressions,
+from ditto_application.processes.execution.strategy_runtime import (
+    PublishedStrategyRuntime,
 )
 
 __all__ = [
-    "PublishedStrategyRuntime",
     "StrategyRuntimeBuilder",
 ]
-
-
-# ===========================================================================
-# PublishedStrategyRuntime
-# ===========================================================================
-
-
-@dataclass(frozen=True)
-class PublishedStrategyRuntime:
-    """已发布策略的运行时定义。"""
-
-    record: StrategySpecRecord
-    spec: StrategySpec
-    base_spec: StrategySpecV2
-    resolved_spec: StrategySpecV2
-    pipeline: StrategyPipeline
-    base_spec_hash: str
-    spec_hash: str
-    parameter_hash: str
-    effective_parameters: tuple[EffectiveParameter, ...]
-    compiled_expressions: CompiledExpressions | None = None
-
-
-# ===========================================================================
-# StrategyRuntimeBuilder
-# ===========================================================================
 
 
 class StrategyRuntimeBuilder:

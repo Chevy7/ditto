@@ -5,8 +5,10 @@ from unittest.mock import MagicMock
 
 import pytest
 from ditto_application.builders.runtime_builder import StrategyRuntimeBuilder
-from ditto_application.builders.slice_builder import StrategySliceBuilder
 from ditto_application.exceptions import AppBuilderError
+from ditto_application.processes.execution.prepare_strategy_inputs import (
+    PrepareStrategyInputs,
+)
 from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_kernel.identity import InstrumentId
 from packages.application.tests.unit.process.strategy.ordinary_catalog_support import (
@@ -44,8 +46,9 @@ def _published(
         universe=spec.universe,
     )
     canonical = CanonicalDataService(tmp_path / "canonical")
-    builder = StrategySliceBuilder(
-        strategy_runtime_builder=runtime, canonical_data=canonical
+    builder = PrepareStrategyInputs(
+        resolve_runtime=runtime.build_published_runtime,
+        canonical_data=canonical,
     )
     return builder, canonical, runtime
 
@@ -54,9 +57,7 @@ def _published(
 def test_single_day_reads_published_execution_and_identity(tmp_path, asset_class):
     builder, canonical, runtime = _published(tmp_path, asset_class=asset_class)
     bound = canonical.bind(scope_key=f"cn_{asset_class}")
-    slice_ = builder.build_published_slice(
-        "strategy", trade_date="2026-01-13", version=2
-    )
+    slice_ = builder.prepare("strategy", trade_date="2026-01-13", version=2)
     assert slice_.data_version_id == bound.version_id
     assert slice_.trade_date == "2026-01-13"
     expected = {1_000_001} if asset_class == "stock" else {2_000_001, 2_000_002}
@@ -81,12 +82,12 @@ def test_single_day_rejects_unavailable_publication(tmp_path, scenario):
     if scenario == "revoked":
         canonical.revoke(canonical.bind(scope_key="cn_etf").version_id, "bad source")
     if scenario == "missing":
-        builder = StrategySliceBuilder(
-            strategy_runtime_builder=runtime,
+        builder = PrepareStrategyInputs(
+            resolve_runtime=runtime.build_published_runtime,
             canonical_data=CanonicalDataService(tmp_path / "missing"),
         )
     with pytest.raises((AppBuilderError, ValueError)):
-        builder.build_published_slice(
+        builder.prepare(
             "strategy",
             trade_date="2027-01-13" if scenario == "window" else "2026-01-13",
             source="other" if scenario == "source" else "tushare",
@@ -96,7 +97,7 @@ def test_single_day_rejects_unavailable_publication(tmp_path, scenario):
 def test_single_day_preserves_experimental_gate(tmp_path):
     builder, _, _ = _published(tmp_path, required_datasets=("cash_flow",))
     with pytest.raises(AppBuilderError, match="cash_flow=experimental"):
-        builder.build_published_slice("strategy", trade_date="2026-01-13")
+        builder.prepare("strategy", trade_date="2026-01-13")
 
 
 @pytest.mark.parametrize("revoke", [None, "before", "during"])
@@ -130,7 +131,7 @@ def test_daily_signal_records_publication_and_rechecks_before_persist(tmp_path, 
     )
 
     builder, canonical, _ = _published(tmp_path)
-    slice_ = builder.build_published_slice("strategy", trade_date="2026-01-13")
+    slice_ = builder.prepare("strategy", trade_date="2026-01-13")
     version_id = slice_.data_version_id
     assert version_id is not None
     pool = SQLitePool(str(tmp_path / "runs.sqlite"))
@@ -190,7 +191,7 @@ def test_suspended_marks_remain_visible_but_do_not_become_new_signals(tmp_path):
     )
 
     builder, _, _ = _published(tmp_path, asset_class="stock", suspended=True)
-    slice_ = builder.build_published_slice("strategy", trade_date="2026-01-13")
+    slice_ = builder.prepare("strategy", trade_date="2026-01-13")
     assert slice_.bars[InstrumentId(1_000_001)].is_suspended
     assert slice_.eligible_ids == frozenset()
     bundle = StrategyInputAssembler().assemble(slice_.trade_date, slice_)

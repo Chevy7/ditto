@@ -6,7 +6,6 @@ from unittest.mock import MagicMock
 
 import pytest
 from ditto_application.builders.service_factory import StrategyServiceFactory
-from ditto_application.builders.slice_builder import StrategySliceBuilder
 from ditto_application.processes.execution.eod_coordinator import (
     DatasetReadiness,
     EodStrategyRequest,
@@ -18,6 +17,9 @@ from ditto_application.processes.execution.manual_sizing import (
 from ditto_application.processes.execution.manual_sizing_context import (
     ManualSizingContext,
     ManualSizingContexts,
+)
+from ditto_application.processes.execution.prepare_strategy_inputs import (
+    PrepareStrategyInputs,
 )
 from ditto_application.processes.execution.signal_package import SignalPackagePublisher
 from ditto_application.processes.execution.signal_snapshot import (
@@ -54,8 +56,8 @@ def test_eod_keeps_published_inputs_through_recovery_and_finalization(
     pool, trade, artifacts = _stores(tmp_path)
     try:
         runs = _run_service(pool)
-        builder = StrategySliceBuilder(
-            strategy_runtime_builder=runtime,
+        builder = PrepareStrategyInputs(
+            resolve_runtime=runtime.build_published_runtime,
             canonical_data=canonical,
             artifact_service=artifacts,
         )

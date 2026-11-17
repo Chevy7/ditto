@@ -264,7 +264,7 @@ def catalog_runtime_builder(
             "execution",
         )
     if not {"limit_up", "limit_down", "is_suspended"}.issubset(market.columns):
-        from ditto_application.processes.execution.ordinary_backtest import (
+        from ditto_application.processes.ingestion.ordinary_market import (
             HistoricalRuleInputs,
             build_ordinary_rules,
             ordinary_market_transform,

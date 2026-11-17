@@ -120,7 +120,8 @@ application barrel **不导出**（`__all__ = []`）；消费者从 `queries` / 
 | 符号 | 子模块 | 说明 |
 |------|--------|------|
 | `_artifact_utils`, `_instrument_code_facade` | `queries` | 查询组装辅助 |
-| `StrategyRuntimeBuilder`, `BacktestRuntimeBuilder`, `StrategySliceBuilder` | `builders` | DI 运行时装配 |
+| `StrategyRuntimeBuilder`, `BacktestRuntimeBuilder` | `builders` | DI 运行时装配 |
+| `PrepareStrategyInputs` | `processes/execution/prepare_strategy_inputs` | 单日发布输入准备、绑定与恢复 |
 | `contracts`, `execution_dto` | 根 | 跨 CQRS 共享契约/DTO |
 
 ---

@@ -9,12 +9,14 @@ from dishka import Container, Provider, Scope, make_container, provide
 from ditto_application.builders import (
     BacktestRuntimeBuilder,
     StrategyServiceFactory,
-    StrategySliceBuilder,
 )
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestService,
     BacktestServiceConfig,
+)
+from ditto_application.processes.execution.prepare_strategy_inputs import (
+    PrepareStrategyInputs,
 )
 from ditto_application.processes.execution.strategy_input import StrategyInputAssembler
 from ditto_application.processes.execution.strategy_run_process import (
@@ -263,14 +265,14 @@ class TestAppBuilderFactory:
         monkeypatch,
         tmp_path,
     ) -> None:
-        """AppBuilderFactory 应暴露 StrategySliceBuilder。"""
+        """AppBuilderFactory 应暴露 PrepareStrategyInputs。"""
         monkeypatch.setenv("ENVIRONMENT", "testing")
         monkeypatch.setenv("DITTO_STATE_ROOT", tmp_path.as_posix())
         container = _make_test_container()
 
-        slice_builder = container.get(StrategySliceBuilder)
+        slice_builder = container.get(PrepareStrategyInputs)
 
-        assert isinstance(slice_builder, StrategySliceBuilder)
+        assert isinstance(slice_builder, PrepareStrategyInputs)
         container.close()
 
     def test_provider_builds_catalog_backed_backtest_service(

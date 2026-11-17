@@ -78,7 +78,6 @@ from ditto_application.builders._resolution import (
 )
 from ditto_application.builders.exit_valuation import exit_held_valuation_notes
 from ditto_application.builders.runtime_builder import (
-    PublishedStrategyRuntime,
     StrategyRuntimeBuilder,
 )
 from ditto_application.catalog_maturity import assert_strategy_runtime_data_allowed
@@ -97,15 +96,13 @@ from ditto_application.processes.execution.backtest_process import (
 )
 from ditto_application.processes.execution.factor_bridge import CompiledExpressions
 from ditto_application.processes.execution.fee_override import build_slippage_model
-from ditto_application.processes.execution.ordinary_backtest import (
-    HistoricalRuleInputs,
-    attach_ordinary_rule_descriptions,
-    build_ordinary_rules,
-)
 from ditto_application.processes.execution.strategy_input import StrategyInputAssembler
 from ditto_application.processes.execution.strategy_run_process import (
     StrategyRunService,
     StrategyRunServiceConfig,
+)
+from ditto_application.processes.execution.strategy_runtime import (
+    PublishedStrategyRuntime,
 )
 from ditto_application.processes.experiments._prediction_pipeline import (
     build_frozen_prediction_pipeline,
@@ -121,6 +118,11 @@ from ditto_application.processes.experiments.execution_bundle import (
 from ditto_application.processes.ingestion.frozen_history import (
     FrozenHistoryProvider,
     HistoryFreezeRequest,
+)
+from ditto_application.processes.ingestion.ordinary_market import (
+    HistoricalRuleInputs,
+    attach_ordinary_rule_descriptions,
+    build_ordinary_rules,
 )
 
 __all__ = [

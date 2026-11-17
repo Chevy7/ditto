@@ -375,10 +375,10 @@ class _StrategyServiceFactoryProto(Protocol):
     ) -> BacktestService: ...
 
 
-class _StrategySliceBuilderProto(Protocol):
+class _StrategyInputsProto(Protocol):
     """StrategyFacade 所需的 Slice 构建协议。"""
 
-    def build_published_slice(
+    def prepare(
         self,
         strategy_id: str,
         *,
@@ -397,7 +397,7 @@ class StrategyFacade:
         self,
         *,
         factory: _StrategyServiceFactoryProto,
-        slice_builder: _StrategySliceBuilderProto | None = None,
+        slice_builder: _StrategyInputsProto | None = None,
     ) -> None:
         self._factory = factory
         self._slice_builder = slice_builder
@@ -428,10 +428,10 @@ class StrategyFacade:
     ) -> StrategyRunResult:
         """从 published catalog 自动组装单日 Slice 并执行 research/recommendation。"""
         if self._slice_builder is None:
-            msg = "StrategySliceBuilder 未配置, 无法自动组装单日 Slice"
+            msg = "PrepareStrategyInputs 未配置, 无法自动组装单日 Slice"
             raise AppProcessError(msg)
         config = replace(config, run_id=config.run_id or uuid.uuid4().hex[:8])
-        slice_ = self._slice_builder.build_published_slice(
+        slice_ = self._slice_builder.prepare(
             config.strategy_id,
             trade_date=trade_date,
             version=version,

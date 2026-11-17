@@ -18,7 +18,6 @@ import orjson
 import polars as pl
 import pytest
 from ditto_application.builders import (
-    PublishedStrategyRuntime,
     StrategyRuntimeBuilder,
     StrategyServiceFactory,
 )
@@ -30,6 +29,9 @@ from ditto_application.processes.execution.backtest_process import (
 )
 from ditto_application.processes.execution.replay_process import ReplayProcess
 from ditto_application.processes.execution.strategy_run_process import StrategyFacade
+from ditto_application.processes.execution.strategy_runtime import (
+    PublishedStrategyRuntime,
+)
 from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_application.queries.backtest_trade import BacktestTradeQueryFacade
 from ditto_application.queries.run import RunReadModel

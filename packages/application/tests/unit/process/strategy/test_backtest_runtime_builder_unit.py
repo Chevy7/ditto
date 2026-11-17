@@ -12,12 +12,14 @@ from ditto_application.artifact_evidence import (
 )
 from ditto_application.builders import (
     BacktestRuntimeBuilder,
-    PublishedStrategyRuntime,
 )
 from ditto_application.builders.service_factory import _data_window_start
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
+)
+from ditto_application.processes.execution.strategy_runtime import (
+    PublishedStrategyRuntime,
 )
 from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.data_feed import ProviderBackedDataFeed
@@ -225,7 +227,7 @@ class TestBacktestRuntimeBuilder:
 
     def test_etf_half_tick_limit_matches_observed_exchange_price(self) -> None:
         import polars as pl
-        from ditto_application.processes.execution.ordinary_backtest import (
+        from ditto_application.processes.ingestion.ordinary_market import (
             build_ordinary_rules,
             ordinary_market_transform,
         )
@@ -825,7 +827,7 @@ class TestShareConversionTransform:
         )
 
     def test_declared_conversion_session_passes_the_factor_guard(self) -> None:
-        from ditto_application.processes.execution.ordinary_backtest import (
+        from ditto_application.processes.ingestion.ordinary_market import (
             build_ordinary_rules,
             ordinary_market_transform,
         )
@@ -854,7 +856,7 @@ class TestShareConversionTransform:
         assert result["limit_down"].to_list() == [2.133, 0.536]
 
     def test_undeclared_conversion_session_still_fails_closed(self) -> None:
-        from ditto_application.processes.execution.ordinary_backtest import (
+        from ditto_application.processes.ingestion.ordinary_market import (
             build_ordinary_rules,
             ordinary_market_transform,
         )
@@ -873,7 +875,7 @@ class TestShareConversionTransform:
 
     def test_zero_volume_rows_keep_valuation_without_inventing_bands(self) -> None:
         import polars as pl
-        from ditto_application.processes.execution.ordinary_backtest import (
+        from ditto_application.processes.ingestion.ordinary_market import (
             build_ordinary_rules,
             ordinary_market_transform,
         )
@@ -957,7 +959,7 @@ def test_prepared_execution_retains_limits_and_cross_batch_previous_values(
 ):
     """Long warmup and the 50,000th row cannot erase the execution price gate."""
     import polars as pl
-    from ditto_application.processes.execution.ordinary_backtest import (
+    from ditto_application.processes.ingestion.ordinary_market import (
         build_ordinary_rules,
         ordinary_market_transform,
     )
@@ -1051,7 +1053,7 @@ def test_prepared_execution_retains_limits_and_cross_batch_previous_values(
 
 def test_rule_labels_follow_listing_and_rule_and_fee_change_dates():
     import polars as pl
-    from ditto_application.processes.execution.ordinary_backtest import (
+    from ditto_application.processes.ingestion.ordinary_market import (
         attach_ordinary_rule_descriptions,
         build_ordinary_rules,
     )

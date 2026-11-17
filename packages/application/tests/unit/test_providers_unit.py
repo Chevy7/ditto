@@ -14,7 +14,6 @@ from ditto_application.builders import (
     ResearchRuntimeBuilder,
     StrategyRuntimeBuilder,
     StrategyServiceFactory,
-    StrategySliceBuilder,
 )
 from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
 from ditto_application.builders.research_executor_probe import (
@@ -33,6 +32,9 @@ from ditto_application.commands.trade import ProjectedFillCorrectionAdapter
 from ditto_application.processes.execution.manual_sizing import (
     AShareTradeDateResolver,
     ManualSizingContextBuilder,
+)
+from ditto_application.processes.execution.prepare_strategy_inputs import (
+    PrepareStrategyInputs,
 )
 from ditto_application.processes.execution.replay_process import (
     IndexedResearchReplayArtifactReader,
@@ -682,6 +684,7 @@ class TestAppProviderStructure:
             "fill_port",
             "date_resolver",
             "artifact_service",
+            "canonical_data",
         ]
 
     def test_materialization_orchestrator_provider_accepts_runtime_ports(self) -> None:
@@ -709,7 +712,7 @@ class TestAppProviderStructure:
             "node_pipeline_builder",
             "strategy_runtime_builder",
             "backtest_runtime_builder",
-            "strategy_slice_builder",
+            "prepare_strategy_inputs",
             "strategy_service_factory",
             "strategy_facade",
         }
@@ -899,8 +902,8 @@ class TestAppProviderIntegration:
             BacktestRuntimeBuilder,
         )
         assert isinstance(
-            app_container.get(StrategySliceBuilder),
-            StrategySliceBuilder,
+            app_container.get(PrepareStrategyInputs),
+            PrepareStrategyInputs,
         )
         assert isinstance(
             app_container.get(StrategyServiceFactory),

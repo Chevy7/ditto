@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from pathlib import Path
 
+import polars as pl
 import pytest
 from ditto_application.processes.execution.eod_coordinator import (
     EodCoordinator,
@@ -21,6 +23,7 @@ from ditto_application.processes.execution.signal_package import (
 )
 from ditto_application.processes.execution.signal_snapshot import SignalSnapshotProcess
 from ditto_application.signal_package_contract import verify_signal_package_metadata
+from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
 from ditto_execution.models import FillRecord
 from ditto_execution.storage.deps import ExecutionReaders, ExecutionWriters
 from ditto_execution.storage.sqlite.trade import (
@@ -138,6 +141,7 @@ def _stores(
 def _publisher(
     trade: TradeService,
     artifacts: StrategyArtifactService,
+    canonical: CanonicalDataService | None = None,
 ) -> SignalPackagePublisher:
     return SignalPackagePublisher(
         snapshot_process=SignalSnapshotProcess(
@@ -146,7 +150,10 @@ def _publisher(
         ),
         intent_port=trade,
         fill_port=trade,
-        date_resolver=AShareTradeDateResolver(trading_days=(SIGNAL_DATE, "2026-02-02")),
+        date_resolver=AShareTradeDateResolver(
+            trading_days=(SIGNAL_DATE, "2026-02-02"), canonical_data=canonical
+        ),
+        canonical_data=canonical,
         artifact_service=artifacts,
     )
 
@@ -154,6 +161,7 @@ def _publisher(
 def _publish(
     publisher: SignalPackagePublisher,
     risk_flags: tuple[str, ...] = (),
+    data_version_id: str | None = None,
 ) -> SignalPackage:
     return publisher.publish(
         SignalPackagePublishRequest(
@@ -173,6 +181,7 @@ def _publish(
             required_datasets=(),
             required_dataset_states=(),
             risk_flags=risk_flags,
+            data_version_id=data_version_id,
         )
     )
 
@@ -414,5 +423,77 @@ def test_concurrent_changed_inputs_publish_one_active_and_fail_closed(
             intent = trade.get_intent(intent_id)
             assert intent is not None
             assert intent.status == "superseded"
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_revoked_replacement_restores_original_pending_intents(
+    tmp_path, monkeypatch, interrupted
+):
+    from packages.data.tests.integration.test_canonical_publication import _inputs
+
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    calendar = CanonicalDataset(
+        pl.DataFrame(
+            {
+                "trade_date": [date(2026, 1, 30), date(2026, 2, 2)],
+                "is_open": [True, True],
+                "source_snapshot_id": ["snapshot:original"] * 2,
+            }
+        ),
+        "trade_date",
+        ("trade_date",),
+        "calendar",
+    )
+    inputs = _inputs().model_copy(update={"context": {"sources": []}})
+    first_version = canonical.publish({"calendar": calendar}, inputs)
+    next_version = canonical.publish(
+        {"calendar": calendar}, inputs.model_copy(update={"code_hash": "a" * 64})
+    )
+    pool, trade, artifacts = _stores(tmp_path)
+    try:
+        publisher = _publisher(trade, artifacts, canonical)
+        first = publisher.finalize(_publish(publisher, data_version_id=first_version))
+        pending = _publish(publisher, data_version_id=next_version)
+        original_update = trade.update_intent_status
+
+        def revoke_during_transition(intent_id, status, **kwargs):
+            result = original_update(intent_id, status, **kwargs)
+            if status == "superseded" and intent_id == first.intents[0].intent_id:
+                canonical.revoke(next_version, "incorrect execution facts")
+                if interrupted:
+                    raise RuntimeError("interrupted before rollback")
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(trade, "update_intent_status", revoke_during_transition)
+            with pytest.raises(
+                (ValueError, RuntimeError), match=r"revoked|interrupted"
+            ):
+                publisher.finalize(pending)
+        if interrupted:
+            publisher = _publisher(trade, artifacts, canonical)
+            with pytest.raises(ValueError, match="revoked"):
+                publisher.finalize(pending)
+        canonical.bind(first_version)
+        original = artifacts.get_artifact(first.artifact_id)
+        candidate = artifacts.get_artifact(pending.artifact_id)
+        assert original is not None
+        assert original.status == "active"
+        assert candidate is not None
+        assert candidate.status == "archived"
+        statuses = {
+            row.intent_id: row.status
+            for row in trade.list_intents(STRATEGY_ID, signal_date=SIGNAL_DATE)
+        }
+        assert all(statuses[intent.intent_id] == "pending" for intent in first.intents)
+        assert all(
+            statuses[intent.intent_id] == "superseded" for intent in pending.intents
+        )
+        assert not any(
+            row.status == "replacing" for row in artifacts.list_by_strategy(STRATEGY_ID)
+        )
     finally:
         pool.close_all()
