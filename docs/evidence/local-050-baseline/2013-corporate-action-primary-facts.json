@@ -1,0 +1,68 @@
+{
+  "000010.SZ": {
+    "kind": "real_holder_share_distribution",
+    "ratio": 3.0,
+    "announcement_date": "2013-07-17",
+    "record_date": "2013-07-17",
+    "share_credit_date": "2013-07-18",
+    "share_listing_date": "2013-07-19",
+    "resume_date": "2013-07-19",
+    "no_exchange_ex_reference_price": true,
+    "sources": [
+      {
+        "url": "https://static.cninfo.com.cn/finalpage/2013-07-17/62842110.PDF",
+        "sha256": "ed8a53614e6b6de59e21029c9f8a3fdf574880dd34100e009e4b39ea6a40d017"
+      },
+      {
+        "url": "https://static.cninfo.com.cn/finalpage/2013-07-19/62850440.PDF",
+        "sha256": "8bbe7cc4445366a52e1dfe76278c4404ace0edf5ba2f722fa5b4989bfb13806f"
+      },
+      {
+        "url": "https://static.cninfo.com.cn/finalpage/2013-08-01/62890597.PDF",
+        "sha256": "5a4b1150e82c5b4fc7ffc09b39d893d98d80ebafe6fa38de6caac619eac5e046"
+      }
+    ],
+    "finding": "Two retained ex rows refer to one distribution. Official notice distinguishes credit on Jul18 from listing/resumption on Jul19. Neither can be dropped as a non-holder distribution. Announcement on record day is explicit official fact; no basis to invent an earlier date. Jul6/13/16 preceding notices inspected do not supply earlier complete schedule.",
+    "fixed_model_limitation": "Distribution requires announcement_date < record_date; fixed builder therefore refuses official same-day disclosure. ex_date also drives share_credit, so source Jul19 duplicates the separate listing date and must not create a second entitlement."
+  },
+  "600817.SH": {
+    "kind": "restructuring_transfer_not_net_holder_distribution",
+    "ratio_total_issued": 0.25,
+    "record_date_main_clause": "2012-07-30",
+    "record_date_inconsistent_object_clause": "2012-07-26",
+    "implementation_pdf_signature_date": "2012-07-27",
+    "implementation_disclosure_date": "2012-07-30",
+    "share_registration_date": "2012-07-31",
+    "transfer_to_administrator_date": "2012-08-01",
+    "resume_date": "2013-02-08",
+    "resume_reference_price": 5.65,
+    "prior_close": 7.06,
+    "sources": [
+      {
+        "url": "https://static.cninfo.com.cn/finalpage/2012-03-28/60742405.PDF",
+        "sha256": "562fdfad098645b889370477a69844aa5e267cb73d9096043e9f7392104919f7"
+      },
+      {
+        "url": "https://static.cninfo.com.cn/finalpage/2012-07-30/61340010.PDF",
+        "sha256": "46140abfb81baf3a1540c7a433f4aa4fce2673a6f20f3e56b006d52e5538f5cf"
+      },
+      {
+        "url": "https://static.cninfo.com.cn/finalpage/2012-08-03/61364899.PDF",
+        "sha256": "d4d3dea3cdd21de04b74052c8cc2692404a0c27e4032ef69603150ec98c6cf85"
+      },
+      {
+        "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62093187.PDF",
+        "sha256": "1ac085717478e280d7823d0c8dae943e06b191497b961372c69b5b33e67b312b"
+      },
+      {
+        "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62093188.PDF",
+        "sha256": "fd49bc8b2c4010de9b412d779d79be1fbfa297b40a9ccadef15ab066bfbd23be"
+      },
+      {
+        "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62093191.PDF",
+        "sha256": "e84c51229b7d381c391e257af2a2db03ce04f2abcf3b58f0e600205c4648dea4"
+      }
+    ],
+    "finding": "All 32,182,016 newly issued shares transferred to administrator for debt settlement and strategic investor. Official resumption notice explicitly confirms preexisting shareholders original share counts do not change. Reference-price adjustment by 1.25 is not evidence of net stock distribution. Existing exact amount ruling keep=[] can exclude this false payable; raw fields remain intact."
+  }
+}

@@ -19,7 +19,7 @@
    行 gross 缺失仍 fail-closed。
 4. 冲突门重定义（`_reject_retired_variants`）：同公告多笔放行（601966/
    601088 年报+特别同除权日）；多公告重复宣告以最新公告齐现放行（301308/
-   002043）；变体缺席最新公告=修订撤回 fail-closed（002709/000738）。公告
+   002043）；变体缺席最新公告=待裁定冲突 fail-closed（002709/000738）。000738 后经公司公告确认是两笔合并分派，见[2026-11-17 更正](../../local-050-baseline/000738-2013-combined-dividend.md)。公告
    轴=行级 coalesce(knowledge_date, implementation_date)。
 5. `DividendAmountRuling` 金额裁决通道：每 keep 变体按公告轴选晚坍缩一行
    （精度对不重复入账）+裁决行豁免撤回判定；builder 全链接线
