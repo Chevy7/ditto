@@ -274,7 +274,7 @@ class SignalPackagePublisher:
             return self._finalize_candidate(package, candidate)
         except (ValueError, AppProcessError):
             current = self._artifact_service.get_artifact(package.artifact_id)
-            if current is not None and current.status == "replacing":
+            if current is not None and current.status in {"staged", "replacing"}:
                 supersedes = current.metadata.get("supersedes_artifact_id")
                 existing = (
                     self._artifact_service.get_artifact(supersedes)
@@ -287,6 +287,13 @@ class SignalPackagePublisher:
                         _artifact_business_payload(candidate),
                         existing,
                         "INVALID_REPLACEMENT_INPUTS",
+                    )
+                else:
+                    self._abort_candidate(
+                        package,
+                        _artifact_business_payload(candidate),
+                        current,
+                        "INVALID_PUBLICATION_INPUTS",
                     )
             raise
 

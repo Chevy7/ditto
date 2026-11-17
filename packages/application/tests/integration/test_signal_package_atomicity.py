@@ -428,9 +428,9 @@ def test_concurrent_changed_inputs_publish_one_active_and_fail_closed(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("interrupted", [False, True])
+@pytest.mark.parametrize("phase", ["staged", "during", "restart", "initial"])
 def test_revoked_replacement_restores_original_pending_intents(
-    tmp_path, monkeypatch, interrupted
+    tmp_path, monkeypatch, phase
 ):
     from packages.data.tests.integration.test_canonical_publication import _inputs
 
@@ -455,15 +455,26 @@ def test_revoked_replacement_restores_original_pending_intents(
     pool, trade, artifacts = _stores(tmp_path)
     try:
         publisher = _publisher(trade, artifacts, canonical)
-        first = publisher.finalize(_publish(publisher, data_version_id=first_version))
-        pending = _publish(publisher, data_version_id=next_version)
+        first = _publish(publisher, data_version_id=first_version)
+        if phase != "initial":
+            publisher.finalize(first)
+            pending = _publish(publisher, data_version_id=next_version)
+        else:
+            pending = first
+            next_version = first_version
+        if phase in {"staged", "initial"}:
+            canonical.revoke(next_version, "incorrect execution facts")
         original_update = trade.update_intent_status
 
         def revoke_during_transition(intent_id, status, **kwargs):
             result = original_update(intent_id, status, **kwargs)
-            if status == "superseded" and intent_id == first.intents[0].intent_id:
+            if (
+                phase in {"during", "restart"}
+                and status == "superseded"
+                and intent_id == first.intents[0].intent_id
+            ):
                 canonical.revoke(next_version, "incorrect execution facts")
-                if interrupted:
+                if phase == "restart":
                     raise RuntimeError("interrupted before rollback")
             return result
 
@@ -473,27 +484,41 @@ def test_revoked_replacement_restores_original_pending_intents(
                 (ValueError, RuntimeError), match=r"revoked|interrupted"
             ):
                 publisher.finalize(pending)
-        if interrupted:
+        if phase == "restart":
             publisher = _publisher(trade, artifacts, canonical)
             with pytest.raises(ValueError, match="revoked"):
                 publisher.finalize(pending)
-        canonical.bind(first_version)
-        original = artifacts.get_artifact(first.artifact_id)
-        candidate = artifacts.get_artifact(pending.artifact_id)
-        assert original is not None
-        assert original.status == "active"
-        assert candidate is not None
-        assert candidate.status == "archived"
-        statuses = {
-            row.intent_id: row.status
-            for row in trade.list_intents(STRATEGY_ID, signal_date=SIGNAL_DATE)
-        }
-        assert all(statuses[intent.intent_id] == "pending" for intent in first.intents)
-        assert all(
-            statuses[intent.intent_id] == "superseded" for intent in pending.intents
+        if phase != "initial":
+            canonical.bind(first_version)
+        _assert_retired_replacement(artifacts, trade, first, pending, phase)
+        corrected = canonical.publish(
+            {"calendar": calendar}, inputs.model_copy(update={"code_hash": "b" * 64})
         )
-        assert not any(
-            row.status == "replacing" for row in artifacts.list_by_strategy(STRATEGY_ID)
-        )
+        replacement = _publish(publisher, data_version_id=corrected)
+        assert replacement.outcome == "completed"
+        publisher.finalize(replacement)
+        active = artifacts.get_artifact(replacement.artifact_id)
+        assert active is not None
+        assert active.status == "active"
+
     finally:
         pool.close_all()
+
+
+def _assert_retired_replacement(artifacts, trade, first, pending, phase):
+    original = artifacts.get_artifact(first.artifact_id)
+    candidate = artifacts.get_artifact(pending.artifact_id)
+    assert original is not None
+    assert original.status == ("archived" if phase == "initial" else "active")
+    assert candidate is not None
+    assert candidate.status == "archived"
+    statuses = {
+        row.intent_id: row.status
+        for row in trade.list_intents(STRATEGY_ID, signal_date=SIGNAL_DATE)
+    }
+    if phase != "initial":
+        assert all(statuses[intent.intent_id] == "pending" for intent in first.intents)
+    assert all(statuses[intent.intent_id] == "superseded" for intent in pending.intents)
+    assert not any(
+        row.status == "replacing" for row in artifacts.list_by_strategy(STRATEGY_ID)
+    )
