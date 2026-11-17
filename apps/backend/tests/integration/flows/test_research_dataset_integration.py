@@ -3,7 +3,7 @@
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import asdict, replace
-from datetime import date
+from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -21,12 +21,16 @@ from ditto_analysis.research.domain import (
     ResearchSpineSpecRecord,
 )
 from ditto_application.commands.research_dataset_export import ResearchDatasetExport
-from ditto_application.exceptions import AppProcessError
+from ditto_application.exceptions import AppBuilderError, AppProcessError
+from ditto_application.processes.materialization.manifest_builder import (
+    build_manifest_record,
+)
 from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
 from ditto_application.queries.research import ResearchDatasetQuery
 from ditto_apps.jobs.flows.research import research_dataset_build_flow
 from ditto_apps.registry import ConfigProvider
 from ditto_apps.registry.contexts.bundle import MaterializationBundle
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.source import DataSources
 from ditto_features.derived_types import (
@@ -35,17 +39,24 @@ from ditto_features.derived_types import (
     MaterializationProfile,
 )
 from ditto_features.errors import DerivedNotFoundError
+from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.materialization.models import DerivedVersionStatus
 from ditto_features.models.derived import (
     DerivedCheckpointRecord,
     DerivedCheckpointStatus,
+    DerivedPartitionRecord,
+    DerivedRunRecord,
     DerivedSpecRecord,
     DerivedVersionRecord,
 )
 from ditto_features.services import DerivedCatalogService
+from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
 from ditto_platform.foundation import SQLiteClient
 from packages.application.tests.integration.historical_universe_support import (
     seed_history,
+)
+from packages.application.tests.published_materialization_support import (
+    publish_market_inputs,
 )
 
 pytestmark = pytest.mark.serial
@@ -245,16 +256,117 @@ def _write_artifact(
                 ),
             )
         )
-    metadata_dir = version_root / "_runs" / f"run-{derived_id.replace('.', '-')}"
-    metadata_dir.mkdir(parents=True, exist_ok=True)
-    metadata_dir.joinpath("artifact_metadata.json").write_bytes(
-        orjson.dumps(
-            {
-                "input_snapshots": ["market:20260311-001"],
-            },
-            option=orjson.OPT_INDENT_2,
+    _publish_factor_run(data_root, derived_id=derived_id, version=version)
+
+
+def _publish_factor_run(
+    data_root: Path,
+    *,
+    derived_id: str,
+    version: int,
+    sources: tuple[str, ...] = ("market:20260311-001",),
+) -> str:
+    """Publish owned factor bytes and their complete canonical input identity."""
+    root = data_root / f"derived/artifacts/series/{derived_id}/v{version}"
+    frame = pl.read_parquet(root / "2026.parquet")
+    with closing(_make_test_container()) as container:
+        canonical = container.get(CanonicalDataService)
+        calendar = container.get(SQLiteClient).fetchall(
+            "SELECT trade_date FROM trading_calendar "
+            "WHERE is_open = 1 ORDER BY trade_date"
         )
-    )
+        version_id = publish_market_inputs(
+            canonical,
+            {
+                "stock_daily": frame.select(
+                    "instrument_id", "trade_date", pl.col("value").alias("close")
+                ).unique(["instrument_id", "trade_date"], keep="last"),
+                "calendar": pl.DataFrame(
+                    {
+                        "trade_date": [
+                            date.fromisoformat(row["trade_date"]) for row in calendar
+                        ],
+                        "is_open": [True] * len(calendar),
+                    }
+                ),
+            },
+            source_observations=sources,
+        )
+        spec = DerivedSpec(
+            id=derived_id,
+            version=version,
+            role=DerivedRole.FACTOR,
+            materialization_profile=MaterializationProfile.SERIES,
+            expression="market.close",
+        )
+        manifest = build_manifest_record(
+            spec=spec,
+            compile_identity=ExpressionCompiler().compile(spec).compile_identity,
+            source_snapshot_id=f"canonical:{version_id}",
+            source_snapshot_ids=(f"canonical:{version_id}",),
+            data_version_id=version_id,
+            data_limitations=canonical.bind(version_id).manifest.inputs.limitations,
+            knowledge_cutoff="2027-01-01T00:00:00+00:00",
+        )
+        payload = (root / "2026.parquet").read_bytes()
+        run_id = "run-" + sha256(payload + manifest.manifest_hash.encode()).hexdigest()
+        run_root = root / "_runs" / run_id
+        run_root.mkdir(parents=True, exist_ok=True)
+        (run_root / "2026.parquet").write_bytes(payload)
+        (run_root / "artifact_metadata.json").write_bytes(
+            orjson.dumps(
+                {
+                    "run_id": run_id,
+                    "derived_id": derived_id,
+                    "version": version,
+                    "input_snapshots": [f"canonical:{version_id}"],
+                    "publication": {
+                        "manifest_hash": manifest.manifest_hash,
+                        "compatibility_manifest": manifest.payload,
+                    },
+                }
+            )
+        )
+        catalog = container.get(DerivedCatalogService)
+        now = datetime.now(UTC).isoformat()
+        catalog.save_run(
+            DerivedRunRecord(
+                run_id=run_id,
+                derived_id=derived_id,
+                version=version,
+                mode="REPAIR",
+                trigger="MANUAL",
+                request_start="2026-03-10",
+                request_end="2026-03-11",
+                compute_start="2026-03-10",
+                compute_end="2026-03-11",
+                source_snapshot_id=f"canonical:{version_id}",
+                status="SUCCESS",
+                rows_written=frame.height,
+                partitions_written=("2026",),
+                error_message=None,
+                created_at=now,
+                started_at=now,
+                finished_at=now,
+            )
+        )
+        catalog.save_partitions(
+            (
+                DerivedPartitionRecord(
+                    run_id=run_id,
+                    derived_id=derived_id,
+                    version=version,
+                    partition_key="2026",
+                    partition_path=(run_root / "2026.parquet")
+                    .relative_to(data_root)
+                    .as_posix(),
+                    row_count=frame.height,
+                    checksum=sha256(payload).hexdigest(),
+                    written_at=now,
+                ),
+            )
+        )
+    return version_id
 
 
 def _refresh_artifact_checkpoint(
@@ -263,22 +375,20 @@ def _refresh_artifact_checkpoint(
     derived_id: str,
     version: int,
 ) -> None:
-    """文件被测试改写后按新内容重发布 checkpoint（#418 读侧门禁要求）."""
-    partition = (
-        data_root / "derived" / "artifacts" / "series" / derived_id / f"v{version}"
-    ) / "2026.parquet"
+    """Publish a new exact run after the test supplies corrected factor rows."""
     with closing(_make_test_container()) as container:
-        catalog = container.get(DerivedCatalogService)
-        record = catalog.list_checkpoints(derived_id, version)[0]
-        catalog.save_checkpoints(
-            (
-                replace(
-                    record,
-                    rows_written=pl.read_parquet(partition).height,
-                    checksum=sha256(partition.read_bytes()).hexdigest(),
-                ),
-            )
+        published = container.get(DerivedArtifactReader).read_publication(
+            derived_id, version
         )
+        identity = str(published.manifest["data_version_id"])
+        sources = (
+            container.get(CanonicalDataService)
+            .bind(identity)
+            .manifest.inputs.source_observations
+        )
+    _publish_factor_run(
+        data_root, derived_id=derived_id, version=version, sources=sources
+    )
 
 
 @contextmanager
@@ -562,7 +672,9 @@ class TestResearchDatasetBuildFlowIntegration:
         )
         assert len(list(snapshot_path.parent.parent.iterdir())) == 2
 
-    def test_old_snapshot_identity_remains_readable(self, research_state: Path) -> None:
+    def test_unverified_old_snapshot_report_is_rejected(
+        self, research_state: Path
+    ) -> None:
         result = _invoke_research_build_flow(
             dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
         )
@@ -591,7 +703,8 @@ class TestResearchDatasetBuildFlowIntegration:
             loaded = query.get_snapshot("rds-legacy")
             assert loaded.manifest_hash == "old-manifest"
             assert loaded.data_path == old.data_path
-            assert query.load_build_report(loaded) == {"row_count": 2}
+            with pytest.raises(FileNotFoundError, match=r"metadata\.json"):
+                query.load_build_report(loaded)
             assert _persisted_state(research_state) == before
         finally:
             container.close()
@@ -660,7 +773,11 @@ class TestResearchDatasetBuildFlowIntegration:
             end="2026-03-11",
             explicit_cutoff="2026-03-11",
         )
-        assert excluded == baseline
+        # Same visible values, but a new pinned input run has a distinct identity.
+        assert pl.read_parquet(
+            research_state / excluded["results"][0]["data_path"]
+        ).equals(pl.read_parquet(research_state / baseline["results"][0]["data_path"]))
+        assert excluded["summary"]["snapshot_id"] != baseline["summary"]["snapshot_id"]
         # One microsecond before the declared instant the sentinel is still future.
         with_sentinel_before = _invoke_research_build_flow(
             dataset_id="research.alpha_flow",
@@ -818,12 +935,12 @@ def export_snapshot(research_state: Path, request: pytest.FixtureRequest, monkey
     )
     with closing(_make_test_container()) as container:
         container.get(ProviderSnapshotWriter).append_snapshot(source)
-    metadata_path = (
-        research_state
-        / "derived/artifacts/series/factor.alpha/v2/_runs"
-        / "run-factor-alpha/artifact_metadata.json"
+    _publish_factor_run(
+        research_state,
+        derived_id="factor.alpha",
+        version=2,
+        sources=(source.snapshot_id,),
     )
-    metadata_path.write_bytes(orjson.dumps({"input_snapshots": [source.snapshot_id]}))
     result = _invoke_research_build_flow(
         dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
     )
@@ -1092,12 +1209,12 @@ def test_export_requires_frozen_source_evidence_for_every_input(
             }
         ],
     )
-    metadata_path = (
-        research_state
-        / "derived/artifacts/series/factor.beta/v2/_runs"
-        / "run-factor-beta/artifact_metadata.json"
+    _publish_factor_run(
+        research_state,
+        derived_id="factor.beta",
+        version=2,
+        sources=("unregistered-source",),
     )
-    metadata_path.write_bytes(orjson.dumps({"input_snapshots": []}))
     result = _invoke_research_build_flow(
         dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
     )
@@ -1105,16 +1222,19 @@ def test_export_requires_frozen_source_evidence_for_every_input(
         snapshot = container.get(ResearchDatasetQuery).get_snapshot(
             result["summary"]["snapshot_id"]
         )
-        assert snapshot.source_snapshot_ids == export_snapshot.source_snapshot_ids
+        assert "unregistered-source" in snapshot.source_snapshot_ids
         command = container.get(ResearchDatasetExport)
-        with pytest.raises(AppQueryError, match=r"输入.*来源"):
+        with pytest.raises(AppQueryError, match="来源"):
             command.export(snapshot, "csv", Path("exports/incomplete.csv"))
         assert not (research_state / "exports").exists()
         # Updating upstream evidence cannot retroactively authorize this saved snapshot.
-        metadata_path.write_bytes(
-            orjson.dumps({"input_snapshots": list(export_snapshot.source_snapshot_ids)})
+        _publish_factor_run(
+            research_state,
+            derived_id="factor.beta",
+            version=2,
+            sources=tuple(export_snapshot.source_snapshot_ids),
         )
-        with pytest.raises(AppQueryError, match=r"输入.*来源"):
+        with pytest.raises(AppQueryError, match="来源"):
             command.export(snapshot, "csv", Path("exports/incomplete.csv"))
     rebuilt = _invoke_research_build_flow(
         dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
@@ -1135,7 +1255,7 @@ def test_export_requires_frozen_source_evidence_for_every_input(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("old_sources", [[], ["unlicensed-old-source"]])
-def test_export_does_not_let_latest_run_hide_older_evidence(
+def test_export_ignores_unreferenced_old_run_metadata(
     export_snapshot, research_state: Path, old_sources
 ) -> None:
     import os
@@ -1152,17 +1272,12 @@ def test_export_does_not_let_latest_run_hide_older_evidence(
         snapshot = container.get(ResearchDatasetQuery).get_snapshot(
             result["summary"]["snapshot_id"]
         )
-        if old_sources:
-            assert set(snapshot.source_snapshot_ids) == set(
-                export_snapshot.source_snapshot_ids
-            ) | set(old_sources)
-        from ditto_application.exceptions import AppQueryError
-
-        with pytest.raises(AppQueryError, match="来源"):
-            container.get(ResearchDatasetExport).export(
-                snapshot, "csv", Path("exports/incremental.csv")
-            )
-    assert not (research_state / "exports").exists()
+        assert snapshot.source_snapshot_ids == export_snapshot.source_snapshot_ids
+        assert snapshot.snapshot_id == export_snapshot.snapshot_id
+        receipt = container.get(ResearchDatasetExport).export(
+            snapshot, "csv", Path("exports/incremental.csv")
+        )
+        assert receipt["row_count"] == 2
 
 
 @pytest.mark.integration
@@ -1294,3 +1409,184 @@ def test_sample_time_spine_resolves_day_visible_snapshots(research_state, monkey
     assert frame["universe_exclusion_reasons"].to_list() == ["", "SUSPENDED"]
     # Pinned payloads are read exactly once per build, not once per trade date.
     assert reads["count"] == 3
+
+
+def test_saved_research_input_keeps_fixed_run_and_rejects_revocation(research_state):
+    result = _invoke_research_build_flow(
+        dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
+    )
+    with closing(_make_test_container()) as container:
+        query = container.get(ResearchDatasetQuery)
+        snapshot = query.get_snapshot(result["summary"]["snapshot_id"])
+        item = snapshot.resolved_inputs[0]
+        assert item["run_id"]
+        assert item["data_limitations"] == ["historical reconstruction"]
+        assert item["data_version_id"]
+        canonical = container.get(CanonicalDataService)
+        canonical.revoke(str(item["data_version_id"]), "withdrawn after dataset build")
+        with pytest.raises(ValueError, match="revoked"):
+            query.get_snapshot(snapshot.snapshot_id)
+        with pytest.raises(ValueError, match="revoked"):
+            container.get(ResearchDatasetExport).export(
+                snapshot, "csv", Path("exports/withdrawn.csv")
+            )
+    assert not (research_state / "exports").exists()
+
+
+@pytest.mark.parametrize(
+    "stage", ["dataset_publication", "dataset_catalog_commit", "export_serialization"]
+)
+def test_research_revocation_before_completion_is_rejected(
+    export_snapshot, research_state, monkeypatch, stage
+):
+    with closing(_make_test_container()) as container:
+        canonical = container.get(CanonicalDataService)
+        identity = str(export_snapshot.resolved_inputs[0]["data_version_id"])
+        artifacts = container.get(ResearchArtifactService)
+        if stage == "export_serialization":
+            serialize = artifacts._sqlite_export
+            assert serialize is not None
+
+            def revoke_during_serialization(frame, table):
+                payload = serialize(frame, table)
+                canonical.revoke(identity, "withdrawn during export")
+                return payload
+
+            monkeypatch.setattr(
+                artifacts, "_sqlite_export", revoke_during_serialization
+            )
+            with pytest.raises(ValueError, match="revoked"):
+                container.get(ResearchDatasetExport).export(
+                    export_snapshot, "sqlite", Path("exports/revoked.sqlite")
+                )
+            assert not (research_state / "exports").exists()
+        else:
+            catalog = container.get(ResearchCatalogService)
+            if stage == "dataset_publication":
+                publish = artifacts.publish_research_snapshot
+
+                def revoke_after_files(**kwargs):
+                    result = publish(**kwargs)
+                    if kwargs["prefix"] == "rds":
+                        canonical.revoke(
+                            identity, "withdrawn during dataset publication"
+                        )
+                    return result
+
+                monkeypatch.setattr(
+                    artifacts, "publish_research_snapshot", revoke_after_files
+                )
+            else:
+                execute = catalog._catalog_writer.execute_dataset_snapshot
+
+                def revoke_after_insert(record):
+                    execute(record)
+                    canonical.revoke(identity, "withdrawn before catalog commit")
+
+                monkeypatch.setattr(
+                    catalog._catalog_writer,
+                    "execute_dataset_snapshot",
+                    revoke_after_insert,
+                )
+            before = catalog.get_latest_dataset_snapshot(export_snapshot.dataset_id)
+            with pytest.raises(ValueError, match="revoked"):
+                container.get(ResearchDatasetBuildProcess).build(
+                    dataset_id=export_snapshot.dataset_id,
+                    start="2026-03-10",
+                    end="2026-03-11",
+                    explicit_cutoff="2026-03-11",
+                    universe_sources=seed_history(
+                        container.get(SQLiteClient), research_state, source="tushare"
+                    ),
+                )
+            assert (
+                catalog.get_latest_dataset_snapshot(export_snapshot.dataset_id)
+                == before
+            )
+
+
+def test_research_report_tampering_is_rejected(export_snapshot, research_state):
+    from ditto_analysis.errors import ExperimentIntegrityError
+
+    path = research_state / export_snapshot.data_path
+    report_path = path.with_name("build_report.json")
+    report = orjson.loads(report_path.read_bytes())
+    report["resolved_inputs"][0]["data_limitations"] = []
+    report_path.write_bytes(orjson.dumps(report))
+    with closing(_make_test_container()) as container:
+        with pytest.raises(ExperimentIntegrityError, match="report"):
+            container.get(ResearchDatasetQuery).load_build_report(export_snapshot)
+
+
+def test_research_uses_published_calendar_after_live_calendar_changes(research_state):
+    first = _invoke_research_build_flow(
+        dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
+    )
+    with closing(_make_test_container()) as container:
+        client = container.get(SQLiteClient)
+        client.execute(
+            "UPDATE trading_calendar SET is_open = 0 WHERE trade_date = '2026-03-11'"
+        )
+        client.commit()
+    second = _invoke_research_build_flow(
+        dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
+    )
+    assert second == first
+
+
+def test_research_build_does_not_mix_a_new_factor_run_during_spine_read(
+    research_state, monkeypatch
+):
+    with closing(_make_test_container()) as container:
+        reader = container.get(DerivedArtifactReader)
+        original = reader.read_publication("factor.alpha", 2)
+        artifacts = container.get(ResearchArtifactService)
+        read = artifacts.read_parquet
+        changed = False
+
+        def publish_after_spine_read(path):
+            nonlocal changed
+            frame = read(path)
+            if not changed:
+                changed = True
+                staging = (
+                    research_state
+                    / "derived/artifacts/series/factor.alpha/v2/2026.parquet"
+                )
+                pl.read_parquet(staging).with_columns(
+                    (pl.col("value") + 100).alias("value")
+                ).write_parquet(staging)
+                _publish_factor_run(
+                    research_state, derived_id="factor.alpha", version=2
+                )
+            return frame
+
+        monkeypatch.setattr(artifacts, "read_parquet", publish_after_spine_read)
+        snapshot = container.get(ResearchDatasetBuildProcess).build(
+            dataset_id="research.alpha_flow",
+            start="2026-03-10",
+            end="2026-03-11",
+            universe_sources=seed_history(container.get(SQLiteClient), research_state),
+        )
+        assert snapshot.resolved_inputs[0]["run_id"] == original.run_id
+        assert (
+            snapshot.resolved_inputs[0]["data_version_id"]
+            == original.manifest["data_version_id"]
+        )
+        assert artifacts.read_verified_snapshot(snapshot)["factor.alpha"].to_list() == [
+            None,
+            10.0,
+        ]
+        assert reader.read_publication("factor.alpha", 2).run_id != original.run_id
+
+
+def test_research_rejects_incomplete_published_calendar(research_state):
+    with closing(_make_test_container()) as container:
+        client = container.get(SQLiteClient)
+        client.execute("DELETE FROM trading_calendar WHERE trade_date = '2026-03-11'")
+        client.commit()
+    _publish_factor_run(research_state, derived_id="factor.alpha", version=2)
+    with pytest.raises(AppBuilderError, match=r"incomplete.*calendar"):
+        _invoke_research_build_flow(
+            dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
+        )

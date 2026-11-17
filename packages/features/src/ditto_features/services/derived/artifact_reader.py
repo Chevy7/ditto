@@ -237,6 +237,17 @@ class DerivedArtifactReader:
         if not path.exists():
             return None
         payload = orjson.loads(path.read_bytes())
+        run = self._catalog_service.get_run(derived_id, version, run_id)
+        if (
+            run is None
+            or run.derived_id != derived_id
+            or run.version != version
+            or run.run_id != run_id
+            or payload.get("run_id") != run_id
+            or payload.get("derived_id") != derived_id
+            or payload.get("version") != version
+        ):
+            raise ValueError("derived run metadata identity mismatch")
         publication = payload.get("publication", {})
         manifest = publication.get("compatibility_manifest")
         if not isinstance(manifest, dict):
@@ -249,6 +260,22 @@ class DerivedArtifactReader:
         actual = sha256(orjson.dumps(unsigned, option=orjson.OPT_SORT_KEYS)).hexdigest()
         if claimed != actual or publication.get("manifest_hash") != actual:
             raise ValueError("derived run manifest integrity mismatch")
+        source = run.source_snapshot_id
+        if manifest.get("source_snapshot_id") != source:
+            raise ValueError("derived run source identity mismatch")
+        sources = manifest.get("source_snapshot_ids")
+        if payload.get("input_snapshots") != sources:
+            raise ValueError("derived run source collection identity mismatch")
+        if (
+            source is not None
+            and source.startswith("canonical:")
+            and (
+                manifest.get("data_version_id") != source.removeprefix("canonical:")
+                or not isinstance(sources, list)
+                or source not in sources
+            )
+        ):
+            raise ValueError("derived run canonical identity mismatch")
         return manifest
 
     def read_run_frame(

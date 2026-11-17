@@ -354,6 +354,8 @@ class DerivedArtifactWriter:
             orjson.dumps(
                 {
                     "run_id": params.run_id,
+                    "derived_id": params.spec.derived_id,
+                    "version": params.spec.version,
                     "compile_identity": params.compile_identity,
                     "analysis": params.analysis,
                     "input_snapshots": _input_snapshots(

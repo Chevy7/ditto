@@ -8,8 +8,10 @@ from ditto_analysis.research.artifact_service import ResearchArtifactService
 from ditto_analysis.research.catalog_service import ResearchCatalogService
 from ditto_analysis.research.specs import DatasetSnapshot
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
+from ditto_data.services.canonical_data import CanonicalDataService
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.research_dataset_inputs import validate_research_input_versions
 
 __all__ = ["ResearchDatasetExport"]
 
@@ -33,10 +35,12 @@ class ResearchDatasetExport:
         research_artifact_service: ResearchArtifactService,
         research_catalog_service: ResearchCatalogService,
         snapshots: ProviderSnapshotReader,
+        canonical: CanonicalDataService,
     ) -> None:
         self._artifacts = research_artifact_service
         self._catalog = research_catalog_service
         self._snapshots = snapshots
+        self._canonical = canonical
 
     def export(
         self, snapshot: DatasetSnapshot, fmt: str, path: Path
@@ -52,6 +56,7 @@ class ResearchDatasetExport:
             raise ExperimentIntegrityError(
                 "research export requires the exact saved snapshot"
             )
+        validate_research_input_versions(snapshot.resolved_inputs, self._canonical)
         usage_constraints = self._check_inputs(snapshot)
         root = self._artifacts.artifact_root
         target = path if path.is_absolute() else root / path
@@ -60,11 +65,15 @@ class ResearchDatasetExport:
         except ValueError as error:
             raise AppQueryError("导出目标必须位于研究工件目录内") from error
         frame = self._artifacts.read_verified_snapshot(snapshot)
+        validate_research_input_versions(snapshot.resolved_inputs, self._canonical)
         return self._artifacts.export_dataset(
             relative,
             frame,
             fmt=fmt,
             table_name=snapshot.dataset_id.replace("-", "_"),
+            validate=lambda: validate_research_input_versions(
+                snapshot.resolved_inputs, self._canonical
+            ),
             provenance={
                 **asdict(snapshot),
                 "usage": "personal_local_research_only",

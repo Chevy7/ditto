@@ -46,7 +46,7 @@ __all__ = [
 # Shared frozen contract (used by facade methods *and* report builder)
 # ---------------------------------------------------------------------------
 
-_RESEARCH_BUILDER_VERSION = "historical-universe-research-v3"
+_RESEARCH_BUILDER_VERSION = "canonical-research-v4"
 
 _MARKET_TZ = ZoneInfo("Asia/Shanghai")
 _MARKET_TZ_NAME = "Asia/Shanghai"
@@ -287,6 +287,7 @@ def _build_dataset_report(
         "spine_row_count": spine_row_count,
         "null_counts": null_counts,
         "resolved_versions": snapshot_contract.resolved_versions,
+        "resolved_inputs": list(snapshot_contract.resolved_inputs),
         "known_at_policy": snapshot_contract.known_at_policy.value,
         "effective_cutoff": snapshot_contract.effective_cutoff,
         "source_snapshot_ids": list(snapshot_contract.source_snapshot_ids),

@@ -171,7 +171,7 @@ class AppProcessProvider(Provider):
     @provide
     def research_dataset_build(
         self,
-        metadata_service: MetadataService,
+        canonical: CanonicalDataService,
         research_catalog_service: ResearchCatalogService,
         artifact_reader: DerivedArtifactReader,
         research_artifact_service: ResearchArtifactService,
@@ -179,7 +179,7 @@ class AppProcessProvider(Provider):
     ) -> ResearchDatasetBuildProcess:
         """研究数据集快照构建 facade."""
         return ResearchDatasetBuildProcess(
-            metadata_service=metadata_service,
+            canonical=canonical,
             research_catalog_service=research_catalog_service,
             artifact_reader=artifact_reader,
             research_artifact_service=research_artifact_service,

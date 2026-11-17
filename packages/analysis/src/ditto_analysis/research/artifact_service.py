@@ -520,7 +520,17 @@ class ResearchArtifactService:
     # -- Multi-format export --
 
     def read_verified_snapshot(self, snapshot: DatasetSnapshot) -> pl.DataFrame:
-        """Verify saved catalog identity, manifest and exact bytes before exporting."""
+        """Read the exact frame covered by the saved snapshot identity."""
+        return self._read_verified_snapshot(snapshot)[0]
+
+    def read_verified_report(self, snapshot: DatasetSnapshot) -> dict[str, object]:
+        """Read the report included in the same complete snapshot identity."""
+        return self._read_verified_snapshot(snapshot)[1]
+
+    def _read_verified_snapshot(
+        self, snapshot: DatasetSnapshot
+    ) -> tuple[pl.DataFrame, dict[str, object]]:
+        """Verify the saved manifest, report and exact owned data bytes together."""
         metadata = self.read_json(
             f"{snapshot.data_path.rsplit('/', 1)[0]}/metadata.json"
         )
@@ -528,6 +538,11 @@ class ResearchArtifactService:
         actual_hash = hashlib.sha256(
             orjson.dumps(metadata, option=orjson.OPT_SORT_KEYS)
         ).hexdigest()
+        identity_content = {
+            key: value
+            for key, value in metadata.items()
+            if key not in {"snapshot_id", "data_path", "created_at"}
+        }
         data_hash = metadata.pop("data_sha256", None)
         expected = asdict(snapshot)
         expected.pop("manifest_hash")
@@ -538,6 +553,17 @@ class ResearchArtifactService:
             != orjson.dumps(expected, option=orjson.OPT_SORT_KEYS)
         ):
             raise ExperimentIntegrityError("research export snapshot manifest mismatch")
+        report = self.read_json(
+            f"{snapshot.data_path.rsplit('/', 1)[0]}/build_report.json"
+        )
+        identity = hashlib.sha256(
+            orjson.dumps(
+                {"metadata": identity_content, "files": {"build_report.json": report}},
+                option=orjson.OPT_SORT_KEYS,
+            )
+        ).hexdigest()
+        if snapshot.snapshot_id != f"rds-{identity}":
+            raise ExperimentIntegrityError("research snapshot report identity mismatch")
         payload = self._path(snapshot.data_path).read_bytes()
         if hashlib.sha256(payload).hexdigest() != data_hash:
             raise ExperimentIntegrityError("research export snapshot checksum mismatch")
@@ -546,7 +572,7 @@ class ResearchArtifactService:
             raise ExperimentIntegrityError(
                 "research export snapshot row count mismatch"
             )
-        return frame
+        return frame, report
 
     def export_dataset(
         self,
@@ -556,6 +582,7 @@ class ResearchArtifactService:
         fmt: ExportFormat = "parquet",
         provenance: Mapping[str, object] | None = None,
         table_name: str = "dataset",
+        validate: Callable[[], None] | None = None,
     ) -> dict[str, object]:
         """
         Export data with immutable publication and a checksum sidecar.
@@ -609,11 +636,15 @@ class ResearchArtifactService:
                 incoming=payload,
                 incoming_sha256=digest,
             )
+        if validate is not None:
+            validate()
         self.publish_immutable_artifact(
             manifest_path,
             orjson.dumps(receipt, option=orjson.OPT_SORT_KEYS | orjson.OPT_INDENT_2),
         )
         self.publish_immutable_artifact(relative_path, payload)
+        if validate is not None:
+            validate()
         return receipt
 
     # -- JSON --
@@ -644,53 +675,3 @@ class ResearchArtifactService:
             option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS,
         )
         self._atomic_write(relative_path, lambda path: path.write_bytes(payload))
-
-    # -- Artifact resolution --
-
-    def resolve_artifact_relative_path(
-        self,
-        derived_id: str,
-        version: int,
-    ) -> str | None:
-        """Resolve artifact relative path for a derived/version pair."""
-        artifact_root = self._root / "derived" / "artifacts"
-        matches = sorted(artifact_root.glob(f"*/{derived_id}/v{version}"))
-        if matches:
-            resolved = matches[0].resolve()
-            if resolved.is_relative_to(self._root):
-                relative_path = resolved.relative_to(self._root).as_posix()
-                self._path(relative_path)
-                return relative_path
-        return None
-
-    def read_source_snapshot_ids(
-        self,
-        artifact_relative_path: str,
-    ) -> tuple[str, ...]:
-        """Conservatively bind every recorded run of this artifact version."""
-        version_root = self._path(artifact_relative_path)
-        runs_root = version_root / "_runs"
-        if not runs_root.exists():
-            return ()
-        ids: set[str] = set()
-        # ponytail: version-wide provenance can over-restrict exports after full
-        # replacement; narrow only when partition-level lineage is persisted.
-        for run in runs_root.iterdir():
-            if not run.is_dir():
-                continue
-            metadata = run / "artifact_metadata.json"
-            if not metadata.is_file():
-                return ()
-            payload = orjson.loads(metadata.read_bytes())
-            raw_snapshots = payload.get("input_snapshots", [])
-            if not isinstance(raw_snapshots, list):
-                return ()
-            run_ids: set[str] = set()
-            for item in cast(list[object], raw_snapshots):
-                if not isinstance(item, str) or not item:
-                    return ()
-                run_ids.add(item)
-            if not run_ids:
-                return ()
-            ids.update(run_ids)
-        return tuple(sorted(ids))

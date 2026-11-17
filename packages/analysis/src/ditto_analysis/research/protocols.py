@@ -5,6 +5,7 @@ Protocols 引用 research.domain 的 Record 类型，放在 research/ 包内
 避免 contracts.py → research.domain → research.catalog_service → contracts.py 循环。
 """
 
+from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
 from ditto_analysis.research.domain import (
@@ -113,6 +114,8 @@ class ResearchCatalogWriterProtocol(Protocol):
     def write_dataset_snapshot(
         self,
         record: ResearchDatasetSnapshotRecord,
+        *,
+        validate: Callable[[], None] | None = None,
     ) -> None:
         """Persist one dataset snapshot record."""
         ...

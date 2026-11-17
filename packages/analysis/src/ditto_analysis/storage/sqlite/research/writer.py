@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 
 import orjson
@@ -162,10 +162,17 @@ class SQLiteResearchCatalogWriter:
             self.execute_spine_snapshot(record)
             self.commit()
 
-    def write_dataset_snapshot(self, record: ResearchDatasetSnapshotRecord) -> None:
+    def write_dataset_snapshot(
+        self,
+        record: ResearchDatasetSnapshotRecord,
+        *,
+        validate: Callable[[], None] | None = None,
+    ) -> None:
         """Persist one dataset snapshot row."""
         with self._snapshot_write():
             self.execute_dataset_snapshot(record)
+            if validate is not None:
+                validate()
             self.commit()
 
     @contextmanager
@@ -180,3 +187,6 @@ class SQLiteResearchCatalogWriter:
                 reason_code="research_catalog_write_failed",
                 recoverable=isinstance(error, sqlite3.OperationalError),
             ) from error
+        except BaseException:
+            self.rollback()
+            raise

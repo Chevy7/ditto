@@ -18,6 +18,7 @@ def publish_market_inputs(
     asset_class: str = "stock",
     scope_key: str = "equities",
     membership: list[dict[str, JsonValue]] | None = None,
+    source_observations: tuple[str, ...] = ("test-source",),
 ) -> str:
     """Publish actual immutable bytes with explicit knowledge and scope."""
     enriched = {
@@ -32,7 +33,7 @@ def publish_market_inputs(
             *(
                 []
                 if "source_snapshot_id" in frame.columns
-                else [pl.lit("test-source").alias("source_snapshot_id")]
+                else [pl.lit(source_observations[0]).alias("source_snapshot_id")]
             ),
         )
         for name, frame in frames.items()
@@ -41,16 +42,28 @@ def publish_market_inputs(
         {day for frame in frames.values() for day in frame["trade_date"].to_list()}
     )
     ids = sorted(
-        {iid for frame in frames.values() for iid in frame["instrument_id"].to_list()}
+        {
+            iid
+            for frame in frames.values()
+            if "instrument_id" in frame.columns
+            for iid in frame["instrument_id"].to_list()
+        }
     )
     first, last = str(days[0]), str(days[-1])
     return service.publish(
         {
-            name: CanonicalDataset(frame, "trade_date", ("instrument_id", "trade_date"))
+            name: CanonicalDataset(
+                frame,
+                "trade_date",
+                ("trade_date",)
+                if name == "calendar"
+                else ("instrument_id", "trade_date"),
+                time_semantics="calendar" if name == "calendar" else "publication",
+            )
             for name, frame in enriched.items()
         },
         PublicationInputs(
-            source_observations=("test-source",),
+            source_observations=source_observations,
             source_cutoff=datetime(2027, 1, 1, tzinfo=UTC),
             mapping_hash="1" * 64,
             rules_hash="2" * 64,

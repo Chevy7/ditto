@@ -2294,3 +2294,42 @@ def test_failed_completion_preserves_last_successful_publication(
     published = reader.read_publication(request.derived_id, 1)
     assert published.run_id == first.run_id
     assert published.frame["value"].to_list() == [10.0, 12.0, 15.0, 20.0]
+
+
+@pytest.mark.parametrize("repair_run_label", [False, True])
+def test_valid_manifest_from_another_run_cannot_hide_revoked_source(
+    sqlite_client, tmp_path, repair_run_label
+):
+    service, _reader, canonical, catalog, _writer, request, frame = (
+        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    )
+    first = service.materialize(request)
+    corrected = publish_market_inputs(
+        canonical,
+        {"stock_daily": frame.with_columns((pl.col("close") + 100).alias("close"))},
+    )
+    second = service.materialize(
+        replace(request, source_snapshot_id=f"canonical:{corrected}")
+    )
+    first_path = (
+        tmp_path
+        / catalog.list_partitions(request.derived_id, 1, first.run_id)[0].partition_path
+    )
+    second_path = (
+        tmp_path
+        / catalog.list_partitions(request.derived_id, 1, second.run_id)[
+            0
+        ].partition_path
+    )
+    payload = orjson.loads((first_path.parent / "artifact_metadata.json").read_bytes())
+    if repair_run_label:
+        payload["run_id"] = second.run_id
+    (second_path.parent / "artifact_metadata.json").write_bytes(orjson.dumps(payload))
+    canonical.revoke(corrected, "actual input withdrawn")
+    reader = DerivedArtifactReader(
+        catalog_service=catalog,
+        artifact_root=tmp_path,
+        check_input_version=canonical.bind,
+    )
+    with pytest.raises(ValueError, match="identity"):
+        reader.read_publication(request.derived_id, 1)

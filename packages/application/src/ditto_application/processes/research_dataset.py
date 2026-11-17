@@ -23,16 +23,25 @@ from ditto_analysis.research.specs import (
     SpineSnapshot,
     SpineSpec,
 )
-from ditto_data.services.metadata_service import MetadataService
+from ditto_data.services.canonical_data import (
+    BoundPublication,
+    CanonicalDataService,
+    CanonicalRead,
+)
 from ditto_features.errors import DerivedNotFoundError
 from ditto_features.services import (
     DerivedArtifactReader,
     VersionResolutionStrategy,
 )
+from ditto_features.services.derived.artifact_reader import PublishedDerivedInput
 from ditto_kernel.exceptions import DittoError
 
 from ditto_application.config import now_iso
 from ditto_application.exceptions import AppProcessError, AppQueryError
+from ditto_application.processes.ingestion.frozen_history import (
+    PublishedHistoryScope,
+    open_trading_schedule,
+)
 from ditto_application.processes.research_dataset_helpers import (
     _attach_known_at,
     _build_dataset_report,
@@ -47,6 +56,7 @@ from ditto_application.queries.historical_universe import (
     HistoricalUniverseQuery,
     HistoricalUniverseSources,
 )
+from ditto_application.research_dataset_inputs import validate_research_input_versions
 
 __all__ = ["ResearchDatasetBuildProcess"]
 
@@ -85,13 +95,13 @@ class ResearchDatasetBuildProcess:
     def __init__(
         self,
         *,
-        metadata_service: MetadataService,
+        canonical: CanonicalDataService,
         research_catalog_service: ResearchCatalogService,
         artifact_reader: DerivedArtifactReader,
         research_artifact_service: ResearchArtifactService,
         historical_universe: HistoricalUniverseQuery,
     ) -> None:
-        self._metadata_service = metadata_service
+        self._canonical = canonical
         self._research_catalog_service = research_catalog_service
         self._artifact_reader = artifact_reader
         self._artifact_service = research_artifact_service
@@ -136,8 +146,13 @@ class ResearchDatasetBuildProcess:
             )
         if universe_sources.universe_id != spine_spec.universe_id:
             raise AppProcessError("HISTORY_SCOPE_CONFLICT")
+        publications = self._bind_derived_inputs(
+            dataset_spec.derived_ids, version_overrides or {}
+        )
+        calendar_frame = self._read_calendar(publications, start, end)
         spine_snapshot = self._build_spine_snapshot(
             spine_spec=spine_spec,
+            calendar_frame=calendar_frame,
             start=start,
             end=end,
             sources=universe_sources,
@@ -153,10 +168,9 @@ class ResearchDatasetBuildProcess:
             int(i) for i in dataset_frame["instrument_id"].unique().to_list()
         )
         resolved = self._resolve_derived_inputs(
-            derived_ids=dataset_spec.derived_ids,
+            publications=publications,
             universe_ids=universe_ids,
             end=end,
-            overrides=version_overrides or {},
             dataset_frame=dataset_frame,
         )
         dataset_frame = resolved.frame.drop("sample_row_id").sort(
@@ -194,79 +208,108 @@ class ResearchDatasetBuildProcess:
             build_report=build_report,
         )
 
+    def _bind_derived_inputs(
+        self, derived_ids: tuple[str, ...], overrides: dict[str, int]
+    ) -> tuple[tuple[PublishedDerivedInput, BoundPublication], ...]:
+        inputs: list[tuple[PublishedDerivedInput, BoundPublication]] = []
+        for derived_id in derived_ids:
+            version = overrides.get(derived_id)
+            if version is None:
+                version = self._artifact_reader.resolve_serving_version(
+                    derived_id, strategy=VersionResolutionStrategy.FALLBACK_TO_ACTIVE
+                )
+            published = self._artifact_reader.read_publication(derived_id, version)
+            identity = published.manifest.get("data_version_id")
+            if not isinstance(identity, str):
+                raise AppProcessError("research requires canonical input identity")
+            inputs.append((published, self._canonical.bind(identity)))
+        return tuple(inputs)
+
+    def _read_calendar(
+        self,
+        publications: tuple[tuple[PublishedDerivedInput, BoundPublication], ...],
+        start: str,
+        end: str,
+    ) -> pl.DataFrame:
+        selected: pl.DataFrame | None = None
+        for _published, bound in publications:
+            scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
+            if (
+                date.fromisoformat(start) < scope.start
+                or date.fromisoformat(end) > scope.end
+            ):
+                raise AppProcessError(
+                    "research window exceeds published history coverage"
+                )
+            frame = self._canonical.read(
+                bound,
+                "calendar",
+                CanonicalRead(
+                    start=date.fromisoformat(start), end=date.fromisoformat(end)
+                ),
+            )
+            days = _normalize_trade_dates(open_trading_schedule(frame, start, end))
+            if selected is not None and not selected.equals(days):
+                raise AppProcessError(
+                    "research inputs have incompatible published calendars"
+                )
+            selected = days
+        if selected is None or selected.is_empty():
+            raise AppProcessError("HISTORY_CALENDAR_EMPTY")
+        return selected
+
     def _resolve_derived_inputs(
         self,
         *,
-        derived_ids: tuple[str, ...],
+        publications: tuple[tuple[PublishedDerivedInput, BoundPublication], ...],
         universe_ids: tuple[int, ...],
         end: str,
-        overrides: dict[str, int],
         dataset_frame: pl.DataFrame,
     ) -> _ResolvedDerivedInputs:
-        """解析 derived inputs，依次 PIT join 到 dataset_frame."""
         resolved_versions: dict[str, int] = {}
         resolved_inputs: list[dict[str, str | int | list[str]]] = []
         source_snapshot_ids: set[str] = set()
-        for derived_id in derived_ids:
-            resolved_version = overrides.get(derived_id)
-            if resolved_version is None:
-                resolved_version = self._artifact_reader.resolve_serving_version(
-                    derived_id,
-                    strategy=VersionResolutionStrategy.FALLBACK_TO_ACTIVE,
-                )
-            resolved_versions[derived_id] = resolved_version
-            artifact_path = self._artifact_service.resolve_artifact_relative_path(
-                derived_id,
-                resolved_version,
-            )
-            if artifact_path is None:
-                artifact_path = (
-                    f"derived/artifacts/unknown/{derived_id}/v{resolved_version}"
-                )
-            input_sources = self._artifact_service.read_source_snapshot_ids(
-                artifact_path
-            )
+        for published, bound in publications:
+            derived_id = published.derived_id
+            sources = bound.manifest.inputs.source_observations
+            resolved_versions[derived_id] = published.version
             resolved_inputs.append(
                 {
                     "derived_id": derived_id,
-                    "version": resolved_version,
-                    "artifact_path": artifact_path,
-                    "source_snapshot_ids": list(input_sources),
+                    "version": published.version,
+                    "run_id": published.run_id,
+                    "manifest_hash": str(published.manifest["manifest_hash"]),
+                    "data_version_id": bound.version_id,
+                    "data_limitations": list(bound.manifest.inputs.limitations),
+                    "source_snapshot_ids": list(sources),
                 }
             )
-            source_snapshot_ids.update(input_sources)
-            source_frame = self._artifact_reader.read_frame(
-                derived_id=derived_id,
-                version=resolved_version,
-                instrument_ids=universe_ids,
-                end=end,
+            source_snapshot_ids.update(sources)
+            source_frame = published.frame.filter(
+                pl.col("instrument_id").is_in(universe_ids)
+                & (pl.col("trade_date") <= date.fromisoformat(end))
             )
             dataset_frame = _pit_join(
                 left_frame=dataset_frame,
                 source_frame=source_frame,
                 derived_id=derived_id,
             )
+        inputs = tuple(resolved_inputs)
+        validate_research_input_versions(inputs, self._canonical)
         return _ResolvedDerivedInputs(
-            frame=dataset_frame,
-            versions=resolved_versions,
-            inputs=tuple(resolved_inputs),
-            source_ids=tuple(sorted(source_snapshot_ids)),
+            dataset_frame, resolved_versions, inputs, tuple(sorted(source_snapshot_ids))
         )
 
     def _build_spine_snapshot(
         self,
         *,
         spine_spec: SpineSpec,
+        calendar_frame: pl.DataFrame,
         start: str,
         end: str,
         sources: HistoricalUniverseSources,
         explicit_cutoff: str | None,
     ) -> SpineSnapshot:
-        calendar_frame = self._metadata_service.calendar.list_calendar_range(
-            start=start,
-            end=end,
-            only_open=True,
-        )
         trade_dates = _normalize_trade_dates(calendar_frame)
         # One immutable source set per build: pinned payloads are read once and
         # each day resolves only the members its own cutoff had observed.
@@ -375,6 +418,9 @@ class ResearchDatasetBuildProcess:
             "source_snapshot_ids": list(snapshot_contract.source_snapshot_ids),
             "builder_version": snapshot_contract.builder_version,
         }
+        validate_research_input_versions(
+            snapshot_contract.resolved_inputs, self._canonical
+        )
         with _build_stage("dataset_publication", dataset_id):
             published = self._artifact_service.publish_research_snapshot(
                 namespace=f"derived/research/datasets/{dataset_id}",
@@ -405,8 +451,16 @@ class ResearchDatasetBuildProcess:
             builder_version=snapshot_contract.builder_version,
             created_at=created_at,
         )
+        validate_research_input_versions(
+            snapshot_contract.resolved_inputs, self._canonical
+        )
         with _build_stage("dataset_catalog_commit", snapshot_id):
-            self._research_catalog_service.save_dataset_snapshot(record)
+            self._research_catalog_service.save_dataset_snapshot(
+                record,
+                validate=lambda: validate_research_input_versions(
+                    snapshot_contract.resolved_inputs, self._canonical
+                ),
+            )
         return DatasetSnapshot(
             snapshot_id=snapshot_id,
             dataset_id=dataset_id,

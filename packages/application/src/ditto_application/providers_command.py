@@ -26,6 +26,7 @@ from ditto_data.quality.protocols import (
     SecondaryIdentityResolverProtocol,
     SecondaryIndexBarsSourceProtocol,
 )
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.contracts import (
@@ -224,12 +225,14 @@ class AppCommandProvider(Provider):
     @provide
     def research_dataset_export(
         self,
+        canonical: CanonicalDataService,
         research_artifact_service: ResearchArtifactService,
         research_catalog_service: ResearchCatalogService,
         snapshots: ProviderSnapshotReader,
     ) -> ResearchDatasetExport:
         """Wire saved snapshot export with minimal usage constraints."""
         return ResearchDatasetExport(
+            canonical=canonical,
             research_artifact_service=research_artifact_service,
             research_catalog_service=research_catalog_service,
             snapshots=snapshots,

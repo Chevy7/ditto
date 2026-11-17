@@ -228,6 +228,31 @@ class PublishedHistoryScope(BaseModel):
     share_conversions: tuple[ShareConversion, ...]
 
 
+def open_trading_schedule(
+    frame: pl.DataFrame | pl.LazyFrame, start: str, end: str
+) -> pl.DataFrame:
+    """Check every calendar day, including closures, before selecting sessions."""
+    frame = frame.filter(
+        pl.col("trade_date").is_between(
+            date.fromisoformat(start), date.fromisoformat(end)
+        )
+    )
+    if isinstance(frame, pl.LazyFrame):
+        frame = frame.collect()
+    if (
+        frame["trade_date"].n_unique()
+        != (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+        or "is_open" not in frame.columns
+        or frame["is_open"].null_count()
+    ):
+        raise AppBuilderError(f"incomplete frozen calendar: {start}..{end}")
+    return (
+        frame.filter(pl.col("is_open") == 1)
+        .select(pl.col("trade_date").cast(pl.String))
+        .sort("trade_date")
+    )
+
+
 class FrozenHistoryProvider:
     """
     One request's verified bytes and source anchors, held fixed for the engine.
@@ -1905,24 +1930,8 @@ class FrozenHistoryProvider:
         )
 
     def get_schedule(self, start: str, end: str) -> pl.DataFrame:
-        """Require every calendar day to be represented before selecting sessions."""
-        frame = self._frames["calendar"].filter(
-            pl.col("trade_date").is_between(
-                date.fromisoformat(start), date.fromisoformat(end)
-            )
-        )
-        if isinstance(frame, pl.LazyFrame):
-            frame = frame.collect()
-        if (
-            frame["trade_date"].n_unique()
-            != (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
-        ):
-            raise AppBuilderError(f"incomplete frozen calendar: {start}..{end}")
-        return (
-            frame.filter(pl.col("is_open"))
-            .select(pl.col("trade_date").cast(pl.String))
-            .sort("trade_date")
-        )
+        """Require a complete frozen calendar before selecting open sessions."""
+        return open_trading_schedule(self._frames["calendar"], start, end)
 
     def _financial(
         self, dataset: str, instrument_id: int, asof: date

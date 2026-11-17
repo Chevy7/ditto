@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from ditto_analysis.research.domain import (
     ResearchDatasetSnapshotRecord,
     ResearchDatasetSpecRecord,
@@ -62,9 +64,14 @@ class ResearchCatalogService:
         """Read the latest spine snapshot for one spine id."""
         return self._catalog_reader.get_latest_spine_snapshot(spine_id)
 
-    def save_dataset_snapshot(self, record: ResearchDatasetSnapshotRecord) -> None:
-        """Persist one dataset snapshot record."""
-        self._catalog_writer.write_dataset_snapshot(record)
+    def save_dataset_snapshot(
+        self,
+        record: ResearchDatasetSnapshotRecord,
+        *,
+        validate: Callable[[], None] | None = None,
+    ) -> None:
+        """Persist one snapshot only after validating its inputs before commit."""
+        self._catalog_writer.write_dataset_snapshot(record, validate=validate)
 
     def get_dataset_snapshot(
         self,

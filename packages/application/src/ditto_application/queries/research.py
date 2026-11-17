@@ -7,7 +7,10 @@ from dataclasses import asdict
 from ditto_analysis.research.artifact_service import ResearchArtifactService
 from ditto_analysis.research.catalog_service import ResearchCatalogService
 from ditto_analysis.research.specs import DatasetSnapshot, KnownAtPolicy
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_features.errors import DerivedNotFoundError
+
+from ditto_application.research_dataset_inputs import validate_research_input_versions
 
 
 class ResearchDatasetQuery:
@@ -18,15 +21,18 @@ class ResearchDatasetQuery:
         *,
         research_catalog_service: ResearchCatalogService,
         research_artifact_service: ResearchArtifactService,
+        canonical: CanonicalDataService,
     ) -> None:
         self._catalog = research_catalog_service
         self._artifacts = research_artifact_service
+        self._canonical = canonical
 
     def get_snapshot(self, snapshot_id: str) -> DatasetSnapshot:
         """Read one exact completed snapshot; never rebuild or choose latest."""
         record = self._catalog.get_dataset_snapshot(snapshot_id)
         if record is None:
             raise DerivedNotFoundError(derived_id=snapshot_id)
+        validate_research_input_versions(record.resolved_inputs, self._canonical)
         fields = asdict(record)
         fields["start"] = fields.pop("snapshot_start")
         fields["end"] = fields.pop("snapshot_end")
@@ -36,6 +42,6 @@ class ResearchDatasetQuery:
     def load_build_report(self, snapshot: DatasetSnapshot) -> dict[str, object]:
         """Load the report via its catalog-owned path."""
         saved = self.get_snapshot(snapshot.snapshot_id)
-        return self._artifacts.read_json(
-            f"{saved.data_path.rsplit('/', 1)[0]}/build_report.json"
-        )
+        report = self._artifacts.read_verified_report(saved)
+        validate_research_input_versions(saved.resolved_inputs, self._canonical)
+        return report

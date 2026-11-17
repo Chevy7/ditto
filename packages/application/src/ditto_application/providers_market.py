@@ -288,11 +288,13 @@ class AppMarketQueryProvider(Provider):
     @provide
     def research_dataset_query(
         self,
+        canonical: CanonicalDataService,
         research_catalog_service: ResearchCatalogService,
         research_artifact_service: ResearchArtifactService,
     ) -> ResearchDatasetQuery:
         """Read completed research snapshots."""
         return ResearchDatasetQuery(
+            canonical=canonical,
             research_catalog_service=research_catalog_service,
             research_artifact_service=research_artifact_service,
         )
