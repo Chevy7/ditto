@@ -242,3 +242,31 @@ for recorded in json.loads(source.read_bytes()):
 write_json(Path('.cache/local-050/payload-profiles-recheck.json'), results)
 PY
 ```
+
+## 最终验证与评审
+
+实现首审提交 `a47ccdb7a`，集中修复提交 `136e01b82`；下列记录不代表远端 CI。
+
+| 实际检查 | 结果与范围 |
+| --- | --- |
+| `task verify-push`（base `5a9098532`，HEAD `a47ccdb7a`） | 选择 `task check`；环境、Ruff lint/format、`task type-all` 源码/测试均通过；fast 套件 17,467 passed / 17 skipped / 4 failed，324.27 秒，随后中止 |
+| 修复后专项 `pytest apps/backend/tests/unit/scripts/test_versioned_parquet_baseline_unit.py -q -n0 --no-cov` | 2 passed；两个新身份反例已先失败后通过，首审/复审均实际执行 |
+| 修复后脚本 `basedpyright`、Ruff lint/format 与提交 hooks | 通过；测试类型检查由 changed-files hook 再验 |
+| `task arch-check` | 失败：`ditto_apps.cli.commands.query.market → ditto_data.services.preflight_axes` 违反现有 import-linter 边界；生产文件与基线一致 |
+| `task check-web` | 失败：web-lint 23 errors / 196 warnings / 5 infos；在 main 起始提交执行 `task web-lint` 同样复现；后续 Web 测试未执行 |
+| `task check-contract` | 通过：static、4 项 OpenAPI conformance 和 compatibility 检查 |
+| `task harness-check` | 通过：validator、148 tests + 116 subtests、270 tooling tests、2 Bun tests、harness 类型检查 |
+| 测量产物核验 | 脚本/清单/uv.lock SHA 一致；240 样本均非空、每个 worker 同一脚本身份；全部摘要独立重算一致 |
+
+完整 fast 失败段见 [verification-failures.txt](verification-failures.txt)。三项在起始
+main `5a9098532` 单独复现：`test_apps_non_registry_code_does_not_import_forbidden_data_barrels`、
+`test_production_plr0913_suppressions_are_bounded_typer_callbacks`、
+`test_current_preflight_accepts_both_refreshed_live_profiles`。第四项
+`test_memory_watermark_guard_fails_closed_with_progress` 单跑通过、所属文件 14 项通过；
+额外预分配/释放内存的探针也通过，未复现全库失败，保留未归因状态。
+未通过的门没有跳过、放宽或改写为绿；本批未修改触发这些失败的生产文件和既有测试。
+
+首审范围 `5a9098532…a47ccdb7a`：Standards 2 项（配置/测量身份、辅助实验复跑），
+Spec 1 项（同一复跑缺口）。集中修复后按 `a47ccdb7a…136e01b82` 独立复审：
+**Standards 原 2 项闭合，新增 0；Spec 原 1 项闭合，新增 0。**
+这是修复复审，不把两个轴无发现解释成全库绿、可合并或迭代 0 完成。
