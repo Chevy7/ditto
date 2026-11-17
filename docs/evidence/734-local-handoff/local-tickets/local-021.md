@@ -1,5 +1,7 @@
 # 本地票 local-021：零行载荷 artifact 与空帧 schema 演进互斥
 
+> 2026-11-17 归整：依据票内已交付记录纠正滞后的验收勾选，未重新运行产品验证；历史测试结果不代表本轮 HEAD 的新验收。
+
 状态：已实施（2026-11-15，分支 local-021-022-etf-dividend-fields，裁决 b）｜来源：local-013 correctness 轴 F2 留档（2026-11-14）｜优先级：低（触发条件=重跑 etf_dividend 空申报史成员补证）
 
 ## 裁决与实施（2026-11-15）
@@ -24,9 +26,9 @@
 
 ## Acceptance criteria
 
-- [ ] 裁决并实现其一：(a) 零行 artifact 迁移（按当前 mapping schema 重发布，保留原 created_at 语义）；或 (b) 空载荷在「由当前 mapping 固定 schema」前提下的 schema 分歧容忍（带告警）。
-- [ ] `FilesystemProviderPayloadStore` 测试：先留存旧 schema 空帧，再留存新 schema 空帧，断言裁决后的既定行为。
-- [ ] 真实根对 #767 零分红成员（159903/510290/159915/159949/588000）重跑 ETF 补证脚本验证不再砖死。
+- [x] 裁决 b 并实现：双零行 schema 分歧时保留首次物理 artifact，带告警返回该物理 schema 指纹，快照按实际 artifact 身份留存；非空分歧仍拒绝。
+- [x] `FilesystemProviderPayloadStore` 测试：先留存旧 schema 空帧，再留存新 schema 空帧，断言裁决后的既定行为。
+- [x] 真实根对 #767 零分红成员（159903/510290/159915/159949/588000）重跑 ETF 补证脚本验证不再砖死。
 
 ## 触发与影响面
 

@@ -1,5 +1,7 @@
 # 冻结架构调研：我们的实现、业界对照与个人量化平台成本（2026-11-17）
 
+> 2026-11-17 后继裁决：本文为初步研究，执行建议已由 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md) 替代。当前 payload 是归一帧、摘要为逻辑 XXH3，并非原始 HTTP 字节 SHA；复现还需固定映射、规则、代码与环境，不能仅靠 frozen_at。直接读规范 Parquet 是必做，pin 不再等待扫参触发；旧计时仅为历史基线。勘误与一手依据见[存储研究](2026-11-17-personal-data-storage-evidence.md)及 [PIT 研究](2026-11-17-pit-release-semantics-evidence.md)。
+
 触发：#766 全窗历史重建单次 ~1.5-2h+（冻结 ~70 分钟为大头），用户要求调研
 优化空间。实测数据采自真跑 `62d460bb…`（进行中）与真实根。
 

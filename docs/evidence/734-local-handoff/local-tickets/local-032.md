@@ -23,4 +23,4 @@ local-026 的 `_apply_ranged_batch` 批量等价依赖 `_freshness_key` 元组�
 ## 验收
 
 - [ ] 触发条件出现时：排序轴统一（单一归一化实现）+ naive/aware 混合差分测试。
-- [ ] 无触发则本票保持 open 不排期（tripwire 性质）。
+- 无触发则维持已裁决关闭；上述未勾项仅在重开条件出现后执行。

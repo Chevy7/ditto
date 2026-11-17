@@ -1,6 +1,6 @@
 # 本地票 local-019：多请求慢数据集 Prefect 任务超时 300s→900s + 对账尾巴解耦留档
 
-状态：**已实施合并 main**（2026-11-14，merge 94b2380c9 / 实施 44485171e：etf_nav+fund_portfolio timeout 900s，规格表+单测断言；对账尾巴解耦按票面留档为后续票）｜来源：2026-11-14 EOD 监控排查（用户授权排查+落票）｜优先级：中
+状态：**已实施合并 main**（2026-11-14，merge 94b2380c9 / 实施 44485171e：etf_nav+fund_portfolio timeout 900s，规格表+单测断言；对账尾巴解耦已由 local-031 完成）｜来源：2026-11-14 EOD 监控排查（用户授权排查+落票）｜优先级：中
 
 ## 发现（两次同模式断链实锤）
 
@@ -17,7 +17,7 @@
 ## What to build
 
 1. **超时上调（最小修，本票必做）**：etf_nav、fund_portfolio 两个数据集 `timeout_seconds` 300→900（规格表已有 900 先例，纯配置对齐；改动在 `packages/application/src/ditto_application/config/queries.py` 对应 `create_t1_config` 条目加 `timeout_seconds=900`）。
-2. **对账尾巴解耦（留档为后续票，不在本票）**：单个 T1 任务失败不应剥夺 dq-reconcile 执行（per-dataset try/except 或 reconcile 独立于 ingestion 结果的成败门）。属流程编排改动，待单独裁决。
+2. **对账尾巴解耦（留档为后续票，不在本票）**：单个 T1 任务失败不应剥夺 dq-reconcile 执行（per-dataset try/except 或 reconcile 独立于 ingestion 结果的成败门）。当时属流程编排后续项；现已由 [local-031](local-031.md) 裁决 A 并交付（`ca51e25ef`）。
 
 ## 验收
 

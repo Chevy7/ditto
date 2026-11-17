@@ -1,5 +1,7 @@
 # Ditto 个人量化投研与 Paper 工作站实施计划
 
+> 2026-11-17 当前入口：[本地任务记录](../evidence/734-local-handoff/README.md)；数据架构按 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md) 重新验证。下文历史完成与 20 日回放不能替代新架构性能、恢复或真人日用签收。
+
 > 版本：1.0
 > 日期：2026-08-31
 > 状态：历史计划的 IMPLEMENTATION COMPLETE / RELEASE CANDIDATE PASSED 记录，非当前版本放行

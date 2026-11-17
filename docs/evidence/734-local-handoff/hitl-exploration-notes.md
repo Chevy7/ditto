@@ -1,5 +1,7 @@
 # HITL 组 #769-#778 探索笔记（供逐票实现者使用，一票一 PR）
 
+> 2026-11-17 适用性：下文是 11-13 实施前探索，PARTIAL/MISSING 不代表当前仍未实现。774–778 已有[本地交付记录](README.md)；新架构适用接线与回归由 [local-050](local-tickets/local-050.md) 承接。779 真人签收和 780 放行仍开放，不能据旧预研重开已完成实现。
+
 ## 总体
 - Manual 账本 API 全量已交付（routes/account_ledger.py：create/list/record/correct/reverse/get_ledger/get_history，15 种事件类型含 opening_cash/position、split/merge、dividend、transfer_in/out、fee/tax/interest；服务端幂等键）；UI=manual-account-workspace.tsx（onboarding 一步建户+期初现金、持仓表、账本面板逐事件更正/冲正带理由、完整性徽章 event_count/ledger_hash、TWR 历史质量标签 QUALITY_LABELS）；事件录入=manual-account-event-composer.tsx（15 类+净现金/持仓预览+更正预填）。
 - 最大横切缺口：①Manual 工作面零浏览器 e2e（cohort.spec.ts:260 纯 API 准备事实）；②账户发现/选择（fetchManualAccounts 存在但只用于 history-comparison/etf-allocation，工作面内无选择器，onboarding 需手打账户 ID=违反不手填内部 ID）；③流水导入 #772 全缺（manual_import_account_baseline 仅期初且无 UI）；④per-account 风险 #777（risk 仅 Model DailyDecisionV3，manual/paper 无）；⑤复盘对象 #778 缺（素材齐：#748 研究判断+next-day-plan source_judgment_id+盘后复盘只读面板+ETF 配置复盘）。

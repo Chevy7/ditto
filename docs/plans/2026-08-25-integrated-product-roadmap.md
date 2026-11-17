@@ -1,5 +1,7 @@
 # Ditto 统一产品路线图与执行计划
 
+> 2026-11-17 当前入口：[本地任务记录](../evidence/734-local-handoff/README.md)；数据架构实施统一见 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md)。正文保持历史，不据其旧顺序重新排期。
+
 > 日期：2026-08-25<br>
 > 状态：历史跨仓库执行计划（不再决定当前版本范围或排期）<br>
 > 产品边界：A 股 ETF、本机单操作者、日频人工决策、研究与交易工作台<br>

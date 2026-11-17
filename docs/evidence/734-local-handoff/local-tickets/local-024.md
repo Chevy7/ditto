@@ -1,6 +1,8 @@
 # 本地票 local-024：namechange 窗口拉取静默丢 NULL-ann_date 行（#1858）
 
-状态：已实施（2026-11-15，分支 local-023-024-field-gaps；盘点推翻票面「当前无窗口」前提，维持窗口+tripwire 注释，不改拉取形态）｜来源：local-013 接口横向审计语义风险（2026-11-14，docs/data/tushare-interface-field-audit-2026-11-14.md）｜优先级：低
+> 2026-11-17 归整：完成的是调用盘点和 tripwire，并未修复迟补旧公告/NULL 公告缺口；[local-050](local-050.md) 阶段 1 必须继承覆盖限制，不能由 release 完成状态认证缺失证据。
+
+状态：调查与防误用说明完成关闭、覆盖限制保留（2026-11-15，分支 local-023-024-field-gaps；盘点推翻票面「当前无窗口」前提，维持窗口+tripwire 注释，不改拉取形态）｜来源：local-013 接口横向审计语义风险（2026-11-14，docs/data/tushare-interface-field-audit-2026-11-14.md）｜优先级：低
 
 ## What to build
 

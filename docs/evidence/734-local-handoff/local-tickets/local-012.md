@@ -1,5 +1,7 @@
 # 本地票 local-012：config 声明手动留存路径缺 lifecycle COMPLETE 证据
 
+> 2026-11-17 归整：完成证据、幂等与坏快照不可读边界继续适用；仅 freeze 直读的历史背景不约束 [local-050](local-050.md) 的统一规范发布。
+
 状态：**已实施**（2026-11-14，分支 local-012-config-retention-lifecycle）｜来源：local-001
 解阻后 #767/#768 重提暴露（2026-11-13，用户裁定「留档必须立票」例行转录）｜优先级：高（曾为
 #767/#768 真实运行的第一阻断）
@@ -16,7 +18,7 @@ snapshot_reader.py:89-92 经 snapshot_completion.snapshot_completed）对该快�
 ## 实施记录（2026-11-14）
 
 选择验收项一（补写 lifecycle 证据），不改走正式摄取链：正式链强制发明
-etf_share_conversions 的 canonical 写入语义，而该数据集只有留存快照一个消费者
+etf_share_conversions 的 canonical 写入语义，而当时该数据集只有留存快照一个消费者
 （freeze 直读 retained payload），为此新建 canonical 表属过度设计。
 
 - **潜伏缺陷一并修复**：原脚本快照 checksum 自算 sha256，与

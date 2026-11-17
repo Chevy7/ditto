@@ -1,5 +1,7 @@
 # 回测数据路径调研：证据层 vs 消费层、业界分档与因子分层（2026-11-17）
 
+> 2026-11-17 后继裁决：本文初步建议已由 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md) 替代。目标是来源观察档案加一套版本化规范 Parquet，立即解决重复准备和直接读取性能；不维持三套消费事实、不等扫参触发、不随机抽查完整性、不引入独立 feature store。表版本回溯不等于金融 PIT，“机构中位数”等泛化不能作事实依据，见[存储研究](2026-11-17-personal-data-storage-evidence.md)与 [PIT 研究](2026-11-17-pit-release-semantics-evidence.md)。
+
 触发：用户对架构的根本质疑——「业界回测走证据层吗？我以为就是走消费层；
 因子怎么区分证据/消费？我们的设计是否太理想化？」。前篇：
 [冻结架构调研](2026-11-17-freeze-architecture-research.md)。

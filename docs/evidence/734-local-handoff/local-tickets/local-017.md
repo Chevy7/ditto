@@ -1,5 +1,7 @@
 # 本地票 local-017：tushare 集成测试缺 token 时 error 而非 skip
 
+> 2026-11-17 归整：依据票内已交付记录纠正滞后的验收勾选，未重新运行产品验证；历史测试结果不代表本轮 HEAD 的新验收。
+
 状态：已实施（2026-11-15，分支 local-017-integration-token-skip）｜来源：local-002/local-003 验证记录（5 例预存 setup error，2026-11-14 在 main 复核定性）｜优先级：低
 
 ## 实施与实测（2026-11-15）
@@ -22,5 +24,5 @@
 
 ## Acceptance criteria
 
-- [ ] 无 token 环境：tushare 集成测试 skip 且给出明确原因，套件 exit 0。
-- [ ] 有 token 环境：真实调用行为不变。
+- [x] 无 token 环境：tushare 集成测试 skip 且给出明确原因，套件 exit 0。
+- [x] 有 token 环境：真实调用行为不变。

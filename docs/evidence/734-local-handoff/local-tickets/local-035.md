@@ -2,6 +2,8 @@
 
 状态：待实施｜来源：local-034 correctness-review 正确性轴 F5（实测数据）｜优先级：中
 
+2026-11-17 归整：独立保留；作为 [local-050](local-050.md) 阶段 2 的结果可读性验收依赖，可先行修复。输入装载与本票 HTTP 响应性能分别测量，不互相冒充通过。
+
 ## 事实
 
 - local-034 把 participation 落为 parquet 文件产物后，**写路径**已过规模关：
@@ -11,8 +13,8 @@
   → `pl.read_parquet().to_dicts()` 需 22s、峰值 RSS ~9.3GB；随后
   `GET /runs/{run_id}/request` 会返回数 GB 的 HTTP 响应
   （`queries/backtest.py get_request` 的 `participation` 字段）。
-- 这是 #766 解阻后的**预期下一阻断**，非 local-034 引入的回归（main 上
-  #766 从未活到查询面）。
+- 这是独立查询面缺陷，非 local-034 引入的回归；即使回测直接读版本化
+  Parquet，HTTP 全量展开仍须修复。
 
 ## What to build
 
@@ -23,5 +25,6 @@
 
 ## 验收
 
-- [ ] #766 真跑后 `GET /runs/{id}/request` 在 17.8M 行规模下亚秒返回。
-- [ ] 全量行分页端点逐页稳定；checksum 校验语义不降级。
+- [ ] ≥17.8M 行固定产物上，请求详情仅返回有界摘要；亚秒为待测目标，首读/复用耗时、响应字节与峰值 RSS 分别留证，不隐藏首次完整性成本。
+- [ ] 明细显式分页/过滤，稳定排序、无漏重，绑定原 run 精确文件身份；checksum 校验语义不降级。
+- [ ] Web 默认不请求或渲染全量行，不经多 GB JSON 展开。

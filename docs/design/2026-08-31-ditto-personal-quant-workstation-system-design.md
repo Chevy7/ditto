@@ -1,5 +1,7 @@
 # Ditto 个人量化投研与 Paper 工作站系统设计
 
+> 2026-11-17 适用性：本文保留历史系统设计。当前任务见[本地入口](../evidence/734-local-handoff/README.md)，数据架构以 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md) 为准。旧 D11 的绿地清空/重新摄取假设不适用于本次源观察和旧运行保留承诺，也不是当前删除授权；用户不计旧方案修改成本不等于允许丢失历史数据。Agent 必选与旧排期按后续产品决定阅读，不进入本次数据架构范围。
+
 > 版本：1.0
 > 日期：2026-08-31
 > 状态：READY FOR ARCHITECTURE REVIEW

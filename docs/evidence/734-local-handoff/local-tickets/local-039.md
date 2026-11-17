@@ -2,6 +2,8 @@
 
 状态：条件票（#779/#780 收官后触发）｜来源：证据链 ROI 裁决 Q9d（docs/research/2026-11-15-evidence-chain-roi-verdict.md §5/§6；机制盘点）｜优先级：低
 
+2026-11-17 归整：保持条件票。[local-050](local-050.md) 不能替代产品签收或证明零消费者；退役时须同时核对新架构回归是否使用这些驱动，独有保障未被接替就保留。
+
 ## 事实
 
 - `apps/backend/src/ditto_apps/registry/live/` r3_* 7 文件 4,722 行 +

@@ -1,4 +1,6 @@
-# 本地票 local-029：送转实施事件的发行商税务证据池级供给（#766 新首阻断）
+# 本地票 local-029：送转实施事件的发行商税务证据池级供给（原 #766 阻断）
+
+> 2026-11-17 归整：保留已完成税会分离决定；数据架构调整不改变税务、资金或账本政策。旧全池待跑由 local-033 阶段证据收口。
 
 状态：**已裁决 A（税会分离）并实施**（2026-11-15 用户四选项裁定 A；同日实施合并，分支 `local-029-tax-separation`）｜来源：local-027 数据批预检实测（2026-11-15）｜优先级：高（结构性，需政策裁决）
 
@@ -13,7 +15,7 @@
 
 B 不选原因：送转个税推导规则（面值计税/转增不征/持有期税率）本身是又一层政策裁决，且与门「without inventing facts」设计哲学冲突。C 未选但留通道：tushare 若证实有送转个税接口，未来可反哺 `StockDistributionTerms` 逐事件供给。
 
-对抗轴（correctness-review，fresh subagent）：Python 三层迁移与裁决语义一致、六轴 probed clean（NULL 组校验/双版本冲突门/幂等重冻/身份/PIT 回退无前视/资金一致性含 2015-09-08 税制断代）。**1 条 error 已修（51c5ad04）**：Web transport 镜像旧不变量（share_ratio>0 必须非空 basis），无税送转报告在 Web 端整份不可读——mapBacktestReport 子句对齐新规则+空 basis 隐藏声明行+taxFree/declaredNoBasis 两例回归（指纹 9459e9949c358113）。留档：#766 全池真实 payload 重跑待下一运行窗口。
+对抗轴（correctness-review，fresh subagent）：Python 三层迁移与裁决语义一致、六轴 probed clean（NULL 组校验/双版本冲突门/幂等重冻/身份/PIT 回退无前视/资金一致性含 2015-09-08 税制断代）。**1 条 error 已修（51c5ad04）**：Web transport 镜像旧不变量（share_ratio>0 必须非空 basis），无税送转报告在 Web 端整份不可读——mapBacktestReport 子句对齐新规则+空 basis 隐藏声明行+taxFree/declaredNoBasis 两例回归（指纹 9459e9949c358113）。后续验收：[local-033](local-033.md) 已记录全池 dividend 完整通过。
 
 ## What to build
 
@@ -36,7 +38,7 @@ B 不选原因：送转个税推导规则（面值计税/转增不征/持有期�
 ## Acceptance criteria
 
 - [x] 裁决落定后实现（含 #766 全池验证越过本门），送转股本入账时点语义不回退
-      （ex 日入账不变）。（实现完成；#766 全池重跑验证待下一运行窗口）
+      （ex 日入账不变）。（实现及后续 local-033 dividend 全池阶段验收完成；不等于整 run 完成）
 - [x] 若选 A/B：账本语义变更走裁决记录；真实资金链（Paper/手工）不受降级影响。
       （裁决记录见上；真实链现金分红税/送股入账/fractional 拒绝语义零改动，
       真实链遇送转解封可入账，补税会计仅在证据供给时生效）

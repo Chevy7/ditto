@@ -1,11 +1,13 @@
 # 本地票 local-003：研究数据缺口四项
 
-状态：已实施待验收（2026-11-14）｜来源：批 E #766-#768 真实运行对照｜优先级：中
-分支 `local-003-data-gaps`；证据 [research-2014-766-768/local-003-data-gaps-2026-11-14.md](../research-2014-766-768/local-003-data-gaps-2026-11-14.md)；裁决 ADR [0016](../../../adr/0016-etf-conversion-source-conflict-adjudication.md)/[0017](../../../adr/0017-etf-share-conversion-drift-and-odd-lot-accounting.md)/[0018](../../../adr/0018-pre-2016-stock-status-coverage-adjudication.md)。
+状态：调查、裁决与实现已完成关闭（2026-11-17 按历史验收及 `8fc7760f1` 归整）｜来源：批 E #766-#768 真实运行对照｜原优先级：中
+分支 `local-003-data-gaps`；证据 [research-2014-766-768/local-003-data-gaps-2026-11-14.md](../../research-2014-766-768/local-003-data-gaps-2026-11-14.md)；裁决 ADR [0016](../../../adr/0016-etf-conversion-source-conflict-adjudication.md)/[0017](../../../adr/0017-etf-share-conversion-drift-and-odd-lot-accounting.md)/[0018](../../../adr/0018-pre-2016-stock-status-coverage-adjudication.md)。
+
+源与公告冲突仍有真实限制，不能因 [local-050](local-050.md) 发布规范版本而变成可消费。下文当时待授权的声明留存、status 回补已分别由 [local-012](local-012.md)/[local-014](local-014.md) 完成；历史 ETF 全窗阻断仍保留。
 
 ## What to build
 
-2014 起历史研究真实运行暴露的四项数据缺口，逐项补齐或有据裁定忽略：
+2014 起历史研究真实运行暴露的四项数据缺口，逐项补齐或有据裁定保留限制：
 
 1. **510210/512100 公告 vs 源差**：公告口径与数据源记录存在差异，需对拍定源并留证。
 2. **159901 折算因子容差**：公告折算比例与源侧因子存在容差级偏差，需定容差或修正。
@@ -14,12 +16,12 @@
 
 ## Acceptance criteria
 
-- [x] 每项独立验收：补数落库+对拍通过，或裁定忽略并留 ADR 级记录。
+- [x] 每项独立验收：补数落库+对拍通过，或裁定保留拒绝边界并留 ADR 级记录。
 - [x] 涉及引擎语义的（碎份会计）带不变量测试。
 
 ## 逐项验收注记（2026-11-14）
 
-1. **510210/512100 裁决忽略（ADR 0016）**：真实根只读复算确认全部数字（510210 fund_share
+1. **510210/512100 调查结案、运行仍 fail-closed（ADR 0016）**：真实根只读复算确认全部数字（510210 fund_share
    80,638,513→403,192,565 份精确 ×5、fund_adj 1.0→5.024、bars 5.019→0.999；512100
    fund_share 与公告逐份一致、合并比例 0.36555、fund_adj 1.0→0.3622、bars 0.982→2.711）；
    探源（provider 直连，代理 t.xiaodefa.top）确认上游未更正。机制性根因补全：源因子=价格

@@ -1,5 +1,7 @@
 # 2014 起十年三类研究整合运行证据（#766 / #767 / #768）
 
+> 2026-11-17 归整：下文是各日期的运行与阻断史，不是最新排期。local-001/002/012–014/026–034/040–041 的对应阶段已按各票证据收口；股票链七层代码/补数完成，但第八提暂停、完整回放未验收。旧执行票 [local-043](../734-local-handoff/local-tickets/local-043.md) 的终验已转入 [local-050](../734-local-handoff/local-tickets/local-050.md) 阶段 4，不再默认重提旧冻结路线。ETF 的 512100 源/公告冲突、159917 退出日期缺证等真实限制仍保留，不能以换架构或缩池宣布三条研究通过；本轮未产生新的 real-runs 记录。
+
 本批为 #734 总规格批次 E 的整合票：引擎能力（#751-#765）已在正式提交路径生效，
 本批补齐整合缺口并产出三类 2014 起十年研究的运行证据。**GitHub 不可用（账号封禁），
 本文件为纯本地交付证据；真人验收尚未执行。**
@@ -80,7 +82,7 @@
   票 local-003（2026-11-14）改写：旧「源无覆盖」结论系 #791 前客户端守卫产物，实测
   （provider 直连采样 2014-2015 五个交易日，2,4xx-2,8xx 行/日）源已可服务；缺口=留存快照，
   补数属真实根写入（local-012 解锁后进行），见
-  [ADR 0018](../../../adr/0018-pre-2016-stock-status-coverage-adjudication.md)。
+  [ADR 0018](../../adr/0018-pre-2016-stock-status-coverage-adjudication.md)。
 
 ## #767 ETF 轮动十年窗（票 767）
 
@@ -132,7 +134,7 @@
    声明比例能同时满足公告与源数据；引擎 fail-closed 是正确行为，恢复=源数据更正或
    公告权威裁决策略。**票 local-003 已裁决**（2026-11-14）：源因子编码的是价格连续性比例
    （前收/除权参考价），楔子=事件日溢价/折价（510210 +0.46%、512100 −0.92%）；探源确认
-   上游未更正；见 [ADR 0016](../../../adr/0016-etf-conversion-source-conflict-adjudication.md)。
+   上游未更正；见 [ADR 0016](../../adr/0016-etf-conversion-source-conflict-adjudication.md)。
    **local-012 后实测精确化**（2026-11-14，run `d82b8009…`/`e697fc6b…`）：两策略重提均越过
    冻结、阻断于 512100（instrument 2001453）2022-09-05 源编码 0.3622 未声明跳变；510210
    2021-01-26 跳变（源 5.024）未触发——该守卫按参与日集评估（ordinary_backtest
@@ -141,7 +143,7 @@
    但源 fund_adj 1.0307→2.0612 与 ×2 差 2 个四位量子（引擎容差 0.00015）。
    **票 local-003 已实现**（2026-11-14）：ShareConversion 增 factor_drift_quanta（按声明
    逐条、默认 0 行为不变），声明文件 159901 条目带 drift=2；见
-   [ADR 0017](../../../adr/0017-etf-share-conversion-drift-and-odd-lot-accounting.md)。
+   [ADR 0017](../../adr/0017-etf-share-conversion-drift-and-odd-lot-accounting.md)。
    真实根声明快照重提依赖票 local-012。**local-012 已收口**（2026-11-14）：留存脚本
    checksum/schema 指纹改取自载荷本身并补写 lifecycle COMPLETE 三段，真实根新快照
    `snapshot:config:etf_share_conversions:sha256:a2c118a8…` 经 `SnapshotReadService.read`
@@ -150,11 +152,11 @@
    换算非整数。**票 local-003 已实现**（2026-11-14）：上交所结果公告原文「折算后的基金
    份额计算至整数位（小数部分舍去，舍去部分计入基金财产）」——无持有人现金腿；引擎实现
    floor 语义+声明 odd_lot 规则字段，比例改按公告精确值 0.28032483；无规则非整倍仍
-   fail-closed；见 [ADR 0017](../../../adr/0017-etf-share-conversion-drift-and-odd-lot-accounting.md)。
+   fail-closed；见 [ADR 0017](../../adr/0017-etf-share-conversion-drift-and-odd-lot-accounting.md)。
 5. **2016 前股票状态（#766，来源缺证）**：见上节已知缺口。**票 local-003 已裁决改写**
    （2026-11-14）：#791 守卫扩展后实测源可服务 pre-2016（采样 2,4xx-2,8xx 行/日），
    缺口=留存快照（非源不可服务）；补数=生产摄取路径整窗重采（真实根写入，依赖 local-012）；
-   见 [ADR 0018](../../../adr/0018-pre-2016-stock-status-coverage-adjudication.md)。
+   见 [ADR 0018](../../adr/0018-pre-2016-stock-status-coverage-adjudication.md)。
 6. **全市场池冻结扫描内存包络（#766 真实运行基础设施阻断；已由票 local-002 解除）**：
    四次提交均在冻结扫描 10-25 分钟内被静默终止（独占运行时 worker 单线程 98% CPU、
    ~7.6GB/47.7% 内存后消失，无 traceback）；对照组同代码 13 成员 ETF 池冻结秒级完成、

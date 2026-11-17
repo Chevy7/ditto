@@ -1,5 +1,7 @@
 # 本地票 local-009：复盘↔计划持久化引用
 
+> 2026-11-17 归整：依据票内已交付记录纠正滞后的验收勾选，未重新运行产品验证；历史测试结果不代表本轮 HEAD 的新验收。
+
 状态：**已实施**（2026-11-14 本地合并；裁决 2026-11-13 用户按推荐裁定）｜来源：#778 留档｜优先级：低
 
 ## 交付记录（2026-11-14）
@@ -16,6 +18,6 @@ NextDayPlan 增可选 source_review_id；计划面板来源可见；幽灵 revie
 
 ## Acceptance criteria
 
-- [ ] NextDayPlan 增 source_review_id（canonical 兼容旧行；手工旧行兼容测试守护）。
-- [ ] 计划面板从计划回溯来源复盘可见可达。
-- [ ] 幽灵 review id 422 fail-closed + 应用层注入 reader 端口（沿 #748 模式）。
+- [x] NextDayPlan 增 source_review_id（canonical 兼容旧行；手工旧行兼容测试守护）。
+- [x] 计划面板从计划回溯来源复盘可见可达。
+- [x] 幽灵 review id 422 fail-closed + 应用层注入 reader 端口（沿 #748 模式）。

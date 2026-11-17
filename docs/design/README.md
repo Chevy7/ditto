@@ -1,12 +1,14 @@
-> **⚠️ Historical Document**: 本目录（除 `unified-feature-factor-engine/` 子目录）为旧架构（engine/analytics/infra/interfaces）时期的设计文档，已于 2026-07-15 归档至 [`archive/`](archive/)。
-> **当前架构**请参阅各包 `AGENTS.md` 与 [`docs/architecture/`](../architecture/README.md)。
-
 # Ditto 设计文档索引
+
+当前已实施架构以各包 `AGENTS.md`、机器边界和[架构文档](../architecture/README.md)为准。
+目标设计不等于实现完成；任务状态在[本地记录](../evidence/734-local-handoff/README.md)，旧架构材料在 `archive/`。
 
 ## 当前设计
 
 | 文档 | 用途 |
 |------|------|
+| [2026-11-17-personal-quant-data-architecture.md](2026-11-17-personal-quant-data-architecture.md) | 当前数据目标架构与理由，尚未实施；执行/验收以 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md) 为准 |
+| [2026-08-31-ditto-personal-quant-workstation-system-design.md](2026-08-31-ditto-personal-quant-workstation-system-design.md) | 历史产品/系统设计来源；旧绿地重建和 Agent 排期不覆盖后续已确认边界 |
 | [unified-feature-factor-engine/](../../packages/features/docs/design/unified-feature-factor-engine/README.md) | 统一因子/特征引擎设计（表达式编译、物化、IC、PIT 一致性） |
 | [2026-09-17-design-queue-decisions.md](2026-09-17-design-queue-decisions.md) | 2026-09 全景评审设计队列裁决（图表/交互/Screener/D17 会话/ML/文本因子，跟踪 epic #192） |
 
