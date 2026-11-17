@@ -376,3 +376,30 @@ def test_factory_preserves_docstring():
     assert daily_cmd.__doc__ == "每日数据摄取"
     assert backfill_cmd.__doc__ == "历史数据回补"
     assert basic_cmd.__doc__ == "基础信息摄取"
+
+
+def test_status_force_exits_nonzero_after_any_failed_date(
+    app_ctx, mocker: MockerFixture
+):
+    """对抗轴 F1（票 local-043）：status --force 部分失败必须非零退出."""
+    from ditto_apps.cli.commands.backfill import market as market_backfill
+
+    ctx = mocker.Mock(obj={"data_root": MOCK_DATA_ROOT})
+    mock_executor = mocker.Mock()
+    mock_executor.backfill_range.return_value = {
+        "dataset": "stock_status",
+        "total_dates": 5,
+        "success_count": 4,
+        "skipped_count": 0,
+        "failed_count": 1,
+    }
+    mock_create_exec = mocker.patch(
+        "ditto_apps.cli.commands.backfill.market.create_executor"
+    )
+    mock_create_exec.return_value.__enter__.return_value = mock_executor
+    mocker.patch("ditto_apps.cli.commands.backfill.market.validate_date_format")
+    mocker.patch("ditto_apps.cli.commands.backfill.market.print_backfill_summary")
+
+    with pytest.raises(TyperExit) as exc_info:
+        market_backfill.status(ctx, "2024-01-01", "2024-01-05", 1, force=True)
+    assert exc_info.value.exit_code == 1

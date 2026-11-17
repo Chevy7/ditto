@@ -127,3 +127,180 @@ def test_duplicate_status_rows_raise_named_error() -> None:
             twin,
             _limits([(iid, date(2026, 1, 15)), (iid, d1)]),
         )
+
+
+def test_lookback_rows_tolerate_missing_limits_before_required_from() -> None:
+    """票 local-043: lookback 段(迁码史/NEEQ 史)源端无 limit 行,不要求."""
+    iid = 1_000_031
+    warmup, trading = date(2013, 6, 3), date(2014, 1, 2)
+    result = stock_execution_bars(
+        _bars([(iid, warmup, 8.0), (iid, trading, 9.0)]),
+        _status([(iid, warmup, False, ""), (iid, trading, False, "")]),
+        _limits([(iid, trading)]),
+        limits_required_from="2014-01-01",
+    )
+    assert result["close"].to_list() == [8.0, 9.0]
+    assert result.filter(pl.col("trade_date") == warmup)["limit_up"].to_list() == [None]
+
+
+def test_trading_window_missing_limits_still_fails_closed() -> None:
+    """交易窗内缺 limit 仍 fail-closed(同一批 warmup 行不受影响)."""
+    iid = 1_000_031
+    warmup, trading = date(2013, 6, 3), date(2014, 1, 2)
+    with pytest.raises(ValueError, match="missing stock price limits"):
+        stock_execution_bars(
+            _bars([(iid, warmup, 8.0), (iid, trading, 9.0)]),
+            _status([(iid, warmup, False, ""), (iid, trading, False, "")]),
+            _limits([(iid, warmup)]),
+            limits_required_from="2014-01-01",
+        )
+
+
+def _list_dates(rows: list[tuple[int, date]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "instrument_id": [r[0] for r in rows],
+            "list_date": [r[1] for r in rows],
+        },
+        schema={"instrument_id": pl.Int64, "list_date": pl.Date},
+    )
+
+
+def test_pre_listing_rows_exempt_from_status_and_limit_checks() -> None:
+    """票 local-043 第六层: NEEQ 史(上市前 bars 无 status/limits)不要求交易所事实."""
+    iid = 1_005_149
+    neeq, listed = date(2015, 3, 18), date(2022, 10, 28)
+    result = stock_execution_bars(
+        _bars([(iid, neeq, 5.0), (iid, listed, 6.0)]),
+        _status([(iid, listed, False, "")]),
+        _limits([(iid, listed)]),
+        list_dates=_list_dates([(iid, date(2022, 10, 28))]),
+    )
+    assert result["close"].to_list() == [5.0, 6.0]
+    assert result.filter(pl.col("trade_date") == neeq)["limit_up"].to_list() == [None]
+
+
+def test_post_listing_missing_status_still_fails_closed() -> None:
+    """上市后行缺 status 仍 fail-closed(豁免只对 list_date 前)."""
+    iid = 1_005_149
+    pre, listed = date(2015, 3, 18), date(2022, 10, 28)
+    with pytest.raises(ValueError, match="unknown stock status"):
+        stock_execution_bars(
+            _bars([(iid, pre, 5.0), (iid, listed, 6.0)]),
+            _status([(iid, pre, False, "")]),
+            _limits([(iid, pre), (iid, listed)]),
+            list_dates=_list_dates([(iid, date(2022, 10, 28))]),
+        )
+
+
+def test_effective_list_bound_clamps_bse_to_exchange_open() -> None:
+    """精选层史(2020-07 起)不是北交所挂牌事实, 钳到开市日 2021-11-15."""
+    from ditto_data.services.market_status import effective_list_bound
+
+    assert effective_list_bound("2020-07-27", "BSE") == "2021-11-15"
+    assert effective_list_bound("2022-10-28", "BSE") == "2022-10-28"
+    assert effective_list_bound("2014-01-02", "SZSE") == "2014-01-02"
+
+
+def test_pre_listing_suspended_without_anchor_exempted_paired_with_probe() -> None:
+    """对抗轴 F3：上市前停牌无锚行，引擎锚门与探针 no_anchor 轴同语义豁免."""
+    iid = 1_004_866
+    neeq, listed = date(2015, 3, 18), date(2020, 11, 24)
+    result = stock_execution_bars(
+        _bars([(iid, neeq, 5.0), (iid, listed, 6.0)]),
+        _status([(iid, neeq, True, ""), (iid, listed, False, "")]),
+        _limits([(iid, listed)]),
+        list_dates=_list_dates([(iid, listed)]),
+    )
+    assert result.sort("trade_date")["close"].to_list() == [5.0, 6.0]
+
+
+def test_declared_status_gap_synthesizes_non_suspended_with_marker() -> None:
+    """票 local-043 第七层：清单内覆盖前缺口按「有 bar⇒非停牌」合成."""
+    iid = 1_004_820
+    gap_day, covered = date(2022, 6, 1), date(2023, 6, 1)
+    coverage = pl.DataFrame(
+        {"instrument_id": [iid], "coverage_from": ["2023-06-01"]},
+        schema={"instrument_id": pl.Int64, "coverage_from": pl.String},
+    )
+    result = stock_execution_bars(
+        _bars([(iid, gap_day, 5.0), (iid, covered, 6.0)]),
+        _status([(iid, covered, False, "")]),
+        _limits([(iid, gap_day), (iid, covered)]),
+        list_dates=_list_dates([(iid, date(2021, 11, 15))]),
+        limits_required_from="2022-01-01",
+        status_coverage=coverage,
+    )
+    gap_row = result.filter(pl.col("trade_date") == gap_day)
+    assert gap_row["is_suspended"].to_list() == [False]
+    assert gap_row["status_source_snapshot_id"].to_list() == [
+        "synthesized:status-coverage-ruling"
+    ]
+    assert gap_row["limit_up"].to_list() == [11.0]
+
+
+def test_status_gap_outside_declared_coverage_still_fails() -> None:
+    """coverage_from 起仍缺 status=fail-closed（清单不放松期外）."""
+    iid = 1_004_820
+    with pytest.raises(ValueError, match="unknown stock status"):
+        stock_execution_bars(
+            _bars([(iid, date(2023, 6, 2), 6.0)]),
+            _status([(iid, date(2023, 6, 1), False, "")]),
+            _limits([(iid, date(2023, 6, 2))]),
+            list_dates=_list_dates([(iid, date(2021, 11, 15))]),
+            status_coverage=pl.DataFrame(
+                {"instrument_id": [iid], "coverage_from": ["2023-06-01"]},
+                schema={"instrument_id": pl.Int64, "coverage_from": pl.String},
+            ),
+        )
+
+
+def test_registration_ipo_band_tolerates_missing_limits() -> None:
+    """票 local-043：注册制新股前 5 交易日（上市 7 日历日内）无涨跌幅."""
+    iid = 1_003_731
+    ipo, settled = date(2019, 7, 22), date(2019, 8, 1)
+    list_dates = pl.DataFrame(
+        {
+            "instrument_id": [iid],
+            "list_date": [date(2019, 7, 22)],
+            "no_limit_until": [date(2019, 7, 29)],
+        },
+        schema={
+            "instrument_id": pl.Int64,
+            "list_date": pl.Date,
+            "no_limit_until": pl.Date,
+        },
+    )
+    result = stock_execution_bars(
+        _bars([(iid, ipo, 30.0), (iid, settled, 33.0)]),
+        _status([(iid, ipo, False, ""), (iid, settled, False, "")]),
+        _limits([(iid, settled)]),
+        list_dates=list_dates,
+    )
+    ipo_row = result.filter(pl.col("trade_date") == ipo)
+    assert ipo_row["limit_up"].to_list() == [None]
+
+
+def test_limits_required_after_ipo_band() -> None:
+    """无涨跌幅段过后缺 limit 仍 fail-closed."""
+    iid = 1_003_731
+    after_band = date(2019, 7, 30)
+    list_dates = pl.DataFrame(
+        {
+            "instrument_id": [iid],
+            "list_date": [date(2019, 7, 22)],
+            "no_limit_until": [date(2019, 7, 29)],
+        },
+        schema={
+            "instrument_id": pl.Int64,
+            "list_date": pl.Date,
+            "no_limit_until": pl.Date,
+        },
+    )
+    with pytest.raises(ValueError, match="missing stock price limits"):
+        stock_execution_bars(
+            _bars([(iid, after_band, 33.0)]),
+            _status([(iid, after_band, False, "")]),
+            _limits([]).clear(),
+            list_dates=list_dates,
+        )

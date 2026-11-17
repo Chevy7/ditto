@@ -239,6 +239,22 @@
       "completed_at": "2026-11-15T17:38:29Z",
       "ticket": "766",
       "note": "锚修复后重提（~49 分钟）：**越过停牌估值门（local-040 归一化生效）+锚搜索扩窗到 2010 快照（local-041 生效）**；阻断推进到第三层=2013 段跨数据集留存窗不一致：stock_daily 241 个 pre-2014 快照（2013-01-04..12-31 逐日，2026-10-25 建）+adj_factor 238 个在，而 stock_status/stock_limit pre-2014 快照=0——execution 通道 joined 检查在 2013-12-03+ 的行上缺 status 炸 unknown。c31d590a 死于更早的 partial 门从未到达此层=票 local-043（回补 2013 段 status/limit 快照 or 裁决）"
+    },
+    {
+      "run_id": "c5d60c63b6b6342c9d0b0f1f4b0c8c9cdd9e0f1a2b3c4d5e6f708192a3b4c5d6e",
+      "strategy_id": "seed_stock_selection_rotation",
+      "status": "failed",
+      "reason": "missing prior suspension valuation: 1000001@2013-12-03 …",
+      "ticket": "766",
+      "note": "local-043 第四层揭示（~75 分钟）：越过 joined 两门（2013 status/limit 回补生效），死于 47 只跨年停牌无锚族（000017 深中华A 全年停牌 237 格为代表）→锚回补复扫 47→0"
+    },
+    {
+      "run_id": "4b901108931a",
+      "strategy_id": "seed_stock_selection_rotation",
+      "status": "failed",
+      "reason": "unknown stock status: 1000001@2016-01-04 …",
+      "ticket": "766",
+      "note": "local-043 第五层揭示（~105 分钟）：越过前四层全部门（含无锚族回补），死于 2016-01..07 七个月零行空窗快照毒化覆盖（2026-10-10 vintage）→141 日 force 重采归零；随后 preflight 工具全窗首扫一次揭穿第六/七层（BJ NEEQ 史+迁码族+BSE 覆盖缺口），第三次真跑改在三轴归零后"
     }
   ],
   "backfill_this_session": {

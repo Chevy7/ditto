@@ -29,6 +29,7 @@ from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.config.data_source import (
     DividendAmountRuling,
     DividendDistributionRuling,
+    StockStatusCoverageRuling,
 )
 from ditto_data.lineage import DataLineageRecorder
 from ditto_data.provider import BarQuery, DataProvider
@@ -108,7 +109,11 @@ from ditto_application.builders.runtime_builder import (
     StrategyRuntimeBuilder,
 )
 from ditto_application.catalog_maturity import assert_strategy_runtime_data_allowed
-from ditto_application.contracts import REGIME_DEFAULT_LOOKBACK, CostConfig
+from ditto_application.contracts import (
+    BACKTEST_DATA_BASELINE,
+    REGIME_DEFAULT_LOOKBACK,
+    CostConfig,
+)
 from ditto_application.exceptions import AppBuilderError, AppError
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
@@ -318,6 +323,11 @@ def _shift_back_calendar_days(date_str: str, days: int) -> str:
     """将 YYYY-MM-DD 向前偏移 days 个日历日。"""
     d = date.fromisoformat(date_str) - timedelta(days=days)
     return d.isoformat()
+
+
+def _data_window_start(computed: str) -> str:
+    """票 local-043: lookback 回推不得早于数据基线(2013 纯 lookback)。"""
+    return max(computed, BACKTEST_DATA_BASELINE)
 
 
 def _load_account_state(
@@ -621,6 +631,7 @@ class BacktestRuntimeBuilder:
         evidence_layout: ArtifactFileLayout | None = None,
         dividend_rulings: tuple[DividendDistributionRuling, ...] = (),
         dividend_amount_rulings: tuple[DividendAmountRuling, ...] = (),
+        status_coverage_rulings: tuple[StockStatusCoverageRuling, ...] = (),
     ) -> None:
         self._strategy_runtime_builder = strategy_runtime_builder
         self._metadata_service = metadata_service
@@ -633,6 +644,7 @@ class BacktestRuntimeBuilder:
         self._evidence_layout = evidence_layout
         self._dividend_rulings = dividend_rulings
         self._dividend_amount_rulings = dividend_amount_rulings
+        self._status_coverage_rulings = status_coverage_rulings
 
     def build_published_runtime(
         self,
@@ -1011,20 +1023,46 @@ class BacktestRuntimeBuilder:
         """Assemble verified price channels and preflight their consumers."""
         # 计算数据加载起点:考虑因子表达式 lookback + Regime 默认 lookback
         max_lookback = _compute_max_lookback(runtime.compiled_expressions)
-        data_start_date = _shift_back_calendar_days(config.start_date, max_lookback * 2)
+        data_start_date = _data_window_start(
+            _shift_back_calendar_days(config.start_date, max_lookback * 2)
+        )
 
         provider: DataProvider = historical_provider or self._data_provider
         if historical_provider is not None:
-            data_start_date = historical_provider.prepare_calendar(
-                start=config.start_date,
-                end=(
-                    date.fromisoformat(config.end_date) + timedelta(days=31)
-                ).isoformat(),
-                warmup=max(max_lookback, 5),
-                lag=config.knowledge_lag_days,
+            data_start_date = _data_window_start(
+                historical_provider.prepare_calendar(
+                    start=config.start_date,
+                    end=(
+                        date.fromisoformat(config.end_date) + timedelta(days=31)
+                    ).isoformat(),
+                    warmup=max(max_lookback, 5),
+                    lag=config.knowledge_lag_days,
+                )
+            )
+            # 票 local-043：涨跌停 fail-closed 只约束交易窗；lookback 段源端
+            # （迁码史/NEEQ 史）本就无 limit 行。
+            historical_provider.execution_required_from = config.start_date
+            historical_provider.status_coverage = {
+                ruling.source_ticker: ruling.coverage_from.isoformat()
+                for ruling in self._status_coverage_rulings
+            }
+            # 票 local-043 C2：迁码别名（旧码→同 instrument_id）扩市场 scope；
+            # 成员/roster/财务仍按现码。
+            code_rows = self._metadata_service.instrument.get_ticker_aliases(
+                [int(iid) for iid in resolution.id_map.values()], source="tushare"
+            )
+            alias_map = {
+                ticker: InstrumentId(iid)
+                for ticker, iid, _primary in code_rows
+                if ticker not in resolution.id_map
+            }
+            primary_codes = frozenset(
+                ticker for ticker, _iid, primary in code_rows if primary
             )
             historical_provider.freeze(
                 ticker_ids=resolution.id_map,
+                alias_ticker_ids=alias_map or None,
+                primary_tickers=primary_codes or None,
                 asset_class=runtime.spec.asset_class,
                 start=data_start_date,
                 end=config.end_date,

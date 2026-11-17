@@ -682,6 +682,12 @@ class InstrumentService:
             instrument_id, source=source, asofs=asofs, cutoff=cutoff
         )
 
+    def get_ticker_aliases(
+        self, instrument_ids: list[int], *, source: str
+    ) -> list[tuple[str, int, bool]]:
+        """All provider codes ever mapped to these instruments (票 local-043 C2)."""
+        return self._instrument_reader.get_ticker_aliases(instrument_ids, source=source)
+
     # ============ 行业查询 ============
 
     @traced("metadata.industry.find_industries")

@@ -28,7 +28,10 @@ from ditto_data.services.cash_dividends import (
     implemented_cash_dividends,
 )
 from ditto_data.services.market_adjustment import adjust_retained_bars
-from ditto_data.services.market_status import stock_execution_bars
+from ditto_data.services.market_status import (
+    effective_list_bound,
+    stock_execution_bars,
+)
 from ditto_data.services.market_types import AdjType
 from ditto_data.sources.etf_share_conversions import (
     ETF_SHARE_CONVERSION_RETAINED_REQUIRED_COLUMNS,
@@ -125,6 +128,25 @@ def _conform_frame_schema(
         raise AppBuilderError(f"freeze spill schema conformance failed: {exc}") from exc
 
 
+def _registration_no_limit_until(ticker: str, list_date: str) -> str:
+    """
+    注册制新股前 5 交易日无涨跌幅（票 local-043）：该段源端可无 limit 行.
+
+    科创板（688）全期；创业板（300/301）2020-08-24 注册制起。
+    其余返回 9999-12-31 哨兵=永不豁免（列非空便于 join 一次成型）。
+    """
+    listed = date.fromisoformat(list_date)
+    band = listed + timedelta(days=7)
+    if ticker.startswith("688") and ticker.endswith(".SH"):
+        return band.isoformat()
+    if ticker.endswith(".SZ") and (
+        ticker.startswith("301")
+        or (ticker.startswith("300") and listed >= date(2020, 8, 24))
+    ):
+        return band.isoformat()
+    return "9999-12-31"
+
+
 def _no_rows(
     dataset: str,
     start: str | None,
@@ -179,6 +201,13 @@ class FrozenHistoryProvider:
         self.roster: list[dict[str, object]] = []
         self.membership_intervals: list[dict[str, object]] = []
         self.participation: list[dict[str, object]] = []
+        # 票 local-043 C2：迁码别名单（旧码→同 instrument_id 的市场 scope 扩张）。
+        self._alias_tickers: frozenset[str] = frozenset()
+        self._primary_tickers: frozenset[str] = frozenset()
+        # 票 local-043：交易窗起点（策略 start_date），lookback 段涨跌停容忍。
+        self.execution_required_from: str | None = None
+        # 票 local-043 第七层：清单内 status 覆盖前缺口（ticker→coverage_from）。
+        self.status_coverage: dict[str, str] = {}
         # 票 local-002：大池数据集的帧句柄是 parquet lazy scan，小数据集与
         # 日历保持内存 DataFrame；消费者经 _frame_view 统一按查询收集。
         self._frames: dict[str, pl.DataFrame | pl.LazyFrame] = {}
@@ -493,7 +522,7 @@ class FrozenHistoryProvider:
         self._etf_reference = pl.concat(frames, how="diagonal_relaxed")
         return self._etf_reference
 
-    def freeze(
+    def freeze(  # noqa: PLR0913 - pass-stage orchestration shape (ticket local-043)
         self,
         *,
         ticker_ids: dict[str, InstrumentId],
@@ -503,6 +532,8 @@ class FrozenHistoryProvider:
         benchmark: dict[str, InstrumentId] | None = None,
         calendar_end: str | None = None,
         include_fundamentals: bool = False,
+        alias_ticker_ids: dict[str, InstrumentId] | None = None,
+        primary_tickers: frozenset[str] | None = None,
     ) -> None:
         """Resolve catalog windows once, then verify and retain their exact bytes."""
         if set(self._frames) - {"calendar"}:
@@ -510,16 +541,21 @@ class FrozenHistoryProvider:
         if self._source != "tushare" or asset_class not in {"stock", "etf"}:
             raise AppBuilderError("unverified historical source/asset time semantics")
         self._asset_class = asset_class
+        # 票 local-043 C2：迁码别名只扩大市场数据集 scope（成员/roster/财务
+        # 仍按现码），旧码 payload 行归并到同一 instrument_id。
+        self._alias_tickers = frozenset(alias_ticker_ids or {})
+        self._primary_tickers = frozenset(primary_tickers or ())
+        market_scope = {**ticker_ids, **(alias_ticker_ids or {})}
         self.members = tuple(ticker_ids)
         self.instrument_ids = tuple(int(iid) for iid in ticker_ids.values())
-        self._ticker_ids = {**ticker_ids, **(benchmark or {})}
+        self._ticker_ids = {**market_scope, **(benchmark or {})}
         datasets = {
-            f"{asset_class}_daily": ticker_ids,
-            "fund_adj" if asset_class == "etf" else "adj_factor": ticker_ids,
+            f"{asset_class}_daily": market_scope,
+            "fund_adj" if asset_class == "etf" else "adj_factor": market_scope,
             "calendar": {"": InstrumentId(0)},
         }
         if asset_class == "stock":
-            datasets.update(stock_status=ticker_ids, stock_limit=ticker_ids)
+            datasets.update(stock_status=market_scope, stock_limit=market_scope)
         if benchmark:
             datasets["index_daily"] = benchmark
         if include_fundamentals:
@@ -931,6 +967,7 @@ class FrozenHistoryProvider:
                 results.append(
                     self._read_selected_snapshot(snapshot, covered, scope, date_column)
                 )
+
         if spill_dir is not None:
             # part_paths 非空 ⇔ 循环至少写出一个 part ⇔ schema 已固化非 None。
             if not part_paths or schema is None:
@@ -939,10 +976,42 @@ class FrozenHistoryProvider:
             if spill_tag == "main":
                 self._spill_schema[dataset] = schema
                 self._spill_parts.setdefault(dataset, []).extend(part_paths)
-            return pl.scan_parquet(part_paths)
+            return self._dedup_alias(pl.scan_parquet(part_paths), date_column)
         if not results:
             return _no_rows(dataset, start, end, allow_empty)
-        return pl.concat(results, how="diagonal_relaxed")
+        return self._dedup_alias(
+            pl.concat(results, how="diagonal_relaxed"), date_column
+        )
+
+    def _dedup_alias(
+        self, frame: pl.DataFrame | pl.LazyFrame, date_column: str
+    ) -> pl.DataFrame | pl.LazyFrame:
+        """票 local-043 C2：同日旧码+现码双行时保留现码行（limit 双回形态）。"""
+        names = (
+            frame.columns
+            if isinstance(frame, pl.DataFrame)
+            else frame.collect_schema().names()
+        )
+        if (
+            not self._alias_tickers
+            or date_column != "trade_date"
+            or "instrument_id" not in names
+        ):
+            return frame
+        # 对抗轴 F2：偏好序=primary 现码 > 成员码 > 别名旧码——起点早于
+        # 迁码日时成员解析为旧码，去重仍须保留现码行。
+        rank = (
+            pl.when(pl.col("source_ticker").is_in(sorted(self._primary_tickers)))
+            .then(pl.lit(0))
+            .when(~pl.col("source_ticker").is_in(sorted(self._alias_tickers)))
+            .then(pl.lit(1))
+            .otherwise(pl.lit(2))
+        )
+        return frame.sort("instrument_id", "trade_date", rank).unique(
+            subset=["instrument_id", "trade_date"],
+            keep="first",
+            maintain_order=True,
+        )
 
     def _spill_directory(self, dataset: str, cells: int, spill_tag: str) -> Path | None:
         """Locate (or decline) the run-scoped scratch directory for one dataset."""
@@ -1167,7 +1236,13 @@ class FrozenHistoryProvider:
                 valuation_history = (
                     self._frame_view("stock_daily")
                     .filter(
-                        pl.col("source_ticker").is_in(query.instruments)
+                        pl.col("instrument_id").is_in(
+                            [
+                                int(self._ticker_ids[t])
+                                for t in query.instruments
+                                if t in self._ticker_ids
+                            ]
+                        )
                         & (pl.col("trade_date") < date.fromisoformat(query.start))
                     )
                     .collect()
@@ -1178,6 +1253,9 @@ class FrozenHistoryProvider:
                     self._range("stock_status", query),
                     self._range("stock_limit", query),
                     valuation_history=valuation_history,
+                    limits_required_from=self.execution_required_from,
+                    list_dates=self._roster_list_dates(),
+                    status_coverage=self._status_coverage_frame(),
                 )
                 bars = cash_adjusted_suspension_marks(
                     bars,
@@ -1207,6 +1285,55 @@ class FrozenHistoryProvider:
         if bars["adj_factor"].null_count():
             raise AppBuilderError("missing frozen execution adjustment factors")
         return bars
+
+    def _status_coverage_frame(self) -> pl.DataFrame | None:
+        """票 local-043 第七层：清单内标的的 instrument 级 coverage_from 帧."""
+        rows = [
+            {"instrument_id": int(iid), "coverage_from": coverage}
+            for ticker, coverage in self.status_coverage.items()
+            if (iid := self._ticker_ids.get(ticker)) is not None
+        ]
+        if not rows:
+            return None
+        return pl.DataFrame(
+            rows,
+            schema={"instrument_id": pl.Int64, "coverage_from": pl.String},
+        )
+
+    def _roster_list_dates(self) -> pl.DataFrame | None:
+        """票 local-043 第六层：roster 挂牌日作 joined 检查的 per-instrument 下界."""
+        rows = [
+            {
+                "instrument_id": int(iid),
+                "list_date": effective_list_bound(
+                    str(row["list_date"]), str(row.get("exchange", ""))
+                ),
+                "no_limit_until": _registration_no_limit_until(
+                    str(row["source_ticker"]), str(row["list_date"])
+                ),
+            }
+            for row in self.roster
+            if row.get("list_date")
+            and str(row.get("asset_class", self._asset_class)) == self._asset_class
+            and (iid := self._ticker_ids.get(str(row["source_ticker"]))) is not None
+        ]
+        if not rows:
+            return None
+        return (
+            pl.DataFrame(
+                rows,
+                schema={
+                    "instrument_id": pl.Int64,
+                    "list_date": pl.String,
+                    "no_limit_until": pl.String,
+                },
+            )
+            .with_columns(
+                pl.col("list_date").str.to_date(),
+                pl.col("no_limit_until").str.to_date(),
+            )
+            .unique(subset=["instrument_id"])
+        )
 
     def _reject_post_exit_quotes(self, bars: pl.DataFrame, *, asset_class: str) -> None:
         """
@@ -1277,10 +1404,20 @@ class FrozenHistoryProvider:
         frame = self._frames.get(dataset)
         if frame is None:
             raise AppBuilderError(f"dataset not frozen: {dataset}")
+        # 票 local-043 C2：迁码别名行按 instrument_id 归并后，查询过滤同样
+        # 走 instrument 轴（query.instruments 现码⊂scope，映射到同一 id）。
+        columns = self._frame_columns(dataset)
+        scope_filter = (
+            pl.col("instrument_id").is_in(
+                [int(self._ticker_ids[t]) for t in query.instruments]
+            )
+            if "instrument_id" in columns
+            else pl.col("source_ticker").is_in(query.instruments)
+        )
         return (
             self._frame_view(dataset)
             .filter(
-                pl.col("source_ticker").is_in(query.instruments)
+                scope_filter
                 & pl.col("trade_date")
                 .cast(pl.Date)
                 .is_between(

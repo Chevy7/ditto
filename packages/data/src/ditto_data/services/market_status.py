@@ -1,6 +1,18 @@
 """Join dated stock facts and retain explicit, non-trading suspension marks."""
 
+from datetime import date
+
 import polars as pl
+
+BSE_EXCHANGE_OPEN_DATE = "2021-11-15"
+"""北交所开市日: 此前精选层/新三板行不是交易所挂牌事实(票 local-043 第六层)."""
+
+
+def effective_list_bound(list_date: str, exchange: str) -> str:
+    """交易所挂牌事实下界: BJ 标的钳到北交所开市日(精选层史不要求)."""
+    if exchange == "BSE":
+        return max(list_date, BSE_EXCHANGE_OPEN_DATE)
+    return list_date
 
 
 def stock_execution_bars(
@@ -9,6 +21,9 @@ def stock_execution_bars(
     limits: pl.DataFrame,
     *,
     valuation_history: pl.DataFrame | None = None,
+    limits_required_from: str | None = None,
+    list_dates: pl.DataFrame | None = None,
+    status_coverage: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
     """
     Carry only a verified past close for a confirmed full-day suspension.
@@ -53,8 +68,11 @@ def stock_execution_bars(
         if valuation_history is not None
         else bars
     )
-    missing = status.filter(pl.col("is_suspended")).join(
-        bars.select(keys), on=keys, how="anti"
+    missing = _drop_pre_listing_suspensions(
+        status.filter(pl.col("is_suspended")).join(
+            bars.select(keys), on=keys, how="anti"
+        ),
+        list_dates,
     )
     if not missing.is_empty():
         # 票 local-040：suspended ∧ 当日无 bar 一律按事实全天停牌估值。
@@ -124,8 +142,11 @@ def stock_execution_bars(
         how="left",
         validate="1:1",
     )
+    joined = _fill_declared_status_gaps(joined, status_coverage)
+    joined = _with_pre_listing(joined, list_dates)
     unknown = joined.filter(
-        pl.any_horizontal(
+        ~pl.col("_pre_listing")
+        & pl.any_horizontal(
             pl.col(column).is_null()
             for column in (
                 "is_suspended",
@@ -138,7 +159,15 @@ def stock_execution_bars(
     if not unknown.is_empty():
         raise ValueError(f"unknown stock status: {_locations(unknown)}")
     invalid_limits = joined.filter(
-        ~pl.col("is_suspended")
+        ~pl.col("_pre_listing")
+        & _limit_required_scope(limits_required_from)
+        # 票 local-043：注册制新股前 5 交易日无涨跌幅——该段缺 limit 行
+        # 是制度事实（源端可不发行），null 不拒单是 precheck 既有正确行为。
+        & (
+            pl.col("no_limit_until").is_null()
+            | (pl.col("trade_date") > pl.col("no_limit_until"))
+        )
+        & ~pl.col("is_suspended")
         & pl.any_horizontal(
             pl.col(column).is_null()
             for column in ("limit_up", "limit_down", "limit_source_snapshot_id")
@@ -148,9 +177,96 @@ def stock_execution_bars(
         raise ValueError(
             "missing stock price limits: " + str(_locations(invalid_limits))
         )
-    if joined.filter(pl.col("list_status") != "L").height:
+    if joined.filter(~pl.col("_pre_listing") & (pl.col("list_status") != "L")).height:
         raise ValueError("unsupported stock lifecycle state")
-    return joined.sort(keys)
+    return joined.sort(keys).drop(
+        "_pre_listing", "list_date", "no_limit_until", strict=False
+    )
+
+
+def _fill_declared_status_gaps(
+    joined: pl.DataFrame, status_coverage: pl.DataFrame | None
+) -> pl.DataFrame:
+    """
+    票 local-043 第七层: 清单内覆盖前缺口段按「有 bar=有成交」合成非停牌.
+
+    合成行携带 synthesized:status-coverage-ruling 快照标识（证据身份可辨）；
+    清单外/coverage_from 起保持 unknown fail-closed。
+    """
+    if status_coverage is None or joined.is_empty():
+        return joined
+    marker = "synthesized:status-coverage-ruling"
+    gap = pl.col("is_suspended").is_null() & (
+        pl.col("trade_date") < pl.col("coverage_from").cast(pl.Date)
+    )
+    return (
+        joined.join(
+            status_coverage.unique(subset=["instrument_id"]),
+            on="instrument_id",
+            how="left",
+        )
+        .with_columns(
+            pl.when(gap)
+            .then(pl.lit(False))
+            .otherwise(pl.col("is_suspended"))
+            .alias("is_suspended"),
+            pl.when(gap).then(pl.lit(False)).otherwise(pl.col("is_st")).alias("is_st"),
+            pl.when(gap)
+            .then(pl.lit("L"))
+            .otherwise(pl.col("list_status"))
+            .alias("list_status"),
+            pl.when(gap)
+            .then(pl.lit(marker))
+            .otherwise(pl.col("status_source_snapshot_id"))
+            .alias("status_source_snapshot_id"),
+        )
+        .drop("coverage_from")
+    )
+
+
+def _drop_pre_listing_suspensions(
+    missing: pl.DataFrame, list_dates: pl.DataFrame | None
+) -> pl.DataFrame:
+    """对抗轴 F3: 停牌估值锚门与 joined 检查同一 list_date 下界豁免."""
+    if list_dates is None or missing.is_empty():
+        return missing
+    return _with_pre_listing(missing, list_dates).filter(~pl.col("_pre_listing"))
+
+
+def _with_pre_listing(
+    joined: pl.DataFrame, list_dates: pl.DataFrame | None
+) -> pl.DataFrame:
+    """
+    票 local-043 第六层: 上市前行按 roster list_date 豁免检查.
+
+    上市前行(NEEQ 史)不是交易所挂牌事实(源端无 status/limits);
+    无 list_date 的标的保持全窗 fail-closed.
+    """
+    if list_dates is None:
+        return joined.with_columns(
+            pl.lit(False).alias("_pre_listing"),
+            pl.lit(None, dtype=pl.Date).alias("no_limit_until"),
+        )
+    merged = joined.join(
+        list_dates.unique(subset=["instrument_id"]), on="instrument_id", how="left"
+    )
+    if "no_limit_until" not in merged.columns:
+        merged = merged.with_columns(
+            pl.lit(None, dtype=pl.Date).alias("no_limit_until")
+        )
+    return merged.with_columns(
+        (
+            pl.col("list_date").is_not_null()
+            & (pl.col("trade_date") < pl.col("list_date"))
+        ).alias("_pre_listing")
+    )
+
+
+def _limit_required_scope(limits_required_from: str | None) -> pl.Expr:
+    """票 local-043: 涨跌停是执行日事实, lookback 段(迁码史/NEEQ 史源端无行)不要求."""
+    if limits_required_from is None:
+        return pl.lit(True)
+    return pl.col("trade_date") >= date.fromisoformat(limits_required_from)
 
 
 def _locations(frame: pl.DataFrame) -> list[dict[str, object]]:

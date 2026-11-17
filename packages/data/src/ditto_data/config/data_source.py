@@ -20,6 +20,23 @@ class StockDistributionTerms(BaseModel):
     basis_url: HttpUrl
 
 
+class StockStatusCoverageRuling(BaseModel):
+    """
+    Declared provider-coverage gap for daily stock status (票 local-043 第七层).
+
+    BSE 移植族（精选层转北交）在北交所开市后、bak_basic 开始覆盖之前的
+    status 缺口：该段「有 bar=有成交=非停牌」按事实归一化对偶（local-040
+    已立「无 bar⇒停牌」）合成非停牌行；清单逐标的钉 ``coverage_from``
+    （源端首个覆盖日），清单外/期外保持 fail-closed。
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source_ticker: str
+    coverage_from: date
+    basis: str
+
+
 class DividendDistributionRuling(BaseModel):
     """
     Adjudicated handling for one implemented dividend row lacking an ex date.
@@ -131,6 +148,13 @@ class DataSourceSettings(BaseModel):
     # local-030):修订撤回/精度对/誊写/多笔合计/公告合并的逐事件保留清单。
     dividend_amount_rulings: (
         Json[tuple[DividendAmountRuling, ...]] | tuple[DividendAmountRuling, ...]
+    ) = ()
+
+    # Declared per-ticker status coverage gaps (票 local-043 第七层): BSE
+    # 移植族 bak_basic 覆盖前缺口段按「有 bar⇒非停牌」合成，期外 fail-closed。
+    stock_status_coverage_rulings: (
+        Json[tuple[StockStatusCoverageRuling, ...]]
+        | tuple[StockStatusCoverageRuling, ...]
     ) = ()
 
     # Token

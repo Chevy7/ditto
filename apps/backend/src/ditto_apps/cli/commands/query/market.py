@@ -1,10 +1,16 @@
 """CLI market 域查询命令."""
 
+import os
 from collections.abc import Generator
 from contextlib import contextmanager
+from pathlib import Path
+from typing import cast
 
+import orjson
 import typer
 from ditto_application.queries.market import MarketQueryFacade
+from ditto_data.config import DataSourceSettings
+from ditto_data.services.preflight_axes import run_preflight
 from rich.console import Console
 from rich.table import Table
 
@@ -16,6 +22,7 @@ from ditto_apps.cli.utils.output import (
 )
 from ditto_apps.cli.utils.validation import validate_date_range
 from ditto_apps.models.market import to_bar_list
+from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts import create_query_context
 
 app = typer.Typer(help="行情数据查询")
@@ -124,3 +131,62 @@ def get_constituents(
             )
 
         console.print(table)
+
+
+@app.command("preflight")
+def query_preflight(
+    start_date: str = typer.Option(..., "--start-date", "-s", help="开始日期"),
+    end_date: str = typer.Option(..., "--end-date", "-e", help="结束日期"),
+    trading_from: str | None = typer.Option(
+        None, "--trading-from", help="交易窗起点(invalid_limits 分轴, 缺省全窗)"
+    ),
+    state_root: str | None = typer.Option(
+        None, "--state-root", help="数据根(缺省 DITTO_STATE_ROOT)"
+    ),
+    json_output: bool = typer.Option(False, "--json", "-j", help="JSON 格式输出"),
+) -> None:
+    """
+    冻结窗三轴数据面预检(票 local-044).
+
+    示例:
+        ditto query market preflight -s 2013-01-01 -e 2026-11-11 \
+            --trading-from 2014-01-01
+    """
+    root = Path(state_root or os.environ.get("DITTO_STATE_ROOT", ""))
+    if not root:
+        typer.echo("错误: 需要 --state-root 或 DITTO_STATE_ROOT", err=True)
+        raise typer.Exit(1)
+    validate_date_range(start_date, end_date)
+    container = make_app_container()
+    try:
+        settings = container.get(DataSourceSettings)
+        status_coverage = {
+            ruling.source_ticker: ruling.coverage_from.isoformat()
+            for ruling in settings.stock_status_coverage_rulings
+        }
+    finally:
+        container.close()
+    report = run_preflight(
+        root,
+        start_date,
+        end_date,
+        trading_from=trading_from,
+        status_coverage=status_coverage or None,
+    )
+    if json_output:
+        typer.echo(orjson.dumps(report, option=orjson.OPT_INDENT_2).decode())
+        return
+    axes = {
+        key: value
+        for key, value in report.items()
+        if isinstance(value, dict) and key not in ("window", "input_rows")
+    }
+    for axis, payload in axes.items():
+        console.print(
+            f"[cyan]{axis}[/cyan]: "
+            + ", ".join(f"{k}={v}" for k, v in payload.items() if k != "top")
+        )
+        top = cast(list[dict[str, object]], payload.get("top", []))
+        for row in top:
+            console.print(f"  {row}")
+    console.print(f"input_rows: {report['input_rows']}")
