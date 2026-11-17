@@ -1007,23 +1007,25 @@ def test_context_builder_rejects_untyped_risk_quantity_limit() -> None:
         )
 
 
-def test_canonical_sizing_uses_published_close_and_limits(tmp_path):
+@pytest.mark.parametrize("asset_class", ["stock", "etf"])
+def test_canonical_sizing_uses_published_close_and_limits(tmp_path, asset_class):
     from dataclasses import replace
 
     from packages.application.tests.unit.process.strategy import (
         test_strategy_slice_builder_unit as daily_support,
     )
 
-    _, canonical, _ = daily_support._published(tmp_path)
-    version = canonical.bind(scope_key="cn_etf").version_id
+    _, canonical, _ = daily_support._published(tmp_path, asset_class=asset_class)
+    version = canonical.bind(scope_key=f"cn_{asset_class}").version_id
+    iid = 1_000_001 if asset_class == "stock" else 2_000_001
     baseline = _baseline()
     baseline = replace(
-        baseline, positions=(replace(baseline.positions[0], instrument_id=2_000_001),)
+        baseline, positions=(replace(baseline.positions[0], instrument_id=iid),)
     )
     mutable = _MarketQuery(
         pl.DataFrame(
             {
-                "instrument_id": [2_000_001],
+                "instrument_id": [iid],
                 "trade_date": ["2026-02-13"],
                 "close": [999.0],
             }
@@ -1039,11 +1041,77 @@ def test_canonical_sizing_uses_published_close_and_limits(tmp_path):
             account_id="paper-a",
             strategy_id="strategy-a",
             signal_date="2026-02-13",
-            instrument_ids=(2_000_001,),
+            instrument_ids=(iid,),
             data_version_id=version,
         )
     )
-    assert sizing.contexts[2_000_001].reference_price == 10.0
-    assert sizing.contexts[2_000_001].tradability_reason is None
-    assert sizing.contexts[2_000_001].at_price_limit is False
+    context = sizing.contexts[iid]
+    assert context.reference_price == 10.0
+    assert context.tradability_reason is None
+    assert context.at_price_limit is False
+    assert context.instrument_rules is not None
+    definition, trading, fees = context.instrument_rules
+    assert definition.asset_class == asset_class
+    assert trading.as_of_date <= "2026-02-13"
+    assert fees.stamp_duty_rate == (0.0005 if asset_class == "stock" else 0.0)
     assert mutable.calls == []
+
+
+def test_sizing_preserves_dated_minimum_after_cash_and_risk_caps():
+    from dataclasses import replace
+
+    from ditto_execution.reality.ordinary_equity import (
+        CashEquityListing,
+        stock_rule_history,
+    )
+    from ditto_kernel.identity import InstrumentId
+
+    rules = stock_rule_history(
+        CashEquityListing(
+            instrument_id=InstrumentId(1),
+            ticker="688001",
+            asset_class="stock",
+            exchange="SSE",
+            list_date="2020-01-01",
+            delist_date=None,
+        ),
+        commission_rate=0.0003,
+        start="2026-02-13",
+        end="2026-02-13",
+        trading_days=[
+            "2026-02-06",
+            "2026-02-09",
+            "2026-02-10",
+            "2026-02-11",
+            "2026-02-12",
+            "2026-02-13",
+        ],
+        risk_warning={"2026-02-13": False},
+    )[0]
+    service = ManualSizingService()
+    request = _request(
+        instrument_id=1,
+        trade_date="2026-02-13",
+        target_weight=0.3,
+        nav=10000,
+        cash_available=10000,
+        reference_price=10,
+        instrument_rules=rules,
+    )
+    result = service.size(request)
+    assert (result.rounded_quantity, result.lot_size, result.readiness) == (
+        300,
+        1,
+        "ready",
+    )
+    assert result.estimated_fee > 5  # Shanghai transfer fee is retained.
+    for capped in (
+        replace(request, cash_available=1505),
+        replace(request, risk_quantity_limit=150),
+    ):
+        result = service.size(capped)
+        assert (result.rounded_quantity, result.reason, result.readiness) == (
+            0,
+            "order_quantity_below_dated_minimum",
+            "blocked",
+        )

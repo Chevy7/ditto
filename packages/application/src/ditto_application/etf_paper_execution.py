@@ -16,6 +16,7 @@ from ditto_execution.paper.session import (
     PaperSessionStorePort,
     validate_execution_batch,
 )
+from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import DEFAULT_SLIPPAGE_BPS
 
 from ditto_application.etf_paper_contracts import (
@@ -40,6 +41,7 @@ from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperOrderCommand,
     OperatePaperReceipt,
     OperatePaperSession,
+    paper_instrument_rules,
 )
 from ditto_application.processes.execution.signal_package import SignalPackagePublisher
 from ditto_application.processes.execution.signal_package_models import SignalPackage
@@ -252,11 +254,16 @@ class ETFPaperExecution:
                 cash_available=facts.execution_cash_available,
                 reference_price=facts.signal_reference_price,
                 instrument_id=intent.instrument_id,
-                trade_date=request.signal_date,
+                trade_date=request.intended_trade_date,
                 lot_size=facts.execution_rules.lot_size,
                 commission_rate=facts.execution_rules.commission_rate,
                 min_commission=facts.execution_rules.min_commission,
                 settlement_cycle=facts.execution_rules.settlement_cycle,
+                instrument_rules=paper_instrument_rules(
+                    facts.execution_rules,
+                    InstrumentId(intent.instrument_id),
+                    request.intended_trade_date,
+                ),
             )
         )
         if sizing.readiness != "ready" or sizing.direction != intent.direction:

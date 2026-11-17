@@ -7,13 +7,22 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from math import isfinite
-from typing import Literal, Protocol
+from typing import Literal, Protocol, cast
 
 import polars as pl
 from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
-from ditto_kernel.trading import DEFAULT_COMMISSION_RATE, DEFAULT_MIN_COMMISSION
+from ditto_kernel.identity import InstrumentId
+from ditto_kernel.trading import (
+    DEFAULT_COMMISSION_RATE,
+    DEFAULT_MIN_COMMISSION,
+    InstrumentRules,
+)
 
 from ditto_application.exceptions import AppProcessError
+from ditto_application.processes.ingestion.ordinary_market import (
+    HistoricalRuleInputs,
+    build_ordinary_rules,
+)
 from ditto_application.queries.account import AccountBaselineReadModel
 
 
@@ -59,6 +68,7 @@ class ManualSizingContext:
     is_risk_locked: bool = False
     tradability_reason: Literal["tradability_unverified"] | None = None
     current_weight: float | None = None
+    instrument_rules: InstrumentRules | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +88,7 @@ class _MarketSizingFacts:
     is_limit_up: bool
     is_limit_down: bool
     tradability_reason: Literal["tradability_unverified"] | None
+    instrument_rules: InstrumentRules | None = None
 
 
 @dataclass(frozen=True)
@@ -201,6 +212,7 @@ class ManualSizingContextBuilder:
                 is_risk_locked=instrument_id in locked,
                 tradability_reason=facts.tradability_reason,
                 current_weight=current_weight,
+                instrument_rules=facts.instrument_rules,
             )
         return ManualSizingContexts(
             account_id=account.account_id,
@@ -214,7 +226,7 @@ class ManualSizingContextBuilder:
         signal_date: str,
         allow_experimental_data: bool,
         data_version_id: str | None,
-    ) -> pl.DataFrame:
+    ) -> tuple[pl.DataFrame, dict[InstrumentId, InstrumentRules]]:
         if data_version_id is not None:
             if self._canonical_data is None:
                 raise AppProcessError("canonical sizing inputs are not configured")
@@ -227,7 +239,7 @@ class ManualSizingContextBuilder:
                 <= str(scope.get("end"))
             ):
                 raise AppProcessError("published execution does not cover sizing date")
-            return self._canonical_data.read(
+            frame = self._canonical_data.read(
                 bound,
                 f"{asset}_execution",
                 CanonicalRead(
@@ -245,13 +257,39 @@ class ManualSizingContextBuilder:
                 pl.col("limit_up").alias("up_limit"),
                 pl.col("limit_down").alias("down_limit"),
             )
+            roster = scope.get("roster")
+            if not isinstance(roster, list) or not all(
+                isinstance(row, dict) for row in roster
+            ):
+                raise AppProcessError("published sizing lacks instrument identities")
+            calendar = self._canonical_data.read(bound, "calendar")
+            rules = build_ordinary_rules(
+                None,
+                list(instrument_ids),
+                asset_class=str(asset),
+                commission_rate=DEFAULT_COMMISSION_RATE,
+                period=(signal_date, signal_date),
+                historical_inputs=HistoricalRuleInputs(
+                    roster=cast("list[dict[str, object]]", roster),
+                    trading_days=calendar.filter(pl.col("is_open"))["trade_date"]
+                    .cast(pl.String)
+                    .to_list(),
+                    stock_status=frame if asset == "stock" else None,
+                    etf_reference=self._canonical_data.read(bound, "etf_reference")
+                    if asset == "etf"
+                    else None,
+                ),
+            ).get_rules(signal_date, [InstrumentId(iid) for iid in instrument_ids])
+            if not set(frame["instrument_id"].to_list()).issubset(rules):
+                raise AppProcessError("published sizing lacks dated instrument rules")
+            return frame, rules
         else:
             return self._market_query.find_bars(
                 instrument_ids=list(instrument_ids),
                 start=signal_date,
                 end=signal_date,
                 allow_experimental_data=allow_experimental_data,
-            )
+            ), {}
 
     def _load_market_facts(
         self,
@@ -263,7 +301,7 @@ class ManualSizingContextBuilder:
     ) -> dict[int, _MarketSizingFacts]:
         if not instrument_ids:
             return {}
-        frame = self._market_frame(
+        frame, rules = self._market_frame(
             instrument_ids, signal_date, allow_experimental_data, data_version_id
         )
         if frame.is_empty():
@@ -284,6 +322,7 @@ class ManualSizingContextBuilder:
             if date_text != signal_date:
                 continue
             instrument_id = int(row["instrument_id"])
+            instrument_rules = rules.get(InstrumentId(instrument_id))
             if instrument_id in facts_by_instrument:
                 close_key = ", ".join(
                     (
@@ -355,6 +394,7 @@ class ManualSizingContextBuilder:
                 tradability_reason=(
                     None if tradability_known else "tradability_unverified"
                 ),
+                instrument_rules=instrument_rules,
             )
         return facts_by_instrument
 

@@ -510,6 +510,45 @@ def _request_hash(command: OperatePaperOrderCommand) -> str:
     return f"paper-request:sha256:{sha256(encoded).hexdigest()}"
 
 
+def paper_instrument_rules(
+    rules: PaperInstrumentRulesInput, iid: InstrumentId, trade_date: str
+) -> InstrumentRules:
+    """Use one dated rule adapter for Paper sizing and execution."""
+    return (
+        InstrumentDefinition(
+            instrument_id=iid,
+            asset_class=rules.asset_class,
+            exchange=rules.exchange,
+            currency=rules.currency,
+            tick_size=rules.tick_size,
+            lot_size=rules.lot_size,
+            multiplier=rules.multiplier,
+            board_segment=rules.board_segment,
+            lifecycle_state=rules.lifecycle_state,
+        ),
+        TradingRuleSet(
+            instrument_id=iid,
+            as_of_date=trade_date,
+            settlement_cycle=rules.settlement_cycle,
+            fund_settlement_cycle=0,
+            price_limit_pct=rules.price_limit_pct,
+            order_types_supported=rules.order_types_supported,
+            max_limit_order_quantity=rules.max_limit_order_quantity,
+            max_market_order_quantity=rules.max_market_order_quantity,
+            min_order_quantity=rules.min_order_quantity,
+            call_auction_sessions=(),
+        ),
+        FeeSchedule(
+            instrument_id=iid,
+            as_of_date=trade_date,
+            commission_rate=rules.commission_rate,
+            min_commission=rules.min_commission,
+            stamp_duty_rate=rules.stamp_duty_rate,
+            transfer_fee_rate=rules.transfer_fee_rate,
+        ),
+    )
+
+
 def _resolve_inputs(command: OperatePaperOrderCommand) -> _ResolvedPaperInputs:
     iid = InstrumentId(command.instrument_id)
     snapshot = MarketSnapshot(
@@ -535,39 +574,7 @@ def _resolve_inputs(command: OperatePaperOrderCommand) -> _ResolvedPaperInputs:
         observed_at=command.market.observed_at,
         publication_cutoff=command.market.publication_cutoff,
     )
-    rules: InstrumentRules = (
-        InstrumentDefinition(
-            instrument_id=iid,
-            asset_class=command.rules.asset_class,
-            exchange=command.rules.exchange,
-            currency=command.rules.currency,
-            tick_size=command.rules.tick_size,
-            lot_size=command.rules.lot_size,
-            multiplier=command.rules.multiplier,
-            board_segment=command.rules.board_segment,
-            lifecycle_state=command.rules.lifecycle_state,
-        ),
-        TradingRuleSet(
-            instrument_id=iid,
-            as_of_date=command.trade_date,
-            settlement_cycle=command.rules.settlement_cycle,
-            fund_settlement_cycle=0,
-            price_limit_pct=command.rules.price_limit_pct,
-            order_types_supported=command.rules.order_types_supported,
-            max_limit_order_quantity=command.rules.max_limit_order_quantity,
-            max_market_order_quantity=command.rules.max_market_order_quantity,
-            min_order_quantity=command.rules.min_order_quantity,
-            call_auction_sessions=(),
-        ),
-        FeeSchedule(
-            instrument_id=iid,
-            as_of_date=command.trade_date,
-            commission_rate=command.rules.commission_rate,
-            min_commission=command.rules.min_commission,
-            stamp_duty_rate=command.rules.stamp_duty_rate,
-            transfer_fee_rate=command.rules.transfer_fee_rate,
-        ),
-    )
+    rules = paper_instrument_rules(command.rules, iid, command.trade_date)
     return _ResolvedPaperInputs(
         order=Order(
             client_id=ClientOrderId(value=command.order_id),

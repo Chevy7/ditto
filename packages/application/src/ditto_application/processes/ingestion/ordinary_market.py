@@ -33,7 +33,7 @@ class HistoricalRuleInputs:
 
 
 def build_ordinary_rules(
-    metadata: MetadataService,
+    metadata: MetadataService | None,
     instrument_ids: list[int],
     *,
     asset_class: str,
@@ -52,11 +52,25 @@ def build_ordinary_rules(
         if historical_roster is not None
         else None
     )
+    if frozen is None and metadata is None:
+        raise AppBuilderError("instrument definitions are required")
+    status_by_id = (
+        stock_status.partition_by("instrument_id", as_dict=True)
+        if stock_status is not None
+        else {}
+    )
+    reference_by_id = (
+        historical_inputs.etf_reference.partition_by("instrument_id", as_dict=True)
+        if historical_inputs is not None and historical_inputs.etf_reference is not None
+        else {}
+    )
     for iid in instrument_ids:
         record = (
             frozen.get(iid)
             if frozen is not None
             else metadata.instrument.get_instrument(iid)
+            if metadata is not None
+            else None
         )
         if record is None or record.get("asset_class") != asset_class:
             raise AppBuilderError(f"missing or mismatched asset definition: {iid}")
@@ -77,9 +91,7 @@ def build_ordinary_rules(
                 raise AppBuilderError(f"missing frozen etf_reference: {iid} {start}")
             rules[InstrumentId(iid)] = etf_rule_history(
                 listing,
-                facts=historical_inputs.etf_reference.filter(
-                    pl.col("instrument_id") == iid
-                ).to_dicts(),
+                facts=reference_by_id.get((iid,), pl.DataFrame()).to_dicts(),
                 commission_rate=commission_rate,
                 start=max(start, listing.list_date),
                 end=end,
@@ -98,11 +110,11 @@ def build_ordinary_rules(
                 end=end,
                 trading_days=trading_days or [],
                 risk_warning=dict(
-                    stock_status.filter(pl.col("instrument_id") == iid)
+                    status_by_id[(iid,)]
                     .select(pl.col("trade_date").cast(pl.String), "is_st")
                     .iter_rows()
                 )
-                if stock_status is not None
+                if (iid,) in status_by_id
                 else None,
             )
             continue

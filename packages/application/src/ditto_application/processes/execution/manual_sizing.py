@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import floor
 from types import MappingProxyType
 from typing import Literal
 
 import polars as pl
 from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_execution.orders.ids import ClientOrderId
 from ditto_execution.orders.model import Order
 from ditto_execution.planner import (
     BlockedOrder,
@@ -17,8 +18,9 @@ from ditto_execution.planner import (
 )
 from ditto_execution.quantity_rounding import round_buy_qty
 from ditto_execution.reality.fee import AShareFeeModel
+from ditto_execution.reality.order import minimum_order_rejection, order_rule_rejection
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.order import OrderSide
+from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.trading import (
     DEFAULT_COMMISSION_RATE,
     DEFAULT_MIN_COMMISSION,
@@ -161,6 +163,7 @@ class ManualSizingRequest:
     is_limit_down: bool = False
     is_risk_locked: bool = False
     tradability_reason: Literal["tradability_unverified"] | None = None
+    instrument_rules: InstrumentRules | None = None
 
 
 @dataclass(frozen=True)
@@ -198,6 +201,20 @@ class ManualSizingService:
 
     def size(self, request: ManualSizingRequest) -> ManualSizingResult:
         """以 planner 的订单方向和数量为权威生成可解释建议。"""
+        if request.instrument_rules is not None:
+            definition, trading, fees = request.instrument_rules
+            if any(
+                item.instrument_id != request.instrument_id
+                for item in request.instrument_rules
+            ):
+                raise AppProcessError("sizing rule identity does not match instrument")
+            request = replace(
+                request,
+                lot_size=definition.lot_size,
+                commission_rate=fees.commission_rate,
+                min_commission=fees.min_commission,
+                settlement_cycle=trading.settlement_cycle,
+            )
         if request.reference_price is None or request.reference_price <= 0:
             return _zero(request, "missing_reference_price", "blocked")
         if request.tradability_reason is not None:
@@ -212,7 +229,25 @@ class ManualSizingService:
                 {_instrument_id(request)} if request.is_risk_locked else set()
             ),
         )
-        return self._from_plan(request, plan.orders, plan.blocked_orders)
+        result = self._from_plan(request, plan.orders, plan.blocked_orders)
+        if result.rounded_quantity > 0 and result.direction is not None:
+            order = Order(
+                client_id=ClientOrderId("manual-sizing"),
+                instrument_id=_instrument_id(request),
+                order_type=OrderType.LIMIT,
+                direction=OrderSide(result.direction),
+                quantity=result.rounded_quantity,
+                price=request.reference_price,
+            )
+            rule = _instrument_rules(request)[1]
+            rejection = order_rule_rejection(order, rule) or minimum_order_rejection(
+                order,
+                rule,
+                position_quantity=request.current_quantity,
+            )
+            if rejection is not None:
+                return _zero(request, rejection, "blocked")
+        return result
 
     def size_intent(
         self,
@@ -242,6 +277,7 @@ class ManualSizingService:
                 is_limit_down=context.is_limit_down,
                 is_risk_locked=context.is_risk_locked,
                 tradability_reason=context.tradability_reason,
+                instrument_rules=context.instrument_rules,
             )
         )
 
@@ -400,6 +436,8 @@ def _account_view(request: ManualSizingRequest) -> AccountView:
 
 
 def _instrument_rules(request: ManualSizingRequest) -> InstrumentRules:
+    if request.instrument_rules is not None:
+        return request.instrument_rules
     iid = _instrument_id(request)
     return (
         InstrumentDefinition(
