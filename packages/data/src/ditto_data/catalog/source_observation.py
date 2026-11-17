@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import sqlite3
 import uuid
 from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
@@ -126,3 +127,26 @@ class SourceObservationArchive:
         ):
             raise ValueError("source observation content checksum mismatch")
         return record, orjson.loads(body)
+
+    def verify(self, *, metadata_database: Path) -> None:
+        """Check records and registered references without initializing state."""
+        identities = {path.stem for path in (self.root / "observations").glob("*.json")}
+        if metadata_database.exists():
+            with closing(
+                sqlite3.connect(
+                    f"{metadata_database.resolve().as_uri()}?mode=ro", uri=True
+                )
+            ) as connection:
+                if connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                    ("provider_snapshot_raw_observations",),
+                ).fetchone():
+                    identities.update(
+                        row[0]
+                        for row in connection.execute(
+                            "SELECT DISTINCT observation_id "
+                            + "FROM provider_snapshot_raw_observations"
+                        )
+                    )
+        for identity in identities:
+            self.read(identity)

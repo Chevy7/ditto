@@ -400,6 +400,8 @@ class CanonicalDataService:
 
     def prune_orphans(self, *, apply: bool = False) -> tuple[str, ...]:
         """Preview or remove unregistered publication debris under the writer lock."""
+        if not self.root.exists():
+            return ()
         with self.maintenance():
             if any(
                 (self.root / name).is_symlink()
@@ -442,7 +444,7 @@ class CanonicalDataService:
             return names
 
     def inspect_current(self) -> dict[str, str]:
-        """Verify current recovery files without granting revoked versions admission."""
+        """Verify registered inputs, including versions bound by active runs."""
         with self._reader() as connection:
             rows = connection.execute(
                 "SELECT scope_key, version_id FROM current ORDER BY scope_key"
@@ -451,17 +453,33 @@ class CanonicalDataService:
                 row[0] for row in connection.execute("SELECT id FROM versions")
             }
         current = dict(rows)
+        if set(current.values()) - registered:
+            raise ValueError("canonical current version is not registered")
+        manifests = {identity: self._manifest(identity) for identity in registered}
+        if {manifest.inputs.scope_key for manifest in manifests.values()} != set(
+            current
+        ):
+            raise ValueError("canonical registered scope lacks its current pointer")
         for scope, version_id in current.items():
-            if version_id not in registered:
-                raise ValueError("canonical current version is not registered")
-            manifest = self._manifest(version_id)
+            manifest = manifests[version_id]
             if manifest.inputs.scope_key != scope:
                 raise ValueError("canonical current scope mismatch")
+        verified: set[tuple[str, str, int, int]] = set()
+        for manifest in manifests.values():
             for definition in manifest.datasets.values():
                 for part in definition.files:
+                    key = (
+                        part.sha256,
+                        definition.schema_fingerprint,
+                        part.rows,
+                        part.size,
+                    )
+                    if key in verified:
+                        continue
                     frame = self._read_file(definition, part).collect()
                     if frame.height != part.rows:
                         raise ValueError("canonical restored row count mismatch")
+                    verified.add(key)
         return current
 
     def read(

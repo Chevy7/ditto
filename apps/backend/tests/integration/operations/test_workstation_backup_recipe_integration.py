@@ -640,3 +640,71 @@ def test_backup_preserves_revocation_and_excludes_active_publisher(tmp_path):
     assert verify_workstation_state(data_root=restored)["passed"]
     with pytest.raises(ValueError, match="revoked"):
         recovered.bind()
+
+
+@pytest.mark.parametrize("damage", ["current", "inflight"])
+def test_backup_refuses_missing_publication_dependencies(tmp_path, damage):
+    from ditto_data.services.canonical_data import CanonicalDataService
+    from packages.data.tests.integration.test_canonical_publication import (
+        _dataset,
+        _inputs,
+    )
+
+    source, backup = tmp_path / "source", tmp_path / "backup"
+    canonical = CanonicalDataService(source / "canonical")
+    canonical.publish({"stock_daily": _dataset()}, _inputs())
+    inflight = canonical.bind()
+    canonical.publish({"stock_daily": _dataset(11)}, _inputs())
+    if damage == "current":
+        with sqlite3.connect(source / "canonical/catalog.sqlite") as connection:
+            connection.execute("DELETE FROM current")
+    else:
+        part = inflight.manifest.datasets["stock_daily"].files[-1]
+        (source / "canonical/objects" / f"{part.sha256}.parquet").unlink()
+    with pytest.raises(RecipeError, match="not recoverable"):
+        backup_workstation_state(data_root=source, backup_dir=backup)
+    assert not backup.exists()
+
+
+@pytest.mark.parametrize("damage", ["content", "record"])
+def test_backup_refuses_missing_registered_source_observation(tmp_path, damage):
+    from ditto_data.catalog.source_observation import SourceObservationArchive
+
+    source, backup = tmp_path / "source", tmp_path / "backup"
+    _seed_non_empty_root(source)
+    archive = SourceObservationArchive(source / "source_observations")
+    identity = archive.retain(
+        api_name="daily",
+        fields="ts_code,custom",
+        parameters={"trade_date": "20260105"},
+        data={"fields": ["ts_code", "custom"], "items": [["000001.SZ", "original"]]},
+    )
+    with sqlite3.connect(source / "metadata/metadata.sqlite") as connection:
+        connection.execute(
+            "CREATE TABLE provider_snapshot_raw_observations "
+            + "(snapshot_id TEXT, observation_id TEXT, observed_at TEXT)"
+        )
+        connection.execute(
+            "INSERT INTO provider_snapshot_raw_observations VALUES (?, ?, ?)",
+            ("snap-1", identity, "2026-11-17T00:00:00+00:00"),
+        )
+    record, _ = archive.read(identity)
+    missing = (
+        archive.root / "objects" / f"{record['content_sha256']}.json"
+        if damage == "content"
+        else archive.root / "observations" / f"{identity}.json"
+    )
+    missing.unlink()
+    with pytest.raises(RecipeError, match="not recoverable"):
+        backup_workstation_state(data_root=source, backup_dir=backup)
+    assert not backup.exists()
+
+
+def test_orphan_preview_preserves_uninitialized_backup(tmp_path):
+    from ditto_data.services.canonical_data import CanonicalDataService
+
+    source = tmp_path / "source"
+    source.mkdir()
+    assert CanonicalDataService(source / "canonical").prune_orphans() == ()
+    assert not (source / "canonical").exists()
+    backup_workstation_state(data_root=source, backup_dir=tmp_path / "backup")

@@ -4,6 +4,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
+from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.services.canonical_data import CanonicalDataService
 
 from ditto_apps.registry.container import make_app_container
@@ -21,7 +22,10 @@ def canonical_backup_window(data_root: Path) -> Generator[None]:
 
 
 def inspect_canonical_recovery(data_root: Path) -> dict[str, str]:
-    """Read actual current files without changing revoked admission status."""
+    """Verify published inputs and their retained original source evidence."""
+    SourceObservationArchive(data_root / "source_observations").verify(
+        metadata_database=data_root / "metadata/metadata.sqlite"
+    )
     canonical = CanonicalDataService(data_root / "canonical")
     return canonical.inspect_current() if canonical.root.exists() else {}
 
