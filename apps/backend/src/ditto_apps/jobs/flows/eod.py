@@ -30,7 +30,9 @@ EOD (End-of-Day) 编排 Flow。
 
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime, time
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 from ditto_application.config import resolve_ingestion_scope
 from ditto_application.eod_request import (
@@ -192,6 +194,14 @@ def _publish_eod_signals(
             risk_locked_instruments=result.risk_locked_instruments,
             data_version_id=result.data_version_id,
             intended_trade_date=trade_dates.intended_trade_date,
+            knowledge_cutoff=min(
+                datetime.now(UTC),
+                datetime.combine(
+                    date.fromisoformat(request.trade_date),
+                    time.max,
+                    tzinfo=ZoneInfo("Asia/Shanghai"),
+                ),
+            ),
         )
     )
     return publisher.publish(

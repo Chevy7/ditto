@@ -1023,6 +1023,28 @@ def test_canonical_sizing_uses_published_close_and_limits(tmp_path, asset_class)
         canonical, _, _, _ = _publication(tmp_path)
     else:
         _, canonical, _ = daily_support._published(tmp_path, asset_class=asset_class)
+        from datetime import UTC, datetime
+
+        from ditto_data.services.canonical_data import CanonicalDataset
+
+        bound = canonical.bind(scope_key="cn_stock")
+        canonical.publish(
+            {
+                name: CanonicalDataset(
+                    canonical.read(bound, name),
+                    table.date_column,
+                    table.key_columns,
+                    table.time_semantics,
+                )
+                for name, table in bound.manifest.datasets.items()
+            },
+            bound.manifest.inputs.model_copy(
+                update={
+                    "source_cutoff": datetime(2026, 2, 13, 8, tzinfo=UTC),
+                    "code_hash": "f" * 64,
+                }
+            ),
+        )
     version = canonical.bind(scope_key=f"cn_{asset_class}").version_id
     iid = 1_000_001 if asset_class == "stock" else 2_000_001
     baseline = _baseline()

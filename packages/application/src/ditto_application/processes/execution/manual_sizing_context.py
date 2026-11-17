@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 from math import isfinite
 from typing import Literal, Protocol, cast
@@ -112,6 +112,7 @@ class ManualSizingQuery:
     risk_quantity_limits: Mapping[int, int] | None = None
     data_version_id: str | None = None
     intended_trade_date: str | None = None
+    knowledge_cutoff: datetime | None = None
 
 
 class ManualSizingContextBuilder:
@@ -234,6 +235,9 @@ class ManualSizingContextBuilder:
             if self._canonical_data is None:
                 raise AppProcessError("canonical sizing inputs are not configured")
             bound = self._canonical_data.bind(data_version_id)
+            cutoff = _decision_cutoff(request)
+            if bound.manifest.inputs.source_cutoff > cutoff:
+                raise AppProcessError("sizing publication is future at decision cutoff")
             scope = bound.manifest.inputs.context
             asset = scope.get("asset_class")
             if asset not in {"stock", "etf"} or not (
@@ -242,23 +246,27 @@ class ManualSizingContextBuilder:
                 <= str(scope.get("end"))
             ):
                 raise AppProcessError("published execution does not cover sizing date")
-            frame = self._canonical_data.read(
-                bound,
-                f"{asset}_execution",
-                CanonicalRead(
-                    start=date.fromisoformat(signal_date),
-                    end=date.fromisoformat(signal_date),
-                    instrument_ids=instrument_ids,
-                ),
-            ).with_columns(
-                (pl.col("close") == pl.col("limit_up"))
-                .fill_null(False)
-                .alias("is_limit_up"),
-                (pl.col("close") == pl.col("limit_down"))
-                .fill_null(False)
-                .alias("is_limit_down"),
-                pl.col("limit_up").alias("up_limit"),
-                pl.col("limit_down").alias("down_limit"),
+            frame = (
+                self._canonical_data.read(
+                    bound,
+                    f"{asset}_execution",
+                    CanonicalRead(
+                        start=date.fromisoformat(signal_date),
+                        end=date.fromisoformat(signal_date),
+                        instrument_ids=instrument_ids,
+                    ),
+                )
+                .filter(pl.col("knowledge_date") <= cutoff.date())
+                .with_columns(
+                    (pl.col("close") == pl.col("limit_up"))
+                    .fill_null(False)
+                    .alias("is_limit_up"),
+                    (pl.col("close") == pl.col("limit_down"))
+                    .fill_null(False)
+                    .alias("is_limit_down"),
+                    pl.col("limit_up").alias("up_limit"),
+                    pl.col("limit_down").alias("down_limit"),
+                )
             )
             rules = self._published_rules(bound, request, instrument_ids, frame)
             return frame, rules
@@ -337,12 +345,7 @@ class ManualSizingContextBuilder:
             )
         status = status.filter(
             pl.col("is_st").is_not_null()
-            & (
-                pl.col("knowledge_date")
-                <= bound.manifest.inputs.source_cutoff.astimezone(
-                    ZoneInfo("Asia/Shanghai")
-                ).date()
-            )
+            & (pl.col("knowledge_date") <= _decision_cutoff(request).date())
         )
         if sorted(status["instrument_id"].to_list()) != sorted(instrument_ids):
             raise AppProcessError(
@@ -460,6 +463,20 @@ class ManualSizingContextBuilder:
                 instrument_rules=instrument_rules,
             )
         return facts_by_instrument
+
+
+def _decision_cutoff(request: ManualSizingQuery) -> datetime:
+    day = date.fromisoformat(request.signal_date)
+    zone = ZoneInfo("Asia/Shanghai")
+    cutoff = request.knowledge_cutoff or datetime.combine(day, time.max, tzinfo=zone)
+    if cutoff.utcoffset() is None:
+        raise AppProcessError("sizing decision cutoff must be timezone-aware")
+    cutoff = cutoff.astimezone(zone)
+    if cutoff.date() != day or cutoff.time() < time(15):
+        raise AppProcessError(
+            "sizing decision cutoff must be after close on signal day"
+        )
+    return cutoff
 
 
 def _validated_risk_quantity_limits(

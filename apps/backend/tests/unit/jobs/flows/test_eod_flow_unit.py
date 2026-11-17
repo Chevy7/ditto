@@ -11,6 +11,7 @@ Unit tests for EOD (End-of-Day) orchestration flow.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, cast
 
 import pytest
@@ -723,6 +724,9 @@ class TestEodFlowHappyPath:
                 risk_locked_instruments=(510300,),
                 data_version_id="a" * 64,
                 intended_trade_date="2026-04-16",
+                knowledge_cutoff=datetime.fromisoformat(
+                    "2026-04-15T23:59:59.999999+08:00"
+                ),
             )
         )
         mock_publisher.publish.assert_called_once_with(

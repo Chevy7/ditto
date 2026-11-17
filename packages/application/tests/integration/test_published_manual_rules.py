@@ -22,9 +22,11 @@ from packages.data.tests.integration.test_canonical_publication import _inputs
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("known_status", [True, False])
+@pytest.mark.parametrize(
+    ("known_status", "late_publication"), [(True, False), (False, False), (False, True)]
+)
 def test_next_session_fee_change_keeps_signal_price_and_requires_known_status(
-    tmp_path, known_status
+    tmp_path, known_status, late_publication
 ):
     signal, trade = date(2022, 4, 28), date(2022, 4, 29)
     iid = 1_000_001
@@ -60,7 +62,8 @@ def test_next_session_fee_change_keeps_signal_price_and_requires_known_status(
     )
     inputs = _inputs().model_copy(
         update={
-            "source_cutoff": datetime(2022, 4, 28, 8, tzinfo=UTC),
+            "source_cutoff": datetime(2022, 4, 28, 8, tzinfo=UTC)
+            + timedelta(days=2 if late_publication else 0),
             "context": {
                 "asset_class": "stock",
                 "source": "tushare",
@@ -114,7 +117,9 @@ def test_next_session_fee_change_keeps_signal_price_and_requires_known_status(
         data_version_id=identity,
     )
     if not known_status:
-        with pytest.raises(AppProcessError, match="risk-warning"):
+        with pytest.raises(
+            AppProcessError, match="future" if late_publication else "risk-warning"
+        ):
             builder.build(request)
         return
     context = builder.build(request).contexts[iid]
