@@ -201,6 +201,41 @@ class TestObservationBackfill:
 
 
 class TestReobservationOrdering:
+    @pytest.mark.parametrize("partitioned", [False, True])
+    def test_predecessor_stays_in_the_same_security_scope(self, tmp_path, partitioned):
+        client, pool = _client(tmp_path / "catalog.sqlite")
+        first = _snapshot("tushare", "sha256:first-security")
+        asset = DataAssetRef(
+            "stock_daily",
+            "market",
+            ("source_ticker=600247.SH",) if partitioned else (),
+        )
+        first = replace(
+            first,
+            canonical_asset=asset,
+            response_metadata=() if partitioned else (("source_ticker", "600247.SH"),),
+        )
+        other = replace(
+            _snapshot("tushare", "sha256:other-security"),
+            canonical_asset=DataAssetRef("stock_daily", "market"),
+            response_metadata=(("source_ticker", "000760.SZ"),),
+            created_at=datetime(2026, 6, 2, 10, tzinfo=UTC),
+        )
+        revised = replace(
+            _snapshot("tushare", "sha256:revised-security"),
+            canonical_asset=asset,
+            response_metadata=(("source_ticker", "600247.SH"),),
+            created_at=datetime(2026, 6, 3, 10, tzinfo=UTC),
+        )
+        store = SQLiteProviderSnapshotStore(client, now=lambda: first.created_at)
+        try:
+            for snapshot in (first, other, revised):
+                store.append_snapshot(snapshot)
+            assert store.get_predecessor(other.snapshot_id) is None
+            assert store.get_predecessor(revised.snapshot_id) == first.snapshot_id
+        finally:
+            pool.close()
+
     def test_aba_replay_observed_at_is_min_a_event(self, tmp_path: Path) -> None:
         """A→B→A 时 get_observed_at 取 A 的最早事件,前驱按事件折叠。"""
         client, pool = _client(tmp_path / "catalog.sqlite")

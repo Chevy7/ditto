@@ -1,0 +1,67 @@
+{
+  "cache": "OS cache uncontrolled; background typechecking not isolated",
+  "profiled": false,
+  "rows": 323712,
+  "members": 64,
+  "snapshots": 1002,
+  "snapshot_ids_sha256": "5b9477fdac9aceda3c69910a706ee72047e791b37ab05f4810a890e2432f1891",
+  "lineage_old": "4012ed5b",
+  "lineage_new": "4f24af51",
+  "lineage": [
+    {
+      "old": 7.721538707846776,
+      "new": 0.06377758388407528
+    },
+    {
+      "new": 0.06611262517981231,
+      "old": 8.594796292018145
+    },
+    {
+      "old": 8.373988667037338,
+      "new": 0.06341020786203444
+    },
+    {
+      "new": 0.060522790998220444,
+      "old": 8.844776875106618
+    },
+    {
+      "old": 8.574994333088398,
+      "new": 0.06282066693529487
+    }
+  ],
+  "predecessor": [
+    {
+      "old": 0.8991009588353336,
+      "new": 0.005868416978046298
+    },
+    {
+      "new": 0.0024105841293931007,
+      "old": 0.8467579169664532
+    },
+    {
+      "old": 0.839749125065282,
+      "new": 0.003190457820892334
+    },
+    {
+      "new": 0.0023712078109383583,
+      "old": 0.8286067089065909
+    },
+    {
+      "old": 0.8271467911545187,
+      "new": 0.0026402920484542847
+    }
+  ],
+  "predecessor_requests_per_batch": 20,
+  "max_rss_bytes": 510132224,
+  "predecessor_source_sha256": "780bff3e16a079f839939a448544fceffc50f6c05c4f535db5abe50ce124be2a",
+  "lineage_medians": {
+    "old": 8.574994333088398,
+    "new": 0.06341020786203444
+  },
+  "predecessor_medians": {
+    "old": 0.839749125065282,
+    "new": 0.0026402920484542847
+  },
+  "purpose": "hotspot diagnostic only, not P0/P1 or successful full-build acceptance",
+  "rss_scope": "peak for the whole paired process, both implementations"
+}

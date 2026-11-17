@@ -271,19 +271,44 @@ class SQLiteProviderSnapshotStore:
         return tuple(str(row["observation_id"]) for row in rows)
 
     def _predecessor_at(self, snapshot: ProviderSnapshot) -> str | None:
-        """Fold observation events into the latest prior content identity."""
+        """Fold the same request scope's events without expanding the catalog."""
+        partitions = {
+            key.removeprefix("source_ticker=")
+            for key in snapshot.canonical_asset.partition_keys
+            if key.startswith("source_ticker=")
+        }
+        scope = snapshot.source_ticker_scope
+        rows = self._client.fetchall(
+            """SELECT p.snapshot_id, p.created_at, e.observed_at
+               FROM provider_snapshots p
+               JOIN provider_snapshot_observation_events e USING (snapshot_id)
+               WHERE p.dataset_id = ? AND p.source = ?
+                 AND p.canonical_namespace = ? AND p.canonical_dataset_id = ?
+                 AND p.canonical_partition_keys = ?
+                 AND p.request_start = ? AND p.request_end = ?
+                 AND p.snapshot_id != ?
+                 AND COALESCE(json_extract(p.response_metadata, '$.source_ticker'), ?)
+                     IS ?""",
+            [
+                snapshot.dataset_id,
+                snapshot.source,
+                snapshot.canonical_asset.namespace,
+                snapshot.canonical_asset.dataset_id,
+                partition_keys_json(snapshot.canonical_asset.partition_keys),
+                snapshot.request_start,
+                snapshot.request_end,
+                snapshot.snapshot_id,
+                next(iter(partitions)) if len(partitions) == 1 else None,
+                next(iter(scope)) if len(scope) == 1 else None,
+            ],
+        )
+        # Python retains offset-aware and subsecond ordering; SQLite datetime()
+        # would truncate the publication boundary and can reorder equal seconds.
         events = (
-            (observed_at, previous.snapshot_id)
-            for previous in self.list_snapshots(
-                dataset_id=snapshot.dataset_id,
-                source=snapshot.source,
-                canonical_asset=snapshot.canonical_asset,
-            )
-            if previous.snapshot_id != snapshot.snapshot_id
-            and previous.request_start == snapshot.request_start
-            and previous.request_end == snapshot.request_end
-            and previous.created_at <= snapshot.created_at
-            for observed_at in previous.observations
+            (observed_at, str(row["snapshot_id"]))
+            for row in rows
+            if datetime.fromisoformat(str(row["created_at"])) <= snapshot.created_at
+            for observed_at in (datetime.fromisoformat(str(row["observed_at"])),)
             if observed_at <= snapshot.created_at
         )
         latest = max(events, default=None)

@@ -1,0 +1,45 @@
+[
+  {
+    "code": "aa5e1f496dc8b4f93094192e7a2f6da4ea386acf",
+    "request": {
+      "universe": "csi_a_share",
+      "asset_class": "stock",
+      "start": "2013-01-01",
+      "end": "2026-11-06",
+      "trading_from": "2014-01-01",
+      "include_fundamentals": false,
+      "include_classification": false,
+      "benchmark": null
+    },
+    "cache": "OS cache uncontrolled",
+    "profiled": true,
+    "elapsed_s": 1117.5556614580564,
+    "max_rss_bytes": 2455945216,
+    "os_inblock": 0,
+    "os_oublock": 0,
+    "status": "interrupted_diagnostic_no_publication",
+    "concurrent_validation_load": true
+  },
+  {
+    "code": "4f24af518479fb085187a225c85f3b843baf0cc5",
+    "request": {
+      "universe": "csi_a_share",
+      "asset_class": "stock",
+      "start": "2013-01-01",
+      "end": "2026-11-06",
+      "trading_from": "2014-01-01",
+      "include_fundamentals": false,
+      "include_classification": false,
+      "benchmark": null
+    },
+    "cache": "OS cache uncontrolled",
+    "profiled": true,
+    "error": "AppBuilderError: incomplete retained dividend coverage: 1990-12-01..2026-11-06",
+    "elapsed_s": 238.40016529196873,
+    "max_rss_bytes": 5214158848,
+    "os_inblock": 0,
+    "os_oublock": 0,
+    "status": "refused_no_publication",
+    "concurrent_validation_load": true
+  }
+]
