@@ -263,6 +263,47 @@ def catalog_runtime_builder(
             ("instrument_id", "field", "effective_from"),
             "execution",
         )
+    if not {"limit_up", "limit_down", "is_suspended"}.issubset(market.columns):
+        from ditto_application.processes.execution.ordinary_backtest import (
+            HistoricalRuleInputs,
+            build_ordinary_rules,
+            ordinary_market_transform,
+        )
+
+        first_price, last_price = (
+            str(market["trade_date"].min()),
+            str(market["trade_date"].max()),
+        )
+        calendar = datasets["calendar"].frame
+        assert isinstance(calendar, pl.DataFrame)
+        reference = datasets["etf_reference"].frame if asset_class == "etf" else None
+        assert reference is None or isinstance(reference, pl.DataFrame)
+        days = (
+            calendar.filter(pl.col("is_open"))["trade_date"].cast(pl.String).to_list()
+        )
+        rules = build_ordinary_rules(
+            metadata_service,
+            members,
+            asset_class=asset_class,
+            commission_rate=0,
+            period=(first_price, last_price),
+            historical_inputs=HistoricalRuleInputs(
+                roster,
+                days,
+                market if asset_class == "stock" else None,
+                reference,
+            ),
+        )
+        execution = ordinary_market_transform(rules, start_date=first_price)(market)
+        datasets[f"{asset_class}_execution"] = CanonicalDataset(
+            execution.with_columns(
+                pl.lit(False).alias("is_valuation_only"),
+                pl.col("trade_date").alias("valuation_date"),
+            ),
+            "trade_date",
+            ("instrument_id", "trade_date"),
+            "execution",
+        )
     scope = PublishedHistoryScope(
         asset_class="stock" if asset_class == "stock" else "etf",
         source="tushare",

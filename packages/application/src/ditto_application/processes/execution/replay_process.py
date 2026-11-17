@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -159,6 +160,24 @@ class ReplayProcess:
             parent_run_id=original_run_id,
             run_config=original_run_config,
         )
+        if not original_inputs.is_research_evidence:
+            inputs = self._artifact_service.get_artifact(
+                f"{original_run_id}:historical_inputs"
+            )
+            version_id = inputs.metadata.get("data_version_id") if inputs else None
+            if (
+                not isinstance(version_id, str)
+                or re.fullmatch(r"[a-f0-9]{64}", version_id) is None
+            ):
+                raise AppProcessError(
+                    "replay requires the original canonical data version"
+                )
+            config = replace(
+                config,
+                data_catalog_identities=(f"canonical:{version_id}",),
+                historical_reconstruction=inputs is not None
+                and inputs.metadata.get("purpose") == "historical_reconstruction",
+            )
         reservation = ReplayArtifactReservation.acquire(
             target_dir,
             original=artifact_dir,

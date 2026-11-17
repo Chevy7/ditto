@@ -306,6 +306,9 @@ def _configure_replay_execution(
 ) -> None:
     """Materialize the reserved replay target when the mocked facade executes."""
     artifact_service.list_artifacts.return_value = [original_record]
+    artifact_service.get_artifact.return_value = SimpleNamespace(
+        metadata={"data_version_id": "a" * 64}
+    )
 
     def _execute(
         *,
@@ -1248,7 +1251,8 @@ class TestFindArtifactDir:
 class TestReplaySuccess:
     """ReplayProcess.replay — 完整成功流程."""
 
-    def test_replay_happy_path(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("bound_version", ["a" * 64, None])
+    def test_replay_happy_path(self, tmp_path: Path, bound_version: str | None) -> None:
         """端到端成功重放."""
         from ditto_application.processes.execution.replay_process import ReplayProcess
 
@@ -1301,6 +1305,24 @@ class TestReplaySuccess:
             artifact_service=mock_artifact_service,
         )
 
+        mock_artifact_service.get_artifact.return_value = (
+            SimpleNamespace(
+                metadata={
+                    "data_version_id": bound_version,
+                    "purpose": "historical_reconstruction",
+                }
+            )
+            if bound_version
+            else None
+        )
+        if bound_version is None:
+            with pytest.raises(
+                AppProcessError, match="original canonical data version"
+            ):
+                process.replay("run-original")
+            mock_facade.run_backtest_from_catalog.assert_not_called()
+            assert not replay_dir.exists()
+            return
         # --- 执行 ---
         result = process.replay("run-original")
 
@@ -1318,6 +1340,8 @@ class TestReplaySuccess:
         assert config.strategy_id == "strat-1"
         assert config.run_id == "run-replay"
         assert config.parent_run_id == "run-original"
+        assert config.data_catalog_identities == (f"canonical:{bound_version}",)
+        assert config.historical_reconstruction is True
 
         # version 参数正确
         version = call_kwargs.kwargs.get("version") or call_kwargs[1].get("version")
@@ -1348,6 +1372,9 @@ class TestReplaySuccess:
         )
 
         artifact_service = MagicMock()
+        artifact_service.get_artifact.return_value = SimpleNamespace(
+            metadata={"data_version_id": "a" * 64}
+        )
         artifact_service.list_artifacts.return_value = [original_record]
         facade = MagicMock()
 
@@ -2011,6 +2038,9 @@ class TestReplayErrors:
         original_record.artifact_type = ArtifactKind.BACKTEST_REPORT
         original_record.file_path = str(artifact_dir)
         artifact_service = MagicMock()
+        artifact_service.get_artifact.return_value = SimpleNamespace(
+            metadata={"data_version_id": "a" * 64}
+        )
         artifact_service.list_artifacts.return_value = [original_record]
         facade = MagicMock()
         process = ReplayProcess(facade, artifact_service)
@@ -2057,6 +2087,9 @@ class TestReplayErrors:
         original_record.artifact_type = ArtifactKind.BACKTEST_REPORT
         original_record.file_path = str(artifact_dir)
         artifact_service = MagicMock()
+        artifact_service.get_artifact.return_value = SimpleNamespace(
+            metadata={"data_version_id": "a" * 64}
+        )
         artifact_service.list_artifacts.return_value = [original_record]
         facade = MagicMock()
         facade.run_backtest_from_catalog.return_value = _make_backtest_report(
@@ -2116,6 +2149,9 @@ class TestReplayErrors:
         replay_record.artifact_type = ArtifactKind.BACKTEST_REPORT
         replay_record.file_path = str(artifact_dir)
         artifact_service = MagicMock()
+        artifact_service.get_artifact.return_value = SimpleNamespace(
+            metadata={"data_version_id": "a" * 64}
+        )
         artifact_service.list_artifacts.return_value = [
             replay_record,
             original_record,
@@ -2192,6 +2228,9 @@ class TestReplayErrors:
             file_path=str(target_dir),
         )
         artifact_service = MagicMock()
+        artifact_service.get_artifact.return_value = SimpleNamespace(
+            metadata={"data_version_id": "a" * 64}
+        )
         artifact_service.list_artifacts.return_value = [target_record, original_record]
         facade = MagicMock()
 
@@ -2248,6 +2287,9 @@ class TestReplayErrors:
             file_path=str(original_dir),
         )
         artifact_service = MagicMock()
+        artifact_service.get_artifact.return_value = SimpleNamespace(
+            metadata={"data_version_id": "a" * 64}
+        )
         artifact_service.list_artifacts.return_value = [original_record]
         facade = MagicMock()
 
@@ -2297,6 +2339,9 @@ class TestReplayErrors:
             file_path=str(original_dir),
         )
         artifact_service = MagicMock()
+        artifact_service.get_artifact.return_value = SimpleNamespace(
+            metadata={"data_version_id": "a" * 64}
+        )
         artifact_service.list_artifacts.return_value = [original_record]
         facade = MagicMock()
         process = ReplayProcess(facade, artifact_service)
@@ -2334,6 +2379,9 @@ class TestReplayErrors:
             file_path=str(original_dir),
         )
         artifact_service = MagicMock()
+        artifact_service.get_artifact.return_value = SimpleNamespace(
+            metadata={"data_version_id": "a" * 64}
+        )
         artifact_service.list_artifacts.return_value = [original_record]
         facade = MagicMock()
         facade.run_backtest_from_catalog.side_effect = RuntimeError("facade failed")
@@ -2375,6 +2423,9 @@ class TestReplayErrors:
             file_path=str(other_dir),
         )
         artifact_service = MagicMock()
+        artifact_service.get_artifact.return_value = SimpleNamespace(
+            metadata={"data_version_id": "a" * 64}
+        )
         artifact_service.list_artifacts.return_value = [original_record]
         facade = MagicMock()
 
@@ -2422,6 +2473,9 @@ class TestReplayErrors:
             file_path=str(original_dir),
         )
         artifact_service = MagicMock()
+        artifact_service.get_artifact.return_value = SimpleNamespace(
+            metadata={"data_version_id": "a" * 64}
+        )
         artifact_service.list_artifacts.return_value = [original_record]
         facade = MagicMock()
         facade.run_backtest_from_catalog.return_value = _make_backtest_report(

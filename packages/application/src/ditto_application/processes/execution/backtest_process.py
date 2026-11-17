@@ -143,7 +143,7 @@ class BacktestCatalogRequestConfig:
         parent_run_id: 父运行 ID（用于重试/衍生场景）
         execution_delay: 信号延迟执行天数
         code_version: 策略代码版本或 git SHA（如可用）
-        data_catalog_identities: 补充数据目录身份（manifest 不可用时使用）
+        data_catalog_identities: 固定发布身份及补充数据目录身份
         factor_report_refs: 因子评估报告引用
         recommendation_status: 研究晋级建议状态
         participation_rate: 连续竞价参与率上限，0 表示不限流

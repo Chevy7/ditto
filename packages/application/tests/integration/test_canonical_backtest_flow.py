@@ -210,6 +210,49 @@ def _assert_bad_execution_preserves_current(
     assert canonical.bind(scope_key="cn_stock").version_id == version_id
 
 
+def _assert_public_replay_keeps_version(
+    pool, root, metadata, strategy_builder, canonical, artifacts, version_id
+):
+    from ditto_application.builders.service_factory import StrategyServiceFactory
+    from ditto_application.processes.execution.replay_process import ReplayProcess
+    from ditto_application.processes.execution.strategy_run_process import (
+        StrategyFacade,
+    )
+    from ditto_execution.audit.execution_audit_service import ExecutionAuditService
+    from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+        StrategyRunLifecycleStore,
+    )
+    from ditto_strategy.storage.sqlite.strategy_run_store import (
+        SQLiteStrategyRunReader,
+        SQLiteStrategyRunWriter,
+    )
+
+    writer = SQLiteStrategyRunWriter(pool)
+    writer.init_schema()
+    runs = StrategyRunLifecycleStore(SQLiteStrategyRunReader(pool), writer)
+    audit = ExecutionAuditService(pool)
+    audit.init_schema()
+    factory = StrategyServiceFactory(
+        services=BacktestServiceOptions(
+            audit_service=audit, artifact_service=artifacts, run_service=runs
+        ),
+        backtest_runtime_builder=BacktestRuntimeBuilder(
+            strategy_runtime_builder=strategy_builder,
+            metadata_service=metadata,
+            canonical_data=CanonicalDataService(canonical.root),
+            artifact_service=artifacts,
+            evidence_layout=ArtifactFileLayout(root / "evidence"),
+        ),
+    )
+    replay = ReplayProcess(StrategyFacade(factory=factory), artifacts).replay("first")
+    assert replay.validation.is_reproducible
+    assert replay.validation.fill_match is True
+    assert replay.validation.account_state_match is True
+    saved = artifacts.get_artifact(f"{replay.new_run_id}:historical_inputs")
+    assert saved is not None
+    assert saved.metadata["data_version_id"] == version_id
+
+
 @pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize(
@@ -378,6 +421,9 @@ def test_publication_real_trades_and_restart(tmp_path, historical, benchmark, re
         assert trades[0] == trades[1]
         assert reports[0].final_account_state == reports[1].final_account_state
         assert reports[0].nav_series == reports[1].nav_series
+        _assert_public_replay_keeps_version(
+            pool, tmp_path, metadata, builder, canonical, artifacts, version_id
+        )
     finally:
         pool.close()
 

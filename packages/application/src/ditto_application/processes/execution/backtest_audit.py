@@ -319,17 +319,20 @@ def _data_catalog_identities(
     manifest: RunManifest | None,
     configured: tuple[str, ...],
 ) -> list[object]:
-    """Return structured catalog/source identities from manifest input refs."""
+    """Keep the fixed publication and its structured source identities together."""
     if manifest is not None and manifest.input_ref_details:
         return [
-            {
-                "instrument_id": int(ref.instrument_id),
-                "source": ref.source,
-                "source_snapshot_id": ref.source_snapshot_id,
-                "data_hash": ref.data_hash,
-                "date_range": list(ref.date_range),
-            }
-            for ref in manifest.input_ref_details
+            *configured,
+            *(
+                {
+                    "instrument_id": int(ref.instrument_id),
+                    "source": ref.source,
+                    "source_snapshot_id": ref.source_snapshot_id,
+                    "data_hash": ref.data_hash,
+                    "date_range": list(ref.date_range),
+                }
+                for ref in manifest.input_ref_details
+            ),
         ]
     return list(configured)
 

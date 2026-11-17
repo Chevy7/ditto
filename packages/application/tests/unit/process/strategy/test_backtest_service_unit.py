@@ -878,6 +878,7 @@ class TestArtifactPersistence:
             run_id="run-candidate",
             benchmark_id=InstrumentId(3_000_001),
             code_version="git:abc123",
+            data_catalog_identities=("canonical:" + "a" * 64,),
             factor_report_refs=("factor://quality_roe/v3",),
             recommendation_status="candidate",
         )
@@ -894,13 +895,14 @@ class TestArtifactPersistence:
         assert promotion["strategy_version"] == "2026.06"
         assert promotion["code_version"] == "git:abc123"
         assert promotion["data_catalog_identities"] == [
+            "canonical:" + "a" * 64,
             {
                 "instrument_id": 510300,
                 "source": "catalog://stock_daily",
                 "source_snapshot_id": "catalog-snap-20260621",
                 "data_hash": "sha256:stock-daily",
                 "date_range": ["2026-01-01", "2026-06-21"],
-            }
+            },
         ]
         assert promotion["base_spec_hash"] == "c" * 64
         assert promotion["spec_hash"] == "d" * 64

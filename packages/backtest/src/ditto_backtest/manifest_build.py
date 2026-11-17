@@ -76,7 +76,7 @@ def hash_config(
 ) -> str:
     """对 EngineConfig 关键字段做 SHA-256, 返回前 16 位 hex。"""
     payload = (
-        f"{start_date}|{end_date}|{initial_cash}"
+        f"{start_date}|{end_date}|{float(initial_cash)}"
         f"|{strategy_id}|{rebalance_freq}|{engine_version}"
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:_HASH_TRUNCATE_LEN]
