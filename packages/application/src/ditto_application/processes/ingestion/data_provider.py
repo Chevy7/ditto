@@ -35,9 +35,7 @@ from ditto_application.exceptions import AppBuilderError
 
 __all__ = ["ServiceBackedDataProvider", "resolve_frozen_snapshot_rows"]
 
-# 批量 ranged 解析的 pairs 物化预算（行数上限）：行数×键内最大窗数超过
-# 该值时退化到逐窗列式重写（票 local-026b：wildcard 月度回补窗曾把
-# stock_status 冻结峰值 RSS 推到 11.2GiB——守卫预算 12GiB 一步之遥）。
+# Pairs 预算按唯一来源/证券/日期键计算；超限只重写这些键，随后映射回原行。
 _RANGED_PAIR_BUDGET_ROWS = 24_000_000
 
 _SOURCE_SNAPSHOT_COLUMN = "source_snapshot_id"
@@ -186,22 +184,31 @@ def _apply_ranged_batch(
     *,
     lineage_class: str,
 ) -> pl.DataFrame:
-    """
-    Overlay the freshest covering multi-date window per row within one class.
-
-    逐窗全帧重写（原 ``_apply_ranged`` 循环）在逐成员长窗数据集（dividend
-    补证 5,896 窗）上是 O(窗×行) 的 struct/string 逐行 zip——实测 12.8 分/
-    块。批量等价：窗按原循环序（``_freshness_key`` 升序）排名，equi-join 到
-    本类的行键后取每行覆盖窗的最大 rank，整帧一次重写；语义与逐窗循环
-    收敛点逐位一致（同类内更新新鲜者胜、类间 precedence 由调用序保证）。
-
-    wildcard 月度全市场回补窗（键内窗数=全部窗）会把 pairs 物化撑到内存
-    炸弹（实测 stock_status 峰值 RSS 2.5→11.2GiB）——估算 pairs 超预算时
-    退化到逐窗列式重写：无 pairs 物化，内存与逐窗循环同阶，单窗成本远低
-    于旧 struct 路径（票 local-026b）。
-    """
+    """Choose once per lookup key/date, then preserve each original row's precedence."""
     if not windows:
         return lineage
+    keys = [*on, "_lineage_date"]
+    probes = lineage.select(keys).unique().with_row_index("_lineage_row")
+    winners = _ranged_winners(probes, windows, on, lineage_class=lineage_class)
+    merged = lineage.join(winners, on=keys, how="left")
+    rewritten = _rewrite_lineage(
+        merged,
+        _takes(merged, lineage_class, pl.col("_range_freshness")),
+        pl.col("_range_snapshot"),
+        pl.col("_range_freshness"),
+        lineage_class,
+    )
+    return rewritten.drop("_range_snapshot", "_range_freshness").sort("_lineage_row")
+
+
+def _ranged_winners(
+    probes: pl.DataFrame,
+    windows: Sequence[_CatalogSnapshotWindow],
+    on: Sequence[str],
+    *,
+    lineage_class: str,
+) -> pl.DataFrame:
+    """Bound intermediate pairs without repeating market-wide choices per security."""
     key_counts: Counter[tuple[object, ...]] = Counter(
         tuple(
             window.source if name == "_lineage_source" else window.source_ticker
@@ -210,11 +217,23 @@ def _apply_ranged_batch(
         for window in windows
     )
     max_fanout = max(key_counts.values())
-    if len(lineage) * max_fanout > _RANGED_PAIR_BUDGET_ROWS:
+    if len(probes) * max_fanout > _RANGED_PAIR_BUDGET_ROWS:
+        resolved = probes.with_columns(
+            pl.lit(None, dtype=pl.String).alias("_lineage_snapshot"),
+            pl.lit(None, dtype=pl.String).alias("_lineage_freshness"),
+            pl.lit(None, dtype=pl.String).alias("_lineage_class"),
+        )
         ordered = sorted(windows, key=_freshness_key)
         for window in ordered:
-            lineage = _apply_ranged_single(lineage, window, lineage_class=lineage_class)
-        return lineage
+            resolved = _apply_ranged_single(
+                resolved, window, lineage_class=lineage_class
+            )
+        return resolved.drop("_lineage_row", "_lineage_class").rename(
+            {
+                "_lineage_snapshot": "_range_snapshot",
+                "_lineage_freshness": "_range_freshness",
+            }
+        )
     ordered = sorted(windows, key=_freshness_key)
     lookup = pl.DataFrame(
         {
@@ -242,8 +261,7 @@ def _apply_ranged_batch(
         },
     )
     pairs = (
-        lineage.select("_lineage_row", *on, "_lineage_date")
-        .join(
+        probes.join(
             lookup.select(*on, "_range_start", "_range_end", "_range_rank"),
             on=list(on),
             how="inner",
@@ -268,16 +286,7 @@ def _apply_ranged_batch(
         )
         .select("_lineage_row", "_range_snapshot", "_range_freshness")
     )
-    merged = lineage.join(winners, on="_lineage_row", how="left")
-    takes = _takes(merged, lineage_class, pl.col("_range_freshness"))
-    rewritten = _rewrite_lineage(
-        merged,
-        takes,
-        pl.col("_range_snapshot"),
-        pl.col("_range_freshness"),
-        lineage_class,
-    )
-    return rewritten.drop("_range_snapshot", "_range_freshness").sort("_lineage_row")
+    return probes.join(winners, on="_lineage_row", how="left").drop("_lineage_row")
 
 
 def _apply_ranged_single(

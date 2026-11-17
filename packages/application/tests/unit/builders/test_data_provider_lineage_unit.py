@@ -199,3 +199,45 @@ def test_ranged_pairs_overflow_falls_back_to_single_window_rewrite(
         wildcard_fresh.snapshot_id,
     ]
     assert overflowed.equals(batched)
+
+
+def test_wildcard_resolution_work_is_bounded_by_dates_not_member_count(monkeypatch):
+    """Repeated market dates share one decision; ticker overrides remain per row."""
+    import ditto_application.processes.ingestion.data_provider as provider
+
+    grid = pl.DataFrame(
+        {"source_ticker": [f"{index:06}.SZ" for index in range(1000)]}
+    ).join(_grid().drop("source_ticker"), how="cross")
+    wildcard = _snapshot(
+        checksum="8" * 32, created_at=_RECEIPT, ticker=None, row_count=3000
+    )
+    specific = _snapshot(
+        checksum="9" * 32,
+        created_at=_RECEIPT - timedelta(days=1),
+        ticker="000001.SZ",
+        row_count=3,
+    )
+    baseline = resolve_frozen_snapshot_rows(grid, (wildcard, specific))
+    seen = []
+    rewrite = provider._apply_ranged_single
+
+    def counted(frame, window, *, lineage_class):
+        if lineage_class == "wildcard":
+            seen.append(frame.height)
+        return rewrite(frame, window, lineage_class=lineage_class)
+
+    monkeypatch.setattr(provider, "_RANGED_PAIR_BUDGET_ROWS", 1)
+    monkeypatch.setattr(provider, "_apply_ranged_single", counted)
+    actual = resolve_frozen_snapshot_rows(grid, (wildcard, specific))
+    assert actual.equals(baseline)
+    assert (
+        actual.filter(pl.col("source_ticker") == "000001.SZ")[
+            "source_snapshot_id"
+        ].to_list()
+        == [specific.snapshot_id] * 3
+    )
+    assert actual.filter(pl.col("source_ticker") != "000001.SZ")[
+        "source_snapshot_id"
+    ].unique().to_list() == [wildcard.snapshot_id]
+    assert seen
+    assert max(seen) <= 3
