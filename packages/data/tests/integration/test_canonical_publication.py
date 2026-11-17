@@ -146,12 +146,12 @@ def test_publication_restart_pinning_recovery_and_corruption(tmp_path, monkeypat
     payload = target.read_bytes()
     target.write_bytes(bytes([payload[0] ^ 1]) + payload[1:])
     with pytest.raises(ValueError, match="integrity"):
-        restarted.read(pinned, "stock_daily", query)
+        CanonicalDataService(tmp_path).read(pinned, "stock_daily", query)
     # A caller's already materialized object is isolated from storage replacement.
     assert original["close"].item() == 10.0
     target.write_bytes(payload[:20])
     with pytest.raises(ValueError, match="integrity"):
-        restarted.read(pinned, "stock_daily", query)
+        CanonicalDataService(tmp_path).read(pinned, "stock_daily", query)
     target.write_bytes(payload)
     (tmp_path / "versions" / f"{first}.json").unlink()
     with pytest.raises(ValueError, match="manifest"):
@@ -257,3 +257,96 @@ def test_orphan_cleanup_refuses_damaged_current_before_removing_files(tmp_path, 
     with pytest.raises(ValueError):
         service.prune_orphans(apply=True)
     assert orphan.exists()
+
+
+def test_verified_materialized_read_is_isolated_and_revocation_still_applies(tmp_path):
+    service = CanonicalDataService(tmp_path)
+    first = service.publish({"stock_daily": _dataset()}, _inputs())
+    bound = service.bind(first)
+    query = CanonicalRead(start=date(2026, 1, 1), instrument_ids=(1,))
+    expected = service.read(bound, "stock_daily", query)
+    changed = service.read(bound, "stock_daily", query)
+    changed.replace_column(
+        changed.get_column_index("close"), pl.Series("close", [999.0])
+    )
+    changed.drop_in_place("knowledge_date")
+    assert service.read(bound, "stock_daily", query).equals(expected)
+    second = service.publish({"stock_daily": _dataset(11.0)}, _inputs())
+    assert (
+        service.read(service.bind(second), "stock_daily", query)["close"].item() == 11
+    )
+    assert service.read(bound, "stock_daily", query).equals(expected)
+
+    # The cache owns decoded buffers: it cannot be a lazy scan or a file handle.
+    part = bound.manifest.datasets["stock_daily"].files[-1]
+    (tmp_path / "objects" / f"{part.sha256}.parquet").write_bytes(b"damaged")
+    assert service.read(bound, "stock_daily", query).equals(expected)
+    with pytest.raises(ValueError, match="integrity"):
+        CanonicalDataService(tmp_path).read(bound, "stock_daily", query)
+    with pytest.raises(ValueError, match="integrity"):
+        service.read(bound, "stock_daily", replace(query, instrument_ids=(2,)))
+    service.revoke(first, "incorrect input")
+    with pytest.raises(ValueError, match="revoked"):
+        service.read(bound, "stock_daily", query)
+
+
+def test_materialized_read_reuse_obeys_the_byte_budget(tmp_path):
+    service = CanonicalDataService(tmp_path, cache_max_bytes=8)
+    bound = service.bind(service.publish({"stock_daily": _dataset()}, _inputs()))
+    first = CanonicalRead(
+        start=date(2026, 1, 1), instrument_ids=(1,), columns=("close",)
+    )
+    second = replace(first, instrument_ids=(2,))
+    assert service.read(bound, "stock_daily", first)["close"].item() == 10
+    assert service.read(bound, "stock_daily", second)["close"].item() == 20
+    part = bound.manifest.datasets["stock_daily"].files[-1]
+    (tmp_path / "objects" / f"{part.sha256}.parquet").write_bytes(b"damaged")
+    assert service.read(bound, "stock_daily", second)["close"].item() == 20
+    with pytest.raises(ValueError, match="integrity"):
+        service.read(bound, "stock_daily", first)
+
+
+@pytest.mark.parametrize("budget", [0, 7])
+def test_disabled_or_oversize_materialization_is_not_retained(tmp_path, budget):
+    service = CanonicalDataService(tmp_path, cache_max_bytes=budget)
+    bound = service.bind(service.publish({"stock_daily": _dataset()}, _inputs()))
+    query = CanonicalRead(
+        start=date(2026, 1, 1), instrument_ids=(1,), columns=("close",)
+    )
+    assert service.read(bound, "stock_daily", query)["close"].item() == 10
+    part = bound.manifest.datasets["stock_daily"].files[-1]
+    (tmp_path / "objects" / f"{part.sha256}.parquet").write_bytes(b"damaged")
+    with pytest.raises(ValueError, match="integrity"):
+        service.read(bound, "stock_daily", query)
+
+
+def test_concurrent_materializations_keep_independent_returns(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    service = CanonicalDataService(tmp_path, cache_max_bytes=8)
+    bound = service.bind(service.publish({"stock_daily": _dataset()}, _inputs()))
+    query = CanonicalRead(
+        start=date(2026, 1, 1), instrument_ids=(1,), columns=("close",)
+    )
+    barrier = Barrier(4)
+    read_file = service._read_file
+
+    def simultaneous_miss(definition, part):
+        scan = read_file(definition, part)
+        barrier.wait(timeout=5)
+        return scan
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "_read_file", simultaneous_miss)
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            results = list(
+                executor.map(
+                    lambda _: service.read(bound, "stock_daily", query), range(4)
+                )
+            )
+    results[0].replace_column(0, pl.Series("close", [999.0]))
+    assert all(frame["close"].item() == 10 for frame in results[1:])
+    part = bound.manifest.datasets["stock_daily"].files[-1]
+    (tmp_path / "objects" / f"{part.sha256}.parquet").write_bytes(b"damaged")
+    assert service.read(bound, "stock_daily", query)["close"].item() == 10

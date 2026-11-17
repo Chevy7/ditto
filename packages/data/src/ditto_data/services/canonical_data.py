@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import sqlite3
+from collections import OrderedDict
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from datetime import date, datetime
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 from typing import Annotated, Literal, cast
 
 import orjson
@@ -29,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 from ditto_data.catalog.provider_payload import schema_fingerprint
 
 _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+_DEFAULT_CACHE_BYTES = 256 * 1024 * 1024
 
 
 class PublicationInputs(BaseModel):
@@ -163,8 +166,18 @@ def _install(staging: Path, destination: Path, payload: bytes) -> None:
 class CanonicalDataService:
     """Publish once, bind once, read exactly the verified bytes into owned frames."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self, root: Path, *, cache_max_bytes: int = _DEFAULT_CACHE_BYTES
+    ) -> None:
+        if cache_max_bytes < 0:
+            raise ValueError("canonical cache budget cannot be negative")
         self.root = root.resolve()
+        self._cache_max_bytes = cache_max_bytes
+        self._cache_bytes = 0
+        self._cache: OrderedDict[tuple[str, str, CanonicalRead], pl.DataFrame] = (
+            OrderedDict()
+        )
+        self._cache_lock = Lock()
 
     @contextmanager
     def _reader(self) -> Generator[sqlite3.Connection]:
@@ -529,7 +542,7 @@ class CanonicalDataService:
         dataset: str,
         query: CanonicalRead = CanonicalRead(),
     ) -> pl.DataFrame:
-        """Hash and decode the same bytes; never return a disk-backed lazy handle."""
+        """Reuse verified owned frames, with exact request keys and isolated returns."""
         self.assert_usable(bound.version_id)
         if _digest(_encode(bound.manifest)) != bound.version_id:
             raise ValueError("canonical bound manifest integrity mismatch")
@@ -544,6 +557,12 @@ class CanonicalDataService:
             and query.start > query.end
         ):
             raise ValueError("canonical request start exceeds end")
+        key = (bound.version_id, dataset, query)
+        with self._cache_lock:
+            cached = self._cache.get(key)
+            if cached is not None:
+                self._cache.move_to_end(key)
+                return cached.clone()
         frames: list[pl.DataFrame] = []
         for part in definition.files:
             if (query.start is not None and part.end < query.start) or (
@@ -556,7 +575,26 @@ class CanonicalDataService:
             raise ValueError(
                 f"canonical {dataset} has no partition for requested window"
             )
-        return pl.concat(frames)
+        result = pl.concat(frames)
+        self.assert_usable(bound.version_id)
+        self._remember(key, result)
+        return result
+
+    def _remember(
+        self, key: tuple[str, str, CanonicalRead], result: pl.DataFrame
+    ) -> None:
+        """Bound retained materializations by estimated Polars buffer bytes."""
+        size = result.estimated_size()
+        if 0 < size <= self._cache_max_bytes:
+            with self._cache_lock:
+                previous = self._cache.pop(key, None)
+                if previous is not None:
+                    self._cache_bytes -= previous.estimated_size()
+                while self._cache_bytes + size > self._cache_max_bytes:
+                    _, evicted = self._cache.popitem(last=False)
+                    self._cache_bytes -= evicted.estimated_size()
+                self._cache[key] = result.clone()
+                self._cache_bytes += size
 
     def _read_file(
         self, definition: PublishedDataset, part: PublishedFile
