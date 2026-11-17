@@ -525,6 +525,20 @@ class GetHistoryComparisonQuery:
         )
         method = self._shared_method(tuple(facts.method for facts in replays.values()))
         benchmark_prices = self._benchmark_prices(request, comparison)
+        # A child replay can finish before another leg/benchmark reads its inputs.
+        # Recheck every participating publication after all composite I/O.
+        versions = set(request.data_version_ids)
+        if model is not None:
+            versions.update(
+                target.data_version_id
+                for target in model.targets
+                if target.data_version_id is not None
+            )
+        try:
+            for version_id in versions:
+                self._canonical.assert_usable(version_id)
+        except ValueError as exc:
+            raise _error("DATA_VERSION_UNAVAILABLE", str(exc)) from exc
         return HistoryComparisonView(
             data_version_ids=request.data_version_ids,
             data_limitations=tuple(

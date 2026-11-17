@@ -268,9 +268,13 @@ def test_manual_baseline_rebuilds_an_exact_integral_snapshot(tmp_path: Path) -> 
     snapshot = _manual_snapshot()
     container, handler = _baseline_container(snapshot)
 
-    rebuilt_snapshot, result = runtime._import_manual_baseline(
-        cast("runtime._Container", container), approved
+    rebuilt_snapshot, command = runtime._prepare_manual_baseline(
+        cast("runtime._Container", container),
+        approved,
+        {InstrumentId(101): Decimal("4.1")},
     )
+    assert handler.commands == []
+    result = runtime._import_manual_baseline(container, approved, command)
 
     assert rebuilt_snapshot is snapshot
     assert result.snapshot_id == "baseline-1"
@@ -328,10 +332,20 @@ def test_manual_baseline_fails_closed_for_invalid_or_non_durable_state(
         snapshot, persisted_snapshot_id=persisted_snapshot_id
     )
 
-    with pytest.raises(ValueError, match=message):
-        runtime._import_manual_baseline(
-            cast("runtime._Container", container), _approved(tmp_path)
+    approved = _approved(tmp_path)
+    if message == "not durably rebuilt":
+        _, command = runtime._prepare_manual_baseline(
+            cast("runtime._Container", container),
+            approved,
+            {InstrumentId(101): Decimal("4.1")},
         )
+        with pytest.raises(ValueError, match=message):
+            runtime._import_manual_baseline(container, approved, command)
+    else:
+        with pytest.raises(ValueError, match=message):
+            runtime._prepare_manual_baseline(
+                container, approved, {InstrumentId(101): Decimal("4.1")}
+            )
 
 
 class _Publisher:
@@ -660,11 +674,13 @@ def _install_runtime_helpers(
     )
     monkeypatch.setattr(
         runtime,
+        "_prepare_manual_baseline",
+        lambda *_args: (manual_snapshot, object()),
+    )
+    monkeypatch.setattr(
+        runtime,
         "_import_manual_baseline",
-        lambda *_args: (
-            manual_snapshot,
-            AccountBaselineResult("baseline-1", "manual-sleeve", "created"),
-        ),
+        lambda *_args: AccountBaselineResult("baseline-1", "manual-sleeve", "created"),
     )
     monkeypatch.setattr(runtime, "_sizing_contexts", lambda *_args: {})
     monkeypatch.setattr(
@@ -891,3 +907,91 @@ def test_valuation_preflight_refuses_before_any_acceptance_writes(
         )
     assert payload.calls == 0
     assert snapshots.snapshots == []
+
+
+def test_canonical_marks_value_existing_holdings_and_size_new_targets(
+    tmp_path, monkeypatch
+):
+    from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+    from ditto_platform.foundation import SQLiteClient, SQLitePool
+    from ditto_portfolio.account_ledger import (
+        AccountDefinition,
+        AccountEventDraft,
+        AccountEventSource,
+        AccountEventType,
+        AccountKind,
+        create_account_event,
+    )
+
+    approved = _approved(tmp_path)
+    approved = replace(
+        approved,
+        provider_rows=({**_provider_row(), "close": 8.2},),
+        valuation_data_version_id=publish_fixture_prices(
+            approved.data_root,
+            pl.DataFrame(
+                [_provider_row(), {**_provider_row(), "instrument_id": 999}]
+            ).with_columns(pl.lit(_OBSERVED_AT).alias("available_at")),
+            "canonical-with-held-position",
+            _OBSERVED_AT,
+        ),
+    )
+    client = SQLiteClient(SQLitePool(str(tmp_path / "real-ledger.sqlite")))
+    journal = SqliteAccountEventJournal(client)
+    account = AccountDefinition(
+        account_id=runtime._MANUAL_ACCOUNT_ID,
+        kind=AccountKind.MANUAL,
+        name="manual",
+        opened_at=_OBSERVED_AT,
+    )
+    journal.create_account(account)
+    for event_id, kind, iid, quantity, price, cash in (
+        ("opening", AccountEventType.OPENING_CASH, None, "0", "0", "100"),
+        ("buy", AccountEventType.BUY, 999, "10", "4.1", "0"),
+    ):
+        journal.append(
+            create_account_event(
+                account=account,
+                draft=AccountEventDraft(
+                    event_id=event_id,
+                    event_type=kind,
+                    trade_date=approved.signal_date,
+                    settlement_date=approved.signal_date,
+                    recorded_at=_OBSERVED_AT,
+                    idempotency_key=event_id,
+                    actor="user:fixture",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    instrument_id=InstrumentId(iid) if iid is not None else None,
+                    quantity=Decimal(quantity),
+                    price=Decimal(price),
+                    gross_amount=Decimal(cash),
+                ),
+            )
+        )
+    container, handler = _baseline_container(_manual_snapshot())
+    container = _Container(
+        {
+            **container.services,
+            AccountLedgerQuery: AccountLedgerQuery(journal=journal),
+            CanonicalDataService: CanonicalDataService(
+                approved.data_root / "canonical"
+            ),
+        }
+    )
+    monkeypatch.setattr(
+        runtime, "_validate_strategy_and_accounts", lambda *_: (101, 999)
+    )
+    try:
+        valuation, snapshot, command = runtime._preflight_valuation(container, approved)
+        assert handler.commands == []
+        runtime._import_manual_baseline(container, approved, command)
+        assert snapshot.total_value == Decimal("100")
+        assert handler.commands[0].positions[0].market_value == 41.0
+        assert (
+            runtime._sizing_contexts(approved, snapshot, valuation)[101].reference_price
+            == 4.1
+        )
+        assert valuation.bars[999][0].close == 4.1
+    finally:
+        journal.close()
+        client.close()

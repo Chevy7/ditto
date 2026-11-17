@@ -5,6 +5,7 @@ from __future__ import annotations
 import runpy
 import tempfile
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -18,6 +19,7 @@ from ditto_application.queries.portfolio_comparison import (
     PortfolioComparisonRequest,
 )
 from ditto_apps.registry.container import make_app_container
+from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_portfolio.account_ledger import (
     AccountEventDraft,
     AccountEventJournalPort,
@@ -27,8 +29,10 @@ from ditto_portfolio.account_ledger import (
 )
 
 
+@pytest.mark.parametrize("late_field", ["created_at", "event_time"])
 def test_portfolio_comparison_live_fixture_uses_production_read_paths(
     monkeypatch: pytest.MonkeyPatch,
+    late_field: str,
 ) -> None:
     repository_root = Path(__file__).parents[4]
     namespace = runpy.run_path(
@@ -70,6 +74,43 @@ def test_portfolio_comparison_live_fixture_uses_production_read_paths(
             assert comparison.valuation_snapshot_id == evidence["valuation_snapshot_id"]
             assert comparison.model_vs_paper.attribution.fee_amount == Decimal("15.51")
             journal = container.get(AccountEventJournalPort)
+            store = container.get(PaperSessionStorePort)
+            filled = next(
+                record
+                for record in store.list_executions(request.paper_session_id)
+                if record.result.fill is not None
+            )
+            assert filled.result.fill is not None
+            late = request.knowledge_cutoff + timedelta(hours=1)
+            # Receipt persistence precedes ledger repair: a supported crash boundary.
+            store.append_execution(
+                replace(
+                    filled,
+                    execution_id="later-receipt",
+                    idempotency_key="later-receipt",
+                    created_at=late
+                    if late_field == "created_at"
+                    else filled.created_at,
+                    result=replace(
+                        filled.result,
+                        fill=replace(
+                            filled.result.fill,
+                            event_time=late
+                            if late_field == "event_time"
+                            else filled.result.fill.event_time,
+                        ),
+                    ),
+                )
+            )
+            replay = container.get(GetPortfolioComparisonQuery).get(request)
+            assert (
+                replay.model_vs_paper.attribution
+                == comparison.model_vs_paper.attribution
+            )
+            visible = container.get(GetPortfolioComparisonQuery).get(
+                replace(request, knowledge_cutoff=late, publication_cutoff=late)
+            )
+            assert visible.model_vs_paper.attribution.fee_amount == Decimal("31.02")
             account = journal.get_account(request.manual_account_id)
             assert account is not None
             journal.append(

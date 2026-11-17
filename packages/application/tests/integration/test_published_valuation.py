@@ -282,7 +282,10 @@ def test_manual_history_preserves_paid_cash_with_prepared_suspension_marks(
         client.close()
 
 
-def test_revalued_saved_target_keeps_origin_limits_and_revocation(tmp_path):
+@pytest.mark.parametrize("revoke_phase", ["before_model", "during_benchmark"])
+def test_revalued_saved_target_keeps_origin_limits_and_revocation(
+    tmp_path, monkeypatch, revoke_phase
+):
     from decimal import Decimal
 
     from ditto_application.queries.model_history import (
@@ -302,6 +305,34 @@ def test_revalued_saved_target_keeps_origin_limits_and_revocation(tmp_path):
     service = CanonicalDataService(tmp_path / "canonical")
     origin = _publish(service, "stock", 1)
     valuation = _publish(service, "stock", 1, limitations=())
+    bound = service.bind(valuation)
+    datasets = {
+        name: CanonicalDataset(
+            service.read(bound, name),
+            definition.date_column,
+            definition.key_columns,
+            definition.time_semantics,
+        )
+        for name, definition in bound.manifest.datasets.items()
+    }
+    datasets["index_daily"] = CanonicalDataset(
+        service.read(bound, "stock_execution").with_columns(
+            pl.lit(2, dtype=pl.Int64).alias("instrument_id")
+        ),
+        "trade_date",
+        ("instrument_id", "trade_date"),
+    )
+    valuation = service.publish(
+        datasets,
+        bound.manifest.inputs.model_copy(
+            update={
+                "context": {
+                    **bound.manifest.inputs.context,
+                    "benchmark_ids": {"index": 2},
+                }
+            }
+        ),
+    )
     payload = {
         "strategy_id": "model",
         "strategy_version": "1",
@@ -355,8 +386,105 @@ def test_revalued_saved_target_keeps_origin_limits_and_revocation(tmp_path):
         assert result.data_version_ids == (valuation,)
         assert result.data_limitations == ("historical reconstruction",)
         assert all(point.total_value == Decimal("100") for point in result.points)
-        service.revoke(origin, "incorrect target-generation inputs")
-        with pytest.raises(AppQueryError, match="revoked"):
-            query.history(request)
+        if revoke_phase == "before_model":
+            service.revoke(origin, "incorrect target-generation inputs")
+            with pytest.raises(AppQueryError, match="revoked"):
+                query.history(request)
+        else:
+            _assert_comparison_rechecks_origin(
+                service, query, request, origin, tmp_path, monkeypatch
+            )
     finally:
         pool.close()
+
+
+def _assert_comparison_rechecks_origin(
+    service, query, request, origin, tmp_path, monkeypatch
+):
+    from decimal import Decimal
+
+    from ditto_application.queries.history_comparison import (
+        GetHistoryComparisonQuery,
+        HistoryComparisonRequest,
+    )
+    from ditto_application.queries.portfolio_history import (
+        GetManualHistoryQuery,
+        GetPaperHistoryQuery,
+    )
+    from ditto_execution.paper.session import InMemoryPaperSessionStore
+    from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+    from ditto_platform.foundation import SQLiteClient, SQLitePool
+    from ditto_portfolio.account_ledger import (
+        AccountDefinition,
+        AccountEventDraft,
+        AccountEventSource,
+        AccountEventType,
+        AccountKind,
+        create_account_event,
+    )
+
+    valuation = request.data_version_ids[0]
+    client = SQLiteClient(SQLitePool(str(tmp_path / "ledger.sqlite")))
+    journal = SqliteAccountEventJournal(client)
+    account = AccountDefinition(
+        account_id="manual",
+        kind=AccountKind.MANUAL,
+        name="manual",
+        opened_at=_CUTOFF - timedelta(days=12),
+    )
+    journal.create_account(account)
+    journal.append(
+        create_account_event(
+            account=account,
+            draft=AccountEventDraft(
+                event_id="cash",
+                event_type=AccountEventType.OPENING_CASH,
+                trade_date="2014-10-10",
+                settlement_date="2014-10-10",
+                recorded_at=_CUTOFF - timedelta(days=1),
+                idempotency_key="cash",
+                actor="user:fixture",
+                source=AccountEventSource.MANUAL_ENTRY,
+                gross_amount=Decimal("100"),
+            ),
+        )
+    )
+    comparison = GetHistoryComparisonQuery(
+        manual_query=GetManualHistoryQuery(journal=journal, canonical=service),
+        paper_query=GetPaperHistoryQuery(
+            journal=journal,
+            session_store=InMemoryPaperSessionStore(),
+            canonical=service,
+        ),
+        model_query=query,
+        journal=journal,
+        canonical=service,
+    )
+    comparison_request = HistoryComparisonRequest(
+        strategy_id="model",
+        manual_account_id="manual",
+        start_date=request.start_date,
+        end_date=request.end_date,
+        model_initial_capital=request.initial_capital,
+        knowledge_cutoff=_CUTOFF,
+        publication_cutoff=_CUTOFF,
+        data_version_ids=(valuation,),
+        model_artifact_ids=request.artifact_ids,
+        benchmark_symbol="2",
+        benchmark_type="price",
+    )
+    try:
+        assert comparison.history(comparison_request).status == "comparable"
+        read = service.read
+
+        def revoke_at_benchmark(publication, dataset, *args):
+            if dataset == "index_daily":
+                service.revoke(origin, "revoked during benchmark load")
+            return read(publication, dataset, *args)
+
+        monkeypatch.setattr(service, "read", revoke_at_benchmark)
+        with pytest.raises(AppQueryError, match="revoked"):
+            comparison.history(comparison_request)
+    finally:
+        journal.close()
+        client.close()

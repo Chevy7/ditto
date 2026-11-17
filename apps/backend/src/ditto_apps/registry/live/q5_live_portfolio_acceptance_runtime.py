@@ -366,7 +366,7 @@ def _validate_strategy_and_accounts(
 
 def _preflight_valuation(
     container: _Container, approved: ApprovedLivePortfolioAcceptance
-) -> PublishedValuation:
+) -> tuple[PublishedValuation, PortfolioSnapshot, ImportAccountBaselineCommand]:
     ids = _validate_strategy_and_accounts(container, approved)
     day = date.fromisoformat(approved.signal_date)
     valuation = PublishedValuation(
@@ -378,18 +378,22 @@ def _preflight_valuation(
         knowledge_cutoff=approved.observed_at,
         publication_cutoff=approved.observed_at,
     )
-    valuation_prices(valuation, day, ids)
-    return valuation
+    snapshot, baseline = _prepare_manual_baseline(
+        container,
+        approved,
+        {
+            InstrumentId(item.instrument_id): item.price
+            for item in valuation_prices(valuation, day, ids)
+        },
+    )
+    return valuation, snapshot, baseline
 
 
-def _import_manual_baseline(
+def _prepare_manual_baseline(
     container: _Container,
     approved: ApprovedLivePortfolioAcceptance,
-) -> tuple[PortfolioSnapshot, AccountBaselineResult]:
-    prices = {
-        InstrumentId(cast(int, row["instrument_id"])): Decimal(str(row["close"]))
-        for row in approved.provider_rows
-    }
+    prices: Mapping[InstrumentId, Decimal],
+) -> tuple[PortfolioSnapshot, ImportAccountBaselineCommand]:
     ledger = container.get(AccountLedgerQuery)
     manual = ledger.get_manual(
         account_id=_MANUAL_ACCOUNT_ID,
@@ -420,19 +424,25 @@ def _import_manual_baseline(
                 total_fees=float(position.total_fees),
             )
         )
-    result = container.get(ImportAccountBaselineHandler).handle(
-        ImportAccountBaselineCommand(
-            account_id=_MANUAL_ACCOUNT_ID,
-            strategy_id=_STRATEGY_ID,
-            snapshot_date=approved.signal_date,
-            cash_available=float(manual.snapshot.cash.available),
-            cash_settled=float(manual.snapshot.cash.settled),
-            cash_frozen=float(manual.snapshot.cash.frozen),
-            total_value=float(manual.snapshot.total_value),
-            nav=1.0,
-            positions=tuple(positions),
-        )
+    return manual.snapshot, ImportAccountBaselineCommand(
+        account_id=_MANUAL_ACCOUNT_ID,
+        strategy_id=_STRATEGY_ID,
+        snapshot_date=approved.signal_date,
+        cash_available=float(manual.snapshot.cash.available),
+        cash_settled=float(manual.snapshot.cash.settled),
+        cash_frozen=float(manual.snapshot.cash.frozen),
+        total_value=float(manual.snapshot.total_value),
+        nav=1.0,
+        positions=tuple(positions),
     )
+
+
+def _import_manual_baseline(
+    container: _Container,
+    approved: ApprovedLivePortfolioAcceptance,
+    command: ImportAccountBaselineCommand,
+) -> AccountBaselineResult:
+    result = container.get(ImportAccountBaselineHandler).handle(command)
     baseline = container.get(AccountBaselineQuery).get_latest(
         account_id=_MANUAL_ACCOUNT_ID,
         strategy_id=_STRATEGY_ID,
@@ -440,17 +450,22 @@ def _import_manual_baseline(
     )
     if baseline is None or baseline.account.snapshot_id != result.snapshot_id:
         raise ValueError("derived manual execution baseline was not durably rebuilt")
-    return manual.snapshot, result
+    return result
 
 
 def _sizing_contexts(
     approved: ApprovedLivePortfolioAcceptance,
     manual_snapshot: PortfolioSnapshot,
+    valuation: PublishedValuation,
 ) -> dict[int, ManualSizingContext]:
     positions = {int(item.instrument_id): item for item in manual_snapshot.positions}
     prices = {
-        cast(int, row["instrument_id"]): float(cast(float, row["close"]))
-        for row in approved.provider_rows
+        item.instrument_id: item.price
+        for item in valuation_prices(
+            valuation,
+            date.fromisoformat(approved.signal_date),
+            tuple(approved.target_positions),
+        )
     }
     total_value = float(manual_snapshot.total_value)
     cash_available = float(manual_snapshot.cash.available)
@@ -465,7 +480,7 @@ def _sizing_contexts(
                 int(position.available_quantity) if position is not None else 0
             ),
             cash_available=cash_available,
-            reference_price=prices[instrument_id],
+            reference_price=float(prices[InstrumentId(instrument_id)]),
             current_weight=(market_value / total_value if total_value > 0 else 0.0),
         )
     return contexts
@@ -690,7 +705,9 @@ def run_live_portfolio_acceptance(
     container = container_factory()
     try:
         # Validate actual marks for the approved universe and existing holdings.
-        valuation = _preflight_valuation(container, approved)
+        valuation, manual_snapshot, baseline_command = _preflight_valuation(
+            container, approved
+        )
         facade = container.get(StrategyFacade)
         preview = _run_strategy(
             facade,
@@ -719,11 +736,11 @@ def run_live_portfolio_acceptance(
         snapshot = _approved_provider_snapshot(approved)
         container.get(ProviderSnapshotWriter).append_snapshot(snapshot)
 
-        manual_snapshot, baseline_result = _import_manual_baseline(container, approved)
+        baseline_result = _import_manual_baseline(container, approved, baseline_command)
         outcome, strategy_result = _execute_eod(
             container,
             approved,
-            sizing_contexts=_sizing_contexts(approved, manual_snapshot),
+            sizing_contexts=_sizing_contexts(approved, manual_snapshot, valuation),
         )
         comparison_request = PortfolioComparisonRequest(
             strategy_id=_STRATEGY_ID,

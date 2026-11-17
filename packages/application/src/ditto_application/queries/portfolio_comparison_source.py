@@ -307,13 +307,21 @@ def _paper_attribution(
             "paper session does not match comparison identity",
             paper_session_id=request.paper_session_id,
         )
+    if session.created_at > request.knowledge_cutoff:
+        raise _error(
+            "PAPER_SESSION_CUTOFF_HIDDEN", "paper session created after cutoff"
+        )
     unfilled: set[int] = set(model_weights)
     risk_blocked: set[int] = set()
     slippage = Decimal("0")
     fees = Decimal("0")
     for record in store.list_executions(request.paper_session_id):
+        if record.created_at > request.knowledge_cutoff:
+            continue
         instrument_id = int(record.result.order.order.instrument_id)
         fill = record.result.fill
+        if fill is not None and fill.event_time > request.knowledge_cutoff:
+            continue
         if fill is None:
             unfilled.add(instrument_id)
             if record.result.reason and "risk" in record.result.reason.casefold():

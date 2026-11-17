@@ -113,6 +113,7 @@ class ModelTargetView:
     signal_date: str
     artifact_id: str
     checksum: str
+    data_version_id: str | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -674,6 +675,7 @@ class GetModelHistoryQuery:
                     signal_date=package.signal_date.isoformat(),
                     artifact_id=package.artifact_id,
                     checksum=package.checksum,
+                    data_version_id=package.data_version_id,
                 )
                 for package in packages
             ),

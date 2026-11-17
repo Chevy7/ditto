@@ -472,16 +472,39 @@ def test_account_validation_rejects_evidence_ledger_and_session_drift(
             )
 
 
-def test_sizing_contexts_cover_held_new_and_zero_nav_positions() -> None:
+def test_sizing_contexts_cover_held_new_and_zero_nav_positions(tmp_path) -> None:
+    from ditto_application.queries.published_valuation import PublishedValuation
+    from ditto_data.services.canonical_data import CanonicalDataService
+    from scripts.evidence.published_valuation_fixture import publish_fixture_prices
+
+    cutoff = datetime(2026, 9, 2, 8, tzinfo=UTC)
     approved = cast(
         "runtime.ApprovedLivePortfolioAcceptance",
         SimpleNamespace(
+            signal_date="2026-09-02",
             target_positions={1: 0.6, 2: 0.4},
             provider_rows=(
                 _provider_row(instrument_id=1, ticker="518880.SH"),
                 _provider_row(instrument_id=2, ticker="159915.SZ", close=2.31),
             ),
         ),
+    )
+    version = publish_fixture_prices(
+        tmp_path,
+        pl.DataFrame(approved.provider_rows).with_columns(
+            pl.lit(cutoff).alias("available_at")
+        ),
+        "canonical-sizing",
+        cutoff,
+    )
+    valuation = PublishedValuation(
+        CanonicalDataService(tmp_path / "canonical"),
+        (version,),
+        start=date(2026, 9, 2),
+        end=date(2026, 9, 2),
+        instrument_ids=(1, 2),
+        knowledge_cutoff=cutoff,
+        publication_cutoff=cutoff,
     )
     held = SimpleNamespace(
         instrument_id=1,
@@ -498,7 +521,7 @@ def test_sizing_contexts_cover_held_new_and_zero_nav_positions() -> None:
         ),
     )
 
-    contexts = runtime._sizing_contexts(approved, snapshot)
+    contexts = runtime._sizing_contexts(approved, snapshot, valuation)
 
     assert contexts[1].current_quantity == 4
     assert contexts[1].available_quantity == 3
@@ -515,7 +538,9 @@ def test_sizing_contexts_cover_held_new_and_zero_nav_positions() -> None:
             cash=SimpleNamespace(available=Decimal("0")),
         ),
     )
-    assert runtime._sizing_contexts(approved, zero_nav)[1].current_weight == 0.0
+    assert (
+        runtime._sizing_contexts(approved, zero_nav, valuation)[1].current_weight == 0.0
+    )
 
 
 def test_approved_snapshot_reconstruction_requires_exact_snapshot_id(
