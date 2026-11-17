@@ -11,6 +11,7 @@ import fcntl
 import hashlib
 import os
 import re
+import shutil
 import sqlite3
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
@@ -175,6 +176,17 @@ class CanonicalDataService:
         finally:
             connection.close()
 
+    @contextmanager
+    def maintenance(self) -> Generator[None]:
+        """Exclude publication during backup or orphan maintenance."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        with (self.root / "publisher.lock").open("a+b") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError("canonical publication already in progress") from exc
+            yield
+
     def publish(
         self, datasets: Mapping[str, CanonicalDataset], inputs: PublicationInputs
     ) -> str:
@@ -186,12 +198,7 @@ class CanonicalDataService:
         build: Callable[[], tuple[Mapping[str, CanonicalDataset], PublicationInputs]],
     ) -> str:
         """Hold the single-writer lock from source selection through publication."""
-        self.root.mkdir(parents=True, exist_ok=True)
-        with (self.root / "publisher.lock").open("a+b") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise ValueError("canonical publication already in progress") from exc
+        with self.maintenance():
             self._initialize_catalog()
             datasets, inputs = build()
             if not datasets:
@@ -375,16 +382,87 @@ class CanonicalDataService:
         if re.fullmatch(r"[0-9a-f]{64}", version_id) is None:
             raise ValueError("invalid canonical version identity")
         self.assert_usable(version_id)
+        manifest = self._manifest(version_id)
+        if scope_key is not None and manifest.inputs.scope_key != scope_key:
+            raise ValueError("canonical publication belongs to a different scope")
+        return BoundPublication(version_id, manifest)
+
+    def _manifest(self, version_id: str) -> PublicationManifest:
+        if re.fullmatch(r"[0-9a-f]{64}", version_id) is None:
+            raise ValueError("invalid canonical version identity")
         try:
             payload = (self.root / "versions" / f"{version_id}.json").read_bytes()
         except OSError as exc:
             raise ValueError("canonical manifest missing or unreadable") from exc
         if _digest(payload) != version_id:
             raise ValueError("canonical manifest integrity mismatch")
-        manifest = PublicationManifest.model_validate_json(payload)
-        if scope_key is not None and manifest.inputs.scope_key != scope_key:
-            raise ValueError("canonical publication belongs to a different scope")
-        return BoundPublication(version_id, manifest)
+        return PublicationManifest.model_validate_json(payload)
+
+    def prune_orphans(self, *, apply: bool = False) -> tuple[str, ...]:
+        """Preview or remove unregistered publication debris under the writer lock."""
+        with self.maintenance():
+            if any(
+                (self.root / name).is_symlink()
+                for name in ("objects", "versions", "staging")
+            ):
+                raise ValueError("canonical layout cannot contain symbolic links")
+            self.inspect_current()
+            with self._reader() as connection:
+                versions = {
+                    str(row[0]) for row in connection.execute("SELECT id FROM versions")
+                }
+            objects = {
+                part.sha256
+                for identity in versions
+                for dataset in self._manifest(identity).datasets.values()
+                for part in dataset.files
+            }
+            candidates = [
+                path
+                for directory, pattern, retained in (
+                    ("objects", r"[0-9a-f]{64}\.parquet", objects),
+                    ("versions", r"[0-9a-f]{64}\.json", versions),
+                    ("staging", r"tmp[a-z0-9_]{8}", set[str]()),
+                )
+                for path in (self.root / directory).glob("*")
+                if re.fullmatch(pattern, path.name) and path.stem not in retained
+            ]
+            if any(path.is_symlink() for path in candidates):
+                raise ValueError("canonical orphan path cannot be a symlink")
+            names = tuple(
+                sorted(path.relative_to(self.root).as_posix() for path in candidates)
+            )
+            if apply:
+                for path in candidates:
+                    if path.is_dir():
+                        shutil.rmtree(path)
+                    else:
+                        path.unlink()
+                    _sync_directory(path.parent)
+            return names
+
+    def inspect_current(self) -> dict[str, str]:
+        """Verify current recovery files without granting revoked versions admission."""
+        with self._reader() as connection:
+            rows = connection.execute(
+                "SELECT scope_key, version_id FROM current ORDER BY scope_key"
+            ).fetchall()
+            registered = {
+                row[0] for row in connection.execute("SELECT id FROM versions")
+            }
+        current = dict(rows)
+        for scope, version_id in current.items():
+            if version_id not in registered:
+                raise ValueError("canonical current version is not registered")
+            manifest = self._manifest(version_id)
+            if manifest.inputs.scope_key != scope:
+                raise ValueError("canonical current scope mismatch")
+            for definition in manifest.datasets.values():
+                for part in definition.files:
+                    frame = self._read_file(definition, part).collect()
+                    if frame.height != part.rows:
+                        raise ValueError("canonical restored row count mismatch")
+        return current
 
     def read(
         self,
@@ -413,29 +491,32 @@ class CanonicalDataService:
                 query.end is not None and part.start > query.end
             ):
                 continue
-            try:
-                payload = (
-                    self.root / "objects" / f"{part.sha256}.parquet"
-                ).read_bytes()
-            except OSError as exc:
-                raise ValueError(
-                    "canonical file integrity: missing or unreadable"
-                ) from exc
-            if len(payload) != part.size or _digest(payload) != part.sha256:
-                raise ValueError("canonical file integrity mismatch")
-            scan = pl.scan_parquet(payload)
-            schema = scan.collect_schema()
-            if (
-                schema_fingerprint(pl.DataFrame(schema=schema))
-                != definition.schema_fingerprint
-            ):
-                raise ValueError("canonical physical schema mismatch")
+            scan = self._read_file(definition, part)
             frames.append(_project(scan, definition.date_column, query))
         if not frames:
             raise ValueError(
                 f"canonical {dataset} has no partition for requested window"
             )
         return pl.concat(frames)
+
+    def _read_file(
+        self, definition: PublishedDataset, part: PublishedFile
+    ) -> pl.LazyFrame:
+        """Validate and decode the same owned bytes for reads and restore checks."""
+        try:
+            payload = (self.root / "objects" / f"{part.sha256}.parquet").read_bytes()
+        except OSError as exc:
+            raise ValueError("canonical file integrity: missing or unreadable") from exc
+        if len(payload) != part.size or _digest(payload) != part.sha256:
+            raise ValueError("canonical file integrity mismatch")
+        scan = pl.scan_parquet(payload)
+        schema = scan.collect_schema()
+        if (
+            schema_fingerprint(pl.DataFrame(schema=schema))
+            != definition.schema_fingerprint
+        ):
+            raise ValueError("canonical physical schema mismatch")
+        return scan
 
     def revoke(self, version_id: str, reason: str) -> None:
         """Restrict both latest and explicit use without changing historical files."""

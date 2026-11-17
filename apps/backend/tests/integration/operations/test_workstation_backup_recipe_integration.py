@@ -573,3 +573,70 @@ class TestDataLayerDrill:
         assert (target / "restore-manifest.json").is_file()
         summary = verify_workstation_state(data_root=target)
         assert summary["passed"] is True
+
+
+def test_canonical_publication_and_raw_observations_survive_restore(tmp_path):
+    from ditto_data.catalog.source_observation import SourceObservationArchive
+    from ditto_data.services.canonical_data import CanonicalDataService
+    from packages.data.tests.integration.test_canonical_publication import (
+        _dataset,
+        _inputs,
+    )
+
+    source, backup, restored = (
+        tmp_path / name for name in ("source", "backup", "restored")
+    )
+    _seed_non_empty_root(source)
+    canonical = CanonicalDataService(source / "canonical")
+    identity = canonical.publish({"stock_daily": _dataset()}, _inputs())
+    observation = SourceObservationArchive(source / "source_observations").retain(
+        api_name="daily",
+        fields="ts_code,custom",
+        parameters={"trade_date": "20260105"},
+        data={
+            "fields": ["ts_code", "custom"],
+            "items": [["000001.SZ", "unmodified source"]],
+        },
+    )
+    backup_workstation_state(data_root=source, backup_dir=backup)
+    restore_workstation_state(backup_dir=backup, data_root=restored)
+    recovered = CanonicalDataService(restored / "canonical")
+    assert recovered.bind().version_id == identity
+    assert recovered.read(recovered.bind(), "stock_daily").equals(
+        _dataset().frame.lazy().collect()
+    )
+    assert SourceObservationArchive(restored / "source_observations").read(
+        observation
+    ) == SourceObservationArchive(source / "source_observations").read(observation)
+    assert verify_workstation_state(data_root=restored)["passed"]
+    part = recovered.bind().manifest.datasets["stock_daily"].files[0]
+    (restored / "canonical" / "objects" / f"{part.sha256}.parquet").unlink()
+    assert not verify_workstation_state(data_root=restored)["passed"]
+
+
+def test_backup_preserves_revocation_and_excludes_active_publisher(tmp_path):
+    from ditto_data.services.canonical_data import CanonicalDataService
+    from packages.data.tests.integration.test_canonical_publication import (
+        _dataset,
+        _inputs,
+    )
+
+    source, backup, restored = (
+        tmp_path / name for name in ("source", "backup", "restored")
+    )
+    canonical = CanonicalDataService(source / "canonical")
+    identity = canonical.publish({"stock_daily": _dataset()}, _inputs())
+    with (
+        canonical.maintenance(),
+        pytest.raises(RecipeError, match="already in progress"),
+    ):
+        backup_workstation_state(data_root=source, backup_dir=backup)
+    assert not backup.exists()
+    canonical.revoke(identity, "incorrect source")
+    backup_workstation_state(data_root=source, backup_dir=backup)
+    restore_workstation_state(backup_dir=backup, data_root=restored)
+    recovered = CanonicalDataService(restored / "canonical")
+    assert recovered.inspect_current() == {"market": identity}
+    assert verify_workstation_state(data_root=restored)["passed"]
+    with pytest.raises(ValueError, match="revoked"):
+        recovered.bind()

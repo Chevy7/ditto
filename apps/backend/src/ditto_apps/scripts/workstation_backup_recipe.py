@@ -40,6 +40,11 @@ from ditto_platform.foundation.storage.sqlite_backup import (
     restore_database,
 )
 
+from ditto_apps.registry.contexts.canonical_recovery import (
+    canonical_backup_window,
+    inspect_canonical_recovery,
+)
+
 __all__ = [
     "EVIDENCE_TREES",
     "RECIPE_DATABASES",
@@ -50,7 +55,7 @@ __all__ = [
 ]
 
 
-# 真实运行时物理库清单（#446：6 个物理 SQLite 文件，非三个逻辑域）。
+# 真实运行时物理库清单（#446 + local-050：7 个物理 SQLite 文件，非三个逻辑域）。
 # env 覆盖（SQLITE_PATH/DITTO_TRADING_SQLITE_PATH）的部署在文档中
 # 单独说明：本配方按默认相对路径操作，覆盖部署须先停写并显式传根。
 # 域未初始化语义（#630）：库文件连同其父目录一起缺失＝该域从未初始化，
@@ -58,6 +63,7 @@ __all__ = [
 # 必需对象缺失，fail closed。
 RECIPE_DATABASES: tuple[str, ...] = (
     "metadata/metadata.sqlite",  # 数据 catalog + 策略治理/激活事实
+    "canonical/catalog.sqlite",  # 当前规范发布及撤销状态
     "research/research.sqlite",  # 实验规格/run + holdout 消费事实
     "trading/trading.sqlite",  # paper/manual 账本与账户事件日志
     "agent/agent.sqlite",  # agent 运行状态
@@ -68,6 +74,10 @@ RECIPE_DATABASES: tuple[str, ...] = (
 # 证据树（#630）：备份时存在则必须带内容身份恢复；缺失不阻断当前
 # 状态恢复，但按树记录对应历史显式不可重放。
 EVIDENCE_TREES: tuple[tuple[str, str], ...] = (
+    ("canonical/versions", "规范发布清单未初始化"),
+    ("canonical/objects", "规范发布内容未初始化"),
+    ("source_observations", "原始源观察档案未初始化; 旧归一载荷无法恢复丢失字段"),
+    ("strategy-artifacts", "策略运行文件缺失; 相关运行须重新计算"),
     # 旧实验 artifact：缺失→旧实验不可重放（#446 语义不变）。
     ("research/artifacts", "旧实验 artifact 缺失: 当前状态可恢复, 旧实验不可重放"),
     # 数据层原始载荷留存（内容寻址，对账/审计/重放的锚，#621 三件套）：
@@ -160,7 +170,28 @@ def _database_presence(data_root: Path, relative: str) -> Path | None:
     return None
 
 
-def backup_workstation_state(
+def backup_workstation_state(*, data_root: Path, backup_dir: Path) -> dict[str, Any]:
+    """Back up stopped writers while excluding canonical publication."""
+    data_root = _require_dir(data_root)
+    try:
+        with canonical_backup_window(data_root):
+            _validate_canonical(data_root)
+            return _backup_stopped_state(data_root=data_root, backup_dir=backup_dir)
+    except ValueError as error:
+        raise RecipeError(str(error)) from error
+
+
+def _validate_canonical(data_root: Path) -> dict[str, str]:
+    """Read current files for recovery, retaining revocation restrictions."""
+    try:
+        return inspect_canonical_recovery(data_root)
+    except (ValueError, OSError, sqlite3.Error) as error:
+        raise RecipeError(
+            f"canonical current data is not recoverable: {error}"
+        ) from error
+
+
+def _backup_stopped_state(
     *,
     data_root: Path,
     backup_dir: Path,
@@ -213,7 +244,7 @@ def backup_workstation_state(
                 }
             )
         manifest = {
-            "schema": "ditto.workstation-backup-recipe.v2",
+            "schema": "ditto.workstation-backup-recipe.v3",
             "data_root": str(data_root),
             "entries": entries,
         }
@@ -240,6 +271,7 @@ def restore_workstation_state(
     manifest = _read_manifest(manifest_path)
     entries = manifest["entries"]
     _preflight(backup_dir, entries)
+    _validate_canonical(backup_dir)
     if data_root.exists() and any(data_root.iterdir()):
         raise RecipeError(
             f"restore target must be empty: {data_root} "
@@ -324,7 +356,7 @@ def _read_manifest(path: Path) -> dict[str, Any]:
         raise RecipeError(f"invalid manifest: {path}") from exc
     if (
         not isinstance(manifest, dict)
-        or manifest.get("schema") != "ditto.workstation-backup-recipe.v2"
+        or manifest.get("schema") != "ditto.workstation-backup-recipe.v3"
     ):
         raise RecipeError("unsupported backup manifest schema")
     entries = manifest.get("entries")
@@ -351,7 +383,7 @@ def _read_manifest(path: Path) -> dict[str, Any]:
         _validate_entry_identity(entry, relative)
     required_paths = set(RECIPE_DATABASES) | {path for path, _ in EVIDENCE_TREES}
     if not required_paths.issubset(seen):
-        # v2 备份恒写全部条目；缺失条目＝manifest 被裁剪，恢复清单
+        # v3 备份恒写全部条目；缺失条目＝manifest 被裁剪，恢复清单
         # 不得随之静默收窄。
         raise RecipeError("required manifest entry missing")
     return manifest
@@ -540,8 +572,28 @@ def verify_workstation_state(
     tree_results = _verify_evidence_trees(data_root, manifest_entries)
     failed = failed or any(row["status"] == "FAIL" for row in tree_results)
     results.extend(tree_results)
-    summary = {"results": results, "passed": not failed}
-    return summary
+    canonical_result = _canonical_verification(data_root)
+    results.append(canonical_result)
+    failed = failed or canonical_result["status"] == "FAIL"
+    return {"results": results, "passed": not failed}
+
+
+def _canonical_verification(data_root: Path) -> dict[str, Any]:
+    try:
+        versions = _validate_canonical(data_root)
+        return {
+            "path": "canonical",
+            "check": "current_readable",
+            "status": "PASS" if versions else "WARN",
+            "versions": versions,
+        }
+    except RecipeError as error:
+        return {
+            "path": "canonical",
+            "check": "current_readable",
+            "status": "FAIL",
+            "error": str(error),
+        }
 
 
 def _verify_evidence_trees(

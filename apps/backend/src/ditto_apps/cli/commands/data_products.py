@@ -25,6 +25,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from ditto_apps.cli.utils.output import output_json_dict
 from ditto_apps.registry.container import make_app_container
+from ditto_apps.registry.contexts.canonical_recovery import prune_canonical_orphans
 from ditto_apps.registry.contexts.ingestion import create_ingestion_bundle
 
 app = typer.Typer(help="R2 数据产品回补与修复")
@@ -44,6 +45,16 @@ def prepare_history(
         output_json_dict({"data_version_id": version_id, "status": "completed"})
     finally:
         container.close()
+
+
+@app.command("canonical-orphans")
+def canonical_orphans(
+    apply: bool = typer.Option(
+        False, "--apply", help="删除未登记的发布残留, 默认只列出"
+    ),
+) -> None:
+    """List exact orphan paths; never delete registered versions or source evidence."""
+    output_json_dict(prune_canonical_orphans(apply=apply))
 
 
 @dataclass(frozen=True, slots=True)

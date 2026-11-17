@@ -248,3 +248,34 @@ def test_read_snapshot_outputs_audit_content_and_closes_container(runner, monkey
     query.read_for_audit.assert_called_once_with("pinned-id")
     container.get.assert_called_once_with(ProviderSnapshotQuery)
     container.close.assert_called_once()
+
+
+def test_canonical_orphan_cli_previews_then_removes_only_unregistered_files(
+    tmp_path, monkeypatch, runner
+):
+    from ditto_data.services.canonical_data import CanonicalDataService
+    from packages.data.tests.integration.test_canonical_publication import (
+        _dataset,
+        _inputs,
+    )
+
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    identity = canonical.publish({"stock_daily": _dataset()}, _inputs())
+    orphan = canonical.root / "objects" / ("f" * 64 + ".parquet")
+    orphan.write_bytes(b"failed publication")
+    container = MagicMock()
+    container.get.return_value = canonical
+    monkeypatch.setattr(
+        "ditto_apps.registry.contexts.canonical_recovery.make_app_container",
+        lambda: container,
+    )
+    preview = runner.invoke(app, ["data-products", "canonical-orphans"])
+    assert preview.exit_code == 0, preview.output
+    assert orjson.loads(preview.output)["paths"] == [
+        str(orphan.relative_to(canonical.root))
+    ]
+    assert orphan.exists()
+    applied = runner.invoke(app, ["data-products", "canonical-orphans", "--apply"])
+    assert applied.exit_code == 0, applied.output
+    assert not orphan.exists()
+    assert canonical.bind().version_id == identity

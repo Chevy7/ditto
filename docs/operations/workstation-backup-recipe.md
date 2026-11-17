@@ -16,7 +16,7 @@
 - **域未初始化语义（#630）**：库文件连同父目录一起缺失＝该域从未初始
   化，manifest 记 `present:false`（恢复后该域无状态，verify 记 WARN）；
   父目录存在而库缺失＝必需对象缺失，备份与恢复均 fail closed。
-- 大批量可重建市场缓存（Parquet 数据树）恢复后按覆盖合同重拉。
+- 规范发布 Parquet 属于当前可用数据，随目录一起备份；普通可重建市场缓存按覆盖合同重拉。备份持有规范发布锁，仍须停掉其他写入进程。
 - 恢复点＝最近一次成功手动备份；两次备份间新增状态可能丢失。天级恢复
   时间是目标，**不承诺 24 小时 RPO 或"不丢数据"**。
 - 停写窗口内逐库复制，单库一致性由 SQLite Backup API 保证，**跨库不原
@@ -25,11 +25,12 @@
 
 ## 精确恢复清单
 
-6 个物理 SQLite 库（相对 `DITTO_DATA_ROOT`，不是三个逻辑域）：
+7 个物理 SQLite 库（相对 `DITTO_DATA_ROOT`，不是三个逻辑域）：
 
 | 相对路径 | 恢复对象 |
 |---|---|
 | `metadata/metadata.sqlite` | 数据 catalog、摄取证据账本（ingestion_log／分区完成证据／供应商快照链）、策略治理/激活事实（`strategy_active_pointer`/`strategy_activation_event`） |
+| `canonical/catalog.sqlite` | 已登记规范数据版本、当前指针和撤销状态 |
 | `research/research.sqlite` | 实验规格/run、**holdout 消费事实**（`holdout_claim`） |
 | `trading/trading.sqlite` | paper/manual 账本（`paper_sessions`、`account_journal_events`） |
 | `agent/agent.sqlite` | agent 运行状态（`agent_sessions` 等） |
@@ -40,6 +41,9 @@
 
 | 相对路径 | 不可重放声明 |
 |---|---|
+| `canonical/versions/**`、`canonical/objects/**` | 有当前发布时必须完整且实际 Parquet 可读；未初始化时仅记 WARN |
+| `source_observations/**` | 标准化前的源业务响应、独立取得记录与来源依据 |
+| `strategy-artifacts/**` | 当前运行的固定输入绑定及结果文件 |
 | `provider_payloads/**` | 当前状态可恢复，历史对账/审计锚不可重放 |
 | `research/artifacts/**` | 当前状态可恢复，旧实验不可重放 |
 
@@ -75,7 +79,7 @@ python -m ditto_apps.scripts.workstation_backup_recipe verify \
   库与父目录一起缺失（该域未初始化）、证据树 `present:false`（按恢复
   承诺输出对应「不可重放」声明）。
 
-恢复在创建目标文件前校验 manifest schema（v2）、必需条目、路径及备份
+恢复在创建目标文件前校验 manifest schema（v3）、必需条目、路径及备份
 SHA-256。SQLite 恢复后按 schema 和完整有序字段值核对逻辑摘要；字节布局
 变化不影响业务等价。目标根的 `restore-manifest.json` 保留备份基线，
 `verify` 据此检查恢复后的内容漂移。此校验用于停写的恢复演练；恢复正常
@@ -104,3 +108,16 @@ SHA-256。SQLite 恢复后按 schema 和完整有序字段值核对逻辑摘要�
   是 R3 live acceptance 的组成，不属本配方。
 - R2 运维门的可恢复性演练内嵌在 `r2_data_acceptance`，不属本配方。
 - 本配方只做工作站级灾后恢复；上述验收线的证据边界见各自 runbook。
+
+## 规范发布恢复与残留清理（local-050）
+
+v3 配方直接取代 v2，不提供旧配方迁移。备份、恢复预检及恢复后验证均读取当前发布清单，核对内容摘要、物理 schema、实际行数并物化 Parquet。撤销状态原样恢复；可恢复不代表撤销版本重新获准使用。未提交 staging 不纳入备份。
+
+失败发布留下的未登记文件可先预览再删除：
+
+```bash
+uv run ditto data-products canonical-orphans
+uv run ditto data-products canonical-orphans --apply
+```
+
+两次调用都在同一发布锁下重新核对全部已登记版本。只清理目录内已知命名的未登记对象、清单和 staging；保留已登记版本（包括已撤销版本）、正在消费的文件、所有源观察和未知文件。不做历史保留策略或历史版本 GC。当前版本清单损坏时先恢复备份，不用删除规避验证。

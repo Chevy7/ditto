@@ -176,3 +176,56 @@ def test_publication_preserves_future_revisions_and_rejects_bad_inputs(tmp_path)
         with pytest.raises(ValueError):
             service.publish({"stock_daily": bad}, _inputs())
     assert service.bind().version_id == binding.version_id
+
+
+def test_orphan_cleanup_excludes_publishers_and_keeps_registered_versions(
+    tmp_path, monkeypatch
+):
+    service = CanonicalDataService(tmp_path)
+    original = service.publish({"stock_daily": _dataset()}, _inputs())
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            service, "_register", lambda *_: (_ for _ in ()).throw(OSError("crash"))
+        )
+        with pytest.raises(OSError, match="crash"):
+            service.publish({"stock_daily": _dataset(11)}, _inputs())
+    staged = tmp_path / "staging" / "tmp12345678"
+    staged.mkdir()
+    (staged / "partial").write_bytes(b"unpublished")
+    unknown = tmp_path / "objects" / "user-notes.txt"
+    unknown.write_text("keep")
+    orphans = service.prune_orphans()
+    assert len(orphans) == 3
+    assert all((tmp_path / name).exists() for name in orphans)
+    with service.maintenance(), pytest.raises(ValueError, match="already in progress"):
+        service.prune_orphans(apply=True)
+    assert service.prune_orphans(apply=True) == orphans
+    assert all(not (tmp_path / name).exists() for name in orphans)
+    assert unknown.read_text() == "keep"
+    assert service.bind().version_id == original
+    assert service.read(service.bind(), "stock_daily").equals(
+        _dataset().frame.lazy().collect()
+    )
+    corrected = service.publish({"stock_daily": _dataset(11)}, _inputs())
+    service.revoke(original, "superseded source")
+    assert service.prune_orphans() == ()
+    service.revoke(corrected, "known bad current version")
+    assert service.inspect_current() == {"market": corrected}
+    with pytest.raises(ValueError, match="revoked"):
+        service.bind()
+
+
+@pytest.mark.parametrize("damage", ["manifest", "pointer"])
+def test_orphan_cleanup_refuses_damaged_current_before_removing_files(tmp_path, damage):
+    service = CanonicalDataService(tmp_path)
+    identity = service.publish({"stock_daily": _dataset()}, _inputs())
+    orphan = tmp_path / "objects" / ("f" * 64 + ".parquet")
+    orphan.write_bytes(b"unregistered")
+    if damage == "manifest":
+        (tmp_path / "versions" / f"{identity}.json").unlink()
+    else:
+        with sqlite3.connect(tmp_path / "catalog.sqlite") as connection:
+            connection.execute("DELETE FROM versions")
+    with pytest.raises(ValueError):
+        service.prune_orphans(apply=True)
+    assert orphan.exists()

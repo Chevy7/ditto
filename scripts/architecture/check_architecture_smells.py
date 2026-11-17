@@ -550,6 +550,16 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         ),
     ),
     CompositionImportAllowance(
+        path="apps/backend/src/ditto_apps/registry/contexts/canonical_recovery.py",
+        allowed_modules=frozenset({"ditto_data.services.canonical_data"}),
+        owner="apps canonical recovery composition boundary",
+        reason=(
+            "Offline recovery binds the canonical service to an explicit data root; "
+            "the configured maintenance CLI resolves the same service through DI. "
+            "File validation, publication locking and orphan ownership stay in data."
+        ),
+    ),
+    CompositionImportAllowance(
         path="apps/backend/src/ditto_apps/registry/contexts/r3_recovery.py",
         allowed_modules=frozenset(
             {
