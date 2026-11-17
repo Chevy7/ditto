@@ -558,7 +558,7 @@ def test_missing_mature_history_cannot_hide_behind_warmup_status(mature_listing)
         ),
     )
     if mature_listing:
-        with pytest.raises(ValueError, match="missing visible history"):
+        with pytest.raises(ValueError, match="insufficient warmup"):
             feed.validate_inputs()
     else:
         feed.validate_inputs()  # Newly listed members can legitimately be warming up.
