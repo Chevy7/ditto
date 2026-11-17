@@ -18,7 +18,6 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     schema_fingerprint,
 )
-from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotDraft,
@@ -184,10 +183,6 @@ def build_evidence_commit_request(
                                 if ctx.payload_retained
                                 else "verified_empty_provider_observation"
                             ),
-                        ),
-                        (
-                            "raw_observation_ids",
-                            orjson.dumps(source_observation_ids()).decode(),
                         ),
                         # 数据集级 canonical asset 不再携带标的维度;按标的写入
                         # 仍把标的事实留在响应元数据里,行级 lineage 据此区分

@@ -119,3 +119,30 @@ def test_observation_scope_isolated_and_failure_still_resets(tmp_path):
         orjson.loads(p.read_bytes())["completion"] == "response_received"
         for p in (tmp_path / "observations").glob("*.json")
     )
+
+
+def test_reused_content_still_syncs_its_directory(tmp_path, monkeypatch):
+    import os
+
+    archive = SourceObservationArchive(tmp_path)
+
+    def retain():
+        archive.retain(
+            api_name="daily",
+            fields="ts_code",
+            parameters={},
+            data={"fields": ["ts_code"], "items": []},
+        )
+
+    retain()
+    objects_inode = (tmp_path / "objects").stat().st_ino
+    original = os.fsync
+    synced = []
+
+    def record_sync(descriptor):
+        synced.append(os.fstat(descriptor).st_ino)
+        original(descriptor)
+
+    monkeypatch.setattr(os, "fsync", record_sync)
+    retain()
+    assert objects_inode in synced

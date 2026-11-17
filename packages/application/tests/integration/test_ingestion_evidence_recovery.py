@@ -809,7 +809,6 @@ def test_daily_retry_recovers_pending_revision_over_old_success(
 def test_ingestion_evidence_keeps_raw_observations_before_dropped_fields(
     tmp_path, chunk
 ):
-    import orjson
     from ditto_data.catalog.source_observation import (
         SourceObservationArchive,
         source_observation_ids,
@@ -832,27 +831,30 @@ def test_ingestion_evidence_keeps_raw_observations_before_dropped_fields(
 
     with _pipeline(tmp_path, "stock_daily") as runtime:
         coordinator, _ = _coordinator(runtime, ObservedMarket())
-        result = (
-            coordinator.ingest_chunk(
-                "stock_daily",
-                chunk_id="raw-chunk",
-                request_start="2026-07-16",
-                request_end="2026-07-17",
-                partition_dates=("2026-07-16", "2026-07-17"),
-                force=True,
+        for _ in range(2):
+            result = (
+                coordinator.ingest_chunk(
+                    "stock_daily",
+                    chunk_id="raw-chunk",
+                    request_start="2026-07-16",
+                    request_end="2026-07-17",
+                    partition_dates=("2026-07-16", "2026-07-17"),
+                    force=True,
+                )
+                if chunk
+                else coordinator.ingest_date("stock_daily", "2026-07-16", force=True)
             )
-            if chunk
-            else coordinator.ingest_date("stock_daily", "2026-07-16", force=True)
-        )
-        assert result.status == "success"
+            assert result.status == "success"
         snapshots = runtime.ports.snapshot_reader.list_snapshots(
             dataset_id="stock_daily"
         )
         assert len(snapshots) == 1
-        observations = orjson.loads(
-            dict(snapshots[0].response_metadata)["raw_observation_ids"]
-        )
-        assert len(observations) == (2 if chunk else 1)
+        store = runtime.ports.snapshot_reader
+        assert isinstance(store, SQLiteProviderSnapshotStore)
+        observations = store.get_raw_observation_ids(snapshots[0].snapshot_id)
+        assert "raw_observation_ids" not in dict(snapshots[0].response_metadata)
+        assert len(observations) == (4 if chunk else 2)
+        assert len(snapshots[0].observations) == 2
         for identity in observations:
             record, payload = archive.read(identity)
             assert record["source_schema"] == ["ts_code", "close", "vendor_annotation"]

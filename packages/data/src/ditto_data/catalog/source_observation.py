@@ -39,8 +39,8 @@ def _durable_bytes(path: Path, payload: bytes) -> None:
     if path.exists():
         if path.read_bytes() != payload:
             raise ValueError("source observation immutable content checksum mismatch")
-        return
-    atomic_bytes_write(payload, path)
+    else:
+        atomic_bytes_write(payload, path)
     # Directory entries must survive a crash before completion can reference them.
     descriptor = os.open(path.parent, os.O_RDONLY)
     try:

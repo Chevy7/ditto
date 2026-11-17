@@ -11,6 +11,7 @@ import orjson
 from ditto_platform.foundation import SQLiteClient
 
 from ditto_data.catalog.contracts import DataAssetRef
+from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.storage.base.sqlite_helpers import (
     partition_keys_from_json,
@@ -107,6 +108,16 @@ class SQLiteProviderSnapshotStore:
             )
             """
         )
+        self._client.execute(
+            """
+            CREATE TABLE IF NOT EXISTS provider_snapshot_raw_observations (
+                snapshot_id TEXT NOT NULL REFERENCES provider_snapshots(snapshot_id),
+                observation_id TEXT NOT NULL,
+                observed_at TEXT NOT NULL,
+                PRIMARY KEY (snapshot_id, observation_id)
+            )
+            """
+        )
         if not self._column_missing("provider_snapshots", "last_observed_at"):
             self._client.execute(
                 """
@@ -172,6 +183,8 @@ class SQLiteProviderSnapshotStore:
                     [snapshot.schema_fingerprint, snapshot.snapshot_id],
                 )
                 self._client.commit()
+            self._append_raw_observations(snapshot)
+            self._client.commit()
             return
         if snapshot.snapshot_id != snapshot.expected_snapshot_id():
             raise ValueError(
@@ -216,10 +229,37 @@ class SQLiteProviderSnapshotStore:
                 _INSERT_OBSERVATION_EVENT,
                 [snapshot.snapshot_id, _first_observed_at(self._now(), snapshot)],
             )
+            self._append_raw_observations(snapshot)
             self._client.commit()
         except Exception:
             self._client.rollback()
             raise
+
+    def _append_raw_observations(self, snapshot: ProviderSnapshot) -> None:
+        # Acquisition links belong to the append-only observation ledger, never
+        # to the immutable normalized content identity or response metadata.
+        for identity in source_observation_ids():
+            self._client.execute(
+                """INSERT OR IGNORE INTO provider_snapshot_raw_observations
+                   VALUES (?, ?, ?)""",
+                [snapshot.snapshot_id, identity, snapshot.created_at.isoformat()],
+            )
+
+    def get_raw_observation_ids(
+        self, snapshot_id: str, *, observed_before: datetime | None = None
+    ) -> tuple[str, ...]:
+        """Read acquisition links, optionally restricted to a publication cutoff."""
+        rows = self._client.fetchall(
+            """SELECT observation_id FROM provider_snapshot_raw_observations
+               WHERE snapshot_id = ? AND (? IS NULL OR observed_at <= ?)
+               ORDER BY observed_at, observation_id""",
+            [
+                snapshot_id,
+                observed_before.isoformat() if observed_before else None,
+                observed_before.isoformat() if observed_before else None,
+            ],
+        )
+        return tuple(str(row["observation_id"]) for row in rows)
 
     def _predecessor_at(self, snapshot: ProviderSnapshot) -> str | None:
         """Fold observation events into the latest prior content identity."""
