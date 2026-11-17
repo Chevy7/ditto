@@ -505,13 +505,12 @@ class FrozenHistoryProvider:
             raise AppBuilderError("dividend coverage requires retained listing dates")
         # Announcements may precede the run by arbitrarily many sessions. Require
         # their complete declared history rather than inventing a lookback window.
-        coverage_start = min(listed[ticker] for ticker in self.members)
         frame = self._freeze_dataset(
             dataset,
             {ticker: self._ticker_ids[ticker] for ticker in self.members},
             start=None,
             end=end,
-            coverage_start=coverage_start,
+            coverage_starts={ticker: listed[ticker] for ticker in self.members},
         )
         if isinstance(frame, pl.LazyFrame):
             # 大池 dividend 帧落盘物化；分红事实行数有界，按查询整体收集。
@@ -1129,7 +1128,7 @@ class FrozenHistoryProvider:
         *,
         start: str | None,
         end: str,
-        coverage_start: str | None = None,
+        coverage_starts: dict[str, str] | None = None,
         spill_tag: str = "main",
         allow_empty: bool = False,
     ) -> pl.DataFrame | pl.LazyFrame:
@@ -1152,8 +1151,8 @@ class FrozenHistoryProvider:
         if dataset in _FINANCIAL_DATASETS:
             return self._merge_financial_payloads(dataset, candidates, scope, end)
         first = date.fromisoformat(start or min(s.request_start for s in candidates))
-        if coverage_start is not None:
-            first = min(first, date.fromisoformat(coverage_start))
+        if coverage_starts is not None:
+            first = min(first, date.fromisoformat(min(coverage_starts.values())))
         dates = pl.date_range(first, date.fromisoformat(end), eager=True)
         # ponytail: daily scope grid; replace with interval joins if large pools
         # make this measured cost material. No date/member is silently omitted.
@@ -1164,7 +1163,7 @@ class FrozenHistoryProvider:
             dates,
             scope,
             candidates,
-            coverage_start=coverage_start,
+            coverage_starts=coverage_starts,
             end=end,
             spill_dir=spill_dir,
         )
@@ -1220,7 +1219,7 @@ class FrozenHistoryProvider:
         scope: dict[str, InstrumentId],
         candidates: tuple[ProviderSnapshot, ...],
         *,
-        coverage_start: str | None,
+        coverage_starts: dict[str, str] | None,
         end: str,
         spill_dir: Path | None,
     ) -> _LineageSelection:
@@ -1248,9 +1247,14 @@ class FrozenHistoryProvider:
             )
             selected = resolve_frozen_snapshot_rows(grid, candidates)
             if (
-                coverage_start is not None
+                coverage_starts is not None
                 and selected.filter(
-                    (pl.col("trade_date") >= date.fromisoformat(coverage_start))
+                    (
+                        pl.col("trade_date")
+                        >= pl.col("source_ticker")
+                        .replace_strict(coverage_starts)
+                        .str.to_date()
+                    )
                     & (
                         pl.col("source_snapshot_id").is_null()
                         | ~pl.col("source_snapshot_id").is_in(consumable_ids)
@@ -1258,7 +1262,7 @@ class FrozenHistoryProvider:
                 ).height
             ):
                 raise AppBuilderError(
-                    f"incomplete retained {dataset} coverage: {coverage_start}..{end}"
+                    f"incomplete retained {dataset} coverage: listing dates..{end}"
                 )
             resolved = selected.filter(
                 pl.col("source_snapshot_id").is_not_null()

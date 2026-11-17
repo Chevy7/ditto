@@ -258,6 +258,80 @@ def test_dividend_coverage_includes_listing_to_run_announcements(covered_start, 
         assert provider.cash_dividends[0].asset_class == ("stock" if stock else "etf")
 
 
+@pytest.mark.parametrize("missing", [None, "listing_day", "post_exit"])
+def test_dividend_coverage_uses_each_listing_and_keeps_post_exit_history(missing):
+    _, snapshots, contents = _provider(stock=True)
+    reader = MagicMock(spec=SnapshotReadService)
+    reader.list_snapshots.side_effect = lambda **kw: tuple(
+        s for s in snapshots if s.dataset_id == kw.get("dataset_id", s.dataset_id)
+    )
+    reader.read.side_effect = lambda identity, **_: contents[identity]
+    provider = FrozenHistoryProvider(reader, frozen_at=_RECEIPT)
+    provider.freeze(
+        HistoryFreezeRequest(
+            ticker_ids={"000001.SZ": _IID, "000002.SZ": InstrumentId(2_000_002)},
+            asset_class="stock",
+            start="2014-10-13",
+            end="2014-10-17",
+        )
+    )
+    for ticker, listed in (("000001.SZ", "2014-10-01"), ("000002.SZ", "2014-10-14")):
+        provider.roster.append(
+            {
+                "source_ticker": ticker,
+                "instrument_id": int(_IID) if ticker == "000001.SZ" else 2_000_002,
+                "list_date": listed,
+                "delist_date": "2014-10-17",
+            }
+        )
+        frame = pl.DataFrame(
+            schema={
+                "source_ticker": pl.String,
+                "knowledge_date": pl.Date,
+                "implementation_date": pl.Date,
+                "div_proc": pl.String,
+                "record_date": pl.Date,
+                "ex_dividend_date": pl.Date,
+                "pay_date": pl.Date,
+                "gross_dividend_per_share": pl.Float64,
+                "stock_dividend_ratio": pl.Float64,
+            }
+        )
+        snapshot = ProviderSnapshot.create(
+            ProviderSnapshotDraft(
+                dataset_id="dividend",
+                source="tushare",
+                request_start="2014-10-15"
+                if ticker == "000002.SZ" and missing == "listing_day"
+                else listed,
+                request_end="2014-10-16"
+                if ticker == "000002.SZ" and missing == "post_exit"
+                else "2014-10-17",
+                schema_version="fundamental.dividend.v4",
+                checksum="d" * 32,
+                canonical_asset=DataAssetRef("dividend", "fundamental"),
+                request_parameters_hash="e" * 32,
+                response_metadata=(("source_ticker", ticker),),
+                row_count=0,
+                payload_uri="dividend.parquet",
+                payload_retained=True,
+                created_at=_RECEIPT,
+            )
+        )
+        snapshots.append(snapshot)
+        contents[snapshot.snapshot_id] = SnapshotContents(
+            snapshot, None, _RECEIPT, frame
+        )
+    if missing:
+        with pytest.raises(
+            AppBuilderError, match="incomplete retained dividend coverage"
+        ):
+            provider.freeze_cash_dividends(start="2014-10-13", end="2014-10-17")
+    else:
+        provider.freeze_cash_dividends(start="2014-10-13", end="2014-10-17")
+        assert provider.cash_dividends == ()
+
+
 def test_sz_fund_same_day_record_ex_row_freezes_as_a_distribution():
     """159902.SZ 2014-03-13 real retained row (record==ex) freezes, not rejects.
 
