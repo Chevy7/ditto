@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal, cast
@@ -855,6 +855,18 @@ def test_ingestion_evidence_keeps_raw_observations_before_dropped_fields(
         assert "raw_observation_ids" not in dict(snapshots[0].response_metadata)
         assert len(observations) == (4 if chunk else 2)
         assert len(snapshots[0].observations) == 2
+        before = snapshots[0].created_at - timedelta(microseconds=1)
+        for cutoff in (before, before.astimezone(timezone(timedelta(hours=8)))):
+            assert (
+                store.get_raw_observation_ids(
+                    snapshots[0].snapshot_id, observed_before=cutoff
+                )
+                == ()
+            )
+        with pytest.raises(ValueError, match="timezone-aware"):
+            store.get_raw_observation_ids(
+                snapshots[0].snapshot_id, observed_before=before.replace(tzinfo=None)
+            )
         for identity in observations:
             record, payload = archive.read(identity)
             assert record["source_schema"] == ["ts_code", "close", "vendor_annotation"]

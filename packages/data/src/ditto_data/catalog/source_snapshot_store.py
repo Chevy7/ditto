@@ -242,21 +242,30 @@ class SQLiteProviderSnapshotStore:
             self._client.execute(
                 """INSERT OR IGNORE INTO provider_snapshot_raw_observations
                    VALUES (?, ?, ?)""",
-                [snapshot.snapshot_id, identity, snapshot.created_at.isoformat()],
+                [
+                    snapshot.snapshot_id,
+                    identity,
+                    snapshot.created_at.astimezone(UTC).isoformat(),
+                ],
             )
 
     def get_raw_observation_ids(
         self, snapshot_id: str, *, observed_before: datetime | None = None
     ) -> tuple[str, ...]:
         """Read acquisition links, optionally restricted to a publication cutoff."""
+        if observed_before is not None and observed_before.utcoffset() is None:
+            raise ValueError("raw observation cutoff must be timezone-aware")
+        cutoff = (
+            observed_before.astimezone(UTC).isoformat() if observed_before else None
+        )
         rows = self._client.fetchall(
             """SELECT observation_id FROM provider_snapshot_raw_observations
                WHERE snapshot_id = ? AND (? IS NULL OR observed_at <= ?)
                ORDER BY observed_at, observation_id""",
             [
                 snapshot_id,
-                observed_before.isoformat() if observed_before else None,
-                observed_before.isoformat() if observed_before else None,
+                cutoff,
+                cutoff,
             ],
         )
         return tuple(str(row["observation_id"]) for row in rows)
