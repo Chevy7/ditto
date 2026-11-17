@@ -43,6 +43,7 @@ from ditto_application.queries.portfolio_comparison import (
     GetPortfolioComparisonQuery,
     PortfolioComparisonRequest,
 )
+from ditto_application.queries.portfolio_comparison_source import valuation_prices
 from ditto_application.queries.published_valuation import PublishedValuation
 from ditto_application.queries.source import SourceDataPort
 from ditto_application.queries.strategy import StrategyQueryFacade
@@ -303,7 +304,7 @@ def _run_strategy(
 def _validate_strategy_and_accounts(
     container: _Container,
     approved: ApprovedLivePortfolioAcceptance,
-) -> None:
+) -> tuple[int, ...]:
     strategy = container.get(StrategyQueryFacade)
     active = strategy.get_active_published(_STRATEGY_ID)
     detail = strategy.get_version_detail(_STRATEGY_ID, _STRATEGY_VERSION)
@@ -327,9 +328,15 @@ def _validate_strategy_and_accounts(
     expected_account = cast("Mapping[str, object]", raw_account_identity)
     ledger = container.get(AccountLedgerQuery)
     manual = ledger.get_manual(
-        account_id=_MANUAL_ACCOUNT_ID, as_of=approved.signal_date
+        account_id=_MANUAL_ACCOUNT_ID,
+        as_of=approved.signal_date,
+        recorded_through=approved.observed_at,
     )
-    paper = ledger.get_paper(account_id=_PAPER_ACCOUNT_ID, as_of=approved.signal_date)
+    paper = ledger.get_paper(
+        account_id=_PAPER_ACCOUNT_ID,
+        as_of=approved.signal_date,
+        recorded_through=approved.observed_at,
+    )
     if manual.snapshot.ledger_hash != expected_account.get(
         "manual_ledger_hash"
     ) or paper.snapshot.ledger_hash != expected_account.get("paper_ledger_hash"):
@@ -343,6 +350,36 @@ def _validate_strategy_and_accounts(
         or session.trade_date != approved.signal_date
     ):
         raise ValueError("Paper session drifted after approval")
+
+    return tuple(
+        sorted(
+            {int(str(row["instrument_id"])) for row in approved.provider_rows}
+            | {
+                int(position.instrument_id)
+                for snapshot in (manual.snapshot, paper.snapshot)
+                for position in snapshot.positions
+                if position.quantity > 0
+            }
+        )
+    )
+
+
+def _preflight_valuation(
+    container: _Container, approved: ApprovedLivePortfolioAcceptance
+) -> PublishedValuation:
+    ids = _validate_strategy_and_accounts(container, approved)
+    day = date.fromisoformat(approved.signal_date)
+    valuation = PublishedValuation(
+        container.get(CanonicalDataService),
+        (approved.valuation_data_version_id,),
+        start=day,
+        end=day,
+        instrument_ids=ids,
+        knowledge_cutoff=approved.observed_at,
+        publication_cutoff=approved.observed_at,
+    )
+    valuation_prices(valuation, day, ids)
+    return valuation
 
 
 def _import_manual_baseline(
@@ -358,6 +395,7 @@ def _import_manual_baseline(
         account_id=_MANUAL_ACCOUNT_ID,
         as_of=approved.signal_date,
         valuation_prices=prices,
+        recorded_through=approved.observed_at,
     )
     if not manual.snapshot.valuation_complete:
         raise ValueError("manual account valuation is incomplete")
@@ -651,19 +689,8 @@ def run_live_portfolio_acceptance(
 
     container = container_factory()
     try:
-        # Resolve the approved valuation before any acceptance writes.
-        PublishedValuation(
-            container.get(CanonicalDataService),
-            (approved.valuation_data_version_id,),
-            start=date.fromisoformat(approved.signal_date),
-            end=date.fromisoformat(approved.signal_date),
-            instrument_ids=tuple(
-                int(str(row["instrument_id"])) for row in approved.provider_rows
-            ),
-            knowledge_cutoff=approved.observed_at,
-            publication_cutoff=approved.observed_at,
-        )
-        _validate_strategy_and_accounts(container, approved)
+        # Validate actual marks for the approved universe and existing holdings.
+        valuation = _preflight_valuation(container, approved)
         facade = container.get(StrategyFacade)
         preview = _run_strategy(
             facade,
@@ -676,12 +703,13 @@ def run_live_portfolio_acceptance(
         ):
             raise ValueError("strategy preview drifted after approval")
 
-        payload = provider_payload_frame(
-            approved.provider_rows,
-            observed_at=approved.observed_at,
-        )
+        valuation.assert_usable()
         payload_artifact = container.get(ProviderPayloadWriter).retain_payload(
-            dataset_id="etf_daily", source="tushare", payload=payload
+            dataset_id="etf_daily",
+            source="tushare",
+            payload=provider_payload_frame(
+                approved.provider_rows, observed_at=approved.observed_at
+            ),
         )
         if (
             payload_artifact.checksum != approved.provider_payload_checksum
@@ -760,6 +788,7 @@ def run_live_portfolio_acceptance(
             "safety": dict(_ZERO_WRITE_SAFETY),
         }
         result["evidence_hash"] = canonical_hash(result)
+        valuation.assert_usable()
         atomic_write_json(_receipt_path(approved), result)
         return result
     finally:

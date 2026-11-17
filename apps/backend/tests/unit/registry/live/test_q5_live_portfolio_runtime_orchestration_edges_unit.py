@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -49,7 +49,7 @@ from ditto_apps.registry.live import q5_live_portfolio_acceptance_runtime as run
 from ditto_backtest.data_feed import Slice
 from ditto_data.catalog.provider_payload import ProviderPayloadWriter
 from ditto_data.catalog.source_snapshot import ProviderSnapshotWriter
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.storage.sqlite.services.strategy_run_service import (
@@ -647,7 +647,9 @@ def _install_runtime_helpers(
         checksum="signal-checksum",
     )
     manual_snapshot = _manual_snapshot()
-    monkeypatch.setattr(runtime, "_validate_strategy_and_accounts", lambda *_args: None)
+    monkeypatch.setattr(
+        runtime, "_validate_strategy_and_accounts", lambda *_args: (101,)
+    )
     monkeypatch.setattr(
         runtime,
         "_run_strategy",
@@ -814,3 +816,78 @@ def test_runtime_success_closes_both_containers_and_authenticates_evidence(
     body = {key: value for key, value in result.items() if key != "evidence_hash"}
     assert evidence_hash == canonical_hash(body)
     assert orjson.loads(runtime._receipt_path(approved).read_bytes()) == result
+
+
+@pytest.mark.parametrize(
+    "invalid", ["future-price", "outside-holding", "revoked-before-write"]
+)
+def test_valuation_preflight_refuses_before_any_acceptance_writes(
+    tmp_path, monkeypatch, invalid
+):
+    from ditto_application.exceptions import AppQueryError
+
+    approved = _approved(tmp_path)
+    service = CanonicalDataService(approved.data_root / "canonical")
+    if invalid == "future-price":
+        bound = service.bind(approved.valuation_data_version_id)
+        datasets = {}
+        for name, definition in bound.manifest.datasets.items():
+            frame = service.read(bound, name)
+            if name == "stock_execution":
+                frame = frame.with_columns(
+                    pl.lit(datetime(2026, 9, 3, tzinfo=UTC)).alias("available_at")
+                )
+            datasets[name] = CanonicalDataset(
+                frame,
+                definition.date_column,
+                definition.key_columns,
+                definition.time_semantics,
+            )
+        approved = replace(
+            approved,
+            valuation_data_version_id=service.publish(datasets, bound.manifest.inputs),
+        )
+    _install_approval(monkeypatch, approved)
+    strategy_result, _, _ = _install_runtime_helpers(monkeypatch, approved)
+    if invalid == "outside-holding":
+        monkeypatch.setattr(
+            runtime, "_validate_strategy_and_accounts", lambda *_: (101, 999)
+        )
+    if invalid == "revoked-before-write":
+
+        def revoke_during_preview(*_args, **_kwargs):
+            service.revoke(approved.valuation_data_version_id, "corrected input")
+            return strategy_result
+
+        monkeypatch.setattr(runtime, "_run_strategy", revoke_during_preview)
+    payload = _PayloadWriter(checksum=approved.provider_payload_checksum, row_count=1)
+    snapshots = _SnapshotWriter()
+    container = _Container(
+        {
+            CanonicalDataService: service,
+            StrategyFacade: object(),
+            ProviderPayloadWriter: payload,
+            ProviderSnapshotWriter: snapshots,
+        }
+    )
+    monkeypatch.setattr(
+        runtime,
+        "_import_manual_baseline",
+        lambda *_: pytest.fail("unexpected baseline write"),
+    )
+    monkeypatch.setattr(
+        runtime,
+        "_execute_eod",
+        lambda *_args, **_kwargs: pytest.fail("unexpected EOD write"),
+    )
+    with pytest.raises((AppQueryError, ValueError), match=r"price|absent|revoked"):
+        runtime.run_live_portfolio_acceptance(
+            {},
+            approved_request_hash=approved.request_hash,
+            operator_id="operator",
+            executed_at=_OBSERVED_AT,
+            source=_Source(),
+            container_factory=lambda: container,
+        )
+    assert payload.calls == 0
+    assert snapshots.snapshots == []

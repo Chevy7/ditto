@@ -20,6 +20,14 @@ from ditto_application.exceptions import AppQueryError
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
+def target_publication_version(metadata: Mapping[str, object]) -> str | None:
+    """Read saved target provenance without inventing a missing publication."""
+    value = metadata.get("data_version_id")
+    if value is not None and (not isinstance(value, str) or not value.strip()):
+        raise AppQueryError("target has an invalid data version")
+    return value
+
+
 @dataclass(frozen=True)
 class ValuationBar:
     """A published close or independently prepared suspension valuation mark."""
@@ -49,6 +57,8 @@ class PublishedValuation:
     ) -> None:
         self._service = service
         self.data_version_ids = data_version_ids
+        self._target_data_version_ids: set[str] = set()
+        self._publication_cutoff = publication_cutoff
         self.bars: dict[int, tuple[ValuationBar, ...]] = {}
         self.trading_days: set[date] = set()
         self._calendar: pl.DataFrame | None = None
@@ -199,9 +209,29 @@ class PublishedValuation:
                 loaded[iid].append(bar)
         return {iid: tuple(rows) for iid, rows in loaded.items()}
 
+    def bind_targets(self, data_version_ids: tuple[str | None, ...]) -> None:
+        """Retain target-origin restrictions independently of revaluation inputs."""
+        limitations = set(self.limitations)
+        try:
+            for version_id in set(data_version_ids):
+                if version_id is None:
+                    limitations.add("目标未绑定规范数据版本, 来源资格未经认证。")
+                    continue
+                origin = self._service.bind(version_id).manifest.inputs
+                if origin.source_cutoff > self._publication_cutoff:
+                    raise ValueError(
+                        "target publication inputs are future at the cutoff"
+                    )
+                limitations.update(origin.limitations)
+                self._target_data_version_ids.add(version_id)
+            self.assert_usable()
+        except ValueError as exc:
+            raise AppQueryError(f"target publication unavailable: {exc}") from exc
+        self.limitations = tuple(sorted(limitations))
+
     def assert_usable(self) -> None:
         """Recheck fixed versions before returning a completed analysis."""
-        for version_id in self.data_version_ids:
+        for version_id in {*self.data_version_ids, *self._target_data_version_ids}:
             self._service.assert_usable(version_id)
 
 

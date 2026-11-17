@@ -28,7 +28,10 @@ from ditto_application.queries.portfolio_comparison import (
     PortfolioComparisonRequest,
     PortfolioComparisonSource,
 )
-from ditto_application.queries.published_valuation import PublishedValuation
+from ditto_application.queries.published_valuation import (
+    PublishedValuation,
+    target_publication_version,
+)
 from ditto_application.signal_package_contract import (
     canonical_signal_package_metadata,
     verify_signal_package_metadata,
@@ -166,7 +169,9 @@ def valuation_prices(
         )
         if not isinstance(price, PricedBar):
             raise _error(
-                "PORTFOLIO_VALUATION_PRICE_MISSING", price.detail, instrument_id=iid
+                "PORTFOLIO_VALUATION_PRICE_MISSING",
+                f"{price.code}: {price.detail}",
+                instrument_id=iid,
             )
         result.append(
             _ValuationPrice(
@@ -357,10 +362,12 @@ class LivePortfolioComparisonSource:
         paper_unvalued = self._account_query.get_paper(
             account_id=request.paper_account_id,
             as_of=request.as_of,
+            recorded_through=request.knowledge_cutoff,
         )
         manual_unvalued = self._account_query.get_manual(
             account_id=request.manual_account_id,
             as_of=request.as_of,
+            recorded_through=request.knowledge_cutoff,
         )
         instrument_ids = _instrument_ids(
             weights, paper_unvalued.snapshot, manual_unvalued.snapshot
@@ -375,6 +382,7 @@ class LivePortfolioComparisonSource:
             knowledge_cutoff=request.knowledge_cutoff,
             publication_cutoff=request.publication_cutoff,
         )
+        valuation.bind_targets((target_publication_version(metadata),))
         price_rows = valuation_prices(valuation, day, instrument_ids)
         prices = {InstrumentId(item.instrument_id): item.price for item in price_rows}
         computed_snapshot_id = valuation_snapshot_id(request, price_rows)
@@ -391,11 +399,13 @@ class LivePortfolioComparisonSource:
         paper = self._account_query.get_paper(
             account_id=request.paper_account_id,
             as_of=request.as_of,
+            recorded_through=request.knowledge_cutoff,
             valuation_prices=prices,
         )
         manual = self._account_query.get_manual(
             account_id=request.manual_account_id,
             as_of=request.as_of,
+            recorded_through=request.knowledge_cutoff,
             valuation_prices=prices,
         )
         if (

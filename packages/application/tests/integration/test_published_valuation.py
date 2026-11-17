@@ -15,7 +15,15 @@ from ditto_data.services.canonical_data import (
 _CUTOFF = datetime(2014, 10, 20, tzinfo=UTC)
 
 
-def _publish(service, asset, iid, *, future=False, calendar_gap=False):
+def _publish(
+    service,
+    asset,
+    iid,
+    *,
+    future=False,
+    calendar_gap=False,
+    limitations=("historical reconstruction",),
+):
     dates = pl.DataFrame(
         {"trade_date": pl.date_range(date(2014, 10, 9), date(2014, 10, 17), eager=True)}
     ).with_columns((pl.col("trade_date").dt.weekday() <= 5).alias("is_open"))
@@ -73,7 +81,7 @@ def _publish(service, asset, iid, *, future=False, calendar_gap=False):
             rules_hash="2" * 64,
             code_hash="3" * 64,
             environment_hash="4" * 64,
-            limitations=("historical reconstruction",),
+            limitations=limitations,
             context={
                 "asset_class": asset,
                 "execution_start": "2014-10-09",
@@ -138,7 +146,11 @@ def test_published_valuation_refuses_ambiguous_or_incomplete_inputs(tmp_path, de
         )
 
 
-def test_manual_history_preserves_paid_cash_with_prepared_suspension_marks(tmp_path):
+@pytest.mark.parametrize("outside_holding", ["none", "cleared", "future"])
+def test_manual_history_preserves_paid_cash_with_prepared_suspension_marks(
+    tmp_path, outside_holding
+):
+    from dataclasses import replace
     from decimal import Decimal
 
     from ditto_application.queries.portfolio_history import (
@@ -170,12 +182,28 @@ def test_manual_history_preserves_paid_cash_with_prepared_suspension_marks(tmp_p
         opened_at=datetime(2014, 10, 9, tzinfo=UTC),
     )
     journal.create_account(account)
-    for event_id, kind, day, iid, quantity, price, cash in (
-        ("opening", AccountEventType.OPENING_CASH, "2014-10-10", None, "0", "0", "110"),
-        ("stock", AccountEventType.BUY, "2014-10-10", 1, "10", "10", "0"),
-        ("etf", AccountEventType.BUY, "2014-10-10", 2, "5", "2", "0"),
-        ("paid", AccountEventType.DIVIDEND, "2014-10-14", 1, "0", "0", "10"),
-    ):
+    specs: list[tuple[str, AccountEventType, str, int | None, str, str, str]] = [
+        ("opening", AccountEventType.OPENING_CASH, "2014-10-09", None, "0", "0", "110"),
+    ]
+    if outside_holding == "cleared":
+        specs.extend(
+            [
+                ("past-buy", AccountEventType.BUY, "2014-10-09", 99, "1", "5", "0"),
+                ("past-sell", AccountEventType.SELL, "2014-10-10", 99, "1", "5", "0"),
+            ]
+        )
+    specs.extend(
+        [
+            ("stock", AccountEventType.BUY, "2014-10-10", 1, "10", "10", "0"),
+            ("etf", AccountEventType.BUY, "2014-10-10", 2, "5", "2", "0"),
+            ("paid", AccountEventType.DIVIDEND, "2014-10-14", 1, "0", "0", "10"),
+        ]
+    )
+    if outside_holding == "future":
+        specs.append(
+            ("future-buy", AccountEventType.BUY, "2014-10-17", 99, "1", "5", "0")
+        )
+    for event_id, kind, day, iid, quantity, price, cash in specs:
         journal.append(
             create_account_event(
                 account=account,
@@ -218,9 +246,117 @@ def test_manual_history_preserves_paid_cash_with_prepared_suspension_marks(tmp_p
         assert result.data_version_ids == versions
         assert query.history(request) == result
         assert journal.list_events(account.account_id) == events
+        journal.append(
+            create_account_event(
+                account=account,
+                draft=AccountEventDraft(
+                    event_id="late-backfill",
+                    event_type=AccountEventType.DEPOSIT,
+                    trade_date="2014-10-13",
+                    settlement_date="2014-10-13",
+                    recorded_at=_CUTOFF + timedelta(days=1),
+                    idempotency_key="late-backfill",
+                    actor="user:fixture",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    gross_amount=Decimal("1000"),
+                ),
+            )
+        )
+        # The old exact revision remains replayable, but a revision containing
+        # a late-recorded correction must not be admitted at the earlier cutoff.
+        assert query.history(request) == result
+        latest = journal.list_events(account.account_id)
+        with pytest.raises(AppQueryError, match="recorded after"):
+            query.history(
+                replace(
+                    request,
+                    ledger_event_count=len(latest),
+                    ledger_hash=ledger_hash(latest),
+                )
+            )
         service.revoke(versions[0], "corrected distribution")
         with pytest.raises(AppQueryError, match="revoked"):
             query.history(request)
     finally:
         journal.close()
         client.close()
+
+
+def test_revalued_saved_target_keeps_origin_limits_and_revocation(tmp_path):
+    from decimal import Decimal
+
+    from ditto_application.queries.model_history import (
+        GetModelHistoryQuery,
+        ModelHistoryRequest,
+    )
+    from ditto_application.signal_package_contract import (
+        compute_signal_package_checksum,
+    )
+    from ditto_platform.foundation import SQLitePool
+    from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+    from ditto_strategy.storage.sqlite.strategy_artifact_store import (
+        SQLiteStrategyArtifactReader,
+        SQLiteStrategyArtifactWriter,
+    )
+
+    service = CanonicalDataService(tmp_path / "canonical")
+    origin = _publish(service, "stock", 1)
+    valuation = _publish(service, "stock", 1, limitations=())
+    payload = {
+        "strategy_id": "model",
+        "strategy_version": "1",
+        "signal_date": "2014-10-13",
+        "data_version_id": origin,
+        "dataset_snapshot_ids": {"stock_daily": f"canonical:{origin}"},
+        "factor_ids": [],
+        "factor_values": {},
+        "intents": [],
+        "risk_flags": [],
+        "selection_reasons": {"1": {"target_weight": 1.0}},
+    }
+    pool = SQLitePool(str(tmp_path / "targets.sqlite"))
+    writer = SQLiteStrategyArtifactWriter(pool)
+    writer.init_schema()
+    try:
+        writer.save(
+            StrategyArtifactRecord(
+                artifact_id="saved-target",
+                strategy_id="model",
+                run_id="eod-2014-10-13-model-1",
+                artifact_type=ArtifactKind.SIGNAL_PACKAGE,
+                file_path="saved-target.json",
+                metadata={
+                    **payload,
+                    "schema_version": "1.0",
+                    "business_payload": payload,
+                    "checksum": compute_signal_package_checksum(payload),
+                    "batch_key": "eod-2014-10-13-model-1",
+                    "no_rebalance": True,
+                    "outcome": "no_rebalance",
+                },
+                status="active",
+                created_at="2014-10-19T00:00:00+00:00",
+            )
+        )
+        query = GetModelHistoryQuery(
+            artifact_reader=SQLiteStrategyArtifactReader(pool), canonical=service
+        )
+        request = ModelHistoryRequest(
+            strategy_id="model",
+            start_date="2014-10-13",
+            end_date="2014-10-14",
+            knowledge_cutoff=_CUTOFF,
+            publication_cutoff=_CUTOFF,
+            initial_capital=Decimal("100"),
+            data_version_ids=(valuation,),
+            artifact_ids=("saved-target",),
+        )
+        result = query.history(request)
+        assert result.data_version_ids == (valuation,)
+        assert result.data_limitations == ("historical reconstruction",)
+        assert all(point.total_value == Decimal("100") for point in result.points)
+        service.revoke(origin, "incorrect target-generation inputs")
+        with pytest.raises(AppQueryError, match="revoked"):
+            query.history(request)
+    finally:
+        pool.close()

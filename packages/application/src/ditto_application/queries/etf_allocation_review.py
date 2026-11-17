@@ -31,7 +31,10 @@ from ditto_application.queries.portfolio_comparison_source import (
     valuation_prices,
     valuation_snapshot_id,
 )
-from ditto_application.queries.published_valuation import PublishedValuation
+from ditto_application.queries.published_valuation import (
+    PublishedValuation,
+    target_publication_version,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -225,6 +228,7 @@ class GetETFAllocationReviewQuery:
             knowledge_cutoff=request.knowledge_cutoff,
             publication_cutoff=request.knowledge_cutoff,
         )
+        valuation.bind_targets((target_publication_version(saved_target),))
         price_rows = valuation_prices(valuation, day, instrument_ids)
         provenance = tuple(
             f"canonical:{version}" for version in request.data_version_ids

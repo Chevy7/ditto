@@ -304,6 +304,8 @@ def _account_validation_approved(tmp_path: Path) -> object:
             strategy_universe="etf_industry",
             account_evidence_path=evidence_path,
             signal_date="2026-09-02",
+            observed_at=datetime(2026, 9, 2, 8, tzinfo=UTC),
+            provider_rows=({"instrument_id": 101},),
         ),
     )
 
@@ -334,10 +336,10 @@ def _validation_container(
             ),
             runtime.AccountLedgerQuery: SimpleNamespace(
                 get_manual=lambda **_kwargs: SimpleNamespace(
-                    snapshot=SimpleNamespace(ledger_hash=manual_hash)
+                    snapshot=SimpleNamespace(ledger_hash=manual_hash, positions=())
                 ),
                 get_paper=lambda **_kwargs: SimpleNamespace(
-                    snapshot=SimpleNamespace(ledger_hash=paper_hash)
+                    snapshot=SimpleNamespace(ledger_hash=paper_hash, positions=())
                 ),
             ),
             runtime.PaperSessionStorePort: SimpleNamespace(

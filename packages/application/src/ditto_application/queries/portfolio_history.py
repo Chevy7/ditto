@@ -420,6 +420,12 @@ class _AccountHistoryEngine:
                 "LEDGER_REVISION_MISMATCH",
                 "computed ledger revision hash differs from request",
             )
+        if any(event.recorded_at > request.knowledge_cutoff for event in prefix):
+            raise _error(
+                self._flavor,
+                "LEDGER_CUTOFF_HIDDEN",
+                "ledger revision contains events recorded after the cutoff",
+            )
         return prefix
 
     def _build(
@@ -436,28 +442,29 @@ class _AccountHistoryEngine:
         flows = _effective_flows(
             effective, start=request.start_date, end=request.end_date
         )
-        instrument_ids = tuple(
-            sorted(
-                {
-                    int(event.instrument_id)
-                    for event in effective
-                    if event.instrument_id is not None
-                }
+        event_dates = {
+            ledger_parse_date(event.trade_date, "trade_date") for event in effective
+        }
+        # Holdings only change on ledger event dates. Include the opening state,
+        # but do not require prices for already closed or future positions.
+        instrument_ids: set[int] = set()
+        for day in {start} | {day for day in event_dates if start <= day <= end}:
+            snapshot = self._rebuild(account, prefix, day.isoformat(), prices=None)
+            instrument_ids.update(
+                int(position.instrument_id)
+                for position in snapshot.positions
+                if position.quantity > _ZERO
             )
-        )
         valuation = PublishedValuation(
             self._canonical,
             request.data_version_ids,
             start=start,
             end=end,
-            instrument_ids=instrument_ids,
+            instrument_ids=tuple(sorted(instrument_ids)),
             knowledge_cutoff=request.knowledge_cutoff,
             publication_cutoff=request.publication_cutoff,
         )
         bar_dates = valuation.trading_days
-        event_dates = {
-            ledger_parse_date(event.trade_date, "trade_date") for event in effective
-        }
         inception = min(event_dates) if event_dates else None
         valuation_dates = sorted(
             day

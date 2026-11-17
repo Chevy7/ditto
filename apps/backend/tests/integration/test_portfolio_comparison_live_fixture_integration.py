@@ -5,18 +5,26 @@ from __future__ import annotations
 import runpy
 import tempfile
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import cast
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.portfolio_comparison import (
     GetPortfolioComparisonQuery,
     PortfolioComparisonRequest,
 )
 from ditto_apps.registry.container import make_app_container
+from ditto_portfolio.account_ledger import (
+    AccountEventDraft,
+    AccountEventJournalPort,
+    AccountEventSource,
+    AccountEventType,
+    create_account_event,
+)
 
 
 def test_portfolio_comparison_live_fixture_uses_production_read_paths(
@@ -45,25 +53,43 @@ def test_portfolio_comparison_live_fixture_uses_production_read_paths(
         params = parse_qs(urlsplit(str(evidence["frontend_path"])).query)
         container = make_app_container()
         try:
-            comparison = container.get(GetPortfolioComparisonQuery).get(
-                PortfolioComparisonRequest(
-                    strategy_id=params["strategy_id"][0],
-                    model_portfolio_id=params["model_portfolio_id"][0],
-                    paper_account_id=params["paper_account_id"][0],
-                    manual_account_id=params["manual_account_id"][0],
-                    paper_session_id=params["paper_session_id"][0],
-                    as_of=params["as_of"][0],
-                    knowledge_cutoff=datetime.fromisoformat(
-                        params["knowledge_cutoff"][0]
-                    ),
-                    publication_cutoff=datetime.fromisoformat(
-                        params["publication_cutoff"][0]
-                    ),
-                    data_version_ids=tuple(params["data_version_ids"]),
-                )
+            request = PortfolioComparisonRequest(
+                strategy_id=params["strategy_id"][0],
+                model_portfolio_id=params["model_portfolio_id"][0],
+                paper_account_id=params["paper_account_id"][0],
+                manual_account_id=params["manual_account_id"][0],
+                paper_session_id=params["paper_session_id"][0],
+                as_of=params["as_of"][0],
+                knowledge_cutoff=datetime.fromisoformat(params["knowledge_cutoff"][0]),
+                publication_cutoff=datetime.fromisoformat(
+                    params["publication_cutoff"][0]
+                ),
+                data_version_ids=tuple(params["data_version_ids"]),
             )
+            comparison = container.get(GetPortfolioComparisonQuery).get(request)
             assert comparison.valuation_snapshot_id == evidence["valuation_snapshot_id"]
             assert comparison.model_vs_paper.attribution.fee_amount == Decimal("15.51")
+            journal = container.get(AccountEventJournalPort)
+            account = journal.get_account(request.manual_account_id)
+            assert account is not None
+            journal.append(
+                create_account_event(
+                    account=account,
+                    draft=AccountEventDraft(
+                        event_id="future-backfill",
+                        event_type=AccountEventType.DEPOSIT,
+                        trade_date=request.as_of,
+                        settlement_date=request.as_of,
+                        recorded_at=request.knowledge_cutoff + timedelta(days=1),
+                        idempotency_key="future-backfill",
+                        actor="user:fixture",
+                        source=AccountEventSource.MANUAL_ENTRY,
+                        gross_amount=Decimal("1000"),
+                    ),
+                )
+            )
+            with pytest.raises(AppQueryError, match="recorded after"):
+                container.get(GetPortfolioComparisonQuery).get(request)
         finally:
             container.close()
 

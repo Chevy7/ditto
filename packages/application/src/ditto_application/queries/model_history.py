@@ -55,6 +55,7 @@ from ditto_application.queries.history_valuation import (
 from ditto_application.queries.published_valuation import (
     PublishedValuation,
     ValuationBar,
+    target_publication_version,
 )
 from ditto_application.signal_package_contract import (
     canonical_signal_package_metadata,
@@ -149,6 +150,7 @@ class _ReplayPackage:
     signal_date: date
     artifact_id: str
     checksum: str
+    data_version_id: str | None
     weights: dict[int, Decimal]
 
 
@@ -308,6 +310,7 @@ def _package(record: StrategyArtifactRecord) -> _ReplayPackage:
         artifact_id=record.artifact_id,
         checksum=checksum,
         weights=_target_weights(metadata, record.artifact_id),
+        data_version_id=target_publication_version(metadata),
     )
 
 
@@ -503,6 +506,7 @@ class GetModelHistoryQuery:
             knowledge_cutoff=request.knowledge_cutoff,
             publication_cutoff=request.publication_cutoff,
         )
+        valuation.bind_targets(tuple(package.data_version_id for package in packages))
         valuation_dates = sorted(valuation.trading_days)
         walk = _ReplayWalk(
             quantities={},
