@@ -177,6 +177,11 @@ def _publish_eod_signals(
     strategy = request.strategy
     target = result.target
     instrument_ids = tuple(sorted(int(item) for item in target.positions))
+    trade_dates = date_resolver.resolve(
+        signal_date=request.trade_date,
+        decision_date=request.trade_date,
+        data_version_id=result.data_version_id,
+    )
     sizing = sizing_builder.build(
         ManualSizingQuery(
             account_id=request.account_id,
@@ -186,12 +191,8 @@ def _publish_eod_signals(
             allow_experimental_data=request.allow_experimental_data,
             risk_locked_instruments=result.risk_locked_instruments,
             data_version_id=result.data_version_id,
+            intended_trade_date=trade_dates.intended_trade_date,
         )
-    )
-    trade_dates = date_resolver.resolve(
-        signal_date=request.trade_date,
-        decision_date=request.trade_date,
-        data_version_id=result.data_version_id,
     )
     return publisher.publish(
         SignalPackagePublishRequest(

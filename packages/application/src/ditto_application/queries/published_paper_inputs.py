@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
 from ditto_execution.reality.ordinary_equity import CashEquityListing
-from ditto_execution.reality.ordinary_etf import etf_rule_history
+from ditto_execution.reality.ordinary_etf import forward_etf_rules
 from ditto_kernel.identity import InstrumentId
 
 from ditto_application.paper_contracts import (
@@ -144,18 +144,6 @@ class PublishedPaperInputs:
         ):
             raise ValueError("Paper instrument is absent or inactive")
         rows = self._reference.get(instrument_id, [])
-        values = {str(row["field"]): row["value"] for row in rows if row.get("basis")}
-        if len(values) != len(rows) or values.get("trading_restriction") != "none":
-            raise ValueError("Paper trading restrictions are missing or ambiguous")
-        fees = {
-            name: _number(values.get(name), name)
-            for name in (
-                "commission_rate",
-                "min_commission",
-                "stamp_duty_rate",
-                "transfer_fee_rate",
-            )
-        }
         listing = CashEquityListing(
             instrument_id=InstrumentId(instrument_id),
             ticker=str(roster["ticker"]),
@@ -166,14 +154,7 @@ class PublishedPaperInputs:
             if roster.get("delist_date")
             else None,
         )
-        definition, rules, _ = etf_rule_history(
-            listing,
-            facts=rows,
-            commission_rate=fees["commission_rate"],
-            start=day,
-            end=day,
-            trading_days=[day],
-        )[0]
+        definition, rules, fees = forward_etf_rules(listing, facts=rows, day=day)
         return PaperInstrumentRulesInput(
             asset_class=definition.asset_class,
             exchange=definition.exchange,
@@ -182,10 +163,10 @@ class PublishedPaperInputs:
             lot_size=definition.lot_size,
             board_segment=definition.board_segment,
             settlement_cycle=rules.settlement_cycle,
-            commission_rate=fees["commission_rate"],
-            min_commission=fees["min_commission"],
-            stamp_duty_rate=fees["stamp_duty_rate"],
-            transfer_fee_rate=fees["transfer_fee_rate"],
+            commission_rate=fees.commission_rate,
+            min_commission=fees.min_commission,
+            stamp_duty_rate=fees.stamp_duty_rate,
+            transfer_fee_rate=fees.transfer_fee_rate,
             price_limit_pct=rules.price_limit_pct,
             order_types_supported=rules.order_types_supported,
             max_limit_order_quantity=rules.max_limit_order_quantity,

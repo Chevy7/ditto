@@ -8,9 +8,16 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from math import isfinite
 from typing import Literal, Protocol, cast
+from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
+from ditto_data.services.canonical_data import (
+    BoundPublication,
+    CanonicalDataService,
+    CanonicalRead,
+)
+from ditto_execution.reality.ordinary_equity import CashEquityListing
+from ditto_execution.reality.ordinary_etf import forward_etf_rules
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import (
     DEFAULT_COMMISSION_RATE,
@@ -69,6 +76,7 @@ class ManualSizingContext:
     tradability_reason: Literal["tradability_unverified"] | None = None
     current_weight: float | None = None
     instrument_rules: InstrumentRules | None = None
+    intended_trade_date: str | None = None
 
 
 @dataclass(frozen=True)
@@ -103,6 +111,7 @@ class ManualSizingQuery:
     risk_locked_instruments: tuple[int, ...] = ()
     risk_quantity_limits: Mapping[int, int] | None = None
     data_version_id: str | None = None
+    intended_trade_date: str | None = None
 
 
 class ManualSizingContextBuilder:
@@ -169,12 +178,7 @@ class ManualSizingContextBuilder:
                 )
             )
         )
-        market_facts = self._load_market_facts(
-            instrument_ids=unique_instruments,
-            signal_date=request.signal_date,
-            allow_experimental_data=request.allow_experimental_data,
-            data_version_id=request.data_version_id,
-        )
+        market_facts = self._load_market_facts(request, unique_instruments)
         positions = {
             position.instrument_id: position for position in baseline.positions
         }
@@ -213,6 +217,7 @@ class ManualSizingContextBuilder:
                 tradability_reason=facts.tradability_reason,
                 current_weight=current_weight,
                 instrument_rules=facts.instrument_rules,
+                intended_trade_date=request.intended_trade_date,
             )
         return ManualSizingContexts(
             account_id=account.account_id,
@@ -221,12 +226,10 @@ class ManualSizingContextBuilder:
         )
 
     def _market_frame(
-        self,
-        instrument_ids: tuple[int, ...],
-        signal_date: str,
-        allow_experimental_data: bool,
-        data_version_id: str | None,
+        self, request: ManualSizingQuery, instrument_ids: tuple[int, ...]
     ) -> tuple[pl.DataFrame, dict[InstrumentId, InstrumentRules]]:
+        signal_date = request.signal_date
+        data_version_id = request.data_version_id
         if data_version_id is not None:
             if self._canonical_data is None:
                 raise AppProcessError("canonical sizing inputs are not configured")
@@ -257,53 +260,113 @@ class ManualSizingContextBuilder:
                 pl.col("limit_up").alias("up_limit"),
                 pl.col("limit_down").alias("down_limit"),
             )
-            roster = scope.get("roster")
-            if not isinstance(roster, list) or not all(
-                isinstance(row, dict) for row in roster
-            ):
-                raise AppProcessError("published sizing lacks instrument identities")
-            calendar = self._canonical_data.read(bound, "calendar")
-            rules = build_ordinary_rules(
-                None,
-                list(instrument_ids),
-                asset_class=str(asset),
-                commission_rate=DEFAULT_COMMISSION_RATE,
-                period=(signal_date, signal_date),
-                historical_inputs=HistoricalRuleInputs(
-                    roster=cast("list[dict[str, object]]", roster),
-                    trading_days=calendar.filter(pl.col("is_open"))["trade_date"]
-                    .cast(pl.String)
-                    .to_list(),
-                    stock_status=frame if asset == "stock" else None,
-                    etf_reference=self._canonical_data.read(bound, "etf_reference")
-                    if asset == "etf"
-                    else None,
-                ),
-            ).get_rules(signal_date, [InstrumentId(iid) for iid in instrument_ids])
-            if not set(frame["instrument_id"].to_list()).issubset(rules):
-                raise AppProcessError("published sizing lacks dated instrument rules")
+            rules = self._published_rules(bound, request, instrument_ids, frame)
             return frame, rules
         else:
             return self._market_query.find_bars(
                 instrument_ids=list(instrument_ids),
                 start=signal_date,
                 end=signal_date,
-                allow_experimental_data=allow_experimental_data,
+                allow_experimental_data=request.allow_experimental_data,
             ), {}
 
-    def _load_market_facts(
+    def _published_rules(
         self,
-        *,
+        bound: BoundPublication,
+        request: ManualSizingQuery,
         instrument_ids: tuple[int, ...],
-        signal_date: str,
-        allow_experimental_data: bool,
-        data_version_id: str | None,
+        signal_frame: pl.DataFrame,
+    ) -> dict[InstrumentId, InstrumentRules]:
+        service = self._canonical_data
+        if service is None:
+            raise AppProcessError("canonical sizing inputs are not configured")
+        scope = bound.manifest.inputs.context
+        roster = scope.get("roster")
+        if not isinstance(roster, list) or not all(
+            isinstance(row, dict) for row in roster
+        ):
+            raise AppProcessError("published sizing lacks instrument identities")
+        roster = cast("list[dict[str, object]]", roster)
+        day = request.intended_trade_date or request.signal_date
+        calendar = service.read(bound, "calendar")
+        trading_days = (
+            calendar.filter(pl.col("is_open"))["trade_date"].cast(pl.String).to_list()
+        )
+        if request.intended_trade_date is not None and (
+            request.signal_date not in trading_days
+            or trading_days[trading_days.index(request.signal_date) + 1 :][:1] != [day]
+        ):
+            raise AppProcessError(
+                "sizing trade date must be the next published session"
+            )
+        if scope.get("asset_class") == "etf":
+            reference = service.read(bound, "etf_reference").partition_by(
+                "instrument_id", as_dict=True
+            )
+            definitions = {int(str(row["instrument_id"])): row for row in roster}
+            result: dict[InstrumentId, InstrumentRules] = {}
+            for iid in instrument_ids:
+                record = definitions.get(iid)
+                if record is None:
+                    raise AppProcessError("published sizing lacks instrument identity")
+                result[InstrumentId(iid)] = forward_etf_rules(
+                    CashEquityListing(
+                        instrument_id=InstrumentId(iid),
+                        ticker=str(record["ticker"]),
+                        asset_class="etf",
+                        exchange=str(record["exchange"]),
+                        list_date=str(record["list_date"]),
+                        delist_date=str(record["delist_date"])
+                        if record.get("delist_date")
+                        else None,
+                    ),
+                    facts=reference.get((iid,), pl.DataFrame()).to_dicts(),
+                    day=day,
+                )
+            return result
+        status = signal_frame
+        if day != request.signal_date:
+            status = service.read(
+                bound,
+                "stock_status",
+                CanonicalRead(
+                    start=date.fromisoformat(day),
+                    end=date.fromisoformat(day),
+                    instrument_ids=instrument_ids,
+                ),
+            )
+        status = status.filter(
+            pl.col("is_st").is_not_null()
+            & (
+                pl.col("knowledge_date")
+                <= bound.manifest.inputs.source_cutoff.astimezone(
+                    ZoneInfo("Asia/Shanghai")
+                ).date()
+            )
+        )
+        if sorted(status["instrument_id"].to_list()) != sorted(instrument_ids):
+            raise AppProcessError(
+                "published sizing lacks known trade-day risk-warning status"
+            )
+        rules = build_ordinary_rules(
+            None,
+            list(instrument_ids),
+            asset_class="stock",
+            commission_rate=DEFAULT_COMMISSION_RATE,
+            period=(day, day),
+            historical_inputs=HistoricalRuleInputs(roster, trading_days, status),
+        ).get_rules(day, [InstrumentId(iid) for iid in instrument_ids])
+        if not set(signal_frame["instrument_id"].to_list()).issubset(rules):
+            raise AppProcessError("published sizing lacks dated instrument rules")
+        return rules
+
+    def _load_market_facts(
+        self, request: ManualSizingQuery, instrument_ids: tuple[int, ...]
     ) -> dict[int, _MarketSizingFacts]:
         if not instrument_ids:
             return {}
-        frame, rules = self._market_frame(
-            instrument_ids, signal_date, allow_experimental_data, data_version_id
-        )
+        signal_date = request.signal_date
+        frame, rules = self._market_frame(request, instrument_ids)
         if frame.is_empty():
             return {}
         required_columns = {"instrument_id", "trade_date", "close"}

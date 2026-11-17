@@ -96,6 +96,7 @@ def test_eod_keeps_published_inputs_through_recovery_and_finalization(
 
         def sizing(request):
             assert request.data_version_id == bound.version_id
+            assert request.intended_trade_date == "2026-01-14"
             if failure == "sizing":
                 canonical.revoke(bound.version_id, "revoked during sizing")
             return ManualSizingContexts(

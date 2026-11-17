@@ -240,6 +240,8 @@ class ManualSizingService:
                 price=request.reference_price,
             )
             rule = _instrument_rules(request)[1]
+            if result.direction == "buy" and rule.max_daily_buy_quantity is not None:
+                return _zero(request, "daily_buy_limit_context_unavailable", "blocked")
             rejection = order_rule_rejection(order, rule) or minimum_order_rejection(
                 order,
                 rule,
@@ -265,7 +267,7 @@ class ManualSizingService:
                 cash_available=context.cash_available,
                 reference_price=context.reference_price,
                 instrument_id=intent.instrument_id,
-                trade_date=intent.signal_date,
+                trade_date=context.intended_trade_date or intent.signal_date,
                 lot_size=context.lot_size,
                 risk_quantity_limit=context.risk_quantity_limit,
                 commission_rate=context.commission_rate,

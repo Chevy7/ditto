@@ -722,6 +722,7 @@ class TestEodFlowHappyPath:
                 allow_experimental_data=False,
                 risk_locked_instruments=(510300,),
                 data_version_id="a" * 64,
+                intended_trade_date="2026-04-16",
             )
         )
         mock_publisher.publish.assert_called_once_with(

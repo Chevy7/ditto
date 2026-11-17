@@ -1,0 +1,137 @@
+"""Manual D+1 rules use known dated facts while valuation retains D prices."""
+
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+
+import polars as pl
+import pytest
+from ditto_application.exceptions import AppProcessError
+from ditto_application.execution_dto import TradeIntent
+from ditto_application.processes.execution.manual_sizing import ManualSizingService
+from ditto_application.processes.execution.manual_sizing_context import (
+    ManualSizingContextBuilder,
+    ManualSizingQuery,
+)
+from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
+from packages.application.tests.unit.process.execution.test_manual_sizing_unit import (
+    _AccountBaselineQuery,
+    _baseline,
+    _MarketQuery,
+)
+from packages.data.tests.integration.test_canonical_publication import _inputs
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("known_status", [True, False])
+def test_next_session_fee_change_keeps_signal_price_and_requires_known_status(
+    tmp_path, known_status
+):
+    signal, trade = date(2022, 4, 28), date(2022, 4, 29)
+    iid = 1_000_001
+    bars = pl.DataFrame(
+        {
+            "instrument_id": [iid, iid],
+            "trade_date": [signal, trade],
+            "knowledge_date": [signal, trade],
+            "close": [10.0, 999.0],
+            "is_st": [False, False],
+            "is_suspended": [False, False],
+            "limit_up": [11.0, 1000.0],
+            "limit_down": [9.0, 998.0],
+            "volume": [1e6, 1e6],
+            "amount": [1e7, 999e6],
+            "source_snapshot_id": ["snapshot:original"] * 2,
+        }
+    )
+    # An explicit status declaration for D+1 can be known on D. Do not infer it
+    # from D's status or read a future D+1 price to manufacture that evidence.
+    status = bars.filter(pl.col("trade_date") == trade).select(
+        "instrument_id",
+        "trade_date",
+        "is_st",
+        "source_snapshot_id",
+        pl.lit(signal if known_status else trade).alias("knowledge_date"),
+    )
+    calendar = pl.DataFrame(
+        {"trade_date": [signal + timedelta(days=i) for i in range(-10, 2)]}
+    ).with_columns(
+        (pl.col("trade_date").dt.weekday() <= 5).alias("is_open"),
+        pl.lit("snapshot:original").alias("source_snapshot_id"),
+    )
+    inputs = _inputs().model_copy(
+        update={
+            "source_cutoff": datetime(2022, 4, 28, 8, tzinfo=UTC),
+            "context": {
+                "asset_class": "stock",
+                "source": "tushare",
+                "execution_start": signal.isoformat(),
+                "end": trade.isoformat(),
+                "roster": [
+                    {
+                        "instrument_id": iid,
+                        "ticker": "600000",
+                        "asset_class": "stock",
+                        "exchange": "SSE",
+                        "list_date": "2010-01-01",
+                        "delist_date": None,
+                    }
+                ],
+            },
+        }
+    )
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    identity = canonical.publish(
+        {
+            "stock_execution": CanonicalDataset(
+                bars, "trade_date", ("instrument_id", "trade_date"), "execution"
+            ),
+            "stock_status": CanonicalDataset(
+                status, "trade_date", ("instrument_id", "trade_date"), "publication"
+            ),
+            "calendar": CanonicalDataset(
+                calendar, "trade_date", ("trade_date",), "calendar"
+            ),
+        },
+        inputs,
+    )
+    baseline = _baseline()
+    baseline = replace(
+        baseline,
+        account=replace(baseline.account, total_value=4005.05, cash_available=4005.05),
+        positions=(),
+    )
+    builder = ManualSizingContextBuilder(
+        account_query=_AccountBaselineQuery(baseline),
+        market_query=_MarketQuery(pl.DataFrame()),
+        canonical_data=canonical,
+    )
+    request = ManualSizingQuery(
+        account_id="paper-a",
+        strategy_id="strategy-a",
+        signal_date=signal.isoformat(),
+        intended_trade_date=trade.isoformat(),
+        instrument_ids=(iid,),
+        data_version_id=identity,
+    )
+    if not known_status:
+        with pytest.raises(AppProcessError, match="risk-warning"):
+            builder.build(request)
+        return
+    context = builder.build(request).contexts[iid]
+    assert context.reference_price == 10
+    assert context.intended_trade_date == trade.isoformat()
+    assert context.instrument_rules is not None
+    assert context.instrument_rules[2].transfer_fee_rate == 0.00001
+    intent = TradeIntent(
+        intent_id="next-day",
+        strategy_id="strategy-a",
+        signal_date=signal.isoformat(),
+        instrument_id=iid,
+        direction="buy",
+        target_weight=1,
+        current_weight=0,
+        delta_weight=1,
+    )
+    result = ManualSizingService().size_intent(intent, context)
+    assert (result.rounded_quantity, result.readiness) == (400, "ready")
+    assert result.cash_required == pytest.approx(4005.04)

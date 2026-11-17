@@ -1,6 +1,7 @@
 """Dated ETF secondary-market rules from explicit retained declarations (#758)."""
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import date
 from math import isfinite
 
@@ -28,6 +29,58 @@ _UNITS = {
     "settlement_cycle": "days",
     "price_limit_pct": "ratio",
 }
+
+
+def forward_etf_rules(
+    listing: CashEquityListing, *, facts: Sequence[Mapping[str, object]], day: str
+) -> _InstrumentRules:
+    """Require explicitly sourced forward fees and restrictions on the trade date."""
+    values: dict[str, object] = {}
+    for field, unit in {
+        "trading_restriction": "text",
+        "commission_rate": "ratio",
+        "min_commission": "currency",
+        "stamp_duty_rate": "ratio",
+        "transfer_fee_rate": "ratio",
+    }.items():
+        active = [
+            row
+            for row in facts
+            if row.get("field") == field
+            and str(row["effective_from"]) <= day
+            and (row.get("effective_to") is None or day < str(row["effective_to"]))
+        ]
+        if (
+            len(active) != 1
+            or not active[0].get("basis")
+            or active[0].get("unit") != unit
+        ):
+            raise ValueError(f"missing/ambiguous forward ETF rule: {field}")
+        values[field] = active[0]["value"]
+    if values.pop("trading_restriction") != "none":
+        raise ValueError("ETF trading restriction prevents forward sizing")
+    fees = {field: float(str(value)) for field, value in values.items()}
+    if any(not isfinite(value) or value < 0 for value in fees.values()):
+        raise ValueError("forward ETF fees must be finite and non-negative")
+    definition, trading, schedule = etf_rule_history(
+        listing,
+        facts=facts,
+        commission_rate=fees["commission_rate"],
+        start=day,
+        end=day,
+        trading_days=[day],
+    )[0]
+    return (
+        definition,
+        trading,
+        replace(
+            schedule,
+            commission_rate=fees["commission_rate"],
+            min_commission=fees["min_commission"],
+            stamp_duty_rate=fees["stamp_duty_rate"],
+            transfer_fee_rate=fees["transfer_fee_rate"],
+        ),
+    )
 
 
 def etf_rule_history(

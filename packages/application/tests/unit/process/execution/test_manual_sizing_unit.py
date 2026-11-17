@@ -1015,7 +1015,14 @@ def test_canonical_sizing_uses_published_close_and_limits(tmp_path, asset_class)
         test_strategy_slice_builder_unit as daily_support,
     )
 
-    _, canonical, _ = daily_support._published(tmp_path, asset_class=asset_class)
+    if asset_class == "etf":
+        from packages.application.tests.integration.test_published_paper_inputs import (
+            _publication,
+        )
+
+        canonical, _, _, _ = _publication(tmp_path)
+    else:
+        _, canonical, _ = daily_support._published(tmp_path, asset_class=asset_class)
     version = canonical.bind(scope_key=f"cn_{asset_class}").version_id
     iid = 1_000_001 if asset_class == "stock" else 2_000_001
     baseline = _baseline()
@@ -1115,3 +1122,88 @@ def test_sizing_preserves_dated_minimum_after_cash_and_risk_caps():
             "order_quantity_below_dated_minimum",
             "blocked",
         )
+
+
+def test_canonical_manual_sizing_requires_published_forward_fees(tmp_path):
+    from dataclasses import replace
+
+    from ditto_data.services.canonical_data import CanonicalDataset
+    from packages.application.tests.integration.test_published_paper_inputs import (
+        _publication,
+    )
+
+    canonical, _, datasets, inputs = _publication(tmp_path)
+    reference = datasets["etf_reference"]
+    frame = (
+        reference.frame.lazy()
+        .collect()
+        .with_columns(
+            pl.when(pl.col("field") == "min_commission")
+            .then(pl.lit("50"))
+            .otherwise(pl.col("value"))
+            .alias("value")
+        )
+    )
+    datasets["etf_reference"] = replace(reference, frame=frame)
+    identity = canonical.publish(datasets, inputs)
+    baseline = _baseline()
+    baseline = replace(
+        baseline,
+        account=replace(baseline.account, total_value=1010, cash_available=1010),
+        positions=(),
+    )
+    builder = manual_sizing.ManualSizingContextBuilder(
+        account_query=_AccountBaselineQuery(baseline),
+        market_query=_MarketQuery(pl.DataFrame()),
+        canonical_data=canonical,
+    )
+    query = ManualSizingQuery(
+        account_id="paper-a",
+        strategy_id="strategy-a",
+        signal_date="2026-01-13",
+        instrument_ids=(2_000_001,),
+        data_version_id=identity,
+    )
+    context = builder.build(query).contexts[2_000_001]
+    result = ManualSizingService().size(
+        _request(
+            instrument_id=2_000_001,
+            target_weight=1,
+            nav=1010,
+            cash_available=1010,
+            instrument_rules=context.instrument_rules,
+        )
+    )
+    assert result.rounded_quantity == 0
+    datasets["etf_reference"] = CanonicalDataset(
+        frame.filter(pl.col("field") != "commission_rate"),
+        reference.date_column,
+        reference.key_columns,
+        reference.time_semantics,
+    )
+    identity = canonical.publish(datasets, inputs)
+    with pytest.raises(ValueError, match="commission_rate"):
+        builder.build(replace(query, data_version_id=identity))
+
+
+def test_manual_sizing_cannot_assume_unused_daily_buy_allowance():
+    from dataclasses import replace
+
+    request = _request(
+        instrument_id=1, target_weight=0.6, nav=10_000_000, cash_available=10_000_000
+    )
+    definition, trading, fees = manual_sizing._instrument_rules(request)
+    request = replace(
+        request,
+        instrument_rules=(
+            definition,
+            replace(trading, max_daily_buy_quantity=500_000),
+            fees,
+        ),
+    )
+    result = ManualSizingService().size(request)
+    assert (result.rounded_quantity, result.reason, result.readiness) == (
+        0,
+        "daily_buy_limit_context_unavailable",
+        "blocked",
+    )
