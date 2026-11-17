@@ -64,8 +64,8 @@ class _HoldHalf:
         return frame.with_columns(pl.lit(0.5).alias("weight"))
 
 
-def _retain(client, root, frames):
-    snapshots = SQLiteProviderSnapshotStore(client, now=lambda: _RECEIPT)
+def _retain(client, root, frames, *, receipt=_RECEIPT):
+    snapshots = SQLiteProviderSnapshotStore(client, now=lambda: receipt)
     lifecycle = SQLitePartitionLifecycleStore(client)
     payloads = FilesystemProviderPayloadStore(root)
     for dataset, frame in frames.items():
@@ -87,7 +87,7 @@ def _retain(client, root, frames):
                 row_count=frame.height,
                 payload_uri=artifact.uri,
                 payload_retained=True,
-                created_at=_RECEIPT,
+                created_at=receipt,
                 schema_fingerprint=artifact.schema_fingerprint,
             )
         )
@@ -103,19 +103,19 @@ def _retain(client, root, frames):
                 payload_id=None,
                 complete_evidence_id=None,
                 error_code=None,
-                updated_at=_RECEIPT,
+                updated_at=receipt,
             )
         )
         lifecycle.advance_partition(
             snapshot.snapshot_id,
             PartitionLifecycleStatus.PAYLOAD_COMMITTED,
-            occurred_at=_RECEIPT,
+            occurred_at=receipt,
             evidence_id=f"payload:{artifact.checksum}:fixture:{snapshot.snapshot_id}",
         )
         lifecycle.advance_partition(
             snapshot.snapshot_id,
             PartitionLifecycleStatus.COMPLETE,
-            occurred_at=_RECEIPT,
+            occurred_at=receipt,
             evidence_id=snapshot.snapshot_id,
         )
     return SnapshotReadService(snapshots, payloads, lifecycle)
@@ -193,6 +193,23 @@ def _publish_corrected_prices(canonical, version_id):
     assert canonical.bind(scope_key="cn_stock").version_id == corrected_id != version_id
 
 
+def _assert_bad_execution_preserves_current(
+    prepare, request, client, root, canonical, version_id
+):
+    execution = canonical.read(
+        canonical.bind(version_id, scope_key="cn_stock"), "stock_execution"
+    )
+    assert execution["volume"].unique().to_list() == [100_000_000.0]
+    assert execution["amount"].unique().to_list() == [10_000_000_000.0]
+    bad_limits = _frames()["stock_limit"].with_columns(pl.lit(12.0).alias("up_limit"))
+    _retain(
+        client, root, {"stock_limit": bad_limits}, receipt=_RECEIPT + timedelta(days=1)
+    )
+    with pytest.raises(AppBuilderError, match="stock price band disagrees"):
+        prepare.run(request)
+    assert canonical.bind(scope_key="cn_stock").version_id == version_id
+
+
 @pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize(
@@ -233,15 +250,17 @@ def test_publication_real_trades_and_restart(tmp_path, historical, benchmark, re
                 code_version="a" * 40, environment_lock_hash="b" * 64
             ),
         )
-        version_id = prepare.run(
-            HistoryPreparationRequest(
-                "cn_stock",
-                "stock",
-                "2014-09-01",
-                "2014-10-24",
-                "2014-10-13",
-                benchmark={benchmark: InstrumentId(3000001)} if benchmark else None,
-            )
+        request = HistoryPreparationRequest(
+            "cn_stock",
+            "stock",
+            "2014-09-01",
+            "2014-10-24",
+            "2014-10-13",
+            benchmark={benchmark: InstrumentId(3000001)} if benchmark else None,
+        )
+        version_id = prepare.run(request)
+        _assert_bad_execution_preserves_current(
+            prepare, request, client, tmp_path, canonical, version_id
         )
         artifact_writer = SQLiteStrategyArtifactWriter(pool)
         artifact_writer.init_schema()
@@ -379,7 +398,7 @@ def test_published_industry_reaches_real_neutralization(tmp_path, industry):
         if industry != "absent":
             frames["industry_mapping"] = pl.DataFrame(
                 {
-                    "instrument_id": ["000001.SZ"] * 3,
+                    "instrument_id": ["000002.SZ"] * 3,
                     "industry_id": ["801010.SI", "801010.SI", "801020.SI"],
                     "industry_date": [date(2010, 1, 1)] * 2 + [date(2014, 10, 16)],
                     "effective_to": [None, date(2014, 10, 16), None],
@@ -399,6 +418,18 @@ def test_published_industry_reaches_real_neutralization(tmp_path, industry):
                     .with_columns(pl.lit(date(2014, 10, 16)).alias("knowledge_date"))
                     .tail(2)
                 )
+        if industry != "absent":
+            frames["industry_mapping"] = pl.concat(
+                [
+                    frames["industry_mapping"],
+                    frames["industry_mapping"]
+                    .head(1)
+                    .with_columns(
+                        pl.lit("000003.SZ").alias("instrument_id"),
+                        pl.lit("999999.SI").alias("industry_id"),
+                    ),
+                ]
+            )
         snapshots = _retain(client, tmp_path, frames)
         metadata = make_metadata("stock")
         metadata.universe.get_constituent_history.return_value = [
@@ -409,7 +440,8 @@ def test_published_industry_reaches_real_neutralization(tmp_path, industry):
             }
         ]
         metadata.instrument.get_ticker_aliases.return_value = [
-            ("000001.SZ", 1000001, True)
+            ("000001.SZ", 1000001, True),
+            ("000002.SZ", 1000001, False),
         ]
         canonical = CanonicalDataService(tmp_path / "canonical")
         prepare = PrepareCanonicalHistory(

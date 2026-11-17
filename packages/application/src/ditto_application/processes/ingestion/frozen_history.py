@@ -896,9 +896,10 @@ class FrozenHistoryProvider:
 
     def _freeze_classification(self, request: HistoryFreezeRequest) -> pl.DataFrame:
         """Keep first-level SW observations, including each known interval revision."""
+        scope = {**request.ticker_ids, **(request.alias_ticker_ids or {})}
         candidates = self._dataset_candidates(
             "industry_mapping",
-            request.ticker_ids,
+            scope,
             start=None,
             end=self.frozen_at.date().isoformat(),
         )
@@ -930,16 +931,13 @@ class FrozenHistoryProvider:
                     (pl.col("industry_level") == 1)
                     & (pl.col("classification_version") == "SW2021")
                     & (pl.col("source") == "sw")
-                    & pl.col("instrument_id").is_in(sorted(request.ticker_ids))
+                    & pl.col("instrument_id").is_in(sorted(scope))
                     & (pl.col("knowledge_date") <= date.fromisoformat(request.end))
                 )
                 .with_columns(
                     pl.col("instrument_id").alias("source_ticker"),
                     pl.col("instrument_id").replace_strict(
-                        {
-                            ticker: int(iid)
-                            for ticker, iid in request.ticker_ids.items()
-                        },
+                        {ticker: int(iid) for ticker, iid in scope.items()},
                         return_dtype=pl.Int64,
                     ),
                     pl.lit(snapshot.snapshot_id).alias("source_snapshot_id"),

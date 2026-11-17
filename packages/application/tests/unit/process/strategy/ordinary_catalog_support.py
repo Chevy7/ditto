@@ -189,6 +189,8 @@ def catalog_runtime_builder(
         ),
         f"{asset_class}_execution": CanonicalDataset(
             market.with_columns(
+                pl.col("volume") * 100,
+                pl.col("amount") * 1000,
                 pl.lit(False).alias("is_valuation_only"),
                 pl.col("trade_date").alias("valuation_date"),
             ),

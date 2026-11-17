@@ -20,10 +20,16 @@ from ditto_data.services.canonical_data import (
     PublicationInputs,
 )
 from ditto_data.services.metadata_service import MetadataService
+from ditto_execution.reality.ordinary_equity import cash_stock_board
 from ditto_kernel.identity import InstrumentId
 from pydantic import JsonValue
 
 from ditto_application.exceptions import AppBuilderError
+from ditto_application.processes.execution.ordinary_backtest import (
+    HistoricalRuleInputs,
+    build_ordinary_rules,
+    ordinary_market_transform,
+)
 from ditto_application.processes.ingestion.frozen_history import (
     FreezeScratchLayout,
     FrozenHistoryProvider,
@@ -186,9 +192,10 @@ class PrepareCanonicalHistory:
             )
         )
         provider.freeze_cash_dividends(start=request.start, end=request.end)
+        etf_reference = None
         if request.asset_class == "etf":
             provider.freeze_share_conversions(start=request.start, end=request.end)
-            provider.freeze_etf_reference()
+            etf_reference = provider.freeze_etf_reference()
         execution = provider.get_bars(
             BarQuery(
                 instruments=tuple(ticker_ids),
@@ -197,18 +204,29 @@ class PrepareCanonicalHistory:
                 with_execution_state=True,
             )
         )
-        expected = (
-            daily_participation(
-                provider.roster,
-                provider.get_schedule(request.trading_from, request.end)[
-                    "trade_date"
-                ].to_list(),
-                warmup_days=0,
-                knowledge_lag_days=0,
-            )
-            .filter(pl.col("requires_quote"))
-            .select("instrument_id", pl.col("trade_date").str.to_date())
+        trading_days = provider.get_schedule(request.start, request.end)[
+            "trade_date"
+        ].to_list()
+        participation = daily_participation(
+            provider.roster,
+            trading_days,
+            warmup_days=0,
+            knowledge_lag_days=0,
+            ipo_covered_ids=frozenset(
+                int(str(row["instrument_id"]))
+                for row in provider.roster
+                if (
+                    etf_reference is not None
+                    and int(str(row["instrument_id"])) in etf_reference["instrument_id"]
+                )
+                or cash_stock_board(
+                    str(row["asset_class"]), str(row["exchange"]), str(row["ticker"])
+                )
+            ),
         )
+        expected = participation.filter(
+            pl.col("requires_quote") & (pl.col("trade_date") >= request.trading_from)
+        ).select("instrument_id", pl.col("trade_date").str.to_date())
         missing = expected.join(
             execution.select("instrument_id", "trade_date"),
             on=["instrument_id", "trade_date"],
@@ -220,4 +238,23 @@ class PrepareCanonicalHistory:
                 + f"{missing.head(5).to_dicts()}"
             )
 
-        return execution
+        rules = build_ordinary_rules(
+            self._metadata,
+            [int(iid) for iid in ticker_ids.values()],
+            asset_class=request.asset_class,
+            commission_rate=0,
+            period=(request.trading_from, request.end),
+            historical_inputs=HistoricalRuleInputs(
+                provider.roster,
+                trading_days,
+                execution if request.asset_class == "stock" else None,
+                etf_reference,
+            ),
+        )
+        return ordinary_market_transform(
+            rules,
+            start_date=request.trading_from,
+            participation=participation,
+            cash_dividends=provider.cash_dividends,
+            share_conversions=provider.share_conversions,
+        )(execution)

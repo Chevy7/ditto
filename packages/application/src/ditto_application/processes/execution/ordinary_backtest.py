@@ -204,15 +204,13 @@ def ordinary_market_transform(
     share_conversions: tuple[ShareConversion, ...] = (),
 ) -> Callable[[pl.DataFrame], pl.DataFrame]:
     """Use real status/limits for stocks and the verified ETF limit formula."""
-    execution_dates = (
-        set(
-            participation.filter(pl.col("execution_available"))
-            .select("instrument_id", "trade_date")
-            .iter_rows()
-        )
-        if participation is not None
-        else None
-    )
+    dividends = {
+        (int(e.instrument_id), e.ex_date.isoformat()): e for e in cash_dividends
+    }
+    conversions = {
+        (int(e.instrument_id), e.effective_date.isoformat()): e
+        for e in share_conversions
+    }
 
     def transform(frame: pl.DataFrame) -> pl.DataFrame:
         if frame.is_empty():
@@ -221,68 +219,64 @@ def ordinary_market_transform(
             pl.col("adj_factor").shift(1).over("instrument_id").alias("_previous_adj"),
             pl.col("close").shift(1).over("instrument_id").alias("_previous_close"),
         )
-        rows = ordered.to_dicts()
-        for row in rows:
-            iid = InstrumentId(int(row["instrument_id"]))
-            day = str(row["trade_date"])
-            try:
-                available = (
-                    execution_dates is None or (int(iid), day) in execution_dates
-                )
+        if participation is not None:
+            ordered = ordered.join(
+                participation.select(
+                    "instrument_id",
+                    pl.col("trade_date").cast(ordered.schema["trade_date"]),
+                    pl.col("execution_available").alias("_execution_available"),
+                ),
+                on=["instrument_id", "trade_date"],
+                how="left",
+                validate="1:1",
+            )
+        else:
+            ordered = ordered.with_columns(pl.lit(True).alias("_execution_available"))
+        parts: list[pl.DataFrame] = []
+        # ponytail: bounded scalar domain validation; vectorize only if publication
+        # profiles justify replacing the shared corporate-action and tick rules.
+        for batch in ordered.iter_slices(n_rows=50_000):
+            rows = batch.to_dicts()
+            for row in rows:
+                iid = InstrumentId(int(row["instrument_id"]))
+                day = str(row["trade_date"])
+                available = row.pop("_execution_available")
                 if day >= start_date and available:
-                    conversion = next(
-                        (
-                            declared
-                            for declared in share_conversions
-                            if declared.instrument_id == iid
-                            and declared.effective_date.isoformat() == day
-                        ),
-                        None,
-                    )
-                    row.update(
-                        ordinary_execution_fields(
-                            row,
-                            provider.get_rules(day, [iid])[iid],
-                            start_date=start_date,
-                            share_ratio=next(
-                                (
-                                    e.share_ratio
-                                    for e in cash_dividends
-                                    if e.instrument_id == iid
-                                    and e.ex_date.isoformat() == day
-                                ),
-                                0.0,
-                            ),
-                            cash_dividend=next(
-                                (
-                                    e.gross_per_share
-                                    for e in cash_dividends
-                                    if e.instrument_id == iid
-                                    and e.ex_date.isoformat() == day
-                                ),
-                                None,
-                            ),
-                            conversion_ratio=conversion.ratio
-                            if conversion is not None
-                            else 0.0,
-                            factor_drift_quanta=(
-                                conversion.factor_drift_quanta
-                                if conversion is not None
-                                else 0
-                            ),
+                    conversion = conversions.get((int(iid), day))
+                    dividend = dividends.get((int(iid), day))
+                    rules = provider.get_rules(day, [iid]).get(iid)
+                    if rules is None:
+                        raise AppBuilderError(f"missing execution rules: {iid} {day}")
+                    try:
+                        row.update(
+                            ordinary_execution_fields(
+                                row,
+                                rules,
+                                start_date=start_date,
+                                share_ratio=dividend.share_ratio if dividend else 0.0,
+                                cash_dividend=dividend.gross_per_share
+                                if dividend
+                                else None,
+                                conversion_ratio=conversion.ratio
+                                if conversion
+                                else 0.0,
+                                factor_drift_quanta=conversion.factor_drift_quanta
+                                if conversion
+                                else 0,
+                            )
                         )
+                    except ValueError as exc:
+                        raise AppBuilderError(str(exc)) from exc
+                row.pop("_previous_adj")
+                row.pop("_previous_close")
+                if row.get("source") != "tushare":
+                    raise AppBuilderError(
+                        f"unknown execution volume/amount units: {iid} {day}"
                     )
-            except ValueError as exc:
-                raise AppBuilderError(str(exc)) from exc
-            row.pop("_previous_adj")
-            row.pop("_previous_close")
-            if row.get("source") != "tushare":
-                raise AppBuilderError(
-                    f"unknown execution volume/amount units: {iid} {day}"
-                )
-            # Tushare daily/fund_daily: volume is lots, amount is CNY thousands.
-            row["volume"] *= 100
-            row["amount"] *= 1000
-        return pl.DataFrame(rows)
+                # Tushare daily/fund_daily: volume is lots, amount is CNY thousands.
+                row["volume"] *= 100
+                row["amount"] *= 1000
+            parts.append(pl.DataFrame(rows))
+        return pl.concat(parts, how="diagonal_relaxed")
 
     return transform

@@ -77,12 +77,6 @@ from ditto_application.builders._resolution import (
     ResolutionResult,
 )
 from ditto_application.builders.exit_valuation import exit_held_valuation_notes
-from ditto_application.builders.ordinary_backtest import (
-    HistoricalRuleInputs,
-    build_ordinary_rules,
-    ordinary_market_transform,
-    ordinary_rule_description,
-)
 from ditto_application.builders.runtime_builder import (
     PublishedStrategyRuntime,
     StrategyRuntimeBuilder,
@@ -103,6 +97,11 @@ from ditto_application.processes.execution.backtest_process import (
 )
 from ditto_application.processes.execution.factor_bridge import CompiledExpressions
 from ditto_application.processes.execution.fee_override import build_slippage_model
+from ditto_application.processes.execution.ordinary_backtest import (
+    HistoricalRuleInputs,
+    build_ordinary_rules,
+    ordinary_rule_description,
+)
 from ditto_application.processes.execution.strategy_input import StrategyInputAssembler
 from ditto_application.processes.execution.strategy_run_process import (
     StrategyRunService,
@@ -1146,13 +1145,6 @@ class BacktestRuntimeBuilder:
             fundamental=fundamental_snapshot_fn,
             classification=classification_snapshot_fn,
             require_source_snapshot_lineage=True,
-            market=ordinary_market_transform(
-                rule_provider,
-                start_date=config.start_date,
-                participation=participation,
-                cash_dividends=historical_provider.cash_dividends,
-                share_conversions=historical_provider.share_conversions,
-            ),
             participation=participation,
             requirements=FeedInputRequirements(
                 start_date=config.start_date,

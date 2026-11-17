@@ -1088,7 +1088,9 @@ def test_declared_drift_reaches_the_execution_factor_guard():
     使用 159901.SZ 2021-04-12 留存真实数字：fund_adj 1.0307→2.0612（与 ×2
     差 2 个四位量子），bars 04-09 close 7.411 → 04-12 pre_close 3.706。
     """
-    from ditto_application.builders.ordinary_backtest import ordinary_market_transform
+    from ditto_application.processes.execution.ordinary_backtest import (
+        ordinary_market_transform,
+    )
     from ditto_execution.reality.ordinary_equity import CashEquityListing
     from ditto_execution.reality.ordinary_etf import etf_rule_history
     from ditto_execution.rules import InMemoryRuleProvider
