@@ -278,18 +278,18 @@ class TestAppProviderDerivedWiring:
         assert isinstance(facade, DerivedQueryFacade)
         container.close()
 
-    def test_materialization_orchestrator_has_universe_provider(
+    def test_materialization_uses_published_membership_instead_of_mutable_universe(
         self,
         monkeypatch,
         tmp_path,
     ) -> None:
-        """DerivedMaterializationOrchestrator should receive UniverseProvider via DI."""
+        """Canonical scope owns dated membership; live metadata is not injected."""
         monkeypatch.setenv("ENVIRONMENT", "testing")
         monkeypatch.setenv("DITTO_STATE_ROOT", tmp_path.as_posix())
         container = _make_full_container()
 
         orchestrator = container.get(DerivedMaterializationOrchestrator)
-        assert orchestrator._universe_provider is not None
+        assert not hasattr(orchestrator, "_universe_provider")
 
     def test_materialization_orchestrator_has_artifact_reader(
         self,

@@ -27,9 +27,10 @@ def compile_cross_section(
     raw_arguments: tuple[ExpressionNode, ...],
     source: str,
     time_keys: list[str],
+    eligible: pl.Expr | None = None,
 ) -> pl.Expr | None:
     if name == "cs_rank":
-        return _compile_cs_rank(arguments[0], time_keys)
+        return _compile_cs_rank(arguments[0], time_keys, eligible)
     if name == "cs_scale":
         denominator = arguments[0].abs().sum().over(time_keys)
         return pl.when(denominator == 0).then(0.0).otherwise(arguments[0] / denominator)
@@ -44,7 +45,9 @@ def compile_cross_section(
     return None
 
 
-def _compile_cs_rank(argument: pl.Expr, time_keys: list[str]) -> pl.Expr:
+def _compile_cs_rank(
+    argument: pl.Expr, time_keys: list[str], eligible: pl.Expr | None = None
+) -> pl.Expr:
     """
     Rank values within each time grain without nesting window expressions.
 
@@ -74,7 +77,11 @@ def _compile_cs_rank(argument: pl.Expr, time_keys: list[str]) -> pl.Expr:
     group_start = group_key.rank(method="min").cast(pl.Float64)
     global_rank = ranked_key.rank(method="ordinal").cast(pl.Float64)
     within_group_rank = global_rank - group_start + 1.0
-    group_size = pl.len().over(time_keys).cast(pl.Float64)
+    group_size = (
+        (eligible.sum() if eligible is not None else pl.len())
+        .over(time_keys)
+        .cast(pl.Float64)
+    )
     return within_group_rank / group_size
 
 
@@ -112,9 +119,14 @@ def compile_grouped_cross_section(
     *,
     name: str,
     arguments: tuple[pl.Expr, ...],
+    eligible: pl.Expr | None = None,
 ) -> pl.Expr | None:
     if name == "group_rank":
-        group_size = pl.len().over(arguments[1]).cast(pl.Float64)
+        group_size = (
+            (eligible.sum() if eligible is not None else pl.len())
+            .over(arguments[1])
+            .cast(pl.Float64)
+        )
         return (
             arguments[0].rank(method="ordinal").over(arguments[1]).cast(pl.Float64)
             / group_size

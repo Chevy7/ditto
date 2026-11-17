@@ -16,7 +16,7 @@ from ditto_analysis.experiments.campaign_persistence import (
 )
 from ditto_analysis.research.artifact_service import ResearchArtifactService
 from ditto_analysis.research.catalog_service import ResearchCatalogService
-from ditto_data.catalog import DataCatalogReader, DataCatalogWriter
+from ditto_data.catalog import DataCatalogWriter
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshotReader,
     ProviderSnapshotWriter,
@@ -133,9 +133,6 @@ from ditto_application.processes.materialization.orchestrator import (
     MaterializationRuntimePorts,
     RuntimeDerivedInputProvider,
 )
-from ditto_application.processes.materialization.source_snapshot_resolver import (
-    CatalogSourceSnapshotResolver,
-)
 from ditto_application.processes.quality import (
     PriceCoverageAuditService,
     QualityBatchCoordinator,
@@ -156,15 +153,6 @@ from ditto_application.queries.research_certification import (
 from ditto_application.queries.run import RunReadModel
 from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 from ditto_application.settings import TradingSettings
-
-
-@dataclass(frozen=True)
-class _MaterializationGovernancePorts:
-    """Optional governance collaborators for materialization runtime wiring."""
-
-    source_snapshot_resolver: CatalogSourceSnapshotResolver
-    universe_provider: MetadataService
-    lineage_recorder: DataLineageRecorder
 
 
 @dataclass(frozen=True)
@@ -459,22 +447,14 @@ class AppProcessProvider(Provider):
     def derived_input_provider(
         self,
         derived_catalog_service: DerivedCatalogService,
-        market_service: MarketService,
+        canonical: CanonicalDataService,
         settings: DataStoreSettings,
-        data_catalog_reader: DataCatalogReader,
-        snapshots: ProviderSnapshotReader,
-        partitions: PartitionLifecycleReader,
-        metadata_service: MetadataService,
     ) -> RuntimeDerivedInputProvider:
-        """衍生因子运行时输入提供器."""
+        """Bind derived inputs to the exact completed canonical publication."""
         return RuntimeDerivedInputProvider(
+            canonical=canonical,
             catalog_service=derived_catalog_service,
-            market_service=market_service,
             artifact_root=Path(settings.data_root),
-            data_catalog_reader=data_catalog_reader,
-            snapshots=snapshots,
-            lifecycle=partitions,
-            catalog_coverage_dates_provider=metadata_service.list_trading_days,
         )
 
     @provide
@@ -486,43 +466,13 @@ class AppProcessProvider(Provider):
         return ArtifactPersistenceService(artifact_root=Path(settings.data_root))
 
     @provide
-    def catalog_source_snapshot_resolver(
-        self,
-        data_catalog_reader: DataCatalogReader,
-        snapshots: ProviderSnapshotReader,
-        partitions: PartitionLifecycleReader,
-        metadata_service: MetadataService,
-    ) -> CatalogSourceSnapshotResolver:
-        """从完成快照事实解析物化输入来源."""
-        return CatalogSourceSnapshotResolver(
-            data_catalog_reader=data_catalog_reader,
-            snapshots=snapshots,
-            lifecycle=partitions,
-            catalog_coverage_dates_provider=metadata_service.list_trading_days,
-        )
-
-    @provide
-    def materialization_governance_ports(
-        self,
-        source_snapshot_resolver: CatalogSourceSnapshotResolver,
-        metadata_service: MetadataService,
-        lineage_recorder: DataLineageRecorder,
-    ) -> _MaterializationGovernancePorts:
-        """衍生物化治理侧运行时 collaborators."""
-        return _MaterializationGovernancePorts(
-            source_snapshot_resolver=source_snapshot_resolver,
-            universe_provider=metadata_service,
-            lineage_recorder=lineage_recorder,
-        )
-
-    @provide
     def materialization_runtime_ports(
         self,
         derived_catalog_service: DerivedCatalogService,
         compile_cache_service: SQLiteCompileCache,
         artifact_writer: ArtifactPersistenceService,
         derived_input_provider: RuntimeDerivedInputProvider,
-        governance_ports: _MaterializationGovernancePorts,
+        lineage_recorder: DataLineageRecorder,
         settings: DataStoreSettings,
     ) -> MaterializationRuntimePorts:
         """组装衍生物化编排器运行时 ports."""
@@ -531,13 +481,11 @@ class AppProcessProvider(Provider):
             compile_cache_service=compile_cache_service,
             artifact_writer=artifact_writer,
             input_provider=derived_input_provider,
-            source_snapshot_resolver=governance_ports.source_snapshot_resolver,
-            universe_provider=governance_ports.universe_provider,
             artifact_reader=DerivedArtifactReader(
                 catalog_service=derived_catalog_service,
                 artifact_root=Path(settings.data_root),
             ),
-            lineage_recorder=governance_ports.lineage_recorder,
+            lineage_recorder=lineage_recorder,
         )
 
     @provide

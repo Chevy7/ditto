@@ -238,6 +238,7 @@ class TestEodFlowNonTradingDay:
             source="tushare",
             strategy_id="alpha",
             account_id="paper",
+            materialization_data_version_id="1" * 64,
         )
 
         assert result is expected
@@ -252,6 +253,7 @@ class TestEodFlowNonTradingDay:
             "strategy_id": "alpha",
             "account_id": "paper",
             "allow_experimental_data": False,
+            "materialization_data_version_id": "1" * 64,
         }
         dependencies = call.kwargs["dependencies"]
         assert dependencies.check_trading_day is check_trading_day

@@ -14,51 +14,12 @@ from ditto_features.materialization.dependency_registry import (
 from ditto_application.processes.materialization.types import MissingDependencyError
 
 __all__ = [
-    "apply_cs_amplification",
     "classify_dependencies",
     "join_frames",
     "prepare_derived_frame",
     "prepare_market_frame",
     "resolve_adj_type",
 ]
-
-
-# ===========================================================================
-# Cross-section amplification
-# ===========================================================================
-
-
-def apply_cs_amplification(
-    *,
-    frame: pl.DataFrame,
-    instrument_ids: list[int],
-    time_keys: tuple[str, ...] = ("trade_date",),
-    entity_keys: tuple[str, ...] = ("instrument_id",),
-) -> pl.DataFrame:
-    """
-    Expand a materialized frame to full cross-section coverage.
-
-    Creates a cartesian product of all observed dates (from *time_keys*)
-    with every instrument in *instrument_ids*, then left-joins the original
-    frame so that missing (date, instrument) pairs appear as null rows.
-
-    This is required for CS factors where the output is only meaningful
-    when every instrument is present for each date.
-    """
-    if frame.is_empty() or not instrument_ids:
-        return frame
-    key_columns = list(entity_keys) + list(time_keys)
-    extra_cols = ["availability_time"] if "availability_time" in frame.columns else []
-    unique_dates = frame.select(pl.col(time_keys[0]).unique().sort()).to_series()
-    cross = unique_dates.to_frame(time_keys[0]).join(
-        pl.DataFrame({entity_keys[0]: instrument_ids}),
-        how="cross",
-    )
-    return cross.join(
-        frame.select([*key_columns, "value", *extra_cols]),
-        on=key_columns,
-        how="left",
-    )
 
 
 # ===========================================================================
@@ -113,8 +74,9 @@ def prepare_market_frame(
         (*join_keys, availability_column, *sorted(value_columns))
     )
     prepared = frame.select(selected_columns)
-    return prepared.with_columns(
-        pl.col(availability_column).alias("availability_time__0")
+    return prepared.select(
+        *_dedupe_columns((*join_keys, *sorted(value_columns))),
+        pl.col(availability_column).alias("availability_time__0"),
     )
 
 

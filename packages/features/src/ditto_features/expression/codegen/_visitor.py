@@ -37,6 +37,7 @@ class _CodegenContext:
     source: str
     entity_keys: list[str]
     time_keys: list[str]
+    membership_column: str | None = None
 
 
 _BINARY_OPERATORS: dict[str, BinaryOperation] = {
@@ -60,12 +61,14 @@ def compile_expression(
     spec: DerivedSpec,
     *,
     source: str,
+    membership_column: str | None = None,
 ) -> pl.Expr:
     """Compile an AST into a Polars expression."""
     context = _CodegenContext(
         source=source,
         entity_keys=list(spec.entity_keys),
         time_keys=list(spec.effective_time_keys),
+        membership_column=membership_column,
     )
     return _build_expression(expression, context)
 
@@ -154,14 +157,14 @@ def _compile_call_node(node: CallNode, context: _CodegenContext) -> pl.Expr:
     compiled_args = tuple(
         _build_expression(argument, context) for argument in node.arguments
     )
+    eligible = pl.col(context.membership_column) if context.membership_column else None
     return compile_call(
-        name=node.name,
+        node=node,
         arguments=compiled_args,
-        raw_arguments=node.arguments,
+        eligible=eligible,
         entity_keys=context.entity_keys,
         time_keys=context.time_keys,
         source=context.source,
-        span=node.span,
     )
 
 

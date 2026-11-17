@@ -268,10 +268,11 @@ def _track_compile_calls(service: SQLiteCompileCache) -> Any:
         spec: DerivedSpec,
         *,
         ast: object = None,
+        membership_column: str | None = None,
     ) -> CompiledDerivedExpression:
         del ast
         call_count[0] += 1
-        return original_compile(spec)
+        return original_compile(spec, membership_column=membership_column)
 
     service._compiler.compile = _counting_compile
 

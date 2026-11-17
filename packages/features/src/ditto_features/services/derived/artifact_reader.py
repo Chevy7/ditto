@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime, time
 from enum import StrEnum
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from typing import Literal, Protocol, cast, overload
+from zoneinfo import ZoneInfo
 
 import orjson
 import polars as pl
+from ditto_platform.foundation.json_types import JsonDict
 from ditto_platform.foundation.util.io import sha256_file
 
 from ditto_features.errors import (
@@ -164,25 +168,37 @@ class DerivedArtifactReader:
         Returns ``None`` when the run metadata file or its publication block
         does not exist (e.g. runs predating the straight-line publication).
         """
-        spec_record = self._require_catalog_entry(derived_id, version)
-        metadata_path = run_metadata_path(
+        manifest = self.read_run_manifest(derived_id, version, run_id)
+        return str(manifest["manifest_hash"]) if manifest is not None else None
+
+    def read_run_manifest(
+        self, derived_id: str, version: int, run_id: str
+    ) -> JsonDict | None:
+        """Verify the complete input identity in the immutable run metadata."""
+        spec = self._require_catalog_entry(derived_id, version)
+        path = run_metadata_path(
             self._artifact_root,
-            profile=spec_record.materialization_profile,
+            profile=spec.materialization_profile,
             derived_id=derived_id,
             version=version,
             run_id=run_id,
         )
-        if not metadata_path.exists():
+        if not path.exists():
             return None
-        decoded: object = orjson.loads(metadata_path.read_bytes())
-        if type(decoded) is not dict:
-            return None
-        payload = cast("dict[str, object]", decoded)
-        publication = payload.get("publication")
-        if type(publication) is not dict:
-            return None
-        manifest_hash = cast("dict[str, object]", publication).get("manifest_hash")
-        return manifest_hash if type(manifest_hash) is str else None
+        payload = orjson.loads(path.read_bytes())
+        publication = payload.get("publication", {})
+        manifest = publication.get("compatibility_manifest")
+        if not isinstance(manifest, dict):
+            raise ValueError("derived run compatibility manifest is missing")
+        manifest = cast(JsonDict, manifest)
+        claimed = manifest.get("manifest_hash")
+        unsigned = {
+            key: value for key, value in manifest.items() if key != "manifest_hash"
+        }
+        actual = sha256(orjson.dumps(unsigned, option=orjson.OPT_SORT_KEYS)).hexdigest()
+        if claimed != actual or publication.get("manifest_hash") != actual:
+            raise ValueError("derived run manifest integrity mismatch")
+        return manifest
 
     def read_run_frame(
         self, derived_id: str, version: int, run_id: str
@@ -197,14 +213,15 @@ class DerivedArtifactReader:
         frames: list[pl.DataFrame] = []
         for partition in partitions:
             path = self._artifact_root / partition.partition_path
-            if not path.is_file() or sha256_file(path) != partition.checksum:
+            payload = path.read_bytes() if path.is_file() else None
+            if payload is None or sha256(payload).hexdigest() != partition.checksum:
                 raise DerivedIntegrityError(
                     derived_id=derived_id,
                     version=version,
                     partition_key=partition.partition_key,
                     reason="retained run partition missing or checksum drift",
                 )
-            frames.append(pl.read_parquet(path))
+            frames.append(pl.read_parquet(BytesIO(payload)))
         return pl.concat(frames, how="diagonal_relaxed") if frames else pl.DataFrame()
 
     # ------------------------------------------------------------------
@@ -360,7 +377,17 @@ class DerivedArtifactReader:
         if end is not None:
             frame = frame.filter(pl.col(time_key) <= _bound(end))
         if as_of is not None:
-            frame = frame.filter(pl.col(time_key) <= _bound(as_of))
+            cutoff = _knowledge_cutoff(as_of)
+            availability = _pit_availability(frame.collect_schema())
+            frame = frame.filter(
+                (
+                    pl.col(time_key)
+                    <= _bound(
+                        cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
+                    )
+                )
+                & (availability.dt.convert_time_zone("UTC") <= cutoff.astimezone(UTC))
+            )
         return frame
 
     def _time_key(self, derived_id: str, version: int) -> str:
@@ -573,3 +600,28 @@ def _scan_with_schema_evolution(parquet_paths: list[Path]) -> pl.LazyFrame:
         return pl.scan_parquet(str(parquet_paths[0]))
     lfs = [pl.scan_parquet(str(p)) for p in parquet_paths]
     return pl.concat(lfs, how="diagonal_relaxed")
+
+
+def _knowledge_cutoff(value: str) -> datetime:
+    """A date denotes local end of day; an instant must carry its timezone."""
+    if "T" not in value and " " not in value:
+        return datetime.combine(
+            date.fromisoformat(value), time.max, tzinfo=ZoneInfo("Asia/Shanghai")
+        )
+    instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if instant.utcoffset() is None:
+        raise ValueError("derived as_of requires an aware timestamp")
+    return instant
+
+
+def _pit_availability(schema: pl.Schema) -> pl.Expr:
+    """Require an explicit knowledge clock on every point-in-time read."""
+    if "availability_time" not in schema:
+        raise ValueError("derived PIT read requires availability_time")
+    availability = pl.col("availability_time")
+    dtype = schema["availability_time"]
+    if dtype == pl.Date:
+        return availability.cast(pl.Datetime).dt.replace_time_zone("Asia/Shanghai")
+    if not isinstance(dtype, pl.Datetime) or dtype.time_zone is None:
+        raise ValueError("derived availability_time requires an aware timestamp")
+    return availability

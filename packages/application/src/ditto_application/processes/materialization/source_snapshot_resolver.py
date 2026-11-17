@@ -2,32 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 from hashlib import sha256
-from typing import Protocol
 
 import orjson
-from ditto_data.catalog import DataCatalogReader
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
-from ditto_features.materialization.dependency_registry import (
-    dependency_contracts,
-)
-
-from ditto_application.processes.materialization.catalog_dependency_validation import (
-    validate_dependency_catalog_compatibility,
-)
-from ditto_application.processes.materialization.types import InputContext
-
-__all__ = [
-    "CatalogCoverageDatesProvider",
-    "CatalogSourceSnapshotResolver",
-    "SourceSnapshotProvenance",
-    "SourceSnapshotResolver",
-]
-
-type CatalogCoverageDatesProvider = Callable[[str, str], Iterable[str]]
 
 
 @dataclass(frozen=True)
@@ -45,55 +24,6 @@ class SourceSnapshotProvenance:
             source_snapshot_id=_aggregate_snapshot_id(normalized),
             source_snapshot_ids=normalized,
         )
-
-
-class SourceSnapshotResolver(Protocol):
-    """Resolve source snapshot provenance for one materialization input context."""
-
-    def resolve(self, context: InputContext) -> SourceSnapshotProvenance:
-        """Return the source snapshots selected for the materialization inputs."""
-        ...
-
-
-class CatalogSourceSnapshotResolver:
-    """Resolve selected source snapshots from completed snapshot coverage facts."""
-
-    def __init__(
-        self,
-        *,
-        data_catalog_reader: DataCatalogReader,
-        snapshots: ProviderSnapshotReader,
-        lifecycle: PartitionLifecycleReader,
-        catalog_coverage_dates_provider: CatalogCoverageDatesProvider | None = None,
-    ) -> None:
-        self._data_catalog_reader = data_catalog_reader
-        self._snapshots = snapshots
-        self._lifecycle = lifecycle
-        self._catalog_coverage_dates_provider = catalog_coverage_dates_provider
-
-    def resolve(self, context: InputContext) -> SourceSnapshotProvenance:
-        """Return snapshot-fact provenance for *context*."""
-        plan = context.plan
-        required_dates = self._catalog_required_dates(
-            start=str(plan.compute_start),
-            end=str(plan.compute_end),
-        )
-        report = validate_dependency_catalog_compatibility(
-            contracts=dependency_contracts(context.dependencies),
-            catalog_reader=self._data_catalog_reader,
-            snapshots=self._snapshots,
-            lifecycle=self._lifecycle,
-            required_dates=required_dates,
-            expected_source_snapshot_id=context.request.source_snapshot_id,
-        )
-        if report.source_snapshot_ids:
-            return SourceSnapshotProvenance.from_ids(report.source_snapshot_ids)
-        return SourceSnapshotProvenance.from_ids((context.request.source_snapshot_id,))
-
-    def _catalog_required_dates(self, *, start: str, end: str) -> tuple[str, ...]:
-        if self._catalog_coverage_dates_provider is None:
-            return ()
-        return tuple(self._catalog_coverage_dates_provider(start, end))
 
 
 def _normalize_snapshot_ids(snapshot_ids: Iterable[str | None]) -> tuple[str, ...]:

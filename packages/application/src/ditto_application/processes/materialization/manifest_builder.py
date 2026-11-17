@@ -29,11 +29,12 @@ __all__ = ["build_manifest_record"]
 def build_manifest_record(
     *,
     spec: DerivedSpec,
-    version: int,
     compile_identity: CompileIdentity,
     source_snapshot_id: str | None = None,
     source_snapshot_ids: tuple[str, ...] = (),
     knowledge_cutoff: str | None = None,
+    data_version_id: str | None = None,
+    data_limitations: tuple[str, ...] = (),
 ) -> CompatibilityManifestRecord:
     """Build a persisted manifest record for publication safety."""
     manifest = _build_manifest(
@@ -42,13 +43,15 @@ def build_manifest_record(
         source_snapshot_id=source_snapshot_id,
         source_snapshot_ids=source_snapshot_ids,
         knowledge_cutoff=knowledge_cutoff,
+        data_version_id=data_version_id,
+        data_limitations=data_limitations,
     )
     manifest_hash = _manifest_hash(_manifest_payload(manifest))
     manifest = replace(manifest, manifest_hash=manifest_hash)
     payload = asdict(manifest)
     return CompatibilityManifestRecord(
         derived_id=spec.id,
-        version=version,
+        version=spec.version,
         manifest_hash=manifest_hash,
         payload=cast(JsonDict, payload),
         created_at=now_iso(),
@@ -62,6 +65,8 @@ def _build_manifest(
     source_snapshot_id: str | None,
     source_snapshot_ids: tuple[str, ...],
     knowledge_cutoff: str | None,
+    data_version_id: str | None,
+    data_limitations: tuple[str, ...],
 ) -> CompatibilityManifest:
     return CompatibilityManifest(
         engine_codegen_version=compile_identity.engine_codegen_version,
@@ -76,6 +81,8 @@ def _build_manifest(
         source_snapshot_id=source_snapshot_id,
         source_snapshot_ids=source_snapshot_ids,
         knowledge_cutoff=knowledge_cutoff,
+        data_version_id=data_version_id,
+        data_limitations=data_limitations,
         universe=spec.universe_id or "full_market",
         python_version=platform.python_version(),
         platform=platform.platform(),

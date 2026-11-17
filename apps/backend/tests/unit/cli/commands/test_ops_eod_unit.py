@@ -28,6 +28,8 @@ def test_run_eod_outputs_structured_result(mocker) -> None:
             "s1",
             "--account-id",
             "paper",
+            "--factor-data-version-id",
+            "1" * 64,
         ],
     )
 
@@ -38,6 +40,7 @@ def test_run_eod_outputs_structured_result(mocker) -> None:
         strategy_id="s1",
         account_id="paper",
         allow_experimental_data=False,
+        materialization_data_version_id="1" * 64,
     )
     prefect_flow.assert_not_called()
 
@@ -68,6 +71,7 @@ def test_run_eod_requires_explicit_flag_for_experimental_dataset_access(mocker) 
         strategy_id="s1",
         account_id="paper",
         allow_experimental_data=True,
+        materialization_data_version_id=None,
     )
 
 

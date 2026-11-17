@@ -1,8 +1,8 @@
 """Integration tests for the derived materialize -> query -> rerun chain."""
 
 from contextlib import contextmanager
-from dataclasses import asdict, replace
-from datetime import UTC, date, datetime
+from dataclasses import asdict
+from datetime import date
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -16,13 +16,7 @@ from ditto_application.queries.research import ResearchDatasetQuery
 from ditto_apps.jobs.flows.materialization import daily_materialization_flow
 from ditto_apps.registry import ConfigProvider
 from ditto_apps.registry.contexts.bundle import MaterializationBundle
-from ditto_data.catalog import (
-    DataAssetRef,
-    DataCatalogEntry,
-    DataCatalogWriter,
-    DataSchemaFingerprint,
-)
-from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.source import DataSources
@@ -38,8 +32,8 @@ from ditto_features.services import (
     DerivedQueryService,
     DerivedSeriesQuery,
 )
-from packages.application.tests.unit.process.ingestion import (
-    snapshot_evidence_support as _evidence_support,
+from packages.application.tests.published_materialization_support import (
+    publish_market_inputs,
 )
 
 pytestmark = pytest.mark.serial
@@ -136,66 +130,15 @@ def _write_market_truth_layers(data_root: Path, *, close_values: list[float]) ->
     ).write_parquet(market_root / "status" / "2026.parquet")
 
 
-def _seed_market_catalog(
-    container,
-    *,
-    source_snapshot_id: str,
-) -> None:
-    """Register dataset-level schema truth plus completed coverage snapshots."""
-    columns = (
-        "instrument_id",
-        "trade_date",
-        "open",
-        "high",
-        "low",
-        "close",
-        "pre_close",
-        "volume",
-        "amount",
-    )
-    catalog = container.get(DataCatalogWriter)
-    catalog.upsert_asset(
-        DataCatalogEntry(
-            asset=DataAssetRef(
-                namespace="market",
-                dataset_id="stock_daily",
-                partition_keys=(),
+def _publish_market(container, data_root: Path) -> str:
+    return publish_market_inputs(
+        container.get(CanonicalDataService),
+        {
+            "stock_daily": pl.read_parquet(
+                data_root / "market/stock/bars/2026.parquet"
             ),
-            storage_uri="market/stock_daily/2026",
-            schema=DataSchemaFingerprint(
-                schema_hash="sha256:integration-stock-daily-v1",
-                row_count=2,
-                schema_version="market.stock_daily.v1",
-                columns=columns,
-            ),
-            source="tushare",
-            freshness_at=datetime(2026, 3, 12, tzinfo=UTC),
-            source_snapshot_id=source_snapshot_id,
-        )
+        },
     )
-    # #394:覆盖事实来自 completed provider snapshots。
-    from ditto_data.ingestion.partition_state_store import (
-        SQLitePartitionLifecycleStore,
-    )
-
-    with _evidence_support.evidence_stores() as fixtures:
-        stores = replace(
-            fixtures,
-            snapshots=container.get(SQLiteProviderSnapshotStore),
-            lifecycle=container.get(SQLitePartitionLifecycleStore),
-        )
-        for trade_date in ("2026-03-10", "2026-03-11"):
-            _evidence_support.commit_snapshot(
-                stores,
-                dataset="stock_daily",
-                request_start=trade_date,
-                request_end=trade_date,
-                checksum=f"{source_snapshot_id}:{trade_date}".ljust(32, "0")[:32],
-                row_count=1,
-                schema_version="market.stock_daily.v1",
-                namespace="market",
-                observed_at=datetime(2026, 3, 12, tzinfo=UTC),
-            )
 
 
 def _seed_trading_calendar(container) -> None:
@@ -269,10 +212,7 @@ class TestDerivedMaterializationQueryRepairIntegration:
         try:
             catalog_service = seed_container.get(DerivedCatalogService)
             _seed_trading_calendar(seed_container)
-            _seed_market_catalog(
-                seed_container,
-                source_snapshot_id="market:20260311-001",
-            )
+            original = _publish_market(seed_container, tmp_path)
             _seed_series_spec(
                 catalog_service,
                 derived_id="factor.alpha_repair",
@@ -292,6 +232,7 @@ class TestDerivedMaterializationQueryRepairIntegration:
             trade_date="2026-03-11",
             mode="full",
             derived_ids=["factor.alpha_repair"],
+            data_version_id=original,
         )
 
         before_container = _make_test_container()
@@ -307,10 +248,7 @@ class TestDerivedMaterializationQueryRepairIntegration:
             )
             # 上游修正：新 snapshot 身份（002）承载新的输入事实。
             _write_market_truth_layers(tmp_path, close_values=[10.0, 21.0])
-            _seed_market_catalog(
-                before_container,
-                source_snapshot_id="market:20260311-002",
-            )
+            corrected = _publish_market(before_container, tmp_path)
         finally:
             before_container.close()
 
@@ -320,6 +258,7 @@ class TestDerivedMaterializationQueryRepairIntegration:
             trade_date="2026-03-11",
             mode="full",
             derived_ids=["factor.alpha_repair"],
+            data_version_id=corrected,
         )
 
         verify_container = _make_test_container()

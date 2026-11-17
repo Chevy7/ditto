@@ -1,24 +1,23 @@
-"""Runtime input provider for production derived materialization."""
+"""Materialization inputs bound to one immutable canonical publication."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import polars as pl
-from ditto_data.catalog import DataCatalogReader
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
-from ditto_data.services.market_service import MarketService
-from ditto_features.materialization.dependency_registry import (
-    DependencyContract,
-    dependency_contracts,
+from ditto_data.services.canonical_data import (
+    BoundPublication,
+    CanonicalDataService,
+    CanonicalRead,
 )
-from ditto_features.services import DerivedArtifactReader, DerivedCatalogService
+from ditto_data.services.market_adjustment import adjust_retained_bars
+from ditto_data.services.market_types import AdjType
+from ditto_features.materialization.dependency_registry import dependency_contracts
+from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
+from ditto_features.services.derived_catalog_service import DerivedCatalogService
 
-from ditto_application.processes.materialization.catalog_dependency_validation import (
-    validate_dependency_catalog_compatibility,
-)
+from ditto_application.processes.ingestion.frozen_history import PublishedHistoryScope
 from ditto_application.processes.materialization.dependencies import (
     classify_dependencies,
     join_frames,
@@ -26,192 +25,241 @@ from ditto_application.processes.materialization.dependencies import (
     prepare_market_frame,
     resolve_adj_type,
 )
-from ditto_application.processes.materialization.types import InputContext
-
-__all__ = [
-    "CatalogCoverageDatesProvider",
-    "RuntimeDerivedInputProvider",
-]
-
-type CatalogCoverageDatesProvider = Callable[[str, str], Iterable[str]]
+from ditto_application.processes.materialization.source_snapshot_resolver import (
+    SourceSnapshotProvenance,
+)
+from ditto_application.processes.materialization.types import DerivedInput, InputContext
 
 
 class RuntimeDerivedInputProvider:
-    """Read runtime inputs from local market truth and upstream derived artifacts."""
+    """Return verified facts together with the identities actually read."""
 
     def __init__(
         self,
         *,
+        canonical: CanonicalDataService,
         catalog_service: DerivedCatalogService,
-        market_service: MarketService,
         artifact_root: Path,
-        data_catalog_reader: DataCatalogReader | None = None,
-        snapshots: ProviderSnapshotReader | None = None,
-        lifecycle: PartitionLifecycleReader | None = None,
-        catalog_coverage_dates_provider: CatalogCoverageDatesProvider | None = None,
     ) -> None:
+        self._canonical = canonical
+        self._catalog = catalog_service
         self._artifact_reader = DerivedArtifactReader(
             catalog_service=catalog_service,
             artifact_root=artifact_root,
         )
-        self._market_service = market_service
-        self._data_catalog_reader = data_catalog_reader
-        self._snapshots = snapshots
-        self._lifecycle = lifecycle
-        self._catalog_coverage_dates_provider = catalog_coverage_dates_provider
 
-    def load_input(self, context: InputContext) -> pl.DataFrame:
-        """Load one runtime input frame for the requested dependency set."""
-        spec = context.spec
-        plan = context.plan
-        join_keys = [*spec.entity_keys, *spec.effective_time_keys]
-
-        market_deps, etf_deps, derived_deps = classify_dependencies(
-            context.dependencies,
-        )
-        contracts_by_ref = {
-            contract.ref.ref: contract
-            for contract in dependency_contracts(context.dependencies)
-        }
-        start = str(plan.compute_start)
-        end = str(plan.compute_end)
-        if (
-            self._data_catalog_reader is not None
-            and self._snapshots is not None
-            and self._lifecycle is not None
+    def load_input(self, context: InputContext) -> DerivedInput:
+        """Bind once; never fall back to raw replay or mutable market partitions."""
+        bound, scope = self._bind(context)
+        end = date.fromisoformat(context.plan.compute_end)
+        market, etf, derived = classify_dependencies(context.dependencies)
+        if (market and scope.asset_class != "stock") or (
+            etf and scope.asset_class != "etf"
         ):
-            validate_dependency_catalog_compatibility(
-                contracts=contracts_by_ref.values(),
-                catalog_reader=self._data_catalog_reader,
-                snapshots=self._snapshots,
-                lifecycle=self._lifecycle,
-                required_dates=self._catalog_required_dates(start=start, end=end),
-                expected_source_snapshot_id=context.request.source_snapshot_id,
-            )
-        adj = resolve_adj_type(spec)
-
-        frames = list(
-            self._load_market_frames(
-                market_deps,
-                start,
-                end,
-                join_keys,
-                contracts_by_ref,
-            ),
+            raise ValueError("dependency asset class differs from canonical scope")
+        # ponytail: replay the complete published prefix for exact recursive state;
+        # trim only after a measured checkpoint implementation proves equivalence.
+        query = CanonicalRead(
+            start=scope.start,
+            end=end,
+            instrument_ids=tuple(sorted(set(scope.ticker_ids.values()))),
         )
-        frames.extend(
-            self._load_etf_frames(
-                etf_deps,
-                start,
-                end,
-                join_keys,
-                adj,
-                contracts_by_ref,
+        keys = [*context.spec.entity_keys, *context.spec.effective_time_keys]
+        frames: list[pl.DataFrame] = []
+        identities = [f"canonical:{bound.version_id}"]
+        for contract in dependency_contracts(context.dependencies):
+            raw = _with_availability(
+                self._canonical.read(bound, contract.catalog_dataset_id, query),
+                bound.manifest.inputs.source_cutoff,
             )
-        )
-        frames.extend(self._load_derived_frames(derived_deps, start, end, join_keys))
-
+            adj = AdjType(resolve_adj_type(context.spec))
+            if (
+                contract.catalog_dataset_id in {"stock_daily", "etf_daily"}
+                and adj != AdjType.NONE
+            ):
+                factors = _with_availability(
+                    self._canonical.read(
+                        bound,
+                        "adj_factor"
+                        if scope.asset_class == "stock"
+                        else "etf_adj_factor",
+                        query,
+                    ),
+                    bound.manifest.inputs.source_cutoff,
+                )
+                raw = adjust_retained_bars(raw, factors, adj=adj, asof=None)
+                # Adjustment anchors depend on the retained factor prefix too.
+                availability = factors.group_by("instrument_id").agg(
+                    pl.col("availability_time").max().alias("factor_available")
+                )
+                raw = raw.join(availability, on="instrument_id").with_columns(
+                    pl.max_horizontal("availability_time", "factor_available").alias(
+                        "availability_time"
+                    )
+                )
+            frames.append(
+                prepare_market_frame(
+                    raw,
+                    join_keys=keys,
+                    value_columns=set(contract.required_columns),
+                    availability_column="availability_time",
+                    contract=contract,
+                )
+            )
+        for derived_id in derived:
+            upstream, used = self._load_derived(
+                derived_id, bound.version_id, scope.start, end
+            )
+            identities.extend(used)
+            frames.append(
+                prepare_derived_frame(upstream, join_keys=keys, column_name=derived_id)
+            )
         if not frames:
-            raise NotImplementedError(
-                f"Phase 3 input backend not wired for derived_id={spec.id}"
+            raise ValueError("materialization has no published input dependencies")
+        frame = join_frames(frames, join_keys=keys)
+        if context.plan.requires_full_day:
+            frame = _dated_members(frame, scope)
+        provenance = SourceSnapshotProvenance.from_ids(identities)
+        loaded = DerivedInput(
+            frame=frame,
+            source_snapshot_id=provenance.source_snapshot_id,
+            source_snapshot_ids=provenance.source_snapshot_ids,
+            data_version_id=bound.version_id,
+            data_limitations=bound.manifest.inputs.limitations,
+            knowledge_cutoff=bound.manifest.inputs.source_cutoff.isoformat(),
+            history_start=scope.start.isoformat(),
+            history_end=scope.end.isoformat(),
+        )
+        self.assert_usable(loaded)
+        return loaded
+
+    def _bind(
+        self, context: InputContext
+    ) -> tuple[BoundPublication, PublishedHistoryScope]:
+        """Validate the requested identity and its semantic scope before any read."""
+        identity = context.request.source_snapshot_id
+        if identity is not None and not identity.startswith("canonical:"):
+            raise ValueError("materialization requires a canonical data version")
+        if identity is None and context.spec.universe_id is None:
+            raise ValueError("select a canonical data version before materialization")
+        bound = self._canonical.bind(
+            identity.removeprefix("canonical:") if identity is not None else None,
+            scope_key=context.spec.universe_id,
+        )
+        scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
+        start, end = (
+            date.fromisoformat(context.request.request_start),
+            date.fromisoformat(context.plan.compute_end),
+        )
+        if start < scope.start or end > scope.end or start > end:
+            raise ValueError("materialization window exceeds canonical history")
+        if context.spec.entity_keys != (
+            "instrument_id",
+        ) or context.spec.effective_time_keys != ("trade_date",):
+            raise ValueError(
+                "canonical materialization requires daily instrument inputs"
             )
-        return join_frames(frames, join_keys=join_keys)
+        return bound, scope
 
-    def _catalog_required_dates(self, *, start: str, end: str) -> tuple[str, ...]:
-        if self._catalog_coverage_dates_provider is None:
-            return ()
-        return tuple(self._catalog_coverage_dates_provider(start, end))
+    def assert_usable(self, loaded: DerivedInput) -> None:
+        """Refuse revoked inputs even when computation already completed."""
+        if loaded.data_version_id is None:
+            raise ValueError("materialization input lacks canonical identity")
+        self._canonical.bind(loaded.data_version_id)
 
-    def _load_market_frames(
-        self,
-        deps: dict[str, set[str]],
-        start: str,
-        end: str,
-        join_keys: list[str],
-        contracts_by_ref: dict[str, DependencyContract],
-    ) -> list[pl.DataFrame]:
-        """Load stock market data frames for classified market dependencies."""
+    def _load_derived(
+        self, derived_id: str, data_version_id: str, start: date, end: date
+    ) -> tuple[pl.DataFrame, list[str]]:
+        version = self._artifact_reader.resolve_offline_version(derived_id)
+        remaining = {str(year) for year in range(start.year, end.year + 1)}
         frames: list[pl.DataFrame] = []
-        for dataset_ref, value_columns in deps.items():
-            raw = self._fetch_market_data(dataset_ref, start, end)
-            if raw is None:
+        identities: list[str] = []
+        for run in reversed(self._catalog.list_successful_runs(derived_id, version)):
+            manifest = self._artifact_reader.read_run_manifest(
+                derived_id, version, run.run_id
+            )
+            if manifest is None or manifest.get("data_version_id") != data_version_id:
                 continue
-            frames.append(
-                prepare_market_frame(
-                    raw,
-                    join_keys=join_keys,
-                    value_columns=value_columns,
-                    availability_column="trade_date",
-                    contract=contracts_by_ref.get(dataset_ref),
+            years = {
+                item.partition_key
+                for item in self._catalog.list_partitions(
+                    derived_id, version, run.run_id
                 )
-            )
-        return frames
-
-    def _fetch_market_data(
-        self,
-        dataset_ref: str,
-        start: str,
-        end: str,
-    ) -> pl.DataFrame | None:
-        """Fetch market data for a given dataset reference."""
-        if dataset_ref == "market.stock_daily":
-            return self._market_service.get_stock_bars(start=start, end=end)
-        if dataset_ref == "market.adj_factor":
-            return self._market_service.get_adj_factors(start=start, end=end)
-        if dataset_ref == "market.stock_status":
-            return self._market_service.get_stock_status(start=start, end=end)
-        return None
-
-    def _load_etf_frames(
-        self,
-        deps: dict[str, set[str]],
-        start: str,
-        end: str,
-        join_keys: list[str],
-        adj: str,
-        contracts_by_ref: dict[str, DependencyContract],
-    ) -> list[pl.DataFrame]:
-        """Load ETF data frames for classified ETF dependencies."""
-        frames: list[pl.DataFrame] = []
-        if "etf.daily" in deps:
-            raw = self._market_service.get_etf_bars(
-                start=start,
-                end=end,
-                adj=adj,
+            } & remaining
+            if not years:
+                continue
+            frame = self._artifact_reader.read_run_frame(
+                derived_id, version, run.run_id
             )
             frames.append(
-                prepare_market_frame(
-                    raw,
-                    join_keys=join_keys,
-                    value_columns=deps["etf.daily"],
-                    availability_column="trade_date",
-                    contract=contracts_by_ref.get("etf.daily"),
+                frame.filter(
+                    pl.col("trade_date").cast(pl.String).str.slice(0, 4).is_in(years)
                 )
             )
-        return frames
+            identities.append(
+                f"derived:{derived_id}:v{version}:{run.run_id}:{manifest['manifest_hash']}"
+            )
+            remaining -= years
+            if not remaining:
+                break
+        if remaining:
+            raise ValueError(
+                f"upstream {derived_id} lacks this canonical version's history"
+            )
+        return pl.concat(frames, how="diagonal_relaxed").filter(
+            pl.col("trade_date").is_between(start, end)
+        ), identities
 
-    def _load_derived_frames(
-        self,
-        deps: list[str],
-        start: str,
-        end: str,
-        join_keys: list[str],
-    ) -> list[pl.DataFrame]:
-        """Load upstream derived artifact frames."""
-        frames: list[pl.DataFrame] = []
-        for derived_id in deps:
-            version = self._artifact_reader.resolve_offline_version(derived_id)
-            upstream = self._artifact_reader.read_frame(
-                derived_id=derived_id,
-                version=version,
-                start=start,
-                end=end,
+
+def _with_availability(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
+    """Daily facts are known no earlier than close and their publication anchors."""
+    for column in ("knowledge_date", "source_snapshot_id"):
+        if column not in frame.columns or frame[column].null_count():
+            raise ValueError(f"canonical factor input lacks {column}")
+    anchors = [
+        pl.col("knowledge_date")
+        .cast(pl.Date)
+        .cast(pl.Datetime)
+        .dt.replace_time_zone("Asia/Shanghai")
+        .dt.convert_time_zone("UTC"),
+        (pl.col("trade_date").cast(pl.Date).cast(pl.Datetime) + pl.duration(hours=15))
+        .dt.replace_time_zone("Asia/Shanghai")
+        .dt.convert_time_zone("UTC"),
+    ]
+    for column in ("published_at", "available_at"):
+        if column not in frame.columns or frame[column].null_count() == frame.height:
+            continue
+        values = frame[column].cast(pl.String).drop_nulls()
+        if not values.str.contains(r"(?:Z|[+-]\d{2}:\d{2})$").all():
+            raise ValueError(f"{column} requires a timezone")
+        anchors.append(pl.col(column).cast(pl.String).str.to_datetime(time_zone="UTC"))
+    return frame.with_columns(
+        pl.max_horizontal(anchors).alias("availability_time")
+    ).filter(pl.col("availability_time") <= cutoff.astimezone(UTC))
+
+
+def _dated_members(frame: pl.DataFrame, scope: PublishedHistoryScope) -> pl.DataFrame:
+    """Select the frozen membership on each date before cross-section operators."""
+    if not scope.membership_intervals:
+        raise ValueError("cross-section materialization requires dated membership")
+    intervals = pl.DataFrame(scope.membership_intervals).with_columns(
+        pl.col("effective_from").cast(pl.Date),
+        pl.col("effective_to").cast(pl.Date),
+    )
+    active = (
+        frame.select("instrument_id", "trade_date")
+        .join(intervals, on="instrument_id")
+        .filter(
+            (pl.col("trade_date") >= pl.col("effective_from"))
+            & (
+                pl.col("effective_to").is_null()
+                | (pl.col("trade_date") < pl.col("effective_to"))
             )
-            frames.append(
-                prepare_derived_frame(
-                    upstream,
-                    join_keys=join_keys,
-                    column_name=derived_id,
-                )
-            )
-        return frames
+        )
+        .select("instrument_id", "trade_date")
+        .unique()
+        .with_columns(pl.lit(True).alias("__ditto_member"))
+    )
+    return frame.join(
+        active, on=["instrument_id", "trade_date"], how="left"
+    ).with_columns(pl.col("__ditto_member").fill_null(False))

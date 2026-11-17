@@ -134,6 +134,9 @@ def run_eod(
     signal_date: str = typer.Option(..., "--signal-date", help="信号日 YYYY-MM-DD"),
     strategy_id: str = typer.Option(..., "--strategy-id", help="显式选择活动执行策略"),
     account_id: str = typer.Option(..., "--account-id", help="显式选择人工交易账户"),
+    factor_data_version_id: str | None = typer.Option(
+        None, "--factor-data-version-id", help="因子物化使用的规范数据版本"
+    ),
     allow_experimental_data: bool = typer.Option(
         False,
         "--allow-experimental-data",
@@ -146,6 +149,7 @@ def run_eod(
         strategy_id=strategy_id,
         account_id=account_id,
         allow_experimental_data=allow_experimental_data,
+        materialization_data_version_id=factor_data_version_id,
     )
     output_json_dict(dict(result))
     strategies = result.get("strategies", [])
@@ -708,6 +712,9 @@ def factor_materialize(
     end: str = typer.Option(..., "--end", help="请求窗口结束日 YYYY-MM-DD"),
     version: int = typer.Option(1, "--version", min=1, help="物化版本号"),
     mode: str = typer.Option("full", "--mode", help="物化模式: full 或 incremental"),
+    data_version_id: str = typer.Option(
+        ..., "--data-version-id", help="已准备的规范数据版本"
+    ),
 ) -> None:
     """治理因子物化: 幂等注册 DerivedSpec → 计算窗口 → 保存 derived artifact."""
     if mode not in {"full", "incremental"}:
@@ -719,7 +726,12 @@ def factor_materialize(
         registration, result = container.get(
             DerivedMaterializationOrchestrator
         ).materialize_governed_factor(
-            factor=factor, version=version, mode=mode, start=start, end=end
+            factor=factor,
+            version=version,
+            mode=mode,
+            start=start,
+            end=end,
+            data_version_id=data_version_id,
         )
         output_json_dict({"registration": asdict(registration), "run": asdict(result)})
     except DittoError as exc:

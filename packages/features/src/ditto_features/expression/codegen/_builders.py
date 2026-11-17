@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 import polars as pl
 
-from ditto_features.expression.ast import ExpressionNode
+from ditto_features.expression.ast import CallNode, ExpressionNode
 from ditto_features.expression.codegen._cs_operators import (
     compile_cross_section,
     compile_grouped_cross_section,
@@ -17,7 +17,7 @@ from ditto_features.expression.codegen._helpers import (
 )
 from ditto_features.expression.codegen._scalar_operators import compile_scalar
 from ditto_features.expression.codegen._ts_operators import compile_time_series_special
-from ditto_features.expression.diagnostics import Span, make_compile_error
+from ditto_features.expression.diagnostics import make_compile_error
 from ditto_features.expression.registry import suggest_operator_names
 
 type BinaryOperation = Callable[[pl.Expr, pl.Expr], pl.Expr]
@@ -131,13 +131,12 @@ def _rolling(
 
 def compile_call(
     *,
-    name: str,
+    node: CallNode,
     arguments: tuple[pl.Expr, ...],
-    raw_arguments: tuple[ExpressionNode, ...],
     entity_keys: list[str],
     time_keys: list[str],
     source: str,
-    span: Span,
+    eligible: pl.Expr | None = None,
 ) -> pl.Expr:
     """
     表达式算子编译主调度入口。
@@ -147,13 +146,12 @@ def compile_call(
     ``E021_UNKNOWN_OPERATOR`` 编译错误。
 
     Args:
-        name: 算子名称（如 ``"ts_mean"``、``"cs_rank"``）。
+        node: 原始调用节点，保留名称、参数与诊断位置。
         arguments: 已编译的 Polars 表达式参数列表。
-        raw_arguments: 原始 AST 节点参数列表（用于提取字面量）。
         entity_keys: 实体分组键（如 ``["instrument_id"]``）。
         time_keys: 时间分组键（如 ``["trade_date"]``）。
         source: 源表达式文本（用于错误信息）。
-        span: 当前调用在源文本中的位置范围。
+        eligible: 可选的当日截面成员资格。
 
     Returns:
         编译后的 Polars 表达式。
@@ -162,6 +160,7 @@ def compile_call(
         CompileError: 算子未知或参数不合法时。
 
     """
+    name, raw_arguments, span = node.name, node.arguments, node.span
     ts_special = compile_time_series_special(
         name=name,
         arguments=arguments,
@@ -183,19 +182,31 @@ def compile_call(
             source=source,
         )
 
+    if eligible is not None and (name.startswith("cs_") or name.startswith("group_")):
+        arguments = (
+            pl.when(eligible).then(arguments[0]).otherwise(None),
+            *arguments[1:],
+        )
     cross_section = compile_cross_section(
         name=name,
         arguments=arguments,
         raw_arguments=raw_arguments,
         source=source,
         time_keys=time_keys,
+        eligible=eligible,
     )
     if cross_section is not None:
-        return cross_section
+        return (
+            pl.when(eligible).then(cross_section)
+            if eligible is not None
+            else cross_section
+        )
 
-    grouped = compile_grouped_cross_section(name=name, arguments=arguments)
+    grouped = compile_grouped_cross_section(
+        name=name, arguments=arguments, eligible=eligible
+    )
     if grouped is not None:
-        return grouped
+        return pl.when(eligible).then(grouped) if eligible is not None else grouped
 
     scalar = compile_scalar(
         name=name,

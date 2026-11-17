@@ -29,6 +29,7 @@ from ditto_kernel.strategy import ExecutionPolicy
 from ditto_application.exceptions import AppProcessError
 
 __all__ = [
+    "DerivedInput",
     "DerivedInputProvider",
     "InMemoryDerivedInputProvider",
     "InputContext",
@@ -54,11 +55,29 @@ class InputContext:
     dependencies: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class DerivedInput:
+    """Materialized facts and the exact identities of the bytes actually loaded."""
+
+    frame: pl.DataFrame
+    source_snapshot_id: str | None = None
+    source_snapshot_ids: tuple[str, ...] = ()
+    data_version_id: str | None = None
+    data_limitations: tuple[str, ...] = ()
+    knowledge_cutoff: str | None = None
+    history_start: str | None = None
+    history_end: str | None = None
+
+
 class DerivedInputProvider(Protocol):
     """Input seam used by the materialization orchestrator."""
 
-    def load_input(self, context: InputContext) -> pl.DataFrame:
-        """Load the raw input frame for one derived request."""
+    def load_input(self, context: InputContext) -> DerivedInput:
+        """Bind and materialize one exact set of derived inputs."""
+        ...
+
+    def assert_usable(self, loaded: DerivedInput) -> None:
+        """Recheck the loaded input identities before publishing a result."""
         ...
 
 
@@ -68,24 +87,36 @@ class InMemoryDerivedInputProvider:
     def __init__(self, frames: dict[str, pl.DataFrame]) -> None:
         self._frames = frames
 
-    def load_input(self, context: InputContext) -> pl.DataFrame:
+    def load_input(self, context: InputContext) -> DerivedInput:
         """Load one in-memory input frame."""
         frame = self._frames.get(context.spec.id)
         if frame is None:
             raise AppProcessError(
                 f"missing input frame for derived_id={context.spec.id}"
             )
-        return frame
+        identity = context.request.source_snapshot_id
+        return DerivedInput(
+            frame,
+            source_snapshot_id=identity,
+            source_snapshot_ids=(identity,) if identity is not None else (),
+        )
+
+    def assert_usable(self, loaded: DerivedInput) -> None:
+        """In-memory test inputs have no mutable publication catalog."""
 
 
 class UnavailableDerivedInputProvider:
     """Runtime placeholder until real source loading is wired."""
 
-    def load_input(self, context: InputContext) -> pl.DataFrame:
+    def load_input(self, context: InputContext) -> DerivedInput:
         """Raise until a runtime source loader is wired."""
         raise NotImplementedError(
             f"Phase 3 input backend not wired for derived_id={context.spec.id}"
         )
+
+    def assert_usable(self, loaded: DerivedInput) -> None:
+        """An unavailable backend cannot certify any loaded input."""
+        raise NotImplementedError("derived input backend not wired")
 
 
 # ---------------------------------------------------------------------------

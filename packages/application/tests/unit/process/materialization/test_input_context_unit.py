@@ -278,7 +278,7 @@ class TestInMemoryDerivedInputProvider:
         )
         ctx = _make_context(spec=_make_spec(id="test.derived"))
         result = provider.load_input(ctx)
-        assert result.equals(frame)
+        assert result.frame.equals(frame)
 
     def test_raises_app_process_error_for_missing_spec_id(self) -> None:
         """Raises AppProcessError when spec.id is not found."""

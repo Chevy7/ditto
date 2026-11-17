@@ -529,6 +529,8 @@ class TestFactorMaterializeCommand:
             [
                 "ops",
                 "factor-materialize",
+                "--data-version-id",
+                "1" * 64,
                 "momentum_1m",
                 "--start",
                 "2026-06-01",
@@ -546,6 +548,7 @@ class TestFactorMaterializeCommand:
         assert re.fullmatch(r"[0-9a-f]{64}", registration["spec_hash"])
         assert payload["run"]["rows_written"] == 42
         request = orchestrator.materialize.call_args.args[0]
+        assert request.source_snapshot_id == "canonical:" + "1" * 64
         assert request.derived_id == "momentum_1m"
         assert request.request_start == "2026-06-01"
         assert request.request_end == "2026-09-30"
@@ -569,6 +572,8 @@ class TestFactorMaterializeCommand:
             [
                 "ops",
                 "factor-materialize",
+                "--data-version-id",
+                "1" * 64,
                 "momentum_3m",
                 "--start",
                 "2026-06-01",

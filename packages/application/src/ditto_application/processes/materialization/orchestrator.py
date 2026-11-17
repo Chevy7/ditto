@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
-from typing import NamedTuple, Protocol, runtime_checkable
+from typing import NamedTuple
 from uuid import uuid4
 
 import polars as pl
@@ -58,9 +58,6 @@ from ditto_features.services.spec_registration import (
 
 from ditto_application.config import now_iso
 from ditto_application.exceptions import AppProcessError
-from ditto_application.processes.materialization.dependencies import (
-    apply_cs_amplification,
-)
 from ditto_application.processes.materialization.dependency_refs import dependency_refs
 from ditto_application.processes.materialization.factor_orthogonalization import (
     FactorOrthogonalizationService,
@@ -74,11 +71,8 @@ from ditto_application.processes.materialization.minimal_dq import (
 from ditto_application.processes.materialization.runtime_input_provider import (
     RuntimeDerivedInputProvider,
 )
-from ditto_application.processes.materialization.source_snapshot_resolver import (
-    SourceSnapshotProvenance,
-    SourceSnapshotResolver,
-)
 from ditto_application.processes.materialization.types import (
+    DerivedInput,
     DerivedInputProvider,
     InputContext,
     hydrate_spec,
@@ -89,23 +83,7 @@ __all__ = [
     "DerivedMaterializationOrchestrator",
     "FactorOrthogonalizationService",
     "RuntimeDerivedInputProvider",
-    "UniverseProvider",
-    "apply_cs_amplification",
 ]
-
-
-# ===========================================================================
-# Universe provider protocol
-# ===========================================================================
-
-
-@runtime_checkable
-class UniverseProvider(Protocol):
-    """Abstraction for resolving universe instrument membership."""
-
-    def get_universe(self, universe_id: str, asof: str | None = None) -> list[int]:
-        """Return instrument IDs belonging to *universe_id* as of *asof*."""
-        ...
 
 
 class _RunIdentity(NamedTuple):
@@ -123,8 +101,6 @@ class MaterializationRuntimePorts:
     compile_cache_service: SQLiteCompileCache
     artifact_writer: ArtifactPersistenceService
     input_provider: DerivedInputProvider
-    source_snapshot_resolver: SourceSnapshotResolver | None = None
-    universe_provider: UniverseProvider | None = None
     artifact_reader: DerivedArtifactReader | None = None
     lineage_recorder: DataLineageRecorder | None = None
 
@@ -158,6 +134,7 @@ class MaterializedDataPersistenceContext:
     run: _RunIdentity
     materialized_frame: pl.DataFrame
     source_snapshot_ids: tuple[str, ...]
+    loaded: DerivedInput | None = None
 
 
 def _make_run_record(
@@ -286,6 +263,28 @@ def _checkpoint_rows(
 # ===========================================================================
 
 
+def _propagate_availability(
+    frame: pl.DataFrame, spec: DerivedSpec, plan: DerivedExecutionPlan
+) -> pl.DataFrame:
+    """Conservatively retain knowledge of every possible dependent observation."""
+    if "availability_time" not in frame.columns:
+        return frame
+    available = pl.col("availability_time")
+    if plan.requires_full_day:
+        available = available.max().over(list(spec.effective_time_keys))
+    frame = frame.with_columns(available.alias("availability_time"))
+    if plan.lookback > 0:
+        if plan.requires_full_day:
+            frame = frame.sort([*spec.effective_time_keys, *spec.entity_keys])
+            available = pl.col("availability_time").cum_max()
+        else:
+            available = (
+                pl.col("availability_time").cum_max().over(list(spec.entity_keys))
+            )
+        frame = frame.with_columns(available.alias("availability_time"))
+    return frame
+
+
 class DerivedMaterializationOrchestrator:
     """Compile, execute, and persist one unified derived run."""
 
@@ -294,14 +293,19 @@ class DerivedMaterializationOrchestrator:
         self._compile_cache_service = ports.compile_cache_service
         self._artifact_writer = ports.artifact_writer
         self._input_provider = ports.input_provider
-        self._source_snapshot_resolver = ports.source_snapshot_resolver
-        self._universe_provider = ports.universe_provider
         self._artifact_reader = ports.artifact_reader
         self._lineage_recorder = ports.lineage_recorder
         self._planner = DerivedExecutionPlanner()
 
     def materialize_governed_factor(
-        self, *, factor: str, version: int, mode: str, start: str, end: str
+        self,
+        *,
+        factor: str,
+        version: int,
+        mode: str,
+        start: str,
+        end: str,
+        data_version_id: str | None = None,
     ) -> tuple[FactorSpecRegistration, DerivedMaterializationResult]:
         """Register a governed factor and materialize its exact requested window."""
         registration = register_governed_factor(
@@ -315,7 +319,9 @@ class DerivedMaterializationOrchestrator:
                 request_start=start,
                 request_end=end,
                 trigger=DerivedRunTrigger.MANUAL,
-                source_snapshot_id=None,
+                source_snapshot_id=f"canonical:{data_version_id}"
+                if data_version_id
+                else None,
             )
         )
         return registration, result
@@ -376,27 +382,57 @@ class DerivedMaterializationOrchestrator:
                 plan=plan,
                 dependencies=compiled.analysis.dependencies,
             )
-            source_snapshot_provenance = self._resolve_source_snapshot_provenance(
-                input_context
-            )
+            loaded = self._input_provider.load_input(input_context)
+            if loaded.data_version_id is not None:
+                # ponytail: rebuild retained coverage until affected-window replay is
+                # proven; never label old-version values with a new input identity.
+                previous = self._catalog_service.get_state(spec.id)
+                if previous is not None and previous.active_version == spec.version:
+                    effective_request = replace(
+                        request,
+                        request_start=min(
+                            request.request_start,
+                            previous.coverage_start or request.request_start,
+                        ),
+                        request_end=max(
+                            request.request_end,
+                            previous.coverage_end or request.request_end,
+                        ),
+                        source_snapshot_id=f"canonical:{loaded.data_version_id}",
+                    )
+                    plan = self._planner.plan(
+                        spec=spec, compiled=compiled, request=effective_request
+                    )
+                    if plan.compute_end != input_context.plan.compute_end:
+                        loaded = self._input_provider.load_input(
+                            replace(input_context, request=effective_request, plan=plan)
+                        )
+                plan = replace(
+                    plan, compute_start=loaded.history_start or plan.compute_start
+                )
             effective_request = _request_with_source_snapshot(
-                request,
-                source_snapshot_provenance.source_snapshot_id,
+                effective_request, loaded.source_snapshot_id
             )
-            input_frame = self._input_provider.load_input(input_context)
+            if loaded.data_version_id is not None and plan.requires_full_day:
+                compiled = self._compile_cache_service.get_or_compile(
+                    spec,
+                    membership_column="__ditto_member",
+                    force_recompile=request.force_recompile,
+                )
             prepared_frame = prepare_input_frame(
-                frame=input_frame,
+                frame=loaded.frame,
                 spec=spec,
                 dependencies=compiled.analysis.dependencies,
             )
             materialized_frame = prepared_frame.with_columns(
                 compiled.expr.alias("value")
             )
-            materialized_frame = self._maybe_apply_cs_amplification(
-                frame=materialized_frame,
-                spec=spec,
-                plan=plan,
-            )
+            materialized_frame = _propagate_availability(materialized_frame, spec, plan)
+            if "__ditto_member" in materialized_frame.columns:
+                materialized_frame = materialized_frame.filter(
+                    pl.col("__ditto_member")
+                ).drop("__ditto_member")
+            self._input_provider.assert_usable(loaded)
             return self._persist_materialized_data(
                 MaterializedDataPersistenceContext(
                     spec=spec,
@@ -406,7 +442,8 @@ class DerivedMaterializationOrchestrator:
                     compiled=compiled,
                     run=_RunIdentity(run_id, started_at),
                     materialized_frame=materialized_frame,
-                    source_snapshot_ids=source_snapshot_provenance.source_snapshot_ids,
+                    source_snapshot_ids=loaded.source_snapshot_ids,
+                    loaded=loaded,
                 )
             )
         except Exception as exc:
@@ -434,6 +471,7 @@ class DerivedMaterializationOrchestrator:
         trade_date: str,
         mode: str = "incremental",
         derived_ids: Sequence[str] | None = None,
+        data_version_id: str | None = None,
     ) -> tuple[DerivedMaterializationResult, ...]:
         """Materialize durable profiles scheduled for one trade date."""
         specs = self._catalog_service.list_specs(
@@ -450,7 +488,9 @@ class DerivedMaterializationOrchestrator:
                     request_start=trade_date,
                     request_end=trade_date,
                     trigger=DerivedRunTrigger.SCHEDULED,
-                    source_snapshot_id=None,
+                    source_snapshot_id=f"canonical:{data_version_id}"
+                    if data_version_id
+                    else None,
                 )
             )
             for spec_record in specs
@@ -487,6 +527,8 @@ class DerivedMaterializationOrchestrator:
                 run_id=run.run_id,
                 frame=materialized_frame,
             )
+            if ctx.loaded is not None:
+                self._input_provider.assert_usable(ctx.loaded)
             return self._finalize_derive_run(
                 spec=spec,
                 request=request,
@@ -497,11 +539,13 @@ class DerivedMaterializationOrchestrator:
             )
         manifest_record = build_manifest_record(
             spec=spec,
-            version=spec.version,
             compile_identity=ctx.compiled.compile_identity,
             source_snapshot_id=request.source_snapshot_id,
             source_snapshot_ids=ctx.source_snapshot_ids,
-            knowledge_cutoff=request.request_end,
+            knowledge_cutoff=(ctx.loaded.knowledge_cutoff if ctx.loaded else None)
+            or request.request_end,
+            data_version_id=ctx.loaded.data_version_id if ctx.loaded else None,
+            data_limitations=ctx.loaded.data_limitations if ctx.loaded else (),
         )
         minimal_dq_record = build_minimal_dq_record(
             spec=spec,
@@ -522,7 +566,11 @@ class DerivedMaterializationOrchestrator:
             frame=materialized_frame,
         )
         time_key = spec.effective_time_keys[0]
-        history = self._published_history(spec, materialized_frame, time_key)
+        history = (
+            pl.DataFrame()
+            if ctx.loaded and ctx.loaded.data_version_id is not None
+            else self._published_history(spec, materialized_frame, time_key)
+        )
         # 三阶段 checkpoint（#418，复用 #393 语义）：写入前落 PLANNED 意图；
         # 部分失败时目录停留可发现的恢复态，读取侧拒绝非 COMPLETE 分区。
         self._catalog_service.save_checkpoints(
@@ -582,7 +630,9 @@ class DerivedMaterializationOrchestrator:
                 minimal_dq_record=minimal_dq_record,
             ),
         )
-        return self._finalize_durable_run(
+        if ctx.loaded is not None:
+            self._input_provider.assert_usable(ctx.loaded)
+        result = self._finalize_durable_run(
             spec=spec,
             request=request,
             plan=plan,
@@ -591,6 +641,9 @@ class DerivedMaterializationOrchestrator:
             partitions=partitions,
             dependencies=ctx.compiled.analysis.dependencies,
         )
+        if ctx.loaded is not None:
+            self._input_provider.assert_usable(ctx.loaded)
+        return result
 
     def _finalize_derive_run(
         self,
@@ -785,20 +838,6 @@ class DerivedMaterializationOrchestrator:
             )
         )
 
-    def _resolve_source_snapshot_provenance(
-        self,
-        context: InputContext,
-    ) -> SourceSnapshotProvenance:
-        resolver = self._source_snapshot_resolver
-        if resolver is None:
-            return SourceSnapshotProvenance.from_ids(
-                (context.request.source_snapshot_id,)
-            )
-        provenance = resolver.resolve(context)
-        if provenance.source_snapshot_id is not None or provenance.source_snapshot_ids:
-            return provenance
-        return SourceSnapshotProvenance.from_ids((context.request.source_snapshot_id,))
-
     def _published_history(
         self, spec: DerivedSpec, frame: pl.DataFrame, time_key: str
     ) -> pl.DataFrame:
@@ -880,30 +919,3 @@ class DerivedMaterializationOrchestrator:
                     + f"different content for derived_id={spec.id} v={spec.version}; "
                     + "published artifacts were not modified"
                 )
-
-    def _maybe_apply_cs_amplification(
-        self,
-        *,
-        frame: pl.DataFrame,
-        spec: DerivedSpec,
-        plan: DerivedExecutionPlan,
-    ) -> pl.DataFrame:
-        """Apply cross-section amplification when the plan requires full-day data."""
-        if not plan.requires_full_day:
-            return frame
-        if spec.universe_id is None:
-            return frame
-        if self._universe_provider is None:
-            return frame
-        instrument_ids = self._universe_provider.get_universe(
-            spec.universe_id,
-            asof=plan.compute_start,
-        )
-        if not instrument_ids:
-            return frame
-        return apply_cs_amplification(
-            frame=frame,
-            instrument_ids=instrument_ids,
-            time_keys=spec.effective_time_keys,
-            entity_keys=spec.entity_keys,
-        )

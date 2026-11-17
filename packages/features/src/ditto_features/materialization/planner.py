@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import math
-from datetime import date, timedelta
+from datetime import date
 
 from ditto_features.derived_types import DerivedSpec
 from ditto_features.expression.contracts import CompiledDerivedExpression
@@ -11,19 +10,8 @@ from ditto_features.materialization.contracts import (
     DerivedExecutionPlan,
     DerivedMaterializationRequest,
 )
-from ditto_features.materialization.models import DerivedRunMode
 
 __all__ = ["DerivedExecutionPlanner"]
-
-
-def _trading_days_to_calendar_days(trading_days: int) -> int:
-    """
-    Convert trading days to approximate calendar days.
-
-    Uses fixed ratio 365/250 ~ 1.46 to account for weekends
-    and approximate holidays.
-    """
-    return math.ceil(trading_days * 365 / 250)
 
 
 class DerivedExecutionPlanner:
@@ -37,19 +25,8 @@ class DerivedExecutionPlanner:
         request: DerivedMaterializationRequest,
     ) -> DerivedExecutionPlan:
         """Build a profile-aware execution plan."""
-        anchor_start = request.request_start
-        compute_start = anchor_start
-        if (
-            request.mode == DerivedRunMode.INCREMENTAL
-            and compiled.analysis.lookback > 0
-        ):
-            calendar_lookback = _trading_days_to_calendar_days(
-                compiled.analysis.lookback,
-            )
-            compute_start = (
-                date.fromisoformat(anchor_start) - timedelta(days=calendar_lookback)
-            ).isoformat()
-
+        # Application binds the actual published prefix; no calendar-day estimate
+        # can certify an observation-count lookback across exchange holidays.
         partitions = _partition_years(request.request_start, request.request_end)
         return DerivedExecutionPlan(
             derived_id=spec.id,
@@ -58,7 +35,7 @@ class DerivedExecutionPlanner:
             mode=request.mode,
             request_start=request.request_start,
             request_end=request.request_end,
-            compute_start=compute_start,
+            compute_start=request.request_start,
             compute_end=request.request_end,
             partitions=partitions,
             lookback=compiled.analysis.lookback,

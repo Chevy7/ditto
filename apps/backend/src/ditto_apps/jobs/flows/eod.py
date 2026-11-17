@@ -485,6 +485,7 @@ def run_eod_pipeline(
     allow_experimental_data: bool = False,
     *,
     dependencies: EodPipelineDependencies | None = None,
+    materialization_data_version_id: str | None = None,
 ) -> dict[str, object]:
     """
     执行 EOD 业务 pipeline，不依赖 Prefect engine。
@@ -500,6 +501,7 @@ def run_eod_pipeline(
         account_id: 显式选择的人工交易账户。
         allow_experimental_data: 是否显式允许实验级数据集进入策略输入。
         dependencies: 宿主选择的执行 adapters；默认使用同步业务函数。
+        materialization_data_version_id: 因子物化固定使用的规范数据版本。
 
     Returns:
         EOD 运行结果字典，包含:
@@ -613,7 +615,9 @@ def run_eod_pipeline(
 
     if failed_count == 0:
         try:
-            mat_result = runners.daily_materialization(trade_date=trade_date)
+            mat_result = runners.daily_materialization(
+                trade_date=trade_date, data_version_id=materialization_data_version_id
+            )
         except Exception as exc:
             logger.exception("物化流程执行失败", trade_date=trade_date)
             mat_success = False
@@ -673,6 +677,7 @@ def eod_flow(
     strategy_id: str | None = None,
     account_id: str | None = None,
     allow_experimental_data: bool = False,
+    materialization_data_version_id: str | None = None,
 ) -> dict[str, object]:
     """
     用 Prefect adapters 调用共享 EOD pipeline。
@@ -685,6 +690,7 @@ def eod_flow(
         strategy_id=strategy_id,
         account_id=account_id,
         allow_experimental_data=allow_experimental_data,
+        materialization_data_version_id=materialization_data_version_id,
         dependencies=EodPipelineDependencies(
             check_trading_day=check_trading_day,
             # #623：EOD 消费摄取 summary 自行降级（告警 + 跳过物化 +

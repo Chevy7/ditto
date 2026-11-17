@@ -52,6 +52,8 @@ _MAX_LOOKBACK = 252
 
 def compute_compile_cache_key(
     spec: DerivedSpec,
+    *,
+    membership_column: str | None = None,
 ) -> tuple[str, Analysis, CompileIdentity, ExpressionNode]:
     """
     Compute the cache key for a spec without performing codegen.
@@ -89,6 +91,9 @@ def compute_compile_cache_key(
             "operator_versions": operator_versions,
         }
     )
+    flags = ("grain=1d", "entity_key=instrument_id")
+    if membership_column is not None:
+        flags += (f"membership_column={membership_column}",)
     compiler_fingerprint = _hash_payload(
         {
             "engine_codegen_version": _CODEGEN_VERSION,
@@ -96,7 +101,7 @@ def compute_compile_cache_key(
             "polars_version": pl.__version__,
             "expr_serialization_format": _EXPR_SERIALIZATION_FORMAT,
             "operator_fingerprint": operator_fingerprint,
-            "global_compile_flags": ("grain=1d", "entity_key=instrument_id"),
+            "global_compile_flags": flags,
         }
     )
     cache_key = _hash_payload((compile_input_hash, compiler_fingerprint))
@@ -110,7 +115,7 @@ def compute_compile_cache_key(
         polars_version=pl.__version__,
         expr_serialization_format=_EXPR_SERIALIZATION_FORMAT,
         operator_versions=operator_versions,
-        global_compile_flags=("grain=1d", "entity_key=instrument_id"),
+        global_compile_flags=flags,
     )
     return cache_key, analysis, compile_identity, ast
 
@@ -124,15 +129,21 @@ class ExpressionCompiler:
         spec: DerivedSpec,
         *,
         ast: ExpressionNode | None = None,
+        membership_column: str | None = None,
     ) -> CompiledDerivedExpression:
         """Compile one spec into a Polars expression and compile identity."""
         _cache_key, analysis, compile_identity, parsed_ast = compute_compile_cache_key(
-            spec
+            spec, membership_column=membership_column
         )
 
         ast_to_use = ast if ast is not None else parsed_ast
         self._enforce_limits(spec.expression, ast_to_use, analysis.lookback)
-        expr = compile_expression(ast_to_use, spec, source=spec.expression)
+        expr = compile_expression(
+            ast_to_use,
+            spec,
+            source=spec.expression,
+            membership_column=membership_column,
+        )
 
         return CompiledDerivedExpression(
             derived_id=spec.id,

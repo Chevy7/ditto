@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -21,11 +21,13 @@ from ditto_application.processes.materialization.source_snapshot_resolver import
     SourceSnapshotProvenance,
 )
 from ditto_application.processes.materialization.types import (
+    DerivedInput,
     InMemoryDerivedInputProvider,
     InputContext,
 )
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.lineage.sqlite_store import SQLiteDataLineage
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_features.compile_cache import SQLiteCompileCache
 from ditto_features.derived_types import (
     DerivedRole,
@@ -54,7 +56,6 @@ from ditto_features.models.derived import (
     DerivedCheckpointRecord,
     DerivedCheckpointStatus,
     DerivedSpecRecord,
-    DerivedStateRecord,
     DerivedVersionRecord,
 )
 from ditto_features.services import (
@@ -65,6 +66,9 @@ from ditto_features.services import (
 from ditto_features.storage.sqlite.derived import (
     SQLiteDerivedCatalogReader,
     SQLiteDerivedCatalogWriter,
+)
+from packages.application.tests.published_materialization_support import (
+    publish_market_inputs,
 )
 
 
@@ -158,30 +162,6 @@ def _write_market_truth_layers(data_root: Path) -> None:
     ).write_parquet(market_root / "status" / "2026.parquet")
 
 
-def _write_upstream_artifact(
-    data_root: Path,
-    *,
-    derived_id: str,
-    version: int,
-    availability_offset_days: int,
-) -> None:
-    version_root = (
-        data_root / "derived" / "artifacts" / "series" / derived_id / f"v{version}"
-    )
-    version_root.mkdir(parents=True, exist_ok=True)
-    pl.DataFrame(
-        {
-            "instrument_id": [1, 1],
-            "trade_date": [date(2026, 3, 10), date(2026, 3, 11)],
-            "value": [1.0, 2.0],
-            "availability_time": [
-                date(2026, 3, 10) + timedelta(days=availability_offset_days),
-                date(2026, 3, 11) + timedelta(days=availability_offset_days),
-            ],
-        }
-    ).write_parquet(version_root / "2026.parquet")
-
-
 def _catalog_service(sqlite_client, artifact_root: Path) -> DerivedCatalogService:
     del artifact_root
     return DerivedCatalogService(
@@ -223,35 +203,6 @@ def _seed_spec(
     )
 
 
-def _publish_written_artifact(
-    catalog_service: DerivedCatalogService,
-    data_root: Path,
-    *,
-    derived_id: str,
-    version: int,
-) -> None:
-    """把 _write_upstream_artifact 落盘的文件补成可读发布态（COMPLETE＋checksum）."""
-    version_root = (
-        data_root / "derived" / "artifacts" / "series" / derived_id / f"v{version}"
-    )
-    for parquet in sorted(version_root.glob("*.parquet")):
-        catalog_service.save_checkpoints(
-            (
-                DerivedCheckpointRecord(
-                    derived_id=derived_id,
-                    version=version,
-                    partition_key=parquet.stem,
-                    status=DerivedCheckpointStatus.COMPLETE.value,
-                    rows_written=1,
-                    checksum=sha256(parquet.read_bytes()).hexdigest(),
-                    error_message=None,
-                    started_at="2026-03-13T10:00:00+08:00",
-                    completed_at="2026-03-13T10:00:00+08:00",
-                ),
-            )
-        )
-
-
 def _read_publication_payload(
     catalog_service: DerivedCatalogService,
     data_root: Path,
@@ -269,15 +220,20 @@ def _read_publication_payload(
     return payload["publication"]
 
 
-class _StaticSourceSnapshotResolver:
-    """Test resolver that returns DataCatalog-derived source provenance."""
+class _BoundInputProvider(InMemoryDerivedInputProvider):
+    """A single seam returns the frame and its actual provenance together."""
 
     def __init__(self, snapshot_ids: tuple[str, ...]) -> None:
+        super().__init__({"factor.alpha_snapshot_set": _input_frame()})
         self._snapshot_ids = snapshot_ids
 
-    def resolve(self, context: InputContext) -> SourceSnapshotProvenance:
-        del context
-        return SourceSnapshotProvenance.from_ids(self._snapshot_ids)
+    def load_input(self, context: InputContext) -> DerivedInput:
+        provenance = SourceSnapshotProvenance.from_ids(self._snapshot_ids)
+        return replace(
+            super().load_input(context),
+            source_snapshot_id=provenance.source_snapshot_id,
+            source_snapshot_ids=provenance.source_snapshot_ids,
+        )
 
 
 def test_make_run_record_accepts_context_object() -> None:
@@ -605,13 +561,20 @@ class TestDerivedMaterializationOrchestrator:
                 "list_status": ["L", "L"],
             }
         )
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        frames = {
+            "stock_daily": mock_market.get_stock_bars.return_value,
+            "adj_factor": mock_market.get_adj_factors.return_value,
+        }
+        frames["stock_status"] = mock_market.get_stock_status.return_value
+        data_version_id = publish_market_inputs(canonical, frames)
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
                 compile_cache_service=SQLiteCompileCache(sqlite_client),
                 input_provider=RuntimeDerivedInputProvider(
                     catalog_service=catalog_service,
-                    market_service=mock_market,
+                    canonical=canonical,
                     artifact_root=tmp_path,
                 ),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
@@ -626,7 +589,7 @@ class TestDerivedMaterializationOrchestrator:
                 request_start="2026-03-10",
                 request_end="2026-03-11",
                 trigger=DerivedRunTrigger.MANUAL,
-                source_snapshot_id="market:20260311-001",
+                source_snapshot_id=f"canonical:{data_version_id}",
             )
         )
 
@@ -656,7 +619,12 @@ class TestDerivedMaterializationOrchestrator:
         artifact = pl.read_parquet(tmp_path / partition.partition_path)
         assert "availability_time" in artifact.columns
         assert (
-            artifact.select(pl.col("availability_time") == pl.col("trade_date"))
+            artifact.select(
+                pl.col("availability_time")
+                .dt.convert_time_zone("Asia/Shanghai")
+                .dt.date()
+                > pl.col("trade_date")
+            )
             .to_series()
             .all()
         )
@@ -699,13 +667,19 @@ class TestDerivedMaterializationOrchestrator:
                 "adj_factor": [1.0, 1.1],
             }
         )
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        frames = {
+            "stock_daily": mock_market.get_stock_bars.return_value,
+            "adj_factor": mock_market.get_adj_factors.return_value,
+        }
+        data_version_id = publish_market_inputs(canonical, frames)
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
                 compile_cache_service=SQLiteCompileCache(sqlite_client),
                 input_provider=RuntimeDerivedInputProvider(
                     catalog_service=catalog_service,
-                    market_service=mock_market,
+                    canonical=canonical,
                     artifact_root=tmp_path,
                 ),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
@@ -721,7 +695,7 @@ class TestDerivedMaterializationOrchestrator:
                 request_start="2026-03-10",
                 request_end="2026-03-11",
                 trigger=DerivedRunTrigger.MANUAL,
-                source_snapshot_id="market:20260311-001",
+                source_snapshot_id=f"canonical:{data_version_id}",
             )
         )
 
@@ -771,45 +745,34 @@ class TestDerivedMaterializationOrchestrator:
         catalog_service = _catalog_service(sqlite_client, tmp_path)
         _seed_spec(catalog_service, upstream)
         _seed_spec(catalog_service, downstream)
-        catalog_service.save_state(
-            DerivedStateRecord(
-                derived_id=upstream.id,
-                active_version=upstream.version,
-                coverage_start="2026-03-10",
-                coverage_end="2026-03-11",
-                watermark="2026-03-11",
-                latest_run_id="drv-upstream",
-                latest_run_status="SUCCESS",
-                total_rows=2,
-                updated_at="2026-03-13T10:00:00+08:00",
-            )
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        data_version_id = publish_market_inputs(
+            canonical, {"stock_daily": _input_frame()}
         )
-        _write_upstream_artifact(
-            tmp_path,
-            derived_id=upstream.id,
-            version=upstream.version,
-            availability_offset_days=1,
-        )
-        _publish_written_artifact(
-            catalog_service,
-            tmp_path,
-            derived_id=upstream.id,
-            version=upstream.version,
-        )
-        mock_market = MagicMock()
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
                 compile_cache_service=SQLiteCompileCache(sqlite_client),
                 input_provider=RuntimeDerivedInputProvider(
                     catalog_service=catalog_service,
-                    market_service=mock_market,
+                    canonical=canonical,
                     artifact_root=tmp_path,
                 ),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
             )
         )
 
+        service.materialize(
+            DerivedMaterializationRequest(
+                derived_id=upstream.id,
+                version=upstream.version,
+                mode=DerivedRunMode.FULL,
+                request_start="2026-03-10",
+                request_end="2026-03-11",
+                trigger=DerivedRunTrigger.MANUAL,
+                source_snapshot_id=f"canonical:{data_version_id}",
+            )
+        )
         result = service.materialize(
             DerivedMaterializationRequest(
                 derived_id=downstream.id,
@@ -818,7 +781,7 @@ class TestDerivedMaterializationOrchestrator:
                 request_start="2026-03-10",
                 request_end="2026-03-11",
                 trigger=DerivedRunTrigger.MANUAL,
-                source_snapshot_id=None,
+                source_snapshot_id=f"canonical:{data_version_id}",
             )
         )
 
@@ -833,7 +796,9 @@ class TestDerivedMaterializationOrchestrator:
             result.run_id,
         )[0]
         artifact = pl.read_parquet(tmp_path / partition.partition_path)
-        assert artifact["availability_time"].to_list() == [
+        assert artifact.filter(pl.col("instrument_id") == 1)[
+            "availability_time"
+        ].dt.convert_time_zone("Asia/Shanghai").dt.date().to_list() == [
             date(2026, 3, 11),
             date(2026, 3, 12),
         ]
@@ -928,13 +893,8 @@ class TestDerivedMaterializationOrchestrator:
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
                 compile_cache_service=SQLiteCompileCache(sqlite_client),
-                input_provider=InMemoryDerivedInputProvider(
-                    {candidate.id: _input_frame()}
-                ),
+                input_provider=_BoundInputProvider(source_snapshot_ids),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
-                source_snapshot_resolver=_StaticSourceSnapshotResolver(
-                    source_snapshot_ids
-                ),
             )
         )
 
@@ -1865,3 +1825,245 @@ def test_incremental_preserves_history_and_checks_every_input_identity(
     with pytest.raises(AppProcessError, match="identity metadata is missing"):
         run("B", days[3], days[3], [9.0, 10.0, 11.0, 777.0])
     assert reader.read_frame(derived_id=spec.id, version=1).equals(frozen)
+
+
+def _canonical_materializer(
+    sqlite_client, tmp_path, expression, *, membership=None, frame=None
+):
+    """Real publication, compiler, SQLite catalog and immutable artifact writer."""
+    spec = DerivedSpec(
+        id="factor.canonical",
+        version=1,
+        role=DerivedRole.FACTOR,
+        materialization_profile=MaterializationProfile.SERIES,
+        expression=expression,
+        universe_id="equities",
+    )
+    catalog = _catalog_service(sqlite_client, tmp_path)
+    _seed_spec(catalog, spec)
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    if frame is None:
+        frame = pl.DataFrame(
+            {
+                "instrument_id": [1] * 4,
+                "trade_date": [date(2026, 1, d) for d in (2, 5, 6, 7)],
+                "close": [10.0, 12.0, 15.0, 20.0],
+            }
+        )
+    identity = publish_market_inputs(
+        canonical, {"stock_daily": frame}, membership=membership
+    )
+    reader = DerivedArtifactReader(catalog_service=catalog, artifact_root=tmp_path)
+    writer = ArtifactPersistenceService(tmp_path)
+    service = DerivedMaterializationOrchestrator(
+        orchestrator_module.MaterializationRuntimePorts(
+            catalog_service=catalog,
+            compile_cache_service=SQLiteCompileCache(sqlite_client),
+            input_provider=RuntimeDerivedInputProvider(
+                canonical=canonical, catalog_service=catalog, artifact_root=tmp_path
+            ),
+            artifact_writer=writer,
+            artifact_reader=reader,
+        )
+    )
+    request = DerivedMaterializationRequest(
+        derived_id=spec.id,
+        version=1,
+        mode=DerivedRunMode.FULL,
+        request_start="2026-01-02",
+        request_end="2026-01-07",
+        trigger=DerivedRunTrigger.MANUAL,
+        source_snapshot_id=f"canonical:{identity}",
+    )
+    return service, reader, canonical, catalog, writer, request, frame
+
+
+@pytest.mark.parametrize(
+    "expression", ["ts_mean(market.close, 2)", "ts_ema(market.close, 2)"]
+)
+def test_published_prefix_incremental_matches_full_across_holiday(
+    sqlite_client, tmp_path, expression
+):
+    service, reader, _canonical, _catalog, _writer, request, _frame = (
+        _canonical_materializer(sqlite_client, tmp_path, expression)
+    )
+    incremental = service.materialize(
+        replace(request, mode=DerivedRunMode.INCREMENTAL, request_start="2026-01-06")
+    )
+    sliced = reader.read_run_frame(request.derived_id, 1, incremental.run_id)
+    full = service.materialize(request)
+    baseline = reader.read_run_frame(request.derived_id, 1, full.run_id).filter(
+        pl.col("trade_date") >= date(2026, 1, 6)
+    )
+    assert sliced.equals(baseline)
+    assert sliced["value"].null_count() == 0
+    manifest = reader.read_run_manifest(request.derived_id, 1, full.run_id)
+    assert manifest is not None
+    assert request.source_snapshot_id is not None
+    assert manifest["data_version_id"] == request.source_snapshot_id.removeprefix(
+        "canonical:"
+    )
+    assert manifest["data_limitations"] == ["historical reconstruction"]
+
+
+def test_canonical_revision_recomputes_retained_history_instead_of_relabelling(
+    sqlite_client, tmp_path
+):
+    service, reader, canonical, _catalog, _writer, request, frame = (
+        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    )
+    original = service.materialize(request)
+    changed = frame.with_columns(
+        pl.when(pl.col("trade_date") == date(2026, 1, 2))
+        .then(999.0)
+        .otherwise(pl.col("close"))
+        .alias("close")
+    )
+    identity = publish_market_inputs(canonical, {"stock_daily": changed})
+    corrected = service.materialize(
+        replace(
+            request,
+            mode=DerivedRunMode.INCREMENTAL,
+            request_start="2026-01-07",
+            source_snapshot_id=f"canonical:{identity}",
+        )
+    )
+    assert reader.read_run_frame(request.derived_id, 1, corrected.run_id)[
+        "value"
+    ].to_list() == [999.0, 12.0, 15.0, 20.0]
+    assert reader.read_run_frame(request.derived_id, 1, original.run_id)[
+        "value"
+    ].to_list() == [10.0, 12.0, 15.0, 20.0]
+
+
+@pytest.mark.pit
+def test_rolling_revision_keeps_future_knowledge_on_every_dependent_value(
+    sqlite_client, tmp_path
+):
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1] * 4,
+            "trade_date": [date(2026, 1, d) for d in (2, 5, 6, 7)],
+            "close": [999.0, 12.0, 15.0, 20.0],
+            "knowledge_date": [
+                date(2026, 1, 8),
+                date(2026, 1, 6),
+                date(2026, 1, 7),
+                date(2026, 1, 8),
+            ],
+        }
+    )
+    service, reader, _canonical, _catalog, _writer, request, _frame = (
+        _canonical_materializer(
+            sqlite_client, tmp_path, "ts_mean(market.close, 2)", frame=frame
+        )
+    )
+    result = service.materialize(request)
+    artifact = reader.read_run_frame(request.derived_id, 1, result.run_id)
+    assert artifact.filter(
+        pl.col("availability_time") <= datetime(2026, 1, 7, tzinfo=UTC)
+    ).is_empty()
+    assert (
+        artifact.filter(pl.col("trade_date") == date(2026, 1, 6))["value"].item()
+        == 505.5
+    )
+
+    assert reader.read_frame(
+        derived_id=request.derived_id, version=1, as_of="2026-01-07"
+    ).is_empty()
+    assert not reader.read_frame(
+        derived_id=request.derived_id, version=1, as_of="2026-01-08"
+    ).is_empty()
+
+
+@pytest.mark.pit
+def test_cross_section_masks_dated_members_without_truncating_their_price_history(
+    sqlite_client, tmp_path
+):
+    days = [date(2026, 1, d) for d in (2, 5, 6, 7)]
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1] * 4 + [2] * 4,
+            "trade_date": days * 2,
+            "close": [10.0, 12.0, 15.0, 20.0, 100.0, 120.0, 150.0, 200.0],
+        }
+    )
+    membership = [
+        {"instrument_id": 1, "effective_from": "2026-01-02", "effective_to": None},
+        {"instrument_id": 2, "effective_from": "2026-01-06", "effective_to": None},
+    ]
+    service, reader, _canonical, _catalog, _writer, request, _frame = (
+        _canonical_materializer(
+            sqlite_client,
+            tmp_path,
+            "cs_rank(ts_mean(market.close, 2))",
+            frame=frame,
+            membership=membership,
+        )
+    )
+    result = service.materialize(request)
+    artifact = reader.read_run_frame(request.derived_id, 1, result.run_id)
+    assert artifact.filter(
+        (pl.col("instrument_id") == 2) & (pl.col("trade_date") < date(2026, 1, 6))
+    ).is_empty()
+    assert artifact.filter(pl.col("trade_date") == date(2026, 1, 6)).sort(
+        "instrument_id"
+    )["value"].to_list() == [0.5, 1.0]
+
+
+def test_revocation_during_write_never_certifies_success(
+    sqlite_client, tmp_path, monkeypatch
+):
+    service, _reader, canonical, catalog, writer, request, _frame = (
+        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    )
+    write = writer.write_artifact_metadata
+
+    def revoke_after_write(params):
+        result = write(params)
+        assert request.source_snapshot_id is not None
+        canonical.revoke(
+            request.source_snapshot_id.removeprefix("canonical:"), "source withdrawn"
+        )
+        return result
+
+    monkeypatch.setattr(writer, "write_artifact_metadata", revoke_after_write)
+    with pytest.raises(ValueError, match="revoked"):
+        service.materialize(request)
+    assert catalog.get_state(request.derived_id) is None
+    assert catalog.list_successful_runs(request.derived_id, 1) == ()
+
+
+def test_upstream_reads_owned_verified_bytes_and_checks_manifest(
+    sqlite_client, tmp_path, monkeypatch
+):
+    service, reader, _canonical, catalog, _writer, request, _frame = (
+        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    )
+    result = service.materialize(request)
+    partition = catalog.list_partitions(request.derived_id, 1, result.run_id)[0]
+    path = tmp_path / partition.partition_path
+    original_read = Path.read_bytes
+    replaced = False
+
+    def replace_after_read(selected):
+        nonlocal replaced
+        payload = original_read(selected)
+        if selected == path and not replaced:
+            replaced = True
+            pl.read_parquet(payload).with_columns(
+                pl.lit(999.0).alias("value")
+            ).write_parquet(path)
+        return payload
+
+    monkeypatch.setattr(Path, "read_bytes", replace_after_read)
+    owned = reader.read_run_frame(request.derived_id, 1, result.run_id)
+    assert owned["value"].to_list() == [10.0, 12.0, 15.0, 20.0]
+    with pytest.raises(DerivedIntegrityError, match="checksum drift"):
+        reader.read_run_frame(request.derived_id, 1, result.run_id)
+    metadata = path.parent / "artifact_metadata.json"
+    payload = orjson.loads(metadata.read_bytes())
+    payload["publication"]["compatibility_manifest"]["data_version_id"] = "f" * 64
+    metadata.write_bytes(orjson.dumps(payload))
+    with pytest.raises(ValueError, match="manifest integrity"):
+        reader.read_run_manifest(request.derived_id, 1, result.run_id)

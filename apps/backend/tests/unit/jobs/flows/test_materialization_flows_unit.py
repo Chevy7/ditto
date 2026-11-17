@@ -41,6 +41,7 @@ class TestDailyMaterializationFlow:
             trade_date="2026-03-13",
             mode="incremental",
             derived_ids=None,
+            data_version_id=None,
         )
         assert result["summary"]["materialized_count"] == 1
 
@@ -72,4 +73,5 @@ class TestDailyMaterializationFlow:
             trade_date="2026-07-16",
             mode="incremental",
             derived_ids=None,
+            data_version_id=None,
         )

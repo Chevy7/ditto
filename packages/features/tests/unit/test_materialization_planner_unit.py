@@ -21,7 +21,6 @@ from ditto_features.materialization.models import DerivedRunMode, DerivedRunTrig
 from ditto_features.materialization.planner import (
     DerivedExecutionPlanner,
     _partition_years,
-    _trading_days_to_calendar_days,
 )
 
 
@@ -78,34 +77,6 @@ def _make_request(
         trigger=DerivedRunTrigger.MANUAL,
         source_snapshot_id=None,
     )
-
-
-# ---------------------------------------------------------------------------
-# _trading_days_to_calendar_days
-# ---------------------------------------------------------------------------
-
-
-class TestTradingDaysToCalendarDays:
-    """Tests for _trading_days_to_calendar_days."""
-
-    def test_zero_days(self) -> None:
-        """Zero trading days converts to zero calendar days."""
-        assert _trading_days_to_calendar_days(0) == 0
-
-    def test_rounding_up(self) -> None:
-        """Non-integer results are rounded up."""
-        result = _trading_days_to_calendar_days(1)
-        assert result == 2  # ceil(1 * 365/250) = ceil(1.46) = 2
-
-    def test_exact_multiple(self) -> None:
-        """250 trading days = 365 calendar days."""
-        result = _trading_days_to_calendar_days(250)
-        assert result == 365
-
-    def test_large_value(self) -> None:
-        """Large trading days convert correctly."""
-        result = _trading_days_to_calendar_days(500)
-        assert result == 730  # ceil(500 * 365/250) = ceil(730) = 730
 
 
 # ---------------------------------------------------------------------------
@@ -174,7 +145,7 @@ class TestDerivedExecutionPlanner:
         assert plan.compute_start == "2024-01-01"
 
     def test_incremental_mode_with_lookback(self) -> None:
-        """INCREMENTAL mode with lookback extends compute_start backward."""
+        """The input provider resolves observation history for either run mode."""
         planner = DerivedExecutionPlanner()
         spec = _make_spec()
         compiled = _make_compiled(lookback=10)
@@ -182,8 +153,8 @@ class TestDerivedExecutionPlanner:
 
         plan = planner.plan(spec=spec, compiled=compiled, request=request)
 
-        # compute_start should be before request_start
-        assert plan.compute_start < "2024-01-01"
+        # No unverified calendar-day approximation.
+        assert plan.compute_start == "2024-01-01"
 
     def test_incremental_mode_no_lookback(self) -> None:
         """INCREMENTAL mode with no lookback: compute_start == request_start."""

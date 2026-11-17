@@ -80,6 +80,7 @@ class SQLiteCompileCache:
         spec: DerivedSpec,
         *,
         force_recompile: bool = False,
+        membership_column: str | None = None,
     ) -> CompiledDerivedExpression:
         """
         Return a compiled expression, checking L1 then L2 before compiling.
@@ -90,7 +91,9 @@ class SQLiteCompileCache:
         3. Full compile + persist to L1 and L2
         """
         # Pre-compute cache key and AST to avoid double-parsing.
-        cache_key, _analysis, _identity, ast = compute_compile_cache_key(spec)
+        cache_key, _analysis, _identity, ast = compute_compile_cache_key(
+            spec, membership_column=membership_column
+        )
 
         # L1 hit
         if not force_recompile and cache_key in self._memory_cache:
@@ -101,12 +104,16 @@ class SQLiteCompileCache:
         # pre-parsed AST (avoids redundant tokenization + parsing) and
         # re-hydrate L1.
         if not force_recompile and self._has_sqlite_entry(cache_key):
-            compiled = self._compiler.compile(spec, ast=ast)
+            compiled = self._compiler.compile(
+                spec, ast=ast, membership_column=membership_column
+            )
             self._memory_cache[cache_key] = compiled
             return compiled
 
         # Full compile + persist to L1 and L2
-        compiled = self._compiler.compile(spec, ast=ast)
+        compiled = self._compiler.compile(
+            spec, ast=ast, membership_column=membership_column
+        )
         self._memory_cache[cache_key] = compiled
         self._persist_to_sqlite(spec, compiled)
         return compiled

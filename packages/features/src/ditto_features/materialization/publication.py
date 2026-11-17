@@ -43,6 +43,8 @@ class CompatibilityManifest:
     unsafe_time_policy: str | None = ""
     source_snapshot_id: str | None = None
     source_snapshot_ids: tuple[str, ...] = ()
+    data_version_id: str | None = None
+    data_limitations: tuple[str, ...] = ()
     knowledge_cutoff: str | None = None
     universe: str | None = None
     python_version: str | None = None
@@ -52,6 +54,7 @@ class CompatibilityManifest:
 
     def __post_init__(self) -> None:
         """Normalize JSON-hydrated snapshot lists back to tuples."""
+        object.__setattr__(self, "data_limitations", tuple(self.data_limitations))
         object.__setattr__(
             self,
             "source_snapshot_ids",

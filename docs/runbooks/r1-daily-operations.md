@@ -29,6 +29,13 @@ ditto ops run-eod \
   --account-id ACCOUNT_ALIAS
 ```
 
+因子物化读取已完成的规范数据版本。治理因子未声明证券池时，追加
+`--factor-data-version-id DATA_VERSION_ID`；Prefect 对应参数为
+`materialization_data_version_id`。已声明证券池的因子可在开始时绑定该池当前已完成版本，
+没有匹配发布则先准备数据。单独物化使用
+`ditto ops factor-materialize momentum_1m --start YYYY-MM-DD --end YYYY-MM-DD --data-version-id DATA_VERSION_ID`。
+版本选择不会触发隐式原料回放。
+
 若且仅若本次策略声明了尚处于 `experimental` 的数据集，并且操作者已核对其用途与证据，才追加 `--allow-experimental-data`。默认不加该参数，避免实验级数据被静默带入执行建议。
 
 Prefect 调度与该 CLI 必须调用同一个 EOD coordinator。结果会返回 `completed`、`no_rebalance`、`blocked`、`failed` 或 `rerun_conflict`；逐项保存：
