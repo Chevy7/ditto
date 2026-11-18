@@ -1,7 +1,6 @@
 """Validated checkpoint representation for cash dividend accounting."""
 
 from collections.abc import Mapping
-from dataclasses import asdict
 from datetime import date
 from typing import cast
 
@@ -30,7 +29,7 @@ from ditto_backtest._checkpoint_codec import (
 
 def dividend_payload(book: DividendBook) -> dict[str, object]:
     """Use the same JSON primitive representation before and after persistence."""
-    payload = cast(dict[str, object], orjson.loads(orjson.dumps(asdict(book))))
+    payload = cast(dict[str, object], orjson.loads(orjson.dumps(book)))
     # 票 local-003 的可选折算字段在缺省值时省略，升级前的存量 checkpoint
     # 往返序列化保持逐字节一致（state_hash 不漂移）。
     for conversion in cast("list[dict[str, object]]", payload.get("conversions", [])):

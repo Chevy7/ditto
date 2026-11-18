@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from hashlib import sha256
 from typing import Literal
 
 import orjson
@@ -262,6 +263,11 @@ class BacktestServiceConfig(BacktestCatalogRequestConfig):
             parameter_hash=self.parameter_hash,
             effective_parameters=self.effective_parameters,
         )
+
+
+def _checkpoint_digest(encoded: str) -> str:
+    """Hash the exact state bytes handed to the checkpoint writer."""
+    return "sha256:" + sha256(encoded.encode()).hexdigest() if encoded else ""
 
 
 @dataclass(frozen=True)
@@ -673,6 +679,9 @@ class BacktestService:
                     total_days = self._config.resume_checkpoint_total_days
                     order_count += self._config.resume_checkpoint_order_count
                     fill_count += self._config.resume_checkpoint_fill_count
+                account_json = checkpoint.account_state_json
+                settlement_json = checkpoint.settlement_state_json
+                runtime_json = checkpoint.runtime_state_json
                 checkpoint_writer.save_checkpoint(
                     StrategyRunCheckpointRecord(
                         run_id=run_id,
@@ -686,12 +695,12 @@ class BacktestService:
                         nav=checkpoint.nav,
                         order_count=order_count,
                         fill_count=fill_count,
-                        account_state_json=checkpoint.account_state_json,
-                        account_state_hash=checkpoint.account_state_hash,
-                        settlement_state_json=checkpoint.settlement_state_json,
-                        settlement_state_hash=checkpoint.settlement_state_hash,
-                        runtime_state_json=checkpoint.runtime_state_json,
-                        runtime_state_hash=checkpoint.runtime_state_hash,
+                        account_state_json=account_json,
+                        account_state_hash=_checkpoint_digest(account_json),
+                        settlement_state_json=settlement_json,
+                        settlement_state_hash=_checkpoint_digest(settlement_json),
+                        runtime_state_json=runtime_json,
+                        runtime_state_hash=_checkpoint_digest(runtime_json),
                     )
                 )
 

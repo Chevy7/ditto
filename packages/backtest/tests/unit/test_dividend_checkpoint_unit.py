@@ -528,3 +528,51 @@ def test_conflicting_conversion_checkpoint_fails_closed():
     ]
     with pytest.raises(ValueError, match="conflicting conversion revision"):
         BacktestAccountStateSnapshot.from_payload(payload)
+
+
+@pytest.mark.pit
+def test_daily_audit_retains_visible_declarations_once_and_restores_every_date():
+    from dataclasses import replace
+
+    import orjson
+    from ditto_portfolio.accounting.dividends import DividendBook
+
+    def declaration(iid):
+        return Distribution(
+            InstrumentId(iid),
+            date(2020, 6, 2),
+            date(2020, 6, 3),
+            date(2020, 6, 5),
+            1,
+            date(2020, 5, iid),
+            f"snapshot:declaration-{iid}",
+        )
+
+    first, middle, last = map(declaration, (1, 2, 3))
+    collector = ExecutionAuditCollector()
+    view = Account(cash=CashBook(1000, 1000, 0)).get_view()
+    for day, visible in [
+        ("2020-05-02", (first,)),
+        ("2020-05-04", (first, last)),
+        ("2020-05-05", (first, middle, last)),
+        ("2020-05-06", (first, middle, last)),
+    ]:
+        collector.record_account_view(
+            day, replace(view, dividends=DividendBook(events=visible, settled_day=day))
+        )
+    expected = collector.snapshot_state()
+    encoded = expected.to_json()
+    assert encoded.count("snapshot:declaration-") == 3
+    restored = ExecutionAuditStateSnapshot.from_canonical_json(encoded)
+    assert restored == expected
+    payload = orjson.loads(encoded)
+    for invalid in (-1, True, 4):
+        payload["daily_snapshots"][2]["event_insertions"] = [invalid]
+        with pytest.raises(ValueError, match="event insertion"):
+            ExecutionAuditStateSnapshot.from_payload(payload)
+    payload["daily_snapshots"][2]["event_insertions"] = [1]
+    payload["daily_snapshots"][2]["account"]["dividends"]["events"][0][
+        "instrument_id"
+    ] = 1
+    with pytest.raises(ValueError, match="conflicting dividend revision"):
+        ExecutionAuditStateSnapshot.from_payload(payload)

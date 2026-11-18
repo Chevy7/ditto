@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from types import MappingProxyType
 from typing import cast
@@ -18,6 +19,7 @@ from ditto_portfolio.accounting import (
     FillEvent,
     Position,
 )
+from ditto_portfolio.accounting.dividends import Distribution
 from ditto_risk.post_trade import RiskActionType, RiskSeverity
 
 from ditto_backtest._account_checkpoint import BacktestAccountStateSnapshot
@@ -80,17 +82,39 @@ class ExecutionAuditStateSnapshot:
             for trade_date, snapshot in self.daily_snapshots
         )
 
-    def to_payload(self) -> dict[str, object]:
+    def to_payload(self, *, compact: bool = True) -> dict[str, object]:
         """Return a canonical JSON-safe payload without reordering history."""
+        days: list[dict[str, object]] = []
+        previous: tuple[Distribution, ...] = ()
+        for trade_date, account in self.daily_snapshots:
+            book = account.dividends
+            stored_account = account
+            row: dict[str, object] = {"trade_date": trade_date}
+            if compact and previous and len(previous) <= len(book.events):
+                retained = 0
+                insertions: list[int] = []
+                for index, event in enumerate(book.events):
+                    if retained < len(previous) and (
+                        previous[retained] is event or previous[retained] == event
+                    ):
+                        retained += 1
+                    else:
+                        insertions.append(index)
+                if retained == len(previous):
+                    row["event_insertions"] = insertions
+                    stored_account = replace(
+                        account,
+                        dividends=replace(
+                            book, events=tuple(book.events[i] for i in insertions)
+                        ),
+                    )
+            row["account"] = stored_account.to_payload()
+            days.append(row)
+            previous = book.events
         return {
+            **({"dividend_history_encoding": "insertions-v1"} if compact else {}),
             "closed_trades": [_trade_to_payload(item) for item in self.closed_trades],
-            "daily_snapshots": [
-                {
-                    "account": account.to_payload(),
-                    "trade_date": trade_date,
-                }
-                for trade_date, account in self.daily_snapshots
-            ],
+            "daily_snapshots": days,
             "fills": [_fill_to_payload(item) for item in self.fills],
             "pre_trade_log": [
                 _pre_trade_to_payload(item) for item in self.pre_trade_log
@@ -120,10 +144,7 @@ class ExecutionAuditStateSnapshot:
             fills=tuple(
                 _fill_from_payload(item) for item in payload_sequence(data, "fills")
             ),
-            daily_snapshots=tuple(
-                _daily_snapshot_from_payload(item)
-                for item in payload_sequence(data, "daily_snapshots")
-            ),
+            daily_snapshots=_daily_snapshots_from_payload(data),
             closed_trades=tuple(
                 _trade_from_payload(item)
                 for item in payload_sequence(data, "closed_trades")
@@ -145,8 +166,13 @@ class ExecutionAuditStateSnapshot:
     @classmethod
     def from_canonical_json(cls, payload_json: str) -> ExecutionAuditStateSnapshot:
         """Decode only the one canonical JSON representation used for hashing."""
-        snapshot = cls.from_json(payload_json)
-        if snapshot.to_json() != payload_json:
+        data = payload_mapping(orjson.loads(payload_json))
+        snapshot = cls.from_payload(data)
+        canonical = orjson.dumps(
+            snapshot.to_payload(compact="dividend_history_encoding" in data),
+            option=orjson.OPT_SORT_KEYS,
+        ).decode()
+        if canonical != payload_json:
             raise ValueError("checkpoint audit history JSON is not canonical")
         return snapshot
 
@@ -381,6 +407,50 @@ def _pre_trade_from_payload(payload: object) -> PreTradeDecisionRecord:
         reason=payload_optional_str(data, "reason"),
         check_sequence=_string_tuple(data, "check_sequence"),
     )
+
+
+def _daily_snapshots_from_payload(
+    data: Mapping[str, object],
+) -> tuple[tuple[str, BacktestAccountStateSnapshot], ...]:
+    """Restore the exact declaration order observed in each account view."""
+    compact = "dividend_history_encoding" in data
+    if compact and data["dividend_history_encoding"] != "insertions-v1":
+        raise ValueError("unknown audit dividend history encoding")
+    previous: tuple[Distribution, ...] = ()
+    known: dict[str, Distribution] = {}
+    days: list[tuple[str, BacktestAccountStateSnapshot]] = []
+    for raw in payload_sequence(data, "daily_snapshots"):
+        row = payload_mapping(raw)
+        day, account = _daily_snapshot_from_payload(row)
+        events = account.dividends.events
+        if "event_insertions" in row:
+            indices = payload_sequence(row, "event_insertions")
+            if not compact or not previous or len(indices) != len(events):
+                raise ValueError("invalid dividend event insertions")
+            merged: list[Distribution] = []
+            cursor = 0
+            for added, (index, event) in enumerate(zip(indices, events, strict=True)):
+                if type(index) is not int or not cursor <= index - added <= len(
+                    previous
+                ):
+                    raise ValueError("invalid dividend event insertion position")
+                if known.setdefault(event.identity, event) != event:
+                    raise ValueError(f"conflicting dividend revision: {event.identity}")
+                stop = index - added
+                merged.extend(previous[cursor:stop])
+                merged.append(event)
+                cursor = stop
+            if indices:
+                merged.extend(previous[cursor:])
+            events = tuple(merged) if indices else previous
+            account = replace(
+                account, dividends=replace(account.dividends, events=events)
+            )
+        else:
+            known = {event.identity: event for event in events}
+        previous = events
+        days.append((day, account))
+    return tuple(days)
 
 
 def _daily_snapshot_from_payload(

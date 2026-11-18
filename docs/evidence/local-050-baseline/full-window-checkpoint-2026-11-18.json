@@ -1,0 +1,30 @@
+{
+  "recorded_on": "2026-11-18",
+  "publication": "46e2ad6d087062e63da1278e61800d6d57d1dff29d48390a48c79caa694369ff",
+  "strategy": "seed_stock_selection_rotation:1",
+  "request": [
+    "2014-01-02",
+    "2026-11-06"
+  ],
+  "input": "An actual completed daily checkpoint from the isolated ordinary run. The original runtime SHA-256 was verified before decoding.",
+  "measurement": {
+    "run": "full-market-050-9a1c9685c064",
+    "day": "2014-10-22",
+    "completed_days": 195,
+    "fills": 3325,
+    "old_runtime_bytes": 88094367,
+    "compact_runtime_bytes": 7252547,
+    "old_runtime_sha256": "sha256:311bf48e21f5a18cbdde88d2f8c632ebfc2638b69695c0af2b979db88915dd77",
+    "compact_runtime_sha256": "22d2e45d8d881b0c5f1f241549346ea98158edb1050c99f20927e71cb2ac776d",
+    "old_audit_bytes": 79825840,
+    "compact_audit_bytes": 6491004,
+    "old_audit_sha256": "e0b60abb1f629f88a8ab3924ca94ba820ad4427091f8d9509bc00d6d618ded27",
+    "compact_audit_sha256": "88df026964d032f099a5f5ae01c4c3fefe3f88fd969a933e8ff32bbe6b89ecb6",
+    "old_decode_seconds": 2.1120697089936584,
+    "compact_encode_seconds": 0.5887811658903956,
+    "compact_canonical_decode_seconds": 0.27760625001974404,
+    "complete_original_audit_byte_equal": true,
+    "final_account_byte_equal": true
+  },
+  "scope": "Checkpoint storage and a single complete audit round trip. The full-period run, daily publication budget and five live update days are independent acceptance items."
+}
