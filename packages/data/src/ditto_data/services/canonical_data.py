@@ -66,6 +66,7 @@ class CanonicalDataset:
     date_column: str
     key_columns: tuple[str, ...]
     time_semantics: Literal["publication", "execution", "calendar"] = "publication"
+    source_publication_id: str | None = None
 
 
 class PublishedFile(BaseModel):
@@ -241,6 +242,11 @@ class CanonicalDataService:
                 self.assert_usable(bound.version_id)
                 return bound.version_id
             datasets, inputs = prepared
+            source_versions = {
+                d.source_publication_id
+                for d in datasets.values()
+                if d.source_publication_id is not None
+            }
             if not datasets:
                 raise ValueError("publication requires datasets")
             inputs = PublicationInputs.model_validate_json(inputs.model_dump_json())
@@ -285,7 +291,12 @@ class CanonicalDataService:
                         ).fetchone()
                     if existing is not None:
                         bound = self.bind(str(existing[0]), scope_key=inputs.scope_key)
-                        self._register(bound.version_id, fingerprint, inputs.scope_key)
+                        self._register(
+                            bound.version_id,
+                            fingerprint,
+                            inputs.scope_key,
+                            source_versions,
+                        )
                         return bound.version_id
                 manifest = PublicationManifest(
                     build_fingerprint=fingerprint,
@@ -297,7 +308,9 @@ class CanonicalDataService:
                 _install(
                     staging, self.root / "versions" / f"{version_id}.json", payload
                 )
-                self._register(version_id, fingerprint, inputs.scope_key)
+                self._register(
+                    version_id, fingerprint, inputs.scope_key, source_versions
+                )
                 return version_id
 
     def _write_dataset(
@@ -419,7 +432,13 @@ class CanonicalDataService:
             connection.close()
         _sync_directory(self.root)
 
-    def _register(self, version_id: str, fingerprint: str, scope_key: str) -> None:
+    def _register(
+        self,
+        version_id: str,
+        fingerprint: str,
+        scope_key: str,
+        source_versions: set[str],
+    ) -> None:
         connection = sqlite3.connect(self.root / "catalog.sqlite")
         try:
             with connection:
@@ -428,11 +447,7 @@ class CanonicalDataService:
                     + "VALUES (?, ?)",
                     (version_id, fingerprint),
                 )
-                revoked = connection.execute(
-                    "SELECT revoked FROM versions WHERE id=?", (version_id,)
-                ).fetchone()
-                if revoked[0] is not None:
-                    raise ValueError(f"canonical version revoked: {revoked[0]}")
+                self._assert_versions(connection, {version_id, *source_versions})
                 connection.execute(
                     "INSERT OR REPLACE INTO current VALUES (?, ?)",
                     (scope_key, version_id),
@@ -443,13 +458,16 @@ class CanonicalDataService:
 
     def assert_usable(self, version_id: str, *other_versions: str) -> None:
         """Qualify related results together against a single SQLite read snapshot."""
-        ids = {version_id, *other_versions}
         with self._reader() as connection:
-            rows = connection.execute(
-                """SELECT revoked FROM versions
-                   WHERE id IN (SELECT value FROM json_each(?))""",
-                (orjson.dumps(sorted(ids)).decode(),),
-            ).fetchall()
+            self._assert_versions(connection, {version_id, *other_versions})
+
+    @staticmethod
+    def _assert_versions(connection: sqlite3.Connection, ids: set[str]) -> None:
+        rows = connection.execute(
+            """SELECT revoked FROM versions
+               WHERE id IN (SELECT value FROM json_each(?))""",
+            (orjson.dumps(sorted(ids)).decode(),),
+        ).fetchall()
         if len(rows) != len(ids):
             raise ValueError("canonical version is not completed; prepare data first")
         for (reason,) in rows:

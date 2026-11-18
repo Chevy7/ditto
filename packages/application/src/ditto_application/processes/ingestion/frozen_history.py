@@ -17,6 +17,7 @@ import orjson
 import polars as pl
 from ditto_backtest.data_feed import validate_quote_prices
 from ditto_backtest.provenance import aggregate_source_snapshot_id
+from ditto_data.catalog.provider_payload import schema_fingerprint
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.config.data_source import (
@@ -245,6 +246,7 @@ class FrozenHistoryProvider:
         ) = None
         self._preparation_parts: dict[str, PreparedSourcePart] = {}
         self._record_part: set[str] | None = None
+        self._reused_datasets: dict[str, str] = {}
         self._publication: tuple[CanonicalDataService, BoundPublication] | None = None
         self._published_scope: PublishedHistoryScope | None = None
         self._dividend_rulings = dividend_rulings
@@ -466,6 +468,7 @@ class FrozenHistoryProvider:
         frames = {
             name: CanonicalDataset(
                 frame=frame,
+                source_publication_id=self._reused_datasets.get(name),
                 date_column="knowledge_date"
                 if name in {*_FINANCIAL_DATASETS, "industry_mapping"}
                 else "effective_from"
@@ -1031,7 +1034,12 @@ class FrozenHistoryProvider:
         if self._reuse is not None:
             service, bound, history = self._reuse
             prior = history.preparation_parts.get(key)
-            if prior is not None and prior.recipe == recipe:
+            if (
+                prior is not None
+                and prior.recipe == recipe
+                and prior.native_schema
+                == bound.manifest.datasets[dataset].schema_fingerprint
+            ):
                 previous = {str(row["snapshot_id"]): row for row in history.sources}
                 known = {row["snapshot_id"] for row in self.sources}
                 for identity in prior.sources:
@@ -1040,6 +1048,7 @@ class FrozenHistoryProvider:
                     if identity not in known:
                         self.sources.append(dict(previous[identity]))
                 self._preparation_parts[key] = prior
+                self._reused_datasets[dataset] = bound.version_id
                 return service.read(
                     bound,
                     dataset,
@@ -1059,7 +1068,11 @@ class FrozenHistoryProvider:
                 allow_empty=True,
             )
             self._preparation_parts[key] = PreparedSourcePart(
-                recipe=recipe, sources=tuple(sorted(self._record_part))
+                recipe=recipe,
+                native_schema=schema_fingerprint(
+                    pl.DataFrame(schema=frame.collect_schema())
+                ),
+                sources=tuple(sorted(self._record_part)),
             )
             return frame
         finally:

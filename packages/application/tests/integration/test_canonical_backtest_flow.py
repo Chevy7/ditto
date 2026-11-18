@@ -78,7 +78,7 @@ class _HoldHalf:
         return frame.with_columns(pl.lit(0.5).alias("weight"))
 
 
-def _retain(client, root, frames, *, receipt=_RECEIPT):
+def _retain(client, root, frames, *, receipt=_RECEIPT, window=None):
     snapshots = SQLiteProviderSnapshotStore(client, now=lambda: receipt)
     lifecycle = SQLitePartitionLifecycleStore(client)
     payloads = FilesystemProviderPayloadStore(root)
@@ -86,13 +86,16 @@ def _retain(client, root, frames, *, receipt=_RECEIPT):
         artifact = payloads.retain_payload(
             dataset_id=dataset, source="tushare", payload=frame
         )
-        first = "1991-04-03" if dataset == "dividend" else "2014-09-01"
+        first, last = window or (
+            "1991-04-03" if dataset == "dividend" else "2014-09-01",
+            "2014-11-30",
+        )
         snapshot = ProviderSnapshot.create(
             ProviderSnapshotDraft(
                 dataset_id=dataset,
                 source="tushare",
                 request_start=first,
-                request_end="2014-11-30",
+                request_end=last,
                 schema_version="test.v1",
                 checksum=artifact.checksum,
                 canonical_asset=DataAssetRef(dataset_id=dataset, namespace="market"),
@@ -112,7 +115,7 @@ def _retain(client, root, frames, *, receipt=_RECEIPT):
                 dataset_id=dataset,
                 source="tushare",
                 request_start=first,
-                request_end="2014-11-30",
+                request_end=last,
                 status=PartitionLifecycleStatus.PLANNED,
                 payload_id=None,
                 complete_evidence_id=None,
@@ -873,7 +876,10 @@ def test_published_industry_reaches_real_neutralization(tmp_path, industry):
 
 
 @pytest.mark.integration
-def test_incremental_source_correction_matches_clean_preparation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("withdraw", [False, True])
+def test_incremental_source_correction_matches_clean_preparation(
+    tmp_path, monkeypatch, withdraw
+):
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
@@ -926,11 +932,22 @@ def test_incremental_source_correction_matches_clean_preparation(tmp_path, monke
 
         def record(snapshot_id, **kwargs):
             result = read(snapshot_id, **kwargs)
+            if (
+                withdraw
+                and result.snapshot.dataset_id == "index_daily"
+                and "index_daily" not in observed
+            ):
+                canonical.revoke(original.version_id, "withdrawn during build")
             observed.append(result.snapshot.dataset_id)
             return result
 
         with monkeypatch.context() as tracked:
             tracked.setattr(reader, "read", record)
+            if withdraw:
+                with pytest.raises(ValueError, match="withdrawn during build"):
+                    prepare(canonical)
+                assert canonical.current_for_preparation("cn_stock") is None
+                return
             incremental = prepare(canonical)
         assert "index_daily" in observed
         assert {"adj_factor", "stock_limit", "stock_status", "calendar"}.isdisjoint(
@@ -948,5 +965,98 @@ def test_incremental_source_correction_matches_clean_preparation(tmp_path, monke
             == full.manifest.inputs.source_observations
         )
         assert incremental.manifest.datasets == full.manifest.datasets
+    finally:
+        pool.close()
+
+
+@pytest.mark.integration
+def test_narrowing_history_restores_native_year_schema_and_large_integer(tmp_path):
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    client = SQLiteClient(pool)
+    try:
+        calendar = pl.DataFrame(
+            {
+                "trade_date": pl.date_range(
+                    date(2014, 9, 1), date(2015, 2, 28), eager=True
+                )
+            }
+        ).with_columns((pl.col("trade_date").dt.weekday() <= 5).alias("is_open"))
+        sessions = calendar.filter("is_open").select("trade_date")
+        for name, frame in _frames().items():
+            if name in ("calendar", "dividend"):
+                first = "1991-04-03" if name == "dividend" else "2014-09-01"
+                _retain(
+                    client,
+                    tmp_path,
+                    {name: calendar if name == "calendar" else frame},
+                    window=(first, "2015-02-28"),
+                )
+                continue
+            columns = [
+                key
+                for key in frame.columns
+                if key not in ("trade_date", "knowledge_date")
+            ]
+            spanning = sessions.join(frame.select(columns).head(1), how="cross")
+            if "knowledge_date" in frame.columns:
+                spanning = spanning.with_columns(
+                    (pl.col("trade_date") + timedelta(days=1)).alias("knowledge_date")
+                )
+            for year, start, end in [
+                (2014, "2014-09-01", "2014-12-31"),
+                (2015, "2015-01-01", "2015-02-28"),
+            ]:
+                part = spanning.filter(pl.col("trade_date").dt.year() == year)
+                if name == "index_daily":
+                    part = part.with_columns(
+                        pl.lit(
+                            2**53 + 1, dtype=pl.Int64 if year == 2014 else pl.Float64
+                        ).alias("volume")
+                    )
+                reader = _retain(client, tmp_path, {name: part}, window=(start, end))
+        metadata = make_metadata("stock")
+        metadata.universe.get_constituent_history.return_value = [
+            {
+                "instrument_id": 1000001,
+                "effective_from": "2010-01-01",
+                "effective_to": None,
+            }
+        ]
+        metadata.instrument.get_ticker_aliases.return_value = [
+            ("000001.SZ", 1000001, True)
+        ]
+
+        def prepare(service, end):
+            job = PrepareCanonicalHistory(
+                metadata,
+                reader,
+                service,
+                DataSourceSettings(),
+                FreezeScratchLayout(tmp_path / "scratch"),
+                ResearchExecutionSettings(
+                    code_version="a" * 40, environment_lock_hash="b" * 64
+                ),
+            )
+            return service.bind(
+                job.run(
+                    HistoryPreparationRequest(
+                        "cn_stock",
+                        "stock",
+                        "2014-09-01",
+                        end,
+                        "2014-10-13",
+                        benchmark={"000300.SH": InstrumentId(9000001)},
+                    )
+                )
+            )
+
+        inc = CanonicalDataService(tmp_path / "incremental")
+        prepare(inc, "2015-01-15")
+        narrow = prepare(inc, "2014-12-31")
+        clean = prepare(CanonicalDataService(tmp_path / "clean"), "2014-12-31")
+        assert narrow.manifest.datasets == clean.manifest.datasets
+        volume = inc.read(narrow, "index_daily")["volume"]
+        assert volume.dtype == pl.Int64
+        assert volume.unique().to_list() == [2**53 + 1]
     finally:
         pool.close()

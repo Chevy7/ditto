@@ -16,6 +16,7 @@ class PreparedSourcePart(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     recipe: str
+    native_schema: str = ""
     sources: tuple[str, ...]
 
 
