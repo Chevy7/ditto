@@ -242,7 +242,9 @@ class PreTradeStep:
         if rules is None:
             return None
         position = pre_trade_context.account_view.positions.get(order.instrument_id)
-        reason = order_rule_rejection(order, rules[1]) or minimum_order_rejection(
+        reason = order_rule_rejection(
+            order, rules[1], board=rules[0].board_segment
+        ) or minimum_order_rejection(
             order, rules[1], position_quantity=position.quantity if position else 0
         )
         if reason is None and rules[1].max_daily_buy_quantity is not None:

@@ -9,7 +9,7 @@ These are reconstructed rules, never evidence of historical knowability.
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from math import isfinite
 
 from ditto_kernel.identity import InstrumentId as _InstrumentId
@@ -116,6 +116,15 @@ def cash_stock_board(asset_class: str, exchange: str, ticker: str) -> str | None
         and ticker.startswith("688")
     ):
         return "star"
+    if (
+        asset_class == "stock"
+        and exchange == "BSE"
+        and len(ticker) == _A_SHARE_CODE_LENGTH
+        and ticker.isascii()
+        and ticker.isdigit()
+        and ticker.startswith(("43", "83", "87", "920"))
+    ):
+        return "beijing"
     return None
 
 
@@ -188,11 +197,71 @@ def _stock_fee_history(
                 0.0 if early_shanghai else 0.0000255,
                 nominal * 0.0003 if early_shanghai else 0.0,
             ),
-            ("2015-08-01", 0.001, 0.00002, 0.0),
+            (
+                "2015-08-01",
+                0.001,
+                0.000025 if listing.exchange == "BSE" else 0.00002,
+                0.0,
+            ),
             ("2022-04-29", 0.001, 0.00001, 0.0),
             ("2023-08-28", 0.0005, 0.00001, 0.0),
         ]
     )
+
+
+def _beijing_trading_history(
+    listing: CashEquityListing,
+    trading_days: list[str],
+    end: str,
+    statuses: Mapping[str, bool],
+) -> tuple[_TradingRuleSet, ...]:
+    """Use the dated exchange opening, IPO and delisting rules."""
+    opening = "2021-11-15"
+    versions: dict[str, float | None] = {opening: 0.30}
+    # First days announced by the issuers (documents and hashes in local-050 evidence).
+    first_exit = {"920680": "2025-12-11", "920305": "2026-07-09"}.get(listing.ticker)
+    for first in (listing.list_date, first_exit):
+        if first is not None and opening <= first <= end and first in trading_days:
+            versions[first] = None
+            index = trading_days.index(first) + 1
+            if index < len(trading_days):
+                versions[trading_days[index]] = 0.30
+    history: list[_TradingRuleSet] = []
+    band: float | None = 0.30
+    warned = False
+    for day in sorted(versions.keys() | statuses.keys() | {"2026-08-31"}):
+        if day < opening or day > end:
+            continue
+        band = versions.get(day, band)
+        warned = statuses.get(day, warned)
+        if type(warned) is not bool:
+            raise ValueError(
+                f"unknown risk-warning status: {listing.instrument_id} {day}"
+            )
+        cap = 200_000 if warned and day >= "2026-08-31" else None
+        if history and (band, cap) == (
+            history[-1].price_limit_pct,
+            history[-1].max_daily_buy_quantity,
+        ):
+            continue
+        history.append(
+            _TradingRuleSet(
+                instrument_id=listing.instrument_id,
+                as_of_date=day,
+                settlement_cycle=1,
+                fund_settlement_cycle=0,
+                price_limit_pct=band,
+                min_order_quantity=100,
+                max_limit_order_quantity=1_000_000,
+                max_market_order_quantity=1_000_000,
+                order_types_supported=("market", "limit", "market_on_close")
+                if band is not None
+                else ("limit", "market_on_close"),
+                call_auction_sessions=("09:15-09:25", "14:57-15:00"),
+                max_daily_buy_quantity=cap,
+            )
+        )
+    return tuple(history)
 
 
 def stock_trading_history(
@@ -212,6 +281,8 @@ def stock_trading_history(
         )
     _validate_stock_calendar(listing, start, trading_days)
     board = cash_stock_board(listing.asset_class, listing.exchange, listing.ticker)
+    if board == "beijing":
+        return _beijing_trading_history(listing, trading_days, end, risk_warning or {})
     chinext, star = board == "chinext", board == "star"
     if star and (listing.list_date < "2019-07-22" or end < listing.list_date):
         raise ValueError("STAR history requires a listing on or after 2019-07-22")
@@ -427,10 +498,10 @@ def ordinary_equity_rules(
         _InstrumentDefinition(
             instrument_id=iid,
             asset_class=listing.asset_class,
-            exchange={"SSE": "XSHG", "SZSE": "XSHE"}[listing.exchange],
+            exchange={"SSE": "XSHG", "SZSE": "XSHE", "BSE": "XBSE"}[listing.exchange],
             currency="CNY",
             tick_size=0.01 if stock else 0.001,
-            lot_size=1 if board == "star" else 100,
+            lot_size=1 if board in {"star", "beijing"} else 100,
             multiplier=1.0,
             board_segment=(board or "main") if stock else "domestic_equity_etf",
             lifecycle_state="normal",
@@ -666,9 +737,13 @@ def _stock_execution_fields(
         if definition.board_segment == "main"
         else _GROWTH_BOARD_BAND
     )
-    if row["is_st"] and rule.price_limit_pct != expected_st_band:
+    expected_st_band = {"beijing": 0.30}.get(definition.board_segment, expected_st_band)
+    beijing_exempt = (
+        definition.board_segment == "beijing" and rule.price_limit_pct is None
+    )
+    if row["is_st"] and not beijing_exempt and rule.price_limit_pct != expected_st_band:
         raise ValueError(f"unverified risk-warning rule/status: {iid} {day}")
-    if row["is_suspended"]:
+    if row["is_suspended"] or beijing_exempt:
         return {"limit_up": None, "limit_down": None}
     registration = _registration_date(definition.board_segment)
     if rule.price_limit_pct is None and (definition.ipo_date or "") >= registration:
@@ -686,9 +761,7 @@ def _stock_execution_fields(
         raise ValueError(f"missing stock previous close: {iid} {day}")
     for name, direction in (("limit_up", 1), ("limit_down", -1)):
         band = Decimal(str(rule.price_limit_pct))
-        expected = round_to_tick(
-            Decimal(str(previous)) * (1 + direction * band), definition.tick_size
-        )
+        expected = _band_tick(previous, band, direction, definition)
         if expected == previous:
             expected = round_to_tick(
                 Decimal(str(previous)) + direction * Decimal(str(definition.tick_size)),
@@ -700,6 +773,20 @@ def _stock_execution_fields(
                 f"stock price band disagrees with dated rule: {iid} {day} {name}"
             )
     return {}
+
+
+def _band_tick(
+    previous: float, band: Decimal, direction: int, definition: _InstrumentDefinition
+) -> float:
+    raw = Decimal(str(previous)) * (1 + direction * band)
+    if definition.board_segment == "beijing":
+        return float(
+            raw.quantize(
+                Decimal(str(definition.tick_size)),
+                rounding=ROUND_FLOOR if direction > 0 else ROUND_CEILING,
+            )
+        )
+    return round_to_tick(raw, definition.tick_size)
 
 
 def _registration_date(board: str | None) -> str:

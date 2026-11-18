@@ -12,6 +12,7 @@ Phase 3: A 股完整规则 (T+1, 涨跌停, 停牌, 100+1, 三层规则).
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Protocol
 
 from ditto_kernel.identity import InstrumentId
@@ -134,6 +135,23 @@ class SimpleExecutionPlanner:
             pre_check_fn=pre_check,
         )
         orders, blocked_orders = compute_diff(ctx, self._make_order)
+
+        for index, order in enumerate(orders):
+            rule = instrument_rules.get(order.instrument_id)
+            if (
+                order.order_type is OrderType.MARKET
+                and rule
+                and rule[0].board_segment == "beijing"
+            ):
+                snapshot = market.get(order.instrument_id)
+                if snapshot is not None:
+                    # The exchange's published daily band bounds this market order.
+                    protection = (
+                        snapshot.limit_up
+                        if order.direction is OrderSide.BUY
+                        else snapshot.limit_down
+                    )
+                    orders[index] = replace(order, price=protection)
 
         for iid in sorted(unpriced):
             if target.positions.get(iid, 0) > 0 and iid not in pending_delta:

@@ -69,6 +69,15 @@ class SimpleFillModel:
         trading_rule: _TradingRuleSet,
     ) -> FillOutcome:
         """尝试成交。"""
+        if definition.board_segment == "beijing" and (
+            reason := order_rule_rejection(
+                order,
+                trading_rule,
+                board=definition.board_segment,
+                reference_price=market.close,
+            )
+        ):
+            return NoFill(reason=reason, can_retry=False)
         if order.order_type in (_OrderType.MARKET, _OrderType.LIMIT):
             return _fill_market_or_limit(order, market)
         return NoFill(reason="unsupported_order_type", can_retry=False)
@@ -173,7 +182,12 @@ class AShareFillModel:
         trading_rule: _TradingRuleSet,
     ) -> FillOutcome | None:
         """A 股规则矩阵 — 返回 None 表示未匹配任何规则。"""
-        if reason := order_rule_rejection(order, trading_rule):
+        if reason := order_rule_rejection(
+            order,
+            trading_rule,
+            board=definition.board_segment,
+            reference_price=market.close,
+        ):
             return NoFill(reason=reason, can_retry=False)
         # 停牌
         if market.is_suspended or market.volume <= 0:

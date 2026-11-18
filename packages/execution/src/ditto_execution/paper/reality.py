@@ -80,7 +80,7 @@ class ASharePaperReality:
                 paper_order, "daily_buy_limit_context_unavailable", context.execution_at
             )
         if reason := order_rule_rejection(
-            order, trading_rules
+            order, trading_rules, board=definition.board_segment
         ) or minimum_order_rejection(
             order, trading_rules, position_quantity=context.position_quantity
         ):
@@ -181,7 +181,9 @@ class ASharePaperReality:
             fill_price = min(fill_price, snapshot.limit_up)
         if order.direction is OrderSide.SELL and snapshot.limit_down is not None:
             fill_price = max(fill_price, snapshot.limit_down)
-        limit_outcome = _limit_order_outcome(paper_order, fill_price)
+        limit_outcome = _limit_order_outcome(
+            paper_order, fill_price, board=definition.board_segment
+        )
         if limit_outcome is not None:
             return limit_outcome
         amount = fill_price * order.quantity
@@ -344,9 +346,14 @@ def _validate_dates_and_positions(
 def _limit_order_outcome(
     paper_order: PaperOrder,
     fill_price: float,
+    *,
+    board: str,
 ) -> PaperRealityResult | None:
     order = paper_order.order
-    if order.order_type is not OrderType.LIMIT or order.price is None:
+    if order.price is None or (
+        order.order_type is not OrderType.LIMIT
+        and not (board == "beijing" and order.order_type is OrderType.MARKET)
+    ):
         return None
     not_marketable = (
         order.direction is OrderSide.BUY and fill_price > order.price

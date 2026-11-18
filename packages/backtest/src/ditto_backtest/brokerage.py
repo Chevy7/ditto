@@ -437,7 +437,13 @@ class BacktestBrokerage:
             fill_price = min(fill_price, market.limit_up)
         if market.limit_down is not None:
             fill_price = max(fill_price, market.limit_down)
-        if order.order_type == OrderType.LIMIT and order.price is not None:
+        if order.price is not None and (
+            order.order_type == OrderType.LIMIT
+            or (
+                definition.board_segment == "beijing"
+                and order.order_type == OrderType.MARKET
+            )
+        ):
             fill_price = (
                 min(fill_price, order.price)
                 if order.direction == OrderSide.BUY

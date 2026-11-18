@@ -390,3 +390,75 @@ def test_st_rules_follow_actual_status_and_dated_market_changes(exchange, ticker
         ordinary_execution_fields(
             {**row, "limit_up": 11.0}, rules, start_date="2014-01-02"
         )
+
+
+def test_beijing_transfer_ipo_delisting_price_protection_and_dated_costs():
+    from ditto_execution.orders.ids import ClientOrderId
+    from ditto_execution.orders.model import Order
+    from ditto_execution.reality.order import order_rule_rejection
+    from ditto_kernel.order import OrderSide, OrderType
+
+    iid = InstrumentId(1004806)
+    transferred = CashEquityListing(iid, "920964", "stock", "BSE", "2020-07-27", None)
+    dates = [
+        "2020-07-27",
+        "2021-11-15",
+        "2021-11-16",
+        "2022-04-29",
+        "2025-12-11",
+        "2025-12-12",
+        "2026-08-28",
+        "2026-08-31",
+    ]
+
+    def history(listing):
+        return stock_rule_history(
+            listing,
+            commission_rate=0.0003,
+            start=dates[1],
+            end=dates[-1],
+            trading_days=dates,
+            risk_warning=dict.fromkeys(dates[-2:], True),
+        )
+
+    traded = history(transferred)
+    definition, band, fee = traded[0]
+    assert (
+        definition.exchange,
+        definition.lot_size,
+        band.min_order_quantity,
+        band.price_limit_pct,
+    ) == ("XBSE", 1, 100, 0.30)
+    assert fee.transfer_fee_rate == 0.000025
+    assert traded[-1][2].transfer_fee_rate == 0.00001
+    assert traded[-1][1].max_daily_buy_quantity == 200_000
+    assert traded[-2][1].max_daily_buy_quantity is None
+    row = {
+        "trade_date": dates[1],
+        "pre_close": 6.18,
+        "limit_up": 8.03,
+        "limit_down": 4.33,
+        "is_suspended": False,
+        "is_st": False,
+    }
+    assert ordinary_execution_fields(row, traded[0], start_date=dates[1]) == {}
+    with pytest.raises(ValueError, match="stock price band disagrees"):
+        ordinary_execution_fields(
+            {**row, "limit_up": 8.04}, traded[0], start_date=dates[1]
+        )
+    order = Order(ClientOrderId("bj-buy"), iid, OrderType.MARKET, OrderSide.BUY, 101)
+    assert (
+        order_rule_rejection(order, band, board="beijing")
+        == "market_protection_price_required"
+    )
+    protected = replace(order, price=6.17)
+    assert (
+        order_rule_rejection(protected, band, board="beijing", reference_price=6.18)
+        == "market_protection_price_exceeded"
+    )
+    fresh = history(replace(transferred, ticker="920680", list_date=dates[1]))
+    rules = {x[1].as_of_date: x[1] for x in fresh}
+    for first, following in [(dates[1], dates[2]), (dates[4], dates[5])]:
+        assert rules[first].price_limit_pct is None
+        assert "market" not in rules[first].order_types_supported
+        assert rules[following].price_limit_pct == 0.30

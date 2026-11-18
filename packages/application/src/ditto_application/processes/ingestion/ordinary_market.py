@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import polars as pl
+from ditto_data.services.market_status import effective_list_bound
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.reality.ordinary_equity import (
     CashEquityListing,
@@ -103,12 +104,13 @@ def build_ordinary_rules(
         if historical_roster is not None and cash_stock_board(
             listing.asset_class, listing.exchange, listing.ticker
         ):
-            if listing.list_date > end:
+            first = effective_list_bound(listing.list_date, listing.exchange)
+            if first > end:
                 continue
             rules[InstrumentId(iid)] = stock_rule_history(
                 listing,
                 commission_rate=commission_rate,
-                start=max(start, listing.list_date),
+                start=max(start, first),
                 end=end,
                 trading_days=trading_days or [],
                 risk_warning=dict(
@@ -162,7 +164,7 @@ def ordinary_rule_description(
     )
     if (
         trading.price_limit_pct is None
-        and definition.board_segment != "star"
+        and definition.board_segment not in {"star", "beijing"}
         and (definition.ipo_date or "") < registration
     ):
         band = "上市首日申报价格范围"

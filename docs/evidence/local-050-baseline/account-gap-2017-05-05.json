@@ -1,0 +1,40 @@
+{
+  "version": "64b04f81a8a563a512954d6c52b9e3686eb9370fa1dd0ab251645b68f750213b",
+  "gaps": [
+    {
+      "instrument_id": 1000178,
+      "trade_date": "2017-05-05",
+      "source_ticker": "000629.SZ",
+      "source": "tushare",
+      "execution_gap": "missing_quote",
+      "source_snapshot_id": "snapshot:tushare:stock_daily:sha256:590044fe54fff3fe638abfdb44a6092d4a7a62bb1797d23ffe8b0ecddd6c7c0b"
+    }
+  ],
+  "runs": [
+    {
+      "held": true,
+      "run_id": "paired-raw-2896625ef78f",
+      "reason": "2017-05-05 持仓缺少可验证估值 [1000178]。最后可信净值日 2017-05-04",
+      "qty": 176344,
+      "cash": 548555.2450596,
+      "nav": 1089931.3250596
+    },
+    {
+      "held": false,
+      "run_id": "paired-raw-ebdd2d66bbdc",
+      "period": [
+        "2017-04-05",
+        "2017-05-12"
+      ],
+      "days": 27,
+      "fills": 27,
+      "nav": 1031723.3723974001
+    }
+  ],
+  "code": "f89c338a035d0f95adc6190e246ee8ca0920afe9",
+  "universe": "ordinary_stock_acceptance",
+  "account_control": "Same frozen source data and service. Deterministic test allocations control which security each account holds.",
+  "scope": "Six real stocks. Ordinary historical reconstruction in an isolated state copy.",
+  "proven_halt_dates": 6,
+  "issuer_days_with_native_valuation": 5
+}

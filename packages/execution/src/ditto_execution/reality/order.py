@@ -1,5 +1,7 @@
 """Dated submission constraints shared by backtest and Paper execution."""
 
+from math import isfinite
+
 from ditto_kernel.order import OrderSide as _OrderSide
 from ditto_kernel.order import OrderType as _OrderType
 from ditto_kernel.trading import TradingRuleSet as _TradingRuleSet
@@ -7,10 +9,24 @@ from ditto_kernel.trading import TradingRuleSet as _TradingRuleSet
 from ditto_execution.orders.model import Order
 
 
-def order_rule_rejection(order: Order, rule: _TradingRuleSet) -> str | None:
+def order_rule_rejection(
+    order: Order,
+    rule: _TradingRuleSet,
+    *,
+    board: str = "",
+    reference_price: float | None = None,
+) -> str | None:
     """Return a stable audit reason before any quantity resize or partial fill."""
     if order.order_type.value not in rule.order_types_supported:
         return "unsupported_order_type"
+    if board == "beijing" and order.order_type is _OrderType.MARKET:
+        if order.price is None or not isfinite(order.price) or order.price <= 0:
+            return "market_protection_price_required"
+        if reference_price is not None and (
+            (order.direction is _OrderSide.BUY and reference_price > order.price)
+            or (order.direction is _OrderSide.SELL and reference_price < order.price)
+        ):
+            return "market_protection_price_exceeded"
     # MARKET_ON_CLOSE represents the closing auction, not after-hours trading.
     maximum = (
         rule.max_market_order_quantity
