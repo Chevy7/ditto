@@ -138,7 +138,7 @@ test("a missing exit fact fails closed and recovers through a new request identi
 	const failedId = await submit(page, "delisting_exit_fact_fixture", "2016-05-09", "2016-05-16");
 	const failed = await request(page, failedId);
 	await page.reload();
-	await prepareHistory(page, preparation, /(?:lacks required quotes|missing backtest member\/date inputs).*1005762.*2016-05-13/);
+	await prepareHistory(page, preparation, /stock_daily gap lacks a verified source pull.*1005762.*2016-05-13/);
 	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
 	await page.screenshot({ path: test.info().outputPath("delisting-exit-fact-refused.png"), fullPage: true });
 

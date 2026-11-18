@@ -23,7 +23,7 @@ async function request(page: Page, id: string) {
     return (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/request`)).json()).data;
 }
 
-test("unknown state and genuine missing quote retain failures; repair runs preserve halted holdings and ST/zero-turnover distinctions", async ({ page }) => {
+test("unknown state requires source repair; a verified quote gap can publish before halted holdings and ST facts are reconfirmed", async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`${webOrigin}/research/strategies/status_fixture`);
@@ -51,11 +51,11 @@ test("unknown state and genuine missing quote retain failures; repair runs prese
     expect(missingId).not.toBe(originalId);
     await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
     await page.reload();
-    await prepareHistory(page, preparation, /lacks required quotes|missing backtest member\/date inputs/);
+    const gapVersion = await prepareHistory(page, preparation);
 	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
     const missing = await request(page, missingId);
     expect((await page.request.post(`${apiOrigin}/system-fixture/status/repair-quote`)).ok()).toBe(true);
-    await prepareHistory(page, preparation);
+    expect(await prepareHistory(page, preparation)).not.toBe(gapVersion);
     const id = await retry(page);
     expect(id).not.toBe(missingId);
     await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });

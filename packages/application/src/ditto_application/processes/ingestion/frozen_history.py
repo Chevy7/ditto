@@ -2451,7 +2451,7 @@ class FrozenHistoryProvider:
         if invalid.height:
             raise AppBuilderError(
                 f"{dataset} gap lacks a verified source pull: "
-                + str(invalid.head(3).to_dicts())
+                + invalid.head(3).write_json()
             )
         if previous is not None:
             rows = pl.concat([previous, rows])

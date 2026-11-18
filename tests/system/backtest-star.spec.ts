@@ -33,11 +33,11 @@ test("STAR opening rejects stale bands, recovers with a new snapshot and exports
     const originalId = await submit(page, "2019-07-19", "2019-07-30");
     await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
     await page.reload();
-    await prepareHistory(page, preparation, /stock price band disagrees with dated rule/);
+    const disputedVersion = await prepareHistory(page, preparation);
 	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
     const original = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${originalId}/request`)).json()).data;
     expect((await page.request.post(`${apiOrigin}/system-fixture/star/repair`)).ok()).toBe(true);
-	await prepareHistory(page, preparation);
+	expect(await prepareHistory(page, preparation)).not.toBe(disputedVersion);
     await page.getByRole("button", { name: "补证后沿原配置新建运行" }).focus();
     await page.keyboard.press("Enter");
     const next = page.getByRole("link", { name: "打开补证后的新运行" });

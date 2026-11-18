@@ -33,11 +33,11 @@ test("ChiNext reform repairs stale 10% input, persists both rule epochs and expo
 	const originalId = await submit(page, "2020-08-20", "2020-08-28");
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
 	await page.reload();
-	await prepareHistory(page, preparation, /stock price band disagrees with dated rule/);
+	const disputedVersion = await prepareHistory(page, preparation);
 	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
 	const original = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${originalId}/request`)).json()).data;
 	expect((await page.request.post(`${apiOrigin}/system-fixture/chinext/repair`)).ok()).toBe(true);
-	await prepareHistory(page, preparation);
+	expect(await prepareHistory(page, preparation)).not.toBe(disputedVersion);
 	await page.getByRole("button", { name: "补证后沿原配置新建运行" }).focus();
 	await page.keyboard.press("Enter");
 	const next = page.getByRole("link", { name: "打开补证后的新运行" });

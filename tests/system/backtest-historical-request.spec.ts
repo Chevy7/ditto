@@ -189,41 +189,43 @@ test("ordinary request requires explicit preparation and recovers into a real en
 	expect(errors).toEqual([]);
 });
 
-test("main-board IPO publication rejects bad limits and recovers with valid execution facts", async ({
+test("main-board IPO replay isolates disputed limits and trades after source repair", async ({
 	page,
 }) => {
-	const incomplete = await page.request.post(
+	const initial = await page.request.post(
 		`${apiOrigin}/system-fixture/history/prepare`,
 		{ data: stockPreparation },
 	);
-	expect(incomplete.status()).toBe(422);
-	expect(await incomplete.text()).toContain(
-		"stock price band disagrees with dated rule",
-	);
+	expect(initial.ok(), await initial.text()).toBe(true);
+	const firstVersion = (await initial.json()).data_version_id;
 	const errors: string[] = [];
 	page.on("pageerror", (error) => errors.push(error.message));
-	await page.goto(`${webOrigin}/research/strategies/mainboard_ipo_fixture`);
-	await page.getByRole("button", { name: "提交回测", exact: true }).click();
-	const form = page.getByRole("dialog", { name: "提交回测" });
-	await form.getByLabel("历史请求用途").selectOption("reconstruction");
-	await form.getByLabel("策略版本").selectOption("1");
-	await form.getByLabel("开始日期").fill("2026-10-08");
-	await form.getByLabel("结束日期").fill("2026-10-16");
-	await form.getByLabel("初始资金（元）").fill("250000");
-	await form.getByRole("button", { name: "提交回测", exact: true }).focus();
-	await page.keyboard.press("Enter");
-	const link = form.getByRole("link", { name: "查看本次回测" });
-	await expect(link).toBeVisible();
-	const originalId = (await link.getAttribute("href"))?.split("/").at(-1);
-	await link.click();
+	async function submit(another: boolean) {
+		await page.goto(`${webOrigin}/research/strategies/mainboard_ipo_fixture`);
+		await page.getByRole("button", { name: "提交回测", exact: true }).click();
+		const form = page.getByRole("dialog", { name: "提交回测" });
+		if (another)
+			await form.getByRole("button", { name: "开始另一回测" }).click();
+		await form.getByLabel("历史请求用途").selectOption("reconstruction");
+		await form.getByLabel("策略版本").selectOption("1");
+		await form.getByLabel("开始日期").fill("2026-10-08");
+		await form.getByLabel("结束日期").fill("2026-10-16");
+		await form.getByLabel("初始资金（元）").fill("250000");
+		await form.getByRole("button", { name: "提交回测", exact: true }).focus();
+		await page.keyboard.press("Enter");
+		const link = form.getByRole("link", { name: "查看本次回测" });
+		await expect(link).toBeVisible();
+		const id = (await link.getAttribute("href"))?.split("/").at(-1);
+		await link.click();
+		if (!id) throw new Error("missing persisted main-board run");
+		return id;
+	}
+	const originalId = await submit(false);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText(
-		"failed",
+		"completed",
 		{ timeout: 60000 },
 	);
 	await page.reload();
-	await expect(
-		page.getByText(/no completed canonical data; prepare data first/).first(),
-	).toBeVisible();
 	const oldRequest = (
 		await (
 			await page.request.get(
@@ -231,6 +233,34 @@ test("main-board IPO publication rejects bad limits and recovers with valid exec
 			)
 		).json()
 	).data;
+	const originalRows = await participationRows(
+		page.request,
+		apiOrigin,
+		originalId,
+		oldRequest.participation_summary,
+	);
+	expect(originalRows).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				instrument_id: 1001002,
+				trade_date: "2026-10-14",
+				execution_gap: "unverified_price_limit",
+			}),
+		]),
+	);
+	const firstReport = (
+		await (
+			await page.request.get(
+				`${apiOrigin}/api/v1/backtests/runs/${originalId}/report`,
+			)
+		).json()
+	).data;
+	expect(
+		firstReport.fee_statement.fills.filter(
+			(row: { instrument_id: number; trade_date: string }) =>
+				row.instrument_id === 1001002 && row.trade_date >= "2026-10-14",
+		),
+	).toEqual([]);
 	expect(
 		(
 			await page.request.post(`${apiOrigin}/system-fixture/mainboard/repair`)
@@ -241,13 +271,9 @@ test("main-board IPO publication rejects bad limits and recovers with valid exec
 		{ data: stockPreparation },
 	);
 	expect(prepared.ok(), await prepared.text()).toBeTruthy();
-	await page.getByRole("button", { name: "补证后沿原配置新建运行" }).focus();
-	await page.keyboard.press("Enter");
-	const next = page.getByRole("link", { name: "打开补证后的新运行" });
-	await expect(next).toBeVisible();
-	const newId = (await next.getAttribute("href"))?.split("/").at(-1);
+	expect((await prepared.json()).data_version_id).not.toBe(firstVersion);
+	const newId = await submit(true);
 	expect(newId).not.toBe(originalId);
-	await next.click();
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText(
 		"completed",
 		{ timeout: 60000 },
