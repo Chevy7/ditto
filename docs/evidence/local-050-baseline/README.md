@@ -331,6 +331,10 @@ uv run --no-sync python -m scripts.evidence.canonical_read_baseline measure .cac
 uv run --no-sync python scripts/evidence/check_duckdb_parquet.py "$canonical_root" "$data_version_id"
 ```
 
+DuckDB 1.5.4 将已物化因子的可知时刻读为 `TIMESTAMP WITH TIME ZONE`，与 Polars 取得相同的 UTC 微秒值。规范文件中的 `BIGINT` 值 `9007199254740993` 也精确相等。直接查询应传入同一版本、同一数据集的文件列表。[DuckDB Parquet 读取接口](https://duckdb.org/docs/stable/data/parquet/overview)
+
+另外在隔离环境用 PyArrow 25.0.1、pandas 3.0.5 和 Polars 1.43.2 回读股票及两份 ETF 发布。三者读取同一份已校验字节，逐列逐值核对全部 40,444 行，包括空值。三份清单引用 52 个分区，其中 42 个为不同内容对象。在含空值的 Int64 反例中，pandas 默认读取会把 `9007199254740993` 转成浮点数并舍入为 `9007199254740992`。使用 `pd.read_parquet(path, engine="pyarrow", dtype_backend="pyarrow")` 可同时保留整数和空值。[pandas 读取参数](https://pandas.pydata.org/docs/reference/api/pandas.read_parquet.html)
+
 ## 单日延长与独立全量重建
 
 固定 `1d5d1af5` 和真实五股财务数据，把 2014-10-30 的版本延长至 2014-10-31。三轮各自新建目录，先准备前一版本，再运行增量，最后用独立空目录重建同一最终窗口。三轮全部规范分区、文件摘要、源观察和业务上下文一致。每轮增量回读 293 份源载荷，独立重建回读 556 份；本机中位耗时 7.140 秒与 8.236 秒，范围分别为 6.905–7.399 秒与 7.996–10.539 秒，OS 缓存未控制。来源撤销与跨年类型提升另有回归。逐轮数据见[增量配对记录](source-increment-2026-11-18.json)。

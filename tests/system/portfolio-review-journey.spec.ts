@@ -29,7 +29,7 @@ interface ReviewFixture {
 		readonly paper_account_id: string;
 		readonly paper_session_id: string;
 		readonly manual_account_id: string;
-		readonly snapshot_id: string;
+		readonly data_version_id: string;
 		readonly start_date: string;
 		readonly end_date: string;
 		readonly knowledge_cutoff: string;
@@ -72,7 +72,7 @@ test.describe.serial("post-period account review journey（票 778）", () => {
 		await page.getByLabel("历史开始日期").fill(identity.start_date);
 		await page.getByLabel("历史结束日期").fill(identity.end_date);
 		await page.getByLabel("知识截止").fill(identity.knowledge_cutoff);
-		await page.getByLabel("价格快照").fill(identity.snapshot_id);
+		await page.getByLabel("规范数据版本").fill(identity.data_version_id);
 		await page.getByRole("button", { name: "查询历史" }).click();
 		await expect(page.getByTestId("account-history-risk-panel")).toBeVisible();
 		// 身份行是「result_id · method · policy」：证据只取 result_id 本身。

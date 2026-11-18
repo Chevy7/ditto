@@ -135,7 +135,7 @@ def test_portfolio_comparison_live_fixture_uses_production_read_paths(
             container.close()
 
     assert evidence["artifact_checksum"] == (
-        "sha256:3f4f2225e12a1abdadc4e027d785ac0155ef85c87376981618e9a87757ba92fa"
+        "sha256:0b18cd5ea83a41615783ef3cd5ce2c332004b5c33db5056f3a8507af5cec24e5"
     )
     assert Decimal(cast("str", evidence["paper_unfilled_bps"])) == Decimal("3000")
     assert Decimal(cast("str", evidence["paper_fee_amount"])) == Decimal("15.51")
