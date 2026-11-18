@@ -18,7 +18,10 @@ import orjson
 import polars as pl
 from ditto_backtest.data_feed import validate_quote_prices
 from ditto_backtest.provenance import aggregate_source_snapshot_id
-from ditto_data.catalog.issuer_notice import issuer_notice_ids
+from ditto_data.catalog.issuer_notice import (
+    SUSPENSION_NOTICE_DATASETS,
+    issuer_notice_ids,
+)
 from ditto_data.catalog.provider_payload import schema_fingerprint
 from ditto_data.catalog.snapshot_completion import attests_empty_ticker_response
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
@@ -47,6 +50,7 @@ from ditto_data.services.issuer_suspensions import (
     issuer_quote_conflicts,
     reviewed_issuer_halts,
     suspension_end_notices,
+    visible_suspension_records,
 )
 from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_status import (
@@ -396,7 +400,16 @@ class FrozenHistoryProvider:
             if (ref := ruling.suspension_reference) is not None
         )
         self._preparation_identity = hashlib.sha256(
-            orjson.dumps([identity, visible_references])
+            orjson.dumps(
+                [
+                    identity,
+                    visible_references,
+                    visible_suspension_records(
+                        [int(str(row["instrument_id"])) for row in self.roster],
+                        self.frozen_at,
+                    ),
+                ]
+            )
         ).hexdigest()
         if (
             previous is not None
@@ -517,9 +530,9 @@ class FrozenHistoryProvider:
             self._ticker_ids,
             self.frozen_at,
             {
-                str(row["snapshot_id"])
-                for row in self.sources
-                if row.get("dataset") == "issuer_suspensions"
+                sid
+                for name in SUSPENSION_NOTICE_DATASETS.intersection(self._frames)
+                for sid in issuer_notice_ids(self._frame_view(name))
             },
         )
         scope = PublishedHistoryScope(
@@ -1687,7 +1700,7 @@ class FrozenHistoryProvider:
             .agg(pl.col("trade_date").min().alias("_first_quote"))
         )
         before_quote = (
-            self._frame_view("stock_status")
+            self._stock_execution_status()
             .select("instrument_id", "trade_date", "is_suspended", "source_snapshot_id")
             .filter(self._before_exit("stock"))
             .join(first_quotes, on="instrument_id", how="left")
@@ -1697,8 +1710,7 @@ class FrozenHistoryProvider:
             )
         )
         missing = (
-            self._stock_execution_status(before_quote)
-            .filter(pl.col("is_suspended"))
+            before_quote.filter(pl.col("is_suspended"))
             .select("instrument_id")
             .unique()
             .collect()
@@ -2947,7 +2959,9 @@ class FrozenHistoryProvider:
 
     def _record_issuer_halts(self, dataset: str, disclosures: pl.DataFrame) -> None:
         self._append_evidence(dataset, disclosures)
-        published = {row["snapshot_id"] for row in self.sources}
+        published = {
+            row["snapshot_id"] for row in self.sources if row.get("dataset") == dataset
+        }
         self.sources.extend(
             row
             for row in disclosures.select(
@@ -2966,17 +2980,25 @@ class FrozenHistoryProvider:
             if row["snapshot_id"] not in published
         )
 
-    def _stock_execution_status(self, native: pl.LazyFrame) -> pl.LazyFrame:
+    def _stock_execution_status(self, query: BarQuery | None = None) -> pl.LazyFrame:
+        def scoped(dataset: str) -> pl.LazyFrame:
+            return (
+                self._range(dataset, query).lazy()
+                if query
+                else self._frame_view(dataset)
+            )
+
+        native = scoped("stock_status")
         if "issuer_suspensions" not in self._frames:
             return native
         keys = ["instrument_id", "trade_date"]
-        rulings = self._frame_view("issuer_suspensions").select(
+        rulings = scoped("issuer_suspensions").select(
             *keys,
             "vendor_status_snapshot_id",
             pl.col("source_snapshot_id").alias("_issuer_source"),
         )
         return (
-            native.join(rulings, on=keys, how="left", validate="1:1")
+            native.join(rulings, on=keys, how="full", coalesce=True, validate="1:1")
             .with_columns(
                 pl.when(pl.col("_issuer_source").is_not_null())
                 .then(True)
@@ -3141,9 +3163,7 @@ class FrozenHistoryProvider:
                 self._reject_post_exit_quotes(valuation_history, asset_class="stock")
                 bars = stock_execution_bars(
                     bars,
-                    self._stock_execution_status(
-                        self._range("stock_status", query).lazy()
-                    )
+                    self._stock_execution_status(query)
                     .filter(self._before_exit("stock"))
                     .collect(),
                     self._range("stock_limit", query),

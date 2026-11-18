@@ -362,8 +362,11 @@ def ordinary_market_transform(
             "_previous_close",
             "adj_factor",
             "volume",
+            "amount",
             "pre_close",
             "is_st",
+            "is_valuation_only",
+            "status_source_snapshot_id",
             "issuer_reference_source_snapshot_id",
             *derived,
         ]

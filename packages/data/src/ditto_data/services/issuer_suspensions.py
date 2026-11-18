@@ -7,8 +7,10 @@ from io import BytesIO
 
 import polars as pl
 
+from ditto_data.services.warmup_suspensions import visible_warmup_notices
 
-def _rules(tickers: Mapping[str, int], frozen_at: datetime) -> pl.DataFrame:
+
+def _visible_rules(frozen_at: datetime) -> pl.DataFrame:
     resource = files("ditto_data.services").joinpath("issuer_suspensions.json")
     return (
         pl.read_json(BytesIO(resource.read_bytes()))
@@ -16,15 +18,33 @@ def _rules(tickers: Mapping[str, int], frozen_at: datetime) -> pl.DataFrame:
             pl.col("knowledge_date", "suspended_from", "end_exclusive").str.to_date()
         )
         .filter(
-            pl.col("source_ticker").replace_strict(
-                tickers, default=None, return_dtype=pl.Int64
-            )
-            == pl.col("instrument_id"),
             pl.col("observed_at").str.to_datetime(time_zone="UTC") <= frozen_at,
             pl.col("end_notice_observed_at").str.to_datetime(time_zone="UTC")
             <= frozen_at,
         )
     )
+
+
+def _rules(tickers: Mapping[str, int], frozen_at: datetime) -> pl.DataFrame:
+    return _visible_rules(frozen_at).filter(
+        pl.col("source_ticker").replace_strict(
+            tickers, default=None, return_dtype=pl.Int64
+        )
+        == pl.col("instrument_id")
+    )
+
+
+def visible_suspension_records(
+    instruments: list[int], frozen_at: datetime
+) -> list[str]:
+    """Pin effective local evidence for members, including historical ticker aliases."""
+    if not instruments:
+        return []
+    scope = pl.col("instrument_id").is_in(instruments)
+    return [
+        rules.filter(scope).sort("instrument_id", "notice_sha256").write_json()
+        for rules in (_visible_rules(frozen_at), visible_warmup_notices(frozen_at))
+    ]
 
 
 def suspension_end_notices(

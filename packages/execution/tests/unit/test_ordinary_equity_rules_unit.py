@@ -559,3 +559,46 @@ def test_beijing_prelisting_neeq_status_cannot_change_trading_rules():
         (days[1], None),
         (days[2], 0.30),
     ]
+
+
+def test_issuer_only_mark_has_no_price_band_and_still_checks_corporate_actions():
+    rules = ordinary_equity_rules(
+        CashEquityListing(
+            InstrumentId(1), "000995", "stock", "SZSE", "2000-08-07", None
+        ),
+        commission_rate=0.0003,
+        start="2019-05-10",
+        end="2019-05-14",
+        historical_reconstruction=True,
+    )
+    row = {
+        "trade_date": "2019-05-13",
+        "_previous_close": 7.47,
+        "pre_close": 7.47,
+        "_previous_adj": 1.686,
+        "adj_factor": 1.686,
+        "volume": 0,
+        "amount": 0,
+        "is_suspended": True,
+        "is_valuation_only": True,
+        "is_st": None,
+        "status_source_snapshot_id": "cninfo:issuer-disclosure:sha256:" + "a" * 64,
+    }
+
+    def inspect(**updates):
+        return ordinary_execution_fields(
+            {**row, **updates}, rules, start_date="2019-05-10"
+        )
+
+    assert inspect() == {"limit_up": None, "limit_down": None}
+    for invalid in (
+        {"is_valuation_only": False},
+        {"is_suspended": False},
+        {"volume": 1},
+        {"amount": 1},
+        {"status_source_snapshot_id": "vendor:missing"},
+    ):
+        with pytest.raises(ValueError, match="unverified risk-warning"):
+            inspect(**invalid)
+    with pytest.raises(ValueError, match="corporate action"):
+        inspect(adj_factor=2.0)

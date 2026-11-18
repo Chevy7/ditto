@@ -29,6 +29,7 @@ import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 from ditto_data.catalog.issuer_notice import (
+    SUSPENSION_NOTICE_DATASETS,
     issuer_notice_ids,
     require_suspension_end_notices,
     verify_publication_notices,
@@ -673,10 +674,17 @@ class CanonicalDataService:
             for identity in current.values():
                 inputs = manifests[identity].inputs
                 require_suspension_end_notices(
-                    inputs.context, inputs.source_observations
+                    inputs.context,
+                    inputs.source_observations,
+                    {
+                        sid
+                        for dataset, ids in notices[identity].items()
+                        if dataset in SUSPENSION_NOTICE_DATASETS
+                        for sid in ids
+                    },
                 )
                 verify_publication_notices(
-                    notices[identity].union(inputs.source_observations)
+                    set(inputs.source_observations).union(*notices[identity].values())
                 )
                 verify_recovery_payloads(
                     evidence_root / "metadata/metadata.sqlite",
@@ -688,12 +696,13 @@ class CanonicalDataService:
 
     def _verify_registered_files(
         self, manifests: dict[str, PublicationManifest]
-    ) -> dict[str, set[str]]:
+    ) -> dict[str, dict[str, set[str]]]:
         verified: dict[tuple[str, str, int, int], set[str]] = {}
-        notices: dict[str, set[str]] = {}
+        notices: dict[str, dict[str, set[str]]] = {}
         for identity, manifest in manifests.items():
-            notices[identity] = set()
-            for definition in manifest.datasets.values():
+            notices[identity] = {}
+            for name, definition in manifest.datasets.items():
+                notices[identity][name] = set()
                 for part in definition.files:
                     key = (
                         part.sha256,
@@ -706,7 +715,7 @@ class CanonicalDataService:
                         if frame.height != part.rows:
                             raise ValueError("canonical restored row count mismatch")
                         verified[key] = issuer_notice_ids(frame.lazy())
-                    notices[identity].update(verified[key])
+                    notices[identity][name].update(verified[key])
         return notices
 
     def _read_definition(

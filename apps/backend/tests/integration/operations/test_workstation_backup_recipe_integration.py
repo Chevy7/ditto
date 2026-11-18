@@ -838,3 +838,29 @@ def test_recovery_requires_the_issuer_original_named_by_the_publication(
     )
     with pytest.raises(RecipeError, match="notice missing"):
         backup_workstation_state(data_root=source, backup_dir=tmp_path / "backup")
+
+
+@pytest.mark.parametrize("dataset", ["issuer_suspensions", "issuer_quote_conflicts"])
+def test_recovery_requires_the_end_notice_from_a_physical_issuer_row(tmp_path, dataset):
+    import polars as pl
+    from ditto_data.services.canonical_data import CanonicalDataService
+    from packages.data.tests.integration.test_canonical_publication import (
+        _dataset,
+        _inputs,
+    )
+
+    source = tmp_path / "source"
+    digest = "98cf3b67a367d560085065829289bd06f7366b23da2dc3351d6727547afd15e0"
+    data = _dataset()
+    sid = "cninfo:issuer-disclosure:sha256:" + digest
+    inputs = _inputs().model_copy(update={"source_observations": (sid,)})
+    data = replace(
+        data,
+        frame=data.frame.with_columns(
+            pl.lit(digest).alias("notice_sha256"),
+            pl.lit(sid).alias("source_snapshot_id"),
+        ),
+    )
+    CanonicalDataService(source / "canonical").publish({dataset: data}, inputs)
+    with pytest.raises(RecipeError, match="boundary evidence missing"):
+        backup_workstation_state(data_root=source, backup_dir=tmp_path / "backup")

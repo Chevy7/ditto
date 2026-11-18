@@ -1968,3 +1968,64 @@ def test_issuer_restructuring_reference_requires_same_anchor_and_native_factors(
     assert (
         _eager(provider._frames["execution_gaps"])["trade_date"].to_list() == days[2:4]
     )
+
+
+def test_issuer_halt_without_vendor_status_marks_only_the_requested_window():
+    provider, _, _ = _provider(stock=True, halted=True)
+    days = [date(2014, 10, 14), date(2014, 10, 15)]
+    provider._frames["stock_status"] = provider._frame_view("stock_status").filter(
+        ~pl.col("trade_date").is_in(days)
+    )
+    source = "cninfo:issuer-disclosure:sha256:" + "a" * 64
+    provider._frames["issuer_suspensions"] = pl.DataFrame(
+        {
+            "instrument_id": [int(_IID)] * 2,
+            "trade_date": days,
+            "source_snapshot_id": [source] * 2,
+            "vendor_status_snapshot_id": pl.Series([None, None], dtype=pl.String),
+        }
+    )
+    mark = provider.get_bars(
+        BarQuery(
+            instruments=("000001.SZ",),
+            start="2014-10-14",
+            end="2014-10-14",
+            with_execution_state=True,
+        )
+    )
+    assert mark.select(
+        "trade_date",
+        "valuation_date",
+        "is_valuation_only",
+        "is_suspended",
+        "is_st",
+        "list_status",
+        "volume",
+        "amount",
+        "status_source_snapshot_id",
+    ).rows() == [
+        (days[0], date(2014, 10, 13), True, True, None, None, 0.0, 0.0, source)
+    ]
+
+
+def test_preparation_key_changes_when_the_second_issuer_document_becomes_visible():
+    reader = MagicMock(spec=SnapshotReadService)
+    reader.list_snapshots.return_value = ()
+    reader.completed_ids.return_value = frozenset()
+    received = datetime.fromisoformat("2026-11-18T17:16:02.766913+00:00")
+
+    def recipe(at, ticker, iid):
+        provider = FrozenHistoryProvider(reader, frozen_at=at)
+        provider.roster = [{"source_ticker": ticker, "instrument_id": iid}]
+        return provider.pin_preparation_sources("fixed inputs", MagicMock(), None)
+
+    before = received - timedelta(microseconds=1)
+    assert recipe(before, "300362.SZ", 1005888) != recipe(
+        received, "300362.SZ", 1005888
+    )
+    assert recipe(received, "300362.SZ", 1005888) == recipe(
+        received + timedelta(days=1), "300362.SZ", 1005888
+    )
+    assert recipe(before, "000001.SZ", 1000001) == recipe(
+        received, "000001.SZ", 1000001
+    )

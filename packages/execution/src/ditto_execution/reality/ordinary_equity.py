@@ -812,7 +812,19 @@ def stock_execution_bounds(
     """Check stock status and dated price bands independently of distributions."""
     definition, rule, _ = rules
     iid, day = definition.instrument_id, str(row["trade_date"])
-    if type(row.get("is_st")) is not bool or type(row.get("is_suspended")) is not bool:
+    status_source = row.get("status_source_snapshot_id")
+    issuer_mark = (
+        row.get("is_st") is None
+        and row.get("is_suspended") is True
+        and row.get("is_valuation_only") is True
+        and row.get("volume") == 0
+        and row.get("amount") == 0
+        and isinstance(status_source, str)
+        and status_source.startswith("cninfo:issuer-disclosure:sha256:")
+    )
+    if (type(row.get("is_st")) is not bool and not issuer_mark) or type(
+        row.get("is_suspended")
+    ) is not bool:
         raise ValueError(f"unverified risk-warning rule/status: {iid} {day}")
     expected_st_band = (
         (0.05 if day < "2026-07-06" else 0.1)
@@ -824,7 +836,7 @@ def stock_execution_bounds(
         definition.board_segment == "beijing" and rule.price_limit_pct is None
     )
     if (
-        row["is_st"]
+        row.get("is_st")
         and not (beijing_exempt or rule.share_reform_rule)
         and rule.price_limit_pct != expected_st_band
     ):

@@ -103,13 +103,16 @@ def test_active_issuer_status_requires_missing_quote_and_dated_vendor_identity()
         "sources": [{"dataset": "issuer_suspensions", "snapshot_id": primary}]
     }
     with pytest.raises(ValueError, match="prepare data again"):
-        require_suspension_end_notices(context, (primary,))
+        require_suspension_end_notices(context, (primary,), set())
     require_suspension_end_notices(
         TypeAdapter(dict[str, JsonValue]).validate_python(
             {**context, "issuer_suspension_end_notices": pairs}
         ),
         (primary, *pairs[primary]),
+        {primary},
     )
+    with pytest.raises(ValueError, match="prepare data again"):
+        require_suspension_end_notices({}, (primary,), {primary})
 
     assert got["notice_sha256"].item() in got["source_snapshot_id"].item()
     # Published knowledge survives both supplier agreement and missing status.

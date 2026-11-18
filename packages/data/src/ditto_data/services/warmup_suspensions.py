@@ -10,6 +10,14 @@ import polars as pl
 _REVIEWED_YEAR = 2013
 
 
+def visible_warmup_notices(frozen_at: datetime) -> pl.DataFrame:
+    """Read the 2013 filings received by this freeze cutoff."""
+    resource = files("ditto_data.services").joinpath("warmup_suspensions_2013.json")
+    return pl.read_json(BytesIO(resource.read_bytes())).filter(
+        pl.col("observed_at").str.to_datetime(time_zone="UTC") <= frozen_at
+    )
+
+
 def disclosed_warmup_suspensions(
     missing: pl.DataFrame,
     status: pl.LazyFrame,
@@ -26,9 +34,8 @@ def disclosed_warmup_suspensions(
     )
     if candidates.is_empty():
         return candidates
-    resource = files("ditto_data.services").joinpath("warmup_suspensions_2013.json")
     notices = (
-        pl.read_json(BytesIO(resource.read_bytes()))
+        visible_warmup_notices(frozen_at)
         .explode("trade_date")
         .with_columns(
             pl.col(
@@ -38,7 +45,6 @@ def disclosed_warmup_suspensions(
         .filter(
             pl.col("knowledge_date") < pl.col("trade_date"),
             pl.col("suspension_known_from") <= pl.col("trade_date"),
-            pl.col("observed_at").str.to_datetime(time_zone="UTC") <= frozen_at,
             pl.col("source_ticker").replace_strict(
                 tickers, default=None, return_dtype=pl.Int64
             )
