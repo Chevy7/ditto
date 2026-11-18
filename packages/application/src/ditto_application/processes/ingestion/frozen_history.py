@@ -18,6 +18,7 @@ import polars as pl
 from ditto_backtest.data_feed import validate_quote_prices
 from ditto_backtest.provenance import aggregate_source_snapshot_id
 from ditto_data.catalog.provider_payload import schema_fingerprint
+from ditto_data.catalog.snapshot_completion import attests_empty_ticker_response
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.config.data_source import (
@@ -1366,11 +1367,15 @@ class FrozenHistoryProvider:
             quotes = quotes.join(conflicts.lazy().select(keys), on=keys, how="anti")
         if self.isolate_active_gaps and self.execution_required_from:
             quotes = self._clean_active_quotes(quotes, self.execution_required_from)
-        self._frames["stock_daily"] = (
-            quotes.collect()
-            if isinstance(self._frames["stock_daily"], pl.DataFrame)
-            else quotes
-        )
+        if isinstance(self._frames["stock_daily"], pl.DataFrame):
+            self._frames["stock_daily"] = quotes.collect()
+        elif self._scratch_root is not None:
+            # Anchor search, valuation and publication share the same cleaned history.
+            cleaned = self._scratch_root / "stock-quotes.parquet"
+            quotes.sink_parquet(cleaned)
+            self._frames["stock_daily"] = pl.scan_parquet(cleaned)
+        else:
+            self._frames["stock_daily"] = quotes
 
         disclosures = reviewed_issuer_halts(
             self._frame_view("calendar").filter(
@@ -1542,6 +1547,7 @@ class FrozenHistoryProvider:
         earliest = min(s.request_start for s in candidates)
         end = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
         span = 31
+        original_scope_size = len(scope)
         while scope:
             first = max(
                 earliest, (date.fromisoformat(start) - timedelta(days=span)).isoformat()
@@ -1568,7 +1574,8 @@ class FrozenHistoryProvider:
                 )
                 if isinstance(quotes, pl.LazyFrame) or quotes.height:
                     anchors = self._last_anchor_quotes(quotes.lazy(), first, end, tag)
-                    self._append_stock_daily_anchors(anchors)
+                    if not anchors.is_empty():
+                        self._append_stock_daily_anchors(anchors)
                     found = set(anchors["instrument_id"])
                     scope = {
                         ticker: iid for ticker, iid in scope.items() if iid not in found
@@ -1579,6 +1586,11 @@ class FrozenHistoryProvider:
             if first == earliest:
                 break
             span *= 2
+        if len(scope) < original_scope_size:
+            # Search only appends disjoint, pre-window anchors. Check the union once.
+            self._frames["stock_daily"] = self._dedup_alias(
+                self._frames["stock_daily"], "stock_daily"
+            )
 
     def _anchor_scope(self, rows: pl.DataFrame) -> dict[str, InstrumentId]:
         """Read every frozen ticker of an instrument across historical code changes."""
@@ -1653,9 +1665,6 @@ class FrozenHistoryProvider:
             )
         else:
             self._frames["stock_daily"] = _concat_retained([current, anchors])
-        self._frames["stock_daily"] = self._dedup_alias(
-            self._frames["stock_daily"], "stock_daily"
-        )
 
     def prepare_calendar(self, *, start: str, end: str, warmup: int, lag: int) -> str:
         """Expand verified calendar coverage until the required sessions exist."""
@@ -2227,8 +2236,7 @@ class FrozenHistoryProvider:
             # a publication/receipt timestamp for provider rows that lack one.
         return frame
 
-    def _read_verified_snapshot(self, snapshot: ProviderSnapshot) -> pl.DataFrame:
-        """Share the completion/checksum gate and source record for retained inputs."""
+    def _source_evidence(self, snapshot: ProviderSnapshot) -> dict[str, object]:
         dataset = snapshot.dataset_id
         evidence: dict[str, object] = {
             "dataset": dataset,
@@ -2252,14 +2260,20 @@ class FrozenHistoryProvider:
         )
         if previous is None:
             self.sources.append(evidence)
-        else:
-            evidence = previous
+            return evidence
+        return previous
+
+    def _read_verified_snapshot(self, snapshot: ProviderSnapshot) -> pl.DataFrame:
+        """Share the completion/checksum gate and source record for retained inputs."""
+        evidence = self._source_evidence(snapshot)
         try:
             contents = self._reader.read(
                 snapshot.snapshot_id, completed_before=self.frozen_at
             )
         except ValueError as exc:
-            raise AppBuilderError(f"{dataset} {snapshot.snapshot_id}: {exc}") from exc
+            raise AppBuilderError(
+                f"{snapshot.dataset_id} {snapshot.snapshot_id}: {exc}"
+            ) from exc
         evidence["verified"] = True
         if self._record_part is not None:
             self._record_part.add(snapshot.snapshot_id)
@@ -2511,7 +2525,31 @@ class FrozenHistoryProvider:
                 end=str(rows["trade_date"].max()),
             )
             rows = resolve_frozen_snapshot_rows(rows, snapshots)
-        verified = {row["snapshot_id"] for row in self.sources if row["verified"]}
+            if reason in {
+                "missing_quote",
+                "missing_quote_factor",
+                "missing_valuation_factor",
+            }:
+                winners = set(rows["source_snapshot_id"].unique())
+                for snapshot in snapshots:
+                    if (
+                        snapshot.snapshot_id in winners
+                        and snapshot.snapshot_id in self._completed_ids
+                        and attests_empty_ticker_response(snapshot)
+                    ):
+                        self._source_evidence(snapshot).update(
+                            verified=True,
+                            snapshot_layer="verified_empty_provider_observation",
+                            source_ticker=dict(snapshot.response_metadata)[
+                                "source_ticker"
+                            ],
+                        )
+        verified = {
+            row["snapshot_id"]
+            for row in self.sources
+            if row["verified"]
+            and (reason.startswith("missing_") or "snapshot_layer" not in row)
+        }
         invalid = rows.filter(
             ~pl.col("source_snapshot_id").is_in(verified).fill_null(False)
         )

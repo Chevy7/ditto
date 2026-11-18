@@ -21,6 +21,7 @@ from ditto_data.catalog.provider_payload import (
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotDraft,
+    request_parameters_hash,
     snapshot_identity,
 )
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
@@ -142,17 +143,6 @@ def build_evidence_commit_request(
     now = datetime.now(UTC)
     request_start = ctx.start_date or ctx.trade_date
     request_end = ctx.end_date or ctx.trade_date
-    request_hash = hashlib.sha256(
-        orjson.dumps(
-            [
-                ctx.dataset,
-                ctx.source_name,
-                request_start,
-                request_end,
-                ctx.source_ticker,
-            ]
-        )
-    ).hexdigest()
     payload_checksum = (
         ctx.provider_payload.checksum
         if ctx.provider_payload is not None
@@ -172,7 +162,13 @@ def build_evidence_commit_request(
             schema_version=dataset_schema_version(ctx.dataset),
             checksum=payload_checksum,
             canonical_asset=_output_asset(ctx.dataset),
-            request_parameters_hash=f"sha256:{request_hash}",
+            request_parameters_hash=request_parameters_hash(
+                ctx.dataset,
+                ctx.source_name,
+                request_start,
+                request_end,
+                ctx.source_ticker,
+            ),
             response_metadata=tuple(
                 sorted(
                     (

@@ -28,7 +28,11 @@ from ditto_application.processes.ingestion.frozen_history import (
 )
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.snapshot_reader import SnapshotContents, SnapshotReadService
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
+from ditto_data.catalog.source_snapshot import (
+    ProviderSnapshot,
+    ProviderSnapshotDraft,
+    request_parameters_hash,
+)
 from ditto_data.provider import BarQuery
 from ditto_kernel.identity import InstrumentId
 
@@ -317,6 +321,79 @@ def _freeze_stock_catalog(
         )
     )
     return provider
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [None, "incomplete", "future", "scope", "metadata", "identity", "not_missing"],
+)
+def test_completed_empty_factor_response_only_explains_a_missing_value(failure):
+    day, ticker = "2014-10-13", _TICKERS[0]
+    checksum = "empty:sha256:" + "1" * 64
+    receipt = ProviderSnapshot.create(
+        ProviderSnapshotDraft(
+            dataset_id="adj_factor",
+            source="tushare",
+            request_start=day,
+            request_end=day,
+            schema_version="market.adj_factor.v1",
+            checksum=checksum,
+            canonical_asset=DataAssetRef("adj_factor", "market"),
+            request_parameters_hash=request_parameters_hash(
+                "adj_factor",
+                "tushare",
+                day,
+                day,
+                "wrong" if failure == "scope" else ticker,
+            ),
+            response_metadata=(
+                ("source_ticker", ticker),
+                ("snapshot_layer", "verified_empty_provider_observation"),
+                ("canonical_checksum", checksum),
+                ("canonical_row_count", "1" if failure == "metadata" else "0"),
+            ),
+            row_count=0,
+            payload_retained=False,
+            payload_uri=None,
+            created_at=_RECEIPT + timedelta(days=1)
+            if failure == "future"
+            else _RECEIPT,
+        )
+    )
+    if failure == "identity":
+        receipt = replace(receipt, snapshot_id=receipt.snapshot_id + "x")
+    provider = FrozenHistoryProvider(_reader([receipt], {}), frozen_at=_RECEIPT)
+    provider.roster = [{"instrument_id": _IDS[ticker], "source_ticker": ticker}]
+    provider._ticker_ids = {ticker: _IDS[ticker]}
+    provider._completed_ids = (
+        frozenset() if failure == "incomplete" else frozenset({receipt.snapshot_id})
+    )
+    row = pl.DataFrame(
+        {"instrument_id": [_IDS[ticker]], "trade_date": [date.fromisoformat(day)]}
+    )
+    if failure == "not_missing":
+        provider._record_execution_gaps(row, "missing_valuation_factor")
+        del provider._frames["execution_gaps"]
+        with pytest.raises(AppBuilderError, match="lacks a verified source pull"):
+            provider._record_execution_gaps(
+                row.with_columns(
+                    pl.lit(receipt.snapshot_id).alias("adjustment_source_snapshot_id")
+                ),
+                "unverified_corporate_action",
+            )
+    elif failure is not None:
+        with pytest.raises(AppBuilderError, match="lacks a verified source pull"):
+            provider._record_execution_gaps(row, "missing_valuation_factor")
+    else:
+        provider._record_execution_gaps(row, "missing_valuation_factor")
+        gaps = provider.execution_gaps()
+        assert gaps is not None
+        assert gaps["source_snapshot_id"].to_list() == [receipt.snapshot_id]
+        assert provider.sources[0]["rows"] == 0
+        assert (
+            provider.sources[0]["snapshot_layer"]
+            == "verified_empty_provider_observation"
+        )
 
 
 @pytest.mark.parametrize("spill_threshold", [1, 50])

@@ -16,6 +16,7 @@ __all__ = [
     "ProviderSnapshotDraft",
     "ProviderSnapshotReader",
     "ProviderSnapshotWriter",
+    "request_parameters_hash",
     "snapshot_identity",
 ]
 
@@ -199,6 +200,14 @@ def _validate_observations(
             raise ValueError("provider snapshot observations must be timezone-aware")
         if observed < created_at:
             raise ValueError("provider snapshot observation precedes created_at")
+
+
+def request_parameters_hash(
+    dataset: str, source: str, start: str, end: str, ticker: str | None
+) -> str:
+    """Bind an ingestion request to its date window and optional provider ticker."""
+    fields = orjson.dumps([dataset, source, start, end, ticker])
+    return f"sha256:{hashlib.sha256(fields).hexdigest()}"
 
 
 def snapshot_identity(

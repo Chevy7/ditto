@@ -1,9 +1,10 @@
 """Bind durable ingestion evidence to exact provider content."""
 
+import re
 from collections.abc import Iterable
 from datetime import datetime
 
-from ditto_data.catalog.source_snapshot import ProviderSnapshot
+from ditto_data.catalog.source_snapshot import ProviderSnapshot, request_parameters_hash
 from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
     PartitionLifecycleReader,
@@ -89,3 +90,29 @@ def canonical_write_identity(snapshot: ProviderSnapshot) -> tuple[str, int] | No
     if not checksum or not rows.isdecimal():
         return None
     return checksum, int(rows)
+
+
+def attests_empty_ticker_response(snapshot: ProviderSnapshot) -> bool:
+    """Recognize an ingestion-issued negative response for its precise request."""
+    metadata = dict(snapshot.response_metadata)
+    ticker = metadata.get("source_ticker")
+    return (
+        ticker is not None
+        and bool(ticker.strip())
+        and snapshot.source_ticker_scope == frozenset((ticker,))
+        and snapshot.row_count == 0
+        and not snapshot.payload_retained
+        and snapshot.payload_uri is None
+        and metadata.get("snapshot_layer") == "verified_empty_provider_observation"
+        and re.fullmatch(r"empty:sha256:[0-9a-f]{64}", snapshot.checksum) is not None
+        and canonical_write_identity(snapshot) == (snapshot.checksum, 0)
+        and snapshot.snapshot_id == snapshot.expected_snapshot_id()
+        and snapshot.request_parameters_hash
+        == request_parameters_hash(
+            snapshot.dataset_id,
+            snapshot.source,
+            snapshot.request_start,
+            snapshot.request_end,
+            ticker,
+        )
+    )
