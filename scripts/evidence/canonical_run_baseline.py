@@ -19,22 +19,80 @@ import sys
 import time
 from collections import Counter
 from contextlib import ExitStack
-from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
 import orjson
+import polars as pl
 from ditto_application.builders.service_factory import BacktestRuntimeBuilder
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestService,
     BacktestServiceOptions,
 )
+from ditto_application.processes.execution.backtest_serialization import (
+    serialize_report,
+)
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
+from ditto_backtest._account_checkpoint import BacktestAccountStateSnapshot
+from ditto_backtest._statistics_types import BacktestReport
 from ditto_backtest.engine import EngineLoop
 from ditto_data.services.canonical_data import CanonicalDataService
 from tooling.release.environment_identity import environment_identity
+
+
+def _source_revision() -> str:
+    paths = [
+        ":(glob)packages/*/src/**",
+        "apps/backend/src",
+        "scripts/evidence/canonical_run_baseline.py",
+        "tooling/release/environment_identity.py",
+        "uv.lock",
+        ".python-version",
+        "deploy/docker/Dockerfile",
+    ]
+    if subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=all", "--", *paths]
+    ):
+        raise ValueError(
+            "paired measurements require committed runtime and benchmark sources"
+        )
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+
+def _verified_result(report: BacktestReport, folder: Path) -> dict:
+    saved = orjson.loads((folder / "backtest_report.json").read_bytes())
+    metadata, tables = serialize_report(report)
+    expected = orjson.loads(metadata)
+    expected.pop("rebalance_freq")  # The run config supplies this writer option.
+    if (
+        not report.fill_log
+        or report.final_account_state is None
+        or not report.account_series
+    ):
+        raise ValueError("benchmark requires actual fills and daily account states")
+    if any(
+        saved.get(key) != value or key not in saved for key, value in expected.items()
+    ):
+        raise ValueError("persisted report differs from engine results")
+    economic = {key: saved[key] for key in expected if key != "run_id"}
+    for name, frame in tables.items():
+        persisted = pl.read_parquet(folder / f"{name}.parquet")
+        if persisted.schema != frame.schema or not persisted.equals(frame):
+            raise ValueError(f"persisted {name} differs from engine results")
+        economic[name] = persisted.to_dicts()
+    fees = saved["fee_statement"]
+    if fees["final_cash"] != report.final_account_state.cash.total or [
+        (row["fill_id"], row["total_fee"]) for row in fees["fills"]
+    ] != [(fill.fill_id, fill.fee) for fill in report.fill_log]:
+        raise ValueError("persisted fees differ from settled cash or fills")
+    economic["fees"] = fees
+    economic["daily_accounts"] = [
+        (day, BacktestAccountStateSnapshot.from_account_view(account).to_payload())
+        for day, account in report.account_series
+    ]
+    return economic
 
 
 def _configure_state(config: dict) -> tuple[Path, str]:
@@ -43,7 +101,7 @@ def _configure_state(config: dict) -> tuple[Path, str]:
     root = state / "canonical"
     if state == (repo / "data").resolve() or not (root / "catalog.sqlite").is_file():
         raise ValueError("select a prepared disposable state copy")
-    code = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    code = _source_revision()
     os.environ.update(
         ENVIRONMENT="development",
         DITTO_CONFIG_ROOT=str(repo),
@@ -138,32 +196,27 @@ def sample(config: dict, direct: bool) -> dict:
                 allow_experimental_data=True, artifact_dir=str(output)
             ),
         )
-        saved = orjson.loads((output / run_id / "backtest_report.json").read_bytes())
         elapsed = time.perf_counter() - started
-    if saved["final_nav"] != report.final_nav or not report.fill_log:
-        raise ValueError("missing trades or persisted result differs from the engine")
-    result = {
-        "nav": report.nav_series,
-        "benchmark": report.benchmark_series,
-        "fills": [asdict(fill) for fill in report.fill_log],
-        "cash_and_positions": [
-            [
-                day,
-                asdict(account.cash),
-                sorted(
-                    (int(i), p.quantity, p.market_value)
-                    for i, p in account.positions.items()
-                ),
-            ]
-            for day, account in report.account_series
-        ],
-    }
+    result = _verified_result(report, output / run_id)
+    if _source_revision() != code:
+        raise ValueError("runtime source changed during the measurement")
     return {
         "code": code,
+        "version": version,
+        "request": config["request"],
+        "environment": os.environ["DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH"],
+        "dividend_events": len(
+            (result.get("dividend_statement") or {}).get("events", [])
+        ),
+        "dividend_entries": len(
+            (result.get("dividend_statement") or {}).get("entries", [])
+        ),
         "prebound": direct,
         "seconds": elapsed,
         "inclusive_seconds": dict(timings),
-        "result_sha256": hashlib.sha256(orjson.dumps(result)).hexdigest(),
+        "result_sha256": hashlib.sha256(
+            orjson.dumps(result, option=orjson.OPT_SORT_KEYS)
+        ).hexdigest(),
         "object_bytes": dict(sorted(reads.items())),
         "peak_rss_native": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         "fills": len(report.fill_log),
@@ -178,10 +231,24 @@ def main() -> None:
     parser.add_argument("output", type=Path)
     parser.add_argument("--sample", choices=["ordinary", "prebound"])
     args = parser.parse_args()
-    config = json.loads(args.config.read_bytes())
+    payload = (
+        sys.stdin.buffer.read()
+        if args.config == Path("-")
+        else args.config.read_bytes()
+    )
+    config = json.loads(payload)
+    config_hash = hashlib.sha256(payload).hexdigest()
     if args.sample:
-        print(json.dumps(sample(config, direct=args.sample == "prebound")))
+        print(
+            json.dumps(
+                {
+                    **sample(config, direct=args.sample == "prebound"),
+                    "config_sha256": config_hash,
+                }
+            )
+        )
         return
+    code = _source_revision()
     samples = []
     for repeat in range(5):
         modes = ["ordinary", "prebound"]
@@ -191,18 +258,22 @@ def main() -> None:
                     sys.executable,
                     "-m",
                     "scripts.evidence.canonical_run_baseline",
-                    str(args.config),
+                    "-",
                     str(args.output),
                     "--sample",
                     mode,
                 ],
                 check=True,
                 stdout=subprocess.PIPE,
-                text=True,
+                input=payload,
             )
             samples.append(json.loads(result.stdout.strip().splitlines()[-1]))
     if len({entry["result_sha256"] for entry in samples}) != 1 or any(
-        row["code"] != samples[0]["code"]
+        row["code"] != code
+        or row["config_sha256"] != config_hash
+        or row["version"] != config["data_version_id"]
+        or row["request"] != config["request"]
+        or row["environment"] != samples[0]["environment"]
         or row["object_bytes"] != samples[0]["object_bytes"]
         for row in samples
     ):
@@ -217,7 +288,10 @@ def main() -> None:
             {
                 "request": config["request"],
                 "version": config["data_version_id"],
+                "config_sha256": config_hash,
                 "system": platform.platform(),
+                "logical_cpus": os.cpu_count(),
+                "polars_threads": pl.thread_pool_size(),
                 "rss_unit": "bytes" if sys.platform == "darwin" else "KiB",
                 "ordinary_median": ordinary,
                 "prebound_median": prebound,
