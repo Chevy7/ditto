@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from types import MappingProxyType
@@ -19,7 +19,7 @@ from ditto_portfolio.accounting import (
     FillEvent,
     Position,
 )
-from ditto_portfolio.accounting.dividends import Distribution
+from ditto_portfolio.accounting.dividends import Distribution, DividendBook
 from ditto_risk.post_trade import RiskActionType, RiskSeverity
 
 from ditto_backtest._account_checkpoint import BacktestAccountStateSnapshot
@@ -82,15 +82,14 @@ class ExecutionAuditStateSnapshot:
             for trade_date, snapshot in self.daily_snapshots
         )
 
-    def to_payload(self, *, compact: bool = True) -> dict[str, object]:
-        """Return a canonical JSON-safe payload without reordering history."""
-        days: list[dict[str, object]] = []
+    def _daily_payloads(self, encoding: str | None) -> Iterator[dict[str, object]]:
+        prior = DividendBook()
         previous: tuple[Distribution, ...] = ()
         for trade_date, account in self.daily_snapshots:
             book = account.dividends
             stored_account = account
             row: dict[str, object] = {"trade_date": trade_date}
-            if compact and previous and len(previous) <= len(book.events):
+            if encoding and previous and len(previous) <= len(book.events):
                 retained = 0
                 insertions: list[int] = []
                 for index, event in enumerate(book.events):
@@ -108,23 +107,54 @@ class ExecutionAuditStateSnapshot:
                             book, events=tuple(book.events[i] for i in insertions)
                         ),
                     )
+            if encoding == "insertions-v2":
+                entries = _shared_prefix(prior.entries, book.entries)
+                rights = _shared_prefix(prior.rights, book.rights)
+                if entries:
+                    row["entry_prefix"] = entries
+                if rights:
+                    row["right_prefix"] = rights
+                if entries or rights:
+                    stored_account = replace(
+                        stored_account,
+                        dividends=replace(
+                            stored_account.dividends,
+                            entries=book.entries[entries:],
+                            rights=book.rights[rights:],
+                        ),
+                    )
             row["account"] = stored_account.to_payload()
-            days.append(row)
+            yield row
             previous = book.events
-        return {
-            **({"dividend_history_encoding": "insertions-v1"} if compact else {}),
-            "closed_trades": [_trade_to_payload(item) for item in self.closed_trades],
-            "daily_snapshots": days,
-            "fills": [_fill_to_payload(item) for item in self.fills],
-            "pre_trade_log": [
-                _pre_trade_to_payload(item) for item in self.pre_trade_log
-            ],
-            "risk_log": [_risk_to_payload(item) for item in self.risk_log],
-        }
+            prior = book
+
+    def _encoded(self, encoding: str | None) -> bytes:
+        # Each temporary row dictionary can be released before encoding the next.
+        return orjson.dumps(
+            {
+                **({"dividend_history_encoding": encoding} if encoding else {}),
+                "closed_trades": _encoded_rows(
+                    _trade_to_payload(item) for item in self.closed_trades
+                ),
+                "daily_snapshots": _encoded_rows(self._daily_payloads(encoding)),
+                "fills": _encoded_rows(_fill_to_payload(item) for item in self.fills),
+                "pre_trade_log": _encoded_rows(
+                    _pre_trade_to_payload(item) for item in self.pre_trade_log
+                ),
+                "risk_log": _encoded_rows(
+                    _risk_to_payload(item) for item in self.risk_log
+                ),
+            },
+            option=orjson.OPT_SORT_KEYS,
+        )
+
+    def to_payload(self, *, compact: bool = True) -> dict[str, object]:
+        """Return the same primitive payload as the on-disk representation."""
+        return orjson.loads(self._encoded("insertions-v2" if compact else None))
 
     def to_json(self) -> str:
         """Serialize audit history with deterministic object-key ordering."""
-        return orjson.dumps(self.to_payload(), option=orjson.OPT_SORT_KEYS).decode()
+        return self._encoded("insertions-v2").decode()
 
     @classmethod
     def from_payload(cls, payload: object) -> ExecutionAuditStateSnapshot:
@@ -167,14 +197,28 @@ class ExecutionAuditStateSnapshot:
     def from_canonical_json(cls, payload_json: str) -> ExecutionAuditStateSnapshot:
         """Decode only the one canonical JSON representation used for hashing."""
         data = payload_mapping(orjson.loads(payload_json))
+        encoding = payload_optional_str(data, "dividend_history_encoding")
         snapshot = cls.from_payload(data)
-        canonical = orjson.dumps(
-            snapshot.to_payload(compact="dividend_history_encoding" in data),
-            option=orjson.OPT_SORT_KEYS,
-        ).decode()
+        del data
+        canonical = snapshot._encoded(encoding).decode()
         if canonical != payload_json:
             raise ValueError("checkpoint audit history JSON is not canonical")
         return snapshot
+
+
+def _shared_prefix[T](previous: tuple[T, ...], current: tuple[T, ...]) -> int:
+    if previous is current:
+        return len(current)
+    for index, (left, right) in enumerate(zip(previous, current, strict=False)):
+        if left is not right and left != right:
+            return index
+    return min(len(previous), len(current))
+
+
+def _encoded_rows(rows: Iterable[dict[str, object]]) -> list[orjson.Fragment]:
+    return [
+        orjson.Fragment(orjson.dumps(row, option=orjson.OPT_SORT_KEYS)) for row in rows
+    ]
 
 
 def _account_view_from_snapshot(snapshot: BacktestAccountStateSnapshot) -> AccountView:
@@ -414,7 +458,10 @@ def _daily_snapshots_from_payload(
 ) -> tuple[tuple[str, BacktestAccountStateSnapshot], ...]:
     """Restore the exact declaration order observed in each account view."""
     compact = "dividend_history_encoding" in data
-    if compact and data["dividend_history_encoding"] != "insertions-v1":
+    if compact and data["dividend_history_encoding"] not in (
+        "insertions-v1",
+        "insertions-v2",
+    ):
         raise ValueError("unknown audit dividend history encoding")
     previous: tuple[Distribution, ...] = ()
     known: dict[str, Distribution] = {}
@@ -448,9 +495,48 @@ def _daily_snapshots_from_payload(
             )
         else:
             known = {event.identity: event for event in events}
+        account = _restore_ledger(
+            row, account, days, data.get("dividend_history_encoding")
+        )
         previous = events
         days.append((day, account))
     return tuple(days)
+
+
+def _restore_ledger(
+    row: Mapping[str, object],
+    account: BacktestAccountStateSnapshot,
+    days: list[tuple[str, BacktestAccountStateSnapshot]],
+    encoding: object,
+) -> BacktestAccountStateSnapshot:
+    if "entry_prefix" not in row and "right_prefix" not in row:
+        return account
+    if not days or encoding != "insertions-v2":
+        raise ValueError("invalid dividend history prefix")
+    prior = days[-1][1].dividends
+    return replace(
+        account,
+        dividends=replace(
+            account.dividends,
+            entries=_restore_prefix(
+                row, "entry_prefix", prior.entries, account.dividends.entries
+            ),
+            rights=_restore_prefix(
+                row, "right_prefix", prior.rights, account.dividends.rights
+            ),
+        ),
+    )
+
+
+def _restore_prefix[T](
+    row: Mapping[str, object], key: str, previous: tuple[T, ...], suffix: tuple[T, ...]
+) -> tuple[T, ...]:
+    if key not in row:
+        return suffix
+    size = row[key]
+    if type(size) is not int or not 0 < size <= len(previous):
+        raise ValueError(f"invalid dividend history prefix: {key}")
+    return previous[:size] + suffix
 
 
 def _daily_snapshot_from_payload(

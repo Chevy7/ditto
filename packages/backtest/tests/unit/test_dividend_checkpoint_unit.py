@@ -576,3 +576,57 @@ def test_daily_audit_retains_visible_declarations_once_and_restores_every_date()
     ] = 1
     with pytest.raises(ValueError, match="conflicting dividend revision"):
         ExecutionAuditStateSnapshot.from_payload(payload)
+
+
+def test_daily_audit_stores_shared_ledger_and_right_prefixes_once():
+    from dataclasses import replace
+
+    import orjson
+    from ditto_portfolio.accounting.dividends import (
+        DividendBook,
+        DividendEntry,
+        DividendRight,
+    )
+
+    event = Distribution(
+        InstrumentId(1),
+        date(2020, 6, 2),
+        date(2020, 6, 3),
+        date(2020, 6, 5),
+        1,
+        date(2020, 5, 28),
+        "snapshot:issuer",
+    )
+    right = DividendRight(event, date(2020, 5, 1), 10, 10)
+    accrued = replace(right, accrued=True)
+    first = DividendEntry("first-entry", "2020-06-03", "receivable", 10.0, 10)
+    second = DividendEntry("second-entry", "2020-06-05", "payment", 10.0, 10)
+    collector = ExecutionAuditCollector()
+    view = Account(cash=CashBook(1000, 1000, 0)).get_view()
+    for day, rights, entries in [
+        ("2020-06-02", (right,), ()),
+        ("2020-06-03", (accrued,), (first,)),
+        ("2020-06-04", (accrued,), (first,)),
+        ("2020-06-05", (replace(accrued, paid=True),), (first, second)),
+    ]:
+        collector.record_account_view(
+            day,
+            replace(
+                view,
+                dividends=DividendBook(
+                    rights=rights,
+                    entries=entries,
+                    settled_day=day,
+                ),
+            ),
+        )
+    snapshot = collector.snapshot_state()
+    encoded = snapshot.to_json()
+    assert encoded.count("first-entry") == 1
+    assert ExecutionAuditStateSnapshot.from_canonical_json(encoded) == snapshot
+    data = orjson.loads(encoded)
+    assert data["daily_snapshots"][2]["right_prefix"] == 1
+    for bad in (True, 0, 2):
+        data["daily_snapshots"][2]["right_prefix"] = bad
+        with pytest.raises(ValueError, match="prefix"):
+            ExecutionAuditStateSnapshot.from_payload(data)
