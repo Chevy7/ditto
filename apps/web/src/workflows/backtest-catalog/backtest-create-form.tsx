@@ -103,7 +103,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 			}}
 		>
 			<p className="text-xs text-(--color-foreground-secondary)">
-				受限历史研究，严格历史未认证。使用起始日固定样本，可能存在选择及存活者偏差；不自动启用信号或 Paper。
+				受限历史研究，严格历史可得性未认证。报告列出证券池和来源，供核对样本选择及存活者偏差。信号和 Paper 须单独授权。
 			</p>
 			{strategies.error ? (
 				<div role="alert">

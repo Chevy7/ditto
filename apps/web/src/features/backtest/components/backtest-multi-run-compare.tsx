@@ -274,7 +274,7 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 	return (
 		<div className="flex min-w-0 flex-col gap-4" data-testid="backtest-multi-run-compare">
 			<p className="text-xs text-(--color-risk-warning-fg)">
-				受限历史研究对比 · 严格历史可得性未认证；固定池不能推定为历史全市场，完成状态不授予信号或 Paper 资格。
+				受限历史研究对比 · 严格历史可得性未认证。比较时请核对各次运行的证券池、成员依据和数据版本。信号和 Paper 须单独授权。
 			</p>
 			<section aria-label="比较口径核对" className="min-w-0">
 				<div className="mb-2 flex flex-wrap items-center justify-between gap-2">
