@@ -544,6 +544,34 @@ class TestBacktestRuntimeBuilder:
         assert isinstance(fill_model, AShareFillModel)
         assert fill_model.participation_rate == pytest.approx(0.0)
 
+    def test_execution_coverage_begins_at_the_first_open_session(self, tmp_path):
+        spec = _make_strategy_spec()
+        strategy = MagicMock()
+        strategy.build_published_runtime.return_value = (
+            _make_published_strategy_runtime(spec, version=1)
+        )
+        builder = catalog_runtime_builder(
+            tmp_path,
+            strategy_runtime_builder=strategy,
+            metadata_service=make_metadata(),
+            data_provider=CatalogProvider(),
+            execution_start="2026-01-12",
+        )
+
+        def build(start):
+            return builder.build_published_runtime(
+                config=BacktestCatalogRequestConfig(
+                    strategy_id=spec.strategy_id,
+                    start_date=start,
+                    end_date="2026-01-14",
+                ),
+                version=1,
+            )
+
+        assert build("2026-01-10").data_feed.get_slice("2026-01-12").bars
+        with pytest.raises(AppBuilderError, match="execution checks"):
+            build("2026-01-09")
+
     def test_resumed_report_keeps_rules_for_a_member_that_left_before_restart(
         self, tmp_path
     ) -> None:

@@ -1083,10 +1083,26 @@ class FrozenHistoryProvider:
             self.execution_required_from is not None
             and date.fromisoformat(self.execution_required_from) < scope.execution_start
         ):
-            raise AppBuilderError(
-                "published execution checks do not cover requested start; "
-                + "prepare data first"
+            first = date.fromisoformat(self.execution_required_from)
+            last = min(
+                scope.execution_start - timedelta(days=1),
+                date.fromisoformat(request.end),
             )
+            calendar = self._load_publication(
+                "calendar",
+                CanonicalRead(
+                    start=first,
+                    end=last,
+                    columns=("trade_date", "is_open"),
+                ),
+            )
+            if not open_trading_schedule(
+                calendar, first.isoformat(), last.isoformat()
+            ).is_empty():
+                raise AppBuilderError(
+                    "published execution checks do not cover requested start; "
+                    + "prepare data first"
+                )
         if (
             request.asset_class != scope.asset_class
             or date.fromisoformat(request.start) < scope.start

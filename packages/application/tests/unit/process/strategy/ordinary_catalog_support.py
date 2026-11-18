@@ -135,6 +135,7 @@ def catalog_runtime_builder(
     universe="cn_etf",
     artifacts=None,
     membership_ends=None,
+    execution_start=None,
 ):
     """Publish synthetic canonical tables for runtime assembly tests."""
     from datetime import UTC, datetime
@@ -314,7 +315,7 @@ def catalog_runtime_builder(
         source="tushare",
         start=date.fromisoformat(first),
         end=date.fromisoformat(last),
-        execution_start=date.fromisoformat(first),
+        execution_start=date.fromisoformat(execution_start or first),
         ticker_ids={TICKERS[iid]: iid for iid in [*members, 3_000_001]},
         benchmark_ids={"000300.SH": 3_000_001},
         members=tuple(TICKERS[iid] for iid in members),
