@@ -614,5 +614,63 @@
         ]
       }
     }
+  },
+  "verified_reference_rebuilds": {
+    "build_fingerprint": "180ee09418f45ac6580a2830bbeb2acecb4de9f2cfcdc7c6995487a1f12999e2",
+    "builds": [
+      {
+        "data_version_id": "37b32fd0b072912d7d35e2fbb5d67e9810ed63042c57da9c26c4a8e861875fa1",
+        "elapsed_s": 391.9818772501312,
+        "max_rss_bytes": 3664625664,
+        "code": "5948efa32894e60d14bea764bba091a0f3ffe290",
+        "returncode": 0,
+        "sampled_peak": 3829200320,
+        "watchdog_bytes": 4563402752
+      },
+      {
+        "data_version_id": "541c92a44e156d62f4dca50913e154b1963bc7a808f8b7ccb8d5c4af28e7c4b2",
+        "elapsed_s": 374.9513507920783,
+        "max_rss_bytes": 4080517120,
+        "code": "5948efa32894e60d14bea764bba091a0f3ffe290",
+        "returncode": 0,
+        "sampled_peak": 3823366784,
+        "watchdog_bytes": 4563402752
+      },
+      {
+        "data_version_id": "0a0a05343369f65102d090c7da71e3c0b99ec95962900750c85a78c3dc30d94e",
+        "elapsed_s": 358.4790220828727,
+        "max_rss_bytes": 3979509760,
+        "code": "5948efa32894e60d14bea764bba091a0f3ffe290",
+        "returncode": 0,
+        "sampled_peak": 3610669440,
+        "watchdog_bytes": 4563402752
+      }
+    ],
+    "dataset_manifests_and_inputs_except_source_cutoff_equal": true,
+    "datasets": 14,
+    "parts": 161,
+    "rows": 67259508,
+    "issuer_valuation_dates_per_build": 133
+  },
+  "first_open_session_parity": {
+    "version": "37b32fd0b072912d7d35e2fbb5d67e9810ed63042c57da9c26c4a8e861875fa1",
+    "window_end": "2014-04-04",
+    "requested_starts": {
+      "2014-01-01": "full-market-050-9771504f3f91",
+      "2014-01-02": "full-market-050-677bdc978eb2"
+    },
+    "all_columns_equal": {
+      "nav": 62,
+      "portfolio_stats": 62,
+      "fill_log": 1128,
+      "trade_log": 973,
+      "pre_trade_log": 1638
+    },
+    "report_differences": [
+      "run_id"
+    ],
+    "final_nav": 1037964.4127936391,
+    "april_selection_sha256": "d52e5b83bf9104f76203a7c0aea7da9883493599cd60a9f8c0856390b2206ddc",
+    "earlier_561_day_run": "Measured memory only. A holiday start preceded the first-open warmup fix."
   }
 }
