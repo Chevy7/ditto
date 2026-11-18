@@ -722,5 +722,410 @@
       }
     ],
     "execution_only_pct_change": "null on all synthetic suspension marks; exact value retained on the dated traded quote"
+  },
+  "ordinary_quote_and_account_1459": {
+    "at": "2026-11-19T03:19:01.047245+08:00",
+    "code": "4f2174213b3af351477c9e68764264b0dd47ee3a",
+    "version": "00b95c129d19e3215c61200e249cb4e1b9d02a6139d0b39342e54b2b926b77fd",
+    "full_build_seconds": 487.9845344580244,
+    "full_build_physical_peak_bytes": 3808048000,
+    "duckdb": "v1.5.4 (Variegata) 08e34c447b",
+    "polars": "1.43.2",
+    "table_count": 14,
+    "files": 162,
+    "rows": 67254877,
+    "compared_rows": 564425,
+    "gap_and_return_check": {
+      "version": "00b95c129d19e3215c61200e249cb4e1b9d02a6139d0b39342e54b2b926b77fd",
+      "baseline": "237b42af5229ef25975ca8768d0b73fe78e5511dc7c83f550284d534f7813ca2",
+      "prior_420_reclassified": [
+        {
+          "source_ticker": "000693.SZ",
+          "execution_gap": null,
+          "len": 209,
+          "priced": 209,
+          "valued": 209
+        },
+        {
+          "source_ticker": "600656.SH",
+          "execution_gap": null,
+          "len": 204,
+          "priced": 204,
+          "valued": 204
+        },
+        {
+          "source_ticker": "688766.SH",
+          "execution_gap": null,
+          "len": 7,
+          "priced": 7,
+          "valued": 7
+        }
+      ],
+      "remaining_local_gaps": [
+        {
+          "execution_gap": "invalid_quote",
+          "len": 2
+        },
+        {
+          "execution_gap": "missing_valuation_factor",
+          "len": 312
+        },
+        {
+          "execution_gap": "unverified_corporate_action",
+          "len": 7253
+        },
+        {
+          "execution_gap": "unverified_price_limit",
+          "len": 510
+        }
+      ],
+      "all_suspended_marks": {
+        "all": 333247,
+        "stale_return": 0
+      },
+      "traded_returns": {
+        "compared": 12474777,
+        "different": 0
+      }
+    },
+    "bounded_check_peak_bytes": 499125440,
+    "current_issuer_package": {
+      "version": "00b95c129d19e3215c61200e249cb4e1b9d02a6139d0b39342e54b2b926b77fd",
+      "code": "f97063156cad45748c942631f57d4a916c7003a5f1498d8b4a5f9c451512c228",
+      "pdf_count": 117,
+      "wheel_sha256": "b5f35ea9ccbad310d20bb9fbbe6617abddfb62bbf85c21d52ceaf06660d826d4"
+    },
+    "real_share_allocation": {
+      "run": "full-market-050-f02a6cffd23b",
+      "event": {
+        "announcement_date": "2015-03-25",
+        "asset_class": "stock",
+        "ex_date": "2015-04-01",
+        "gross_per_share": 0.2,
+        "instrument_id": 1005622,
+        "listing_date": "2015-04-01",
+        "pay_date": "2015-04-01",
+        "record_date": "2015-03-31",
+        "share_ratio": 1.5,
+        "share_tax_basis": "",
+        "source_snapshot_id": "snapshot:tushare:dividend:sha256:cc5bd4530db6ad6ec46bf678e5b3eb71d0aa1ccd381f0d77683168b9b5328384",
+        "source_ticker": "000540.SZ",
+        "taxable_share_income": 0.0
+      },
+      "quantity": 1877,
+      "theoretical": "2815.5",
+      "entry": {
+        "acquired": "",
+        "amount": 0.0,
+        "day": "2015-04-01",
+        "event_id": "1005622:2015-03-31",
+        "kind": "share_credit",
+        "quantity": 2815
+      },
+      "possible_extra": 1
+    },
+    "real_held_mark": {
+      "version": "00b95c129d19e3215c61200e249cb4e1b9d02a6139d0b39342e54b2b926b77fd",
+      "run": "full-market-050-f02a6cffd23b",
+      "sessions": {
+        "2019-05-10": {
+          "nav": 207323.08037583588,
+          "cash": 31761.30037583587,
+          "huangtai": [
+            {
+              "available_quantity": 1600,
+              "average_cost": 7.75,
+              "instrument_id": 1000410,
+              "market_value": 11952.0,
+              "quantity": 1600,
+              "realized_pnl": 0.0,
+              "total_fees": 12.648,
+              "unrealized_pnl": -448.0000000000004
+            }
+          ]
+        },
+        "2019-05-13": {
+          "nav": 208409.83388003588,
+          "cash": 30797.703880035875,
+          "huangtai": [
+            {
+              "available_quantity": 1600,
+              "average_cost": 7.75,
+              "instrument_id": 1000410,
+              "market_value": 11952.0,
+              "quantity": 1600,
+              "realized_pnl": 0.0,
+              "total_fees": 12.648,
+              "unrealized_pnl": -448.0000000000004
+            }
+          ]
+        }
+      },
+      "market": {
+        "source_ticker": "000995.SZ",
+        "trade_date": "2019-05-13",
+        "knowledge_date": "2019-04-26",
+        "open": 7.47,
+        "high": 7.47,
+        "low": 7.47,
+        "close": 7.47,
+        "pre_close": 7.47,
+        "volume": 0.0,
+        "amount": 0.0,
+        "pct_change": null,
+        "source_snapshot_id": "snapshot:tushare:stock_daily:sha256:b0af3be23d97438849c09b8323622697aae88928df76939c34c555e98eb1dfd7",
+        "source": "tushare",
+        "instrument_id": 1000410,
+        "adj_factor": 1.686,
+        "adjustment_source_snapshot_id": "snapshot:tushare:adj_factor:sha256:6901ce534a895bcd8e57f01f6636c26ab2a19f1147df1fd252979f1cee5be88c",
+        "valuation_date": "2019-04-25",
+        "is_valuation_only": true,
+        "is_suspended": true,
+        "is_st": null,
+        "list_status": null,
+        "status_source_snapshot_id": "cninfo:issuer-disclosure:sha256:98cf3b67a367d560085065829289bd06f7366b23da2dc3351d6727547afd15e0",
+        "vendor_status_snapshot_id": null,
+        "suspension_alias_ticker": null,
+        "risk_warning_alias_ticker": null,
+        "suspend_timing": null,
+        "limit_up": null,
+        "limit_down": null,
+        "limit_source_snapshot_id": null,
+        "issuer_reference_source_snapshot_id": null,
+        "reference_prior_factor_source_snapshot_id": null,
+        "reference_ex_factor_source_snapshot_id": null,
+        "execution_gap": null
+      },
+      "fills_on_halt_day": 0
+    },
+    "ledger_prefix_before_and_after_last_quotes": {
+      "immediate_prior": {
+        "daily_snapshots": {
+          "entries": 980,
+          "sha256": "e1ee38aac4a00788db6f0e01a8d1771ac56bf236ee615703b6b5039925b59c3d",
+          "first": "2014-01-02",
+          "last": "2018-01-04"
+        },
+        "fills": {
+          "entries": 13226,
+          "sha256": "325fb289e030cba560153e81a09acb8bff7d0bd6e4e832cae0c5627891708e56",
+          "first": "2014-01-02",
+          "last": "2018-01-04"
+        }
+      },
+      "current": {
+        "daily_snapshots": {
+          "entries": 980,
+          "sha256": "e1ee38aac4a00788db6f0e01a8d1771ac56bf236ee615703b6b5039925b59c3d",
+          "first": "2014-01-02",
+          "last": "2018-01-04"
+        },
+        "fills": {
+          "entries": 13226,
+          "sha256": "325fb289e030cba560153e81a09acb8bff7d0bd6e4e832cae0c5627891708e56",
+          "first": "2014-01-02",
+          "last": "2018-01-04"
+        }
+      },
+      "before_status_repair": {
+        "daily_snapshots": {
+          "entries": 980,
+          "sha256": "7a84512945886bd9b820772da91c2b1f7f52c7d4485607929012ba6fdd9e20d2",
+          "first": "2014-01-02",
+          "last": "2018-01-04"
+        },
+        "fills": {
+          "entries": 13219,
+          "sha256": "e96c870da6e2692612feb9427f35d6c7f1218adc070f872a7356435136667787",
+          "first": "2014-01-02",
+          "last": "2018-01-04"
+        }
+      }
+    },
+    "checkpoint": {
+      "completed_trade_date": "2019-12-24",
+      "completed_days": 1459,
+      "total_days": 3122,
+      "order_count": 18822,
+      "fill_count": 18813,
+      "nav": 168510.89618083593,
+      "account_state_hash": "sha256:1de6f840e27a4d348b3c3f147da59127ba064b36994b39d0741eb533e1a7604f"
+    },
+    "strategy_receipt": {
+      "code": "4f2174213b3af351477c9e68764264b0dd47ee3a",
+      "version": "00b95c129d19e3215c61200e249cb4e1b9d02a6139d0b39342e54b2b926b77fd",
+      "run": "full-market-050-f02a6cffd23b",
+      "strategy": "seed_stock_selection_rotation",
+      "requested": [
+        "2014-01-02",
+        "2026-11-06"
+      ],
+      "allocation": "published strategy without overrides",
+      "checkpoint_interval_days": 20,
+      "startup_s": 97.33963637519628,
+      "error": "AppProcessError: 2019-12-25 持仓或已登记权益缺少可验证估值 [1005684]。最后可信净值日 2019-12-24",
+      "last_reliable_period": {
+        "start": "2014-01-02",
+        "end": "2019-12-24"
+      },
+      "elapsed_s": 2280.9134339999873,
+      "rss_bytes": 1829666816
+    },
+    "watchdog": {
+      "returncode": 1,
+      "sampled_peak": 2199528256,
+      "watchdog_bytes": 4026531840
+    },
+    "regular_tests": {
+      "passed": 18525,
+      "skipped": 71,
+      "deselected": 4
+    },
+    "local_verify_push": {
+      "code": "4f2174213b3af351477c9e68764264b0dd47ee3a",
+      "rc": 0,
+      "seconds": 1712.590261042118,
+      "command": [
+        "task",
+        "verify-push"
+      ]
+    }
+  },
+  "full_offline_recovery_prior_publication": {
+    "version": "237b42af5229ef25975ca8768d0b73fe78e5511dc7c83f550284d534f7813ca2",
+    "code": "522d2f0d20bc820a676d9ea788f8b19bb1a80d5a",
+    "donor_fallback_after_staging": false,
+    "staged": {
+      "parquets": 7506,
+      "isolated_originals": 7506,
+      "parquet_bytes": 638829935,
+      "zero_row_receipts": 9,
+      "registered_raw": 1694,
+      "notice_pairs": 47,
+      "packaged_filing_hashes": 110
+    },
+    "staged_bytes": 7422257653,
+    "free_bytes_at_backup": 17570557952,
+    "expected": {
+      "datasets": {
+        "adj_factor": 13634916,
+        "balance_sheet": 249245,
+        "calendar": 5089,
+        "execution_gaps": 8497,
+        "factor_precision_differences": 5060,
+        "income_statement": 254563,
+        "index_daily": 3122,
+        "issuer_suspensions": 12183,
+        "quarantined_quotes": 2,
+        "stock_daily": 13045310,
+        "stock_execution": 13369463,
+        "stock_limit": 13307449,
+        "stock_status": 13358026,
+        "warmup_suspensions": 1527
+      },
+      "samples": {
+        "stock_execution": [
+          3641,
+          "10b879d5b56664896a5023061aa67465005f74c8f2a13b4193d152c3ed840f69"
+        ],
+        "stock_daily": [
+          5573,
+          "b0affa58ba3fa9762fd08e0b55fda5e96ee75ee7801cb9dae3a7d0e789e6ae0e"
+        ],
+        "index_daily": [
+          1,
+          "1ceb819dc6545014fd0c082bf44c48e1105be61d9536c02ba9e95f1e58812ee0"
+        ]
+      },
+      "dependencies": 7658
+    },
+    "backup_seconds": 1016.3444427081849,
+    "restore_seconds": 2366.779253124958,
+    "verify_seconds": 592.7842878329102,
+    "verification_checks": {
+      "PASS": 20,
+      "WARN": 7,
+      "FAIL": 0
+    },
+    "restored": {
+      "datasets": {
+        "adj_factor": 13634916,
+        "balance_sheet": 249245,
+        "calendar": 5089,
+        "execution_gaps": 8497,
+        "factor_precision_differences": 5060,
+        "income_statement": 254563,
+        "index_daily": 3122,
+        "issuer_suspensions": 12183,
+        "quarantined_quotes": 2,
+        "stock_daily": 13045310,
+        "stock_execution": 13369463,
+        "stock_limit": 13307449,
+        "stock_status": 13358026,
+        "warmup_suspensions": 1527
+      },
+      "samples": {
+        "stock_execution": [
+          3641,
+          "10b879d5b56664896a5023061aa67465005f74c8f2a13b4193d152c3ed840f69"
+        ],
+        "stock_daily": [
+          5573,
+          "b0affa58ba3fa9762fd08e0b55fda5e96ee75ee7801cb9dae3a7d0e789e6ae0e"
+        ],
+        "index_daily": [
+          1,
+          "1ceb819dc6545014fd0c082bf44c48e1105be61d9536c02ba9e95f1e58812ee0"
+        ]
+      },
+      "dependencies": 7658
+    },
+    "passed": true,
+    "sampled_peak_bytes": 2672451904
+  },
+  "ordinary_nonholder_registration": {
+    "reviewed_originals": 30,
+    "matched_provider_rows": 50,
+    "candidate_events": 45,
+    "unresolved_candidates": 15,
+    "real_input": {
+      "version": "0851b47560f39cdbf954f8a0947b2d5e42baba3b1f7267c44da7c8f0bcfeaf98",
+      "mark": [
+        {
+          "trade_date": "2019-12-25",
+          "close": 2.16,
+          "volume": 19180900.0,
+          "adj_factor": 16.841,
+          "source_snapshot_id": "snapshot:tushare:stock_daily:sha256:66e778d12c785e8f4b424970b9cc3e1e185716dd1f975408e0961ae99150ece9"
+        }
+      ],
+      "issuer": {
+        "checksum": "3c1c9839c8cb57452f16e1d77d87db482752375a00c1e677624a2c4b79f58eed",
+        "dataset": "dividend",
+        "ex_date": "2019-12-25",
+        "knowledge_date": "2019-12-19",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2019-12-19/1207176341.PDF",
+        "observed_at": "2026-11-18T19:03:38.290431+00:00",
+        "ordinary_holder_share_ratio": 0.0,
+        "provider_share_ratio": 1.361,
+        "received_at": "2026-11-18T19:03:38.290431+00:00",
+        "record_date": "2019-12-24",
+        "snapshot_id": "cninfo:issuer-disclosure:sha256:3c1c9839c8cb57452f16e1d77d87db482752375a00c1e677624a2c4b79f58eed",
+        "source": "cninfo:issuer-disclosure",
+        "source_ticker": "000982.SZ",
+        "treatment": "nonholder_capital_increase",
+        "verified": true
+      },
+      "position_quantity": 3668,
+      "market_value": 7922.88,
+      "seconds": 13.293431542115286
+    },
+    "published_rule_code": "45996ae429fd4225b067ae5d00af28280df01f3c",
+    "net_only_conflict": {
+      "ordinary": "cash and share entitlement withheld; affected record and ex dates quarantined for this security",
+      "strict": "rejected",
+      "other_verified_cash_leg_preserved": true
+    },
+    "full_window_status": "rebuild and replay pending; do not reuse the former account checkpoint after distribution corrections"
   }
 }
