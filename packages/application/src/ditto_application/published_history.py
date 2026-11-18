@@ -11,6 +11,14 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 from ditto_application.exceptions import AppBuilderError
 
 
+class PreparedSourcePart(BaseModel):
+    """Recipe and actual verified source reads of an independently selected window."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    recipe: str
+    sources: tuple[str, ...]
+
+
 class PublishedHistoryScope(BaseModel):
     """Identity and event facts fixed alongside a canonical history publication."""
 
@@ -28,6 +36,7 @@ class PublishedHistoryScope(BaseModel):
     membership_intervals: list[dict[str, JsonValue]]
     sources: list[dict[str, JsonValue]]
     status_coverage: dict[str, str]
+    preparation_parts: dict[str, PreparedSourcePart] = {}
     cash_dividends: tuple[Distribution, ...]
     share_conversions: tuple[ShareConversion, ...]
 

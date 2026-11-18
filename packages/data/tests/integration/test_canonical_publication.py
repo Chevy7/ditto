@@ -365,7 +365,8 @@ def test_changed_year_only_reencodes_affected_parquet_and_matches_clean_build(
     original = pl.DataFrame.write_parquet
 
     def write(frame, *args, **kwargs):
-        writes.append(frame["trade_date"].dt.year().unique().item())
+        if kwargs.get("compression") == "zstd":
+            writes.append(frame["trade_date"].dt.year().unique().item())
         return original(frame, *args, **kwargs)
 
     monkeypatch.setattr(pl.DataFrame, "write_parquet", write)

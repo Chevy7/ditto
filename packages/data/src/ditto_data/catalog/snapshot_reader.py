@@ -11,7 +11,10 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     ProviderPayloadReader,
 )
-from ditto_data.catalog.snapshot_completion import snapshot_completed
+from ditto_data.catalog.snapshot_completion import (
+    completed_snapshots,
+    snapshot_completed,
+)
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 
@@ -74,6 +77,17 @@ class SnapshotReadService:
     ) -> tuple[ProviderSnapshot, ...]:
         """Inventory retained identities without reading mutable canonical tables."""
         return self._snapshots.list_snapshots(dataset_id=dataset_id, source=source)
+
+    def completed_ids(
+        self, snapshots: Sequence[ProviderSnapshot], cutoff: datetime
+    ) -> frozenset[str]:
+        """Identify completed windows at the cutoff without replaying payloads."""
+        return frozenset(
+            s.snapshot_id
+            for s in completed_snapshots(
+                snapshots, self._lifecycle, completed_before=cutoff
+            )
+        )
 
     def read(
         self, snapshot_id: str, *, completed_before: datetime | None = None

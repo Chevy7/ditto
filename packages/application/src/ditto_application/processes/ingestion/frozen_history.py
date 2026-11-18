@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import resource
 import shutil
 import sys
 import time
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal, Self, cast
 
+import orjson
 import polars as pl
 from ditto_backtest.data_feed import validate_quote_prices
 from ditto_backtest.provenance import aggregate_source_snapshot_id
@@ -62,6 +64,7 @@ from ditto_application.processes.ingestion.data_provider import (
     resolve_frozen_snapshot_rows,
 )
 from ditto_application.published_history import (
+    PreparedSourcePart,
     PublishedHistoryScope,
     open_trading_schedule,
 )
@@ -234,6 +237,14 @@ class FrozenHistoryProvider:
         if frozen_at.tzinfo is None:
             raise AppBuilderError("history freeze requires an aware receipt cutoff")
         self._snapshot_reader = reader
+        self._inventory: dict[tuple[str, str], list[ProviderSnapshot]] | None = None
+        self._completed_ids: frozenset[str] = frozenset()
+        self._preparation_identity = ""
+        self._reuse: (
+            tuple[CanonicalDataService, BoundPublication, PublishedHistoryScope] | None
+        ) = None
+        self._preparation_parts: dict[str, PreparedSourcePart] = {}
+        self._record_part: set[str] | None = None
         self._publication: tuple[CanonicalDataService, BoundPublication] | None = None
         self._published_scope: PublishedHistoryScope | None = None
         self._dividend_rulings = dividend_rulings
@@ -278,6 +289,74 @@ class FrozenHistoryProvider:
                 "published input cannot replay raw data; prepare data first"
             )
         return self._snapshot_reader
+
+    def pin_preparation_sources(
+        self,
+        identity: str,
+        canonical: CanonicalDataService,
+        previous: BoundPublication | None,
+    ) -> str:
+        """Pin observed source windows and COMPLETE facts before replay."""
+        inventory = tuple(
+            sorted(
+                (
+                    replace(
+                        s,
+                        observations=tuple(
+                            t for t in s.observations if t <= self.frozen_at
+                        ),
+                    )
+                    for s in self._reader.list_snapshots()
+                    if s.created_at <= self.frozen_at
+                ),
+                key=lambda s: s.snapshot_id,
+            )
+        )
+        self._inventory = {}
+        for snapshot in inventory:
+            self._inventory.setdefault(
+                (snapshot.dataset_id, snapshot.source), []
+            ).append(snapshot)
+        self._completed_ids = self._reader.completed_ids(inventory, self.frozen_at)
+        self._preparation_identity = identity
+        if (
+            previous is not None
+            and previous.manifest.inputs.preparation_hash is not None
+        ):
+            self._reuse = (
+                canonical,
+                previous,
+                PublishedHistoryScope.model_validate(previous.manifest.inputs.context),
+            )
+        return self._recipe(inventory, None, None)
+
+    def _list_sources(
+        self, *, dataset_id: str, source: str
+    ) -> tuple[ProviderSnapshot, ...]:
+        if self._inventory is None:
+            return self._reader.list_snapshots(dataset_id=dataset_id, source=source)
+        return tuple(self._inventory.get((dataset_id, source), ()))
+
+    def _recipe(
+        self,
+        candidates: tuple[ProviderSnapshot, ...],
+        start: str | None,
+        end: str | None,
+    ) -> str:
+        return hashlib.sha256(
+            orjson.dumps(
+                [
+                    self._preparation_identity,
+                    start,
+                    end,
+                    [
+                        (asdict(s), s.snapshot_id in self._completed_ids)
+                        for s in candidates
+                    ],
+                ],
+                option=orjson.OPT_SORT_KEYS,
+            )
+        ).hexdigest()
 
     @classmethod
     def from_publication(
@@ -371,7 +450,11 @@ class FrozenHistoryProvider:
             membership_intervals=cast(
                 list[dict[str, JsonValue]], self.membership_intervals
             ),
-            sources=cast(list[dict[str, JsonValue]], self.sources),
+            sources=cast(
+                list[dict[str, JsonValue]],
+                sorted(self.sources, key=lambda row: str(row["snapshot_id"])),
+            ),
+            preparation_parts=self._preparation_parts,
             status_coverage=self.status_coverage,
             cash_dividends=self.cash_dividends,
             share_conversions=self.share_conversions,
@@ -485,7 +568,7 @@ class FrozenHistoryProvider:
             )
             return
         dataset = "etf_dividend" if self._asset_class == "etf" else "dividend"
-        if not self._reader.list_snapshots(dataset_id=dataset, source=self._source):
+        if not self._list_sources(dataset_id=dataset, source=self._source):
             raise AppBuilderError(f"missing retained {dataset} coverage")
         listed = {
             str(row["source_ticker"]): str(row["list_date"]) for row in self.roster
@@ -585,7 +668,7 @@ class FrozenHistoryProvider:
             replace(
                 s, observations=tuple(t for t in s.observations if t <= self.frozen_at)
             )
-            for s in self._reader.list_snapshots(dataset_id=dataset_id, source="config")
+            for s in self._list_sources(dataset_id=dataset_id, source="config")
             if s.created_at <= self.frozen_at
         ]
         selected: dict[str, list[str]] = {}
@@ -871,7 +954,7 @@ class FrozenHistoryProvider:
             if dataset == "calendar" and dataset in self._frames:
                 continue
             financial = dataset in {"income_statement", "balance_sheet"}
-            self._frames[dataset] = self._freeze_dataset(
+            self._frames[dataset] = self._prepare_source_frame(
                 dataset,
                 scope,
                 start=None if financial else request.start,
@@ -893,6 +976,94 @@ class FrozenHistoryProvider:
         if request.asset_class == "stock":
             self._normalize_stock_quotes()
             self._freeze_suspension_anchors(request.start)
+
+    def _prepare_source_frame(
+        self,
+        dataset: str,
+        scope: dict[str, InstrumentId],
+        *,
+        start: str | None,
+        end: str,
+    ) -> pl.DataFrame | pl.LazyFrame:
+        # Stock quotes carry cross-year suspension anchors and independent status facts.
+        if self._inventory is None or dataset == "stock_daily":
+            return self._freeze_dataset(dataset, scope, start=start, end=end)
+        candidates = self._dataset_candidates(dataset, scope, start=start, end=end)
+        if not candidates:
+            return self._freeze_dataset(dataset, scope, start=start, end=end)
+        if start is None or any(
+            s.request_start[:4] != s.request_end[:4] for s in candidates
+        ):
+            # Disclosures and multi-year payloads must be merged or decoded together.
+            frame = self._prepare_part(dataset, scope, candidates, start, end)
+            if (
+                start is not None
+                and isinstance(frame, pl.DataFrame)
+                and frame.is_empty()
+            ):
+                return _no_rows(dataset, start, end, False)
+            return frame
+        parts: list[pl.LazyFrame] = []
+        for year in sorted({s.request_start[:4] for s in candidates}):
+            frame = self._prepare_part(
+                dataset,
+                scope,
+                tuple(s for s in candidates if s.request_start[:4] == year),
+                max(start, year + "-01-01"),
+                min(end, year + "-12-31"),
+            )
+            if isinstance(frame, pl.LazyFrame) or not frame.is_empty():
+                parts.append(frame.lazy())
+        if not parts:
+            return _no_rows(dataset, start, end, False)
+        return pl.concat(parts, how="diagonal_relaxed")
+
+    def _prepare_part(
+        self,
+        dataset: str,
+        scope: dict[str, InstrumentId],
+        candidates: tuple[ProviderSnapshot, ...],
+        start: str | None,
+        end: str,
+    ) -> pl.DataFrame | pl.LazyFrame:
+        key = f"{dataset}/{start}/{end}"
+        recipe = self._recipe(candidates, start, end)
+        if self._reuse is not None:
+            service, bound, history = self._reuse
+            prior = history.preparation_parts.get(key)
+            if prior is not None and prior.recipe == recipe:
+                previous = {str(row["snapshot_id"]): row for row in history.sources}
+                known = {row["snapshot_id"] for row in self.sources}
+                for identity in prior.sources:
+                    if identity not in self._completed_ids:
+                        raise AppBuilderError("reused source lacks complete evidence")
+                    if identity not in known:
+                        self.sources.append(dict(previous[identity]))
+                self._preparation_parts[key] = prior
+                return service.read(
+                    bound,
+                    dataset,
+                    CanonicalRead(
+                        start=date.fromisoformat(start) if start is not None else None,
+                        end=date.fromisoformat(end),
+                    ),
+                )
+        self._record_part = set()
+        try:
+            frame = self._freeze_dataset(
+                dataset,
+                scope,
+                start=start,
+                end=end,
+                spill_tag=f"preparation-{start}-{end}",
+                allow_empty=True,
+            )
+            self._preparation_parts[key] = PreparedSourcePart(
+                recipe=recipe, sources=tuple(sorted(self._record_part))
+            )
+            return frame
+        finally:
+            self._record_part = None
 
     def _normalize_stock_quotes(self) -> None:
         """Keep proved no-trade prints out of both history and anchor selection."""
@@ -998,9 +1169,7 @@ class FrozenHistoryProvider:
             return
         candidates = [
             s
-            for s in self._reader.list_snapshots(
-                dataset_id="stock_daily", source=self._source
-            )
+            for s in self._list_sources(dataset_id="stock_daily", source=self._source)
             if s.created_at <= self.frozen_at and s.request_start < start
         ]
         if not candidates:
@@ -1102,9 +1271,7 @@ class FrozenHistoryProvider:
             return prior[-warmup] if warmup else start
         candidates = [
             s
-            for s in self._reader.list_snapshots(
-                dataset_id="calendar", source=self._source
-            )
+            for s in self._list_sources(dataset_id="calendar", source=self._source)
             if s.created_at <= self.frozen_at and s.request_start <= start
         ]
         if not candidates:
@@ -1214,9 +1381,7 @@ class FrozenHistoryProvider:
             replace(
                 s, observations=tuple(t for t in s.observations if t <= self.frozen_at)
             )
-            for s in self._reader.list_snapshots(
-                dataset_id=dataset, source=self._source
-            )
+            for s in self._list_sources(dataset_id=dataset, source=self._source)
             if s.created_at <= self.frozen_at
             and s.request_start <= end
             and (start is None or s.request_end >= start)
@@ -1581,6 +1746,8 @@ class FrozenHistoryProvider:
         except ValueError as exc:
             raise AppBuilderError(f"{dataset} {snapshot.snapshot_id}: {exc}") from exc
         evidence["verified"] = True
+        if self._record_part is not None:
+            self._record_part.add(snapshot.snapshot_id)
         return contents.frame
 
     def require_quote_coverage(

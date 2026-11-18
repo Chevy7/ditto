@@ -870,3 +870,83 @@ def test_published_industry_reaches_real_neutralization(tmp_path, industry):
         assert report.fill_log
     finally:
         pool.close()
+
+
+@pytest.mark.integration
+def test_incremental_source_correction_matches_clean_preparation(tmp_path, monkeypatch):
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    client = SQLiteClient(pool)
+    try:
+        frames = _frames()
+        reader = _retain(client, tmp_path, frames)
+        metadata = make_metadata("stock")
+        metadata.universe.get_constituent_history.return_value = [
+            {
+                "instrument_id": 1000001,
+                "effective_from": "2010-01-01",
+                "effective_to": None,
+            }
+        ]
+        metadata.instrument.get_ticker_aliases.return_value = [
+            ("000001.SZ", 1000001, True)
+        ]
+        request = HistoryPreparationRequest(
+            universe="cn_stock",
+            asset_class="stock",
+            start="2014-09-01",
+            end="2014-10-17",
+            trading_from="2014-10-13",
+            benchmark={"000300.SH": InstrumentId(9000001)},
+        )
+
+        def prepare(service):
+            job = PrepareCanonicalHistory(
+                metadata,
+                reader,
+                service,
+                DataSourceSettings(),
+                FreezeScratchLayout(tmp_path / "scratch"),
+                ResearchExecutionSettings(
+                    code_version="a" * 40, environment_lock_hash="b" * 64
+                ),
+            )
+            return service.bind(job.run(request))
+
+        canonical = CanonicalDataService(tmp_path / "incremental")
+        original = prepare(canonical)
+        revised = frames["index_daily"].with_columns(pl.lit(12.0).alias("close"))
+        _retain(
+            client,
+            tmp_path,
+            {"index_daily": revised},
+            receipt=_RECEIPT + timedelta(hours=2),
+        )
+        observed = []
+        read = reader.read
+
+        def record(snapshot_id, **kwargs):
+            result = read(snapshot_id, **kwargs)
+            observed.append(result.snapshot.dataset_id)
+            return result
+
+        with monkeypatch.context() as tracked:
+            tracked.setattr(reader, "read", record)
+            incremental = prepare(canonical)
+        assert "index_daily" in observed
+        assert {"adj_factor", "stock_limit", "stock_status", "calendar"}.isdisjoint(
+            observed
+        )
+        assert original.version_id != incremental.version_id
+        assert canonical.read(incremental, "index_daily")[
+            "close"
+        ].unique().to_list() == [12.0]
+
+        full = prepare(CanonicalDataService(tmp_path / "independent"))
+        assert incremental.manifest.inputs.context == full.manifest.inputs.context
+        assert (
+            incremental.manifest.inputs.source_observations
+            == full.manifest.inputs.source_observations
+        )
+        assert incremental.manifest.datasets == full.manifest.datasets
+    finally:
+        pool.close()

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal, cast
 from uuid import uuid4
@@ -103,37 +103,30 @@ class PrepareCanonicalHistory:
                 dividend_amount_rulings=settings.dividend_amount_rulings,
             )
             aliases = self._select_identity(provider, request)
-            # Metadata-only preflight. Any observed source change conservatively
-            # rebuilds; no payload replay is needed when all build inputs agree.
-            preparation_hash = hashlib.sha256(
+            identity = hashlib.sha256(
                 orjson.dumps(
                     {
-                        "request": asdict(request),
+                        "universe": request.universe,
+                        "asset_class": request.asset_class,
+                        "benchmark": request.benchmark,
                         "sample_pool": provider.sample_pool,
                         "roster": provider.roster,
                         "membership_intervals": provider.membership_intervals,
-                        "aliases": aliases,
+                        "aliases": sorted(aliases),
                         "settings": settings.model_dump(mode="json"),
                         "implementation": self._implementation.model_dump(mode="json"),
-                        "snapshots": [
-                            asdict(
-                                replace(
-                                    snapshot,
-                                    observations=tuple(
-                                        observed
-                                        for observed in snapshot.observations
-                                        if observed <= provider.frozen_at
-                                    ),
-                                )
-                            )
-                            for snapshot in sorted(
-                                self._snapshots.list_snapshots(),
-                                key=lambda s: s.snapshot_id,
-                            )
-                            if snapshot.created_at <= provider.frozen_at
-                        ],
                     },
                     option=orjson.OPT_SORT_KEYS,
+                )
+            ).hexdigest()
+            inventory_hash = provider.pin_preparation_sources(
+                identity,
+                self._canonical,
+                self._canonical.current_for_preparation(request.universe),
+            )
+            preparation_hash = hashlib.sha256(
+                orjson.dumps(
+                    [asdict(request), inventory_hash], option=orjson.OPT_SORT_KEYS
                 )
             ).hexdigest()
             if current := self._canonical.find_prepared(

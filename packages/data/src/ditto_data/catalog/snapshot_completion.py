@@ -59,7 +59,10 @@ def snapshot_completed(
 
 
 def completed_snapshots(
-    snapshots: Iterable[ProviderSnapshot], lifecycle: PartitionLifecycleReader
+    snapshots: Iterable[ProviderSnapshot],
+    lifecycle: PartitionLifecycleReader,
+    *,
+    completed_before: datetime | None = None,
 ) -> tuple[ProviderSnapshot, ...]:
     """Bind a batch with one completion read per dataset, without caching state."""
     candidates = tuple(snapshots)
@@ -68,7 +71,8 @@ def completed_snapshots(
         checkpoint.complete_evidence_id
         for dataset_id in {snapshot.dataset_id for snapshot in candidates}
         for checkpoint in lifecycle.list_complete(dataset_id=dataset_id)
-        if checkpoint.complete_evidence_id is not None
+        if (completed_before is None or checkpoint.updated_at <= completed_before)
+        and checkpoint.complete_evidence_id is not None
         and checkpoint.complete_evidence_id in by_id
         and checkpoint_matches_snapshot(
             checkpoint, by_id[checkpoint.complete_evidence_id]

@@ -368,8 +368,11 @@ class CanonicalDataService:
             part = ordered.filter(
                 pl.col(dataset.date_column).dt.year() == year
             ).rechunk()
-            # Hash ordered, typed IPC bytes before Parquet compression.
-            normalized = _digest(part.serialize())
+            # Plain Parquet normalizes Arrow slices, string buffers and null padding.
+            plain = BytesIO()
+            part.write_parquet(plain, compression="uncompressed", statistics=False)
+            normalized = _digest(plain.getvalue())
+            plain.close()
             prior = prior_files.get(year)
             if (
                 previous is not None
