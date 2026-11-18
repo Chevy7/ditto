@@ -93,8 +93,8 @@ class ExecutionAuditStateSnapshot:
                 retained = 0
                 insertions: list[int] = []
                 for index, event in enumerate(book.events):
-                    if retained < len(previous) and (
-                        previous[retained] is event or previous[retained] == event
+                    if retained < len(previous) and _same_record(
+                        previous[retained], event
                     ):
                         retained += 1
                     else:
@@ -206,11 +206,18 @@ class ExecutionAuditStateSnapshot:
         return snapshot
 
 
+def _same_record(left: object, right: object) -> bool:
+    # Signed zeros compare equal in Python but have different account hashes.
+    return left is right or (
+        left == right and orjson.dumps(left) == orjson.dumps(right)
+    )
+
+
 def _shared_prefix[T](previous: tuple[T, ...], current: tuple[T, ...]) -> int:
     if previous is current:
         return len(current)
     for index, (left, right) in enumerate(zip(previous, current, strict=False)):
-        if left is not right and left != right:
+        if not _same_record(left, right):
             return index
     return min(len(previous), len(current))
 
@@ -481,7 +488,7 @@ def _daily_snapshots_from_payload(
                     previous
                 ):
                     raise ValueError("invalid dividend event insertion position")
-                if known.setdefault(event.identity, event) != event:
+                if not _same_record(known.setdefault(event.identity, event), event):
                     raise ValueError(f"conflicting dividend revision: {event.identity}")
                 stop = index - added
                 merged.extend(previous[cursor:stop])

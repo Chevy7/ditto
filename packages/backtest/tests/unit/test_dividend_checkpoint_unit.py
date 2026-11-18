@@ -630,3 +630,33 @@ def test_daily_audit_stores_shared_ledger_and_right_prefixes_once():
         data["daily_snapshots"][2]["right_prefix"] = bad
         with pytest.raises(ValueError, match="prefix"):
             ExecutionAuditStateSnapshot.from_payload(data)
+
+
+def test_daily_audit_prefix_preserves_exact_signed_zero_account_hashes():
+    from dataclasses import replace
+
+    from ditto_portfolio.accounting.dividends import DividendBook, DividendEntry
+
+    event = Distribution(
+        InstrumentId(1),
+        date(2020, 6, 2),
+        date(2020, 6, 3),
+        date(2020, 6, 5),
+        1,
+        date(2020, 5, 28),
+        "snapshot:issuer",
+    )
+    entry = DividendEntry(event.identity, "2020-06-03", "cash", 0.0, 10)
+    view = Account(cash=CashBook(1000, 1000, 0)).get_view()
+    collector = ExecutionAuditCollector()
+    for day, value in [("2020-06-03", 0.0), ("2020-06-04", -0.0)]:
+        book = DividendBook(
+            events=(replace(event, taxable_share_income=value),),
+            entries=(replace(entry, amount=value),),
+        )
+        collector.record_account_view(day, replace(view, dividends=book))
+    source = collector.snapshot_state()
+    restored = ExecutionAuditStateSnapshot.from_canonical_json(source.to_json())
+    assert [a.state_hash for _, a in restored.daily_snapshots] == [
+        a.state_hash for _, a in source.daily_snapshots
+    ]
