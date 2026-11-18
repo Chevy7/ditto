@@ -1082,3 +1082,90 @@ def test_narrowing_history_restores_native_year_schema_and_large_integer(
         assert volume.unique().to_list() == [volume_value]
     finally:
         pool.close()
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_formal_preparation_publishes_issuer_lookback_proof_without_prices(
+    tmp_path, monkeypatch
+):
+    ticker, iid = "000693.SZ", 1005655
+    frames = _frames()
+    for name, frame in frames.items():
+        if "source_ticker" in frame.columns:
+            frames[name] = frame.with_columns(pl.lit(ticker).alias("source_ticker"))
+    days = [date(2013, 1, 4), date(2013, 1, 7)]
+    earlier = pl.DataFrame(
+        {"trade_date": pl.date_range(date(2013, 1, 1), date(2014, 8, 31), eager=True)}
+    ).with_columns(pl.col("trade_date").is_in(days).alias("is_open"))
+    frames["calendar"] = pl.concat([earlier, frames["calendar"]])
+    status = frames["stock_status"]
+    frames["stock_status"] = pl.concat(
+        [status, status.head(1).with_columns(pl.lit(days[0]).alias("trade_date"))]
+    )
+    metadata = make_metadata("stock")
+    metadata.universe.get_constituent_history.return_value = [
+        {"instrument_id": iid, "effective_from": "2010-01-01", "effective_to": None}
+    ]
+    metadata.instrument.get_instrument.side_effect = None
+    metadata.instrument.get_instrument.return_value = {
+        "ticker": ticker[:6],
+        "exchange": "SZSE",
+        "asset_class": "stock",
+        "list_date": "1997-02-26",
+    }
+    metadata.instrument.get_source_ticker.side_effect = None
+    metadata.instrument.get_source_ticker.return_value = ticker
+    metadata.instrument.get_ticker_aliases.return_value = [(ticker, iid, True)]
+    clock = MagicMock(wraps=datetime)
+    clock.now.return_value = datetime(2026, 11, 19, tzinfo=UTC)
+    monkeypatch.setattr(
+        "ditto_application.processes.ingestion.prepare_history.datetime", clock
+    )
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        client = SQLiteClient(pool)
+        distributions = frames.pop("dividend")
+        _retain(client, tmp_path, {"dividend": distributions})
+        reader = _retain(client, tmp_path, frames, window=("2013-01-01", "2014-11-30"))
+        catalog = CanonicalDataService(tmp_path / "canonical")
+        prepare = PrepareCanonicalHistory(
+            metadata,
+            reader,
+            catalog,
+            DataSourceSettings(),
+            FreezeScratchLayout(tmp_path / "scratch"),
+            ResearchExecutionSettings(
+                code_version="a" * 40, environment_lock_hash="b" * 64
+            ),
+        )
+        request = HistoryPreparationRequest(
+            "cn_stock", "stock", "2013-01-01", "2014-10-17", "2014-10-13"
+        )
+        version = prepare.run(request)
+        assert prepare.run(request) == version
+        bound = catalog.bind(version)
+        proof = catalog.read(bound, "warmup_suspensions").sort("trade_date")
+        assert proof.select("trade_date", "vendor_status_conflict").rows() == [
+            (days[0], True),
+            (days[1], False),
+        ]
+        assert set(proof["source_snapshot_id"]) <= set(
+            bound.manifest.inputs.source_observations
+        )
+        assert (
+            proof["vendor_status_snapshot_id"][0]
+            in bound.manifest.inputs.source_observations
+        )
+        assert proof["vendor_status_snapshot_id"][1] is None
+        for name in ("stock_daily", "stock_execution", "adj_factor"):
+            assert (
+                catalog.read(bound, name)
+                .filter(pl.col("trade_date").is_in(days))
+                .is_empty()
+            )
+        assert catalog.read(bound, "stock_status").filter(
+            pl.col("trade_date").is_in(days)
+        )["is_suspended"].to_list() == [False]
+    finally:
+        pool.close()

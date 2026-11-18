@@ -641,7 +641,8 @@
       "returned_rows": 376,
       "matched_known_halt_cells": 359,
       "matched_gap_cells": 0
-    }
+    },
+    "accepted_use": "The 1,531 reviewed dates may satisfy pre-trading 2013 lookback quote coverage. Source-native stock_status, prices, adjustments and trade eligibility are unchanged. Issuer and vendor evidence and vendor conflicts are retained per date in the canonical warmup_suspensions dataset."
   },
   "adjustment_factors": {
     "original_pre_lifecycle_check": {

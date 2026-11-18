@@ -49,6 +49,7 @@ from ditto_data.services.market_status import (
 )
 from ditto_data.services.market_types import AdjType
 from ditto_data.services.suspension_valuation import research_suspension_factors
+from ditto_data.services.warmup_suspensions import disclosed_warmup_suspensions
 from ditto_data.sources.etf_share_conversions import (
     ETF_SHARE_CONVERSION_RETAINED_REQUIRED_COLUMNS,
 )
@@ -548,8 +549,17 @@ class FrozenHistoryProvider:
             key_columns=("instrument_id", "trade_date"),
             time_semantics="execution",
         )
+        limitations = inputs.limitations
+        if "warmup_suspensions" in frames:
+            limitations += (
+                "2013 年部分预热日期按发行人已披露的停牌公告免查成交报价。"
+                + "逐日依据见 warmup_suspensions。",
+            )
         return frames, inputs.model_copy(
-            update={"context": scope.model_dump(mode="json")}
+            update={
+                "context": scope.model_dump(mode="json"),
+                "limitations": limitations,
+            }
         )
 
     def _load_publication(
@@ -1865,6 +1875,33 @@ class FrozenHistoryProvider:
                 .select(keys)
             )
             missing = missing.lazy().join(halts, on=keys, how="anti").collect()
+            disclosures = disclosed_warmup_suspensions(
+                missing,
+                self._frame_view("stock_status"),
+                self._ticker_ids,
+                trading_from=date.fromisoformat(
+                    self.execution_required_from or execution_start
+                ),
+                frozen_at=self.frozen_at,
+            )
+            if disclosures.height:
+                missing = missing.join(disclosures.select(keys), on=keys, how="anti")
+                self._frames["warmup_suspensions"] = disclosures
+                self.sources.extend(
+                    disclosures.select(
+                        pl.col("source_snapshot_id").alias("snapshot_id"),
+                        pl.lit("warmup_suspensions").alias("dataset"),
+                        pl.lit("cninfo:issuer-disclosure").alias("source"),
+                        pl.col("notice_sha256").alias("checksum"),
+                        "notice_url",
+                        pl.col("knowledge_date").cast(pl.String),
+                        "observed_at",
+                        pl.col("observed_at").alias("received_at"),
+                        pl.lit(True).alias("verified"),
+                    )
+                    .unique()
+                    .to_dicts()
+                )
         if missing.height:
             raise AppBuilderError(
                 "canonical publication lacks required quotes: "
