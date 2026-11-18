@@ -530,6 +530,7 @@ class PrepareCanonicalHistory:
                 trading_days,
                 execution if request.asset_class == "stock" else None,
                 etf_reference,
+                source_cutoff=provider.frozen_at,
             ),
         )
         validated = ordinary_market_transform(
@@ -539,5 +540,6 @@ class PrepareCanonicalHistory:
             cash_dividends=provider.cash_dividends,
             share_conversions=provider.share_conversions,
             retain_stock_conflicts=provider.isolate_active_gaps,
+            source_cutoff=provider.frozen_at,
         )(execution)
         return provider.isolate_execution_conflicts(validated, rules)

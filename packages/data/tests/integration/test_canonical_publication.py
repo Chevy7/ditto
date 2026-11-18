@@ -567,15 +567,35 @@ def test_issuer_only_execution_status_requires_registered_dated_originals(
     service = CanonicalDataService(tmp_path / "canonical")
     if not fault:
         version = service.publish({"stock_execution": data}, inputs)
+        bound = service.bind(version)
         assert service.inspect_current(evidence_root=tmp_path) == {
             inputs.scope_key: version
         }
+        from ditto_data.services import issuer_suspensions
+
+        verify = issuer_suspensions.verify_issuer_notice
+
+        def missing_end(digest):
+            if ending.endswith(digest):
+                raise ValueError("missing issuer original")
+            verify(digest)
+
+        monkeypatch.setattr(issuer_suspensions, "verify_issuer_notice", missing_end)
+        with pytest.raises(ValueError, match="missing issuer original"):
+            service.publish_from(lambda: bound)
         return
     with pytest.raises(ValueError, match="issuer status"):
         service.publish({"stock_execution": data}, inputs)
     # A pre-validation publication also has to pass the current restore gate.
     with monkeypatch.context() as old:
         old.setattr(canonical, "_verify_issuer_status_inputs", lambda *_: None)
-        service.publish({"stock_execution": data}, inputs)
+        old_version = service.publish({"stock_execution": data}, inputs)
     with pytest.raises(ValueError, match="issuer status"):
         service.inspect_current(evidence_root=tmp_path)
+    # Switching current preserves the explicit old version's own cutoff and obligations.
+    service.publish({"stock_execution": _dataset()}, _inputs())
+    assert service.inspect_current(evidence_root=tmp_path)
+    bound = service.bind(old_version)
+    for read in (service.read, service.scan_verified):
+        with pytest.raises(ValueError, match="issuer status"):
+            read(bound, "stock_execution", CanonicalRead(columns=("close",)))

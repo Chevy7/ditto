@@ -82,11 +82,11 @@ def _during_halt() -> pl.Expr:
 
 
 def verify_issuer_status_rows(
-    frame: pl.DataFrame, frozen_at: datetime
+    frame: pl.DataFrame | pl.LazyFrame, frozen_at: datetime | None
 ) -> set[tuple[str, str]]:
     """Authenticate each claimed suspension against its dated issuer originals."""
     column = "status_source_snapshot_id"
-    if column not in frame.columns:
+    if column not in frame.collect_schema():
         return set()
     prefix = "cninfo:issuer-disclosure:sha256:"
     claims = (
@@ -100,6 +100,8 @@ def verify_issuer_status_rows(
     )
     if claims.is_empty():
         return set()
+    if frozen_at is None:
+        raise ValueError("issuer status requires a frozen source cutoff")
     rules = _visible_rules(frozen_at).with_columns(
         pl.concat_str(pl.lit(prefix), "notice_sha256").alias(column)
     )

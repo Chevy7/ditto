@@ -16,7 +16,7 @@ import sqlite3
 from collections import OrderedDict
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from io import BytesIO
 from pathlib import Path
@@ -144,8 +144,10 @@ class CanonicalRead:
 
 
 def _verify_issuer_status_inputs(
-    frame: pl.DataFrame, inputs: PublicationInputs
+    dataset: str, frame: pl.DataFrame | pl.LazyFrame, inputs: PublicationInputs
 ) -> None:
+    if dataset != "stock_execution":
+        return
     pairs = verify_issuer_status_rows(frame, inputs.source_cutoff)
     if not pairs:
         return
@@ -275,15 +277,11 @@ class CanonicalDataService:
                 bound = self.bind(prepared.version_id, historical_valuation=True)
                 if bound != prepared:
                     raise ValueError("canonical preparation manifest mismatch")
-                for definition in bound.manifest.datasets.values():
+                for name, definition in bound.manifest.datasets.items():
                     for part in definition.files:
-                        if (
-                            self._read_file(definition, part)
-                            .select(pl.len())
-                            .collect()
-                            .item()
-                            != part.rows
-                        ):
+                        scan = self._read_file(definition, part)
+                        _verify_issuer_status_inputs(name, scan, bound.manifest.inputs)
+                        if scan.select(pl.len()).collect().item() != part.rows:
                             raise ValueError("canonical prepared row count mismatch")
                 self.assert_usable(bound.version_id)
                 return bound.version_id
@@ -399,8 +397,7 @@ class CanonicalDataService:
                 raise ValueError(f"canonical {name} has null identity or time")
             if axis in keys and part.select(keys).is_duplicated().any():
                 raise ValueError(f"canonical {name} has duplicate keys")
-            if name == "stock_execution":
-                _verify_issuer_status_inputs(part, inputs)
+            _verify_issuer_status_inputs(name, part, inputs)
             if not set(part["source_snapshot_id"].unique()).issubset(sources):
                 raise ValueError(
                     f"canonical {name} contains an unbound source snapshot"
@@ -737,7 +734,7 @@ class CanonicalDataService:
                     if key not in verified or check_status:
                         frame = self._read_file(definition, part).collect()
                         if check_status:
-                            _verify_issuer_status_inputs(frame, manifest.inputs)
+                            _verify_issuer_status_inputs(name, frame, manifest.inputs)
                         if frame.height != part.rows:
                             raise ValueError("canonical restored row count mismatch")
                         verified[key] = issuer_notice_ids(frame.lazy())
@@ -768,6 +765,7 @@ class CanonicalDataService:
 
     def _verified_partitions(
         self,
+        inputs: PublicationInputs,
         dataset: str,
         definition: PublishedDataset,
         query: CanonicalRead,
@@ -780,11 +778,13 @@ class CanonicalDataService:
                 f"canonical {dataset} has no partition for requested window"
             )
         for part in parts:
-            yield _project(
-                self._read_file(definition, part, scan_directory),
-                definition.date_column,
-                query,
-            )
+            scan = self._read_file(definition, part, scan_directory)
+            if dataset == "stock_execution":
+                selected = _project(
+                    scan, definition.date_column, replace(query, columns=None)
+                )
+                _verify_issuer_status_inputs(dataset, selected, inputs)
+            yield _project(scan, definition.date_column, query)
 
     def scan_verified(
         self, bound: BoundPublication, dataset: str, query: CanonicalRead
@@ -798,7 +798,11 @@ class CanonicalDataService:
                 raise ValueError("unable to create canonical scan directory") from exc
         scan = pl.concat(
             self._verified_partitions(
-                dataset, definition, query, scan_directory=self._scan_directory
+                bound.manifest.inputs,
+                dataset,
+                definition,
+                query,
+                scan_directory=self._scan_directory,
             ),
             parallel=False,
         )
@@ -821,7 +825,9 @@ class CanonicalDataService:
                 return cached.clone()
         result = pl.concat(
             scan.collect()
-            for scan in self._verified_partitions(dataset, definition, query)
+            for scan in self._verified_partitions(
+                bound.manifest.inputs, dataset, definition, query
+            )
         )
         self.assert_usable(bound.version_id)
         self._remember(key, result)

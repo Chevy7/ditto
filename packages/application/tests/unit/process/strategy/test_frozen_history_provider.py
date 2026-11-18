@@ -2029,7 +2029,9 @@ def test_issuer_halt_without_vendor_status_marks_only_the_requested_window():
             asset_class="stock",
             commission_rate=0,
             period=(query.start, query.end),
-            historical_inputs=HistoricalRuleInputs(roster, [query.start], mark),
+            historical_inputs=HistoricalRuleInputs(
+                roster, [query.start], mark, source_cutoff=_RECEIPT
+            ),
         )
     provider._frames["stock_daily"] = provider._frame_view("stock_daily").filter(
         pl.col("trade_date") > days[0]

@@ -376,7 +376,12 @@ class ManualSizingContextBuilder:
             asset_class="stock",
             commission_rate=DEFAULT_COMMISSION_RATE,
             period=(day, day),
-            historical_inputs=HistoricalRuleInputs(roster, trading_days, status),
+            historical_inputs=HistoricalRuleInputs(
+                roster,
+                trading_days,
+                status,
+                source_cutoff=bound.manifest.inputs.source_cutoff,
+            ),
         ).get_rules(day, [InstrumentId(iid) for iid in instrument_ids])
         if not set(signal_frame["instrument_id"].to_list()).issubset(rules):
             raise AppProcessError("published sizing lacks dated instrument rules")

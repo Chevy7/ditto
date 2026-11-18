@@ -3,7 +3,7 @@
 from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal
 from functools import cache
 
@@ -41,6 +41,7 @@ class HistoricalRuleInputs:
     trading_days: list[str]
     stock_status: pl.DataFrame | None
     etf_reference: pl.DataFrame | None = None
+    source_cutoff: datetime | None = None
 
 
 def build_ordinary_rules(
@@ -74,7 +75,9 @@ def build_ordinary_rules(
         "amount",
     }
     if stock_status is not None and mark_columns.issubset(stock_status.columns):
-        verify_issuer_status_rows(stock_status, datetime.now(UTC))
+        verify_issuer_status_rows(
+            stock_status, historical_inputs.source_cutoff if historical_inputs else None
+        )
         observed_status = ~(pl.col("is_st").is_null() & issuer_valuation_mark())
     status_by_id = (
         stock_status.lazy()
@@ -314,6 +317,7 @@ def ordinary_market_transform(
     cash_dividends: tuple[Distribution, ...] = (),
     share_conversions: tuple[ShareConversion, ...] = (),
     retain_stock_conflicts: bool = False,
+    source_cutoff: datetime | None = None,
 ) -> Callable[[pl.DataFrame], pl.DataFrame]:
     """Use real status/limits for stocks and the verified ETF limit formula."""
     dividends = {
@@ -328,8 +332,7 @@ def ordinary_market_transform(
         if frame.is_empty():
             return frame
         issuer_sources = {
-            opening
-            for opening, _ in verify_issuer_status_rows(frame, datetime.now(UTC))
+            opening for opening, _ in verify_issuer_status_rows(frame, source_cutoff)
         }
         # Following-session action checks require the observed native reference.
         previous_factor = (

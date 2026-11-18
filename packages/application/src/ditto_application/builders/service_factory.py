@@ -1302,6 +1302,7 @@ class BacktestRuntimeBuilder:
                 window.trading_days,
                 execution_facts if runtime.spec.asset_class == "stock" else None,
                 window.etf_reference,
+                source_cutoff=historical_provider.frozen_at,
             ),
         )
         participation = attach_ordinary_rule_descriptions(rule_provider, participation)
