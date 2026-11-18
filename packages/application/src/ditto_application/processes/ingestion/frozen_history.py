@@ -40,7 +40,10 @@ from ditto_data.services.cash_dividends import (
     cash_adjusted_suspension_marks,
     implemented_cash_dividends,
 )
-from ditto_data.services.issuer_suspensions import reviewed_issuer_halts
+from ditto_data.services.issuer_suspensions import (
+    issuer_quote_conflicts,
+    reviewed_issuer_halts,
+)
 from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_status import (
     effective_list_bound,
@@ -312,6 +315,7 @@ class FrozenHistoryProvider:
         self.execution_required_from: str | None = None
         # 票 local-043 第七层：清单内 status 覆盖前缺口（ticker→coverage_from）。
         self.restricted_suspension_valuation = False
+        self.isolate_active_gaps = False
         self.status_coverage: dict[str, str] = {}
         # 票 local-002：大池数据集的帧句柄是 parquet lazy scan，小数据集与
         # 日历保持内存 DataFrame；消费者经 _frame_view 统一按查询收集。
@@ -540,7 +544,8 @@ class FrozenHistoryProvider:
                 time_semantics="calendar"
                 if name == "calendar"
                 else "execution"
-                if name in {"stock_status", "stock_limit", "etf_reference"}
+                if name
+                in {"stock_status", "stock_limit", "etf_reference", "execution_gaps"}
                 else "publication",
             )
             for name, frame in self._frames.items()
@@ -557,6 +562,15 @@ class FrozenHistoryProvider:
                 "本发布的纯 A 股范围排除九号公司 689009.SH 这 1 只存托凭证。"
                 + "2020-10-29 上市。原始行情及成员依据保留。"
                 + "来源为上交所 2020 年第 189 号存托凭证公告。详见 scope_exclusions。",
+            )
+        if "issuer_quote_conflicts" in frames:
+            limitations += (
+                "与连续暂停上市公告冲突的报价已隔离。来源见 issuer_quote_conflicts。",
+            )
+        if "execution_gaps" in frames:
+            limitations += (
+                "部分证券日缺少可信报价或估值。见 execution_gaps。"
+                + "持仓缺价时保存最后可信净值。",
             )
         if "issuer_suspensions" in frames:
             limitations += (
@@ -963,6 +977,7 @@ class FrozenHistoryProvider:
             f"{request.asset_class}_execution",
             "fund_adj" if request.asset_class == "etf" else "adj_factor",
         ]
+        datasets.extend(self._published_gap_datasets())
         if request.benchmark:
             datasets.append("index_daily")
         if request.financial_datasets:
@@ -993,6 +1008,14 @@ class FrozenHistoryProvider:
             raise AppBuilderError(
                 f"published execution lacks {sorted(missing)}; prepare data first"
             )
+
+    def _published_gap_datasets(self) -> tuple[str, ...]:
+        if (
+            self._publication
+            and "execution_gaps" in self._publication[1].manifest.datasets
+        ):
+            return ("execution_gaps",)
+        return ()
 
     def _freeze_source_frames(self, request: HistoryFreezeRequest) -> None:
         """Select source facts for an explicit preparation job."""
@@ -1154,6 +1177,22 @@ class FrozenHistoryProvider:
             )
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc
+        if self.isolate_active_gaps and self.execution_required_from:
+            quotes = self._clean_active_quotes(quotes, self.execution_required_from)
+        conflicts = issuer_quote_conflicts(
+            quotes, self._ticker_ids, frozen_at=self.frozen_at
+        )
+        if conflicts.height:
+            keys = ["instrument_id", "trade_date"]
+            self._record_issuer_halts(
+                "issuer_quote_conflicts",
+                conflicts.with_columns(
+                    pl.concat_str(
+                        pl.lit("cninfo:issuer-disclosure:sha256:"), "notice_sha256"
+                    ).alias("source_snapshot_id")
+                ),
+            )
+            quotes = quotes.join(conflicts.lazy().select(keys), on=keys, how="anti")
         self._frames["stock_daily"] = (
             quotes.collect()
             if isinstance(self._frames["stock_daily"], pl.DataFrame)
@@ -1168,6 +1207,46 @@ class FrozenHistoryProvider:
         )
         if disclosures.height:
             self._record_issuer_halts("issuer_suspensions", disclosures)
+
+    def _clean_active_quotes(self, quotes: pl.LazyFrame, start: str) -> pl.LazyFrame:
+        """Isolate invalid prints before selecting valuation anchors."""
+        keys = ["instrument_id", "trade_date"]
+        active = quotes.filter(pl.col("trade_date") >= date.fromisoformat(start))
+        invalid = (
+            pl.any_horizontal(
+                pl.col(col).is_null() | ~pl.col(col).is_finite() | (pl.col(col) <= 0)
+                for col in ("open", "high", "low", "close")
+            )
+            | (pl.col("high") < pl.max_horizontal("open", "low", "close"))
+            | (pl.col("low") > pl.min_horizontal("open", "high", "close"))
+        )
+        bad_activity = pl.any_horizontal(
+            pl.col(col).is_null() | ~pl.col(col).is_finite() | (pl.col(col) < 0)
+            for col in ("volume", "amount")
+        )
+        factors = (
+            self._frame_view("adj_factor")
+            .filter(pl.col("adj_factor").is_finite(), pl.col("adj_factor") > 0)
+            .select(keys)
+        )
+        rejected = pl.concat(
+            [
+                active.filter(invalid | bad_activity).with_columns(
+                    pl.lit("invalid_quote").alias("execution_gap")
+                ),
+                active.filter(~(invalid | bad_activity))
+                .join(factors, on=keys, how="anti")
+                .with_columns(pl.lit("missing_quote_factor").alias("execution_gap")),
+            ]
+        ).collect()
+        if rejected.is_empty():
+            return quotes
+        self._frames["quarantined_quotes"] = rejected
+        for (reason,), group in rejected.partition_by(
+            "execution_gap", as_dict=True
+        ).items():
+            self._record_execution_gaps(group, str(reason))
+        return quotes.join(rejected.lazy().select(keys), on=keys, how="anti")
 
     def _freeze_classification(self, request: HistoryFreezeRequest) -> pl.DataFrame:
         """Keep first-level SW observations, including each known interval revision."""
@@ -1311,6 +1390,12 @@ class FrozenHistoryProvider:
         self, quotes: pl.LazyFrame, start: str, end: str, tag: str
     ) -> pl.DataFrame:
         """Verify trailing pre-window placeholders before using an older trade."""
+        conflicts = issuer_quote_conflicts(
+            quotes, self._ticker_ids, frozen_at=self.frozen_at
+        )
+        if conflicts.height:
+            keys = ["instrument_id", "trade_date"]
+            quotes = quotes.join(conflicts.lazy().select(keys), on=keys, how="anti")
         ordered = quotes.sort("trade_date")
         latest = ordered.group_by("instrument_id").tail(1).collect()
         placeholder = stock_halt_placeholder(quotes)
@@ -1923,11 +2008,83 @@ class FrozenHistoryProvider:
             if disclosures.height:
                 missing = missing.join(disclosures.select(keys), on=keys, how="anti")
                 self._record_issuer_halts("warmup_suspensions", disclosures)
+            if missing.height and "issuer_suspensions" in self._frames:
+                prior_disclosures = self._frame_view("issuer_suspensions").filter(
+                    pl.col("trade_date") < date.fromisoformat(execution_start)
+                )
+                missing = (
+                    missing.lazy()
+                    .join(prior_disclosures.select(keys), on=keys, how="anti")
+                    .collect()
+                )
+        if self.isolate_active_gaps and self.execution_required_from and missing.height:
+            active = pl.col("trade_date") >= date.fromisoformat(
+                self.execution_required_from
+            )
+            unresolved = missing.filter(active)
+            if unresolved.height:
+                self._record_execution_gaps(unresolved, "missing_quote")
+            missing = missing.filter(~active)
         if missing.height:
             raise AppBuilderError(
                 "canonical publication lacks required quotes: "
                 + missing.head(5).write_json()
             )
+
+    def _record_execution_gaps(self, frame: pl.DataFrame, reason: str) -> None:
+        """Record the observed absence separately from prices, fills and halt facts."""
+        keys = ["instrument_id", "trade_date"]
+        if "execution_gaps" in self._frames:
+            previous = self._frame_view("execution_gaps").collect()
+            frame = frame.join(previous.select(keys), on=keys, how="anti")
+        else:
+            previous = None
+        if frame.is_empty():
+            return
+        dataset = (
+            "adj_factor"
+            if reason in {"missing_valuation_factor", "missing_quote_factor"}
+            else "stock_daily"
+        )
+        roster = {
+            int(str(row["instrument_id"])): str(row["source_ticker"])
+            for row in self.roster
+        }
+        ticker = (
+            pl.col("source_ticker")
+            if "source_ticker" in frame.columns
+            else pl.col("instrument_id").replace_strict(roster, return_dtype=pl.String)
+        )
+        rows = frame.select(
+            *keys,
+            ticker.alias("source_ticker"),
+            pl.lit(self._source).alias("source"),
+            pl.lit(reason).alias("execution_gap"),
+        )
+        snapshots = self._dataset_candidates(
+            dataset,
+            self._ticker_ids,
+            start=str(rows["trade_date"].min()),
+            end=str(rows["trade_date"].max()),
+        )
+        rows = resolve_frozen_snapshot_rows(rows, snapshots)
+        verified = {row["snapshot_id"] for row in self.sources if row["verified"]}
+        invalid = rows.filter(
+            ~pl.col("source_snapshot_id").is_in(verified).fill_null(False)
+        )
+        if invalid.height:
+            raise AppBuilderError(
+                f"{dataset} gap lacks a verified source pull: "
+                + str(invalid.head(3).to_dicts())
+            )
+        if previous is not None:
+            rows = pl.concat([previous, rows])
+        self._frames["execution_gaps"] = rows.sort(keys)
+
+    def execution_gaps(self) -> pl.DataFrame | None:
+        """Return only the pinned gaps for the loaded consumer window."""
+        frame = self._frames.get("execution_gaps")
+        return frame.lazy().collect() if frame is not None else None
 
     def _record_issuer_halts(self, dataset: str, disclosures: pl.DataFrame) -> None:
         self._frames[dataset] = disclosures
@@ -1957,6 +2114,7 @@ class FrozenHistoryProvider:
         rulings = self._frame_view("issuer_suspensions").select(
             *keys,
             "vendor_status_snapshot_id",
+            pl.col("knowledge_date").alias("halt_known_on"),
             pl.col("source_snapshot_id").alias("_issuer_source"),
         )
         return (
@@ -2080,6 +2238,34 @@ class FrozenHistoryProvider:
             bars, factors = research_suspension_factors(
                 bars, factors, self._frame_view("adj_factor")
             )
+        if "quarantined_quotes" in self._frames:
+            keys = ["instrument_id", "trade_date"]
+            bars = bars.join(
+                self._frame_view("quarantined_quotes").select(keys).collect(),
+                on=keys,
+                how="anti",
+            )
+        if (
+            self.isolate_active_gaps
+            and self.execution_required_from
+            and "is_valuation_only" in bars.columns
+        ):
+            keys = ["instrument_id", "trade_date"]
+            native = factors.filter(
+                pl.col("adj_factor").is_finite() & (pl.col("adj_factor") > 0)
+            )
+            missing = (
+                bars.filter(
+                    pl.col("is_valuation_only"),
+                    pl.col("trade_date")
+                    >= date.fromisoformat(self.execution_required_from),
+                )
+                .select(keys)
+                .join(native.select(keys), on=keys, how="anti")
+            )
+            if missing.height:
+                self._record_execution_gaps(missing, "missing_valuation_factor")
+                bars = bars.join(missing, on=keys, how="anti")
         return self._with_adjustment_factors(bars, factors)
 
     @staticmethod

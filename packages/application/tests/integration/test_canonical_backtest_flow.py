@@ -191,6 +191,175 @@ def _frames():
     }
 
 
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize("invalid_price", [False, True])
+def test_gap_isolated_to_held_account_and_its_actual_decision_window(
+    tmp_path, invalid_price
+):
+    from ditto_application.exceptions import AppProcessError
+
+    gap_day = date(2014, 10, 15)
+    frames = _frames()
+    raw = frames["stock_daily"]
+    frames["stock_daily"] = (
+        raw.with_columns(
+            pl.when(pl.col("trade_date") == gap_day)
+            .then(float("nan"))
+            .otherwise(pl.col("close"))
+            .alias("close")
+        )
+        if invalid_price
+        else raw.filter(pl.col("trade_date") != gap_day)
+    )
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        metadata = make_metadata("stock")
+        iid = 1000001
+        metadata.universe.get_constituent_history.return_value = [
+            {"instrument_id": iid, "effective_from": "2010-01-01", "effective_to": None}
+        ]
+        metadata.instrument.get_ticker_aliases.return_value = [("000001.SZ", iid, True)]
+        prepare = PrepareCanonicalHistory(
+            metadata,
+            _retain(SQLiteClient(pool), tmp_path, frames),
+            canonical,
+            DataSourceSettings(),
+            FreezeScratchLayout(tmp_path / "scratch"),
+            ResearchExecutionSettings(
+                code_version="a" * 40, environment_lock_hash="b" * 64
+            ),
+        )
+        version = prepare.run(
+            HistoryPreparationRequest(
+                "cn_stock", "stock", "2014-09-01", "2014-10-24", "2014-10-13"
+            )
+        )
+        bound = canonical.bind(version)
+        gaps = canonical.read(bound, "execution_gaps")
+        assert gaps.select("trade_date", "execution_gap").rows() == [
+            (gap_day, "invalid_quote" if invalid_price else "missing_quote")
+        ]
+        assert (
+            gaps["source_snapshot_id"].item()
+            in bound.manifest.inputs.source_observations
+        )
+        assert (
+            canonical.read(bound, "stock_execution")
+            .filter(pl.col("trade_date") == gap_day)
+            .is_empty()
+        )
+        writer = SQLiteStrategyArtifactWriter(pool)
+        writer.init_schema()
+        artifacts = StrategyArtifactService(SQLiteStrategyArtifactReader(pool), writer)
+        spec = replace(
+            runtime_support._make_strategy_spec(
+                asset_class="stock", template="stock_selection", universe="cn_stock"
+            ),
+            benchmark=None,
+        )
+
+        class Allocation:
+            def __init__(self, hold):
+                self.hold = hold
+
+            def process(self, frame, context):
+                return frame.with_columns(
+                    pl.lit(0.5 if self.hold else 0.0).alias("weight")
+                )
+
+        for hold in (True, False):
+            run_id = "held" if hold else "control"
+            builder = MagicMock()
+            builder.build_published_runtime.return_value = replace(
+                runtime_support._make_published_strategy_runtime(spec, version=1),
+                pipeline=StrategyPipeline((Allocation(hold),)),
+                compiled_expressions=FactorBridge().compile_and_validate(
+                    expressions=("close",), weights=(1.0,)
+                ),
+            )
+            layout = ArtifactFileLayout(tmp_path / "evidence")
+            runtime = BacktestRuntimeBuilder(
+                strategy_runtime_builder=builder,
+                metadata_service=metadata,
+                canonical_data=canonical,
+                artifact_service=artifacts,
+                evidence_layout=layout,
+            ).build_published_runtime(
+                config=BacktestCatalogRequestConfig(
+                    strategy_id=spec.strategy_id,
+                    run_id=run_id,
+                    data_catalog_identities=(f"canonical:{version}",),
+                    start_date="2014-10-13",
+                    end_date="2014-10-20",
+                    initial_cash=100_000,
+                )
+            )
+            service = BacktestService(
+                runtime.config,
+                runtime.pipeline,
+                runtime.planner,
+                runtime.brokerage,
+                runtime.pre_trade_check,
+                runtime.data_feed,
+                BacktestServiceOptions(
+                    fee_model=runtime.fee_model,
+                    rule_provider=runtime.rule_provider,
+                    compiled_expressions=runtime.compiled_expressions,
+                    validate_inputs=runtime.validate_inputs,
+                    artifact_service=artifacts,
+                    artifact_dir=str(tmp_path / run_id),
+                    evidence_layout=layout,
+                ),
+            )
+            if hold:
+                with pytest.raises(AppProcessError, match=r"2014-10-15.*2014-10-14"):
+                    service.run()
+                assert (
+                    runtime.brokerage.get_account()
+                    .positions[InstrumentId(iid)]
+                    .quantity
+                    > 0
+                )
+                report = orjson.loads(
+                    (tmp_path / run_id / run_id / "backtest_report.json").read_bytes()
+                )
+                assert report["period"] == {"start": "2014-10-13", "end": "2014-10-14"}
+            else:
+                report = service.run()
+                assert not report.fill_log
+                assert report.nav_series[-1][0] == "2014-10-20"
+                _assert_gap_decisions(artifacts, run_id)
+    finally:
+        pool.close()
+
+
+def _assert_gap_decisions(artifacts: StrategyArtifactService, run_id: str) -> None:
+    from ditto_application.artifact_evidence import (
+        participation_page,
+        participation_summary,
+    )
+
+    record = artifacts.get_artifact(f"{run_id}:daily_participation")
+    assert record is not None
+    identity = participation_summary(record)["identity"]
+    assert isinstance(identity, str)
+    for day, expected in (
+        ("2014-10-15", (1, 1, None)),
+        ("2014-10-17", (1, 0, "回看窗口缺报价")),
+        ("2014-10-20", (1, 1, None)),
+    ):
+        page = participation_page(record, identity=identity, trade_date=day)
+        items = page["items"]
+        assert isinstance(items, list)
+        assert (
+            page["factor_candidates"],
+            page["factor_available"],
+            items[0].get("missing_factors"),
+        ) == expected
+
+
 def _publish_corrected_prices(canonical, version_id):
     bound = canonical.bind(scope_key="cn_stock")
     corrected = {}

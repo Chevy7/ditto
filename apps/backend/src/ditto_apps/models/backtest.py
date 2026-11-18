@@ -564,6 +564,8 @@ class DailyParticipationResponse(BaseModel):
     warmup_required: int
     evaluated: bool = False
     execution_rule: str | None = None
+    missing_factors: str | None = None
+    execution_gap: str | None = None
     model_config = ConfigDict(strict=True, extra="forbid")
 
 
@@ -584,6 +586,8 @@ class ParticipationPageResponse(BaseModel):
     identity: str
     total: int
     offset: int
+    factor_candidates: int | None = None
+    factor_available: int | None = None
     items: list[DailyParticipationResponse]
     model_config = ConfigDict(strict=True, extra="forbid")
 

@@ -8,7 +8,7 @@ from datetime import date
 from typing import Protocol
 
 import polars as pl
-from ditto_backtest.data_feed import DataFeed
+from ditto_backtest.data_feed import DataFeed, ProviderBackedDataFeed
 from ditto_backtest.steps import StepContext
 from ditto_backtest.steps.input_bundle import build_input_bundle
 from ditto_features.expression.contracts import CompiledDerivedExpression
@@ -17,6 +17,7 @@ from ditto_strategy.alpha.pipeline import StrategyInputBundle
 
 from ditto_application.contracts import REGIME_DEFAULT_LOOKBACK
 from ditto_application.exceptions import AppProcessError
+from ditto_application.factor_signal_spec import factor_value_column
 
 __all__ = [
     "build_exposure_aware_bundle_builder",
@@ -28,6 +29,9 @@ __all__ = [
 
 class _CompiledExpressionSet(Protocol):
     """Read-only compiled-expression surface consumed by the bundle builder."""
+
+    @property
+    def weights(self) -> tuple[float, ...]: ...
 
     @property
     def expressions(self) -> tuple[CompiledDerivedExpression, ...]: ...
@@ -212,15 +216,35 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
         msg = "slice_ required"
         raise AppProcessError(msg)
     bars = slice_.strategy_bars
-    instrument_ids = list(bars.keys())
+    instrument_ids = list(bars)
+    if (
+        isinstance(data_feed, ProviderBackedDataFeed)
+        and slice_.eligible_ids is not None
+    ):
+        # A realized gap cannot remove a name from its earlier decision universe.
+        instrument_ids.extend(
+            sorted((slice_.eligible_ids & slice_.unavailable_marks) - bars.keys())
+        )
     if not instrument_ids:
-        return build_input_bundle(
+        bundle = build_input_bundle(
             ctx.time_context.trade_date,
             strategy_id,
             run_id,
             bars,
             slice_.benchmark_close,
         )
+        if (
+            isinstance(data_feed, ProviderBackedDataFeed)
+            and data_feed.participation is not None
+        ):
+            data_feed.record_factor_coverage(
+                ctx.time_context.trade_date,
+                pl.DataFrame(schema={"signal_value": pl.Float64}),
+                {},
+                set(),
+            )
+            return replace(bundle, decision_data_unavailable=True)
+        return bundle
 
     instruments = pl.DataFrame({"instrument_id": instrument_ids})
     history_df = data_feed.get_history(
@@ -273,13 +297,48 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
         trade_date=ctx.time_context.trade_date,
     )
 
+    incomplete: set[int] = (
+        set(
+            data_feed.incomplete_history(
+                history_df, ctx.time_context.knowledge_date.isoformat()
+            )
+        )
+        if isinstance(data_feed, ProviderBackedDataFeed)
+        else set()
+    )
+    scoring_data = (
+        market_data.filter(~pl.col("instrument_id").is_in(incomplete))
+        if incomplete
+        else market_data
+    )
+    signals = bridge.compute_signals(scoring_data, compiled)
+    if incomplete:
+        signals = instruments.select("instrument_id").join(
+            signals, on="instrument_id", how="left", validate="1:1"
+        )
+    if (
+        isinstance(data_feed, ProviderBackedDataFeed)
+        and data_feed.participation is not None
+    ):
+        names = {
+            factor_value_column(i): expr.derived_id
+            for i, (expr, weight) in enumerate(
+                zip(compiled.expressions, compiled.weights, strict=True)
+            )
+            if weight
+        }
+        data_feed.record_factor_coverage(
+            ctx.time_context.trade_date, signals, names, incomplete
+        )
     return StrategyInputBundle(
         trade_date=ctx.time_context.trade_date,
         strategy_id=strategy_id,
         run_id=run_id,
         instruments=instruments,
         market_data=market_data,
-        signal_values=bridge.compute_signals(market_data, compiled),
+        signal_values=signals,
+        decision_data_unavailable=signals["signal_value"].null_count()
+        == signals.height,
         benchmark_close=getattr(slice_, "benchmark_close", None),
     )
 

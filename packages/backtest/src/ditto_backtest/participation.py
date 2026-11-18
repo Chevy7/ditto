@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 import polars as pl
+from ditto_data.services.market_status import effective_list_bound
 from ditto_execution.reality.ordinary_equity import MIN_ORDINARY_LISTED_DAYS
 
 
@@ -15,8 +16,20 @@ def daily_participation(
     ipo_covered_ids: frozenset[int] = frozenset(),
 ) -> pl.DataFrame:
     """Project half-open membership and listing life; count actual prior sessions."""
-    intervals = pl.DataFrame(roster).with_columns(
-        pl.col("effective_from", "effective_to", "list_date", "delist_date")
+    intervals = pl.DataFrame(
+        [
+            {
+                **row,
+                "quote_from": effective_list_bound(
+                    str(row["list_date"]), str(row.get("exchange", ""))
+                ),
+            }
+            for row in roster
+        ]
+    ).with_columns(
+        pl.col(
+            "effective_from", "effective_to", "list_date", "delist_date", "quote_from"
+        )
         .cast(pl.String)
         .str.to_date(),
     )
@@ -28,19 +41,21 @@ def daily_participation(
     )
     grid = (
         grid.with_columns(membership.alias("member"))
-        .group_by("instrument_id", "trade_date", "list_date", "delist_date")
+        .group_by(
+            "instrument_id", "trade_date", "list_date", "delist_date", "quote_from"
+        )
         .agg(pl.col("member").any())
     )
     cutoff = grid["trade_date"] - timedelta(days=knowledge_lag_days)
     available = (
         calendar.search_sorted(cutoff).cast(pl.Int64)
-        - calendar.search_sorted(grid["list_date"]).cast(pl.Int64)
+        - calendar.search_sorted(grid["quote_from"]).cast(pl.Int64)
     ).clip(lower_bound=0)
     grid = grid.with_columns(
         available.alias("warmup_available"),
         pl.lit(warmup_days).alias("warmup_required"),
         (
-            (pl.col("list_date") <= pl.col("trade_date"))
+            (pl.col("quote_from") <= pl.col("trade_date"))
             & (
                 pl.col("delist_date").is_null()
                 | (pl.col("trade_date") < pl.col("delist_date"))
@@ -54,7 +69,7 @@ def daily_participation(
     # Other asset cohorts retain their explicit listing-rule limitation.
     return grid.with_columns(
         (pl.col("requires_quote") & execution_covered).alias("execution_available"),
-        pl.when(pl.col("trade_date") < pl.col("list_date"))
+        pl.when(pl.col("trade_date") < pl.col("quote_from"))
         .then(pl.lit("not_listed"))
         .when(pl.col("trade_date") >= pl.col("delist_date"))
         .then(pl.lit("delisted"))
@@ -78,8 +93,11 @@ def apply_market_participation(
     knowledge_lag_days: int,
 ) -> pl.DataFrame:
     """Exclude known non-trading days and count only real visible observations."""
+    bounds = participation.select("instrument_id", "quote_from").unique()
     visible = (
-        history.with_columns(
+        history.join(bounds, on="instrument_id", how="inner", validate="m:1")
+        .filter(pl.col("trade_date").cast(pl.Date) >= pl.col("quote_from"))
+        .with_columns(
             pl.max_horizontal(
                 pl.col("trade_date").cast(pl.Date) + timedelta(days=1),
                 pl.col("knowledge_date").cast(pl.Date),
@@ -113,6 +131,9 @@ def apply_market_participation(
         "instrument_id",
         pl.col("trade_date").cast(pl.String),
         "volume",
+        pl.col("halt_known_on").cast(pl.Date)
+        if "halt_known_on" in execution.columns
+        else pl.lit(None, dtype=pl.Date).alias("halt_known_on"),
         pl.col("is_suspended")
         if "is_suspended" in execution.columns
         else pl.lit(False).alias("is_suspended"),
@@ -123,6 +144,11 @@ def apply_market_participation(
     candidate = pl.col("status").is_in(["eligible", "warmup"])
     return (
         grid.with_columns(
+            (
+                candidate
+                & (pl.col("warmup_available") >= pl.col("warmup_required"))
+                & ~(pl.col("halt_known_on") <= pl.col("_cutoff")).fill_null(False)
+            ).alias("factor_candidate"),
             pl.when(candidate & pl.col("is_suspended"))
             .then(pl.lit("suspended"))
             .when(candidate & (pl.col("volume") == 0))
@@ -132,8 +158,16 @@ def apply_market_participation(
             .when(candidate)
             .then(pl.lit("eligible"))
             .otherwise(pl.col("status"))
-            .alias("status")
+            .alias("status"),
         )
-        .drop("_cutoff", "visible_on", "len", "_available", "volume", "is_suspended")
+        .drop(
+            "_cutoff",
+            "visible_on",
+            "len",
+            "_available",
+            "volume",
+            "is_suspended",
+            "halt_known_on",
+        )
         .sort("trade_date", "instrument_id")
     )

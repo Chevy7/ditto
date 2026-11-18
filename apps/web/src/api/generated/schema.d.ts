@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 772cf92f200f5ea8c3142e0ff0cecf080ac2b21499140cca772ee91f770a984f
+ * Schema SHA-256: 2fc4de1feb94530546e9f5e0684d5b0a5d96649ca3e7cab102540573a0829019
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -10285,10 +10285,14 @@ export interface components {
              * @default false
              */
             evaluated: boolean;
+            /** Execution Gap */
+            execution_gap?: string | null;
             /** Execution Rule */
             execution_rule?: string | null;
             /** Instrument Id */
             instrument_id: number;
+            /** Missing Factors */
+            missing_factors?: string | null;
             /**
              * Status
              * @enum {string}
@@ -15589,6 +15593,10 @@ export interface components {
          * @description One explicit bounded page of a request's participation evidence.
          */
         ParticipationPageResponse: {
+            /** Factor Available */
+            factor_available?: number | null;
+            /** Factor Candidates */
+            factor_candidates?: number | null;
             /** Identity */
             identity: string;
             /** Items */

@@ -746,6 +746,17 @@ class BacktestService:
         self._persist_artifact(run_id, report, manifest=engine_result.manifest)
         self._record_lineage(run_id, manifest=engine_result.manifest)
 
+        for failure in engine_result.failure_artifacts:
+            if failure.failure_code == "held_valuation_missing":
+                # The report and checkpoint already contain the last reliable account.
+                raise AppProcessError(
+                    failure.message,
+                    details={
+                        "reason": failure.failure_code,
+                        "trade_date": failure.trade_date,
+                    },
+                )
+
         run_svc = self._options.run_service
         if run_svc is not None:
             if engine_result.cancelled:

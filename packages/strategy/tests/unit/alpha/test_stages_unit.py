@@ -722,6 +722,17 @@ class TestFilteringStage:
 
 
 class TestSelectionStage:
+    def test_spare_slots_never_select_undefined_scores(self, empty_context) -> None:
+        frame = pl.DataFrame(
+            {
+                "instrument_id": [1, 2, 3, 4, 5],
+                "score": [None, float("nan"), float("inf"), -float("inf"), 0.0],
+            }
+        )
+        assert SelectionStage(top_k=5).process(frame, empty_context)[
+            "instrument_id"
+        ].to_list() == [5]
+
     @pytest.mark.parametrize(
         ("instrument_ids", "expected"),
         [

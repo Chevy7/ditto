@@ -55,7 +55,10 @@ def test_issuer_suspension_is_scoped_to_known_missing_warmup_dates():
 
 @pytest.mark.pit
 def test_active_issuer_status_requires_missing_quote_and_dated_vendor_identity():
-    from ditto_data.services.issuer_suspensions import reviewed_issuer_halts
+    from ditto_data.services.issuer_suspensions import (
+        issuer_quote_conflicts,
+        reviewed_issuer_halts,
+    )
 
     days = [date(2017, 5, 4), date(2017, 5, 5), date(2018, 7, 26), date(2018, 8, 24)]
     ticker, iid = "000629.SZ", 1000178
@@ -85,3 +88,6 @@ def test_active_issuer_status_requires_missing_quote_and_dated_vendor_identity()
     assert got["notice_sha256"].item() in got["source_snapshot_id"].item()
     assert select(iid + 1, cutoff).is_empty()
     assert select(iid, datetime(2026, 11, 17, tzinfo=UTC)).is_empty()
+    conflicts = issuer_quote_conflicts(status.lazy(), {ticker: iid}, frozen_at=cutoff)
+    assert sorted(conflicts["trade_date"]) == days[1:3]
+    assert conflicts["quote_snapshot_id"].unique().to_list() == ["vendor:receipt"]

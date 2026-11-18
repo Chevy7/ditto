@@ -59,7 +59,13 @@ def preprocess_factor_column(
     if zscore:
         mean = expr.mean()
         std = expr.std()
-        expr = pl.when(std == 0).then(pl.lit(0.0)).otherwise((expr - mean) / std)
+        expr = (
+            pl.when(expr.is_null())
+            .then(None)
+            .when(std == 0)
+            .then(pl.lit(0.0))
+            .otherwise((expr - mean) / std)
+        )
     if neutralize_by is not None:
         expr = expr - expr.mean().over(neutralize_by)
     return expr
@@ -176,6 +182,12 @@ class MultiFactorSignalStage:
         expressions: list[pl.Expr] = []
         factor_to_raw: dict[str, str] = {}
         factor_to_prepped: dict[str, str] = {}
+        required = [
+            pl.col(name).is_finite() if name in frame.columns else pl.lit(False)
+            for name, weight in self._aggregated_factor_weights()
+            if weight
+        ]
+        complete = pl.all_horizontal(required) if required else pl.lit(True)
         for factor_index, factor_name in enumerate(self.signal_factors):
             if factor_name not in frame.columns:
                 continue
@@ -185,7 +197,14 @@ class MultiFactorSignalStage:
             )
             temporary_cols.append(prepped_col)
             factor_to_prepped[factor_name] = prepped_col
-            expressions.append(self._preprocessed_expr(factor_name, prepped_col))
+            expressions.append(
+                self._preprocessed_expr(
+                    pl.when(complete & pl.col(factor_name).is_finite()).then(
+                        pl.col(factor_name)
+                    ),
+                    prepped_col,
+                )
+            )
             if self.evidence_sink is not None:
                 raw_col = _unused_temp_column(
                     reserved_columns,
@@ -197,10 +216,10 @@ class MultiFactorSignalStage:
         enriched = frame.with_columns(expressions) if expressions else frame
         return enriched, temporary_cols, factor_to_raw, factor_to_prepped
 
-    def _preprocessed_expr(self, factor_name: str, output_name: str) -> pl.Expr:
+    def _preprocessed_expr(self, factor: pl.Expr, output_name: str) -> pl.Expr:
         """Build the one preprocessing expression used by scoring and evidence."""
         return preprocess_factor_column(
-            pl.col(factor_name),
+            factor,
             winsorize_sigma=self.winsorize_sigma,
             zscore=self.zscore,
             neutralize_by=self.neutralize_by,
@@ -217,6 +236,14 @@ class MultiFactorSignalStage:
         """Materialize the rank values consumed by the weighted score."""
         factor_to_normalized: dict[str, str] = {}
         expressions: list[pl.Expr] = []
+        required = [
+            pl.col(factor_to_prepped[name]).is_finite()
+            if name in factor_to_prepped
+            else pl.lit(False)
+            for name, weight in self._aggregated_factor_weights()
+            if weight
+        ]
+        complete = pl.all_horizontal(required) if required else pl.lit(True)
         for factor_index, factor_name in enumerate(self.signal_factors):
             prepped_col = factor_to_prepped.get(factor_name)
             if prepped_col is None:
@@ -227,11 +254,13 @@ class MultiFactorSignalStage:
             )
             temporary_cols.append(normalized_col)
             factor_to_normalized[factor_name] = normalized_col
+            observed = pl.when(complete & pl.col(prepped_col).is_finite()).then(
+                pl.col(prepped_col)
+            )
             expressions.append(
-                (
-                    pl.col(prepped_col).rank(method="average", descending=False)
-                    / frame.height
-                ).alias(normalized_col),
+                (observed.rank(method="average") / observed.count()).alias(
+                    normalized_col
+                )
             )
         ranked = frame.with_columns(expressions) if expressions else frame
         return ranked, factor_to_normalized
@@ -245,8 +274,11 @@ class MultiFactorSignalStage:
             strict=True,
         ):
             normalized_col = factor_to_normalized.get(factor_name)
-            if normalized_col is not None:
-                weighted_sum = weighted_sum + pl.lit(weight) * pl.col(normalized_col)
+            if not weight:
+                continue
+            if normalized_col is None:
+                return pl.lit(None, dtype=pl.Float64)
+            weighted_sum = weighted_sum + pl.lit(weight) * pl.col(normalized_col)
         return weighted_sum
 
     def _aggregated_factor_weights(self) -> tuple[tuple[str, float], ...]:
@@ -349,7 +381,7 @@ class MultiFactorSignalStage:
         factor_name: str,
         effective_weight: float,
     ) -> None:
-        """Emit the algorithm's explicit zero contribution for an absent factor."""
+        """Record the absence of the required factor."""
         if self.evidence_sink is None:
             return
         for instrument_id, score in result.select(
@@ -365,7 +397,7 @@ class MultiFactorSignalStage:
                     processed_value=None,
                     normalized_value=None,
                     weight=effective_weight,
-                    contribution=0.0,
+                    contribution=None if effective_weight else 0.0,
                     factor_signal_score=_optional_float(score),
                 ),
             )

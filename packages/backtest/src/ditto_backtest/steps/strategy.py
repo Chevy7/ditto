@@ -55,6 +55,11 @@ class StrategyStep:
         else:
             input_bundle = self._build_input_bundle(ctx, slice_)
 
+        if input_bundle.decision_data_unavailable is True:
+            # Continue settlement and prior orders, without issuing a new target.
+            ctx.is_rebalance_day = False
+            return StepResult.skipped()
+
         # 运行 Pipeline
         target = self._pipeline.run(self._strategy_context, input_bundle)
 

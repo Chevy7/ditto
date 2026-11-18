@@ -275,6 +275,7 @@ class PrepareCanonicalHistory:
             for row in provider.roster
         }
         provider.execution_required_from = request.trading_from
+        provider.isolate_active_gaps = request.asset_class == "stock"
         provider.status_coverage = {
             ruling.source_ticker: ruling.coverage_from.isoformat()
             for ruling in settings.stock_status_coverage_rulings

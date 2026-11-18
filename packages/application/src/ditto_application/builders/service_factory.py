@@ -1099,6 +1099,18 @@ class BacktestRuntimeBuilder:
             ),
             knowledge_lag_days=config.knowledge_lag_days,
         )
+        gaps = historical_provider.execution_gaps()
+        if gaps is not None:
+            participation = participation.join(
+                gaps.select(
+                    "instrument_id",
+                    "execution_gap",
+                    pl.col("trade_date").cast(pl.String),
+                ),
+                on=["instrument_id", "trade_date"],
+                how="left",
+                validate="1:1",
+            )
         historical_provider.participation = participation.filter(
             pl.col("trade_date") >= config.start_date
         ).select(
@@ -1164,6 +1176,7 @@ class BacktestRuntimeBuilder:
                 warmup_days=max_lookback,
                 knowledge_lag_days=config.knowledge_lag_days,
                 benchmark_ticker=benchmark_ticker,
+                rank_available=runtime.compiled_expressions is not None,
             ),
         )
         data_feed = ProviderBackedDataFeed(

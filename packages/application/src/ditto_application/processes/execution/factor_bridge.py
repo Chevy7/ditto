@@ -664,13 +664,19 @@ class FactorBridge:
                 ],
             )
 
+        required = [
+            pl.col(name).is_not_null()
+            for name, weight in zip(factor_columns, compiled.weights, strict=True)
+            if weight
+        ]
+        eligible = pl.all_horizontal(required) if required else pl.lit(True)
         rank_exprs: list[pl.Expr] = []
-        for index, col_name in enumerate(factor_columns):
+        for index, name in enumerate(factor_columns):
+            observed = pl.when(eligible).then(pl.col(name))
             rank_exprs.append(
-                (
-                    pl.col(col_name).rank(method="average").cast(pl.Float64)
-                    / pl.len().cast(pl.Float64)
-                ).alias(factor_normalized_column(index)),
+                (observed.rank(method="average") / observed.count()).alias(
+                    factor_normalized_column(index)
+                )
             )
 
         enriched = enriched.with_columns(rank_exprs)

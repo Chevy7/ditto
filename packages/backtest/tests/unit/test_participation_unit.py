@@ -117,4 +117,37 @@ def test_halts_and_zero_volume_do_not_create_signal_warmup_observations():
         "eligible",
     ]
     assert result["warmup_available"].to_list() == [0, 0, 1, 1, 1, 3, 3]
+    assert result["factor_candidate"].to_list() == [False] * 5 + [True, True]
+    known = execution.with_columns(
+        pl.when(pl.col("trade_date") == days[5])
+        .then(pl.lit(days[3]).str.to_date())
+        .otherwise(None)
+        .alias("halt_known_on")
+    )
+    assert apply_market_participation(grid, known, quotes, knowledge_lag_days=1)[
+        "factor_candidate"
+    ].to_list() == [False] * 6 + [True]
     assert result["execution_available"].all()  # Held assets remain valuated.
+
+
+@pytest.mark.pit
+def test_pre_exchange_quotes_cannot_seed_bse_execution_or_warmup():
+    days = ["2021-11-12", "2021-11-15", "2021-11-16"]
+    roster = [
+        {
+            "instrument_id": 1,
+            "exchange": "BSE",
+            "list_date": "2019-01-01",
+            "effective_from": "2019-01-01",
+            "effective_to": None,
+            "delist_date": None,
+        }
+    ]
+    grid = daily_participation(roster, days, warmup_days=1, knowledge_lag_days=0)
+    history = pl.DataFrame(
+        {"instrument_id": [1] * 3, "trade_date": days, "knowledge_date": days}
+    )
+    execution = history.with_columns(pl.lit(100.0).alias("volume"))
+    result = apply_market_participation(grid, execution, history, knowledge_lag_days=0)
+    assert result["requires_quote"].to_list() == [False, True, True]
+    assert result["warmup_available"].to_list() == [0, 0, 1]

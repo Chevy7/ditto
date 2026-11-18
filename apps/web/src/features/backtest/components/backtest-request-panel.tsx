@@ -11,6 +11,13 @@ const purposes: Readonly<Record<string, string>> = {
 	strict_snapshot_replay: "严格快照重放请求（资格以原证据为准）",
 	unclassified: "旧请求未记录用途",
 };
+const executionGaps: Record<string, string> = {
+	missing_quote: "缺可验证报价",
+	missing_valuation_factor: "停牌估值缺当日原生因子",
+	invalid_quote: "供应商报价异常，已隔离",
+	missing_quote_factor: "行情缺当日原生复权因子",
+};
+
 const participationReasons: Readonly<Record<string, string>> = {
 	eligible: "可参与选股",
 	outside_universe: "当日不在证券池",
@@ -153,6 +160,11 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 										) : null}
 										{details.data ? (
 											<>
+												{details.data.factorCandidates != null ? (
+													<p>
+														调仓候选 {details.data.factorCandidates} 只，因子可用 {details.data.factorAvailable} 只。
+													</p>
+												) : null}
 												<table className="w-full text-left">
 													<caption className="text-left font-medium">逐日参与与排除</caption>
 													<thead>
@@ -168,11 +180,21 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 														{(details.data?.items ?? []).map((row) => (
 															<tr key={row.instrumentId}>
 																<th scope="row">{row.symbol}</th>
-																<td>{participationReasons[row.status] ?? "参与状态未确认"}</td>
+																<td>
+																	{row.missingFactors
+																		? `因子缺失，已排除（${row.missingFactors}）`
+																		: (participationReasons[row.status] ?? "参与状态未确认")}
+																</td>
 																<td>
 																	{row.warmupAvailable} / {row.warmupRequired} 交易日
 																</td>
-																<td>{row.evaluated ? "当日已执行" : "预检；尚无执行证据"}</td>
+																<td>
+																	{row.executionGap
+																		? (executionGaps[row.executionGap] ?? row.executionGap)
+																		: row.evaluated
+																			? "当日已执行"
+																			: "预检；尚无执行证据"}
+																</td>
 																<td>{row.executionRule ?? "尚无已保存规则"}</td>
 															</tr>
 														))}

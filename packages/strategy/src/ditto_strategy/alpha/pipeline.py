@@ -312,6 +312,7 @@ class StrategyInputBundle:
         default_factory=_empty_instrument_id_map,
     )
     require_canonical_target_ids: bool = False
+    decision_data_unavailable: bool = False
 
 
 class StrategyPipeline:

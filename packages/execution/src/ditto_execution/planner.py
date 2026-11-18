@@ -117,11 +117,16 @@ class SimpleExecutionPlanner:
         all_instruments |= set(account_view.positions.keys())
         all_instruments |= set(pending_delta.keys())
 
+        unpriced: set[InstrumentId] = (
+            all_instruments.difference(market)
+            if market_snapshots is not None
+            else set()
+        )
         ctx = DiffContext(
             target=target,
             account_view=account_view,
             pending_delta=pending_delta,
-            all_instruments=all_instruments,
+            all_instruments=all_instruments - unpriced,
             instrument_rules=instrument_rules,
             market_snapshots=market,
             default_lot_size=self._default_lot_size,
@@ -130,6 +135,17 @@ class SimpleExecutionPlanner:
         )
         orders, blocked_orders = compute_diff(ctx, self._make_order)
 
+        for iid in sorted(unpriced):
+            if target.positions.get(iid, 0) > 0 and iid not in pending_delta:
+                blocked_orders.append(
+                    BlockedOrder(
+                        iid,
+                        OrderSide.BUY,
+                        0,
+                        "missing_execution_quote",
+                        BlockSeverity.DEFER,
+                    )
+                )
         turnover = calc_turnover(orders, market)
         cost = calc_cost(orders, market, instrument_rules)
 

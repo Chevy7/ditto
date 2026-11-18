@@ -70,6 +70,7 @@ class FeedInputRequirements:
     warmup_days: int
     knowledge_lag_days: int = 1
     benchmark_ticker: str | None = None
+    rank_available: bool = False
 
 
 # get_fundamental_snapshot 无注入 fn 或无数据时返回的空 schema。
@@ -115,6 +116,7 @@ class Slice:
     source_snapshot_ids: dict[InstrumentId, str] = field(default_factory=dict)
     eligible_ids: frozenset[InstrumentId] | None = None
     data_version_id: str | None = None
+    unavailable_marks: frozenset[InstrumentId] = frozenset()
 
     @property
     def strategy_bars(self) -> dict[InstrumentId, _MarketSnapshot]:
@@ -362,6 +364,18 @@ class ProviderBackedDataFeed:
         self._snapshots = snapshot_providers or SnapshotProviders()
         self._requirements = self._snapshots.requirements
         self.participation = self._snapshots.participation
+        self._history_gaps = (
+            self.participation.filter(
+                pl.col("execution_gap").is_in(
+                    ["missing_quote", "invalid_quote", "missing_quote_factor"]
+                )
+            ).select("instrument_id", "trade_date")
+            if self.participation is not None
+            and "execution_gap" in self.participation.columns
+            else None
+        )
+        self._factor_counts: dict[str, tuple[int, int]] = {}
+        self._factor_exclusions: list[tuple[str, int, str]] = []
         self._benchmark_ticker = (
             self._requirements.benchmark_ticker if self._requirements else None
         )
@@ -372,6 +386,72 @@ class ProviderBackedDataFeed:
         self._bars_df: pl.DataFrame | None = None
         self._trading_days_cache: list[str] | None = None
         self._source_snapshot_ids_cache: dict[InstrumentId, str] | None = None
+
+    def incomplete_history(self, history: pl.DataFrame, cutoff: str) -> list[int]:
+        """Find windows with a missing observation known at the cutoff."""
+        if self._history_gaps is None:
+            return []
+        windows = history.group_by("instrument_id").agg(
+            pl.col("trade_date").min().cast(pl.String).alias("first")
+        )
+        return (
+            self._history_gaps.filter(pl.col("trade_date") < cutoff)
+            .join(windows, on="instrument_id", how="inner")
+            .filter(pl.col("trade_date") >= pl.col("first"))["instrument_id"]
+            .unique()
+            .to_list()
+        )
+
+    def record_factor_coverage(
+        self,
+        day: str,
+        signals: pl.DataFrame,
+        factor_names: dict[str, str],
+        incomplete: set[int],
+    ) -> None:
+        """Record the observed decision cross-section before selection."""
+        missing = signals.filter(pl.col("signal_value").is_null())
+        self._factor_counts[day] = (signals.height, signals.height - missing.height)
+        for row in missing.iter_rows(named=True):
+            names = [name for col, name in factor_names.items() if row[col] is None]
+            self._factor_exclusions.append(
+                (
+                    day,
+                    row["instrument_id"],
+                    "回看窗口缺报价"
+                    if row["instrument_id"] in incomplete
+                    else ", ".join(names),
+                )
+            )
+
+    def decision_participation(self, rows: pl.DataFrame) -> pl.DataFrame:
+        """Attach decision evidence once, when writing the run's participation file."""
+        if not self._factor_counts:
+            return rows
+        counts = pl.DataFrame(
+            [
+                (day, original, available)
+                for day, (original, available) in self._factor_counts.items()
+            ],
+            schema={
+                "trade_date": pl.String,
+                "factor_candidates": pl.Int64,
+                "factor_available": pl.Int64,
+            },
+            orient="row",
+        )
+        exclusions = pl.DataFrame(
+            self._factor_exclusions,
+            schema={
+                "trade_date": pl.String,
+                "instrument_id": pl.Int64,
+                "missing_factors": pl.String,
+            },
+            orient="row",
+        )
+        return rows.join(counts, on="trade_date", how="left", validate="m:1").join(
+            exclusions, on=["trade_date", "instrument_id"], how="left", validate="1:1"
+        )
 
     def _load_bars(self) -> pl.DataFrame:
         """Lazy-load all bar data via DataProvider.get_bars()."""
@@ -438,6 +518,12 @@ class ProviderBackedDataFeed:
                 (int(iid), str(day))
                 for iid, day in self.participation.filter(
                     pl.col("requires_quote")
+                    & (
+                        pl.col("execution_gap").is_null()
+                        if requirements.rank_available
+                        and "execution_gap" in self.participation.columns
+                        else pl.lit(True)
+                    )
                     & pl.col("trade_date").is_between(
                         pl.lit(requirements.start_date), pl.lit(self._end_date)
                     )
@@ -469,6 +555,7 @@ class ProviderBackedDataFeed:
                         (pl.col("status") == "eligible")
                         | (
                             (pl.col("status") == "warmup")
+                            & pl.lit(not requirements.rank_available)
                             & pl.col("instrument_id").is_in(listed_for_warmup)
                         )
                     )
@@ -580,11 +667,26 @@ class ProviderBackedDataFeed:
 
         day_df = df.filter(pl.col("trade_date").cast(pl.String) == date)
         eligible_ids = None
+        unavailable_marks: frozenset[InstrumentId] = frozenset()
         if self.participation is not None:
             daily = self.participation.filter(pl.col("trade_date") == date)
+            if "execution_gap" in daily.columns:
+                unavailable_marks = frozenset(
+                    InstrumentId(int(iid))
+                    for iid in daily.filter(pl.col("execution_gap").is_not_null())[
+                        "instrument_id"
+                    ]
+                )
+            selected = (
+                pl.col("factor_candidate")
+                if self._requirements
+                and self._requirements.rank_available
+                and "factor_candidate" in daily.columns
+                else pl.col("status") == "eligible"
+            )
             eligible_ids = frozenset(
                 InstrumentId(int(iid))
-                for iid in daily.filter(pl.col("status") == "eligible")["instrument_id"]
+                for iid in daily.filter(selected)["instrument_id"]
             )
             quote_ids = daily.filter(pl.col("execution_available"))[
                 "instrument_id"
@@ -618,6 +720,7 @@ class ProviderBackedDataFeed:
             step_time=step_time,
             bars=bars,
             eligible_ids=eligible_ids,
+            unavailable_marks=unavailable_marks,
             benchmark_close=benchmark_close,
             source_snapshot_ids={
                 iid: day_source_snapshot_ids[iid]

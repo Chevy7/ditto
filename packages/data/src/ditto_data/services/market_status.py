@@ -243,9 +243,9 @@ def stock_execution_bars(
             "list_status",
             pl.col("source_snapshot_id").alias("status_source_snapshot_id"),
             *(
-                ["vendor_status_snapshot_id"]
-                if "vendor_status_snapshot_id" in status.columns
-                else []
+                col
+                for col in ("vendor_status_snapshot_id", "halt_known_on")
+                if col in status.columns
             ),
             *(
                 [

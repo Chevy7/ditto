@@ -246,11 +246,11 @@ class TestMultiFactorSignalStage:
         assert result.is_empty()
         assert "signal_value" in result.columns
 
-    def test_missing_factor_column_treated_as_zero(
+    def test_missing_required_factor_column_excludes_all(
         self,
         empty_context: StrategyContext,
     ) -> None:
-        """缺失因子列按 rank=0 处理。"""
+        """缺失必需因子列时没有可排名证券。"""
         frame = pl.DataFrame(
             {
                 "instrument_id": ["A", "B", "C"],
@@ -266,14 +266,7 @@ class TestMultiFactorSignalStage:
         result = stage.process(frame, empty_context)
         values = result["signal_value"].to_list()
 
-        # momentum ranks: 1/3, 2/3, 3/3
-        # volatility: all missing → rank=0 for each
-        # A: (0.6*(1/3) + 0.4*0) / 1.0 = 0.2
-        # B: (0.6*(2/3) + 0.4*0) / 1.0 = 0.4
-        # C: (0.6*(3/3) + 0.4*0) / 1.0 = 0.6
-        assert values[0] == pytest.approx(0.2)
-        assert values[1] == pytest.approx(0.4)
-        assert values[2] == pytest.approx(0.6)
+        assert values == [None, None, None]
 
     def test_frozen(self) -> None:
         """MultiFactorSignalStage 是 frozen dataclass。"""
@@ -713,7 +706,7 @@ class TestMultiFactorContributionEvidence:
             pytest.approx(actual["signal_value"][0])
         )
 
-    def test_duplicate_missing_factor_emits_one_zero_contribution_per_instrument(
+    def test_duplicate_missing_factor_emits_one_unavailable_contribution_per_instrument(
         self,
         empty_context: StrategyContext,
     ) -> None:
@@ -748,7 +741,7 @@ class TestMultiFactorContributionEvidence:
         assert len(missing) == frame.height
         assert {event.weight for event in missing} == {0.7}
         assert all(event.raw_value is None for event in missing)
-        assert all(event.contribution == 0.0 for event in missing)
+        assert all(event.contribution is None for event in missing)
 
     def test_pipeline_emits_raw_processed_contribution_and_final_selection(
         self,

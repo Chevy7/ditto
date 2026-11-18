@@ -14615,6 +14615,17 @@
             "title": "Evaluated",
             "type": "boolean"
           },
+          "execution_gap": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Gap"
+          },
           "execution_rule": {
             "anyOf": [
               {
@@ -14629,6 +14640,17 @@
           "instrument_id": {
             "title": "Instrument Id",
             "type": "integer"
+          },
+          "missing_factors": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Factors"
           },
           "status": {
             "enum": [
@@ -26038,6 +26060,28 @@
         "additionalProperties": false,
         "description": "One explicit bounded page of a request's participation evidence.",
         "properties": {
+          "factor_available": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Factor Available"
+          },
+          "factor_candidates": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Factor Candidates"
+          },
           "identity": {
             "title": "Identity",
             "type": "string"

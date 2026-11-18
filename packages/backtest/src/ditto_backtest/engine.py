@@ -64,6 +64,7 @@ from ditto_backtest.engine_support import (
     canonical_json,
     normalize_engine_loop_deps,
 )
+from ditto_backtest.errors import SimulationError
 from ditto_backtest.manifest import (
     RuleRefCollector,
     RunManifestInputEvidence,
@@ -317,11 +318,23 @@ class EngineLoop:
         end = trading_days[-1] if trading_days else self._config.end_date
 
         skipped, cancelled = self._run_main_loop(run_id, trading_days)
-        if not cancelled:
+        valuation_failure = next(
+            (
+                f
+                for f in self._failure_artifacts
+                if f.failure_code == "held_valuation_missing"
+            ),
+            None,
+        )
+        if valuation_failure is not None:
+            if self._last_checkpoint is None:
+                raise SimulationError(valuation_failure.message)
+            end = self._last_checkpoint.completed_trade_date
+        if not cancelled and valuation_failure is None:
             self._flush_delayed_signals()
 
         account_view = self._brokerage.get_account()
-        if not cancelled:
+        if not cancelled and valuation_failure is None:
             self._flush_open_trades()
         self._refresh_final_checkpoint(account_view)
 
@@ -385,6 +398,7 @@ class EngineLoop:
         cancelled = False
         completed_days = 0
         total_days = len(trading_days)
+        last_completed: str | None = None
 
         for time_slice in self._synchronizer.stream():
             self._synchronizer.clock().advance_to(
@@ -394,11 +408,40 @@ class EngineLoop:
                 cancelled = True
                 break
             trade_date = time_slice.time_context.trade_date
+            if time_slice.unavailable_marks:
+                positions = self._brokerage.get_account().positions
+                missing = sorted(
+                    iid
+                    for iid in time_slice.unavailable_marks
+                    if iid in positions and positions[iid].quantity
+                )
+                if missing:
+                    self._failure_artifacts.append(
+                        BacktestFailureArtifact(
+                            trade_date=trade_date,
+                            step_name="valuation",
+                            failure_code="held_valuation_missing",
+                            message=(
+                                f"{trade_date} 持仓缺少可验证估值 {missing}。"
+                                f"最后可信净值日 {last_completed or '无'}"
+                            ),
+                        )
+                    )
+                    if last_completed:
+                        self._record_checkpoint(
+                            run_id=run_id,
+                            trade_date=last_completed,
+                            completed_days=completed_days,
+                            total_days=total_days,
+                            force=True,
+                        )
+                    break
             self._last_time_slice = time_slice
             if not self._step(time_slice):
                 skipped.append(trade_date)
             else:
                 completed_days += 1
+                last_completed = trade_date
                 self._record_checkpoint(
                     run_id=run_id,
                     trade_date=trade_date,
@@ -423,6 +466,7 @@ class EngineLoop:
         trade_date: str,
         completed_days: int,
         total_days: int,
+        force: bool = False,
     ) -> None:
         """记录最后成功交易日的恢复 checkpoint。"""
         idx = self._trading_day_index.get(trade_date)
@@ -430,7 +474,8 @@ class EngineLoop:
         if idx is not None and idx + 1 < len(self._trading_days):
             resume_from = self._trading_days[idx + 1]
         if (
-            resume_from is not None
+            not force
+            and resume_from is not None
             and completed_days % self._checkpoint_interval_days != 0
             and completed_days != total_days - 1
         ):
@@ -639,6 +684,7 @@ class EngineLoop:
                 benchmark_close=time_slice.benchmark_close,
                 source_snapshot_ids=time_slice.source_snapshot_ids,
                 eligible_ids=time_slice.eligible_ids,
+                unavailable_marks=time_slice.unavailable_marks,
             )
             return StepContext(
                 time_context=tc,
@@ -721,6 +767,7 @@ class EngineLoop:
             benchmark_close=time_slice.benchmark_close,
             source_snapshot_ids=time_slice.source_snapshot_ids,
             eligible_ids=time_slice.eligible_ids,
+            unavailable_marks=time_slice.unavailable_marks,
         )
         return StepContext(
             time_context=time_slice.time_context,

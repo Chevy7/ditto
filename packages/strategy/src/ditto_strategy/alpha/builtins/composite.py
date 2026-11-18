@@ -62,11 +62,17 @@ def _extract_aligned_scores(
             result.select(
                 FrameCol.INSTRUMENT_ID,
                 pl.col(score_col).alias(FrameCol.SCORE),
+                pl.lit(True).alias("_scored"),
             ),
             on=FrameCol.INSTRUMENT_ID,
             how="left",
         )
-        .fill_null(0.0)
+        .with_columns(
+            pl.when(pl.col("_scored").is_null())
+            .then(0.0)
+            .otherwise(pl.col(FrameCol.SCORE))
+            .alias(FrameCol.SCORE)
+        )
     )
     return aligned[FrameCol.SCORE]
 
@@ -126,11 +132,11 @@ class CompositeDecisionStage:
             result = stage.process(frame.clone(), context)
             score_columns.append(_extract_aligned_scores(frame, result))
 
-        # ---- Rank 标准化 ----
-        ranked_columns = [_rank_normalize(col) for col in score_columns]
-
-        # ---- 权重归一化 ----
         normalized_weights = self._normalize_weights()
+        complete = pl.Series([True] * frame.height)
+        for scores, weight in zip(score_columns, normalized_weights, strict=True):
+            if weight:
+                complete = complete & scores.is_finite().fill_null(False)
 
         # ---- 加权求和 ----
         composite_score: pl.Series = pl.Series(
@@ -138,8 +144,10 @@ class CompositeDecisionStage:
             [0.0] * frame.height,
             dtype=pl.Float64,
         )
-        for rank_col, w in zip(ranked_columns, normalized_weights, strict=True):
-            composite_score = composite_score + rank_col * w
+        for scores, weight in zip(score_columns, normalized_weights, strict=True):
+            if weight:
+                ranked = _rank_normalize(scores.set(~complete, None))
+                composite_score = composite_score + ranked * weight
 
         return frame.with_columns(composite_score.alias(FrameCol.SCORE))
 

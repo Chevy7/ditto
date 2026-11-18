@@ -597,8 +597,20 @@ class TestComputeSignals:
         result = bridge.compute_signals(frame, compiled)
 
         assert result["factor_0"].to_list() == [None, None, 5.0]
-        assert result["rank_factor_0"].to_list() == [None, None, 1.0 / 3.0]
-        assert result["signal_value"].to_list() == [None, None, 1.0 / 3.0]
+        assert result["rank_factor_0"].to_list() == [None, None, 1.0]
+        assert result["signal_value"].to_list() == [None, None, 1.0]
+
+    def test_incomplete_security_does_not_move_any_required_factor_rank(self) -> None:
+        bridge = FactorBridge()
+        factors = bridge.compile_and_validate(
+            expressions=("close", "volume"), weights=(1.0, 1.0)
+        )
+        frame = pl.DataFrame(
+            {"instrument_id": [1, 2, 3], "close": [10, 15, 20], "volume": [2, None, 1]}
+        )
+        result = bridge.compute_signals(frame, factors)
+        assert result["rank_factor_0"].to_list() == [0.5, None, 1.0]
+        assert result["signal_value"].to_list() == [0.75, None, 0.75]
 
     def test_transitive_registered_factor_executes_from_raw_market_history(
         self,

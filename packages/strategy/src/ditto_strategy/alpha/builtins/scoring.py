@@ -109,7 +109,8 @@ class ScoringStage:
                 pl.lit(None, dtype=pl.Float64).alias(self.output_column),
             )
 
-        col = pl.col(self.input_column)
+        raw = pl.col(self.input_column)
+        col = pl.when(raw.is_finite()).then(raw)
 
         if self.method == ScoringMethod.RAW:
             result = frame.with_columns(col.alias(self.output_column))
@@ -130,7 +131,9 @@ class ScoringStage:
         std = col.std()
         direction = -1.0 if self.ascending else 1.0
         result = frame.with_columns(
-            pl.when(std == 0)
+            pl.when(col.is_null())
+            .then(None)
+            .when(std == 0)
             .then(pl.lit(0.0))
             .otherwise(direction * (col - mean) / std)
             .alias(self.output_column),

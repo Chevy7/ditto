@@ -1,23 +1,16 @@
 """Retain contemporaneous issuer evidence for active days missing a stock quote."""
 
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import datetime
 from importlib.resources import files
 from io import BytesIO
 
 import polars as pl
 
 
-def reviewed_issuer_halts(
-    status: pl.LazyFrame,
-    quotes: pl.LazyFrame,
-    tickers: Mapping[str, int],
-    *,
-    frozen_at: datetime,
-) -> pl.DataFrame:
-    """A disclosure can establish a halt. Valuation still needs independent facts."""
+def _rules(tickers: Mapping[str, int], frozen_at: datetime) -> pl.DataFrame:
     resource = files("ditto_data.services").joinpath("issuer_suspensions.json")
-    rules = (
+    return (
         pl.read_json(BytesIO(resource.read_bytes()))
         .with_columns(
             pl.col("knowledge_date", "suspended_from", "end_exclusive").str.to_date()
@@ -32,6 +25,60 @@ def reviewed_issuer_halts(
             <= frozen_at,
         )
     )
+
+
+def _during_halt() -> pl.Expr:
+    return (
+        (pl.col("trade_date") >= pl.col("suspended_from"))
+        & (pl.col("trade_date") < pl.col("end_exclusive"))
+        & (pl.col("knowledge_date") < pl.col("trade_date"))
+    )
+
+
+def issuer_quote_conflicts(
+    quotes: pl.LazyFrame,
+    tickers: Mapping[str, int],
+    *,
+    frozen_at: datetime,
+) -> pl.DataFrame:
+    """Find dated quotes that contradict an already announced continuous halt."""
+    rules = _rules(tickers, frozen_at)
+    if rules.is_empty():
+        return pl.DataFrame()
+    return (
+        quotes.filter(pl.col("instrument_id").is_in(rules["instrument_id"].to_list()))
+        .select(
+            "instrument_id",
+            "source_ticker",
+            "trade_date",
+            pl.col("source_snapshot_id").alias("quote_snapshot_id"),
+        )
+        .join(rules.lazy(), on=["instrument_id", "source_ticker"])
+        .filter(_during_halt())
+        .select(
+            "instrument_id",
+            "trade_date",
+            "source_ticker",
+            "quote_snapshot_id",
+            "notice_url",
+            "notice_sha256",
+            "knowledge_date",
+            "observed_at",
+        )
+        .unique()
+        .collect()
+    )
+
+
+def reviewed_issuer_halts(
+    status: pl.LazyFrame,
+    quotes: pl.LazyFrame,
+    tickers: Mapping[str, int],
+    *,
+    frozen_at: datetime,
+) -> pl.DataFrame:
+    """A disclosure can establish a halt. Valuation still needs independent facts."""
+    rules = _rules(tickers, frozen_at)
     if rules.is_empty():
         return pl.DataFrame()
     keys = ["instrument_id", "trade_date"]
@@ -41,7 +88,6 @@ def reviewed_issuer_halts(
     return (
         status.filter(
             pl.col("instrument_id").is_in(ids),
-            pl.col("trade_date") >= date(2014, 1, 1),
             ~pl.col("is_suspended"),
             pl.col("is_st").is_not_null(),
             pl.col("list_status") == "L",
@@ -56,11 +102,7 @@ def reviewed_issuer_halts(
             pl.col("source_snapshot_id").alias("vendor_status_snapshot_id"),
         )
         .join(rules.lazy(), on=["instrument_id", "source_ticker"])
-        .filter(
-            pl.col("trade_date") >= pl.col("suspended_from"),
-            pl.col("trade_date") < pl.col("end_exclusive"),
-            pl.col("knowledge_date") < pl.col("trade_date"),
-        )
+        .filter(_during_halt())
         .join(
             quotes.filter(pl.col("instrument_id").is_in(ids)).select(keys),
             on=keys,

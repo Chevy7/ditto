@@ -201,6 +201,15 @@ def participation_page(
         return {"identity": actual, "total": 0, "offset": offset, "items": []}
     if trade_date is not None:
         frame = frame.filter(pl.col("trade_date") == trade_date)
+    coverage: dict[str, object] = {}
+    if "factor_candidates" in frame.collect_schema():
+        if trade_date is not None:
+            counts = (
+                frame.select("factor_candidates", "factor_available").limit(1).collect()
+            )
+            if counts.height and counts.item(0, 0) is not None:
+                coverage = counts.row(0, named=True)
+        frame = frame.drop("factor_candidates", "factor_available")
     if status is not None:
         frame = frame.filter(pl.col("status") == status)
     total = frame.select(pl.len()).collect().item()
@@ -210,6 +219,7 @@ def participation_page(
         "total": total,
         "offset": offset,
         "items": rows.to_dicts(),
+        **coverage,
     }
 
 

@@ -551,6 +551,14 @@ export async function fetchBacktestParticipation(runId: string, identity: string
 		!dto ||
 		dto.identity !== identity ||
 		dto.offset !== offset ||
+		(dto.factor_candidates == null) !== (dto.factor_available == null) ||
+		(dto.factor_candidates != null &&
+			(!Number.isSafeInteger(dto.factor_candidates) ||
+				dto.factor_candidates < 0 ||
+				dto.factor_available == null ||
+				!Number.isSafeInteger(dto.factor_available) ||
+				dto.factor_available < 0 ||
+				dto.factor_available > dto.factor_candidates)) ||
 		!Number.isSafeInteger(dto.total) ||
 		dto.total < 0 ||
 		!Array.isArray(dto.items) ||
@@ -587,7 +595,9 @@ export async function fetchBacktestParticipation(runId: string, identity: string
 				!Number.isSafeInteger(row.warmup_required) ||
 				row.warmup_required < 0 ||
 				(row.evaluated !== undefined && typeof row.evaluated !== "boolean") ||
-				(row.execution_rule != null && typeof row.execution_rule !== "string"),
+				(row.execution_rule != null && typeof row.execution_rule !== "string") ||
+				(row.execution_gap != null && typeof row.execution_gap !== "string") ||
+				(row.missing_factors != null && typeof row.missing_factors !== "string"),
 		) ||
 		new Set(participation.map((row) => `${row.trade_date}:${row.instrument_id}`)).size !== participation.length
 	) {
@@ -595,6 +605,8 @@ export async function fetchBacktestParticipation(runId: string, identity: string
 	}
 	return {
 		total: dto.total,
+		factorCandidates: dto.factor_candidates,
+		factorAvailable: dto.factor_available,
 		items: participation.map((row) => ({
 			instrumentId: row.instrument_id,
 			symbol: row.symbol,
@@ -604,6 +616,8 @@ export async function fetchBacktestParticipation(runId: string, identity: string
 			warmupRequired: row.warmup_required,
 			evaluated: row.evaluated ?? false,
 			executionRule: row.execution_rule ?? null,
+			missingFactors: row.missing_factors,
+			executionGap: row.execution_gap,
 		})),
 	};
 }

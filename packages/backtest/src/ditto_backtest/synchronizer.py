@@ -57,6 +57,7 @@ class BacktestSynchronizer:
                 benchmark_close=slice_.benchmark_close,
                 source_snapshot_ids=slice_.source_snapshot_ids,
                 eligible_ids=slice_.eligible_ids,
+                unavailable_marks=slice_.unavailable_marks,
             )
 
     def clock(self) -> Clock:

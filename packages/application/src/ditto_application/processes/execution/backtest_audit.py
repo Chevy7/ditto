@@ -425,6 +425,7 @@ def persist_daily_participation(
         "status",
         "warmup_available",
         "warmup_required",
+        *(["execution_gap"] if "execution_gap" in participation.columns else []),
         pl.col("execution_rule")
         if "execution_rule" in participation.columns
         else pl.lit(None, dtype=pl.String).alias("execution_rule"),
@@ -441,7 +442,9 @@ def persist_daily_participation(
             file_path=str(directory),
             metadata={
                 "evidence_files": {
-                    "participation": save_participation_file(directory, rows)
+                    "participation": save_participation_file(
+                        directory, data_feed.decision_participation(rows)
+                    )
                 }
             },
             created_at=datetime.now(UTC).isoformat(),

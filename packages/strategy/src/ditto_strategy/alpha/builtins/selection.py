@@ -45,6 +45,20 @@ class SelectionStage:
         if frame.is_empty():
             return frame.clear()
 
+        if self.score_column in frame.columns:
+            finite = pl.col(self.score_column).is_finite().fill_null(False)
+            if self.evidence_sink is not None:
+                for iid in frame.filter(~finite)[FrameCol.INSTRUMENT_ID]:
+                    self.evidence_sink.emit(
+                        ExclusionEvidence(
+                            trade_date=self.evidence_sink.current_trade_date,
+                            instrument_id=iid,
+                            stage="selection",
+                            reason_code=ExclusionReason.MISSING_DATA,
+                            message=self.score_column,
+                        )
+                    )
+            frame = frame.filter(finite)
         if self.top_k <= 0:
             if self.evidence_sink is not None:
                 ranked_frame = (

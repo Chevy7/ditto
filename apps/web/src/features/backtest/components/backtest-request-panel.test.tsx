@@ -267,6 +267,35 @@ it("loads only a bounded summary until asked, then pages a pinned date without o
 	expect(calls.at(-1)?.searchParams.get("trade_date")).toBe("2014-10-14");
 	expect(calls.at(-1)?.searchParams.get("offset")).toBe("0");
 });
+it.each([1, 3])("displays validated factor coverage and the source issue (%i available)", async (available) => {
+	serveSummary();
+	server.use(
+		http.get("/api/v1/backtests/runs/:id/participation", () =>
+			HttpResponse.json({
+				data: {
+					identity,
+					offset: 0,
+					total: 2,
+					factor_candidates: 2,
+					factor_available: available,
+					items: [
+						{ ...row, status: "eligible", missing_factors: "value_pe", execution_gap: "invalid_quote" },
+						{ ...row, status: "eligible", instrument_id: 2, symbol: "000002.SZ" },
+					],
+				},
+			}),
+		),
+	);
+	render(<BacktestRequestPanel run={run} />, { wrapper });
+	await userEvent.click(await screen.findByRole("button", { name: "查看逐日明细" }));
+	if (available === 1) {
+		expect(await screen.findByText("调仓候选 2 只，因子可用 1 只。")).toBeVisible();
+		expect(screen.getByText("因子缺失，已排除（value_pe）")).toBeVisible();
+		expect(screen.getByText("供应商报价异常，已隔离")).toBeVisible();
+	} else {
+		expect(await screen.findByText(/逐日参与分页响应无效/)).toBeVisible();
+	}
+});
 it.each([{ evaluated: "false" }, { evaluated: true, execution_rule: 10 }])(
 	"rejects malformed page evidence: %j",
 	async (invalid) => {
