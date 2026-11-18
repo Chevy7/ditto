@@ -1224,5 +1224,253 @@
     ],
     "targeted_tests": 155,
     "window_completed": false
+  },
+  "jingui_entitlement_review": {
+    "measured_at": "2026-11-19T04:24:35.719919+08:00",
+    "previous_code": "82cc9a2701cdef0a0a47f8ed9173718a82b8e155",
+    "previous_publication": "2e0fd4141af193a21571abd8700ce07bfbb13ba79f8818cc4978b03e3b5dd2aa",
+    "previous_replay": "full-market-050-2db0840209d5",
+    "last_trusted": {
+      "run_id": "full-market-050-2db0840209d5",
+      "completed_trade_date": "2020-12-28",
+      "completed_days": 1704,
+      "total_days": 3122,
+      "nav": 165301.6555619359,
+      "fill_count": 20923,
+      "account_state_hash": "sha256:d2137b8794b742d948038a61a8bcee588fb19ea32b1ecb848f12fae7af2ed472"
+    },
+    "previous_run_seconds": 2118.977766540833,
+    "previous_run_watch": {
+      "returncode": 1,
+      "sampled_peak": 1986388032,
+      "watchdog_bytes": 4026531840
+    },
+    "registration_position": {
+      "available_quantity": 3126,
+      "average_cost": 2.73922049501962,
+      "instrument_id": 1002294,
+      "market_value": 8252.640000000001,
+      "quantity": 3126,
+      "realized_pnl": -17.786732568668906,
+      "total_fees": 37.4025582,
+      "unrealized_pnl": -310.1632674313316
+    },
+    "previous_registration_lots": [
+      {
+        "acquired": "2020-12-08",
+        "quantity": 2026
+      },
+      {
+        "acquired": "2020-12-09",
+        "quantity": 100
+      },
+      {
+        "acquired": "2020-12-18",
+        "quantity": 900
+      },
+      {
+        "acquired": "2020-12-22",
+        "quantity": 100
+      }
+    ],
+    "provider_registration": {
+      "announcement_date": "2020-12-24",
+      "asset_class": "stock",
+      "ex_date": "2020-12-29",
+      "gross_per_share": 0.0,
+      "instrument_id": 1002294,
+      "listing_date": "2020-12-29",
+      "pay_date": null,
+      "record_date": "2020-12-28",
+      "share_ratio": 1.301436,
+      "share_tax_basis": "",
+      "source_snapshot_id": "snapshot:tushare:dividend:sha256:06f4e787932fc77637d009d1a367bdd9ca4d9cad66d9a11d22fbd1ed94a01bd2",
+      "source_ticker": "002716.SZ",
+      "taxable_share_income": 0.0
+    },
+    "small_rebuild": {
+      "independently_prepared_symbols": 2,
+      "quote": [
+        {
+          "trade_date": "2020-12-29",
+          "close": 2.6,
+          "volume": 12728180.0,
+          "adj_factor": 3.816,
+          "source_snapshot_id": "snapshot:tushare:stock_daily:sha256:81405035500d860b06dbbe5ce9fefac1e3a8cecd108486cf1006451a07bb43b6"
+        }
+      ],
+      "issuer": {
+        "checksum": "f784ba66c3af00134f5a3963c8bb640c49e71972c1385cb08864e5e6254bd215",
+        "dataset": "dividend",
+        "ex_date": "2020-12-29",
+        "knowledge_date": "2020-12-24",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2020-12-24/1208971926.PDF",
+        "observed_at": "2026-11-18T19:03:36.667073+00:00",
+        "ordinary_holder_share_ratio": 0.0,
+        "provider_listing_date": "2020-12-29",
+        "provider_share_ratio": 1.301436,
+        "received_at": "2026-11-18T19:03:36.667073+00:00",
+        "record_date": "2020-12-28",
+        "snapshot_id": "cninfo:issuer-disclosure:sha256:f784ba66c3af00134f5a3963c8bb640c49e71972c1385cb08864e5e6254bd215",
+        "source": "cninfo:issuer-disclosure",
+        "source_ticker": "002716.SZ",
+        "treatment": "nonholder_capital_increase",
+        "verified": true
+      },
+      "position_quantity": 3126,
+      "value_before_any_simulated_ex_date_trades": 8127.6,
+      "same_inputs_returned_same_version": true,
+      "elapsed_seconds": 15.816395124886185,
+      "sampled_peak_bytes": 650415616
+    },
+    "code_under_full_replay": "96c11f8d2d88682c2e03cbdb36838c2bba2eb890",
+    "all_events_reviewed": 42,
+    "matched_raw_rows": 69,
+    "new_events": [
+      {
+        "ticker": "002354.SZ",
+        "record": "2020-12-07",
+        "date": "2020-12-08",
+        "provider_snapshot": "snapshot:tushare:dividend:sha256:19b8e91a2bed2da316470953403c71c8b6726d8cfe69db0f45cfb25606b12383",
+        "issuer_snapshot": "cninfo:issuer-disclosure:sha256:f877d649f5b3891875835c88e92f27b2c66fec34c27b34b068b83d14f04916eb",
+        "issuer_url": "https://static.cninfo.com.cn/finalpage/2020-12-02/1208829627.PDF",
+        "reported_ratio": 0.784,
+        "input_rows": 1,
+        "output_rows": 0
+      },
+      {
+        "ticker": "002445.SZ",
+        "record": "2020-12-30",
+        "date": "2020-12-31",
+        "provider_snapshot": "snapshot:tushare:dividend:sha256:1586524ddb8dea60eaac2f9d3adb323d1fdb44fa7ec39b4cffa90fc3ca52dc7e",
+        "issuer_snapshot": "cninfo:issuer-disclosure:sha256:5126bf5410a897a6352828115db5c995fb687d919b84ae729c04b522f6329b91",
+        "issuer_url": "https://static.cninfo.com.cn/finalpage/2020-12-26/1208994482.PDF",
+        "reported_ratio": 0.7292334,
+        "input_rows": 1,
+        "output_rows": 0
+      },
+      {
+        "ticker": "002608.SZ",
+        "record": "2016-12-27",
+        "date": "2016-12-28",
+        "provider_snapshot": "snapshot:tushare:dividend:sha256:da100628aedd59a71bde4ac273f746c9063aa427e95ff7bcbdce012b009e16bd",
+        "issuer_snapshot": "cninfo:issuer-disclosure:sha256:0cf950995a2c604a2edc0cf772eea42466fcc48a7e121b81999e774c67923ba5",
+        "issuer_url": "https://static.cninfo.com.cn/finalpage/2016-12-22/1202925335.PDF",
+        "reported_ratio": 1.3870379,
+        "input_rows": 1,
+        "output_rows": 0
+      },
+      {
+        "ticker": "002716.SZ",
+        "record": "2020-12-28",
+        "date": "2020-12-29",
+        "provider_snapshot": "snapshot:tushare:dividend:sha256:06f4e787932fc77637d009d1a367bdd9ca4d9cad66d9a11d22fbd1ed94a01bd2",
+        "issuer_snapshot": "cninfo:issuer-disclosure:sha256:f784ba66c3af00134f5a3963c8bb640c49e71972c1385cb08864e5e6254bd215",
+        "issuer_url": "https://static.cninfo.com.cn/finalpage/2020-12-24/1208971926.PDF",
+        "reported_ratio": 1.301436,
+        "input_rows": 1,
+        "output_rows": 0
+      },
+      {
+        "ticker": "300008.SZ",
+        "record": "2020-12-22",
+        "date": "2020-12-23",
+        "provider_snapshot": "snapshot:tushare:dividend:sha256:c39bcc87b971a7641270732a1071a9e766ef23ccdb8a064c0321ce86d67629a1",
+        "issuer_snapshot": "cninfo:issuer-disclosure:sha256:3c763332e90540bb5dd34f98ef54a01cb8fb6bbbbec67c7628dd6589aed4096f",
+        "issuer_url": "https://static.cninfo.com.cn/finalpage/2020-12-18/1208928813.PDF",
+        "reported_ratio": 0.8,
+        "input_rows": 1,
+        "output_rows": 0
+      },
+      {
+        "ticker": "600157.SH",
+        "record": "2020-12-28",
+        "date": "2020-12-29",
+        "provider_snapshot": "snapshot:tushare:dividend:sha256:c6391017033f9fbfdbfaed813f3e948785f8338d2f05ff5cb88fcaaa7008d9dd",
+        "issuer_snapshot": "cninfo:issuer-disclosure:sha256:ac5305b0183af169cb675f3f96663843664cebbfec9f79b6016efb7f0953834f",
+        "issuer_url": "https://static.cninfo.com.cn/finalpage/2020-12-23/1208965019.PDF",
+        "reported_ratio": 0.78803558,
+        "input_rows": 2,
+        "output_rows": 0
+      },
+      {
+        "ticker": "600221.SH",
+        "record": "2021-12-03",
+        "date": "2021-12-06",
+        "provider_snapshot": "snapshot:tushare:dividend:sha256:efad66e460ce5f2cbce56d3d66b82fb003c69c682921e411353d74ffec06ac1f",
+        "issuer_snapshot": "cninfo:issuer-disclosure:sha256:daab5cd8bb15f8182870a7f86c8ed3608b9218ea407a3569cce93a7c3510fdba",
+        "issuer_url": "https://static.cninfo.com.cn/finalpage/2021-11-30/1211723695.PDF",
+        "reported_ratio": 1.0,
+        "input_rows": 2,
+        "output_rows": 0
+      },
+      {
+        "ticker": "600225.SH",
+        "record": "2021-12-21",
+        "date": "2021-12-22",
+        "provider_snapshot": "snapshot:tushare:dividend:sha256:efa25fe485f8945ac28e033d2024fa376737669217a4ab72b0c2fbaed09791cc",
+        "issuer_snapshot": "cninfo:issuer-disclosure:sha256:5bc2cfeb881014b62aa7424c885b4d88f2e78f6f8cdd0fa2ea118f44089c3534",
+        "issuer_url": "https://static.cninfo.com.cn/finalpage/2021-12-16/1211922526.PDF",
+        "reported_ratio": 2.64662885,
+        "input_rows": 2,
+        "output_rows": 0
+      },
+      {
+        "ticker": "600595.SH",
+        "record": "2021-09-30",
+        "date": "2021-10-08",
+        "provider_snapshot": "snapshot:tushare:dividend:sha256:c6fa234a7e6918e6a2002bac2db0f4169ba3411305e8d4bd1aba98329dd73afe",
+        "issuer_snapshot": "cninfo:issuer-disclosure:sha256:2e5077aaa0befee3bf576bd326e4ebfbd48081808f528051a14eb2c4b203c318",
+        "issuer_url": "https://static.cninfo.com.cn/finalpage/2021-09-27/1211157537.PDF",
+        "reported_ratio": 1.0,
+        "input_rows": 2,
+        "output_rows": 0
+      },
+      {
+        "ticker": "601777.SH",
+        "record": "2020-12-22",
+        "date": "2020-12-23",
+        "provider_snapshot": "snapshot:tushare:dividend:sha256:d10ef06410a10de6c9fb3013e7343f5408ad749861e1fc8c0e135b7b4a3ada04",
+        "issuer_snapshot": "cninfo:issuer-disclosure:sha256:263a831244eb5af85dd726ac371b73c56b4f8d3e3ce7bb8965063e75018c8e58",
+        "issuer_url": "https://static.cninfo.com.cn/finalpage/2020-12-16/1208911473.PDF",
+        "reported_ratio": 2.49969516,
+        "input_rows": 2,
+        "output_rows": 0
+      },
+      {
+        "ticker": "603555.SH",
+        "record": "2021-06-08",
+        "date": "2021-06-09",
+        "provider_snapshot": "snapshot:tushare:dividend:sha256:d24e54a54c60f5bf34df57f94be6080d4040dbc04250e58d412bbc97e8d1f997",
+        "issuer_snapshot": "cninfo:issuer-disclosure:sha256:f91c96a6aa222a54103b1caf50835afe1f4490d05982b744edec6e1b5a0a3f17",
+        "issuer_url": "https://static.cninfo.com.cn/finalpage/2021-06-03/1210152060.PDF",
+        "reported_ratio": 1.5,
+        "input_rows": 2,
+        "output_rows": 0
+      },
+      {
+        "ticker": "603603.SH",
+        "record": "2022-12-22",
+        "date": "2022-12-23",
+        "provider_snapshot": "snapshot:tushare:dividend:sha256:7dd92da48252780a86b664b974cd61f9e1ea01d884278cba498f028ffa05ddbc",
+        "issuer_snapshot": "cninfo:issuer-disclosure:sha256:36a2e2f36d1cb13b00bc6662ff0b0df16916fe3a7a42a53535965296f75b2125",
+        "issuer_url": "https://static.cninfo.com.cn/finalpage/2022-12-19/1215389746.PDF",
+        "reported_ratio": 1.326764,
+        "input_rows": 2,
+        "output_rows": 0
+      }
+    ],
+    "remaining_candidates": [
+      "000409.SZ",
+      "000519.SZ",
+      "002427.SZ"
+    ],
+    "provider_listing_date_semantics": "Exact provider row identity. No holder trading eligibility is inferred.",
+    "reviews": {
+      "same_event_different_listing_count": 7,
+      "issuer_files_verified_in_wheel": 42,
+      "provider_rows_unchanged_before_announcement": 69,
+      "research_turns": 2
+    }
   }
 }
