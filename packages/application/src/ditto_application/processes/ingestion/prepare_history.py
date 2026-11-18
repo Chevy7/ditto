@@ -119,7 +119,7 @@ class PrepareCanonicalHistory:
                 request.restricted_suspension_valuation
             )
             aliases = self._select_identity(provider, request)
-            self._bind_disclosure_codes(provider, request, aliases)
+            self._bind_disclosure_codes(provider, request)
             identity = hashlib.sha256(
                 orjson.dumps(
                     {
@@ -195,10 +195,10 @@ class PrepareCanonicalHistory:
         provider: FrozenHistoryProvider,
         request: HistoryPreparationRequest,
     ) -> list[tuple[str, int, bool]]:
-        provider.sample_pool = cast(
-            dict[str, JsonValue],
-            self._metadata.universe.get_universe_detail(request.universe),
-        )
+        detail = self._metadata.universe.get_universe_detail(request.universe)
+        if detail is None:
+            raise AppBuilderError(f"missing universe metadata: {request.universe}")
+        provider.sample_pool = cast(dict[str, JsonValue], detail.copy())
         provider.membership_intervals = freeze_membership_intervals(
             self._metadata, request.universe, start=request.start, end=request.end
         )
@@ -219,7 +219,6 @@ class PrepareCanonicalHistory:
         self,
         provider: FrozenHistoryProvider,
         request: HistoryPreparationRequest,
-        aliases: list[tuple[str, int, bool]],
     ) -> None:
         """Bind disclosures to the code effective when the issuer published them."""
         if request.asset_class != "stock":
@@ -231,7 +230,6 @@ class PrepareCanonicalHistory:
         listed = {
             int(str(r["instrument_id"])): str(r["list_date"]) for r in provider.roster
         }
-        allowed = {(iid, code) for code, iid, _ in aliases}
         for iid in sorted(listed.keys() & set(retired)):
             days = (
                 pl.date_range(
@@ -247,7 +245,9 @@ class PrepareCanonicalHistory:
             )
             for code, segment in groupby(days, key=resolved.get):
                 period = list(segment)
-                if code is not None and (iid, code) in allowed:
+                if code is None:
+                    provider.disclosure_code_gaps.append((iid, period[0], period[-1]))
+                else:
                     provider.disclosure_code_periods.append(
                         (
                             iid,
@@ -258,6 +258,11 @@ class PrepareCanonicalHistory:
                     )
             if not any(row[0] == iid for row in provider.disclosure_code_periods):
                 raise AppBuilderError(f"no verified disclosure code periods for {iid}")
+        if provider.disclosure_code_gaps:
+            provider.sample_pool["disclosure_code_gaps"] = [
+                {"instrument_id": iid, "start": start, "end": end}
+                for iid, start, end in provider.disclosure_code_gaps
+            ]
         if provider.disclosure_code_periods:
             provider.sample_pool["disclosure_code_periods"] = [
                 {

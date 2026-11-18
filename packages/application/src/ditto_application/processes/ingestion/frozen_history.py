@@ -339,6 +339,7 @@ class FrozenHistoryProvider:
         self._etf_reference: pl.DataFrame | None = None
         self.precision_window_counts: dict[str, int] = {}
         self.disclosure_code_periods: list[tuple[int, str, str, str | None]] = []
+        self.disclosure_code_gaps: list[tuple[int, str, str]] = []
         self._announced_ex_dates: pl.DataFrame | None = None
         self.cash_dividends: tuple[Distribution, ...] = ()
         self.share_conversions: tuple[ShareConversion, ...] = ()
@@ -658,14 +659,47 @@ class FrozenHistoryProvider:
     def _disclosure_scope(
         self, tickers: dict[str, InstrumentId]
     ) -> dict[str, InstrumentId]:
-        return {
-            **tickers,
-            **{
-                code: InstrumentId(iid)
-                for iid, code, _, _ in self.disclosure_code_periods
-                if InstrumentId(iid) in tickers.values()
-            },
-        }
+        included = set(tickers.values())
+        scope = tickers.copy()
+        for iid, code, _, _ in self.disclosure_code_periods:
+            if iid in included and scope.setdefault(code, InstrumentId(iid)) != iid:
+                raise AppBuilderError(
+                    f"disclosure code {code} has multiple requested owners"
+                )
+        return scope
+
+    def _disclosure_gap(self, day: str) -> pl.Expr:
+        return (
+            pl.any_horizontal(
+                (pl.col("instrument_id") == iid)
+                & pl.col(day)
+                .cast(pl.Date)
+                .is_between(date.fromisoformat(first), date.fromisoformat(last))
+                for iid, first, last in self.disclosure_code_gaps
+            )
+            if self.disclosure_code_gaps
+            else pl.lit(False)
+        )
+
+    def _check_disclosure_identity(self, frame: pl.DataFrame, dataset: str) -> None:
+        if not self.disclosure_code_gaps or frame.is_empty():
+            return
+        unresolved = frame.filter(self._disclosure_gap("knowledge_date"))
+        if unresolved.height:
+            evidence = (
+                unresolved.select(
+                    "instrument_id",
+                    "source_ticker",
+                    "knowledge_date",
+                    "source_snapshot_id",
+                )
+                .unique()
+                .head(5)
+                .write_json()
+            )
+            raise AppBuilderError(
+                f"unresolved issuer identity for retained {dataset}: {evidence}"
+            )
 
     def _disclosure_ticker(self, day: str) -> pl.Expr:
         """Select the dated disclosure code for actual renames."""
@@ -735,6 +769,8 @@ class FrozenHistoryProvider:
         if isinstance(frame, pl.LazyFrame):
             # 大池 dividend 帧落盘物化；分红事实行数有界，按查询整体收集。
             frame = frame.collect()
+        if dataset == "dividend":
+            self._check_disclosure_identity(frame, dataset)
         if dataset == "dividend" and "ex_dividend_date" in frame.columns:
             self._announced_ex_dates = (
                 frame.filter(pl.col("knowledge_date") <= pl.col("ex_dividend_date"))
@@ -1793,18 +1829,27 @@ class FrozenHistoryProvider:
                     pl.col("source_ticker")
                     .replace_strict(scope, return_dtype=pl.Int64)
                     .alias("instrument_id")
-                ).filter(
-                    pl.col("source_ticker") == self._disclosure_ticker("trade_date")
+                ).with_columns(self._disclosure_gap("trade_date").alias("_unmapped"))
+                grid = grid.filter(
+                    (pl.col("source_ticker") == self._disclosure_ticker("trade_date"))
+                    | pl.col("_unmapped")
                 )
             selected = resolve_frozen_snapshot_rows(grid, candidates)
             if (
                 coverage_starts is not None
                 and selected.filter(
                     (
-                        pl.col("trade_date")
-                        >= pl.col("source_ticker")
-                        .replace_strict(coverage_starts)
-                        .str.to_date()
+                        (
+                            pl.col("_unmapped")
+                            if "_unmapped" in selected.columns
+                            else pl.lit(False)
+                        )
+                        | (
+                            pl.col("trade_date")
+                            >= pl.col("source_ticker")
+                            .replace_strict(coverage_starts)
+                            .str.to_date()
+                        )
                     )
                     & (
                         pl.col("source_snapshot_id").is_null()
@@ -2047,6 +2092,7 @@ class FrozenHistoryProvider:
                     .alias("instrument_id"),
                 )
             )
+            self._check_disclosure_identity(frame, dataset)
             frames.append(
                 frame.filter(
                     pl.col("source_ticker") == self._disclosure_ticker("knowledge_date")

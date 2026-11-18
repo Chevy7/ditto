@@ -1482,7 +1482,8 @@ def test_formal_preparation_publishes_issuer_lookback_proof_without_prices(
 
 @pytest.mark.integration
 @pytest.mark.pit
-def test_disclosures_follow_dated_code_through_rename(tmp_path):
+@pytest.mark.parametrize("missing_mapping", [None, "financial", "dividend", "empty"])
+def test_disclosures_follow_dated_code_through_rename(tmp_path, missing_mapping):
     old, new, iid = "000001.SZ", "001872.SZ", 1000001
     change = date(2014, 10, 15)
     frames = _frames()
@@ -1521,6 +1522,11 @@ def test_disclosures_follow_dated_code_through_rename(tmp_path):
         pl.lit(date(2014, 10, 20)).alias("pay_date"),
     )
     frames["dividend"] = pl.concat([frames["dividend"], dividend])
+    if missing_mapping in {"empty", "dividend"}:
+        for name in ("income_statement", "balance_sheet"):
+            frames[name] = frames[name].filter(pl.col("knowledge_date") != change)
+    if missing_mapping == "empty":
+        frames["dividend"] = _frames()["dividend"]
     for name in ("stock_daily", "stock_status", "stock_limit", "adj_factor"):
         frames[name] = frames[name].with_columns(
             pl.when(pl.col("trade_date") >= change)
@@ -1535,13 +1541,17 @@ def test_disclosures_follow_dated_code_through_rename(tmp_path):
             {"instrument_id": iid, "effective_from": "2010-01-01", "effective_to": None}
         ]
         metadata.instrument.get_ticker_aliases.return_value = [
-            (old, iid, False),
             (new, iid, True),
         ]
         metadata.instrument.retired_ticker_instruments.return_value = {iid}
         metadata.instrument.get_source_tickers.side_effect = (
             lambda instrument_id, *, source, asofs, cutoff: {
-                d: new if d >= change.isoformat() else old for d in asofs
+                d: None
+                if missing_mapping and d == change.isoformat()
+                else new
+                if d >= change.isoformat()
+                else old
+                for d in asofs
             }
         )
         canonical = CanonicalDataService(tmp_path / "canonical")
@@ -1555,18 +1565,39 @@ def test_disclosures_follow_dated_code_through_rename(tmp_path):
                 code_version="a" * 40, environment_lock_hash="b" * 64
             ),
         )
-        bound = canonical.bind(
-            prepare.run(
-                HistoryPreparationRequest(
-                    "cn_stock",
-                    "stock",
-                    "2014-09-01",
-                    "2014-10-24",
-                    "2014-10-13",
-                    include_fundamentals=True,
-                )
-            )
+        request = HistoryPreparationRequest(
+            "cn_stock",
+            "stock",
+            "2014-09-01",
+            "2014-10-24",
+            "2014-10-13",
+            include_fundamentals=True,
         )
+        if missing_mapping in {"financial", "dividend"}:
+            expected = (
+                "income_statement" if missing_mapping == "financial" else "dividend"
+            )
+            with pytest.raises(
+                AppBuilderError,
+                match=f"unresolved issuer identity for retained {expected}",
+            ):
+                prepare.run(request)
+            return
+        bound = canonical.bind(prepare.run(request))
+        assert "disclosure_code_periods" not in metadata.universe.get_universe_detail(
+            "cn_stock"
+        )
+        if missing_mapping == "empty":
+            sample_pool = bound.manifest.inputs.context["sample_pool"]
+            assert isinstance(sample_pool, dict)
+            assert sample_pool["disclosure_code_gaps"] == [
+                {
+                    "instrument_id": iid,
+                    "start": change.isoformat(),
+                    "end": change.isoformat(),
+                }
+            ]
+            return
         assert canonical.read(bound, "income_statement").sort("knowledge_date").select(
             "source_ticker", "net_profit"
         ).rows() == [(old, 1.0), (new, 2.0)]
