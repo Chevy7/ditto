@@ -85,6 +85,19 @@ def test_suspended_day_without_bar_valuates_from_prior_close() -> None:
     assert suspended["valuation_date"].to_list() == [d0]
 
 
+def test_all_suspended_window_keeps_nullable_return_from_valuation_history():
+    prior, day = date(2026, 1, 15), date(2026, 1, 16)
+    history = _bars([(1, prior, 10.0)]).with_columns(pl.lit(1.6327).alias("pct_change"))
+    marks = stock_execution_bars(
+        pl.DataFrame(),
+        _status([(1, day, True, "")]),
+        _limits([(1, day)]),
+        valuation_history=history,
+    )
+    assert marks["pct_change"].dtype == history["pct_change"].dtype
+    assert marks["pct_change"].to_list() == [None]
+
+
 @pytest.mark.parametrize(("close", "extreme"), [(0.0, 0.0), (8.0, 0.0), (8.0, 8.0)])
 @pytest.mark.parametrize("prior", [False, True])
 def test_confirmed_suspension_print_requires_a_real_prior_quote(prior, close, extreme):

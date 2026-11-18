@@ -258,10 +258,13 @@ def stock_execution_bars(
                 pl.col("close").alias(column)
                 for column in ("open", "high", "low", "pre_close")
             ],
+            pl.lit(None, dtype=marks.schema.get("pct_change", pl.Float64)).alias(
+                "pct_change"
+            ),
             pl.lit(0.0).alias("volume"),
             pl.lit(0.0).alias("amount"),
             pl.lit(True).alias("is_valuation_only"),
-        ).drop("_quote_date", "pct_change", strict=False)
+        ).drop("_quote_date")
         bars = pl.concat([bars, marks], how="diagonal_relaxed")
     joined = bars.join(
         status.select(
