@@ -655,5 +655,72 @@
     },
     "real_issuer_execution_rows_checked_against_dated_originals": 11170,
     "distinct_authenticated_notice_pairs_in_execution": 46
+  },
+  "remaining_quote_review": {
+    "comparison_publication": "237b42af5229ef25975ca8768d0b73fe78e5511dc7c83f550284d534f7813ca2",
+    "prior_gap": "missing_quote",
+    "scanned_gap_rows": 420,
+    "native_positive_adjustments": 420,
+    "traded_quotes_contradicting_disclosures": 0,
+    "earliest_and_latest_missing_quote_by_issuer": {
+      "000693.SZ": [
+        209,
+        "2018-07-13",
+        "2019-05-24"
+      ],
+      "600656.SH": [
+        204,
+        "2015-05-28",
+        "2016-03-28"
+      ],
+      "688766.SH": [
+        7,
+        "2025-11-27",
+        "2025-12-05"
+      ]
+    },
+    "source_intervals": [
+      {
+        "source_ticker": "000693.SZ",
+        "suspended_from": "2018-06-29",
+        "end_exclusive": "2018-07-14",
+        "knowledge_date": "2018-07-07",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2018-07-07/1205130579.PDF",
+        "notice_sha256": "87676dc348f438ab8da3f5c8791f2d537ced9a68de46790530bcb46a2db03684",
+        "end_notice_url": "https://static.cninfo.com.cn/finalpage/2018-07-13/1205147031.PDF",
+        "end_notice_sha256": "35a22b5f50fc44941d7eddfed7e0ab606ec845040ecc6aed1ebad5801c86137d"
+      },
+      {
+        "source_ticker": "000693.SZ",
+        "suspended_from": "2018-07-13",
+        "end_exclusive": "2019-05-27",
+        "knowledge_date": "2018-07-13",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2018-07-13/1205147031.PDF",
+        "notice_sha256": "35a22b5f50fc44941d7eddfed7e0ab606ec845040ecc6aed1ebad5801c86137d",
+        "end_notice_url": "https://static.cninfo.com.cn/finalpage/2019-05-18/1206283352.PDF",
+        "end_notice_sha256": "7f83246f3b971d2f0eaf7c3abb2548005e0126b2b351a7660142195add46e5f6"
+      },
+      {
+        "source_ticker": "600656.SH",
+        "suspended_from": "2015-05-28",
+        "end_exclusive": "2016-03-29",
+        "knowledge_date": "2015-05-26",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2015-05-26/1201062566.PDF",
+        "notice_sha256": "169ff5e6bced429747b34bfeef731d202ce829ba891d242e6c0f6702b701a144",
+        "end_notice_url": "https://static.cninfo.com.cn/finalpage/2016-03-22/1202065382.PDF",
+        "end_notice_sha256": "0e779f657fe86d35deba99a0ba3762d82f127f22040f2938c5331526718d4f0e"
+      },
+      {
+        "source_ticker": "688766.SH",
+        "suspended_from": "2025-11-26",
+        "end_exclusive": "2025-12-09",
+        "knowledge_date": "2025-11-26",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2025-11-26/1224826077.PDF",
+        "notice_sha256": "c86337fcdeb8421fb4680b4793ad0df49983ee790b54a1611e0fe9eb40be2c8a",
+        "end_notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-09/1224858827.PDF",
+        "end_notice_sha256": "dbf5e4bbdf63cfd9d7f5465d31da2e916a4c7e1a81ad473f9faa0ab27a2b5b91"
+      }
+    ],
+    "execution_only_pct_change": "null on all synthetic suspension marks; exact value retained on the dated traded quote"
   }
 }

@@ -67,7 +67,7 @@ def test_suspended_day_without_bar_valuates_from_prior_close() -> None:
     iid = 1_003_673
     d0, d1 = date(2026, 1, 15), date(2026, 1, 16)
     result = stock_execution_bars(
-        _bars([(iid, d0, 10.0)]),
+        _bars([(iid, d0, 10.0)]).with_columns(pl.lit(1.6327).alias("pct_change")),
         _status(
             [
                 (iid, d0, False, ""),
@@ -77,6 +77,7 @@ def test_suspended_day_without_bar_valuates_from_prior_close() -> None:
         ),
         _limits([(iid, d0), (iid, d1)]),
     ).sort("trade_date")
+    assert result["pct_change"].to_list() == [1.6327, None]
     suspended = result.filter(pl.col("trade_date") == d1)
     assert suspended["close"].to_list() == [10.0]
     assert suspended["volume"].to_list() == [0.0]

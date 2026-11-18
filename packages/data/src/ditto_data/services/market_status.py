@@ -261,7 +261,7 @@ def stock_execution_bars(
             pl.lit(0.0).alias("volume"),
             pl.lit(0.0).alias("amount"),
             pl.lit(True).alias("is_valuation_only"),
-        ).drop("_quote_date")
+        ).drop("_quote_date", "pct_change", strict=False)
         bars = pl.concat([bars, marks], how="diagonal_relaxed")
     joined = bars.join(
         status.select(

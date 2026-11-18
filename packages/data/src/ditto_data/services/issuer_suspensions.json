@@ -112,6 +112,34 @@
     "end_notice_date": "2014-01-10"
   },
   {
+    "source_ticker": "000693.SZ",
+    "instrument_id": 1005655,
+    "suspended_from": "2018-06-29",
+    "end_exclusive": "2018-07-14",
+    "knowledge_date": "2018-07-07",
+    "notice_url": "https://static.cninfo.com.cn/finalpage/2018-07-07/1205130579.PDF",
+    "notice_sha256": "87676dc348f438ab8da3f5c8791f2d537ced9a68de46790530bcb46a2db03684",
+    "observed_at": "2026-11-18T18:04:54.288460+00:00",
+    "end_notice_url": "https://static.cninfo.com.cn/finalpage/2018-07-13/1205147031.PDF",
+    "end_notice_sha256": "35a22b5f50fc44941d7eddfed7e0ab606ec845040ecc6aed1ebad5801c86137d",
+    "end_notice_observed_at": "2026-11-18T18:04:54.412918+00:00",
+    "end_notice_date": "2018-07-13"
+  },
+  {
+    "source_ticker": "000693.SZ",
+    "instrument_id": 1005655,
+    "suspended_from": "2018-07-13",
+    "end_exclusive": "2019-05-27",
+    "knowledge_date": "2018-07-13",
+    "notice_url": "https://static.cninfo.com.cn/finalpage/2018-07-13/1205147031.PDF",
+    "notice_sha256": "35a22b5f50fc44941d7eddfed7e0ab606ec845040ecc6aed1ebad5801c86137d",
+    "observed_at": "2026-11-18T18:04:54.412918+00:00",
+    "end_notice_url": "https://static.cninfo.com.cn/finalpage/2019-05-18/1206283352.PDF",
+    "end_notice_sha256": "7f83246f3b971d2f0eaf7c3abb2548005e0126b2b351a7660142195add46e5f6",
+    "end_notice_observed_at": "2026-11-18T05:21:48.371220+00:00",
+    "end_notice_date": "2019-05-18"
+  },
+  {
     "source_ticker": "000751.SZ",
     "instrument_id": 1000253,
     "suspended_from": "2013-05-08",
@@ -560,6 +588,20 @@
     "end_notice_date": "2021-05-26"
   },
   {
+    "source_ticker": "600656.SH",
+    "instrument_id": 1005762,
+    "suspended_from": "2015-05-28",
+    "end_exclusive": "2016-03-29",
+    "knowledge_date": "2015-05-26",
+    "notice_url": "https://static.cninfo.com.cn/finalpage/2015-05-26/1201062566.PDF",
+    "notice_sha256": "169ff5e6bced429747b34bfeef731d202ce829ba891d242e6c0f6702b701a144",
+    "observed_at": "2026-11-18T05:21:50.610881+00:00",
+    "end_notice_url": "https://static.cninfo.com.cn/finalpage/2016-03-22/1202065382.PDF",
+    "end_notice_sha256": "0e779f657fe86d35deba99a0ba3762d82f127f22040f2938c5331526718d4f0e",
+    "end_notice_observed_at": "2026-11-18T05:21:50.649325+00:00",
+    "end_notice_date": "2016-03-22"
+  },
+  {
     "source_ticker": "600677.SH",
     "instrument_id": 1005767,
     "suspended_from": "2020-05-29",
@@ -656,5 +698,19 @@
     "end_notice_sha256": "10adf76bfdfbae316b1e30c902b8ea09405fba14b057d6118f7d941e4ed954b7",
     "end_notice_observed_at": "2026-11-18T05:21:52.722208+00:00",
     "end_notice_date": "2015-05-16"
+  },
+  {
+    "source_ticker": "688766.SH",
+    "instrument_id": 1004389,
+    "suspended_from": "2025-11-26",
+    "end_exclusive": "2025-12-09",
+    "knowledge_date": "2025-11-26",
+    "notice_url": "https://static.cninfo.com.cn/finalpage/2025-11-26/1224826077.PDF",
+    "notice_sha256": "c86337fcdeb8421fb4680b4793ad0df49983ee790b54a1611e0fe9eb40be2c8a",
+    "observed_at": "2026-11-18T18:04:54.576773+00:00",
+    "end_notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-09/1224858827.PDF",
+    "end_notice_sha256": "dbf5e4bbdf63cfd9d7f5465d31da2e916a4c7e1a81ad473f9faa0ab27a2b5b91",
+    "end_notice_observed_at": "2026-11-18T18:04:54.679090+00:00",
+    "end_notice_date": "2025-12-09"
   }
 ]
