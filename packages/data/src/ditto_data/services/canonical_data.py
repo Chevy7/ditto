@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from io import BytesIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Lock
 from typing import Annotated, Literal, cast
 
@@ -181,11 +181,16 @@ class CanonicalDataService:
     """Publish once, bind once, read exactly the verified bytes into owned frames."""
 
     def __init__(
-        self, root: Path, *, cache_max_bytes: int = _DEFAULT_CACHE_BYTES
+        self,
+        root: Path,
+        *,
+        cache_max_bytes: int = _DEFAULT_CACHE_BYTES,
+        scan_directory: Path | None = None,
     ) -> None:
         if cache_max_bytes < 0:
             raise ValueError("canonical cache budget cannot be negative")
         self.root = root.resolve()
+        self._scan_directory = scan_directory
         self._cache_max_bytes = cache_max_bytes
         self._cache_bytes = 0
         self._cache: OrderedDict[tuple[str, str, CanonicalRead], pl.DataFrame] = (
@@ -689,7 +694,12 @@ class CanonicalDataService:
         return definition
 
     def _verified_partitions(
-        self, dataset: str, definition: PublishedDataset, query: CanonicalRead
+        self,
+        dataset: str,
+        definition: PublishedDataset,
+        query: CanonicalRead,
+        *,
+        scan_directory: Path | None = None,
     ) -> Iterator[pl.LazyFrame]:
         parts = definition.files_for_window(query.start, query.end)
         if not parts:
@@ -698,16 +708,23 @@ class CanonicalDataService:
             )
         for part in parts:
             yield _project(
-                self._read_file(definition, part), definition.date_column, query
+                self._read_file(definition, part, scan_directory),
+                definition.date_column,
+                query,
             )
 
     def scan_verified(
         self, bound: BoundPublication, dataset: str, query: CanonicalRead
     ) -> pl.LazyFrame:
-        """Pin verified compressed bytes so later projections never reopen files."""
+        """Pin each verified partition independently of the canonical source path."""
         definition = self._read_definition(bound, dataset, query)
+        if self._scan_directory is not None:
+            self._scan_directory.mkdir(parents=True, exist_ok=True)
         scan = pl.concat(
-            self._verified_partitions(dataset, definition, query), parallel=False
+            self._verified_partitions(
+                dataset, definition, query, scan_directory=self._scan_directory
+            ),
+            parallel=False,
         )
         self.assert_usable(bound.version_id)
         return scan
@@ -751,16 +768,36 @@ class CanonicalDataService:
                 self._cache_bytes += size
 
     def _read_file(
-        self, definition: PublishedDataset, part: PublishedFile
+        self,
+        definition: PublishedDataset,
+        part: PublishedFile,
+        scan_directory: Path | None = None,
     ) -> pl.LazyFrame:
-        """Validate and decode the same owned bytes for reads and restore checks."""
+        """Verify the exact owned source which Polars will scan."""
+        source = self.root / "objects" / f"{part.sha256}.parquet"
         try:
-            payload = (self.root / "objects" / f"{part.sha256}.parquet").read_bytes()
+            if scan_directory is None:
+                payload = source.read_bytes()
+                if len(payload) != part.size or _digest(payload) != part.sha256:
+                    raise ValueError("canonical file integrity mismatch")
+                scan = pl.scan_parquet(payload)
+            else:
+                # Polars owns a duplicate file descriptor. The anonymous file survives
+                # lazy collection and is reclaimed when the last scan releases it.
+                with TemporaryFile(dir=scan_directory) as owned:
+                    with source.open("rb") as stream:
+                        shutil.copyfileobj(stream, owned)
+                    if owned.tell() != part.size:
+                        raise ValueError("canonical file integrity mismatch")
+                    owned.seek(0)
+                    if hashlib.file_digest(owned, "sha256").hexdigest() != part.sha256:
+                        raise ValueError("canonical file integrity mismatch")
+                    owned.seek(0)
+                    scan = pl.scan_parquet(owned)
         except OSError as exc:
-            raise ValueError("canonical file integrity: missing or unreadable") from exc
-        if len(payload) != part.size or _digest(payload) != part.sha256:
-            raise ValueError("canonical file integrity mismatch")
-        scan = pl.scan_parquet(payload)
+            raise ValueError(
+                "canonical file integrity: unable to read or pin partition"
+            ) from exc
         schema = scan.collect_schema()
         if (
             schema_fingerprint(pl.DataFrame(schema=schema))

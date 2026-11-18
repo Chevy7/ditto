@@ -47,13 +47,18 @@ def _dataset(value=10.0):
 
 
 @pytest.mark.integration
-def test_verified_scan_owns_each_partition_before_materialization(tmp_path):
-    service = CanonicalDataService(tmp_path)
+@pytest.mark.parametrize("on_disk", [False, True])
+def test_verified_scan_owns_each_partition_before_materialization(tmp_path, on_disk):
+    scratch = tmp_path / "reader-temp" if on_disk else None
+    service = CanonicalDataService(tmp_path, scan_directory=scratch)
     version = service.publish({"quotes": _dataset()}, _inputs())
     bound = service.bind(version)
     query = CanonicalRead(instrument_ids=(1,), columns=("trade_date", "close"))
     expected = service.read(bound, "quotes", query)
     scan = service.scan_verified(bound, "quotes", query)
+    if scratch is not None:
+        assert scratch.is_dir()
+        assert not list(scratch.iterdir())
     part = bound.manifest.datasets["quotes"].files[-1]
     path = tmp_path / "objects" / f"{part.sha256}.parquet"
     path.write_bytes(b"x" * part.size)

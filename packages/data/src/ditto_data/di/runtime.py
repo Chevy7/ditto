@@ -71,7 +71,9 @@ class RuntimeProvider(Provider):
     @provide
     def canonical_data(self, settings: DataStoreSettings) -> CanonicalDataService:
         """Immutable publications share the host-configured state root."""
-        return CanonicalDataService(settings.data_root / "canonical")
+        return CanonicalDataService(
+            settings.data_root / "canonical", scan_directory=settings.paths.utility.temp
+        )
 
     # ========================================================================
     # SQLite 基础设施
