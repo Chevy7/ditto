@@ -10,6 +10,7 @@ from ditto_application.catalog_freshness import (
     SourceCoverageEvidence,
     aggregate_source_snapshot_ids,
     assess_catalog_freshness,
+    covering_snapshots,
     dataset_namespace,
     latest_catalog_entry_for_dataset,
     observed_at,
@@ -690,3 +691,40 @@ def test_sparse_revision_replaces_same_scope_without_losing_other_deltas():
                 expected_snapshot_ids=evidence.source_snapshot_ids,
                 expected_row_count=1,
             )
+
+
+def test_unscoped_old_dividend_day_cannot_attest_an_announcement():
+    with _evidence_support.evidence_stores() as stores:
+
+        def receipt(start, version, checksum, ticker=None):
+            return _evidence_support.commit_snapshot(
+                stores,
+                dataset="dividend",
+                request_start=start,
+                request_end="2026-06-20",
+                checksum=checksum * 32,
+                row_count=1,
+                namespace="fundamental",
+                schema_version=f"fundamental.dividend.v{version}",
+                source_ticker=ticker,
+            )
+
+        def market():
+            return covering_snapshots(
+                stores.snapshots,
+                dataset="dividend",
+                source="tushare",
+                trade_date="2026-06-20",
+            )
+
+        legacy = receipt("2026-06-20", 4, "a")
+        assert legacy.ambiguous_dividend_day
+        assert not market()
+        scoped = receipt("2026-06-20", 4, "b", "000540.SZ")
+        assert not scoped.ambiguous_dividend_day
+        covered = receipt("2026-06-19", 4, "c")
+        current = receipt("2026-06-20", 5, "d")
+        assert {s.snapshot_id for s in market()} == {
+            covered.snapshot_id,
+            current.snapshot_id,
+        }

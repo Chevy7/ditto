@@ -246,6 +246,10 @@ class FundamentalFetcher(Protocol):
         """获取分红数据."""
         ...
 
+    def fetch_dividend_range(self, start_date: str, end_date: str) -> pl.DataFrame:
+        """Fetch each natural announcement date in the inclusive interval."""
+        ...
+
     def fetch_corporate_actions(self, trade_date: str) -> pl.DataFrame:
         """获取公司行动数据."""
         ...

@@ -102,6 +102,23 @@ class ProviderSnapshot:
             raise ValueError("provider snapshot source ticker scope is inconsistent")
         return metadata_scope
 
+    @property
+    def ambiguous_dividend_day(self) -> bool:
+        """Old single-day market receipts do not identify the dividend date axis."""
+        return (
+            self.dataset_id == "dividend"
+            and self.source == "tushare"
+            and self.request_start == self.request_end
+            and self.schema_version
+            in {
+                "fundamental.dividend.v1",
+                "fundamental.dividend.v2",
+                "fundamental.dividend.v3",
+                "fundamental.dividend.v4",
+            }
+            and not self.source_ticker_scope
+        )
+
     def __post_init__(self) -> None:
         """Validate source evidence without persisting provider secrets."""
         for field in (

@@ -848,7 +848,9 @@ class FrozenHistoryProvider:
                     if row["stock_dividend_ratio"]
                     else "",
                 )
-                for row in selected.to_dicts()
+                for row in selected.sort(
+                    "instrument_id", "record_date", "source_snapshot_id"
+                ).iter_rows(named=True)
             )
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc
@@ -1915,7 +1917,8 @@ class FrozenHistoryProvider:
                 s, observations=tuple(t for t in s.observations if t <= self.frozen_at)
             )
             for s in self._list_sources(dataset_id=dataset, source=self._source)
-            if s.created_at <= self.frozen_at
+            if not s.ambiguous_dividend_day
+            and s.created_at <= self.frozen_at
             and s.request_start <= end
             and (start is None or s.request_end >= start)
             and (not s.source_ticker_scope or s.source_ticker_scope.intersection(scope))

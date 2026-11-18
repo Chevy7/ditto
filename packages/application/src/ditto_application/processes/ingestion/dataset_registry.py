@@ -270,6 +270,12 @@ def _daily_fetch(group: str, method: str) -> DailyFetchFactory:
     return factory
 
 
+def _dividend_announcement_day(ctx: DailyFetchContext) -> DailyFetchHandler:
+    return lambda: ctx.fetchers.fundamental.fetch_dividend_range(
+        ctx.trade_date, ctx.trade_date
+    )
+
+
 def _instrument_fetch(group: str, method: str) -> InstrumentFetchFactory:
     """Instrument route via ``_by_instrument``."""
 
@@ -837,7 +843,7 @@ _FUNDAMENTAL_REGISTRATIONS: tuple[DatasetRegistration, ...] = (
         dataset=Dataset.DIVIDEND,
         write_kind=WriteKind.FUNDAMENTAL,
         date_schedule=DateScheduleType.NATURAL_DAYS,
-        daily_fetch_factory=_daily_fetch("fundamental", "fetch_dividend"),
+        daily_fetch_factory=_dividend_announcement_day,
         instrument_fetch_factory=_instrument_fetch(
             "fundamental", "fetch_dividend"
         ),

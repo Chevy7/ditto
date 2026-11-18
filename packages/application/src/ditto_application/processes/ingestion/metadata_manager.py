@@ -211,7 +211,12 @@ class MetadataManager:
             checksum=checksum,
             row_count=row_count,
         )
-        if not verified and verifier is not None and is_sparse_pit_dataset(dataset):
+        if (
+            not verified
+            and verifier is not None
+            and is_sparse_pit_dataset(dataset)
+            and dataset != "dividend"
+        ):
             snapshot = self._asof_snapshot(
                 dataset=dataset,
                 trade_date=trade_date,

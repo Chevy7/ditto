@@ -332,6 +332,16 @@ class TestIndexWeightUniverse:
         )
         return context, market, fundamental
 
+    def test_dividend_daily_covers_the_announcement_day(self) -> None:
+        ctx, _, fundamental = self._daily_context("2026-11-15")
+        registration = default_dataset_registry().require(Dataset.DIVIDEND)
+        assert registration.daily_fetch_factory is not None
+        registration.daily_fetch_factory(ctx)()
+        fundamental.fetch_dividend_range.assert_called_once_with(
+            ctx.trade_date, ctx.trade_date
+        )
+        fundamental.fetch_dividend.assert_not_called()
+
     def test_global_index_daily_fetches_lookback_window(self) -> None:
         """全球指数按回看窗口拉取（美/欧股 T+1 凌晨才收盘，单日恒缺）."""
         context, market, _ = self._daily_context("2026-09-30")

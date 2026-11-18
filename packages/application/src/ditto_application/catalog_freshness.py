@@ -189,7 +189,11 @@ def covering_snapshots(
     covering: list[ProviderSnapshot] = []
     for snapshot in snapshots.list_snapshots(dataset_id=dataset, source=source):
         scope = dict(snapshot.response_metadata)
-        if scope.get("source_ticker") or scope.get("exchange"):
+        if (
+            snapshot.ambiguous_dividend_day
+            or scope.get("source_ticker")
+            or scope.get("exchange")
+        ):
             continue
         start = _parse_iso_date(snapshot.request_start)
         end = _parse_iso_date(snapshot.request_end)
@@ -311,7 +315,7 @@ def visible_completed_snapshots(
         request_end = _parse_iso_date(snapshot.request_end)
         if request_end is None or request_end > cutoff:
             continue
-        if not snapshot.observations:
+        if snapshot.ambiguous_dividend_day or not snapshot.observations:
             continue
         visible.append(snapshot)
     active: dict[tuple[str, str, str], ProviderSnapshot] = {}

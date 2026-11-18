@@ -226,6 +226,9 @@ class _StubFundamentalFetcher:
     ) -> pl.DataFrame:
         return pl.DataFrame()
 
+    def fetch_dividend_range(self, start_date: str, end_date: str) -> pl.DataFrame:
+        return pl.DataFrame()
+
     def fetch_corporate_actions(self, trade_date: str) -> pl.DataFrame:
         return pl.DataFrame()
 
