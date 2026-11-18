@@ -575,3 +575,50 @@ def test_tax_fifo_cannot_dispose_unlisted_shares_before_later_buys(buy_day):
     trade(account, "2020-07-06", OrderSide.SELL, 100, 4)
     account.close_dividend_day("2020-07-06")
     assert account.get_view().dividends.tax_payable == 10
+
+
+@pytest.mark.parametrize(("registered", "credited"), [(1877, 2815), (1, 0)])
+def test_research_fractional_allocation_uses_account_total_and_survives_restore(
+    registered, credited
+):
+    ratio = 1.5 if registered == 1877 else 0.5
+    event = Distribution(
+        InstrumentId(1),
+        date(2020, 6, 2),
+        date(2020, 6, 3),
+        None,
+        0,
+        date(2020, 5, 28),
+        "provider:shares",
+        share_ratio=ratio,
+        listing_date=date(2020, 6, 4),
+        source_ticker="000540.SZ",
+    )
+    account = Account(
+        cash=CashBook(50000, 50000, 0), dividends=(event,), floor_fractional_shares=True
+    )
+    trade(account, "2020-06-02", OrderSide.BUY, registered, 12)
+    account.close_dividend_day("2020-06-02")
+    book = account.get_view().dividends
+    assert book.fractional_share_allocations() == [
+        (event, registered, event.theoretical_shares(registered))
+    ]
+    with pytest.raises(ValueError, match="fractional share"):
+        Account(dividend_state=book)
+    restored = Account(
+        positions=dict(account.positions),
+        cash=account.cash,
+        dividend_state=book,
+        floor_fractional_shares=True,
+    )
+    restored.settle_dividends("2020-06-03")
+    restored.settle_dividends("2020-06-03")
+    assert restored.positions[InstrumentId(1)].quantity == registered + credited
+    restored.settle_dividends("2020-06-04")
+    entries = restored.get_view().dividends.entries
+    assert [
+        (e.kind, e.quantity)
+        for e in entries
+        if e.kind in {"share_credit", "share_release"}
+    ] == [("share_credit", credited), ("share_release", credited)]
+    assert all(lot.quantity > 0 for lot in restored.get_view().dividends.lots)

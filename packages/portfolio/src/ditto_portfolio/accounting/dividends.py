@@ -90,10 +90,14 @@ class Distribution:
             else 0.0
         )
 
-    def shares_for(self, registered: int) -> int:
+    def theoretical_shares(self, registered: int) -> Decimal:
+        """Apply the announced ratio once to the whole registered account."""
+        return Decimal(str(self.share_ratio)) * registered
+
+    def shares_for(self, registered: int, *, floor_fractional: bool = False) -> int:
         """An account cannot infer the market-wide lottery for fractional shares."""
-        shares = Decimal(str(self.share_ratio)) * registered
-        if shares != shares.to_integral_value():
+        shares = self.theoretical_shares(registered)
+        if not floor_fractional and shares != shares.to_integral_value():
             raise ValueError(
                 f"fractional share allocation requires evidence: {self.identity} "
                 + f"({registered} registered shares * {self.share_ratio})"
@@ -182,6 +186,20 @@ class DividendBook:
     closed_day: str = ""
     settled_day: str = ""
 
+    def fractional_share_allocations(self) -> list[tuple[Distribution, int, Decimal]]:
+        """Report each non-integral account entitlement from its frozen rights."""
+        registered: dict[Distribution, int] = {}
+        for right in self.rights:
+            if right.event.share_ratio:
+                registered[right.event] = (
+                    registered.get(right.event, 0) + right.quantity
+                )
+        return [
+            (event, quantity, shares)
+            for event, quantity in registered.items()
+            if (shares := event.theoretical_shares(quantity)) != int(shares)
+        ]
+
     def unlisted_shares(self, instrument_id: InstrumentId) -> int:
         """Exclude independent listing locks from ordinary daily-buy inventory."""
         event_ids = {
@@ -261,7 +279,9 @@ class DividendBook:
             if r.accrued and not r.paid
         )
 
-    def settle(self, day: str) -> tuple[DividendBook, float]:
+    def settle(
+        self, day: str, *, floor_fractional: bool = False
+    ) -> tuple[DividendBook, float]:
         """Accrue at ex date and pay only when due, before trading that session."""
         # Conversion-only books still advance the clock: announcement visibility
         # and conversion idempotency are anchored to the settled/closed days.
@@ -334,7 +354,7 @@ class DividendBook:
                         )
                     )
             rights.append(right)
-        lots = self._settle_shares(day, entries)
+        lots = self._settle_shares(day, entries, floor_fractional=floor_fractional)
         return replace(
             self,
             lots=tuple(sorted(lots, key=lambda lot: (lot.acquired, lot.instrument_id))),
@@ -345,7 +365,7 @@ class DividendBook:
         ), cash
 
     def _settle_shares(
-        self, day: str, entries: list[DividendEntry]
+        self, day: str, entries: list[DividendEntry], *, floor_fractional: bool
     ) -> list[DividendLot]:
         """Credit shares once, independently of their later trading eligibility."""
         current, lots = date.fromisoformat(day), list(self.lots)
@@ -356,7 +376,7 @@ class DividendBook:
             registered = sum(r.quantity for r in event_rights)
             if not registered:
                 continue
-            quantity = event.shares_for(registered)
+            quantity = event.shares_for(registered, floor_fractional=floor_fractional)
             credited = any(
                 e.event_id == event.identity and e.kind == "share_credit"
                 for e in entries
@@ -365,11 +385,15 @@ class DividendBook:
                 entries.append(
                     DividendEntry(event.identity, day, "share_credit", 0, quantity)
                 )
-                lots.append(
-                    DividendLot(
-                        event.instrument_id, event.ex_date, quantity, event.listing_date
+                if quantity:
+                    lots.append(
+                        DividendLot(
+                            event.instrument_id,
+                            event.ex_date,
+                            quantity,
+                            event.listing_date,
+                        )
                     )
-                )
             if (
                 event.listing_date is not None
                 and current >= event.listing_date
@@ -383,7 +407,13 @@ class DividendBook:
                 )
         return lots
 
-    def close(self, day: str, holdings: Mapping[InstrumentId, int]) -> DividendBook:
+    def close(
+        self,
+        day: str,
+        holdings: Mapping[InstrumentId, int],
+        *,
+        floor_fractional: bool = False,
+    ) -> DividendBook:
         """Track net daily changes, then freeze record-date rights after trading."""
         if not (self.events or self.conversions) or day == self.closed_day:
             return self
@@ -419,7 +449,12 @@ class DividendBook:
         ]
         for event in self.events:
             if event.record_date == current:
-                rights.extend(_record_day_rights(event, lots, opening, rights))
+                new_rights = _record_day_rights(event, lots, opening, rights)
+                event.shares_for(
+                    sum(r.quantity for r in new_rights),
+                    floor_fractional=floor_fractional,
+                )
+                rights.extend(new_rights)
             elif (
                 event.record_date < current
                 and (
@@ -517,7 +552,6 @@ def _record_rights(
     for lot in lots:
         if lot.instrument_id == event.instrument_id:
             registered[lot.acquired] = registered.get(lot.acquired, 0) + lot.quantity
-    event.shares_for(sum(registered.values()))
     return tuple(
         DividendRight(event, acquired, quantity, quantity)
         for acquired, quantity in registered.items()

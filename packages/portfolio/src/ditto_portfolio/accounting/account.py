@@ -124,6 +124,8 @@ class Account:
         dividends: tuple[Distribution, ...] = (),
         dividend_state: DividendBook | None = None,
         conversions: tuple[ShareConversion, ...] = (),
+        *,
+        floor_fractional_shares: bool = False,
     ) -> None:
         """
         初始化账户。
@@ -135,6 +137,7 @@ class Account:
             cash: 现金账本
             event_bus: 事件总线（可选，用于发布 PositionChanged 事件）
             conversions: 已冻结的 ETF 份额折算声明
+            floor_fractional_shares: 普通研究按账户登记股数取较低整股。
 
         """
         object.__setattr__(
@@ -159,6 +162,15 @@ class Account:
         self._dividends = dividend_state or DividendBook.start(
             dividends, conversions=conversions
         )
+        if (
+            dividend_state
+            and not floor_fractional_shares
+            and dividend_state.fractional_share_allocations()
+        ):
+            raise ValueError(
+                "strict account cannot restore research fractional share allocations"
+            )
+        self._floor_fractional_shares = floor_fractional_shares
         self._dividend_day_open: DividendBook | None = None
 
     @property
@@ -224,7 +236,9 @@ class Account:
 
     def settle_dividends(self, day: str) -> None:
         """Apply due cash and tax without making pending receivables spendable."""
-        state, amount = self._dividends.settle(day)
+        state, amount = self._dividends.settle(
+            day, floor_fractional=self._floor_fractional_shares
+        )
         previously_accrued = {
             right.event.identity for right in self._dividends.rights if right.accrued
         }
@@ -258,7 +272,7 @@ class Account:
                     unrealized_pnl=value - cost,
                 )
         for entry in new_entries:
-            if entry.kind == "share_release":
+            if entry.kind == "share_release" and entry.quantity:
                 event = next(e for e in state.events if e.identity == entry.event_id)
                 position = positions[event.instrument_id]
                 positions[event.instrument_id] = replace(
@@ -349,7 +363,9 @@ class Account:
         # Delayed execution can append fills on the last session. Recompute the
         # daily net change from its opening state, not from an earlier close.
         state = self._dividend_day_open.close(
-            day, {iid: p.quantity for iid, p in self._positions.items()}
+            day,
+            {iid: p.quantity for iid, p in self._positions.items()},
+            floor_fractional=self._floor_fractional_shares,
         )
         reserve = state.tax_payable - self._dividends.tax_payable
         self._cash = replace(

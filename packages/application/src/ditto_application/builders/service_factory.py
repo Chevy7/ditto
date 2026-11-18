@@ -441,10 +441,12 @@ def _build_account(
     account_state: BacktestAccountStateSnapshot | None,
     dividends: tuple[Distribution, ...] = (),
     conversions: tuple[ShareConversion, ...] = (),
+    floor_fractional_shares: bool = False,
 ) -> Account:
     """Build a mutable Account from initial cash or checkpoint state."""
     if account_state is None:
         return Account(
+            floor_fractional_shares=floor_fractional_shares,
             dividends=dividends,
             conversions=conversions,
             cash=CashBook(
@@ -457,6 +459,7 @@ def _build_account(
         # Checkpoints store the PIT-filtered view book; declarations announced
         # after the checkpoint day must be re-merged or resume silently loses
         # them (identity conflicts still rejected loudly).
+        floor_fractional_shares=floor_fractional_shares,
         dividend_state=account_state.dividends.merge_declarations(
             dividends, conversions=conversions
         ),
@@ -946,6 +949,7 @@ class BacktestRuntimeBuilder:
             account=_build_account(
                 initial_cash=config.initial_cash,
                 account_state=account_state,
+                floor_fractional_shares=True,
                 dividends=historical_provider.cash_dividends,
                 conversions=historical_provider.share_conversions,
             ),

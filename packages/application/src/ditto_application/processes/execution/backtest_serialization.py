@@ -593,8 +593,16 @@ def _dividend_statement(report: BacktestReport) -> dict[str, object] | None:
         + "除息应收在派息日前不可再投资; 保留计算精度。"
         + "不模拟券商分币舍入。送转保留总成本, 除权日起计入总份额, "
         + "按公告上市日释放可卖份额; 新增股份以除权日记取得日。"
-        + "非整数权益需实际零碎股分配依据, 不能静默取整。"
+        + "非整数送转权益按本次账户口径逐笔披露。"
     )
+    for event, registered, theoretical in book.fractional_share_allocations():
+        booked = int(theoretical)
+        stock_policy += (
+            f"\n{event.source_ticker or event.instrument_id} {event.record_date}: "
+            f"登记 {registered} 股, 理论送转 {theoretical} 股, "
+            f"普通研究采用 {booked} 股。"
+            f"实际分配可能多 1 股 ({booked + 1} 股)。"
+        )
     return {
         "currency": "CNY",
         "policy": (
