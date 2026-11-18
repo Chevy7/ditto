@@ -134,6 +134,7 @@ def catalog_runtime_builder(
     asset_class="etf",
     universe="cn_etf",
     artifacts=None,
+    membership_ends=None,
 ):
     """Publish synthetic canonical tables for runtime assembly tests."""
     from datetime import UTC, datetime
@@ -156,7 +157,11 @@ def catalog_runtime_builder(
     first, last = "2025-09-01", "2026-12-31"
     members = metadata_service.get_universe(universe, asof=first)
     intervals = [
-        {"instrument_id": iid, "effective_from": first, "effective_to": None}
+        {
+            "instrument_id": iid,
+            "effective_from": first,
+            "effective_to": (membership_ends or {}).get(iid),
+        }
         for iid in members
     ]
     roster = [

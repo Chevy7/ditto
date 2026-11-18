@@ -544,6 +544,46 @@ class TestBacktestRuntimeBuilder:
         assert isinstance(fill_model, AShareFillModel)
         assert fill_model.participation_rate == pytest.approx(0.0)
 
+    def test_resumed_report_keeps_rules_for_a_member_that_left_before_restart(
+        self, tmp_path
+    ) -> None:
+        spec = _make_strategy_spec()
+        strategy = MagicMock()
+        strategy.build_published_runtime.return_value = (
+            _make_published_strategy_runtime(spec, version=1)
+        )
+        exited = InstrumentId(2_000_002)
+        artifacts = MagicMock(spec=StrategyArtifactService)
+        builder = catalog_runtime_builder(
+            tmp_path,
+            strategy_runtime_builder=strategy,
+            metadata_service=make_metadata(),
+            data_provider=CatalogProvider(),
+            membership_ends={exited: "2025-12-19"},
+            artifacts=artifacts,
+        )
+        version = next((tmp_path / "canonical/versions").glob("*.json")).stem
+        original = MagicMock(metadata={"data_version_id": version})
+        artifacts.get_artifact.side_effect = lambda key: (
+            original if key == "original:historical_inputs" else None
+        )
+        checkpoint = BacktestRuntimeStateSnapshot(rebalance_calendar_start="2025-12-01")
+        runtime = builder.build_published_runtime(
+            config=BacktestCatalogRequestConfig(
+                strategy_id=spec.strategy_id,
+                start_date="2026-01-13",
+                end_date="2026-01-15",
+                resume_from_run_id="original",
+                resume_runtime_state_json=checkpoint.to_json(),
+                resume_runtime_state_hash=checkpoint.state_hash,
+            ),
+            version=1,
+        )
+        assert runtime.rule_provider is not None
+        assert runtime.rule_provider.get_fee_schedule(exited, "2025-12-09") is not None
+        assert runtime.config.start_date == "2026-01-13"
+        assert "2025-12-01" in runtime.data_feed.trading_days()
+
     def test_build_published_runtime_restores_checkpoint_state(self, tmp_path) -> None:
         """resume config 应恢复账户、结算冻结队列和 pending OMS orders。"""
         spec = _make_strategy_spec()

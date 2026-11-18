@@ -168,6 +168,7 @@ class _ParticipationWindow:
     trading_days: list[str]
     lookback: int
     start: str
+    rule_start: str
     etf_reference: pl.DataFrame | None
     halts: pl.DataFrame | None
     gaps: pl.DataFrame | None
@@ -862,7 +863,20 @@ class BacktestRuntimeBuilder:
         settlement_state = _load_settlement_state(config)
         runtime_state = _load_runtime_state(config)
         # 解析 universe → tickers + id_map + display_map
-        universe_ids = self._resolve_historical_members(config, historical_provider)
+        # The restored report contains every prior fill. Its fee schedules and
+        # rebalance calendar must come from the same original publication.
+        history_start = (
+            runtime_state.rebalance_calendar_start
+            if config.resume_from_run_id
+            and runtime_state
+            and runtime_state.rebalance_calendar_start
+            else config.start_date
+        )
+        if history_start > config.start_date:
+            raise AppBuilderError("checkpoint calendar starts after the resumed window")
+        universe_ids = self._resolve_historical_members(
+            historical_provider, start=history_start, end=config.end_date
+        )
         _validate_resume_pool(universe_ids, account_state, runtime_state)
         identities = {
             int(str(row["instrument_id"])): row for row in historical_provider.roster
@@ -918,12 +932,12 @@ class BacktestRuntimeBuilder:
         )
         data_feed, provider, rule_provider = self._build_data_feed(
             config=config,
+            history_start=history_start,
             runtime=runtime,
             resolution=resolution,
             benchmark_id=benchmark_id,
             benchmark_ticker=benchmark_ticker,
             historical_provider=historical_provider,
-            allow_experimental_data=allow_experimental_data,
         )
         if counts := historical_provider.precision_window_counts:
             pool_description += (
@@ -996,17 +1010,14 @@ class BacktestRuntimeBuilder:
 
     @staticmethod
     def _resolve_historical_members(
-        config: BacktestCatalogRequestConfig, historical_provider: FrozenHistoryProvider
+        historical_provider: FrozenHistoryProvider, *, start: str, end: str
     ) -> list[int]:
         """Select members from the bound half-open intervals, never current metadata."""
         historical_provider.membership_intervals = [
             row
             for row in historical_provider.membership_intervals
-            if str(row["effective_from"]) <= config.end_date
-            and (
-                row.get("effective_to") is None
-                or str(row["effective_to"]) > config.start_date
-            )
+            if str(row["effective_from"]) <= end
+            and (row.get("effective_to") is None or str(row["effective_to"]) > start)
         ]
         universe_ids = sorted(
             {
@@ -1030,12 +1041,12 @@ class BacktestRuntimeBuilder:
         self,
         *,
         config: BacktestCatalogRequestConfig,
+        history_start: str,
         runtime: PublishedStrategyRuntime,
         resolution: ResolutionResult,
         benchmark_id: InstrumentId | None,
         benchmark_ticker: str | None,
         historical_provider: FrozenHistoryProvider,
-        allow_experimental_data: bool,
     ) -> tuple[ProviderBackedDataFeed, DataProvider, InstrumentRuleProvider]:
         """Assemble verified price channels and preflight their consumers."""
         # 计算数据加载起点:考虑因子表达式 lookback + Regime 默认 lookback
@@ -1043,7 +1054,7 @@ class BacktestRuntimeBuilder:
         provider: DataProvider = historical_provider
         data_start_date = _data_window_start(
             historical_provider.prepare_calendar(
-                start=config.start_date,
+                start=history_start,
                 end=(
                     date.fromisoformat(config.end_date) + timedelta(days=31)
                 ).isoformat(),
@@ -1098,6 +1109,7 @@ class BacktestRuntimeBuilder:
             trading_days,
             max_lookback,
             data_start_date,
+            history_start,
             etf_reference,
             historical_provider.announced_halts(),
             historical_provider.execution_gaps(),
@@ -1284,7 +1296,7 @@ class BacktestRuntimeBuilder:
             [int(iid) for iid in tickers.values()],
             asset_class=runtime.spec.asset_class,
             commission_rate=runtime.spec.execution.cost_model.commission_rate,
-            period=(config.start_date, config.end_date),
+            period=(window.rule_start, config.end_date),
             historical_inputs=HistoricalRuleInputs(
                 roster,
                 window.trading_days,
