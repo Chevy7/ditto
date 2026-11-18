@@ -16,7 +16,7 @@ from ditto_data.services.canonical_data import (
     CanonicalDataService,
     CanonicalRead,
 )
-from ditto_execution.reality.ordinary_equity import CashEquityListing
+from ditto_execution.reality.ordinary_equity import RULES_OBSERVED_AT, CashEquityListing
 from ditto_execution.reality.ordinary_etf import forward_etf_rules
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import (
@@ -254,6 +254,11 @@ class ManualSizingContextBuilder:
                 raise AppProcessError("sizing publication is future at decision cutoff")
             scope = bound.manifest.inputs.context
             asset = scope.get("asset_class")
+            trade_date = request.intended_trade_date or signal_date
+            if asset == "stock" and trade_date > RULES_OBSERVED_AT[:10]:
+                raise AppProcessError(
+                    f"manual sizing rule coverage ends {RULES_OBSERVED_AT[:10]}"
+                )
             if asset not in {"stock", "etf"} or not (
                 str(scope.get("execution_start"))
                 <= signal_date

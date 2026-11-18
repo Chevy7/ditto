@@ -23,12 +23,18 @@ from packages.data.tests.integration.test_canonical_publication import _inputs
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("known_status", "late_publication"), [(True, False), (False, False), (False, True)]
+    ("known_status", "late_publication", "signal"),
+    [
+        (True, False, date(2022, 4, 28)),
+        (False, False, date(2022, 4, 28)),
+        (False, True, date(2022, 4, 28)),
+        (True, False, date(2026, 11, 12)),
+    ],
 )
 def test_next_session_fee_change_keeps_signal_price_and_requires_known_status(
-    tmp_path, known_status, late_publication
+    tmp_path, known_status, late_publication, signal
 ):
-    signal, trade = date(2022, 4, 28), date(2022, 4, 29)
+    trade = signal + timedelta(days=1)
     iid = 1_000_001
     bars = pl.DataFrame(
         {
@@ -62,7 +68,9 @@ def test_next_session_fee_change_keeps_signal_price_and_requires_known_status(
     )
     inputs = _inputs().model_copy(
         update={
-            "source_cutoff": datetime(2022, 4, 28, 8, tzinfo=UTC)
+            "source_cutoff": datetime(
+                signal.year, signal.month, signal.day, 8, tzinfo=UTC
+            )
             + timedelta(days=2 if late_publication else 0),
             "context": {
                 "asset_class": "stock",
@@ -116,6 +124,10 @@ def test_next_session_fee_change_keeps_signal_price_and_requires_known_status(
         instrument_ids=(iid,),
         data_version_id=identity,
     )
+    if signal == date(2026, 11, 12):
+        with pytest.raises(AppProcessError, match="manual sizing rule coverage"):
+            builder.build(request)
+        return
     if not known_status:
         with pytest.raises(
             AppProcessError, match="future" if late_publication else "risk-warning"
