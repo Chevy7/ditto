@@ -1,3 +1,4 @@
+import { participationRows, prepareHistory } from "./published-history";
 import AxeBuilder from "@axe-core/playwright";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
@@ -5,18 +6,12 @@ import { expect, test, type Page } from "@playwright/test";
 const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
 if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
+const preparation = { universe: "etf_decade_fixture", asset_class: "etf", start: "2013-01-01", trading_from: "2014-01-01", end: "2026-11-06" } as const;
 
 const START = "2014-01-01";
 const END = "2026-11-06";
 const CASH = "1000000";
 
-type ParticipationRow = {
-	instrument_id: number;
-	trade_date: string;
-	status: string;
-	execution_rule: string | null;
-	evaluated: boolean;
-};
 type Fill = {
 	instrument_id: number;
 	trade_date: string;
@@ -86,14 +81,16 @@ test("decade ETF rotation: failed freeze, repair, yearly table, lifecycle exits"
 	const originalId = await submitAwaiting(page, "etf_decade_rotation_fixture", 60_000);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed");
 	const original = await request(page, originalId);
-	expect(original.input_status).toBe("blocked");
-	expect(original.reason).toContain("missing retained fund_adj");
-	expect(original.members.length).toBe(12);
+	expect(original.input_status).toBe("unrecorded");
+	expect(original.reason).toContain("prepare data first");
+	expect(original.members).toEqual([]);
 	await page.reload();
-	await expect(page.getByText(/missing retained fund_adj/).first()).toBeVisible();
+	await prepareHistory(page, preparation, /missing retained fund_adj/);
+	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
 
 	// 补证后沿原配置新建运行：新身份、父运行可追溯。
 	expect((await page.request.post(`${apiOrigin}/system-fixture/decade/repair`)).ok()).toBe(true);
+	await prepareHistory(page, preparation);
 	await page.getByRole("button", { name: "补证后沿原配置新建运行" }).focus();
 	await page.keyboard.press("Enter");
 	const next = page.getByRole("link", { name: "打开补证后的新运行" });
@@ -110,10 +107,12 @@ test("decade ETF rotation: failed freeze, repair, yearly table, lifecycle exits"
 		await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${runId}`)).json()
 	).data;
 	expect(newRun.parent_run_id).toBe(originalId);
-	expect((await request(page, originalId)).input_status).toBe("blocked");
+	expect((await request(page, originalId)).input_status).toBe("unrecorded");
 
 	// 生命周期参与：晚上市、退市与零成交会话如实入账。
-	const participation = (await request(page, runId)).participation as ParticipationRow[];
+	const saved = await request(page, runId);
+	expect(saved.members).toHaveLength(12);
+	const participation = await participationRows(page.request, apiOrigin, runId, saved.participation_summary);
 	const statusOf = (iid: number, day: string) =>
 		participation.find((row) => row.instrument_id === iid && row.trade_date === day)?.status;
 	// 稀疏十年日历：开市会话为每月锚点 + 事件日。
@@ -136,8 +135,9 @@ test("decade ETF rotation: failed freeze, repair, yearly table, lifecycle exits"
 	await page.locator("summary").filter({ hasText: "请求与冻结来源" }).focus();
 	await page.keyboard.press("Enter");
 	await expect(page.getByText(/输入预检通过/)).toBeVisible();
+	await page.getByRole("button", { name: "查看逐日明细" }).press("Enter");
 	const dates = page.getByLabel("逐日参与日期");
-	await dates.selectOption("2015-09-01");
+	await dates.fill("2015-09-01");
 	await expect(
 		page.getByRole("row", { name: /159917\.SZ.*已退出上市.*已终止上市 2015-08-27/ }),
 	).toBeVisible();

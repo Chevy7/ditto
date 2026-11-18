@@ -1,3 +1,4 @@
+import { prepareHistory } from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
@@ -15,7 +16,9 @@ for (const [start, end] of [
 	test(`ordinary fee bills reconcile across ${start}..${end}, reload and export`, async ({ page }) => {
 		const errors: string[] = [];
 		page.on("pageerror", (error) => errors.push(error.message));
-		await page.goto(`${webOrigin}/research/strategies/historical_fees_fixture`);
+		const warmup = { "2014-01-13": "2014-01-01", "2015-07-29": "2015-06-01", "2022-04-27": "2022-03-01", "2023-08-24": "2023-07-01" }[start];
+        await prepareHistory(page, { universe: "historical_fees_fixture", asset_class: "stock", start: warmup, trading_from: start, end });
+        await page.goto(`${webOrigin}/research/strategies/historical_fees_fixture`);
 		await page.getByRole("button", { name: "提交回测", exact: true }).click();
 		const form = page.getByRole("dialog", { name: "提交回测" });
 		await form.getByLabel("历史请求用途").selectOption("reconstruction");

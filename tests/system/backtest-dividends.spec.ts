@@ -1,3 +1,4 @@
+import { prepareHistory } from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
@@ -10,6 +11,8 @@ for (const asset of ["stock", "etf"]) {
 		page,
 	}) => {
 		test.setTimeout(90000);
+        const preparation = { universe: etf ? "etf_dividends_fixture" : "historical_fees_fixture", asset_class: etf ? "etf" : "stock", start: "2014-01-01", trading_from: "2014-01-20", end: "2014-01-29" } as const;
+
 		await page.goto(
 			`/research/strategies/${etf ? "etf_dividends_fixture" : "historical_fees_fixture"}`,
 		);
@@ -31,12 +34,12 @@ for (const asset of ["stock", "etf"]) {
 			{ timeout: 60000 },
 		);
 		const originalId = page.url().split("/").at(-1);
-		await expect(
-			page.getByText(/unknown dividend implementation dates/).first(),
-		).toBeVisible();
+		await prepareHistory(page, preparation, /unknown dividend implementation dates/);
+	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
 		await page.request.post(
 			`${apiOrigin}/system-fixture/${etf ? "etf-dividends" : "dividends"}/repair`,
 		);
+	await prepareHistory(page, preparation);
 		await page.reload();
 		const requestDisclosure = page
 			.locator("summary")

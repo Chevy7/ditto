@@ -366,7 +366,7 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
         if missing_baseline:
             with pytest.raises(
                 AppBuilderError,
-                match=r"lacks required quotes.*2014, 10, 10",
+                match=r"lacks required quotes.*2014-10-10",
             ):
                 prepare.run(request)
             return
@@ -377,7 +377,7 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
                 if warmup_gap == "factor"
                 else r"invalid OHLC.*2014, 9, 17"
                 if warmup_gap in {"zero", "nan", "prelisting_zero"}
-                else rf"lacks required quotes.*2014, 9, {day}"
+                else rf"lacks required quotes.*2014-09-{day}"
             )
             with pytest.raises(AppBuilderError, match=reason):
                 prepare.run(request)

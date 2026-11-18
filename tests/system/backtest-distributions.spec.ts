@@ -1,8 +1,10 @@
+import { prepareHistory } from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
+const preparation = { universe: "historical_fees_fixture", asset_class: "stock", start: "2014-01-01", trading_from: "2014-01-20", end: "2014-01-29" } as const;
 
 test("share distribution facts recover through the UI, reconcile, reopen and export", async ({
 	page,
@@ -27,12 +29,10 @@ test("share distribution facts recover through the UI, reconcile, reopen and exp
 		{ timeout: 60000 },
 	);
 	const originalId = page.url().split("/").at(-1);
-	await expect(
-		page
-			.getByText(/share accounting requires listing dates and share ratios/)
-			.first(),
-	).toBeVisible();
+	await prepareHistory(page, preparation, /share accounting requires listing dates and share ratios/);
+	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
 	await page.request.post(`${apiOrigin}/system-fixture/distributions/repair`);
+	await prepareHistory(page, preparation);
 	await page.reload();
 	const requestDisclosure = page
 		.locator("summary")

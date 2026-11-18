@@ -1,3 +1,4 @@
+import { participationRows, prepareHistory } from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
@@ -8,7 +9,7 @@ if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are requi
 
 type Fill = { instrument_id: number; trade_date: string; direction: string; quantity: number; price: number };
 
-async function submit(page: Page, strategy: string, start: string, end: string) {
+async function submit(page: Page, strategy: string, start: string, end: string, version?: string) {
 	await page.goto(`${webOrigin}/research/strategies/${strategy}`);
 	await page.getByRole("button", { name: "提交回测", exact: true }).click();
 	const form = page.getByRole("dialog", { name: "提交回测" });
@@ -17,6 +18,7 @@ async function submit(page: Page, strategy: string, start: string, end: string) 
 	await form.getByLabel("开始日期").fill(start);
 	await form.getByLabel("结束日期").fill(end);
 	await form.getByLabel("初始资金（元）").fill("1000000");
+	if (version) await form.getByLabel("规范数据版本（选填）").fill(version);
 	await form.getByRole("button", { name: "提交回测", exact: true }).focus();
 	await page.keyboard.press("Enter");
 	const link = form.getByRole("link", { name: "查看本次回测" });
@@ -53,12 +55,16 @@ function exitHeld(result: { final_account_state?: { positions?: { instrument_id:
 test("a terminated ETF keeps its holding and equity across the frozen exit fact", async ({ page }) => {
 	const errors: string[] = [];
 	page.on("pageerror", error => errors.push(error.message));
-	const runId = await submit(page, "etf_delisting_fixture", "2015-08-20", "2015-08-28");
+	const preparation = { universe: "etf_delisting_fixture", asset_class: "etf", start: "2015-06-01", trading_from: "2015-08-20", end: "2015-08-28" } as const;
+	const version = await prepareHistory(page, preparation);
+	const runId = await submit(page, "etf_delisting_fixture", "2015-08-20", "2015-08-28", version);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed");
 
 	// The frozen exit fact is traceable in the saved daily participation.
 	const saved = await request(page, runId);
-	const delistedDays = saved.participation.filter(
+	expect(saved.data_version_id).toBe(version);
+	const rows = await participationRows(page.request, apiOrigin, runId, saved.participation_summary);
+	const delistedDays = rows.filter(
 		(row: { instrument_id: number; status: string; execution_rule: string | null }) =>
 			row.instrument_id === 2009171 && row.status === "delisted",
 	);
@@ -67,7 +73,7 @@ test("a terminated ETF keeps its holding and equity across the frozen exit fact"
 		expect(row.execution_rule).toContain("已终止上市 2015-08-27; 持仓保留, 估值锚定 2015-08-26 收盘 1.77 元; 无终止上市清算会计证据");
 	// Leaving the pool ≠ selling: the survivor stays eligible and keeps trading.
 	expect(
-		saved.participation.some(
+		rows.some(
 			(row: { instrument_id: number; status: string; trade_date: string }) =>
 				row.instrument_id === 2008801 && row.status === "eligible" && row.trade_date === "2015-08-28",
 		),
@@ -93,8 +99,9 @@ test("a terminated ETF keeps its holding and equity across the frozen exit fact"
 
 	await page.reload();
 	await page.locator("summary").filter({ hasText: "请求与冻结来源" }).press("Enter");
+	await page.getByRole("button", { name: "查看逐日明细" }).press("Enter");
 	const dates = page.getByLabel("逐日参与日期");
-	await dates.selectOption("2015-08-27");
+	await dates.fill("2015-08-27");
 	const exitRow = page.getByRole("row", { name: /159917\.SZ.*已终止上市 2015-08-27; 持仓保留, 估值锚定 2015-08-26 收盘 1\.77 元/ });
 	await expect(exitRow).toBeVisible();
 	await exitRow.scrollIntoViewIfNeeded();
@@ -109,11 +116,7 @@ test("a terminated ETF keeps its holding and equity across the frozen exit fact"
 	if (!path) throw new Error("export missing");
 	const exported = JSON.parse(await readFile(path, "utf8"));
 	expect(exported.request.runId).toBe(runId);
-	expect(exported.request.participation).toEqual((await request(page, runId)).participation.map((row: { instrument_id: number; symbol: string; trade_date: string; status: string; warmup_available: number; warmup_required: number; evaluated: boolean; execution_rule: string | null }) => ({
-		instrumentId: row.instrument_id, symbol: row.symbol, tradeDate: row.trade_date, status: row.status,
-		warmupAvailable: row.warmup_available, warmupRequired: row.warmup_required,
-		evaluated: row.evaluated, executionRule: row.execution_rule,
-	})));
+	expect(exported.request.participationSummary).toEqual((await request(page, runId)).participation_summary);
 	await page.keyboard.press("Escape");
 	await expect(page.getByRole("button", { name: "导出报告", exact: true })).toBeFocused();
 	expect((await new AxeBuilder({ page }).analyze()).violations.filter(v => ["critical", "serious"].includes(v.impact ?? ""))).toEqual([]);
@@ -123,14 +126,17 @@ test("a terminated ETF keeps its holding and equity across the frozen exit fact"
 test("a missing ETF exit fact fails closed and recovers through a new request identity", async ({ page }) => {
 	const errors: string[] = [];
 	page.on("pageerror", error => errors.push(error.message));
+	const preparation = { universe: "etf_delisting_exit_fact_fixture", asset_class: "etf", start: "2017-11-01", trading_from: "2018-02-09", end: "2018-02-14" } as const;
 	const failedId = await submit(page, "etf_delisting_exit_fact_fixture", "2018-02-09", "2018-02-14");
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed");
 	const failed = await request(page, failedId);
 	await page.reload();
-	await expect(page.getByText(/missing backtest member\/date inputs.*2009271.*2018-02-14/).first()).toBeVisible();
+	await prepareHistory(page, preparation, /(?:lacks required quotes|missing backtest member\/date inputs).*2009271.*2018-02-14/);
+	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
 	await page.screenshot({ path: test.info().outputPath("etf-delisting-exit-fact-refused.png"), fullPage: true });
 
 	await page.request.post(`${apiOrigin}/system-fixture/etf-delisting/repair-exit-fact`);
+	await prepareHistory(page, preparation);
 
 	// The frozen roster keeps its missing exit fact: recovery is a new request
 	// from the normal entry, never a rewrite of the failed one. The saved
@@ -155,7 +161,8 @@ test("a missing ETF exit fact fails closed and recovers through a new request id
 	expect(runId).not.toBe(failedId);
 
 	const saved = await request(page, runId);
-	const delistedDays = saved.participation.filter(
+	const rows = await participationRows(page.request, apiOrigin, runId, saved.participation_summary);
+	const delistedDays = rows.filter(
 		(row: { instrument_id: number; status: string; execution_rule: string | null }) =>
 			row.instrument_id === 2009271 && row.status === "delisted",
 	);

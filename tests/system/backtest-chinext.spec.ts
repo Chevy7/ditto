@@ -1,3 +1,4 @@
+import { prepareHistory } from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
@@ -5,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
 if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
+const preparation = { universe: "chinext_fixture", asset_class: "stock", start: "2020-07-01", trading_from: "2020-08-20", end: "2020-10-14" } as const;
 
 async function submit(page: Page, start: string, end: string, kind = "market_on_close", cash = "250000") {
 	await page.goto(`${webOrigin}/research/strategies/chinext_${kind}_fixture`);
@@ -31,9 +33,11 @@ test("ChiNext reform repairs stale 10% input, persists both rule epochs and expo
 	const originalId = await submit(page, "2020-08-20", "2020-08-28");
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
 	await page.reload();
-	await expect(page.getByText(/stock price band disagrees with dated rule/).first()).toBeVisible();
+	await prepareHistory(page, preparation, /stock price band disagrees with dated rule/);
+	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
 	const original = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${originalId}/request`)).json()).data;
 	expect((await page.request.post(`${apiOrigin}/system-fixture/chinext/repair`)).ok()).toBe(true);
+	await prepareHistory(page, preparation);
 	await page.getByRole("button", { name: "补证后沿原配置新建运行" }).focus();
 	await page.keyboard.press("Enter");
 	const next = page.getByRole("link", { name: "打开补证后的新运行" });
@@ -44,11 +48,12 @@ test("ChiNext reform repairs stale 10% input, persists both rule epochs and expo
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
 	await page.reload();
 	await page.locator("summary").filter({ hasText: "请求与冻结来源" }).press("Enter");
+	await page.getByRole("button", { name: "查看逐日明细" }).press("Enter");
 	const dates = page.getByLabel("逐日参与日期");
 	await dates.focus();
-	await dates.selectOption("2020-08-21");
+	await dates.fill("2020-08-21");
 	await expect(page.getByRole("row", { name: /300750.SZ.*chinext.*涨跌幅 10%.*1000000 股/ })).toBeVisible();
-	await dates.selectOption("2020-08-24");
+	await dates.fill("2020-08-24");
 	await expect(dates).toBeFocused();
 	await expect(page.getByRole("row", { name: /300750.SZ.*2020-08-24.*涨跌幅 20%.*300000 股.*150000 股.*0.01 元.*T\+1/ })).toBeVisible();
 	const report = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/report`)).json()).data;
@@ -89,10 +94,11 @@ for (const kind of ["market_on_close", "market"]) {
 		await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
 		await page.reload();
 		await page.locator("summary").filter({ hasText: "请求与冻结来源" }).press("Enter");
+		await page.getByRole("button", { name: "查看逐日明细" }).press("Enter");
 		const dates = page.getByLabel("逐日参与日期");
-		await dates.selectOption("2020-10-12");
+		await dates.fill("2020-10-12");
 		await expect(page.getByRole("row", { name: /300896.SZ.*无日涨跌幅限制.*不接受市价申报/ })).toBeVisible();
-		await dates.selectOption("2020-10-13");
+		await dates.fill("2020-10-13");
 		await expect(page.getByRole("row", { name: /300896.SZ.*涨跌幅 20%/ })).toBeVisible();
 		const report = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/report`)).json()).data;
 		const audit = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/audit`)).json()).data;

@@ -1,3 +1,4 @@
+import { prepareHistory } from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
@@ -5,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
 const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
+const preparation = { universe: "etf_share_conversions_fixture", asset_class: "etf", start: "2022-05-16", trading_from: "2022-07-01", end: "2022-07-08" } as const;
 const CONVERSION_ID = "2008941:2022-07-05";
 
 async function submit(page: Page, cash = "1950000") {
@@ -48,14 +50,14 @@ test("declared split rescales holdings, halts without fills and resumes at the n
 	// 1. Without the retained declaration the split factor jump refuses to run.
 	const failedId = await submit(page);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
-	await expect(
-		page.getByText(/corporate action requires cash\/share accounting.*2008941.*2022-07-05/).first(),
-	).toBeVisible();
+	await prepareHistory(page, preparation, /corporate action requires cash\/share accounting.*2008941.*2022-07-05/);
+	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
 	await page.screenshot({ path: test.info().outputPath("conversion-refused.png"), fullPage: true });
 	// 2. Retain the maintainer declaration and rerun the identical request.
 	expect(
 		(await page.request.post(`${apiOrigin}/system-fixture/share-conversions/repair`)).ok(),
 	).toBe(true);
+	await prepareHistory(page, preparation);
 	await page.reload();
 	const requestDisclosure = page.locator("summary").filter({ hasText: "请求与冻结来源" });
 	await expect(requestDisclosure).toBeVisible();

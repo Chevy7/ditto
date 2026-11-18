@@ -1,3 +1,4 @@
+import { prepareHistory } from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
@@ -5,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
 if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
+const preparation = { universe: "status_fixture", asset_class: "stock", start: "2014-10-01", trading_from: "2014-10-20", end: "2014-10-24" } as const;
 
 async function retry(page: Page) {
     await page.getByRole("button", { name: "补证后沿原配置新建运行" }).focus();
@@ -41,27 +43,31 @@ test("unknown state and genuine missing quote retain failures; repair runs prese
     await link.click();
     await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
     await page.reload();
-    await expect(page.getByText(/unknown stock status.*1007561.*2014/).first()).toBeVisible();
+    await prepareHistory(page, preparation, /unknown stock status.*1007561.*2014/);
+	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
     const original = await request(page, originalId);
     expect((await page.request.post(`${apiOrigin}/system-fixture/status/repair-status`)).ok()).toBe(true);
     const missingId = await retry(page);
     expect(missingId).not.toBe(originalId);
     await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
     await page.reload();
-    await expect(page.getByText(/missing backtest member\/date inputs/).first()).toBeVisible();
+    await prepareHistory(page, preparation, /lacks required quotes|missing backtest member\/date inputs/);
+	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
     const missing = await request(page, missingId);
     expect((await page.request.post(`${apiOrigin}/system-fixture/status/repair-quote`)).ok()).toBe(true);
+    await prepareHistory(page, preparation);
     const id = await retry(page);
     expect(id).not.toBe(missingId);
     await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
     await page.reload();
     await page.locator("summary").filter({ hasText: "请求与冻结来源" }).press("Enter");
+    await page.getByRole("button", { name: "查看逐日明细" }).press("Enter");
     const dates = page.getByLabel("逐日参与日期");
-    await dates.selectOption("2014-10-21");
+    await dates.fill("2014-10-21");
     await expect(page.getByRole("row", { name: /000001.SZ.*已确认停牌.*停牌估值 10(?:\.0)? 元.*2014-10-20/ })).toBeVisible();
     await expect(page.getByRole("row", { name: /002001.SZ.*涨跌幅 5%.*ST 风险警示/ })).toBeVisible();
     await dates.focus();
-    await dates.selectOption("2014-10-23");
+    await dates.fill("2014-10-23");
     await expect(dates).toBeFocused();
     await expect(page.getByRole("row", { name: /002001.SZ.*零成交/ })).toBeVisible();
     const report = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/report`)).json()).data;
@@ -77,11 +83,7 @@ test("unknown state and genuine missing quote retain failures; repair runs prese
     if (!path) throw new Error("export missing");
     const exported = JSON.parse(await readFile(path, "utf8"));
     expect(exported.request.runId).toBe(id);
-    expect(exported.request.participation).toEqual((await request(page, id)).participation.map((row: { instrument_id: number; symbol: string; trade_date: string; status: string; warmup_available: number; warmup_required: number; evaluated: boolean; execution_rule: string | null }) => ({
-        instrumentId: row.instrument_id, symbol: row.symbol, tradeDate: row.trade_date, status: row.status,
-        warmupAvailable: row.warmup_available, warmupRequired: row.warmup_required,
-        evaluated: row.evaluated, executionRule: row.execution_rule,
-    })));
+    expect(exported.request.participationSummary).toEqual((await request(page, id)).participation_summary);
     expect(await request(page, originalId)).toEqual(original);
     expect(await request(page, missingId)).toEqual(missing);
     await page.keyboard.press("Escape");

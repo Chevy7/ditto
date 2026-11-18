@@ -1,9 +1,11 @@
+import { prepareHistory } from "./published-history";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
 if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
+const preparation = { universe: "financial_factors_fixture", asset_class: "stock", start: "2026-09-01", trading_from: "2026-10-08", end: "2026-11-06" } as const;
 
 const STOCK_A = 1_003_001;
 const STOCK_B = 1_003_002;
@@ -20,6 +22,7 @@ let originalRequest: unknown = null;
 let originalReport: unknown = null;
 
 async function submitHistoricalRun(page: import("@playwright/test").Page) {
+	await prepareHistory(page, preparation);
 	await page.goto(`${webOrigin}/research/strategies/financial_factors_fixture`);
 	await page.getByRole("button", { name: "提交回测", exact: true }).click();
 	const form = page.getByRole("dialog", { name: "提交回测" });
@@ -111,6 +114,7 @@ test("late-arriving revision keeps the frozen run and reruns into a new identity
 	page.on("pageerror", (error) => errors.push(error.message));
 	// A disclosure retained after the first freeze must not rewrite it.
 	const repair = await request.post(`${apiOrigin}/system-fixture/financial-factors/repair`);
+	await prepareHistory(page, preparation);
 	expect(repair.ok()).toBeTruthy();
 
 	const [requestAgain, reportAgain, tradesAgain] = await Promise.all([

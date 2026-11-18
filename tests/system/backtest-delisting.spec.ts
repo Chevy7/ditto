@@ -1,3 +1,4 @@
+import { participationRows, prepareHistory } from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
@@ -51,12 +52,15 @@ function exitHeld(result: { final_account_state?: { positions?: { instrument_id:
 test("delisted holding survives exit with evidenced anchor; missing final-status evidence recovers along the original config", async ({ page }) => {
 	const errors: string[] = [];
 	page.on("pageerror", error => errors.push(error.message));
+	const preparation = { universe: "delisting_fixture", asset_class: "stock", start: "2017-06-01", trading_from: "2017-07-03", end: "2017-07-10" } as const;
 	const failedId = await submit(page, "delisting_fixture", "2017-07-03", "2017-07-10");
 	const failed = await request(page, failedId);
 	await page.reload();
-	await expect(page.getByText(/unknown stock status.*1005603.*2017-07/).first()).toBeVisible();
+	await prepareHistory(page, preparation, /unknown stock status.*1005603.*2017-07/);
+	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
 
 	await page.request.post(`${apiOrigin}/system-fixture/delisting/repair-status`);
+	await prepareHistory(page, preparation);
 	await page.getByRole("button", { name: "补证后沿原配置新建运行" }).focus();
 	await page.keyboard.press("Enter");
 	const link = page.getByRole("link", { name: "打开补证后的新运行" });
@@ -69,7 +73,8 @@ test("delisted holding survives exit with evidenced anchor; missing final-status
 
 	// The frozen exit fact is traceable in the saved daily participation.
 	const saved = await request(page, runId);
-	const delistedDays = saved.participation.filter(
+	const rows = await participationRows(page.request, apiOrigin, runId, saved.participation_summary);
+	const delistedDays = rows.filter(
 		(row: { instrument_id: number; status: string; execution_rule: string | null }) =>
 			row.instrument_id === 1005603 && row.status === "delisted",
 	);
@@ -99,8 +104,9 @@ test("delisted holding survives exit with evidenced anchor; missing final-status
 
 	await page.reload();
 	await page.locator("summary").filter({ hasText: "请求与冻结来源" }).press("Enter");
+	await page.getByRole("button", { name: "查看逐日明细" }).press("Enter");
 	const dates = page.getByLabel("逐日参与日期");
-	await dates.selectOption("2017-07-07");
+	await dates.fill("2017-07-07");
 	const exitRow = page.getByRole("row", { name: /000033\.SZ.*已退出上市 2017-07-07; 持仓保留, 估值锚定 2017-07-06 收盘 1\.7 元/ });
 	await expect(exitRow).toBeVisible();
 	// The bounded ledger is keyboard-scrollable by design; a full-page raster
@@ -117,11 +123,7 @@ test("delisted holding survives exit with evidenced anchor; missing final-status
 	if (!path) throw new Error("export missing");
 	const exported = JSON.parse(await readFile(path, "utf8"));
 	expect(exported.request.runId).toBe(runId);
-	expect(exported.request.participation).toEqual((await request(page, runId)).participation.map((row: { instrument_id: number; symbol: string; trade_date: string; status: string; warmup_available: number; warmup_required: number; evaluated: boolean; execution_rule: string | null }) => ({
-		instrumentId: row.instrument_id, symbol: row.symbol, tradeDate: row.trade_date, status: row.status,
-		warmupAvailable: row.warmup_available, warmupRequired: row.warmup_required,
-		evaluated: row.evaluated, executionRule: row.execution_rule,
-	})));
+	expect(exported.request.participationSummary).toEqual((await request(page, runId)).participation_summary);
 	await page.keyboard.press("Escape");
 	await expect(page.getByRole("button", { name: "导出报告", exact: true })).toBeFocused();
 	expect(await request(page, failedId)).toEqual(failed);
@@ -132,13 +134,16 @@ test("delisted holding survives exit with evidenced anchor; missing final-status
 test("a missing exit fact fails closed and recovers through a new request identity", async ({ page }) => {
 	const errors: string[] = [];
 	page.on("pageerror", error => errors.push(error.message));
+	const preparation = { universe: "delisting_exit_fact_fixture", asset_class: "stock", start: "2016-04-01", trading_from: "2016-05-09", end: "2016-05-16" } as const;
 	const failedId = await submit(page, "delisting_exit_fact_fixture", "2016-05-09", "2016-05-16");
 	const failed = await request(page, failedId);
 	await page.reload();
-	await expect(page.getByText(/missing backtest member\/date inputs.*1005762.*2016-05-13/).first()).toBeVisible();
+	await prepareHistory(page, preparation, /(?:lacks required quotes|missing backtest member\/date inputs).*1005762.*2016-05-13/);
+	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
 	await page.screenshot({ path: test.info().outputPath("delisting-exit-fact-refused.png"), fullPage: true });
 
 	await page.request.post(`${apiOrigin}/system-fixture/delisting/repair-exit-fact`);
+	await prepareHistory(page, preparation);
 
 	// The frozen roster keeps its missing exit fact: recovery is a new request
 	// from the normal entry, never a rewrite of the failed one. The saved
@@ -163,7 +168,8 @@ test("a missing exit fact fails closed and recovers through a new request identi
 	expect(runId).not.toBe(failedId);
 
 	const saved = await request(page, runId);
-	const delistedDays = saved.participation.filter(
+	const rows = await participationRows(page.request, apiOrigin, runId, saved.participation_summary);
+	const delistedDays = rows.filter(
 		(row: { instrument_id: number; status: string; execution_rule: string | null }) =>
 			row.instrument_id === 1005762 && row.status === "delisted",
 	);

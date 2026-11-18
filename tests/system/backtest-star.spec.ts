@@ -1,3 +1,4 @@
+import { participationRows, prepareHistory } from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
@@ -5,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
 if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
+const preparation = { universe: "star_fixture", asset_class: "stock", start: "2019-06-01", trading_from: "2019-07-19", end: "2019-07-30" } as const;
 
 async function submit(page: Page, start: string, end: string, kind = "market_on_close", cash = "250123") {
 	await page.goto(`${webOrigin}/research/strategies/star_${kind}_fixture`);
@@ -31,9 +33,11 @@ test("STAR opening rejects stale bands, recovers with a new snapshot and exports
     const originalId = await submit(page, "2019-07-19", "2019-07-30");
     await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
     await page.reload();
-    await expect(page.getByText(/stock price band disagrees with dated rule/).first()).toBeVisible();
+    await prepareHistory(page, preparation, /stock price band disagrees with dated rule/);
+	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
     const original = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${originalId}/request`)).json()).data;
     expect((await page.request.post(`${apiOrigin}/system-fixture/star/repair`)).ok()).toBe(true);
+	await prepareHistory(page, preparation);
     await page.getByRole("button", { name: "补证后沿原配置新建运行" }).focus();
     await page.keyboard.press("Enter");
     const next = page.getByRole("link", { name: "打开补证后的新运行" });
@@ -44,13 +48,14 @@ test("STAR opening rejects stale bands, recovers with a new snapshot and exports
     await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
     await page.reload();
     await page.locator("summary").filter({ hasText: "请求与冻结来源" }).press("Enter");
+    await page.getByRole("button", { name: "查看逐日明细" }).press("Enter");
     const dates = page.getByLabel("逐日参与日期");
-    await dates.selectOption("2019-07-19");
+    await dates.fill("2019-07-19");
     await expect(page.getByRole("row", { name: /688001.SH.*尚未上市/ })).toBeVisible();
-    await dates.selectOption("2019-07-26");
+    await dates.fill("2019-07-26");
     await expect(page.getByRole("row", { name: /688001.SH.*star.*无日涨跌幅限制.*100000 股.*50000 股.*200 股起.*递增 1 股/ })).toBeVisible();
     await dates.focus();
-    await dates.selectOption("2019-07-29");
+    await dates.fill("2019-07-29");
     await expect(dates).toBeFocused();
     await expect(page.getByRole("row", { name: /688001.SH.*2019-07-29.*涨跌幅 20%.*0.01 元.*T\+1/ })).toBeVisible();
     const report = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/report`)).json()).data;
@@ -81,12 +86,13 @@ test("STAR opening rejects stale bands, recovers with a new snapshot and exports
     expect(exported.request.frozenAt).toBe(saved.frozen_at);
     expect(exported.request.sources.map((row: { snapshotId: string }) => row.snapshotId)).toEqual(saved.sources.map((row: { snapshot_id: string }) => row.snapshot_id));
     expect(exported.request.sources.length).toBeGreaterThan(0);
-    const participation = exported.request.participation;
-    const rowOn = (day: string) => participation.find((row: { tradeDate: string; symbol: string }) => row.tradeDate === day && row.symbol === "688001.SH");
-    expect(rowOn("2019-07-19")).toMatchObject({ status: "not_listed", executionRule: null });
+    expect(exported.request.participationSummary).toEqual(saved.participation_summary);
+    const participation = await participationRows(page.request, apiOrigin, saved.run_id, saved.participation_summary);
+    const rowOn = (day: string) => participation.find((row) => row.trade_date === day && row.symbol === "688001.SH");
+    expect(rowOn("2019-07-19")).toMatchObject({ status: "not_listed", execution_rule: null });
     expect(rowOn("2019-07-22")).toMatchObject({ status: "warmup" });
-    expect(rowOn("2019-07-26").executionRule).toMatch(/star\/2019-07-22.*无日涨跌幅限制/);
-    expect(rowOn("2019-07-29").executionRule).toMatch(/star\/2019-07-29.*涨跌幅 20%.*100000 股.*50000 股.*200 股起.*递增 1 股.*规则依据 docs\/evidence\/star-rules-755.md/);
+    expect(rowOn("2019-07-26")?.execution_rule).toMatch(/star\/2019-07-22.*无日涨跌幅限制/);
+    expect(rowOn("2019-07-29")?.execution_rule).toMatch(/star\/2019-07-29.*涨跌幅 20%.*100000 股.*50000 股.*200 股起.*递增 1 股.*规则依据 docs\/evidence\/star-rules-755.md/);
     expect((await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${originalId}/request`)).json()).data).toEqual(original);
     const accessibility = await new AxeBuilder({ page }).analyze();
     expect(accessibility.violations.filter((v) => ["critical", "serious"].includes(v.impact ?? ""))).toEqual([]);

@@ -1788,7 +1788,7 @@ class FrozenHistoryProvider:
         if missing.height:
             raise AppBuilderError(
                 "canonical publication lacks required quotes: "
-                + str(missing.head(5).to_dicts())
+                + missing.head(5).write_json()
             )
 
     def get_bars(self, query: BarQuery) -> pl.DataFrame:
