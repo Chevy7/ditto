@@ -32,6 +32,14 @@ def check(
     """Compare full counts and actual boundary-date rows across independent readers."""
     service = CanonicalDataService(root)
     bound = service.bind(version, historical_valuation=historical_valuation)
+    cli = [
+        "duckdb",
+        "-batch",
+        "-cmd",
+        "SET threads=2",
+        "-cmd",
+        "SET memory_limit='256MB'",
+    ]
     results = {}
     objects: dict[Path, str] = {}
     with TemporaryDirectory() as tmp:
@@ -56,12 +64,13 @@ def check(
             files = ", ".join(_quote(str(path), "'") for path in paths)
             table = f"read_parquet([{files}], hive_partitioning=false)"
             row_count = sum(part.rows for part in dataset.files)
-            expected = scan.select(pl.len().alias("_rows"), pl.all().count()).collect()
+            expected = scan.select(pl.len().alias("_rows"), pl.all().count()).collect(
+                engine="streaming"
+            )
             actual = json.loads(
                 subprocess.check_output(
                     [
-                        "duckdb",
-                        "-batch",
+                        *cli,
                         "-json",
                         ":memory:",
                         "-c",
@@ -82,8 +91,7 @@ def check(
             output = _quote(str(sample_path), "'")
             subprocess.run(
                 [
-                    "duckdb",
-                    "-batch",
+                    *cli,
                     ":memory:",
                     "-c",
                     f"COPY ({query}) TO {output} (FORMAT parquet)",
@@ -92,7 +100,7 @@ def check(
             )
             expected_rows = scan.filter(
                 pl.col(dataset.date_column).is_in(days)
-            ).collect()
+            ).collect(engine="streaming")
             actual_rows = pl.read_parquet(sample_path)
             assert_frame_equal(
                 actual_rows.sort(dataset.key_columns),
