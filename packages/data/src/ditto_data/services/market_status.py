@@ -191,11 +191,15 @@ def stock_execution_bars(
     if not bars.columns:
         # 零列空帧（ServiceBacked 空窗）归一为带估值依赖列的空帧：无锚停牌
         # 格由此落到命名 fail-closed，而非裸列缺失（票 local-040）。
+        history_schema = (
+            valuation_history.schema if valuation_history is not None else pl.Schema()
+        )
         bars = pl.DataFrame(
             schema={
                 "instrument_id": pl.Int64,
                 "trade_date": pl.Date,
                 "close": pl.Float64,
+                "pct_change": history_schema.get("pct_change", pl.Float64),
                 "source_snapshot_id": pl.String,
             }
         )

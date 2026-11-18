@@ -159,9 +159,14 @@ def test_suspended_day_without_prior_quote_fails_closed() -> None:
 def test_zero_column_quotes_and_no_status_return_an_empty_execution_window():
     day = date(2019, 5, 13)
     status = _status([(1, day, False, "")]).clear()
-    assert stock_execution_bars(
-        pl.DataFrame(), status, _limits([(1, day)]).clear()
-    ).is_empty()
+    history = _bars([(1, date(2019, 5, 10), 7.47)]).with_columns(
+        pl.lit(1.6327, dtype=pl.Float32).alias("pct_change")
+    )
+    result = stock_execution_bars(
+        pl.DataFrame(), status, _limits([(1, day)]).clear(), valuation_history=history
+    )
+    assert result.is_empty()
+    assert result.select("pct_change").schema == {"pct_change": pl.Float32}
 
 
 def test_suspended_day_with_zero_column_bars_fails_closed() -> None:
