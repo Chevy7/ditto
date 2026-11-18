@@ -26,7 +26,10 @@ from ditto_backtest.simulation.fill import AShareFillModel
 from ditto_backtest.simulation.settlement import AShareSettlementModel
 from ditto_backtest.simulation.slippage import SlippageModel
 from ditto_data.provider import BarQuery, DataProvider
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.services.canonical_data import (
+    RESTRICTED_VALUATION_PREFIX,
+    CanonicalDataService,
+)
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.brokerage import Brokerage
 from ditto_execution.orders.book import OrderBook
@@ -693,12 +696,14 @@ class BacktestRuntimeBuilder:
                         "resume requires the original canonical data version"
                     )
                 requested_versions = [original_version]
+            bound = self._canonical_data.bind(
+                requested_versions[0] if requested_versions else None,
+                scope_key=strategy_runtime.spec.universe,
+                historical_valuation=bool(requested_versions)
+                and config.historical_reconstruction,
+            )
             historical = FrozenHistoryProvider.from_publication(
-                self._canonical_data,
-                self._canonical_data.bind(
-                    requested_versions[0] if requested_versions else None,
-                    scope_key=strategy_runtime.spec.universe,
-                ),
+                self._canonical_data, bound
             )
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc
@@ -715,10 +720,14 @@ class BacktestRuntimeBuilder:
                 )
             ),
         )
+        restricted = bound.manifest.inputs.scope_key.startswith(
+            RESTRICTED_VALUATION_PREFIX
+        )
         evidence: dict[str, object] = {
             "purpose": "historical_reconstruction"
             if config.historical_reconstruction
             else "ordinary_backtest",
+            "restricted_suspension_valuation": restricted,
             "input_status": "blocked",
             "frozen_at": historical.frozen_at.isoformat(),
             "data_version_id": historical.data_version_id,
@@ -731,6 +740,7 @@ class BacktestRuntimeBuilder:
                 "近期留存事实按原始业务/公告日期重建;真实入库时间保持不变。",
                 "按冻结成员区间和上市日期逐日参与;未认证本地历史持有、原始版本完整性或严格快照重放。",
                 "规则、公司行动和历史身份缺证仍阻止执行;补证后创建新运行。",
+                *bound.manifest.inputs.limitations,
             ],
         }
         try:

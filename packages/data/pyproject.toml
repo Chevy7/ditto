@@ -29,3 +29,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "ditto_data.scripts" = ["schema.sql"]
+"ditto_data.services" = ["suspension_valuation_20260203.json"]

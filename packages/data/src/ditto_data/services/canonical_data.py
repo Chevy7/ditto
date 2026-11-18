@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 from ditto_data.catalog.provider_payload import schema_fingerprint
 
 _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+RESTRICTED_VALUATION_PREFIX = "restricted-valuation."
 _DEFAULT_CACHE_BYTES = 256 * 1024 * 1024
 
 
@@ -226,7 +227,7 @@ class CanonicalDataService:
             self._initialize_catalog()
             prepared = build()
             if isinstance(prepared, BoundPublication):
-                bound = self.bind(prepared.version_id)
+                bound = self.bind(prepared.version_id, historical_valuation=True)
                 if bound != prepared:
                     raise ValueError("canonical preparation manifest mismatch")
                 for definition in bound.manifest.datasets.values():
@@ -290,7 +291,11 @@ class CanonicalDataService:
                             (fingerprint,),
                         ).fetchone()
                     if existing is not None:
-                        bound = self.bind(str(existing[0]), scope_key=inputs.scope_key)
+                        bound = self.bind(
+                            str(existing[0]),
+                            scope_key=inputs.scope_key,
+                            historical_valuation=True,
+                        )
                         self._register(
                             bound.version_id,
                             fingerprint,
@@ -482,7 +487,11 @@ class CanonicalDataService:
                    WHERE c.scope_key=? AND v.revoked IS NULL""",
                 (scope_key,),
             ).fetchone()
-        return self.bind(str(row[0]), scope_key=scope_key) if row else None
+        return (
+            self.bind(str(row[0]), scope_key=scope_key, historical_valuation=True)
+            if row
+            else None
+        )
 
     def find_prepared(
         self, scope_key: str, preparation_hash: str
@@ -497,12 +506,17 @@ class CanonicalDataService:
         version_id = str(row[0])
         if self._manifest(version_id).inputs.preparation_hash != preparation_hash:
             return None
-        return self.bind(version_id, scope_key=scope_key)
+        return self.bind(version_id, scope_key=scope_key, historical_valuation=True)
 
     def bind(
-        self, version_id: str | None = None, *, scope_key: str | None = None
+        self,
+        version_id: str | None = None,
+        *,
+        scope_key: str | None = None,
+        historical_valuation: bool = False,
     ) -> BoundPublication:
         """Bind a complete combination; explicit IDs obey the same revocation gate."""
+        explicit_version = version_id is not None
         if version_id is None:
             scope_key = scope_key or "market"
             with self._reader() as connection:
@@ -516,7 +530,17 @@ class CanonicalDataService:
             raise ValueError("invalid canonical version identity")
         self.assert_usable(version_id)
         manifest = self._manifest(version_id)
-        if scope_key is not None and manifest.inputs.scope_key != scope_key:
+        actual_scope = manifest.inputs.scope_key
+        if actual_scope.startswith(RESTRICTED_VALUATION_PREFIX):
+            if not historical_valuation or not explicit_version:
+                raise ValueError(
+                    "restricted historical valuation requires an explicit replay"
+                )
+            if scope_key is not None and not scope_key.startswith(
+                RESTRICTED_VALUATION_PREFIX
+            ):
+                actual_scope = actual_scope.removeprefix(RESTRICTED_VALUATION_PREFIX)
+        if scope_key is not None and actual_scope != scope_key:
             raise ValueError("canonical publication belongs to a different scope")
         return BoundPublication(version_id, manifest)
 

@@ -134,9 +134,14 @@ def sample(config: dict, direct: bool) -> dict:
     selected = CanonicalDataService(root).bind(version) if direct else None
     original_bind = CanonicalDataService.bind
 
-    def bind(service, version_id=None, *, scope_key=None):
+    def bind(service, version_id=None, *, scope_key=None, historical_valuation=False):
         if selected is None:
-            return original_bind(service, version_id, scope_key=scope_key)
+            return original_bind(
+                service,
+                version_id,
+                scope_key=scope_key,
+                historical_valuation=historical_valuation,
+            )
         if (
             service.root != root
             or version_id != version

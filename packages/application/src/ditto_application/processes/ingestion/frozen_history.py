@@ -48,6 +48,7 @@ from ditto_data.services.market_status import (
     zero_stock_print,
 )
 from ditto_data.services.market_types import AdjType
+from ditto_data.services.suspension_valuation import research_suspension_factors
 from ditto_data.sources.etf_share_conversions import (
     ETF_SHARE_CONVERSION_RETAINED_REQUIRED_COLUMNS,
 )
@@ -307,6 +308,7 @@ class FrozenHistoryProvider:
         # 票 local-043：交易窗起点（策略 start_date），lookback 段涨跌停容忍。
         self.execution_required_from: str | None = None
         # 票 local-043 第七层：清单内 status 覆盖前缺口（ticker→coverage_from）。
+        self.restricted_suspension_valuation = False
         self.status_coverage: dict[str, str] = {}
         # 票 local-002：大池数据集的帧句柄是 parquet lazy scan，小数据集与
         # 日历保持内存 DataFrame；消费者经 _frame_view 统一按查询收集。
@@ -1939,6 +1941,10 @@ class FrozenHistoryProvider:
                 )
             except ValueError as error:
                 raise AppBuilderError(str(error)) from error
+        if self.restricted_suspension_valuation:
+            bars, factors = research_suspension_factors(
+                bars, factors, self._frame_view("adj_factor")
+            )
         return self._with_adjustment_factors(bars, factors)
 
     @staticmethod

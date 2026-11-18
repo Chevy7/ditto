@@ -260,8 +260,14 @@ def ordinary_market_transform(
     def transform(frame: pl.DataFrame) -> pl.DataFrame:
         if frame.is_empty():
             return frame
+        # Following-session action checks require the observed native reference.
+        previous_factor = (
+            pl.coalesce("valuation_prior_native_factor", "adj_factor")
+            if "valuation_prior_native_factor" in frame.columns
+            else pl.col("adj_factor")
+        )
         ordered = frame.sort(["instrument_id", "trade_date"]).with_columns(
-            pl.col("adj_factor").shift(1).over("instrument_id").alias("_previous_adj"),
+            previous_factor.shift(1).over("instrument_id").alias("_previous_adj"),
             pl.col("close").shift(1).over("instrument_id").alias("_previous_close"),
         )
         # Every batch has the same execution schema, including long warmup blocks

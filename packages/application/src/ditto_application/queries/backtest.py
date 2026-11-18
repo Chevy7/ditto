@@ -202,6 +202,8 @@ class BacktestQueryFacade:
         purpose = (
             "historical_reconstruction" if historical else "limited_historical_research"
         )
+        if metadata.get("restricted_suspension_valuation") is True:
+            purpose = "limited_historical_research"
         if config.get("research_snapshot_id"):
             purpose = "strict_snapshot_replay"
         if not config:

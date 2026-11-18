@@ -126,7 +126,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 					</select>
 				</label>
 				<p className="text-xs text-(--color-foreground-secondary)">
-					普通历史重建保留真实入库时间，按业务／公告日期过滤；缺证会保存原因，补证后可沿原配置创建新运行。
+					历史重建按业务和公告日期过滤。要回放受限停牌估值，请选择历史重建并填写该次发布的完整版本 ID。
 					严格快照重放需要另外的已认证研究快照，本入口不授予该资格。
 				</p>
 				<label className="block">

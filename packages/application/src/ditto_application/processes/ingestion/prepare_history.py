@@ -15,6 +15,7 @@ from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import (
+    RESTRICTED_VALUATION_PREFIX,
     BoundPublication,
     CanonicalDataService,
     CanonicalDataset,
@@ -22,6 +23,7 @@ from ditto_data.services.canonical_data import (
 )
 from ditto_data.services.cash_dividends import cash_adjusted_suspension_marks
 from ditto_data.services.metadata_service import MetadataService
+from ditto_data.services.suspension_valuation import VALUATION_LIMITATION
 from ditto_execution.reality.ordinary_equity import cash_stock_board
 from ditto_kernel.identity import InstrumentId
 from pydantic import JsonValue
@@ -56,6 +58,7 @@ class HistoryPreparationRequest:
     include_fundamentals: bool = False
     include_classification: bool = False
     benchmark: dict[str, InstrumentId] | None = None
+    restricted_suspension_valuation: bool = False
 
 
 class PrepareCanonicalHistory:
@@ -88,6 +91,15 @@ class PrepareCanonicalHistory:
             raise AppBuilderError(
                 "canonical publication requires a fixed code/environment identity"
             )
+        if request.universe.startswith(RESTRICTED_VALUATION_PREFIX):
+            raise AppBuilderError("reserved restricted valuation scope")
+        scope_key = request.universe
+        if request.restricted_suspension_valuation:
+            if request.asset_class != "stock":
+                raise AppBuilderError(
+                    "restricted suspension valuation requires stock history"
+                )
+            scope_key = RESTRICTED_VALUATION_PREFIX + scope_key
         provider: FrozenHistoryProvider | None = None
 
         def build() -> (
@@ -101,6 +113,9 @@ class PrepareCanonicalHistory:
                 scratch_root=self._scratch.run_dir(f"publication-{uuid4().hex}"),
                 dividend_rulings=settings.dividend_distribution_rulings,
                 dividend_amount_rulings=settings.dividend_amount_rulings,
+            )
+            provider.restricted_suspension_valuation = (
+                request.restricted_suspension_valuation
             )
             aliases = self._select_identity(provider, request)
             identity = hashlib.sha256(
@@ -122,23 +137,21 @@ class PrepareCanonicalHistory:
             inventory_hash = provider.pin_preparation_sources(
                 identity,
                 self._canonical,
-                self._canonical.current_for_preparation(request.universe),
+                self._canonical.current_for_preparation(scope_key),
             )
             preparation_hash = hashlib.sha256(
                 orjson.dumps(
                     [asdict(request), inventory_hash], option=orjson.OPT_SORT_KEYS
                 )
             ).hexdigest()
-            if current := self._canonical.find_prepared(
-                request.universe, preparation_hash
-            ):
+            if current := self._canonical.find_prepared(scope_key, preparation_hash):
                 return current
             execution = self._prepare(provider, request, settings, aliases)
             source_ids = tuple(
                 sorted({str(row["snapshot_id"]) for row in provider.sources})
             )
             inputs = PublicationInputs(
-                scope_key=request.universe,
+                scope_key=scope_key,
                 source_observations=source_ids,
                 source_cutoff=provider.frozen_at,
                 mapping_hash=hashlib.sha256(
@@ -157,7 +170,12 @@ class PrepareCanonicalHistory:
                     self._implementation.code_version.encode()
                 ).hexdigest(),
                 environment_hash=self._implementation.environment_lock_hash,
-                limitations=("历史信息重建;未认证原始修订完整性及本地历史持有。",),
+                limitations=("历史信息重建;未认证原始修订完整性及本地历史持有。",)
+                + (
+                    (VALUATION_LIMITATION,)
+                    if request.restricted_suspension_valuation
+                    else ()
+                ),
                 preparation_hash=preparation_hash,
             )
             return provider.publication(
@@ -261,6 +279,21 @@ class PrepareCanonicalHistory:
         provider.freeze_cash_dividends(
             start=request.trading_from, end=request.end, valuation_bars=execution
         )
+        if "valuation_notice_sha256" in execution.columns:
+            estimates = {
+                int(iid): (anchor, target)
+                for iid, anchor, target in execution.filter(
+                    pl.col("valuation_notice_sha256").is_not_null()
+                )
+                .select("instrument_id", "valuation_date", "trade_date")
+                .iter_rows()
+            }
+            for event in provider.cash_dividends:
+                window = estimates.get(int(event.instrument_id))
+                if window and window[0] < event.ex_date <= window[1]:
+                    raise AppBuilderError(
+                        "corporate action conflicts with restricted valuation"
+                    )
         if request.asset_class == "stock":
             try:
                 execution = cash_adjusted_suspension_marks(

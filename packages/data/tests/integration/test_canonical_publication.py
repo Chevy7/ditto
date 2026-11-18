@@ -390,3 +390,25 @@ def test_changed_year_only_reencodes_affected_parquet_and_matches_clean_build(
     (service.root / "objects" / f"{after[1].sha256}.parquet").write_bytes(b"broken")
     with pytest.raises(ValueError, match="integrity"):
         service.publish({"bars": shortened}, inputs)
+
+
+def test_restricted_valuation_requires_explicit_historical_binding(tmp_path):
+    service = CanonicalDataService(tmp_path)
+    datasets = {"stock_daily": _dataset()}
+    ordinary = service.publish(datasets, _inputs())
+    restricted = service.publish(
+        datasets,
+        _inputs().model_copy(update={"scope_key": "restricted-valuation.market"}),
+    )
+    assert service.bind(scope_key="market").version_id == ordinary
+    with pytest.raises(ValueError, match="restricted historical valuation"):
+        service.bind(restricted)
+    with pytest.raises(ValueError, match="restricted historical valuation"):
+        service.bind(scope_key="restricted-valuation.market")
+    bound = service.bind(restricted, scope_key="market", historical_valuation=True)
+    assert service.read(bound, "stock_daily").height == 3
+    with pytest.raises(ValueError, match="different scope"):
+        service.bind(restricted, scope_key="other", historical_valuation=True)
+    service.revoke(restricted, "withdrawn")
+    with pytest.raises(ValueError, match="withdrawn"):
+        service.bind(restricted, scope_key="market", historical_valuation=True)
