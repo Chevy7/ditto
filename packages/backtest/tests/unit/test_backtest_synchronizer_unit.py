@@ -377,3 +377,19 @@ def test_empty_and_nonempty_candidate_sets_preserve_quotes_for_held_assets() -> 
     assert first.eligible_ids == frozenset()
     assert second.eligible_ids == frozenset({IID_1})
     assert set(first.bars) == set(second.bars) == {IID_1}
+
+
+def test_report_reuses_observed_benchmark_and_reads_restored_dates_from_feed() -> None:
+    days = ["2026-03-02", "2026-03-03", "2026-03-04"]
+    slices = {
+        d: _make_slice(d, benchmark_close=v)
+        for d, v in zip(days, [10.0, 11.0, None], strict=True)
+    }
+    feed = _make_feed(days, slices)
+    sync = BacktestSynchronizer(feed, SimulatedClock(_step_time(days[0])), days[1])
+    assert [item.benchmark_close for item in sync.stream()] == [11.0, None]
+    feed.get_slice.reset_mock()
+    slices[days[1]] = _make_slice(days[1], benchmark_close=999.0)
+    slices[days[2]] = _make_slice(days[2], benchmark_close=999.0)
+    assert [sync.report_benchmark_close(day) for day in days] == [10.0, 11.0, None]
+    feed.get_slice.assert_called_once_with(days[0])

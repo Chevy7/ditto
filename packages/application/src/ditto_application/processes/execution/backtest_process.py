@@ -569,7 +569,7 @@ class BacktestService:
         benchmark = None
         if self._config.benchmark_id is not None:
             levels = [
-                self._data_feed.get_slice(day).benchmark_close
+                synchronizer.report_benchmark_close(day)
                 for day, _ in collector.get_daily_snapshots()
             ]
             if any(level is None for level in levels):

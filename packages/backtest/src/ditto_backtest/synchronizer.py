@@ -36,6 +36,7 @@ class BacktestSynchronizer:
         self._clock = clock
         self._start_date = start_date
         self._knowledge_lag_days = knowledge_lag_days
+        self._benchmark_closes: dict[str, float | None] = {}
 
     def stream(self) -> Iterator[TimeSlice]:
         """产生时间切片流 — 回测时有限，实盘时无限."""
@@ -45,6 +46,7 @@ class BacktestSynchronizer:
             if date_str < self._start_date:
                 continue
             slice_ = self._feed.get_slice(date_str)
+            self._benchmark_closes[slice_.trade_date] = slice_.benchmark_close
             tc = TimeContext(
                 decision_time=slice_.step_time,
                 knowledge_date=slice_.step_time.date()
@@ -59,6 +61,12 @@ class BacktestSynchronizer:
                 eligible_ids=slice_.eligible_ids,
                 unavailable_marks=slice_.unavailable_marks,
             )
+
+    def report_benchmark_close(self, trade_date: str) -> float | None:
+        """Use the observed close or read one for a restored trading day."""
+        if trade_date in self._benchmark_closes:
+            return self._benchmark_closes[trade_date]
+        return self._feed.get_slice(trade_date).benchmark_close
 
     def clock(self) -> Clock:
         """返回与此同步器关联的时钟."""
