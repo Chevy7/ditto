@@ -19,7 +19,10 @@ from packages.application.tests.unit.process.strategy import (
 
 @pytest.mark.integration
 @pytest.mark.pit
-def test_prepared_history_restarts_without_source_reader(tmp_path, monkeypatch):
+@pytest.mark.parametrize("compressed_scan", [False, True])
+def test_prepared_history_restarts_without_source_reader(
+    tmp_path, monkeypatch, compressed_scan
+):
     snapshots, contents = history_support._stock_catalog()
     prepared = history_support._freeze_stock_catalog(
         snapshots, contents, scratch_root=tmp_path / "scratch", monkeypatch=monkeypatch
@@ -50,6 +53,11 @@ def test_prepared_history_restarts_without_source_reader(tmp_path, monkeypatch):
     loaded = FrozenHistoryProvider.from_publication(
         restarted, restarted.bind(version_id)
     )
+    if compressed_scan:
+        monkeypatch.setattr(
+            "ditto_application.processes.ingestion.frozen_history._SPILL_CELL_THRESHOLD",
+            0,
+        )
     loaded.prepare_calendar(start="2014-10-14", end=query.end, warmup=1, lag=0)
     loaded.freeze(
         HistoryFreezeRequest(

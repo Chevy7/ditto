@@ -1050,7 +1050,7 @@ class FrozenHistoryProvider:
 
     def _load_published_frames(self, request: HistoryFreezeRequest) -> None:
         """Materialize only this request's required canonical datasets."""
-        if self._published_scope is None:
+        if self._published_scope is None or self._publication is None:
             raise AppBuilderError("canonical scope is not bound")
         scope = self._published_scope
         if (
@@ -1079,31 +1079,32 @@ class FrozenHistoryProvider:
             )
         self.members = tuple(request.ticker_ids)
         self.instrument_ids = tuple(int(iid) for iid in request.ticker_ids.values())
-        datasets = [
-            f"{request.asset_class}_daily",
-            f"{request.asset_class}_execution",
-            "fund_adj" if request.asset_class == "etf" else "adj_factor",
-        ]
-        datasets.extend(self._published_event_datasets(request))
-        if request.benchmark:
-            datasets.append("index_daily")
-        if request.include_classification:
-            datasets.append("industry_mapping")
-        for dataset in datasets:
+        market_cells = len(requested) * (
+            (date.fromisoformat(request.end) - date.fromisoformat(request.start)).days
+            + 1
+        )
+        service, bound = self._publication
+        read = (
+            service.scan_verified
+            if market_cells > _SPILL_CELL_THRESHOLD
+            else service.read
+        )
+        for dataset in self._published_datasets(request):
             # Disclosures can precede warmup; execution already contains proved anchors.
             first = (
                 None
                 if dataset in {*_FINANCIAL_DATASETS, "industry_mapping"}
                 else date.fromisoformat(request.start)
             )
-            self._frames[dataset] = self._load_publication(
-                dataset,
-                CanonicalRead(
-                    start=first,
-                    end=date.fromisoformat(request.end),
-                    instrument_ids=tuple(int(iid) for iid in requested.values()),
-                ),
+            query = CanonicalRead(
+                start=first,
+                end=date.fromisoformat(request.end),
+                instrument_ids=tuple(int(iid) for iid in requested.values()),
             )
+            try:
+                self._frames[dataset] = read(bound, dataset, query)
+            except ValueError as exc:
+                raise AppBuilderError(str(exc)) from exc
 
         self._apply_ordinary_precision(request)
         execution = self._frames[f"{request.asset_class}_execution"]
@@ -1148,9 +1149,7 @@ class FrozenHistoryProvider:
             ]
         )
 
-    def _published_event_datasets(
-        self, request: HistoryFreezeRequest
-    ) -> tuple[str, ...]:
+    def _published_datasets(self, request: HistoryFreezeRequest) -> tuple[str, ...]:
         if self._publication is None:
             return ()
         datasets = self._publication[1].manifest.datasets
@@ -1172,7 +1171,15 @@ class FrozenHistoryProvider:
             or name not in datasets
             or datasets[name].files_for_window(None, end)
         )
-        return gaps + financials
+        return (
+            f"{request.asset_class}_daily",
+            f"{request.asset_class}_execution",
+            "fund_adj" if request.asset_class == "etf" else "adj_factor",
+            *gaps,
+            *financials,
+            *(("index_daily",) if request.benchmark else ()),
+            *(("industry_mapping",) if request.include_classification else ()),
+        )
 
     def announced_halts(self) -> pl.DataFrame | None:
         """Return the frozen decision-time halt evidence independently of valuation."""

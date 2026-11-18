@@ -47,6 +47,25 @@ def _dataset(value=10.0):
 
 
 @pytest.mark.integration
+def test_verified_scan_owns_each_partition_before_materialization(tmp_path):
+    service = CanonicalDataService(tmp_path)
+    version = service.publish({"quotes": _dataset()}, _inputs())
+    bound = service.bind(version)
+    query = CanonicalRead(instrument_ids=(1,), columns=("trade_date", "close"))
+    expected = service.read(bound, "quotes", query)
+    scan = service.scan_verified(bound, "quotes", query)
+    part = bound.manifest.datasets["quotes"].files[-1]
+    path = tmp_path / "objects" / f"{part.sha256}.parquet"
+    path.write_bytes(b"x" * part.size)
+    assert scan.collect().equals(expected)
+    with pytest.raises(ValueError, match="integrity"):
+        service.scan_verified(bound, "quotes", query)
+    service.revoke(version, "withdrawn")
+    with pytest.raises(ValueError, match="revoked"):
+        service.scan_verified(bound, "quotes", query)
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("invalid", ["bytes", "revoked"])
 def test_unchanged_preparation_verifies_current_bytes_and_revocation(
     tmp_path, monkeypatch, invalid

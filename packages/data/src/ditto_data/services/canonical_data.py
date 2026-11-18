@@ -14,7 +14,7 @@ import re
 import shutil
 import sqlite3
 from collections import OrderedDict
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -142,7 +142,7 @@ def _encode(model: BaseModel) -> bytes:
     )
 
 
-def _project(scan: pl.LazyFrame, axis: str, query: CanonicalRead) -> pl.DataFrame:
+def _project(scan: pl.LazyFrame, axis: str, query: CanonicalRead) -> pl.LazyFrame:
     if query.start is not None:
         scan = scan.filter(pl.col(axis) >= query.start)
     if query.end is not None:
@@ -151,7 +151,7 @@ def _project(scan: pl.LazyFrame, axis: str, query: CanonicalRead) -> pl.DataFram
         scan = scan.filter(pl.col("instrument_id").is_in(query.instrument_ids))
     if query.columns is not None:
         scan = scan.select(query.columns)
-    return scan.collect()
+    return scan
 
 
 def _sync_directory(directory: Path) -> None:
@@ -650,13 +650,12 @@ class CanonicalDataService:
                     verified.add(key)
         return current
 
-    def read(
+    def _read_definition(
         self,
         bound: BoundPublication,
         dataset: str,
-        query: CanonicalRead = CanonicalRead(),
-    ) -> pl.DataFrame:
-        """Reuse verified owned frames, with exact request keys and isolated returns."""
+        query: CanonicalRead,
+    ) -> PublishedDataset:
         self.assert_usable(bound.version_id)
         if _digest(_encode(bound.manifest)) != bound.version_id:
             raise ValueError("canonical bound manifest integrity mismatch")
@@ -671,21 +670,50 @@ class CanonicalDataService:
             and query.start > query.end
         ):
             raise ValueError("canonical request start exceeds end")
+        return definition
+
+    def _verified_partitions(
+        self, dataset: str, definition: PublishedDataset, query: CanonicalRead
+    ) -> Iterator[pl.LazyFrame]:
+        parts = definition.files_for_window(query.start, query.end)
+        if not parts:
+            raise ValueError(
+                f"canonical {dataset} has no partition for requested window"
+            )
+        for part in parts:
+            yield _project(
+                self._read_file(definition, part), definition.date_column, query
+            )
+
+    def scan_verified(
+        self, bound: BoundPublication, dataset: str, query: CanonicalRead
+    ) -> pl.LazyFrame:
+        """Pin verified compressed bytes so later projections never reopen files."""
+        definition = self._read_definition(bound, dataset, query)
+        scan = pl.concat(
+            self._verified_partitions(dataset, definition, query), parallel=False
+        )
+        self.assert_usable(bound.version_id)
+        return scan
+
+    def read(
+        self,
+        bound: BoundPublication,
+        dataset: str,
+        query: CanonicalRead = CanonicalRead(),
+    ) -> pl.DataFrame:
+        """Reuse verified owned frames, with exact request keys and isolated returns."""
+        definition = self._read_definition(bound, dataset, query)
         key = (bound.version_id, dataset, query)
         with self._cache_lock:
             cached = self._cache.get(key)
             if cached is not None:
                 self._cache.move_to_end(key)
                 return cached.clone()
-        frames: list[pl.DataFrame] = []
-        for part in definition.files_for_window(query.start, query.end):
-            scan = self._read_file(definition, part)
-            frames.append(_project(scan, definition.date_column, query))
-        if not frames:
-            raise ValueError(
-                f"canonical {dataset} has no partition for requested window"
-            )
-        result = pl.concat(frames)
+        result = pl.concat(
+            scan.collect()
+            for scan in self._verified_partitions(dataset, definition, query)
+        )
         self.assert_usable(bound.version_id)
         self._remember(key, result)
         return result
