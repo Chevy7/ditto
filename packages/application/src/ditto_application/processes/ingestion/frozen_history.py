@@ -89,6 +89,7 @@ from ditto_application.processes.ingestion.ordinary_market import (
     historical_precision_bounds,
 )
 from ditto_application.published_history import (
+    LateCashClaim,
     PreparedSourcePart,
     PublishedHistoryScope,
     open_trading_schedule,
@@ -364,6 +365,7 @@ class FrozenHistoryProvider:
         self.precision_window_counts: dict[str, int] = {}
         self.disclosure_code_periods: list[tuple[int, str, str, str | None]] = []
         self.disclosure_code_gaps: list[tuple[int, str, str]] = []
+        self.late_cash_claims: list[LateCashClaim] = []
         self._cash_conflict_days: pl.DataFrame | None = None
         self._announced_ex_dates: pl.DataFrame | None = None
         self.cash_dividends: tuple[Distribution, ...] = ()
@@ -570,6 +572,7 @@ class FrozenHistoryProvider:
                 list[dict[str, JsonValue]],
                 sorted(self.sources, key=lambda row: str(row["snapshot_id"])),
             ),
+            late_cash_claims=tuple(self.late_cash_claims),
             issuer_suspension_end_notices=end_notices,
             preparation_parts=self._preparation_parts,
             status_coverage=self.status_coverage,
@@ -1173,6 +1176,14 @@ class FrozenHistoryProvider:
             )
         self.members = tuple(request.ticker_ids)
         self.instrument_ids = tuple(int(iid) for iid in request.ticker_ids.values())
+        self.late_cash_claims = [
+            claim
+            for claim in scope.late_cash_claims
+            if claim.instrument_id in self.instrument_ids
+            and request.start <= claim.visible_on.isoformat() <= request.end
+        ]
+        if self.late_cash_claims and not request.ordinary_replay:
+            raise AppBuilderError("unverified cash terms after the registration close")
         market_cells = len(requested) * (
             (date.fromisoformat(request.end) - date.fromisoformat(request.start)).days
             + 1
@@ -2883,20 +2894,18 @@ class FrozenHistoryProvider:
             .select("trade_date")
             .sort("trade_date")
         )
-        dates = (
-            rows.unpivot(
-                on=["record_date", "ex_dividend_date"],
-                index=[
-                    "instrument_id",
-                    "source_ticker",
-                    "source_snapshot_id",
-                    "knowledge_date",
-                ],
-            )
+        identified = ["instrument_id", "source_ticker", "source_snapshot_id"]
+        late = (pl.col("knowledge_date") > pl.col("record_date")).fill_null(False)
+        # A revision after registration concerns the former holder, even if the
+        # security has been sold. Its later receipt cannot disable that sale.
+        visible = (
+            rows.filter(late)
             .with_columns(
-                pl.max_horizontal("knowledge_date", "value").alias("visible_from")
+                pl.max_horizontal("knowledge_date", "ex_dividend_date").alias(
+                    "visible_from"
+                )
             )
-            .sort(["visible_from", "source_snapshot_id"])
+            .sort("visible_from")
             .lazy()
             .join_asof(
                 calendar,
@@ -2905,6 +2914,32 @@ class FrozenHistoryProvider:
                 strategy="forward",
             )
             .filter(pl.col("trade_date").is_not_null())
+            .select(
+                "instrument_id",
+                "record_date",
+                pl.col("trade_date").alias("visible_on"),
+                "source_snapshot_id",
+            )
+            .unique()
+            .sort("visible_on", "instrument_id", "record_date", "source_snapshot_id")
+            .collect()
+        )
+        proven = {row["snapshot_id"] for row in self.sources if row["verified"]}
+        for row in visible.iter_rows(named=True):
+            claim = LateCashClaim.model_validate(row)
+            if claim.source_snapshot_id not in proven:
+                raise AppBuilderError("late cash claim lacks a verified source pull")
+            self.late_cash_claims.append(claim)
+        dates = (
+            rows.filter(~late)
+            .unpivot(
+                on=["record_date", "ex_dividend_date"],
+                index=identified,
+                value_name="trade_date",
+            )
+            .lazy()
+            .join(calendar, on="trade_date", how="semi")
+            .sort("source_snapshot_id")
             .unique(subset=keys, keep="first")
             .collect()
         )

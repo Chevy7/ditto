@@ -73,6 +73,9 @@ class SnapshotProviders:
     market: Callable[[pl.DataFrame], pl.DataFrame] | None = None
     requirements: FeedInputRequirements | None = None
     participation: pl.DataFrame | pl.LazyFrame | None = None
+    disputed_cash_records: dict[str, set[tuple[InstrumentId, str]]] = field(
+        default_factory=dict
+    )
     monthly_execution: bool = False
     restored_benchmark_closes: Callable[[Sequence[str]], dict[str, float]] | None = None
 
@@ -447,6 +450,10 @@ class ProviderBackedDataFeed:
             )
         self._trading_days_cache: list[str] | None = None
         self._source_snapshot_ids_cache: dict[InstrumentId, str] | None = None
+
+    def disputed_cash_records(self, day: str) -> set[tuple[InstrumentId, str]]:
+        """Return past registrations whose cash terms became disputed today."""
+        return self._snapshots.disputed_cash_records.get(day, set())
 
     def incomplete_history(
         self, history: pl.DataFrame, cutoff: str, candidates: list[InstrumentId]

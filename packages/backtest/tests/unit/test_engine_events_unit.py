@@ -6,8 +6,9 @@ from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from unittest.mock import Mock
 
+from ditto_backtest.audit.collector import ExecutionAuditCollector
 from ditto_backtest.config import EngineConfig
-from ditto_backtest.data_feed import Slice
+from ditto_backtest.data_feed import ProviderBackedDataFeed, Slice
 from ditto_backtest.engine import EngineLoop, EngineOptions
 from ditto_execution.events import (
     OrderFilled,
@@ -191,6 +192,36 @@ def _make_engine_loop(
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
+
+
+def test_late_cash_exposure_uses_registered_quantity_after_a_sale_and_restore():
+    from ditto_portfolio.accounting.account import Account
+    from ditto_portfolio.accounting.position import Position
+
+    first, last = InstrumentId(1), InstrumentId(2)
+    record, visible = "2019-12-24", "2019-12-30"
+
+    def owned(iid):
+        return Account(
+            positions={iid: Position(iid, 100, 100, 2.0, 200.0, 0.0, 0.0, 0.0)}
+        )
+
+    prior, current = owned(first), owned(last)
+    audit = ExecutionAuditCollector()
+    audit.record_account_view(record, prior.get_view())
+    audit.record_account_view("2019-12-26", current.get_view())
+    restored = ExecutionAuditCollector()
+    restored.restore_state(audit.snapshot_state())
+    engine = _make_engine_loop()
+    engine._audit_collector = restored
+    engine._trading_days = (record, "2019-12-26", visible)
+    feed = Mock(spec=ProviderBackedDataFeed)
+    feed.disputed_cash_records.side_effect = lambda day: (
+        {(first, record), (last, record)} if day == visible else set()
+    )
+    engine._data_feed = feed
+    assert engine._disputed_registered_holdings(record) == set()
+    assert engine._disputed_registered_holdings(visible) == {first}
 
 
 class TestEngineLoopEvents:

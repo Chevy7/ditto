@@ -415,6 +415,29 @@ class EngineLoop:
         self._trading_day_index = {d: i for i, d in enumerate(self._trading_days)}
         return [d for d in self._trading_days if d >= self._config.start_date]
 
+    def _disputed_registered_holdings(self, day: str) -> set[InstrumentId]:
+        if not isinstance(self._data_feed, ProviderBackedDataFeed):
+            return set()
+        records = self._data_feed.disputed_cash_records(day)
+        if not records:
+            return set()
+        # Restored daily close snapshots carry the pre-resume ownership history.
+        history = (
+            dict(self._audit_collector.get_daily_snapshots())
+            if self._audit_collector
+            else {}
+        )
+        missing: set[InstrumentId] = set()
+        for iid, record in records:
+            if record < self._trading_days[0]:
+                continue
+            closing = history.get(record)
+            if closing is None or (
+                iid in closing.positions and closing.positions[iid].quantity > 0
+            ):
+                missing.add(iid)
+        return missing
+
     def _run_main_loop(
         self,
         run_id: str,
@@ -435,30 +458,33 @@ class EngineLoop:
                 cancelled = True
                 break
             trade_date = time_slice.time_context.trade_date
+            missing = self._disputed_registered_holdings(trade_date)
             if time_slice.unavailable_marks:
-                missing = _unvalued_exposures(self._brokerage.get_account(), time_slice)
-                if missing:
-                    self._failure_artifacts.append(
-                        BacktestFailureArtifact(
-                            trade_date=trade_date,
-                            step_name="valuation",
-                            failure_code="held_valuation_missing",
-                            message=(
-                                f"{trade_date} 持仓或已登记权益缺少可验证估值"
-                                f" {missing}。"
-                                f"最后可信净值日 {last_completed or '无'}"
-                            ),
-                        )
+                missing.update(
+                    _unvalued_exposures(self._brokerage.get_account(), time_slice)
+                )
+            if missing:
+                self._failure_artifacts.append(
+                    BacktestFailureArtifact(
+                        trade_date=trade_date,
+                        step_name="valuation",
+                        failure_code="held_valuation_missing",
+                        message=(
+                            f"{trade_date} 持仓或已登记权益缺少可验证估值"
+                            f" {sorted(missing)}。"
+                            f"最后可信净值日 {last_completed or '无'}"
+                        ),
                     )
-                    if last_completed:
-                        self._record_checkpoint(
-                            run_id=run_id,
-                            trade_date=last_completed,
-                            completed_days=completed_days,
-                            total_days=total_days,
-                            force=True,
-                        )
-                    break
+                )
+                if last_completed:
+                    self._record_checkpoint(
+                        run_id=run_id,
+                        trade_date=last_completed,
+                        completed_days=completed_days,
+                        total_days=total_days,
+                        force=True,
+                    )
+                break
             self._last_time_slice = time_slice
             if not self._step(time_slice):
                 skipped.append(trade_date)

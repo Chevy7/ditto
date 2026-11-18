@@ -20,6 +20,16 @@ class PreparedSourcePart(BaseModel):
     sources: tuple[str, ...]
 
 
+class LateCashClaim(BaseModel):
+    """A disputed cash right first knowable after the registration close."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    instrument_id: int
+    record_date: date
+    visible_on: date
+    source_snapshot_id: str
+
+
 class PublishedHistoryScope(BaseModel):
     """Identity and event facts fixed alongside a canonical history publication."""
 
@@ -39,6 +49,7 @@ class PublishedHistoryScope(BaseModel):
     issuer_suspension_end_notices: dict[str, list[str]] = {}
     status_coverage: dict[str, str]
     preparation_parts: dict[str, PreparedSourcePart] = {}
+    late_cash_claims: tuple[LateCashClaim, ...] = ()
     cash_dividends: tuple[Distribution, ...]
     share_conversions: tuple[ShareConversion, ...]
 

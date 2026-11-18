@@ -2137,11 +2137,17 @@ def test_unverified_dividend_is_visible_on_affected_sessions_only():
     assert gaps.select("instrument_id", "trade_date", "source_snapshot_id").rows() == [
         (1, days[1], "cash:A"),
         (1, days[2], "cash:A"),
-        (2, days[3], "cash:B"),
     ]
     market = pl.DataFrame(
         {"instrument_id": [1, 2, 2], "trade_date": [days[2], days[2], days[3]]}
     )
     assert provider.isolate_execution_conflicts(market, MagicMock()).rows() == [
-        (2, days[2])
+        (2, days[2]),
+        (2, days[3]),
+    ]
+    assert [
+        (c.instrument_id, c.record_date, c.visible_on, c.source_snapshot_id)
+        for c in provider.late_cash_claims
+    ] == [
+        (2, days[1], days[3], "cash:B"),
     ]

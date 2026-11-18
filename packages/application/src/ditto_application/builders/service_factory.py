@@ -1184,12 +1184,18 @@ class BacktestRuntimeBuilder:
             if _requires_classification(runtime)
             else None
         )
+        disputed_cash: dict[str, set[tuple[InstrumentId, str]]] = {}
+        for claim in historical_provider.late_cash_claims:
+            disputed_cash.setdefault(claim.visible_on.isoformat(), set()).add(
+                (InstrumentId(claim.instrument_id), claim.record_date.isoformat())
+            )
         snapshot_providers = SnapshotProviders(
             fundamental=fundamental_snapshot_fn,
             classification=classification_snapshot_fn,
             require_source_snapshot_lineage=True,
             participation=participation,
             monthly_execution=partitioned,
+            disputed_cash_records=disputed_cash,
             restored_benchmark_closes=(
                 partial(historical_provider.restored_benchmark_closes, benchmark_id)
                 if config.resume_from_run_id and benchmark_id is not None
