@@ -524,6 +524,136 @@
       "sampled_peak_bytes": 3795661248,
       "real_issuer_rows_but_zero_marks_on_2019_05_13": true
     },
-    "revised_mark_implementation": "6c3cc3263"
+    "revised_mark_implementation": "6c3cc3263",
+    "current_formal_preparation_sample": {
+      "code": "bf4d3cec8d0d2295a81b1607b4f62de574f29d7a",
+      "universe": [
+        "000001.SZ",
+        "000629.SZ",
+        "000939.SZ",
+        "000995.SZ"
+      ],
+      "date_range": [
+        "2019-02-01",
+        "2019-05-16"
+      ],
+      "trading_from": "2019-05-06",
+      "prepared_twice_same_version": true,
+      "native_trade_status_and_limit_absent": true,
+      "watchdog_sampled_peak_bytes": 630803968,
+      "version": "7d9858256976bd05f16ce9061ee204dd087f63e8c2795151fa7d3eb855e861a4",
+      "mark": [
+        {
+          "source_ticker": "000995.SZ",
+          "trade_date": "2019-05-13",
+          "knowledge_date": "2019-04-26",
+          "open": 7.47,
+          "high": 7.47,
+          "low": 7.47,
+          "close": 7.47,
+          "pre_close": 7.47,
+          "volume": 0.0,
+          "amount": 0.0,
+          "pct_change": 1.6327,
+          "source_snapshot_id": "snapshot:tushare:stock_daily:sha256:b0af3be23d97438849c09b8323622697aae88928df76939c34c555e98eb1dfd7",
+          "source": "tushare",
+          "instrument_id": 1000410,
+          "adj_factor": 1.686,
+          "adjustment_source_snapshot_id": "snapshot:tushare:adj_factor:sha256:6901ce534a895bcd8e57f01f6636c26ab2a19f1147df1fd252979f1cee5be88c",
+          "valuation_date": "2019-04-25",
+          "is_valuation_only": true,
+          "is_suspended": true,
+          "is_st": null,
+          "list_status": null,
+          "status_source_snapshot_id": "cninfo:issuer-disclosure:sha256:98cf3b67a367d560085065829289bd06f7366b23da2dc3351d6727547afd15e0",
+          "vendor_status_snapshot_id": null,
+          "limit_up": null,
+          "limit_down": null,
+          "limit_source_snapshot_id": null,
+          "issuer_reference_source_snapshot_id": null,
+          "reference_prior_factor_source_snapshot_id": null,
+          "reference_ex_factor_source_snapshot_id": null
+        }
+      ],
+      "elapsed": 12.158536416944116
+    },
+    "old_held_account": {
+      "quantity": 1688,
+      "previous_close": 7.47,
+      "position_value": 12609.36,
+      "as_of": "2019-05-10",
+      "portfolio_nav": 211081.62205383583
+    },
+    "missing_anchor_probe": {
+      "date": "2019-05-13",
+      "missing": "real prior close removed in isolated test",
+      "ticker": "000995.SZ",
+      "status": "missing_valuation_anchor",
+      "other_security": "000001.SZ",
+      "other_close": 12.3,
+      "strict": "missing prior suspension valuation"
+    }
+  },
+  "issuer_mark_publication": {
+    "code": "bf4d3cec8d0d2295a81b1607b4f62de574f29d7a",
+    "version": "237b42af5229ef25975ca8768d0b73fe78e5511dc7c83f550284d534f7813ca2",
+    "seconds": 440.7738184998743,
+    "parent_sampled_peak_bytes": 3626398336,
+    "ordinary_strategy": {
+      "code": "bf4d3cec8d0d2295a81b1607b4f62de574f29d7a",
+      "version": "237b42af5229ef25975ca8768d0b73fe78e5511dc7c83f550284d534f7813ca2",
+      "run": "full-market-050-4134fa4eb4ed",
+      "strategy": "seed_stock_selection_rotation",
+      "requested": [
+        "2014-01-02",
+        "2026-11-06"
+      ],
+      "allocation": "published strategy without overrides",
+      "checkpoint_interval_days": 20
+    },
+    "duckdb": "v1.5.4 (Variegata) 08e34c447b",
+    "polars": "1.43.2",
+    "dataset_count": 14,
+    "rows": 67254452,
+    "files": 161,
+    "compared_rows": 564415,
+    "duckdb_driver_peak_bytes": 902189312,
+    "real_held_mark": {
+      "source_ticker": "000995.SZ",
+      "trade_date": "2019-05-13",
+      "knowledge_date": "2019-04-26",
+      "open": 7.47,
+      "high": 7.47,
+      "low": 7.47,
+      "close": 7.47,
+      "pre_close": 7.47,
+      "volume": 0.0,
+      "amount": 0.0,
+      "pct_change": 1.6327,
+      "source_snapshot_id": "snapshot:tushare:stock_daily:sha256:b0af3be23d97438849c09b8323622697aae88928df76939c34c555e98eb1dfd7",
+      "source": "tushare",
+      "instrument_id": 1000410,
+      "adj_factor": 1.686,
+      "adjustment_source_snapshot_id": "snapshot:tushare:adj_factor:sha256:6901ce534a895bcd8e57f01f6636c26ab2a19f1147df1fd252979f1cee5be88c",
+      "valuation_date": "2019-04-25",
+      "is_valuation_only": true,
+      "is_suspended": true,
+      "is_st": null,
+      "list_status": null,
+      "status_source_snapshot_id": "cninfo:issuer-disclosure:sha256:98cf3b67a367d560085065829289bd06f7366b23da2dc3351d6727547afd15e0",
+      "vendor_status_snapshot_id": null,
+      "suspension_alias_ticker": null,
+      "risk_warning_alias_ticker": null,
+      "suspend_timing": null,
+      "limit_up": null,
+      "limit_down": null,
+      "limit_source_snapshot_id": null,
+      "issuer_reference_source_snapshot_id": null,
+      "reference_prior_factor_source_snapshot_id": null,
+      "reference_ex_factor_source_snapshot_id": null,
+      "execution_gap": null
+    },
+    "real_issuer_execution_rows_checked_against_dated_originals": 11170,
+    "distinct_authenticated_notice_pairs_in_execution": 46
   }
 }
