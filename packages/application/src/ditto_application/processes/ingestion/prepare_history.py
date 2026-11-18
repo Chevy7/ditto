@@ -410,10 +410,12 @@ class PrepareCanonicalHistory:
                 etf_reference,
             ),
         )
-        return ordinary_market_transform(
+        validated = ordinary_market_transform(
             rules,
             start_date=request.trading_from,
             participation=participation,
             cash_dividends=provider.cash_dividends,
             share_conversions=provider.share_conversions,
+            retain_stock_conflicts=provider.isolate_active_gaps,
         )(execution)
+        return provider.isolate_execution_conflicts(validated)

@@ -62,6 +62,7 @@ class MarketSnapshot:
     limit_up: float | None = None
     limit_down: float | None = None
     avg_volume_20d: float | None = None
+    execution_gap: str | None = None
 
 
 # ── 标的规则 ──────────────────────────────────────────────────
@@ -99,6 +100,7 @@ class TradingRuleSet:
     max_market_order_quantity: int | None = None
     min_order_quantity: int = 1
     max_daily_buy_quantity: int | None = None
+    share_reform_rule: bool = False
 
 
 @dataclass(frozen=True)

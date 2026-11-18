@@ -5,6 +5,7 @@
 - BacktestBrokerage._process_single_ticket: 处理单个委托单的方法
 """
 
+from dataclasses import replace
 from datetime import datetime
 from unittest.mock import MagicMock
 
@@ -467,6 +468,25 @@ class TestProcessSingleTicket:
         # 成交价应为基准价 + 滑点
         assert result.fill_price == 10.0 + 0.01
         assert result.fee == 5.0
+
+    def test_disputed_price_band_keeps_the_accepted_order_unfilled(self) -> None:
+        brokerage = _make_brokerage(
+            account=Account(
+                cash=CashBook(available=100_000.0, settled=100_000.0, frozen=0.0)
+            )
+        )
+        ticket = brokerage._order_book.submit(_order(instrument_id=1))
+        quote = replace(
+            _market_snapshot(instrument_id=1), execution_gap="unverified_price_limit"
+        )
+        result = brokerage._process_single_ticket(
+            ticket, {InstrumentId(1): quote}, "2026-01-01", datetime(2026, 1, 1, 15, 0)
+        )
+        assert result is None
+        updated = brokerage._order_book.get(ticket.order.client_id)
+        assert updated is not None
+        assert updated.filled_quantity == 0
+        assert updated.order_events[-1].message == "unverified_price_limit"
 
     def test_marks_invalid_on_nofill_without_retry(self) -> None:
         """NoFill 且 can_retry=False 时委托单转为 INVALID."""

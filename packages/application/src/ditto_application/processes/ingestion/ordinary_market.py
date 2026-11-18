@@ -1,13 +1,16 @@
 """Assemble observed ordinary research rules and market inputs (#723)."""
 
+from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cache
 
 import polars as pl
 from ditto_data.services.market_status import effective_list_bound
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.reality.ordinary_equity import (
     CashEquityListing,
+    StockExecutionConflict,
     cash_stock_board,
     ordinary_equity_rules,
     ordinary_execution_fields,
@@ -144,6 +147,31 @@ def build_ordinary_rules(
     )
 
 
+def _price_band_description(rules: InstrumentRules) -> str:
+    definition, trading, _ = rules
+    band = (
+        "无日涨跌幅限制"
+        if trading.price_limit_pct is None
+        else f"涨跌幅 {trading.price_limit_pct:.0%}"
+    )
+    registration = (
+        "2020-08-24" if definition.board_segment == "chinext" else "2023-04-10"
+    )
+    if trading.share_reform_rule:
+        band = (
+            "股改复牌首日无日涨跌幅限制"
+            if trading.price_limit_pct is None
+            else "未股改股票涨跌幅 5%"
+        )
+    elif (
+        trading.price_limit_pct is None
+        and definition.board_segment not in {"star", "beijing"}
+        and (definition.ipo_date or "") < registration
+    ):
+        band = "上市首日申报价格范围"
+    return band
+
+
 def ordinary_rule_description(
     provider: InMemoryRuleProvider, instrument_id: int, day: str
 ) -> str | None:
@@ -156,20 +184,7 @@ def ordinary_rule_description(
     definition, trading, _ = rule
     if definition.ipo_date is not None and day < definition.ipo_date:
         return None
-    band = (
-        "无日涨跌幅限制"
-        if trading.price_limit_pct is None
-        else f"涨跌幅 {trading.price_limit_pct:.0%}"
-    )
-    registration = (
-        "2020-08-24" if definition.board_segment == "chinext" else "2023-04-10"
-    )
-    if (
-        trading.price_limit_pct is None
-        and definition.board_segment not in {"star", "beijing"}
-        and (definition.ipo_date or "") < registration
-    ):
-        band = "上市首日申报价格范围"
+    band = _price_band_description(rule)
     if "market" not in trading.order_types_supported:
         band += " · 不接受市价申报"
     if (
@@ -244,6 +259,34 @@ def attach_ordinary_rule_descriptions(
     )
 
 
+def _require_tushare_units(ordered: pl.DataFrame) -> None:
+    unknown = ordered.filter(pl.col("source").ne_missing("tushare")).head(1)
+    if unknown.height:
+        iid, day = unknown.select("instrument_id", "trade_date").row(0)
+        raise AppBuilderError(f"unknown execution volume/amount units: {iid} {day}")
+
+
+def _dated_rule_lookup(
+    provider: InMemoryRuleProvider,
+) -> Callable[[InstrumentId, str], InstrumentRules]:
+    """Resolve once per effective rule/fee interval within this publication."""
+    change_dates = cache(provider.change_dates)
+
+    @cache
+    def version(iid: InstrumentId, effective: str) -> InstrumentRules | None:
+        return provider.get_rules(effective, [iid]).get(iid)
+
+    def lookup(iid: InstrumentId, day: str) -> InstrumentRules:
+        dates = change_dates(iid)
+        index = bisect_right(dates, day)
+        rules = version(iid, dates[index - 1] if index else day)
+        if rules is None:
+            raise AppBuilderError(f"missing execution rules: {iid} {day}")
+        return rules
+
+    return lookup
+
+
 def ordinary_market_transform(
     provider: InMemoryRuleProvider,
     *,
@@ -251,6 +294,7 @@ def ordinary_market_transform(
     participation: pl.DataFrame | None = None,
     cash_dividends: tuple[Distribution, ...] = (),
     share_conversions: tuple[ShareConversion, ...] = (),
+    retain_stock_conflicts: bool = False,
 ) -> Callable[[pl.DataFrame], pl.DataFrame]:
     """Use real status/limits for stocks and the verified ETF limit formula."""
     dividends = {
@@ -305,21 +349,36 @@ def ordinary_market_transform(
             )
         else:
             ordered = ordered.with_columns(pl.lit(True).alias("_execution_available"))
+        _require_tushare_units(ordered)
+        # Reuse the immutable input columns. Only the three validated market
+        # fields and the Tushare volume/amount unit conversions change.
+        validation = [
+            "instrument_id",
+            "trade_date",
+            "_execution_available",
+            "_previous_adj",
+            "_previous_close",
+            "adj_factor",
+            "volume",
+            "pre_close",
+            "is_st",
+            *derived,
+        ]
+        rules_on = _dated_rule_lookup(provider)
         parts: list[pl.DataFrame] = []
-        # ponytail: bounded scalar domain validation; vectorize only if publication
-        # profiles justify replacing the shared corporate-action and tick rules.
         for batch in ordered.iter_slices(n_rows=50_000):
-            rows = batch.to_dicts()
-            for row in rows:
-                iid = InstrumentId(int(row["instrument_id"]))
-                day = str(row["trade_date"])
-                available = row.pop("_execution_available")
-                if day >= start_date and available:
+            values: dict[str, list[float | bool | None]] = {
+                name: [] for name in derived
+            }
+            reasons: list[str | None] = []
+            columns = [c for c in validation if c in batch.columns]
+            for row in batch.select(columns).iter_rows(named=True):
+                iid, day = InstrumentId(row["instrument_id"]), str(row["trade_date"])
+                reason = None
+                if day >= start_date and row["_execution_available"]:
+                    rules = rules_on(iid, day)
                     conversion = conversions.get((int(iid), day))
                     dividend = dividends.get((int(iid), day))
-                    rules = provider.get_rules(day, [iid]).get(iid)
-                    if rules is None:
-                        raise AppBuilderError(f"missing execution rules: {iid} {day}")
                     try:
                         row.update(
                             ordinary_execution_fields(
@@ -339,17 +398,29 @@ def ordinary_market_transform(
                             )
                         )
                     except ValueError as exc:
-                        raise AppBuilderError(str(exc)) from exc
-                row.pop("_previous_adj")
-                row.pop("_previous_close")
-                if row.get("source") != "tushare":
-                    raise AppBuilderError(
-                        f"unknown execution volume/amount units: {iid} {day}"
-                    )
-                # Tushare daily/fund_daily: volume is lots, amount is CNY thousands.
-                row["volume"] *= 100
-                row["amount"] *= 1000
-            parts.append(pl.DataFrame(rows, schema=output_schema))
-        return pl.concat(parts, how="diagonal_relaxed")
+                        if not retain_stock_conflicts or not isinstance(
+                            exc, StockExecutionConflict
+                        ):
+                            raise AppBuilderError(str(exc)) from exc
+                        reason = exc.reason
+                for name in derived:
+                    values[name].append(row[name])
+                reasons.append(reason)
+            parts.append(
+                batch.select(*output_schema).with_columns(
+                    *(
+                        pl.Series(name, values[name], dtype=dtype)
+                        for name, dtype in derived.items()
+                    ),
+                    *(
+                        [pl.Series("execution_gap", reasons, dtype=pl.String)]
+                        if retain_stock_conflicts
+                        else []
+                    ),
+                    pl.col("volume") * 100,
+                    pl.col("amount") * 1000,
+                )
+            )
+        return pl.concat(parts)
 
     return transform

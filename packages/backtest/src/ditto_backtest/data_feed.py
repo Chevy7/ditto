@@ -211,6 +211,7 @@ def _row_to_snapshot(
         prev_close=float(row.get("prev_close", close)),
         volume=volume,
         amount=amount,
+        execution_gap=row.get("execution_gap"),
         is_suspended=bool(row.get("is_suspended", False)),
         limit_up=(float(row["limit_up"]) if row.get("limit_up") is not None else None),
         limit_down=(
@@ -317,6 +318,13 @@ def _validate_input_rows(frame: pl.DataFrame, expected: list[tuple[int, str]]) -
     relevant = actual.join(
         expected_frame, on=["instrument_id", "trade_date"], how="semi"
     )
+    if (
+        "execution_gap" in relevant.columns
+        and relevant["execution_gap"].is_not_null().any()
+    ):
+        raise ValueError(
+            "required backtest inputs have an unresolved execution conflict"
+        )
     validate_quote_prices(relevant)
     if (
         _SOURCE_SNAPSHOT_ID_COLUMN not in relevant.columns
@@ -367,9 +375,14 @@ class ProviderBackedDataFeed:
         self._history_gaps = (
             self.participation.filter(
                 pl.col("execution_gap").is_in(
-                    ["missing_quote", "invalid_quote", "missing_quote_factor"]
+                    [
+                        "missing_quote",
+                        "invalid_quote",
+                        "missing_quote_factor",
+                        "unverified_corporate_action",
+                    ]
                 )
-            ).select("instrument_id", "trade_date")
+            ).select("instrument_id", "trade_date", "execution_gap")
             if self.participation is not None
             and "execution_gap" in self.participation.columns
             else None
@@ -387,27 +400,50 @@ class ProviderBackedDataFeed:
         self._trading_days_cache: list[str] | None = None
         self._source_snapshot_ids_cache: dict[InstrumentId, str] | None = None
 
-    def incomplete_history(self, history: pl.DataFrame, cutoff: str) -> list[int]:
-        """Find windows with a missing observation known at the cutoff."""
+    def incomplete_history(
+        self, history: pl.DataFrame, cutoff: str, candidates: list[InstrumentId]
+    ) -> dict[int, str]:
+        """Explain each excluded window using only sessions preceding the cutoff."""
+        unavailable: dict[int, str] = (
+            dict.fromkeys(
+                set(candidates).difference(history["instrument_id"].unique()),
+                "回看窗口缺报价",
+            )
+            if self.rank_available
+            else {}
+        )
         if self._history_gaps is None:
-            return []
+            return unavailable
         windows = history.group_by("instrument_id").agg(
             pl.col("trade_date").min().cast(pl.String).alias("first")
         )
-        return (
+        affected = (
             self._history_gaps.filter(pl.col("trade_date") < cutoff)
             .join(windows, on="instrument_id", how="inner")
-            .filter(pl.col("trade_date") >= pl.col("first"))["instrument_id"]
-            .unique()
-            .to_list()
+            .filter(pl.col("trade_date") >= pl.col("first"))
+            .group_by("instrument_id")
+            .agg(
+                (pl.col("execution_gap") == "unverified_corporate_action")
+                .any()
+                .alias("action")
+            )
         )
+        return unavailable | {
+            iid: "回看窗口公司行为未核实" if action else "回看窗口缺报价"
+            for iid, action in affected.iter_rows()
+        }
+
+    @property
+    def rank_available(self) -> bool:
+        """Whether this run admits a partial decision cross-section."""
+        return self._requirements is not None and self._requirements.rank_available
 
     def record_factor_coverage(
         self,
         day: str,
         signals: pl.DataFrame,
         factor_names: dict[str, str],
-        incomplete: set[int],
+        incomplete: dict[int, str],
     ) -> None:
         """Record the observed decision cross-section before selection."""
         missing = signals.filter(pl.col("signal_value").is_null())
@@ -418,9 +454,7 @@ class ProviderBackedDataFeed:
                 (
                     day,
                     row["instrument_id"],
-                    "回看窗口缺报价"
-                    if row["instrument_id"] in incomplete
-                    else ", ".join(names),
+                    incomplete.get(row["instrument_id"], ", ".join(names)),
                 )
             )
 
@@ -673,9 +707,9 @@ class ProviderBackedDataFeed:
             if "execution_gap" in daily.columns:
                 unavailable_marks = frozenset(
                     InstrumentId(int(iid))
-                    for iid in daily.filter(pl.col("execution_gap").is_not_null())[
-                        "instrument_id"
-                    ]
+                    for iid in daily.filter(
+                        pl.col("execution_gap") != "unverified_price_limit"
+                    )["instrument_id"]
                 )
             selected = (
                 pl.col("factor_candidate")
@@ -779,7 +813,12 @@ class ProviderBackedDataFeed:
                 )
         else:
             df = self._load_bars()
-        if self._requirements is not None and df.is_empty() and lookback_days > 0:
+        if (
+            self._requirements is not None
+            and df.is_empty()
+            and lookback_days > 0
+            and not self.rank_available
+        ):
             raise ValueError(
                 f"missing visible history before {as_of_date}: {instrument_ids}"
             )
@@ -807,7 +846,7 @@ class ProviderBackedDataFeed:
                 for iid in instrument_ids
                 if counts.get(int(iid), 0) < lookback_days
             }
-            if missing:
+            if missing and not self.rank_available:
                 raise ValueError(
                     f"insufficient warmup before {as_of_date}, "
                     + f"require {lookback_days}: "
@@ -828,6 +867,8 @@ class ProviderBackedDataFeed:
             self._record_consumed_inputs(
                 result, kind=f"qfq-history:{lookback_days}", cutoff=as_of_date
             )
+            if missing:
+                result = result.filter(~pl.col("instrument_id").is_in(list(missing)))
         return result
 
     def _record_consumed_inputs(

@@ -241,7 +241,7 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
                 ctx.time_context.trade_date,
                 pl.DataFrame(schema={"signal_value": pl.Float64}),
                 {},
-                set(),
+                {},
             )
             return replace(bundle, decision_data_unavailable=True)
         return bundle
@@ -253,7 +253,29 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
         lookback_days,
     )
     if history_df.is_empty():
-        raise AppProcessError("factor history is empty at the knowledge cutoff")
+        if (
+            not isinstance(data_feed, ProviderBackedDataFeed)
+            or not data_feed.rank_available
+        ):
+            raise AppProcessError("factor history is empty at the knowledge cutoff")
+        signals = instruments.with_columns(
+            pl.lit(None, dtype=pl.Float64).alias("signal_value")
+        )
+        data_feed.record_factor_coverage(
+            ctx.time_context.trade_date,
+            signals,
+            {},
+            dict.fromkeys(instrument_ids, "回看窗口缺报价"),
+        )
+        empty = build_input_bundle(
+            ctx.time_context.trade_date, strategy_id, run_id, {}, slice_.benchmark_close
+        )
+        return replace(
+            empty,
+            instruments=instruments,
+            signal_values=signals,
+            decision_data_unavailable=True,
+        )
     # Execution-day quotes are realized outcomes, not decision-time inputs.
     # Keep the history's adjusted prices separate from raw brokerage prices.
     market_data = history_df.select(
@@ -297,17 +319,15 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
         trade_date=ctx.time_context.trade_date,
     )
 
-    incomplete: set[int] = (
-        set(
-            data_feed.incomplete_history(
-                history_df, ctx.time_context.knowledge_date.isoformat()
-            )
+    incomplete = (
+        data_feed.incomplete_history(
+            history_df, ctx.time_context.knowledge_date.isoformat(), instrument_ids
         )
         if isinstance(data_feed, ProviderBackedDataFeed)
-        else set()
+        else {}
     )
     scoring_data = (
-        market_data.filter(~pl.col("instrument_id").is_in(incomplete))
+        market_data.filter(~pl.col("instrument_id").is_in(list(incomplete)))
         if incomplete
         else market_data
     )

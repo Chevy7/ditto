@@ -26,7 +26,9 @@ class _Provider(_StubProvider):
         return self._bars_df.filter(pl.col("instrument_id").is_in(ids))
 
 
-def _feed(missing: tuple[int, str] | None = None) -> ProviderBackedDataFeed:
+def _feed(
+    missing: tuple[int, str] | None = None, *, rank_available: bool = False
+) -> ProviderBackedDataFeed:
     rows = [
         {
             "instrument_id": iid,
@@ -56,7 +58,10 @@ def _feed(missing: tuple[int, str] | None = None) -> ProviderBackedDataFeed:
         benchmark_id=InstrumentId(3_000_001),
         snapshot_providers=SnapshotProviders(
             requirements=FeedInputRequirements(
-                start_date=DATES[2], warmup_days=2, benchmark_ticker="000300.SH"
+                start_date=DATES[2],
+                warmup_days=2,
+                benchmark_ticker="000300.SH",
+                rank_available=rank_available,
             )
         ),
     )
@@ -76,6 +81,17 @@ def test_catalog_feed_loads_benchmark_separately_without_trading_it() -> None:
     slice_ = feed.get_slice(DATES[2])
     assert slice_.benchmark_close == 4.0
     assert set(slice_.bars) == {2_000_001, 2_000_002}
+
+
+def test_rank_available_uses_only_complete_windows_at_the_cutoff() -> None:
+    missing = (2_000_001, DATES[0])
+    ids = [InstrumentId(2_000_001), InstrumentId(2_000_002)]
+    feed = _feed(missing, rank_available=True)
+    assert feed.get_history(ids, DATES[2], 2)["instrument_id"].to_list() == [ids[1]] * 2
+    assert feed.get_history(ids[:1], DATES[2], 2).is_empty()
+    assert set(feed.get_history(ids, DATES[3], 2)["instrument_id"]) == set(ids)
+    with pytest.raises(ValueError, match="insufficient warmup"):
+        _feed(missing).get_history(ids, DATES[2], 2)
 
 
 @pytest.mark.parametrize("input_kind", ["benchmark", "history"])

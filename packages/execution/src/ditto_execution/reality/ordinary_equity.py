@@ -33,6 +33,7 @@ __all__ = [
     "RULES_EFFECTIVE_FROM",
     "RULES_OBSERVED_AT",
     "CashEquityListing",
+    "StockExecutionConflict",
     "cash_stock_board",
     "is_mainboard_stock",
     "ordinary_equity_rules",
@@ -335,7 +336,50 @@ def stock_trading_history(
                 else ("09:15-09:25",),
             )
         )
-    return _risk_warning_history(listing, history, risk_warning or {})
+    dated = _risk_warning_history(listing, history, risk_warning or {})
+    return _share_reform_history(listing, dated, end)
+
+
+def _share_reform_history(
+    listing: CashEquityListing, history: tuple[_TradingRuleSet, ...], end: str
+) -> tuple[_TradingRuleSet, ...]:
+    # Issuer-announced last S-share regime and first two post-reform sessions.
+    # Evidence: local-050-baseline/vendor-anomalies-research.md.
+    reforms = {
+        ("SSE", "600182"): None,
+        ("SSE", "600733"): ("2018-09-27", "2018-09-28"),
+        ("SSE", "600610"): ("2014-11-25", "2014-11-26"),
+        ("SZSE", "000670"): ("2014-07-15", "2014-07-16"),
+    }
+    identity = listing.exchange, listing.ticker
+    if identity not in reforms:
+        return history
+    reform = reforms[identity]
+    changes = {rule.as_of_date: rule for rule in history}
+    base = history[0]
+    result: list[_TradingRuleSet] = []
+    for day in sorted(changes.keys() | set(reform or ())):
+        if day > end:
+            break
+        base = changes.get(day, base)
+        if reform and day >= reform[1]:
+            result.append(replace(base, as_of_date=day))
+            continue
+        resuming = reform is not None and day == reform[0]
+        result.append(
+            replace(
+                base,
+                as_of_date=day,
+                share_reform_rule=True,
+                price_limit_pct=None if resuming else 0.05,
+                order_types_supported=tuple(
+                    kind
+                    for kind in base.order_types_supported
+                    if not resuming or kind != "market"
+                ),
+            )
+        )
+    return tuple(result)
 
 
 def _risk_warning_history(
@@ -626,6 +670,14 @@ def _conversion_factor_matches(
     return abs(current - previous * conversion_ratio) <= tolerance
 
 
+class StockExecutionConflict(ValueError):
+    """A single stock session where retained execution facts contradict each other."""
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
 def ordinary_execution_fields(
     row: Mapping[str, object],
     rules: _InstrumentRules,
@@ -675,8 +727,11 @@ def ordinary_execution_fields(
             )
         )
     ):
-        raise ValueError(
-            f"corporate action requires cash/share accounting: {iid} {day}"
+        message = f"corporate action requires cash/share accounting: {iid} {day}"
+        raise (
+            StockExecutionConflict("unverified_corporate_action", message)
+            if definition.asset_class == "stock"
+            else ValueError(message)
         )
     if definition.asset_class == "stock":
         return _stock_execution_fields(row, rules)
@@ -746,9 +801,17 @@ def _stock_execution_fields(
     beijing_exempt = (
         definition.board_segment == "beijing" and rule.price_limit_pct is None
     )
-    if row["is_st"] and not beijing_exempt and rule.price_limit_pct != expected_st_band:
+    if (
+        row["is_st"]
+        and not (beijing_exempt or rule.share_reform_rule)
+        and rule.price_limit_pct != expected_st_band
+    ):
         raise ValueError(f"unverified risk-warning rule/status: {iid} {day}")
-    if row["is_suspended"] or beijing_exempt:
+    if (
+        row["is_suspended"]
+        or beijing_exempt
+        or (rule.share_reform_rule and rule.price_limit_pct is None)
+    ):
         return {"limit_up": None, "limit_down": None}
     registration = _registration_date(definition.board_segment)
     if rule.price_limit_pct is None and (definition.ipo_date or "") >= registration:
@@ -774,8 +837,9 @@ def _stock_execution_fields(
             )
         expected = max(definition.tick_size, expected)
         if row.get(name) != expected:
-            raise ValueError(
-                f"stock price band disagrees with dated rule: {iid} {day} {name}"
+            raise StockExecutionConflict(
+                "unverified_price_limit",
+                f"stock price band disagrees with dated rule: {iid} {day} {name}",
             )
     return {}
 

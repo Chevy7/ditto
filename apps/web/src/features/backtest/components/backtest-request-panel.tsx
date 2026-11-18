@@ -16,6 +16,8 @@ const executionGaps: Record<string, string> = {
 	missing_valuation_factor: "停牌估值缺当日原生因子",
 	invalid_quote: "供应商报价异常，已隔离",
 	missing_quote_factor: "行情缺当日原生复权因子",
+	unverified_corporate_action: "公司行为与原生复权不一致，持仓估值待核实",
+	unverified_price_limit: "供应商限价与交易规则冲突，当日只估值",
 };
 
 const participationReasons: Readonly<Record<string, string>> = {

@@ -1,0 +1,149 @@
+{
+  "code": "e4c7a665335b1e9c9827ee0b469dc3b4ef9d9b47",
+  "request": {
+    "code": "e4c7a665335b1e9c9827ee0b469dc3b4ef9d9b47",
+    "request": {
+      "universe": "csi_a_share",
+      "asset_class": "stock",
+      "start": "2013-01-01",
+      "end": "2026-11-06",
+      "trading_from": "2014-01-01",
+      "include_fundamentals": false,
+      "include_classification": false,
+      "benchmark": null,
+      "restricted_suspension_valuation": true
+    },
+    "cache": "OS cache uncontrolled",
+    "profiled": false,
+    "error": "AppBuilderError: corporate action requires cash/share accounting: 1000001 2024-06-25",
+    "elapsed_s": 565.4635755829513,
+    "max_rss_bytes": 7783579648,
+    "os_inblock": 0,
+    "os_oublock": 0
+  },
+  "scope": "execution validation for admitted listed pure A stocks, first conflict per instrument and open session",
+  "listed_stock_identities": 5846,
+  "rule_build_errors": 0,
+  "evaluated_execution_rows": 12720503,
+  "distinct_affected_securities": 4650,
+  "observations": {
+    "corporate action requires cash/share accounting": {
+      "security_days": 12902,
+      "instruments": 4610,
+      "top_dates": [
+        [
+          "2018-08-28",
+          3133
+        ],
+        [
+          "2018-08-16",
+          3122
+        ],
+        [
+          "2022-06-30",
+          1295
+        ],
+        [
+          "2023-06-01",
+          930
+        ],
+        [
+          "2024-06-25",
+          725
+        ],
+        [
+          "2024-05-15",
+          503
+        ]
+      ],
+      "top_securities": [
+        [
+          "601360.SH",
+          15
+        ],
+        [
+          "001872.SZ",
+          14
+        ],
+        [
+          "000672.SZ",
+          14
+        ],
+        [
+          "002322.SZ",
+          13
+        ],
+        [
+          "001914.SZ",
+          11
+        ],
+        [
+          "002020.SZ",
+          11
+        ]
+      ]
+    },
+    "stock price band disagrees with dated rule": {
+      "security_days": 3290,
+      "instruments": 305,
+      "top_dates": [
+        [
+          "2014-11-21",
+          42
+        ],
+        [
+          "2019-10-28",
+          35
+        ],
+        [
+          "2014-12-12",
+          28
+        ],
+        [
+          "2014-12-26",
+          22
+        ],
+        [
+          "2014-11-14",
+          21
+        ],
+        [
+          "2014-12-19",
+          10
+        ]
+      ],
+      "top_securities": [
+        [
+          "600182.SH",
+          2272
+        ],
+        [
+          "600733.SH",
+          656
+        ],
+        [
+          "600610.SH",
+          17
+        ],
+        [
+          "000670.SZ",
+          5
+        ],
+        [
+          "600179.SH",
+          3
+        ],
+        [
+          "600871.SH",
+          3
+        ]
+      ]
+    }
+  },
+  "unchanged_reference_no_distribution_native_delta_at_most_0_001": {
+    "security_days": 10977,
+    "positive_turnover_not_suspended": 10764,
+    "suspended": 213
+  },
+  "diagnostic_rows_sha256": "44ffe407152f3725ca867de74da277657d637cbcafd307a1c10f2f9237d36af4"
+}

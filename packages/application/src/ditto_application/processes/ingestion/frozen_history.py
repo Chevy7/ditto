@@ -2072,6 +2072,27 @@ class FrozenHistoryProvider:
                 + missing.head(5).write_json()
             )
 
+    def isolate_execution_conflicts(self, validated: pl.DataFrame) -> pl.DataFrame:
+        """Retain a real closing mark when only the price bounds are disputed."""
+        if "execution_gap" not in validated.columns:
+            return validated
+        disputed = validated.filter(pl.col("execution_gap").is_not_null())
+        if disputed.is_empty():
+            return validated.drop("execution_gap")
+        for (reason,), group in disputed.partition_by(
+            "execution_gap", as_dict=True
+        ).items():
+            self._record_execution_gaps(group, str(reason))
+        return validated.filter(
+            pl.col("execution_gap").ne_missing("unverified_corporate_action")
+        ).with_columns(
+            pl.when(pl.col("execution_gap") == "unverified_price_limit")
+            .then(None)
+            .otherwise(column)
+            .alias(column)
+            for column in ("limit_up", "limit_down")
+        )
+
     def _record_execution_gaps(self, frame: pl.DataFrame, reason: str) -> None:
         """Record the observed absence separately from prices, fills and halt facts."""
         keys = ["instrument_id", "trade_date"]
@@ -2082,11 +2103,12 @@ class FrozenHistoryProvider:
             previous = None
         if frame.is_empty():
             return
-        dataset = (
-            "adj_factor"
-            if reason in {"missing_valuation_factor", "missing_quote_factor"}
-            else "stock_daily"
-        )
+        dataset = {
+            "missing_valuation_factor": "adj_factor",
+            "missing_quote_factor": "adj_factor",
+            "unverified_corporate_action": "adj_factor",
+            "unverified_price_limit": "stock_limit",
+        }.get(reason, "stock_daily")
         roster = {
             int(str(row["instrument_id"])): str(row["source_ticker"])
             for row in self.roster
@@ -2102,13 +2124,20 @@ class FrozenHistoryProvider:
             pl.lit(self._source).alias("source"),
             pl.lit(reason).alias("execution_gap"),
         )
-        snapshots = self._dataset_candidates(
-            dataset,
-            self._ticker_ids,
-            start=str(rows["trade_date"].min()),
-            end=str(rows["trade_date"].max()),
-        )
-        rows = resolve_frozen_snapshot_rows(rows, snapshots)
+        observed = {
+            "unverified_corporate_action": "adjustment_source_snapshot_id",
+            "unverified_price_limit": "limit_source_snapshot_id",
+        }.get(reason)
+        if observed is not None:
+            rows = rows.with_columns(frame[observed].alias("source_snapshot_id"))
+        else:
+            snapshots = self._dataset_candidates(
+                dataset,
+                self._ticker_ids,
+                start=str(rows["trade_date"].min()),
+                end=str(rows["trade_date"].max()),
+            )
+            rows = resolve_frozen_snapshot_rows(rows, snapshots)
         verified = {row["snapshot_id"] for row in self.sources if row["verified"]}
         invalid = rows.filter(
             ~pl.col("source_snapshot_id").is_in(verified).fill_null(False)

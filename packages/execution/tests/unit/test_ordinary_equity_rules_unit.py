@@ -392,6 +392,53 @@ def test_st_rules_follow_actual_status_and_dated_market_changes(exchange, ticker
         )
 
 
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("ticker", "expected"),
+    [
+        ("600182", [0.05, 0.05, 0.05, 0.05]),
+        ("600733", [0.05, None, 0.10, 0.10]),
+        ("600000", [0.10, 0.10, 0.10, 0.10]),
+    ],
+)
+def test_unreformed_shares_and_first_day_after_reform(ticker, expected):
+    days = ["2018-09-26", "2018-09-27", "2018-09-28", "2026-07-06"]
+    history = stock_rule_history(
+        CashEquityListing(InstrumentId(1), ticker, "stock", "SSE", "1999-01-04", None),
+        commission_rate=0.0003,
+        start=days[0],
+        end=days[-1],
+        trading_days=[
+            "2018-09-17",
+            "2018-09-18",
+            "2018-09-19",
+            "2018-09-20",
+            "2018-09-21",
+            *days,
+        ],
+        risk_warning=dict.fromkeys(days, False),
+    )
+    for day, band in zip(days, expected, strict=True):
+        rules = max(
+            (r for r in history if r[1].as_of_date <= day),
+            key=lambda r: r[1].as_of_date,
+        )
+        assert rules[1].price_limit_pct == band
+        assert rules[1].max_daily_buy_quantity is None
+        if band is None:
+            row = {
+                "trade_date": day,
+                "is_st": False,
+                "is_suspended": False,
+                "limit_up": 16.56,
+                "limit_down": 13.54,
+            }
+            assert ordinary_execution_fields(row, rules, start_date=days[0]) == {
+                "limit_up": None,
+                "limit_down": None,
+            }
+
+
 def test_beijing_transfer_ipo_delisting_price_protection_and_dated_costs():
     from ditto_execution.orders.ids import ClientOrderId
     from ditto_execution.orders.model import Order

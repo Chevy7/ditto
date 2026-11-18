@@ -344,15 +344,19 @@ class BacktestBrokerage:
             if ticket.filled_quantity == 0
             else None
         )
-        reason = reason or daily_buy_rejection(
-            remaining_order,
-            trading_rule,
-            bought_quantity=position.quantity
-            - position.available_quantity
-            - self._account.get_view().dividends.unlisted_shares(iid)
-            if position
-            else 0,
-            pending_quantity=0,
+        reason = (
+            market.execution_gap
+            or reason
+            or daily_buy_rejection(
+                remaining_order,
+                trading_rule,
+                bought_quantity=position.quantity
+                - position.available_quantity
+                - self._account.get_view().dividends.unlisted_shares(iid)
+                if position
+                else 0,
+                pending_quantity=0,
+            )
         )
         outcome = (
             NoFill(reason=reason, can_retry=False)

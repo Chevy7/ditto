@@ -191,27 +191,51 @@ def _frames():
     }
 
 
-@pytest.mark.integration
-@pytest.mark.pit
-@pytest.mark.parametrize("invalid_price", [False, True])
-def test_gap_isolated_to_held_account_and_its_actual_decision_window(
-    tmp_path, invalid_price
-):
-    from ditto_application.exceptions import AppProcessError
-
-    gap_day = date(2014, 10, 15)
+def _frames_with_execution_conflict(gap_day, reason):
     frames = _frames()
     raw = frames["stock_daily"]
-    frames["stock_daily"] = (
-        raw.with_columns(
+    if reason == "invalid_quote":
+        frames["stock_daily"] = raw.with_columns(
             pl.when(pl.col("trade_date") == gap_day)
             .then(float("nan"))
             .otherwise(pl.col("close"))
             .alias("close")
         )
-        if invalid_price
-        else raw.filter(pl.col("trade_date") != gap_day)
-    )
+    elif reason == "missing_quote":
+        frames["stock_daily"] = raw.filter(pl.col("trade_date") != gap_day)
+    elif reason == "unverified_price_limit":
+        frames["stock_limit"] = frames["stock_limit"].with_columns(
+            pl.when(pl.col("trade_date") == gap_day)
+            .then(12.0)
+            .otherwise("up_limit")
+            .alias("up_limit")
+        )
+    else:
+        frames["adj_factor"] = frames["adj_factor"].with_columns(
+            pl.when(pl.col("trade_date") >= gap_day)
+            .then(1.5)
+            .otherwise("adj_factor")
+            .alias("adj_factor")
+        )
+    return frames
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "missing_quote",
+        "invalid_quote",
+        "unverified_corporate_action",
+        "unverified_price_limit",
+    ],
+)
+def test_gap_isolated_to_held_account_and_its_actual_decision_window(tmp_path, reason):
+    from ditto_application.exceptions import AppProcessError
+
+    gap_day = date(2014, 10, 15)
+    frames = _frames_with_execution_conflict(gap_day, reason)
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     try:
         canonical = CanonicalDataService(tmp_path / "canonical")
@@ -238,18 +262,22 @@ def test_gap_isolated_to_held_account_and_its_actual_decision_window(
         )
         bound = canonical.bind(version)
         gaps = canonical.read(bound, "execution_gaps")
-        assert gaps.select("trade_date", "execution_gap").rows() == [
-            (gap_day, "invalid_quote" if invalid_price else "missing_quote")
-        ]
+        assert gaps.select("trade_date", "execution_gap").rows() == [(gap_day, reason)]
         assert (
             gaps["source_snapshot_id"].item()
             in bound.manifest.inputs.source_observations
         )
-        assert (
-            canonical.read(bound, "stock_execution")
-            .filter(pl.col("trade_date") == gap_day)
-            .is_empty()
+        disputed = canonical.read(bound, "stock_execution").filter(
+            pl.col("trade_date") == gap_day
         )
+        if reason == "unverified_price_limit":
+            assert disputed.select("close", "volume", "execution_gap").row(0) == (
+                10.0,
+                100_000_000.0,
+                reason,
+            )
+        else:
+            assert disputed.is_empty()
         writer = SQLiteStrategyArtifactWriter(pool)
         writer.init_schema()
         artifacts = StrategyArtifactService(SQLiteStrategyArtifactReader(pool), writer)
@@ -313,7 +341,7 @@ def test_gap_isolated_to_held_account_and_its_actual_decision_window(
                     evidence_layout=layout,
                 ),
             )
-            if hold:
+            if hold and reason != "unverified_price_limit":
                 with pytest.raises(AppProcessError, match=r"2014-10-15.*2014-10-14"):
                     service.run()
                 assert (
@@ -328,14 +356,19 @@ def test_gap_isolated_to_held_account_and_its_actual_decision_window(
                 assert report["period"] == {"start": "2014-10-13", "end": "2014-10-14"}
             else:
                 report = service.run()
-                assert not report.fill_log
+                if hold:
+                    assert report.fill_log
+                else:
+                    assert not report.fill_log
                 assert report.nav_series[-1][0] == "2014-10-20"
-                _assert_gap_decisions(artifacts, run_id)
+                _assert_gap_decisions(artifacts, run_id, reason)
     finally:
         pool.close()
 
 
-def _assert_gap_decisions(artifacts: StrategyArtifactService, run_id: str) -> None:
+def _assert_gap_decisions(
+    artifacts: StrategyArtifactService, run_id: str, reason: str
+) -> None:
     from ditto_application.artifact_evidence import (
         participation_page,
         participation_summary,
@@ -347,7 +380,18 @@ def _assert_gap_decisions(artifacts: StrategyArtifactService, run_id: str) -> No
     assert isinstance(identity, str)
     for day, expected in (
         ("2014-10-15", (1, 1, None)),
-        ("2014-10-17", (1, 0, "回看窗口缺报价")),
+        (
+            "2014-10-17",
+            (1, 1, None)
+            if reason == "unverified_price_limit"
+            else (
+                1,
+                0,
+                "回看窗口公司行为未核实"
+                if reason == "unverified_corporate_action"
+                else "回看窗口缺报价",
+            ),
+        ),
         ("2014-10-20", (1, 1, None)),
     ):
         page = participation_page(record, identity=identity, trade_date=day)
@@ -638,11 +682,13 @@ def _assert_bad_execution_preserves_current(
     )
     assert execution["volume"].unique().to_list() == [100_000_000.0]
     assert execution["amount"].unique().to_list() == [10_000_000_000.0]
-    bad_limits = _frames()["stock_limit"].with_columns(pl.lit(12.0).alias("up_limit"))
-    _retain(
-        client, root, {"stock_limit": bad_limits}, receipt=_RECEIPT + timedelta(days=1)
+    bad_status = _frames()["stock_status"].with_columns(
+        pl.lit("D").alias("list_status")
     )
-    with pytest.raises(AppBuilderError, match="stock price band disagrees"):
+    _retain(
+        client, root, {"stock_status": bad_status}, receipt=_RECEIPT + timedelta(days=1)
+    )
+    with pytest.raises(AppBuilderError, match="unsupported stock lifecycle state"):
         prepare.run(request)
     assert canonical.bind(scope_key="cn_stock").version_id == version_id
 
