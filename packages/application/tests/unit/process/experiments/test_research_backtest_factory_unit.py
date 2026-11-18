@@ -2790,6 +2790,15 @@ def test_existing_runner_rejects_cash_float_subclass_after_official_build(
     )
 
 
+def test_strict_research_factory_rejects_ordinary_fractional_allocation():
+    def mutate(build):
+        build.graph.components.account._floor_fractional_shares = True
+
+    _assert_post_build_mutation_rejected(
+        mutate, reason="constructed_brokerage_account_drift"
+    )
+
+
 @pytest.mark.parametrize("field_name", ["_dividends", "_dividend_day_open"])
 def test_existing_runner_rejects_unattested_dividend_state(field_name):
     from ditto_portfolio.accounting.dividends import DividendBook

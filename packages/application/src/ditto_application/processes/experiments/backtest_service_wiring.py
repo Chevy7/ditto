@@ -558,7 +558,14 @@ def _require_component_state_shapes(
         ),
         (
             components.account,
-            {"_positions", "_cash", "_event_bus", "_dividends", "_dividend_day_open"},
+            {
+                "_positions",
+                "_cash",
+                "_event_bus",
+                "_dividends",
+                "_dividend_day_open",
+                "_floor_fractional_shares",
+            },
             "constructed_brokerage_account_drift",
         ),
         (
@@ -766,6 +773,7 @@ def _require_pristine_account_and_orders(
         or account_state.get("_event_bus") is not None
         or not has_exact_runtime_value(account_state.get("_dividends"), DividendBook())
         or account_state.get("_dividend_day_open") is not None
+        or account_state.get("_floor_fractional_shares") is not False
         or not has_exact_runtime_value(components.cash, expected_cash)
     ):
         raise _error("constructed_brokerage_account_drift")
