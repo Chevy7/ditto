@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
+from itertools import groupby
 from typing import Literal, cast
 from uuid import uuid4
 
@@ -118,6 +119,7 @@ class PrepareCanonicalHistory:
                 request.restricted_suspension_valuation
             )
             aliases = self._select_identity(provider, request)
+            self._bind_disclosure_codes(provider, request, aliases)
             identity = hashlib.sha256(
                 orjson.dumps(
                     {
@@ -212,6 +214,60 @@ class PrepareCanonicalHistory:
             [int(str(row["instrument_id"])) for row in provider.roster],
             source="tushare",
         )
+
+    def _bind_disclosure_codes(
+        self,
+        provider: FrozenHistoryProvider,
+        request: HistoryPreparationRequest,
+        aliases: list[tuple[str, int, bool]],
+    ) -> None:
+        """Bind disclosures to the code effective when the issuer published them."""
+        if request.asset_class != "stock":
+            return
+        source, cutoff = provider.source, provider.frozen_at.isoformat()
+        retired = self._metadata.instrument.retired_ticker_instruments(
+            source=source, cutoff=cutoff
+        )
+        listed = {
+            int(str(r["instrument_id"])): str(r["list_date"]) for r in provider.roster
+        }
+        allowed = {(iid, code) for code, iid, _ in aliases}
+        for iid in sorted(listed.keys() & set(retired)):
+            days = (
+                pl.date_range(
+                    date.fromisoformat(listed[iid]),
+                    date.fromisoformat(request.end),
+                    eager=True,
+                )
+                .cast(pl.String)
+                .to_list()
+            )
+            resolved = self._metadata.instrument.get_source_tickers(
+                iid, source=source, asofs=days, cutoff=cutoff
+            )
+            for code, segment in groupby(days, key=resolved.get):
+                period = list(segment)
+                if code is not None and (iid, code) in allowed:
+                    provider.disclosure_code_periods.append(
+                        (
+                            iid,
+                            code,
+                            period[0],
+                            None if period[-1] == request.end else period[-1],
+                        )
+                    )
+            if not any(row[0] == iid for row in provider.disclosure_code_periods):
+                raise AppBuilderError(f"no verified disclosure code periods for {iid}")
+        if provider.disclosure_code_periods:
+            provider.sample_pool["disclosure_code_periods"] = [
+                {
+                    "instrument_id": iid,
+                    "source_ticker": code,
+                    "start": start,
+                    "end": end,
+                }
+                for iid, code, start, end in provider.disclosure_code_periods
+            ]
 
     @staticmethod
     def _execution_scope(

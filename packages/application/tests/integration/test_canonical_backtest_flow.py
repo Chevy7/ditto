@@ -1478,3 +1478,103 @@ def test_formal_preparation_publishes_issuer_lookback_proof_without_prices(
         assert catalog.bind(scope_key="cn_stock").version_id == version
     finally:
         pool.close()
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_disclosures_follow_dated_code_through_rename(tmp_path):
+    old, new, iid = "000001.SZ", "001872.SZ", 1000001
+    change = date(2014, 10, 15)
+    frames = _frames()
+
+    def report(symbol, day, profit):
+        return {
+            "source_ticker": symbol,
+            "report_date": date(2014, 6, 30),
+            "knowledge_date": day,
+            "net_profit": profit,
+            "revenue": 100.0,
+            "eps": profit,
+        }
+
+    frames["income_statement"] = pl.DataFrame(
+        [
+            report(old, date(2014, 10, 13), 1.0),
+            report(new, date(2014, 10, 13), 999.0),
+            report(old, change, 999.0),
+            report(new, change, 2.0),
+        ]
+    )
+    frames["balance_sheet"] = frames["income_statement"].select(
+        "source_ticker",
+        "report_date",
+        "knowledge_date",
+        pl.lit(10.0).alias("net_assets"),
+    )
+    dividend = _frames_with_execution_conflict(
+        date(2014, 10, 17), "unverified_corporate_action"
+    )["dividend"].with_columns(
+        pl.lit(new).alias("source_ticker"),
+        pl.lit(change).alias("knowledge_date"),
+        pl.lit(change).alias("implementation_date"),
+        pl.lit(date(2014, 10, 16)).alias("record_date"),
+        pl.lit(date(2014, 10, 20)).alias("pay_date"),
+    )
+    frames["dividend"] = pl.concat([frames["dividend"], dividend])
+    for name in ("stock_daily", "stock_status", "stock_limit", "adj_factor"):
+        frames[name] = frames[name].with_columns(
+            pl.when(pl.col("trade_date") >= change)
+            .then(pl.lit(new))
+            .otherwise("source_ticker")
+            .alias("source_ticker")
+        )
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        metadata = make_metadata("stock")
+        metadata.universe.get_constituent_history.return_value = [
+            {"instrument_id": iid, "effective_from": "2010-01-01", "effective_to": None}
+        ]
+        metadata.instrument.get_ticker_aliases.return_value = [
+            (old, iid, False),
+            (new, iid, True),
+        ]
+        metadata.instrument.retired_ticker_instruments.return_value = {iid}
+        metadata.instrument.get_source_tickers.side_effect = (
+            lambda instrument_id, *, source, asofs, cutoff: {
+                d: new if d >= change.isoformat() else old for d in asofs
+            }
+        )
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        prepare = PrepareCanonicalHistory(
+            metadata,
+            _retain(SQLiteClient(pool), tmp_path, frames),
+            canonical,
+            DataSourceSettings(),
+            FreezeScratchLayout(tmp_path / "scratch"),
+            ResearchExecutionSettings(
+                code_version="a" * 40, environment_lock_hash="b" * 64
+            ),
+        )
+        bound = canonical.bind(
+            prepare.run(
+                HistoryPreparationRequest(
+                    "cn_stock",
+                    "stock",
+                    "2014-09-01",
+                    "2014-10-24",
+                    "2014-10-13",
+                    include_fundamentals=True,
+                )
+            )
+        )
+        assert canonical.read(bound, "income_statement").sort("knowledge_date").select(
+            "source_ticker", "net_profit"
+        ).rows() == [(old, 1.0), (new, 2.0)]
+        dividends = bound.manifest.inputs.context["cash_dividends"]
+        assert isinstance(dividends, list)
+        assert len(dividends) == 1
+        event = dividends[0]
+        assert isinstance(event, dict)
+        assert (event["source_ticker"], event["ex_date"]) == (new, "2014-10-17")
+    finally:
+        pool.close()

@@ -682,6 +682,12 @@ class InstrumentService:
             instrument_id, source=source, asofs=asofs, cutoff=cutoff
         )
 
+    def retired_ticker_instruments(self, *, source: str, cutoff: str) -> set[int]:
+        """Return instruments with a retired source code visible at this cutoff."""
+        return self._instrument_reader.retired_ticker_instruments(
+            source=source, cutoff=cutoff
+        )
+
     def get_ticker_aliases(
         self, instrument_ids: list[int], *, source: str
     ) -> list[tuple[str, int, bool]]:

@@ -338,6 +338,7 @@ class FrozenHistoryProvider:
         self._asset_class = ""
         self._etf_reference: pl.DataFrame | None = None
         self.precision_window_counts: dict[str, int] = {}
+        self.disclosure_code_periods: list[tuple[int, str, str, str | None]] = []
         self._announced_ex_dates: pl.DataFrame | None = None
         self.cash_dividends: tuple[Distribution, ...] = ()
         self.share_conversions: tuple[ShareConversion, ...] = ()
@@ -654,6 +655,41 @@ class FrozenHistoryProvider:
             return frame.columns
         return frame.collect_schema().names()
 
+    def _disclosure_scope(
+        self, tickers: dict[str, InstrumentId]
+    ) -> dict[str, InstrumentId]:
+        return {
+            **tickers,
+            **{
+                code: InstrumentId(iid)
+                for iid, code, _, _ in self.disclosure_code_periods
+                if InstrumentId(iid) in tickers.values()
+            },
+        }
+
+    def _disclosure_ticker(self, day: str) -> pl.Expr:
+        """Select the dated disclosure code for actual renames."""
+        disclosure_ticker = pl.col("source_ticker")
+        if self.disclosure_code_periods:
+            changed = {iid for iid, _, _, _ in self.disclosure_code_periods}
+            disclosure_ticker = (
+                pl.when(pl.col("instrument_id").is_in(changed))
+                .then(None)
+                .otherwise(disclosure_ticker)
+            )
+            for iid, code, first, last in self.disclosure_code_periods:
+                within = (pl.col("instrument_id") == iid) & (
+                    pl.col(day).cast(pl.Date) >= date.fromisoformat(first)
+                )
+                if last:
+                    within = within & (
+                        pl.col(day).cast(pl.Date) <= date.fromisoformat(last)
+                    )
+                disclosure_ticker = (
+                    pl.when(within).then(pl.lit(code)).otherwise(disclosure_ticker)
+                )
+        return disclosure_ticker
+
     def freeze_cash_dividends(
         self, *, start: str, end: str, valuation_bars: pl.DataFrame | None = None
     ) -> None:
@@ -680,12 +716,21 @@ class FrozenHistoryProvider:
             raise AppBuilderError("dividend coverage requires retained listing dates")
         # Announcements may precede the run by arbitrarily many sessions. Require
         # their complete declared history rather than inventing a lookback window.
+        scope = self._disclosure_scope(
+            {ticker: self._ticker_ids[ticker] for ticker in self.members}
+        )
+        listed.update(
+            {
+                code: first
+                for _, code, first, _ in reversed(self.disclosure_code_periods)
+            }
+        )
         frame = self._freeze_dataset(
             dataset,
-            {ticker: self._ticker_ids[ticker] for ticker in self.members},
+            scope,
             start=None,
             end=end,
-            coverage_starts={ticker: listed[ticker] for ticker in self.members},
+            coverage_starts={ticker: listed[ticker] for ticker in scope},
         )
         if isinstance(frame, pl.LazyFrame):
             # 大池 dividend 帧落盘物化；分红事实行数有界，按查询整体收集。
@@ -1110,8 +1155,8 @@ class FrozenHistoryProvider:
         if self._source != "tushare" or request.asset_class not in {"stock", "etf"}:
             raise AppBuilderError("unverified historical source/asset time semantics")
         self._asset_class = request.asset_class
-        # 票 local-043 C2：迁码别名只扩大市场数据集 scope（成员/roster/财务
-        # 仍按现码），旧码 payload 行归并到同一 instrument_id。
+        # Market observations may use vendor aliases. Disclosures follow the
+        # security code effective on the announcement date.
         self._alias_tickers = frozenset(request.alias_ticker_ids or {})
         self._primary_tickers = frozenset(request.primary_tickers or ())
         market_scope = {**request.ticker_ids, **(request.alias_ticker_ids or {})}
@@ -1130,7 +1175,10 @@ class FrozenHistoryProvider:
             datasets["index_daily"] = request.benchmark
         if request.financial_datasets:
             datasets.update(
-                dict.fromkeys(request.financial_datasets, request.ticker_ids)
+                dict.fromkeys(
+                    request.financial_datasets,
+                    self._disclosure_scope(request.ticker_ids),
+                )
             )
         for dataset, scope in datasets.items():
             if dataset == "calendar" and dataset in self._frames:
@@ -1738,6 +1786,16 @@ class FrozenHistoryProvider:
                 .join(pl.DataFrame({"source_ticker": list(tickers)}), how="cross")
                 .with_columns(pl.lit(self._source).alias("source"))
             )
+            if dataset == "dividend" and any(
+                code in tickers for _, code, _, _ in self.disclosure_code_periods
+            ):
+                grid = grid.with_columns(
+                    pl.col("source_ticker")
+                    .replace_strict(scope, return_dtype=pl.Int64)
+                    .alias("instrument_id")
+                ).filter(
+                    pl.col("source_ticker") == self._disclosure_ticker("trade_date")
+                )
             selected = resolve_frozen_snapshot_rows(grid, candidates)
             if (
                 coverage_starts is not None
@@ -1989,7 +2047,11 @@ class FrozenHistoryProvider:
                     .alias("instrument_id"),
                 )
             )
-            frames.append(frame)
+            frames.append(
+                frame.filter(
+                    pl.col("source_ticker") == self._disclosure_ticker("knowledge_date")
+                )
+            )
         if not frames:
             raise AppBuilderError(
                 f"missing retained {dataset}: {sorted(scope)} ..{end}"
@@ -2215,6 +2277,11 @@ class FrozenHistoryProvider:
         )
         if matched.is_empty():
             return
+        matched = matched.with_columns(
+            self._disclosure_ticker("trade_date").alias("dividend_source_ticker")
+        ).drop_nulls("dividend_source_ticker")
+        if matched.is_empty():
+            return
         coverage = self._dataset_candidates(
             "dividend",
             self._ticker_ids,
@@ -2223,7 +2290,11 @@ class FrozenHistoryProvider:
         )
         matched = matched.with_columns(
             resolve_frozen_snapshot_rows(
-                matched.with_columns(pl.lit(self._source).alias("source")), coverage
+                matched.with_columns(
+                    pl.lit(self._source).alias("source"),
+                    pl.col("dividend_source_ticker").alias("source_ticker"),
+                ),
+                coverage,
             )["source_snapshot_id"].alias("dividend_source_snapshot_id")
         )
         verified = {

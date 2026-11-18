@@ -477,6 +477,16 @@ class InstrumentReader:
         )
         return [dict(row) for row in rows]
 
+    def retired_ticker_instruments(self, *, source: str, cutoff: str) -> set[int]:
+        """Identify dated code changes that need PIT mapping for disclosure reads."""
+        rows = self._client.fetchall(
+            """SELECT DISTINCT instrument_id FROM instrument_mapping
+               WHERE source = ? AND effective_to IS NOT NULL
+                 AND datetime(created_at) < datetime(?)""",
+            [source, cutoff],
+        )
+        return {int(row["instrument_id"]) for row in rows}
+
     def get_ticker_aliases(
         self, instrument_ids: list[int], *, source: str
     ) -> list[tuple[str, int, bool]]:
