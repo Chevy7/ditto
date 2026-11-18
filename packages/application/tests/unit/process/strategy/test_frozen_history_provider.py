@@ -696,6 +696,28 @@ def test_frozen_etf_exit_fact_rejects_quotes_on_or_after_termination():
         )
 
 
+def test_suspension_status_cannot_create_a_new_market_mark_on_the_exit_day():
+    provider, _, _ = _provider(stock=True, halted=True)
+    provider.roster.append(
+        {
+            "instrument_id": int(_IID),
+            "source_ticker": "000001.SZ",
+            "asset_class": "stock",
+            "delist_date": "2014-10-15",
+        }
+    )
+    result = provider.get_bars(
+        BarQuery(
+            instruments=("000001.SZ",),
+            start="2014-10-13",
+            end="2014-10-15",
+            with_execution_state=True,
+        )
+    )
+    assert result["trade_date"].to_list() == [date(2014, 10, 13), date(2014, 10, 14)]
+    assert result["is_valuation_only"].to_list() == [False, True]
+
+
 def test_quotes_before_the_frozen_exit_fact_still_reach_both_channels():
     provider, _, _ = _provider(stock=True)
     provider.roster.append(

@@ -1201,7 +1201,7 @@ class FrozenHistoryProvider:
         """Retain a past quote for halts already in progress at the warmup start."""
         missing = (
             self._frame_view("stock_status")
-            .filter(pl.col("is_suspended"))
+            .filter(pl.col("is_suspended"), self._before_exit("stock"))
             .join(
                 self._frame_view("stock_daily")
                 .group_by("instrument_id")
@@ -1906,7 +1906,9 @@ class FrozenHistoryProvider:
                 self._reject_post_exit_quotes(valuation_history, asset_class="stock")
                 bars = stock_execution_bars(
                     bars,
-                    self._range("stock_status", query),
+                    self._range("stock_status", query).filter(
+                        self._before_exit("stock")
+                    ),
                     self._range("stock_limit", query),
                     valuation_history=valuation_history,
                     limits_required_from=self.execution_required_from,
@@ -2001,6 +2003,21 @@ class FrozenHistoryProvider:
             .unique(subset=["instrument_id"])
         )
 
+    def _before_exit(self, asset_class: str) -> pl.Expr:
+        """Market quotes and suspension marks share the frozen identity's exit bound."""
+        exits = {
+            int(str(row["instrument_id"])): date.fromisoformat(str(row["delist_date"]))
+            for row in self.roster
+            if row.get("delist_date")
+            and str(row.get("asset_class", self._asset_class)) == asset_class
+        }
+        if not exits:
+            return pl.lit(True)
+        exit_date = pl.col("instrument_id").replace_strict(
+            exits, default=None, return_dtype=pl.Date
+        )
+        return (pl.col("trade_date") < exit_date).fill_null(True)
+
     def _reject_post_exit_quotes(self, bars: pl.DataFrame, *, asset_class: str) -> None:
         """
         Fail closed when retained quotes contradict a frozen exit fact.
@@ -2011,23 +2028,9 @@ class FrozenHistoryProvider:
         channels under the exit-day participation gate. ``asset_class`` binds
         the guard to the channel's roster rows (stock_daily vs etf_daily).
         """
-        exits = pl.DataFrame(
-            [
-                {
-                    "source_ticker": str(row["source_ticker"]),
-                    "delist_date": str(row["delist_date"]),
-                }
-                for row in self.roster
-                if row.get("delist_date")
-                and str(row.get("asset_class", self._asset_class)) == asset_class
-            ],
-            schema={"source_ticker": pl.String, "delist_date": pl.String},
-        )
-        if exits.is_empty() or bars.is_empty():
+        if bars.is_empty():
             return
-        offenders = bars.join(exits, on="source_ticker", how="inner").filter(
-            pl.col("trade_date").cast(pl.String) >= pl.col("delist_date")
-        )
+        offenders = bars.filter(~self._before_exit(asset_class))
         if not offenders.is_empty():
             sample = offenders.select("source_ticker", "trade_date").head(5).rows()
             raise AppBuilderError(
