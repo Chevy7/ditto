@@ -133,3 +133,34 @@ def test_active_issuer_status_requires_missing_quote_and_dated_vendor_identity()
     conflicts = issuer_quote_conflicts(status.lazy(), {ticker: iid}, frozen_at=cutoff)
     assert sorted(conflicts["trade_date"]) == days[1:3]
     assert conflicts["quote_snapshot_id"].unique().to_list() == ["vendor:receipt"]
+
+
+@pytest.mark.pit
+def test_huangtai_uses_the_april_halt_until_the_may_decision_is_public():
+    from ditto_data.services.issuer_suspensions import reviewed_issuer_halts
+
+    ticker, iid = "000995.SZ", 1000410
+    days = [date(2019, 5, 10), date(2019, 5, 13), date(2019, 5, 14)]
+    calendar = pl.DataFrame({"trade_date": days, "is_open": [1, 1, 1]})
+    status = calendar.with_columns(
+        pl.lit(iid, dtype=pl.Int64).alias("instrument_id"),
+        pl.lit(ticker).alias("source_ticker"),
+        pl.lit(False).alias("is_suspended"),
+        pl.lit(True).alias("is_st"),
+        pl.lit("L").alias("list_status"),
+        pl.lit("vendor:status").alias("source_snapshot_id"),
+    ).clear()
+    result = reviewed_issuer_halts(
+        calendar.lazy(),
+        status.lazy(),
+        status.select("instrument_id", "trade_date").lazy(),
+        {ticker: iid},
+        frozen_at=datetime(2026, 11, 20, tzinfo=UTC),
+    ).sort("trade_date")
+    assert result.select(
+        "trade_date", "knowledge_date", "vendor_is_suspended"
+    ).rows() == [
+        (days[0], date(2019, 4, 26), None),
+        (days[1], date(2019, 4, 26), None),
+        (days[2], date(2019, 5, 13), None),
+    ]
