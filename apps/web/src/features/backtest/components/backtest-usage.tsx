@@ -22,7 +22,7 @@ export function BacktestUsage({ report }: { readonly report: BacktestReport | un
 					</p>
 					<p>
 						{scope.samplePool === "recorded_input_union"
-							? `实际输入标的集合：${scope.inputInstrumentIds.join("、") || "未记录"}；不代表历史全市场。`
+							? `运行期间的输入标的并集：${scope.inputInstrumentIds.join("、") || "未记录"}。`
 							: "样本池语义未记录；不能推定为历史全市场。"}
 					</p>
 					<ul className="list-inside list-disc">

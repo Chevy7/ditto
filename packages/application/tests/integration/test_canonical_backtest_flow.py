@@ -790,6 +790,8 @@ def _assert_saved_input_evidence(root, run_id, artifacts, canonical, version_id)
     assert evidence.metadata["data_version_id"] == version_id
     saved = orjson.loads((root / run_id / run_id / "backtest_report.json").read_bytes())
     label = " ".join(saved["usage_context"]["limitations"])
+    assert "按冻结成员区间逐日筛选" in label
+    assert "起始日固定池" not in label
     assert all(
         limitation in label
         for limitation in canonical.bind(version_id).manifest.inputs.limitations

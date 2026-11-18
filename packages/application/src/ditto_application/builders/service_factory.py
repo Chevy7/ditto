@@ -915,7 +915,8 @@ class BacktestRuntimeBuilder:
             else RULES_OBSERVED_AT
         )
         pool_description += (
-            f" 普通规则核对时间 {rules_observed_at};仅覆盖已核实名单,"
+            " 本次回放按冻结成员区间逐日筛选。"
+            + f"普通规则核对时间 {rules_observed_at};仅覆盖已核实名单,"
             + "未认证历史可得性。股票终止上市后持仓保留,"
             + "估值锚定退出前最后已证报价,不虚构清算或回款;"
             + "无报价停牌沿用停牌估值语义。"

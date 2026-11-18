@@ -188,8 +188,7 @@ def _serialize_json_data(
             "limitations": [
                 "严格历史可得性未认证。"
                 + "完成状态与 PIT fail_closed 策略均不构成来源认证。",
-                "标的清单仅为运行实际输入集合。普通回测使用起始日解析的固定池。"
-                + "不代表历史全市场或逐日成员。",
+                "标的清单汇总整个运行期间的输入。逐日范围见本次样本池依据。",
                 "结果不自动授予策略晋级、信号启用或 Paper 授权。"
                 + "严格研究须沿原资格入口另验。",
             ],
@@ -210,7 +209,7 @@ def _serialize_json_data(
             usage = cast(dict[str, object], json_data["usage_context"])
             limitations = cast(list[str], usage["limitations"])
             if pool.get("universe_id"):
-                limitations.append(f"起始日固定池: {pool['universe_id']}")
+                limitations.append(f"样本池: {pool['universe_id']}")
             if pool.get("description"):
                 limitations.append(str(pool["description"]))
             if pool.get("source_ref"):

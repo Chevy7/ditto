@@ -29,7 +29,7 @@ export function backtestExportContext(runId: string, strategy: string, report: B
 		"严格历史可得性未认证；完成状态不授予策略晋级、信号启用或 Paper 授权",
 		`报告区间 ${report?.periodStart || "未记录"} → ${report?.periodEnd || "未记录"}`,
 		scope.samplePool === "recorded_input_union"
-			? `实际输入集合 ${scope.inputInstrumentIds.length} 个标的，不代表历史全市场`
+			? `运行期间的输入标的并集共 ${scope.inputInstrumentIds.length} 个`
 			: "样本池语义未记录",
 		...scope.limitations,
 		`来源快照 ${sources.join(" | ") || "未记录"}`,
