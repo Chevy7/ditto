@@ -195,17 +195,17 @@ class Account:
     def get_view(self) -> AccountView:
         """生成只读账户快照。"""
         exposure = self._calc_exposure()
+        day = max(self._dividends.settled_day, self._dividends.closed_day)
+        cutoff = date.fromisoformat(day) if day else date.min
         visible_events = tuple(
             event
             for event in self._dividends.events
-            if event.announcement_date.isoformat()
-            < max(self._dividends.settled_day, self._dividends.closed_day)
+            if event.announcement_date < cutoff
         )
         visible_conversions = tuple(
             conversion
             for conversion in self._dividends.conversions
-            if conversion.announcement_date.isoformat()
-            < max(self._dividends.settled_day, self._dividends.closed_day)
+            if conversion.announcement_date < cutoff
         )
         visible_ids = {event.instrument_id for event in visible_events}
         return AccountView(
