@@ -71,6 +71,7 @@ from pydantic import JsonValue
 from ditto_application.catalog_freshness import observed_at
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.ingestion.data_provider import (
+    frozen_interval_grid,
     resolve_frozen_snapshot_rows,
 )
 from ditto_application.processes.ingestion.ordinary_market import (
@@ -1733,9 +1734,21 @@ class FrozenHistoryProvider:
         if coverage_starts is not None:
             first = min(first, date.fromisoformat(min(coverage_starts.values())))
         dates = pl.date_range(first, date.fromisoformat(end), eager=True)
-        # ponytail: daily scope grid; replace with interval joins if large pools
-        # make this measured cost material. No date/member is silently omitted.
-        spill_dir = self._spill_directory(dataset, len(dates) * len(scope), spill_tag)
+        cells = len(dates) * len(scope)
+        if coverage_starts is not None:
+            # Bound interval endpoints and native rows before choosing RAM or scratch.
+            edges = len(scope) * (
+                2
+                + 2
+                * (len(self.disclosure_code_periods) + len(self.disclosure_code_gaps))
+            )
+            for snapshot in candidates:
+                symbols = snapshot.source_ticker_scope
+                edges += 2 * (
+                    len(symbols.intersection(scope)) if symbols else len(scope)
+                )
+            cells = edges + sum(s.row_count for s in candidates)
+        spill_dir = self._spill_directory(dataset, cells, spill_tag)
         started = time.monotonic()
         selection = self._resolve_lineage_chunks(
             dataset,
@@ -1789,6 +1802,28 @@ class FrozenHistoryProvider:
             and (not s.source_ticker_scope or s.source_ticker_scope.intersection(scope))
         )
 
+    def _disclosure_boundaries(
+        self, coverage_starts: dict[str, str]
+    ) -> dict[str, set[date]]:
+        boundaries = {
+            code: {date.fromisoformat(day)} for code, day in coverage_starts.items()
+        }
+        for iid, code, first, last in self.disclosure_code_periods:
+            if code not in boundaries:
+                continue
+            boundaries[code].add(date.fromisoformat(first))
+            if last:
+                boundaries[code].add(date.fromisoformat(last) + timedelta(days=1))
+            for owner, first_gap, last_gap in self.disclosure_code_gaps:
+                if owner == iid:
+                    boundaries[code].update(
+                        (
+                            date.fromisoformat(first_gap),
+                            date.fromisoformat(last_gap) + timedelta(days=1),
+                        )
+                    )
+        return boundaries
+
     def _resolve_lineage_chunks(
         self,
         dataset: str,
@@ -1811,6 +1846,7 @@ class FrozenHistoryProvider:
         ]
         chunks = _ticker_chunks(scope, len(dates))
         selection = _LineageSelection(chunk_count=len(chunks))
+        boundaries = self._disclosure_boundaries(coverage_starts or {})
         for index, tickers in enumerate(chunks):
             self._guard_freeze_memory(
                 dataset,
@@ -1818,7 +1854,16 @@ class FrozenHistoryProvider:
                 selection.total_rows,
             )
             grid = (
-                pl.DataFrame({"trade_date": dates})
+                frozen_interval_grid(
+                    tickers,
+                    candidates,
+                    source=self._source,
+                    first=dates[0],
+                    end=date.fromisoformat(end),
+                    boundaries=boundaries,
+                )
+                if coverage_starts is not None
+                else pl.DataFrame({"trade_date": dates})
                 .join(pl.DataFrame({"source_ticker": list(tickers)}), how="cross")
                 .with_columns(pl.lit(self._source).alias("source"))
             )
@@ -1874,9 +1919,10 @@ class FrozenHistoryProvider:
                     target = spill_dir / "selected" / str(snapshot_id)
                     target.mkdir(parents=True, exist_ok=True)
                     path = target / f"chunk-{index:04d}.parquet"
-                    covered.select(
-                        "source_ticker", "trade_date", "source_snapshot_id"
-                    ).write_parquet(path)
+                    columns = ["source_ticker", "trade_date", "source_snapshot_id"]
+                    if "_coverage_end" in covered.columns:
+                        columns.append("_coverage_end")
+                    covered.select(columns).write_parquet(path)
                     selection.selected_parts.setdefault(str(snapshot_id), []).append(
                         path
                     )
@@ -2124,11 +2170,31 @@ class FrozenHistoryProvider:
             frame = frame.with_columns(pl.lit("").alias("source_ticker"))
         if "source_ticker" not in frame.columns:
             raise AppBuilderError(f"{dataset} retained payload lacks provider identity")
-        frame = (
-            frame.with_columns(
-                pl.col(date_column).cast(pl.Date).alias("_selection_date"),
+        frame = frame.with_columns(
+            pl.col(date_column).cast(pl.Date).alias("_selection_date")
+        )
+        if "_coverage_end" in covered.columns:
+            intervals = covered.select(
+                "source_ticker",
+                pl.col("trade_date").alias("_selection_date"),
+                "_coverage_end",
+                "source_snapshot_id",
             )
-            .join(
+            frame = (
+                frame.with_row_index("_payload_row")
+                .sort("_selection_date")
+                .join_asof(
+                    intervals.sort("_selection_date"),
+                    on="_selection_date",
+                    by="source_ticker",
+                    check_sortedness=False,
+                )
+                .filter(pl.col("_selection_date") <= pl.col("_coverage_end"))
+                .sort("_payload_row")
+                .drop("_payload_row", "_coverage_end")
+            )
+        else:
+            frame = frame.join(
                 covered.select(
                     "source_ticker",
                     pl.col("trade_date").alias("_selection_date"),
@@ -2138,8 +2204,8 @@ class FrozenHistoryProvider:
                 how="inner",
                 validate="m:1",
             )
-            .drop("_selection_date")
-            .with_columns(pl.lit(snapshot.source).alias("source"))
+        frame = frame.drop("_selection_date").with_columns(
+            pl.lit(snapshot.source).alias("source")
         )
         if dataset != "calendar":
             frame = frame.with_columns(

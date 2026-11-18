@@ -18,6 +18,10 @@ from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.ingestion import (
     frozen_history as frozen_history_module,
 )
+from ditto_application.processes.ingestion.data_provider import (
+    frozen_interval_grid,
+    resolve_frozen_snapshot_rows,
+)
 from ditto_application.processes.ingestion.frozen_history import (
     FrozenHistoryProvider,
     HistoryFreezeRequest,
@@ -90,6 +94,44 @@ def _bars(
             "amount": [100.0] * (len(tickers) * len(days)),
         }
     )
+
+
+def test_sparse_coverage_intervals_resolve_the_same_sources_as_every_calendar_day():
+    snapshots, _ = _stock_catalog()
+    ranged = [s for s in snapshots if s.dataset_id == "stock_daily"]
+    ticker_day = replace(
+        ranged[0],
+        canonical_asset=DataAssetRef(
+            "stock_daily",
+            "market",
+            ("trade_date=2014-10-14", "source_ticker=000001.SZ"),
+        ),
+    )
+    candidates = [*ranged[1:], ticker_day]
+    end = _DAYS[-1] + timedelta(days=2)
+    boundaries = frozen_interval_grid(
+        _TICKERS,
+        candidates,
+        source="tushare",
+        first=_DAYS[0],
+        end=end,
+        boundaries={_TICKERS[2]: {_DAYS[2]}},
+    )
+    resolved = resolve_frozen_snapshot_rows(boundaries, candidates)
+    expanded = resolved.with_columns(
+        pl.date_ranges("trade_date", "_coverage_end").alias("trade_date")
+    ).explode("trade_date")
+    daily = (
+        pl.DataFrame({"source_ticker": _TICKERS})
+        .join(
+            pl.DataFrame({"trade_date": pl.date_range(_DAYS[0], end, eager=True)}),
+            how="cross",
+        )
+        .with_columns(pl.lit("tushare").alias("source"))
+    )
+    expected = resolve_frozen_snapshot_rows(daily, candidates)
+    keys = ["source_ticker", "trade_date", "source_snapshot_id"]
+    assert expanded.select(keys).sort(keys).equals(expected.select(keys).sort(keys))
 
 
 def _stock_catalog() -> tuple[list[ProviderSnapshot], dict[str, SnapshotContents]]:

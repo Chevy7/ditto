@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 
 import orjson
@@ -33,7 +33,11 @@ from ditto_features.services import DerivedQueryService
 from ditto_application.catalog_freshness import dataset_namespace, observed_at
 from ditto_application.exceptions import AppBuilderError
 
-__all__ = ["ServiceBackedDataProvider", "resolve_frozen_snapshot_rows"]
+__all__ = [
+    "ServiceBackedDataProvider",
+    "frozen_interval_grid",
+    "resolve_frozen_snapshot_rows",
+]
 
 # Pairs 预算按唯一来源/证券/日期键计算；超限只重写这些键，随后映射回原行。
 _RANGED_PAIR_BUDGET_ROWS = 24_000_000
@@ -482,6 +486,46 @@ def _attach_catalog_source_snapshots(
         frame.with_row_index("_lineage_row")
         .join(resolved, on="_lineage_row", how="left")
         .drop("_lineage_row")
+    )
+
+
+def frozen_interval_grid(
+    tickers: Sequence[str],
+    snapshots: Sequence[ProviderSnapshot],
+    *,
+    source: str,
+    first: date,
+    end: date,
+    boundaries: dict[str, set[date]],
+) -> pl.DataFrame:
+    """Emit only dates where a window winner or the required coverage can change."""
+    common = {first}
+    changes = {ticker: set(boundaries.get(ticker, ())) for ticker in tickers}
+    for snapshot in snapshots:
+        window = _snapshot_window(snapshot)
+        if window is None:
+            continue
+        points = {window.start_date}
+        if window.end_date < end:
+            points.add(window.end_date + timedelta(days=1))
+        if snapshot.source_ticker_scope:
+            for ticker in snapshot.source_ticker_scope.intersection(changes):
+                changes[ticker].update(points)
+        else:
+            common.update(points)
+    rows = [
+        (ticker, day)
+        for ticker, points in changes.items()
+        for day in sorted(common | points)
+        if first <= day <= end
+    ]
+    return pl.DataFrame(
+        rows, schema=["source_ticker", "trade_date"], orient="row"
+    ).with_columns(
+        pl.lit(source).alias("source"),
+        (pl.col("trade_date").shift(-1).over("source_ticker") - timedelta(days=1))
+        .fill_null(end)
+        .alias("_coverage_end"),
     )
 
 
