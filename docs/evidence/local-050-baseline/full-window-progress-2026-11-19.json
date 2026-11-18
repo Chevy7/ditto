@@ -1,0 +1,417 @@
+{
+  "measured_at": "2026-11-19T01:08:43.026339+08:00",
+  "host": "macOS arm64, 16 GiB",
+  "previous_native_factor_publication": "37b32fd0b072912d7d35e2fbb5d67e9810ed63042c57da9c26c4a8e861875fa1",
+  "previous_run": {
+    "last_reliable": {
+      "run_id": "full-market-050-3d1236d4b409",
+      "completed_days": 1129,
+      "total_days": 3122,
+      "completed_trade_date": "2018-08-15",
+      "resume_from": "2018-08-16",
+      "fill_count": 15048,
+      "nav": 298592.2622480357,
+      "runtime_state_hash": "sha256:412621db88d0a721de780a904f556c99ae927e20551d511ad258e8aaa22024f9"
+    },
+    "stopped": "AppProcessError: 2018-08-16 持仓或已登记权益缺少可验证估值 [1000635]。最后可信净值日 2018-08-15",
+    "monitored_segment": {
+      "returncode": 1,
+      "sampled_peak": 2333288320,
+      "watchdog_bytes": 4026531840
+    },
+    "resumed_from": {
+      "run_id": "full-market-050-0e393bef127b",
+      "completed_days": 1000,
+      "total_days": 3122,
+      "completed_trade_date": "2018-02-01",
+      "resume_from": "2018-02-02",
+      "fill_count": 13448,
+      "nav": 453030.47049343603,
+      "runtime_state_hash": "sha256:3947bad13cf2c803cc4cf830eeb8a84c182ea44732267f12461607317361206f"
+    }
+  },
+  "previous_full_universe_one_day_update": {
+    "base_version": "d30dc5ddbead2e16902cc455133419637a3029bddc80dbd556545be48fcb3d3a",
+    "base_seconds": 358.5651921250392,
+    "updated_version": "21e74757c4148f26e4b9cd54b3af7097bf4a353a161b6de70d6a2e3d1d847f86",
+    "update_seconds": 351.6810430411715,
+    "update_target_seconds": 300,
+    "update_sampled_peak_bytes": 4047304704,
+    "equal_independent_publication": "37b32fd0b072912d7d35e2fbb5d67e9810ed63042c57da9c26c4a8e861875fa1",
+    "different_input_fields": [
+      "source_cutoff"
+    ],
+    "all_14_dataset_manifests_equal": true,
+    "build_fingerprint": "180ee09418f45ac6580a2830bbeb2acecb4de9f2cfcdc7c6995487a1f12999e2"
+  },
+  "verified_lazy_partition_scan": {
+    "bytes_in_five_partitions": 177558812,
+    "physical_increase_bytes_with_memory_sources": 177766720,
+    "physical_increase_bytes_with_anonymous_files": 49152,
+    "matched_rows": [
+      1316814,
+      1294517,
+      1259628,
+      1120282,
+      1180032
+    ],
+    "platform": "macOS arm64, Polars 1.43.2",
+    "scope": "retaining the verified files before collection"
+  },
+  "host_threads_check": {
+    "threads": [
+      2,
+      8
+    ],
+    "days": 62,
+    "fills": 1128,
+    "trades": 973,
+    "pretrade_rows": 1638,
+    "all_nav_portfolio_and_transaction_fields_equal": true,
+    "final_nav": 1037964.4127936391,
+    "differences": [
+      "run_id",
+      "manifest.created_at"
+    ],
+    "eight_threads_sampled_peak_bytes": 958861888
+  },
+  "august_2018_source_revision": {
+    "ticker": "600309.SH",
+    "instrument_id": 1000635,
+    "old_factor_on_2018_08_16": 35.0755,
+    "new_factor": 35.076,
+    "previous_native_factor": 35.076,
+    "latest_trade_anchor": {
+      "date": "2018-08-09",
+      "close": 49.89
+    },
+    "new_suspended_mark": {
+      "close": 49.89,
+      "volume": 0,
+      "tradable": false
+    },
+    "issuer_before_session": "https://static.cninfo.com.cn/finalpage/2018-08-10/1205273962.PDF",
+    "issuer_subsequent_reopening": "https://static.cninfo.com.cn/finalpage/2018-08-17/1205298154.PDF",
+    "community_report": "https://github.com/waditu/tushare/issues/1929",
+    "provider_requests": [
+      {
+        "endpoint": "stk_factor_pro",
+        "observation": "0088837a6b66504265640728dd39383ea83dfd5b204566bbe87e44c2d0e288e1",
+        "sha256": "617d0b845a7529085e1ab3747296eae69b6532b4ed0dd3dc660850f5626a72ff",
+        "acquired_at": "2026-11-18T16:23:58.895984+00:00",
+        "request": {
+          "end_date": "20180817",
+          "limit": 2000,
+          "offset": 0,
+          "start_date": "20180809",
+          "ts_code": "600309.SH"
+        },
+        "rows": 2,
+        "target_on_2018_08_16": []
+      },
+      {
+        "endpoint": "adj_factor",
+        "observation": "03faca456c2d0672cc82a7a6890eb6bbeafb7bd869a60ebc0d9065c76b25c14a",
+        "sha256": "3634471090925687b061e1e0f8b165f28632014abfc246cdb93faebd98d40057",
+        "acquired_at": "2026-11-18T16:25:23.192003+00:00",
+        "request": {
+          "limit": 10000,
+          "offset": 0,
+          "trade_date": "20180816",
+          "ts_code": "600309.SH"
+        },
+        "rows": 1,
+        "target_on_2018_08_16": [
+          {
+            "ts_code": "600309.SH",
+            "trade_date": "20180816",
+            "adj_factor": 35.076
+          }
+        ]
+      },
+      {
+        "endpoint": "adj_factor",
+        "observation": "0b5610e3ac74bf4c359753b3952ec37ead3d8db4af1c347d2c035cce175c9eb1",
+        "sha256": "254afa5ff8c43c77346ccf8bc8e77b644376c7aa40be4a34fc5d3fd38cef38ea",
+        "acquired_at": "2026-11-18T16:25:13.093610+00:00",
+        "request": {
+          "limit": 10000,
+          "offset": 0,
+          "trade_date": "20180816"
+        },
+        "rows": 3720,
+        "target_on_2018_08_16": [
+          {
+            "ts_code": "600309.SH",
+            "trade_date": "20180816",
+            "adj_factor": 35.076
+          }
+        ]
+      },
+      {
+        "endpoint": "adj_factor",
+        "observation": "554145be4e34aa06bfa703bda3a6194358d3daca59a5e6697513b8d54837f50d",
+        "sha256": "60db4668f22ea222b8e0fd58be3b00ea9246e1f35d0986aa51eac81d92839eb9",
+        "acquired_at": "2026-11-18T16:23:38.125734+00:00",
+        "request": {
+          "end_date": "20180817",
+          "limit": 10000,
+          "offset": 0,
+          "start_date": "20180809",
+          "ts_code": "600309.SH"
+        },
+        "rows": 7,
+        "target_on_2018_08_16": [
+          {
+            "ts_code": "600309.SH",
+            "trade_date": "20180816",
+            "adj_factor": 35.076
+          }
+        ]
+      },
+      {
+        "endpoint": "stk_limit",
+        "observation": "74afb56af099ea7bd184b44c1ef2959060118ea0aa0f8e8cc97ff21970ca7aef",
+        "sha256": "989296851bb25c138b57d6ca5d2a60645c05ea20bb5344b639d32e8efc5903c8",
+        "acquired_at": "2026-11-18T16:24:13.957104+00:00",
+        "request": {
+          "end_date": "20180817",
+          "limit": 10000,
+          "offset": 0,
+          "start_date": "20180809",
+          "ts_code": "600309.SH"
+        },
+        "rows": 7,
+        "target_on_2018_08_16": [
+          {
+            "ts_code": "600309.SH",
+            "trade_date": "20180816",
+            "pre_close": 0.0,
+            "up_limit": 54.88,
+            "down_limit": 44.9
+          }
+        ]
+      },
+      {
+        "endpoint": "daily",
+        "observation": "edcb718c02ff84d7f9d63f3ac73f2a62605007bff2ec20627b6334569e3642b6",
+        "sha256": "164b5c23492e0a8f41f4cd852d335048ccd421c639e7c568d2a4b63b64fd3bf6",
+        "acquired_at": "2026-11-18T16:24:15.543614+00:00",
+        "request": {
+          "end_date": "20180817",
+          "limit": 6000,
+          "offset": 0,
+          "start_date": "20180809",
+          "ts_code": "600309.SH"
+        },
+        "rows": 2,
+        "target_on_2018_08_16": []
+      }
+    ],
+    "ingested_market_dates": [
+      {
+        "day": "2018-08-15",
+        "rows": 3713,
+        "snapshot_id": "snapshot:tushare:adj_factor:sha256:3bf762bb46f7fa211d2aebcc1704368c5bc8d6c1648b145aa1140ea3bb4fbccf",
+        "in_new_publication": true
+      },
+      {
+        "day": "2018-08-16",
+        "rows": 3720,
+        "snapshot_id": "snapshot:tushare:adj_factor:sha256:a229dbe554f3ef634e51ee63eacad81a5bf830ec0048e1f8a16be83ddc5ada9d",
+        "in_new_publication": true
+      },
+      {
+        "day": "2018-08-17",
+        "rows": 3718,
+        "snapshot_id": "snapshot:tushare:adj_factor:sha256:beeb7fb00f379a44de2777f1ce28b4d4ff07ad93f9ad6ea52870c89dac5b8a0a",
+        "in_new_publication": true
+      },
+      {
+        "day": "2018-08-20",
+        "rows": 3720,
+        "snapshot_id": "snapshot:tushare:adj_factor:sha256:4a22b4659abb52f762de9cda57252e00c65db0fd06411e6efcb7397ccfcb2776",
+        "in_new_publication": true
+      },
+      {
+        "day": "2018-08-21",
+        "rows": 3720,
+        "snapshot_id": "snapshot:tushare:adj_factor:sha256:7f2d25c7c5268e148e8c8f937d9de722c9088f9f32788e5102236417314dd564",
+        "in_new_publication": true
+      },
+      {
+        "day": "2018-08-22",
+        "rows": 3720,
+        "snapshot_id": "snapshot:tushare:adj_factor:sha256:3523343c7c10e91ef01b650faf16e311677fbc9f4a371012ce5ea322708c05cb",
+        "in_new_publication": true
+      },
+      {
+        "day": "2018-08-23",
+        "rows": 3720,
+        "snapshot_id": "snapshot:tushare:adj_factor:sha256:fc196882c2878e2d4d25bbc36af37d048113313634dcc17acf03c4684c7a546d",
+        "in_new_publication": true
+      },
+      {
+        "day": "2018-08-24",
+        "rows": 3720,
+        "snapshot_id": "snapshot:tushare:adj_factor:sha256:979edffac6f2c7715a9251f7b160ecb380be744307b584a5fef5e4a2b7a34899",
+        "in_new_publication": true
+      },
+      {
+        "day": "2018-08-27",
+        "rows": 3721,
+        "snapshot_id": "snapshot:tushare:adj_factor:sha256:20436981899cfa510d3716016d2c27688199633759e0c63710dcfe3ae994880e",
+        "in_new_publication": true
+      },
+      {
+        "day": "2018-08-28",
+        "rows": 3717,
+        "snapshot_id": "snapshot:tushare:adj_factor:sha256:a439e5e884f4a444704aad1b9ecdd15c45903ef3fb48a92af6079beebcc2a627",
+        "in_new_publication": true
+      },
+      {
+        "day": "2018-08-29",
+        "rows": 3717,
+        "snapshot_id": "snapshot:tushare:adj_factor:sha256:a30f548bd9dfdb1f4ebc1bd70094afcb9fe20f2c570f00a3ac027c048f2556b5",
+        "in_new_publication": true
+      }
+    ]
+  },
+  "new_full_publication": {
+    "version": "8dcf6a5da5a936844ef56e257b9413c3db95840db820019aa6b99d7924d72770",
+    "fingerprint": "0c571d1cb41f96c53dfd5c8e94088a4ed71d4c30da6371b328629ddc7e13e24d",
+    "build_code": "5948efa32894e60d14bea764bba091a0f3ffe290",
+    "build_seconds": 427.3132854581345,
+    "sampled_peak_bytes": 3489559296,
+    "duckdb": "v1.5.4 (Variegata) 08e34c447b",
+    "polars": "1.43.2",
+    "datasets": 14,
+    "files": 161,
+    "rows": 67254032,
+    "compared_rows": 564186,
+    "comparison": "All rows and per-column non-null counts, physical types and all values on both boundaries of every partition.",
+    "duckdb_parent_sampled_peak_bytes": 761171840
+  },
+  "new_replay": {
+    "code": "853321bb2d8eac61842cc8d4d0eb5072b9f2dca1",
+    "checkpoint_interval_trading_days": 20,
+    "run": "full-market-050-f6c3d69f7ae1",
+    "checkpoint": {
+      "run_id": "full-market-050-f6c3d69f7ae1",
+      "completed_days": 1260,
+      "total_days": 3122,
+      "completed_trade_date": "2019-03-05",
+      "resume_from": "2019-03-06",
+      "fill_count": 16693,
+      "nav": 253187.52544783574,
+      "runtime_state_hash": "sha256:5ad2f45d4743f297432a72afdd0c2bf73e57af78f2e90938c7f9281103e32261"
+    },
+    "from_start": true
+  },
+  "workstation_recovery": {
+    "source": "2026-11-18 forward five-stock acceptance profile, captured local files only; no fallback from restored root",
+    "workstation_recipe": 3,
+    "receipt": {
+      "version": "abc550210591bf9738451acc9d7e996c74c59b162e99fac20fabda3303abeb36",
+      "day": "2026-11-18",
+      "start": 1795018804.3807502,
+      "historical_files_sourced": {
+        "parquet_files": 233,
+        "parquet_bytes": 142961659
+      },
+      "source_verified": {
+        "norm_snapshots": 243,
+        "snapshots_by_dataset": {
+          "adj_factor": 25,
+          "balance_sheet": 71,
+          "calendar": 1,
+          "dividend": 7,
+          "income_statement": 71,
+          "index_daily": 10,
+          "stock_daily": 25,
+          "stock_limit": 25,
+          "stock_status": 8
+        },
+        "registered_originals": 73,
+        "raw_digest": "3a2483f4e9e35446043862ac27abaede470b4e1dffeba144f6c40720b6e9c27a",
+        "canonical_digest": "6512e008bbd6461d86016636beae64f89a99723a5a537dd6fa58a9aed6c8bc5c",
+        "date_rows": {
+          "index_daily": 1,
+          "stock_daily": 5
+        }
+      },
+      "backup_seconds": 635.1709097500425,
+      "restore_seconds": 876.5559293339029,
+      "verify_seconds": 462.2492283328902,
+      "restored_verified": {
+        "norm_snapshots": 243,
+        "snapshots_by_dataset": {
+          "adj_factor": 25,
+          "balance_sheet": 71,
+          "calendar": 1,
+          "dividend": 7,
+          "income_statement": 71,
+          "index_daily": 10,
+          "stock_daily": 25,
+          "stock_limit": 25,
+          "stock_status": 8
+        },
+        "registered_originals": 73,
+        "raw_digest": "3a2483f4e9e35446043862ac27abaede470b4e1dffeba144f6c40720b6e9c27a",
+        "canonical_digest": "6512e008bbd6461d86016636beae64f89a99723a5a537dd6fa58a9aed6c8bc5c",
+        "date_rows": {
+          "index_daily": 1,
+          "stock_daily": 5
+        }
+      },
+      "passed": true
+    },
+    "physical_peak_bytes": 1320899840,
+    "restored_current_sources_and_completion_rechecked": true,
+    "full_universe_verified_empty_observations": 9,
+    "full_universe_primary_disclosures": 61,
+    "full_universe_paired_reopening_disclosures": 42,
+    "wheel_pdf_files": 116,
+    "wheel_original_bytes": 20461293,
+    "restricted_samples": [
+      {
+        "version_prefix": "4054ad09",
+        "additional_used_originals": 12
+      },
+      {
+        "version_prefix": "3ab96291",
+        "additional_used_originals": 12
+      },
+      {
+        "version_prefix": "eb19d4f7",
+        "additional_used_originals": 12
+      }
+    ],
+    "active_issuer_boundary_identity": {
+      "version": "8dcf6a5da5a936844ef56e257b9413c3db95840db820019aa6b99d7924d72770",
+      "backup_status_for_this_version": "requires preparation to pin the 42 reopening attachments",
+      "primary_notices": 42,
+      "newly_pinned_reopening_notices": 42,
+      "daily_strategy_rows_have_reopening_dates_or_attachment_ids": false
+    },
+    "full_universe_inputs_census": {
+      "normalized_files": 7506,
+      "bytes": 638829935,
+      "complete_empty_receipts": 9,
+      "missing_files": 0,
+      "full_market_restore_verified": false
+    }
+  },
+  "forward_acceptance": {
+    "sessions_observed": [
+      "2026-11-18"
+    ],
+    "sessions_required": 5,
+    "next_expected": [
+      "2026-11-19",
+      "2026-11-20",
+      "2026-11-23",
+      "2026-11-24"
+    ]
+  }
+}
