@@ -50,6 +50,10 @@ class CompatibilityManifest:
     python_version: str | None = None
     platform: str | None = None
     builder_version: str | None = None
+    spec_hash: str | None = None
+    compile_cache_key: str | None = None
+    runtime_code_version: str | None = None
+    environment_lock_hash: str | None = None
     manifest_hash: str | None = None
 
     def __post_init__(self) -> None:

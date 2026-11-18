@@ -10,6 +10,7 @@ from dishka import Container
 from ditto_application.processes.materialization.manifest_builder import (
     build_manifest_record,
 )
+from ditto_application.processes.materialization.types import DerivedInput
 from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_features.derived_types import (
     DerivedRole,
@@ -67,10 +68,13 @@ def publish_factor_run(
     manifest = build_manifest_record(
         spec=spec,
         compile_identity=ExpressionCompiler().compile(spec).compile_identity,
-        source_snapshot_id=f"canonical:{version_id}",
-        source_snapshot_ids=(f"canonical:{version_id}",),
-        data_version_id=version_id,
-        data_limitations=canonical.bind(version_id).manifest.inputs.limitations,
+        inputs=DerivedInput(
+            frame=frame,
+            source_snapshot_id=f"canonical:{version_id}",
+            source_snapshot_ids=(f"canonical:{version_id}",),
+            data_version_id=version_id,
+            data_limitations=canonical.bind(version_id).manifest.inputs.limitations,
+        ),
         knowledge_cutoff="2027-01-01T00:00:00+00:00",
     )
     payload = (root / "2026.parquet").read_bytes()
@@ -84,6 +88,7 @@ def publish_factor_run(
                 "run_id": run_id,
                 "derived_id": derived_id,
                 "version": version,
+                "coverage": {"start": "2026-03-10", "end": "2026-03-11"},
                 "input_snapshots": [f"canonical:{version_id}"],
                 "publication": {
                     "manifest_hash": manifest.manifest_hash,

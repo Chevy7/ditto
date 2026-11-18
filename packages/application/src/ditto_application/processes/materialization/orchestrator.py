@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 from typing import NamedTuple
 from uuid import uuid4
 
@@ -78,6 +78,7 @@ from ditto_application.processes.materialization.types import (
     hydrate_spec,
     prepare_input_frame,
 )
+from ditto_application.settings import ResearchExecutionSettings
 
 __all__ = [
     "DerivedMaterializationOrchestrator",
@@ -103,6 +104,7 @@ class MaterializationRuntimePorts:
     input_provider: DerivedInputProvider
     artifact_reader: DerivedArtifactReader | None = None
     lineage_recorder: DataLineageRecorder | None = None
+    implementation: ResearchExecutionSettings | None = None
 
 
 @dataclass(frozen=True)
@@ -135,6 +137,7 @@ class MaterializedDataPersistenceContext:
     materialized_frame: pl.DataFrame
     source_snapshot_ids: tuple[str, ...]
     loaded: DerivedInput | None = None
+    manifest: CompatibilityManifestRecord | None = None
 
 
 def _make_run_record(
@@ -285,6 +288,18 @@ def _propagate_availability(
     return frame
 
 
+def _evaluate_window(
+    compiled: CompiledDerivedExpression,
+    frame: pl.DataFrame,
+    spec: DerivedSpec,
+    plan: DerivedExecutionPlan,
+) -> pl.DataFrame:
+    result = _propagate_availability(compiled.evaluate(frame), spec, plan)
+    if "__ditto_member" in result.columns:
+        return result.filter(pl.col("__ditto_member")).drop("__ditto_member")
+    return result
+
+
 class DerivedMaterializationOrchestrator:
     """Compile, execute, and persist one unified derived run."""
 
@@ -295,6 +310,16 @@ class DerivedMaterializationOrchestrator:
         self._input_provider = ports.input_provider
         self._artifact_reader = ports.artifact_reader
         self._lineage_recorder = ports.lineage_recorder
+        settings = ports.implementation
+        self._implementation = (
+            settings
+            if (
+                settings is not None
+                and settings.code_version != "unversioned"
+                and "environment_lock_hash" in settings.model_fields_set
+            )
+            else None
+        )
         self._planner = DerivedExecutionPlanner()
 
     def materialize_governed_factor(
@@ -384,8 +409,7 @@ class DerivedMaterializationOrchestrator:
             )
             loaded = self._input_provider.load_input(input_context)
             if loaded.data_version_id is not None:
-                # ponytail: rebuild retained coverage until affected-window replay is
-                # proven; never label old-version values with a new input identity.
+                # Preserve retained output coverage when binding a corrected version.
                 previous = self._catalog_service.get_state(spec.id)
                 if previous is not None and previous.active_version == spec.version:
                     effective_request = replace(
@@ -425,12 +449,48 @@ class DerivedMaterializationOrchestrator:
                 spec=spec,
                 dependencies=compiled.analysis.dependencies,
             )
-            materialized_frame = compiled.evaluate(prepared_frame)
-            materialized_frame = _propagate_availability(materialized_frame, spec, plan)
-            if "__ditto_member" in materialized_frame.columns:
-                materialized_frame = materialized_frame.filter(
-                    pl.col("__ditto_member")
-                ).drop("__ditto_member")
+            manifest = (
+                build_manifest_record(
+                    spec=spec,
+                    compile_identity=compiled.compile_identity,
+                    inputs=loaded,
+                    knowledge_cutoff=loaded.knowledge_cutoff
+                    or effective_request.request_end,
+                    implementation=self._implementation,
+                )
+                if spec.materialization_profile != MaterializationProfile.DERIVE
+                else None
+            )
+            retained = (
+                self._reusable_window(spec, compiled, effective_request, manifest)
+                if (
+                    loaded.data_version_id is not None
+                    and manifest is not None
+                    and effective_request.mode == DerivedRunMode.INCREMENTAL
+                    and not effective_request.force_recompile
+                )
+                else None
+            )
+            if retained is None:
+                materialized_frame = _evaluate_window(
+                    compiled, prepared_frame, spec, plan
+                )
+            else:
+                previous, materialized_frame = retained
+                covered = pl.col("trade_date").is_between(
+                    date.fromisoformat(previous.request_start),
+                    date.fromisoformat(previous.request_end),
+                )
+                requested = pl.col("trade_date").is_between(
+                    date.fromisoformat(effective_request.request_start),
+                    date.fromisoformat(effective_request.request_end),
+                )
+                remaining = prepared_frame.filter(requested & ~covered)
+                if not remaining.is_empty():
+                    fresh = _evaluate_window(compiled, remaining, spec, plan)
+                    materialized_frame = pl.concat([materialized_frame, fresh]).sort(
+                        [*spec.entity_keys, *spec.effective_time_keys]
+                    )
             self._input_provider.assert_usable(loaded)
             return self._persist_materialized_data(
                 MaterializedDataPersistenceContext(
@@ -443,6 +503,7 @@ class DerivedMaterializationOrchestrator:
                     materialized_frame=materialized_frame,
                     source_snapshot_ids=loaded.source_snapshot_ids,
                     loaded=loaded,
+                    manifest=manifest,
                 )
             )
         except Exception as exc:
@@ -499,6 +560,48 @@ class DerivedMaterializationOrchestrator:
     # Private helpers
     # ------------------------------------------------------------------
 
+    def _reusable_window(
+        self,
+        spec: DerivedSpec,
+        compiled: CompiledDerivedExpression,
+        request: DerivedMaterializationRequest,
+        manifest: CompatibilityManifestRecord,
+    ) -> tuple[DerivedRunRecord, pl.DataFrame] | None:
+        """Reuse only a verified run with identical computation and published inputs."""
+        reader = self._artifact_reader
+        if reader is None or self._implementation is None:
+            return None
+        previous = self._catalog_service.get_latest_successful_run(
+            spec.id, spec.version
+        )
+        if (
+            previous is None
+            or previous.source_snapshot_id != request.source_snapshot_id
+        ):
+            return None
+        same_window = (previous.request_start, previous.request_end) == (
+            request.request_start,
+            request.request_end,
+        )
+        if not same_window and (
+            compiled.analysis.scope not in {"scalar", "cs"}
+            or spec.execution_policy.adj_type == "qfq"
+            or previous.request_start < request.request_start
+            or previous.request_end > request.request_end
+        ):
+            return None
+        if (
+            reader.read_run_manifest_hash(spec.id, spec.version, previous.run_id)
+            != manifest.manifest_hash
+        ):
+            return None
+        frame = reader.read_run_frame(spec.id, spec.version, previous.run_id)
+        if frame.height != previous.rows_written or "value" not in frame.columns:
+            raise AppProcessError(
+                "retained factor coverage does not match its successful run"
+            )
+        return previous, frame
+
     def _persist_materialized_data(
         self,
         ctx: MaterializedDataPersistenceContext,
@@ -537,16 +640,9 @@ class DerivedMaterializationOrchestrator:
                 dependencies=ctx.compiled.analysis.dependencies,
                 validate=lambda: self._assert_inputs_usable(ctx.loaded),
             )
-        manifest_record = build_manifest_record(
-            spec=spec,
-            compile_identity=ctx.compiled.compile_identity,
-            source_snapshot_id=request.source_snapshot_id,
-            source_snapshot_ids=ctx.source_snapshot_ids,
-            knowledge_cutoff=(ctx.loaded.knowledge_cutoff if ctx.loaded else None)
-            or request.request_end,
-            data_version_id=ctx.loaded.data_version_id if ctx.loaded else None,
-            data_limitations=ctx.loaded.data_limitations if ctx.loaded else (),
-        )
+        manifest_record = ctx.manifest
+        if manifest_record is None:
+            raise AppProcessError("durable materialization requires its input manifest")
         minimal_dq_record = build_minimal_dq_record(
             spec=spec,
             run_id=run.run_id,

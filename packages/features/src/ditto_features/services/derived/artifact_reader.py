@@ -247,6 +247,8 @@ class DerivedArtifactReader:
             or payload.get("run_id") != run_id
             or payload.get("derived_id") != derived_id
             or payload.get("version") != version
+            or payload.get("coverage")
+            != {"start": run.request_start, "end": run.request_end}
         ):
             raise ValueError("derived run metadata identity mismatch")
         publication = payload.get("publication", {})

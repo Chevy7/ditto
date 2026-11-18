@@ -152,7 +152,7 @@ from ditto_application.queries.research_certification import (
 )
 from ditto_application.queries.run import RunReadModel
 from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
-from ditto_application.settings import TradingSettings
+from ditto_application.settings import ResearchExecutionSettings, TradingSettings
 
 
 @dataclass(frozen=True)
@@ -470,6 +470,7 @@ class AppProcessProvider(Provider):
         derived_input_provider: RuntimeDerivedInputProvider,
         lineage_recorder: DataLineageRecorder,
         settings: DataStoreSettings,
+        implementation: ResearchExecutionSettings,
     ) -> MaterializationRuntimePorts:
         """组装衍生物化编排器运行时 ports."""
         return MaterializationRuntimePorts(
@@ -482,6 +483,7 @@ class AppProcessProvider(Provider):
                 artifact_root=Path(settings.data_root),
             ),
             lineage_recorder=lineage_recorder,
+            implementation=implementation,
         )
 
     @provide

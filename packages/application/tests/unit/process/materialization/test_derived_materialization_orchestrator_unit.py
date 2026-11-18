@@ -22,6 +22,7 @@ from ditto_application.processes.materialization.types import (
     InMemoryDerivedInputProvider,
     InputContext,
 )
+from ditto_application.settings import ResearchExecutionSettings
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.lineage.sqlite_store import SQLiteDataLineage
 from ditto_data.services.canonical_data import CanonicalDataService
@@ -67,6 +68,7 @@ from ditto_features.storage.sqlite.derived import (
     SQLiteDerivedCatalogReader,
     SQLiteDerivedCatalogWriter,
 )
+from ditto_kernel.strategy import ExecutionPolicy
 from packages.application.tests.published_materialization_support import (
     publish_market_inputs,
 )
@@ -1828,7 +1830,7 @@ def test_incremental_preserves_history_and_checks_every_input_identity(
 
 
 def _canonical_materializer(
-    sqlite_client, tmp_path, expression, *, membership=None, frame=None
+    sqlite_client, tmp_path, expression, *, membership=None, frame=None, adjustment=None
 ):
     """Real publication, compiler, SQLite catalog and immutable artifact writer."""
     spec = DerivedSpec(
@@ -1838,6 +1840,9 @@ def _canonical_materializer(
         materialization_profile=MaterializationProfile.SERIES,
         expression=expression,
         universe_id="equities",
+        execution_policy=ExecutionPolicy(
+            adj_type="qfq" if adjustment is not None else "none"
+        ),
     )
     catalog = _catalog_service(sqlite_client, tmp_path)
     _seed_spec(catalog, spec)
@@ -1850,9 +1855,15 @@ def _canonical_materializer(
                 "close": [10.0, 12.0, 15.0, 20.0],
             }
         )
-    identity = publish_market_inputs(
-        canonical, {"stock_daily": frame}, membership=membership
-    )
+    datasets = {"stock_daily": frame}
+    if adjustment is not None:
+        datasets["stock_daily"] = frame.with_columns(
+            pl.col("close").alias(column) for column in ("open", "high", "low")
+        )
+        datasets["adj_factor"] = frame.select(
+            "instrument_id", "trade_date"
+        ).with_columns(pl.Series("adj_factor", adjustment))
+    identity = publish_market_inputs(canonical, datasets, membership=membership)
     reader = DerivedArtifactReader(catalog_service=catalog, artifact_root=tmp_path)
     writer = ArtifactPersistenceService(tmp_path)
     service = DerivedMaterializationOrchestrator(
@@ -1861,6 +1872,9 @@ def _canonical_materializer(
             compile_cache_service=SQLiteCompileCache(sqlite_client),
             input_provider=RuntimeDerivedInputProvider(
                 canonical=canonical, catalog_service=catalog, artifact_root=tmp_path
+            ),
+            implementation=ResearchExecutionSettings(
+                code_version="a" * 40, environment_lock_hash="b" * 64
             ),
             artifact_writer=writer,
             artifact_reader=reader,
@@ -2478,3 +2492,54 @@ def test_aggregate_source_proves_its_canonical_identity(
     )
     with pytest.raises(ValueError, match="identity"):
         reader.read_publication(spec.id, 1)
+
+
+@pytest.mark.parametrize(
+    ("expression", "extended_days"),
+    [
+        ("market.close", [7]),
+        ("cs_rank(market.close)", [7]),
+        ("ts_mean(market.close, 2)", [2, 5, 6, 7]),
+        ("ts_ema(market.close, 2)", [2, 5, 6, 7]),
+    ],
+)
+def test_qualified_incremental_evaluation_reuses_only_proven_days(
+    sqlite_client, tmp_path, monkeypatch, expression, extended_days
+):
+    service, reader, _, _, _, request, _ = _canonical_materializer(
+        sqlite_client, tmp_path, expression
+    )
+    service.materialize(replace(request, request_end="2026-01-06"))
+    evaluated = []
+    original = CompiledDerivedExpression.evaluate
+
+    def observe(program, frame):
+        evaluated.append(frame["trade_date"].dt.day().to_list())
+        return original(program, frame)
+
+    monkeypatch.setattr(CompiledDerivedExpression, "evaluate", observe)
+    incremental = replace(request, mode=DerivedRunMode.INCREMENTAL)
+    changed = service.materialize(incremental)
+    assert evaluated == [extended_days]
+    evaluated.clear()
+    repeated = service.materialize(incremental)
+    assert not evaluated
+    full = service.materialize(request)
+    assert evaluated == [[2, 5, 6, 7]]
+    baseline = reader.read_run_frame(request.derived_id, 1, full.run_id)
+    for run in (changed, repeated):
+        assert reader.read_run_frame(request.derived_id, 1, run.run_id).equals(baseline)
+
+
+def test_extending_qfq_window_reprices_retained_factor_values(sqlite_client, tmp_path):
+    service, reader, _, _, _, request, _ = _canonical_materializer(
+        sqlite_client, tmp_path, "market.close", adjustment=[1.0, 1.0, 1.0, 2.0]
+    )
+    earlier = service.materialize(replace(request, request_end="2026-01-06"))
+    next_run = service.materialize(replace(request, mode=DerivedRunMode.INCREMENTAL))
+    baseline = service.materialize(request)
+    original = reader.read_run_frame(request.derived_id, 1, earlier.run_id)
+    current = reader.read_run_frame(request.derived_id, 1, next_run.run_id)
+    assert original["value"][0] == 10.0
+    assert current["value"][0] == 5.0
+    assert current.equals(reader.read_run_frame(request.derived_id, 1, baseline.run_id))
