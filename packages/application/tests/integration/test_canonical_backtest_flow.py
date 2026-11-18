@@ -1094,7 +1094,7 @@ def test_formal_preparation_publishes_issuer_lookback_proof_without_prices(
     for name, frame in frames.items():
         if "source_ticker" in frame.columns:
             frames[name] = frame.with_columns(pl.lit(ticker).alias("source_ticker"))
-    days = [date(2013, 1, 4), date(2013, 1, 7)]
+    days = [date(2013, 1, day) for day in (4, 7, 8, 9, 10)]
     earlier = pl.DataFrame(
         {"trade_date": pl.date_range(date(2013, 1, 1), date(2014, 8, 31), eager=True)}
     ).with_columns(pl.col("trade_date").is_in(days).alias("is_open"))
@@ -1147,8 +1147,7 @@ def test_formal_preparation_publishes_issuer_lookback_proof_without_prices(
         bound = catalog.bind(version)
         proof = catalog.read(bound, "warmup_suspensions").sort("trade_date")
         assert proof.select("trade_date", "vendor_status_conflict").rows() == [
-            (days[0], True),
-            (days[1], False),
+            (day, day == days[0]) for day in days
         ]
         assert set(proof["source_snapshot_id"]) <= set(
             bound.manifest.inputs.source_observations
@@ -1167,5 +1166,9 @@ def test_formal_preparation_publishes_issuer_lookback_proof_without_prices(
         assert catalog.read(bound, "stock_status").filter(
             pl.col("trade_date").is_in(days)
         )["is_suspended"].to_list() == [False]
+        # The same missing day cannot seed factor and price checks on the first trade.
+        with pytest.raises(AppBuilderError, match="2013-01-10"):
+            prepare.run(replace(request, trading_from="2014-09-01"))
+        assert catalog.bind(scope_key="cn_stock").version_id == version
     finally:
         pool.close()

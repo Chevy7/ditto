@@ -31,7 +31,11 @@ def test_issuer_suspension_is_scoped_to_known_missing_warmup_dates():
 
     def select(identity, cutoff):
         return disclosed_warmup_suspensions(
-            missing, status, {ticker: identity}, trading_from=days[4], frozen_at=cutoff
+            missing,
+            status,
+            {ticker: identity},
+            execution_start=days[4],
+            frozen_at=cutoff,
         ).sort("trade_date")
 
     result = select(iid, receipt)

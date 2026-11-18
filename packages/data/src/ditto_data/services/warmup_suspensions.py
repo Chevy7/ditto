@@ -15,14 +15,14 @@ def disclosed_warmup_suspensions(
     status: pl.LazyFrame,
     tickers: Mapping[str, int],
     *,
-    trading_from: date,
+    execution_start: date,
     frozen_at: datetime,
 ) -> pl.DataFrame:
     """Return the exact reviewed no-quote dates and both sides of each ruling."""
     keys = ["instrument_id", "trade_date"]
     candidates = missing.filter(
         (pl.col("trade_date").dt.year() == _REVIEWED_YEAR)
-        & (pl.col("trade_date") < trading_from)
+        & (pl.col("trade_date") < execution_start)
     )
     if candidates.is_empty():
         return candidates

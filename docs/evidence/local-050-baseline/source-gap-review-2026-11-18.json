@@ -642,7 +642,22 @@
       "matched_known_halt_cells": 359,
       "matched_gap_cells": 0
     },
-    "accepted_use": "The 1,531 reviewed dates may satisfy pre-trading 2013 lookback quote coverage. Source-native stock_status, prices, adjustments and trade eligibility are unchanged. Issuer and vendor evidence and vendor conflicts are retained per date in the canonical warmup_suspensions dataset."
+    "accepted_use": "The 1,531 reviewed dates may satisfy pre-trading 2013 lookback quote coverage. Source-native stock_status, prices, adjustments and trade eligibility are unchanged. Issuer and vendor evidence and vendor conflicts are retained per date in the canonical warmup_suspensions dataset.",
+    "execution_seed_check": {
+      "execution_from": "2014-01-01",
+      "seed_date": "2013-12-31",
+      "lookback_only": 1527,
+      "vendor_conflict_in_lookback": 1215,
+      "vendor_missing_in_lookback": 312,
+      "missing_price_seed": [
+        "000751.SZ",
+        "000693.SZ",
+        "600087.SH",
+        "600385.SH"
+      ],
+      "all_four_have_native_seed_factor": true,
+      "effect": "An issuer no-quote ruling cannot seed first-execution price or factor quality checks."
+    }
   },
   "adjustment_factors": {
     "original_pre_lifecycle_check": {

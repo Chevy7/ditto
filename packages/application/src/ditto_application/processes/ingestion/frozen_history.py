@@ -1879,9 +1879,7 @@ class FrozenHistoryProvider:
                 missing,
                 self._frame_view("stock_status"),
                 self._ticker_ids,
-                trading_from=date.fromisoformat(
-                    self.execution_required_from or execution_start
-                ),
+                execution_start=date.fromisoformat(execution_start),
                 frozen_at=self.frozen_at,
             )
             if disclosures.height:
