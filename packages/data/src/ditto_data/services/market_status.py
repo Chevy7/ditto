@@ -15,16 +15,22 @@ def effective_list_bound(list_date: str, exchange: str) -> str:
     return list_date
 
 
+def zero_stock_print(bars: pl.LazyFrame) -> pl.Expr | None:
+    """Match a possible placeholder. Removal requires retained halt status."""
+    fields = ("open", "high", "low", "close", "volume", "amount")
+    if not set(fields).issubset(bars.collect_schema().names()):
+        return None
+    return pl.all_horizontal(pl.col(*fields) == 0).fill_null(False)
+
+
 def stock_quote_history(bars: pl.LazyFrame, status: pl.LazyFrame) -> pl.LazyFrame:
     """A confirmed halt's all-zero print is absence of a trade, not a zero price."""
-    prices_and_activity = ("open", "high", "low", "close", "volume", "amount")
-    if not set(prices_and_activity).issubset(bars.collect_schema().names()):
+    zero_print = zero_stock_print(bars)
+    if zero_print is None:
         return bars
     keys = ["instrument_id", "trade_date"]
     placeholders = (
-        bars.filter(
-            pl.all_horizontal(pl.col(name) == 0 for name in prices_and_activity)
-        )
+        bars.filter(zero_print)
         .select(keys)
         .join(
             status.filter(

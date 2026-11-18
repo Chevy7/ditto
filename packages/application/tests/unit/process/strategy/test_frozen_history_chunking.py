@@ -1080,3 +1080,52 @@ def test_alias_dedup_prefers_primary_code_when_member_is_old_code():
     )
     kept = bars.filter(pl.col("trade_date") == day)["limit_up"].to_list()
     assert kept == [11.0]
+
+
+@pytest.mark.parametrize("spill", [False, True])
+def test_retained_alias_trade_cannot_hide_behind_exit_day_zero_print(
+    tmp_path, monkeypatch, spill
+):
+    current, old = _TICKERS[0], "900001.SZ"
+    day = _DAYS[1]  # The retained status already marks this date suspended.
+    snapshots, contents = _stock_catalog()
+    placeholder = _bars([current], [day]).with_columns(
+        pl.lit(0.0).alias(name)
+        for name in ("open", "high", "low", "close", "volume", "amount")
+    )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="stock_daily",
+        request_start=day.isoformat(),
+        request_end=day.isoformat(),
+        frame=pl.concat([placeholder, _bars([old], [day])]),
+        created_at=_RECEIPT + timedelta(minutes=1),
+        sequence=260,
+    )
+    if spill:
+        monkeypatch.setattr(frozen_history_module, "_SPILL_CELL_THRESHOLD", 1)
+    provider = FrozenHistoryProvider(
+        _reader(snapshots, contents),
+        frozen_at=_RECEIPT + timedelta(minutes=2),
+        scratch_root=tmp_path,
+    )
+    provider.roster = [
+        {
+            "instrument_id": int(_IDS[current]),
+            "delist_date": day.isoformat(),
+            "source_ticker": current,
+            "asset_class": "stock",
+        }
+    ]
+    with pytest.raises(AppBuilderError, match=rf"quoted after exit: {old} {day}"):
+        provider.freeze(
+            HistoryFreezeRequest(
+                ticker_ids={current: _IDS[current]},
+                asset_class="stock",
+                start=_DAYS[0].isoformat(),
+                end=day.isoformat(),
+                alias_ticker_ids={old: _IDS[current]},
+                primary_tickers=frozenset({current}),
+            )
+        )

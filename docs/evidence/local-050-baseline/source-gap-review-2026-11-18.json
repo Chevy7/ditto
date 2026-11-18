@@ -1,0 +1,1044 @@
+{
+  "scope": {
+    "universe": "csi_a_share",
+    "warmup": "2013-01-01..2013-12-31",
+    "execution": "2014-01-01..2026-11-06"
+  },
+  "warmup": {
+    "captured_cells": 1531,
+    "issuer_notices": 44,
+    "matched_cells": 1531,
+    "vendor_status_false": 1219,
+    "vendor_status_absent": 312,
+    "usage": "Historical cross-check against verified issuer filings. Dates on each document are public disclosure dates, not local observation times. An end notice published later is retrospective evidence. These records do not supply a quote or adjustment factor and are not registered production stock_status facts.",
+    "instruments": [
+      {
+        "source_ticker": "000693.SZ",
+        "instrument_id": 1005655,
+        "missing_cells_in_documented_interval": 238,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-12-31",
+        "suspended_from": "2007-05-23",
+        "end_exclusive": "2014-01-10",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2007-05-22/23634312.PDF",
+          "disclosure_date": "2007-05-22",
+          "sha256": "1c0f898aa8ea747632413a6e4d87831500e0706b88530b6110d3062968e01f6e"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2014-01-10/63471125.PDF",
+          "disclosure_date": "2014-01-10",
+          "sha256": "777a0cbdcb83a3e5c3d1d69918b5d772696e0d9881352d2ff6ac1679f13cb012"
+        }
+      },
+      {
+        "source_ticker": "000751.SZ",
+        "instrument_id": 1000253,
+        "missing_cells_in_documented_interval": 160,
+        "first_missing": "2013-05-08",
+        "last_missing": "2013-12-31",
+        "suspended_from": "2013-05-08",
+        "end_exclusive": "2014-08-06",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-05-03/62452294.PDF",
+          "disclosure_date": "2013-05-03",
+          "sha256": "ab033cbc85ee6fe1d2b8d12dedd9ef08c56404b7379bd5c49339bc0f88eeddaa"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2014-08-06/1200100623.PDF",
+          "disclosure_date": "2014-08-06",
+          "sha256": "f396244bea77c282b35d25cb3d7fe02a9d604037912c5c0e690e62ce28acb522"
+        }
+      },
+      {
+        "source_ticker": "600087.SH",
+        "instrument_id": 1005699,
+        "missing_cells_in_documented_interval": 156,
+        "first_missing": "2013-05-14",
+        "last_missing": "2013-12-31",
+        "suspended_from": "2013-05-14",
+        "end_exclusive": "2014-04-21",
+        "end_event": "delisting_board_trading_begins",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-05-08/62468797.PDF",
+          "disclosure_date": "2013-05-08",
+          "sha256": "3f706316bf6e72d504e9cfcf3e3070577a1c198120eb0c2cd9c6cb8c640a2530"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2014-04-12/63828565.PDF",
+          "disclosure_date": "2014-04-12",
+          "sha256": "304ec273d0027c895d54c7f5899059fc3274b3baecdf7ae25e08022f1f7963fa"
+        }
+      },
+      {
+        "source_ticker": "600385.SH",
+        "instrument_id": 1005739,
+        "missing_cells_in_documented_interval": 156,
+        "first_missing": "2013-05-14",
+        "last_missing": "2013-12-31",
+        "suspended_from": "2013-05-14",
+        "end_exclusive": "2014-08-06",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-05-08/62468806.PDF",
+          "disclosure_date": "2013-05-08",
+          "sha256": "09f6571fd6482ebb129463530ce2fcc0fed0111641e56a5a0afdfdf25a8eb17b"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2014-07-31/1200090979.PDF",
+          "disclosure_date": "2014-07-31",
+          "sha256": "3e427edb9478d29292d0cf6b3579309ecd02495aa1c5226f600331dff5d1f66a"
+        }
+      },
+      {
+        "source_ticker": "000545.SZ",
+        "instrument_id": 1000122,
+        "missing_cells_in_documented_interval": 132,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-07-25",
+        "suspended_from": "2012-05-07",
+        "end_exclusive": "2013-07-26",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2012-05-07/60956647.PDF",
+          "disclosure_date": "2012-05-07",
+          "sha256": "14063c2cdc7ea45ed1879809f4f727c647af57fd4ce3bae6d8f9da2804a2cb14"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-07-26/62870248.PDF",
+          "disclosure_date": "2013-07-26",
+          "sha256": "2956a51793c838ef8112c0bfa534ad425417e1738beb373ede29967519d6bd80"
+        }
+      },
+      {
+        "source_ticker": "600698.SH",
+        "instrument_id": 1000925,
+        "missing_cells_in_documented_interval": 117,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-07-04",
+        "suspended_from": "2012-05-23",
+        "end_exclusive": "2013-07-05",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2012-05-17/61008347.PDF",
+          "disclosure_date": "2012-05-17",
+          "sha256": "87a33a50c005103ae7cd95f9d41db329765e9b498c9baeae43e870f2055bd516"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-06-29/62626395.PDF",
+          "disclosure_date": "2013-06-29",
+          "sha256": "fc6e81fea81df59f5b4915e1020ce642018ca8ccf9102395362972e13ac19cd2"
+        }
+      },
+      {
+        "source_ticker": "000688.SZ",
+        "instrument_id": 1000211,
+        "missing_cells_in_documented_interval": 73,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-04-25",
+        "suspended_from": "2007-05-23",
+        "end_exclusive": "2013-04-26",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2007-05-22/23614948.PDF",
+          "disclosure_date": "2007-05-22",
+          "sha256": "a8525d794ac0642758697306a5bf2c36f82c55171cebaca6ec5dc49e59fe69a3"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-04-26/62427993.PDF",
+          "disclosure_date": "2013-04-26",
+          "sha256": "c37119ba4c46dced5cea247e9229edd557a45bc773fd86761644ad382e65978c"
+        }
+      },
+      {
+        "source_ticker": "000672.SZ",
+        "instrument_id": 1000200,
+        "missing_cells_in_documented_interval": 73,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-04-25",
+        "suspended_from": "2007-05-11",
+        "end_exclusive": "2013-04-26",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2007-05-11/23353419.PDF",
+          "disclosure_date": "2007-05-11",
+          "sha256": "9b5550e172da35bcbfacfddfd7ba3ff9cb3f694767d037ffba3a0c8f95f7b0fd"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-04-26/62427189.PDF",
+          "disclosure_date": "2013-04-26",
+          "sha256": "3dc50845fab2ba345cc68b1991cd514bc111ffaf804041847c163c5d8f4d517e"
+        }
+      },
+      {
+        "source_ticker": "000820.SZ",
+        "instrument_id": 1000299,
+        "missing_cells_in_documented_interval": 73,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-04-25",
+        "suspended_from": "2011-04-28",
+        "end_exclusive": "2013-04-26",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2011-04-28/59352068.PDF",
+          "disclosure_date": "2011-04-28",
+          "sha256": "4d55d79f295e21333713fc916210aeef725d626498527ad380fdb8fe692084b2"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-04-19/62385007.PDF",
+          "disclosure_date": "2013-04-19",
+          "sha256": "c78fc19ebf3c954a4dca128fd71745156dcf3df6f133a9442d601b90982cc0dc"
+        }
+      },
+      {
+        "source_ticker": "000805.SZ",
+        "instrument_id": 1005666,
+        "missing_cells_in_documented_interval": 53,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-03-26",
+        "documented_suspended_by": "2012-08-09",
+        "end_exclusive": "2013-03-27",
+        "end_event": "delisted",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2012-08-09/61393448.PDF",
+          "disclosure_date": "2012-08-09",
+          "sha256": "9f8a636f80c68999cbce1a281ad1cac79e849c381679186f42d957c78d396e47"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-03-26/62270416.PDF",
+          "disclosure_date": "2013-03-26",
+          "sha256": "43085dd6f37ade095b56fa630447260f327a90803da56e276faf66bfba52578e"
+        }
+      },
+      {
+        "source_ticker": "000787.SZ",
+        "instrument_id": 1005665,
+        "missing_cells_in_documented_interval": 25,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-02-07",
+        "suspended_from": "2007-05-24",
+        "end_exclusive": "2013-02-08",
+        "end_event": "delisted",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2007-05-23/23703198.PDF",
+          "disclosure_date": "2007-05-23",
+          "sha256": "7957fa82c23ccaf01b7ff7d578e1730e44c3af153fe80a9307c26b65e2f72a01"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-02-07/62119656.PDF",
+          "disclosure_date": "2013-02-07",
+          "sha256": "65af7790110fa47928b07010106c85f3363f58c59bd8e964c6859fc764bdb13a"
+        }
+      },
+      {
+        "source_ticker": "000670.SZ",
+        "instrument_id": 1000199,
+        "missing_cells_in_documented_interval": 25,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-02-07",
+        "suspended_from": "2007-05-25",
+        "end_exclusive": "2013-02-08",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2007-05-23/23703366.PDF",
+          "disclosure_date": "2007-05-23",
+          "sha256": "cfb6cc4aa70b34df2ac473b5dae075d34bb90dfe440647759d6b7b6b8bbd29a6"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62092763.PDF",
+          "disclosure_date": "2013-02-01",
+          "sha256": "da086acff2be50f140fe839ce3b66f2a3d19fd26703529bc56b3bb4f36c97e8e"
+        }
+      },
+      {
+        "source_ticker": "600556.SH",
+        "instrument_id": 1000810,
+        "missing_cells_in_documented_interval": 25,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-02-07",
+        "suspended_from": "2009-05-27",
+        "end_exclusive": "2013-02-08",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2009-05-21/52743409.PDF",
+          "disclosure_date": "2009-05-21",
+          "sha256": "506fbda226af862f4a91b07fdff126e78c094ceee5ff1d14ec6f97a48b046f44"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-02-05/62109659.PDF",
+          "disclosure_date": "2013-02-05",
+          "sha256": "f46eacb36e863580737e40329f911a5f40f1b27ca1f06bc55b32eeec72f61577"
+        }
+      },
+      {
+        "source_ticker": "000622.SZ",
+        "instrument_id": 1005642,
+        "missing_cells_in_documented_interval": 25,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-02-07",
+        "suspended_from": "2006-05-15",
+        "end_exclusive": "2013-02-08",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2006-05-12/17063213.PDF",
+          "disclosure_date": "2006-05-12",
+          "sha256": "0562e3e718c77f1bc8513e6f2695332b35f494dfaed33065479514289fccb050"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62092904.PDF",
+          "disclosure_date": "2013-02-01",
+          "sha256": "f9755116574bcf0832f5c67dd6385a81e466553c4fb652abceb4bda8034f6e6a"
+        }
+      },
+      {
+        "source_ticker": "000681.SZ",
+        "instrument_id": 1000206,
+        "missing_cells_in_documented_interval": 25,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-02-07",
+        "suspended_from": "2009-03-24",
+        "end_exclusive": "2013-02-08",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2009-03-18/50272355.PDF",
+          "disclosure_date": "2009-03-18",
+          "sha256": "2d4d28ab41464355258fb132db80e80981ae4a71b4c38a72d43805bbed40ed65"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62092457.PDF",
+          "disclosure_date": "2013-02-01",
+          "sha256": "07a1cf2bdaef831ce23c4908b7947056e6c0fdd666c2bb84eb5e1cc324543cd8"
+        }
+      },
+      {
+        "source_ticker": "600817.SH",
+        "instrument_id": 1001025,
+        "missing_cells_in_documented_interval": 25,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-02-07",
+        "suspended_from": "2010-04-09",
+        "end_exclusive": "2013-02-08",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2010-04-02/57765298.PDF",
+          "disclosure_date": "2010-04-02",
+          "sha256": "e102f7567959815449ade4f0252c8e02c579b321112a80d1229d42ea32f83752"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62093187.PDF",
+          "disclosure_date": "2013-02-01",
+          "sha256": "1ac085717478e280d7823d0c8dae943e06b191497b961372c69b5b33e67b312b"
+        }
+      },
+      {
+        "source_ticker": "000038.SZ",
+        "instrument_id": 1005604,
+        "missing_cells_in_documented_interval": 25,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-02-07",
+        "suspended_from": "2007-05-22",
+        "end_exclusive": "2013-02-08",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2007-05-22/23643527.PDF",
+          "disclosure_date": "2007-05-22",
+          "sha256": "b2325ee631965dd8d90b5304e656735bdee0cb1671a41a27fa9928e66cf7d1f3"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62092809.PDF",
+          "disclosure_date": "2013-02-01",
+          "sha256": "87c793d029956f2ed8eef76fc6b2fa694c3f9eeb6e9bbb1b3d29f8d0fb42819e"
+        }
+      },
+      {
+        "source_ticker": "000498.SZ",
+        "instrument_id": 1000087,
+        "missing_cells_in_documented_interval": 25,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-02-07",
+        "suspended_from": "2008-05-16",
+        "end_exclusive": "2013-02-08",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2008-05-16/39743176.PDF",
+          "disclosure_date": "2008-05-16",
+          "sha256": "8ce5d33f3f9f7d1f094ffb140fb5e6f1c97b457bfd5e792c34cf6aaac8de77be"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62092873.PDF",
+          "disclosure_date": "2013-02-01",
+          "sha256": "e8ab4b451aea1eb97e00ad0f85fdc5ea269d091ed7a537cf1fcd23b85a9a841b"
+        }
+      },
+      {
+        "source_ticker": "000657.SZ",
+        "instrument_id": 1000192,
+        "missing_cells_in_documented_interval": 25,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-02-07",
+        "suspended_from": "2010-04-09",
+        "end_exclusive": "2013-02-08",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2010-04-02/57765098.PDF",
+          "disclosure_date": "2010-04-02",
+          "sha256": "1ffe7f9c1481669b94373af2851f316c2c3532e02f83c054881eb66d2a70aedc"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62092843.PDF",
+          "disclosure_date": "2013-02-01",
+          "sha256": "1b930bb54565dec096107228394bfe666da72b0d9a09bdb6db62127a979d4d89"
+        }
+      },
+      {
+        "source_ticker": "000831.SZ",
+        "instrument_id": 1000308,
+        "missing_cells_in_documented_interval": 25,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-02-07",
+        "suspended_from": "2011-03-24",
+        "end_exclusive": "2013-02-08",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2011-03-21/59143701.PDF",
+          "disclosure_date": "2011-03-21",
+          "sha256": "f0956cc7654dc7e7edc4ea5cac58d312627a461c89c516d5987fc501222deadf"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-02-08/62125251.PDF",
+          "disclosure_date": "2013-02-08",
+          "sha256": "72366c59802d9293799310c09625e20fc2db063d4abc147f2d38e12714513111"
+        }
+      },
+      {
+        "source_ticker": "000403.SZ",
+        "instrument_id": 1000067,
+        "missing_cells_in_documented_interval": 25,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-02-07",
+        "suspended_from": "2007-04-27",
+        "end_exclusive": "2013-02-08",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2007-05-19/23597870.PDF",
+          "disclosure_date": "2007-05-19",
+          "sha256": "c7d4d7827b66c0545ac794a6c99562a1a167b039ce48d040d00ad4c130bc6fda"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62092773.PDF",
+          "disclosure_date": "2013-02-01",
+          "sha256": "00b993988fff1d3e1a6bb2b15bf1072a4f34761ee2b672de368af319f1a33788"
+        }
+      },
+      {
+        "source_ticker": "000757.SZ",
+        "instrument_id": 1000258,
+        "missing_cells_in_documented_interval": 25,
+        "first_missing": "2013-01-04",
+        "last_missing": "2013-02-07",
+        "suspended_from": "2007-05-23",
+        "end_exclusive": "2013-02-08",
+        "end_event": "trading_resumes",
+        "suspension_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2007-05-22/23615916.PDF",
+          "disclosure_date": "2007-05-22",
+          "sha256": "e94997be932cf912b07fc900f995008e93998b84d57fc3a7b7a01cb8db9d0244"
+        },
+        "end_notice": {
+          "url": "https://static.cninfo.com.cn/finalpage/2013-02-08/62125682.PDF",
+          "disclosure_date": "2013-02-08",
+          "sha256": "4b727de240e1d36a9f38f330cc51ce2bffb9b5c9ab8b41f043cd10c5fbf456d7"
+        }
+      }
+    ],
+    "retained_status_cross_check": {
+      "warmup_cells": 1531,
+      "actual_quote_rows": 0,
+      "normalized_false_rows": 1219,
+      "no_status_rows": 312,
+      "normalized_status_sources": 12,
+      "sources_with_raw_acquisition_link": 0,
+      "is_st_true": 1219,
+      "list_status_codes": [
+        {
+          "list_status": "L",
+          "count": 1219
+        }
+      ],
+      "status_snapshot_ids": [
+        "snapshot:tushare:stock_status:sha256:0df47315eb96e513188620694f5c4f3ba2bd29450c4d886e73c0ad8cff6c55bd",
+        "snapshot:tushare:stock_status:sha256:523210264b24ef1efd416828aa2ed1b12fa0465ea7caa048589c50a9d0a604d6",
+        "snapshot:tushare:stock_status:sha256:5e6932e137c79c5e9725075ad803a8d84e5001e67b3519c483fef6da28928caf",
+        "snapshot:tushare:stock_status:sha256:6ea0405c9185a7df464c2febf561ceb24f06d1b5da3c451fb25b7c39db3ebde2",
+        "snapshot:tushare:stock_status:sha256:6f153ad576aa66ee56206813e1c92a0eaf249c7f5d03cefc9e8c3400acf7ed5d",
+        "snapshot:tushare:stock_status:sha256:817a214abdf998df1cb6324f2cd8a9055f9511923ec520928271f359d37fcdae",
+        "snapshot:tushare:stock_status:sha256:a7e8d78143ac3ef35663a07546b4c1216d0891bf9c4c2e5277c21a6a9e5525d2",
+        "snapshot:tushare:stock_status:sha256:bb674aea33024da6f625399bc699f10b5a63fb3189483e9854786fe41e7c4c91",
+        "snapshot:tushare:stock_status:sha256:c6879e1ba529d47807eebb9504e60057340445ac6ef210f8cc3462a1b31d6a35",
+        "snapshot:tushare:stock_status:sha256:d709a0e38fd9f80ffc1510975f41be91eb26bbf46e7263ff2a3e1f6ce507104e",
+        "snapshot:tushare:stock_status:sha256:dfdfe466322140e65a1d8df439d8e96b1e3d2f987a764d5a3d7dbab437c1e2d9",
+        "snapshot:tushare:stock_status:sha256:ec2e6a326a6be9f5b5c1cfa96552bf33f038bcef3f4048ebfcc7160835f82bff"
+      ]
+    },
+    "native_refetch": {
+      "endpoint": "suspend_d",
+      "groups": [
+        {
+          "tickers": [
+            "000038.SZ",
+            "000403.SZ",
+            "000498.SZ",
+            "000545.SZ"
+          ],
+          "rows": 47,
+          "matched_gap_cells": 0,
+          "matched_known_halt_cells": 43
+        },
+        {
+          "tickers": [
+            "000622.SZ",
+            "000657.SZ",
+            "000670.SZ",
+            "000672.SZ"
+          ],
+          "rows": 34,
+          "matched_gap_cells": 0,
+          "matched_known_halt_cells": 30
+        },
+        {
+          "tickers": [
+            "000681.SZ",
+            "000688.SZ",
+            "000693.SZ",
+            "000751.SZ"
+          ],
+          "rows": 167,
+          "matched_gap_cells": 0,
+          "matched_known_halt_cells": 165
+        },
+        {
+          "tickers": [
+            "000757.SZ",
+            "000787.SZ",
+            "000805.SZ",
+            "000820.SZ"
+          ],
+          "rows": 20,
+          "matched_gap_cells": 0,
+          "matched_known_halt_cells": 18
+        },
+        {
+          "tickers": [
+            "000831.SZ",
+            "600087.SH",
+            "600385.SH",
+            "600556.SH"
+          ],
+          "rows": 80,
+          "matched_gap_cells": 0,
+          "matched_known_halt_cells": 78
+        },
+        {
+          "tickers": [
+            "600698.SH",
+            "600817.SH"
+          ],
+          "rows": 28,
+          "matched_gap_cells": 0,
+          "matched_known_halt_cells": 25
+        }
+      ],
+      "returned_rows": 376,
+      "matched_known_halt_cells": 359,
+      "matched_gap_cells": 0
+    }
+  },
+  "adjustment_factors": {
+    "original_pre_lifecycle_check": {
+      "all_valuation_only": true,
+      "missing_cells": 78,
+      "dates_by_source_ticker": {
+        "002231.SZ": [
+          "2026-02-03",
+          "2026-05-21",
+          "2026-05-22",
+          "2026-05-25",
+          "2026-05-26",
+          "2026-05-27",
+          "2026-05-28",
+          "2026-05-29",
+          "2026-06-01",
+          "2026-06-02",
+          "2026-06-03",
+          "2026-06-04",
+          "2026-06-05",
+          "2026-06-08"
+        ],
+        "002462.SZ": [
+          "2026-02-03"
+        ],
+        "300344.SZ": [
+          "2026-02-03",
+          "2026-06-01",
+          "2026-06-02",
+          "2026-06-03",
+          "2026-06-04",
+          "2026-06-05",
+          "2026-06-08"
+        ],
+        "300379.SZ": [
+          "2026-02-03",
+          "2026-05-21",
+          "2026-05-22",
+          "2026-05-25",
+          "2026-05-26",
+          "2026-05-27",
+          "2026-05-28",
+          "2026-05-29",
+          "2026-06-01",
+          "2026-06-02",
+          "2026-06-03",
+          "2026-06-04",
+          "2026-06-05",
+          "2026-06-08"
+        ],
+        "300391.SZ": [
+          "2026-02-03",
+          "2026-06-01",
+          "2026-06-02",
+          "2026-06-03",
+          "2026-06-04",
+          "2026-06-05",
+          "2026-06-08"
+        ],
+        "300666.SZ": [
+          "2026-02-03"
+        ],
+        "300912.SZ": [
+          "2026-02-03"
+        ],
+        "600355.SH": [
+          "2026-05-21",
+          "2026-05-22",
+          "2026-05-25",
+          "2026-05-26",
+          "2026-05-27",
+          "2026-05-28",
+          "2026-05-29",
+          "2026-06-01",
+          "2026-06-02",
+          "2026-06-03",
+          "2026-06-04",
+          "2026-06-05",
+          "2026-06-08"
+        ],
+        "601969.SH": [
+          "2026-02-03"
+        ],
+        "603056.SH": [
+          "2026-02-03",
+          "2026-05-21",
+          "2026-05-22",
+          "2026-05-25",
+          "2026-05-26",
+          "2026-05-27",
+          "2026-05-28",
+          "2026-05-29",
+          "2026-06-01",
+          "2026-06-02",
+          "2026-06-03",
+          "2026-06-04",
+          "2026-06-05",
+          "2026-06-08"
+        ],
+        "603616.SH": [
+          "2026-02-03"
+        ],
+        "603729.SH": [
+          "2026-02-03"
+        ],
+        "603980.SH": [
+          "2026-02-03"
+        ],
+        "688165.SH": [
+          "2026-02-03"
+        ],
+        "920179.BJ": [
+          "2026-02-03"
+        ]
+      }
+    },
+    "frozen_production_request_outcomes": {
+      "rejected_missing_in_life_factor": 13,
+      "no_post_exit_market_row": 65
+    },
+    "frozen_exits_by_instrument": {
+      "1005737": {
+        "source_ticker": "600355.SH",
+        "list_date": "2002-06-13",
+        "delist_date": "2026-04-27"
+      },
+      "1005820": {
+        "source_ticker": "002231.SZ",
+        "list_date": "2008-05-12",
+        "delist_date": "2026-03-27"
+      },
+      "1005887": {
+        "source_ticker": "300344.SZ",
+        "list_date": "2012-08-01",
+        "delist_date": "2026-04-22"
+      },
+      "1005893": {
+        "source_ticker": "300391.SZ",
+        "list_date": "2014-08-01",
+        "delist_date": "2026-04-13"
+      },
+      "1005894": {
+        "source_ticker": "300379.SZ",
+        "list_date": "2014-01-28",
+        "delist_date": "2026-01-22"
+      },
+      "1005909": {
+        "source_ticker": "603056.SH",
+        "list_date": "2018-01-16",
+        "delist_date": "2026-03-31"
+      }
+    },
+    "verified_issuer_exit_notice_300379": "https://disc.static.szse.cn/download/disc/disk03/finalpage/2026-01-22/447c27a4-a32e-423c-acfd-9db75f4cfa2c.PDF",
+    "missing_in_life_targets_with_adjacent_native_factors": [
+      {
+        "source_ticker": "002231.SZ",
+        "missing_date": "2026-02-03",
+        "prior": {
+          "trade_date": "2026-02-02",
+          "factor": 3.094,
+          "knowledge_date": "2026-02-02",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "next": {
+          "trade_date": "2026-02-04",
+          "factor": 3.094,
+          "knowledge_date": "2026-02-04",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:790ce0caf948e0f8c40df4e6ab72524f65a75b5ead90b33724fd61bb61f20743"
+        }
+      },
+      {
+        "source_ticker": "002462.SZ",
+        "missing_date": "2026-02-03",
+        "prior": {
+          "trade_date": "2026-02-02",
+          "factor": 1.861,
+          "knowledge_date": "2026-02-02",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "next": {
+          "trade_date": "2026-02-04",
+          "factor": 1.861,
+          "knowledge_date": "2026-02-04",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        }
+      },
+      {
+        "source_ticker": "300344.SZ",
+        "missing_date": "2026-02-03",
+        "prior": {
+          "trade_date": "2026-02-02",
+          "factor": 4.743,
+          "knowledge_date": "2026-02-02",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "next": {
+          "trade_date": "2026-02-04",
+          "factor": 4.743,
+          "knowledge_date": "2026-02-04",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:8db838fb4efdb7412063dbe072cc04246a5d143b23da44f70a1b56e08a47ed8c"
+        }
+      },
+      {
+        "source_ticker": "300391.SZ",
+        "missing_date": "2026-02-03",
+        "prior": {
+          "trade_date": "2026-02-02",
+          "factor": 3.786,
+          "knowledge_date": "2026-02-02",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "next": {
+          "trade_date": "2026-02-04",
+          "factor": 3.786,
+          "knowledge_date": "2026-02-04",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:01cc0558121b20f3f3d0a716e6e3e59f736b67c3b726d0e1cf7b39965d968cb0"
+        }
+      },
+      {
+        "source_ticker": "300666.SZ",
+        "missing_date": "2026-02-03",
+        "prior": {
+          "trade_date": "2026-02-02",
+          "factor": 1.0193,
+          "knowledge_date": "2026-02-02",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "next": {
+          "trade_date": "2026-02-04",
+          "factor": 1.0193,
+          "knowledge_date": "2026-02-04",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        }
+      },
+      {
+        "source_ticker": "300912.SZ",
+        "missing_date": "2026-02-03",
+        "prior": {
+          "trade_date": "2026-02-02",
+          "factor": 1.005,
+          "knowledge_date": "2026-02-02",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "next": {
+          "trade_date": "2026-02-04",
+          "factor": 1.005,
+          "knowledge_date": "2026-02-04",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        }
+      },
+      {
+        "source_ticker": "601969.SH",
+        "missing_date": "2026-02-03",
+        "prior": {
+          "trade_date": "2026-02-02",
+          "factor": 1.0545,
+          "knowledge_date": "2026-02-02",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "next": {
+          "trade_date": "2026-02-04",
+          "factor": 1.0545,
+          "knowledge_date": "2026-02-04",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        }
+      },
+      {
+        "source_ticker": "603056.SH",
+        "missing_date": "2026-02-03",
+        "prior": {
+          "trade_date": "2026-02-02",
+          "factor": 1.0538,
+          "knowledge_date": "2026-02-02",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "next": {
+          "trade_date": "2026-02-04",
+          "factor": 1.0538,
+          "knowledge_date": "2026-02-04",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:04154a2a2ab402622fc76ee81f2d23dae35151c596234765ba2d01c2cedf3bdf"
+        }
+      },
+      {
+        "source_ticker": "603616.SH",
+        "missing_date": "2026-02-03",
+        "prior": {
+          "trade_date": "2026-02-02",
+          "factor": 2.013,
+          "knowledge_date": "2026-02-02",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "next": {
+          "trade_date": "2026-02-04",
+          "factor": 2.013,
+          "knowledge_date": "2026-02-04",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        }
+      },
+      {
+        "source_ticker": "603729.SH",
+        "missing_date": "2026-02-03",
+        "prior": {
+          "trade_date": "2026-02-02",
+          "factor": 1.4088,
+          "knowledge_date": "2026-02-02",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "next": {
+          "trade_date": "2026-02-04",
+          "factor": 1.4088,
+          "knowledge_date": "2026-02-04",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        }
+      },
+      {
+        "source_ticker": "603980.SH",
+        "missing_date": "2026-02-03",
+        "prior": {
+          "trade_date": "2026-02-02",
+          "factor": 1.7387,
+          "knowledge_date": "2026-02-02",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "next": {
+          "trade_date": "2026-02-04",
+          "factor": 1.7387,
+          "knowledge_date": "2026-02-04",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        }
+      },
+      {
+        "source_ticker": "688165.SH",
+        "missing_date": "2026-02-03",
+        "prior": {
+          "trade_date": "2026-02-02",
+          "factor": 1.0,
+          "knowledge_date": "2026-02-02",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "next": {
+          "trade_date": "2026-02-04",
+          "factor": 1.0,
+          "knowledge_date": "2026-02-04",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        }
+      },
+      {
+        "source_ticker": "920179.BJ",
+        "missing_date": "2026-02-03",
+        "prior": {
+          "trade_date": "2026-02-02",
+          "factor": 1.0122,
+          "knowledge_date": "2026-02-02",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "next": {
+          "trade_date": "2026-02-04",
+          "factor": 1.0122,
+          "knowledge_date": "2026-02-04",
+          "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        }
+      }
+    ],
+    "alternate_endpoint": {
+      "endpoint": "stk_factor_pro",
+      "fetched_before": "2026-11-18T02:54:55.984684+00:00",
+      "days": [
+        {
+          "date": "2026-02-03",
+          "rows": 5465,
+          "missing": 14,
+          "supplied": [],
+          "overlapping_control_rows": 1,
+          "identical_control_values": 1
+        },
+        {
+          "date": "2026-05-21",
+          "rows": 5501,
+          "missing": 4,
+          "supplied": [],
+          "overlapping_control_rows": 9,
+          "identical_control_values": 9
+        },
+        {
+          "date": "2026-05-22",
+          "rows": 5504,
+          "missing": 4,
+          "supplied": [],
+          "overlapping_control_rows": 9,
+          "identical_control_values": 9
+        },
+        {
+          "date": "2026-05-25",
+          "rows": 5504,
+          "missing": 4,
+          "supplied": [],
+          "overlapping_control_rows": 9,
+          "identical_control_values": 9
+        },
+        {
+          "date": "2026-05-26",
+          "rows": 5504,
+          "missing": 4,
+          "supplied": [],
+          "overlapping_control_rows": 9,
+          "identical_control_values": 9
+        },
+        {
+          "date": "2026-05-27",
+          "rows": 5506,
+          "missing": 4,
+          "supplied": [],
+          "overlapping_control_rows": 9,
+          "identical_control_values": 9
+        },
+        {
+          "date": "2026-05-28",
+          "rows": 5506,
+          "missing": 4,
+          "supplied": [],
+          "overlapping_control_rows": 9,
+          "identical_control_values": 9
+        },
+        {
+          "date": "2026-05-29",
+          "rows": 5506,
+          "missing": 4,
+          "supplied": [],
+          "overlapping_control_rows": 9,
+          "identical_control_values": 9
+        },
+        {
+          "date": "2026-06-01",
+          "rows": 5508,
+          "missing": 6,
+          "supplied": [],
+          "overlapping_control_rows": 9,
+          "identical_control_values": 9
+        },
+        {
+          "date": "2026-06-02",
+          "rows": 5507,
+          "missing": 6,
+          "supplied": [],
+          "overlapping_control_rows": 9,
+          "identical_control_values": 9
+        },
+        {
+          "date": "2026-06-03",
+          "rows": 5511,
+          "missing": 6,
+          "supplied": [],
+          "overlapping_control_rows": 9,
+          "identical_control_values": 9
+        },
+        {
+          "date": "2026-06-04",
+          "rows": 5511,
+          "missing": 6,
+          "supplied": [],
+          "overlapping_control_rows": 9,
+          "identical_control_values": 9
+        },
+        {
+          "date": "2026-06-05",
+          "rows": 5514,
+          "missing": 6,
+          "supplied": [],
+          "overlapping_control_rows": 9,
+          "identical_control_values": 9
+        },
+        {
+          "date": "2026-06-08",
+          "rows": 5515,
+          "missing": 6,
+          "supplied": [],
+          "overlapping_control_rows": 9,
+          "identical_control_values": 9
+        }
+      ],
+      "documentation": "https://tushare.pro/document/2?doc_id=328",
+      "rows_returned": 77062,
+      "identical_native_control_values": 118,
+      "supplied_target_cells": 0
+    },
+    "usage": "The frozen execution query returned zero market rows for 65 post-exit dates. The 13 in-life requests on 2026-02-03 still fail on missing native adjustment factors. The following day is retrospective corroboration only. These observations neither change holdings at exit nor qualify a derived factor for publication."
+  }
+}

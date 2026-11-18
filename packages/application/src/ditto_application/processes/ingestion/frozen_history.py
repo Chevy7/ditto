@@ -45,6 +45,7 @@ from ditto_data.services.market_status import (
     effective_list_bound,
     stock_execution_bars,
     stock_quote_history,
+    zero_stock_print,
 )
 from ditto_data.services.market_types import AdjType
 from ditto_data.sources.etf_share_conversions import (
@@ -1304,7 +1305,7 @@ class FrozenHistoryProvider:
         else:
             self._frames["stock_daily"] = _concat_retained([current, anchors])
         self._frames["stock_daily"] = self._dedup_alias(
-            self._frames["stock_daily"], "trade_date"
+            self._frames["stock_daily"], "stock_daily"
         )
 
     def prepare_calendar(self, *, start: str, end: str, warmup: int, lag: int) -> str:
@@ -1597,13 +1598,13 @@ class FrozenHistoryProvider:
             if spill_dir.parent.name == "main":
                 self._spill_schema[dataset] = schema
                 self._spill_parts.setdefault(dataset, []).extend(part_paths)
-            return self._dedup_alias(pl.scan_parquet(part_paths), date_column)
+            return self._dedup_alias(pl.scan_parquet(part_paths), dataset)
         if not results:
             return _no_rows(dataset, start, end, allow_empty)
-        return self._dedup_alias(_concat_retained(results), date_column)
+        return self._dedup_alias(_concat_retained(results), dataset)
 
     def _dedup_alias(
-        self, frame: pl.DataFrame | pl.LazyFrame, date_column: str
+        self, frame: pl.DataFrame | pl.LazyFrame, dataset: str
     ) -> pl.DataFrame | pl.LazyFrame:
         """票 local-043 C2：同日旧码+现码双行时保留现码行（limit 双回形态）。"""
         names = (
@@ -1613,10 +1614,19 @@ class FrozenHistoryProvider:
         )
         if (
             not self._alias_tickers
-            or date_column != "trade_date"
+            or _dataset_date_column(dataset) != "trade_date"
             or "instrument_id" not in names
         ):
             return frame
+        if dataset == "stock_daily" and self.roster:
+            # A zero print on the primary code can hide a real old-code quote.
+            # The normal status check still decides whether zero prints may be removed.
+            quotes = frame.lazy()
+            zero_print = zero_stock_print(quotes)
+            self._reject_post_exit_quotes(
+                quotes.filter(~zero_print) if zero_print is not None else quotes,
+                asset_class="stock",
+            )
         # 对抗轴 F2：偏好序=primary 现码 > 成员码 > 别名旧码——起点早于
         # 迁码日时成员解析为旧码，去重仍须保留现码行。
         rank = (
@@ -2018,7 +2028,9 @@ class FrozenHistoryProvider:
         )
         return (pl.col("trade_date") < exit_date).fill_null(True)
 
-    def _reject_post_exit_quotes(self, bars: pl.DataFrame, *, asset_class: str) -> None:
+    def _reject_post_exit_quotes(
+        self, bars: pl.DataFrame | pl.LazyFrame, *, asset_class: str
+    ) -> None:
         """
         Fail closed when retained quotes contradict a frozen exit fact.
 
@@ -2028,11 +2040,17 @@ class FrozenHistoryProvider:
         channels under the exit-day participation gate. ``asset_class`` binds
         the guard to the channel's roster rows (stock_daily vs etf_daily).
         """
-        if bars.is_empty():
+        if isinstance(bars, pl.DataFrame) and bars.is_empty():
             return
-        offenders = bars.filter(~self._before_exit(asset_class))
-        if not offenders.is_empty():
-            sample = offenders.select("source_ticker", "trade_date").head(5).rows()
+        sample = (
+            bars.lazy()
+            .filter(~self._before_exit(asset_class))
+            .select("source_ticker", "trade_date")
+            .head(5)
+            .collect()
+            .rows()
+        )
+        if sample:
             raise AppBuilderError(
                 "delisted instrument quoted after exit: "
                 + ", ".join(f"{ticker} {day}" for ticker, day in sample)

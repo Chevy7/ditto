@@ -1,0 +1,109 @@
+{
+  "scope": {
+    "start": "2014-01-01",
+    "end": "2026-06-10",
+    "securities_selected": "15 securities with missing factors",
+    "instrument_count": 15,
+    "source_ticker_aliases": [
+      "002231.SZ",
+      "002462.SZ",
+      "300344.SZ",
+      "300379.SZ",
+      "300391.SZ",
+      "300666.SZ",
+      "300912.SZ",
+      "600355.SH",
+      "601969.SH",
+      "603056.SH",
+      "603616.SH",
+      "603729.SH",
+      "603980.SH",
+      "688165.SH",
+      "835179.BJ",
+      "920179.BJ"
+    ],
+    "native_snapshot_count": 661,
+    "source_ids_sha256": "771f7b64593e02390dae465bdb01fb862a875a0ed3b3e015980a4b22090fb134"
+  },
+  "input_object_digests": {
+    "adj_factor.parquet": "3869ca121779c63941014af98c4ea24f14d2a2f75980ea5c1860868575197a43",
+    "calendar.parquet": "8bb42f4f76a8bb26dfa040bb0b74299276bcee820ac6d7d323cdd2e488ec25ec",
+    "distributions.json": "c8525d0709be52b003cc351620b49e46315a6f33935cf509fb6f014808517c00",
+    "source-ids.json": "bed7ebbdabf1979990f66f19b1b0f536a16bbf4900032cd5ce0bbb54dfb9f189",
+    "stock_daily.parquet": "c4baf4e80bffa0f53982e645f33c829a77e457cffc3e52d8db3b961150bedc51",
+    "stock_status.parquet": "8519293d4d201b94b363861b5fb829c43121817e003d65ae430b2331bd8ab5b2"
+  },
+  "post_exit_status_rows_excluded": 418,
+  "post_exit_missing_cells": 65,
+  "still_listed_missing_cells": 13,
+  "post_exit_heldout_factors": 353,
+  "halt_candidates": 1050,
+  "predictions": 1050,
+  "unavailable_inputs": {},
+  "scored": 1037,
+  "groups": {
+    "no_retained_cash_or_share_event": {
+      "observed": 944,
+      "exact": 944,
+      "within_0_0001": 944
+    },
+    "with_cash_distribution": {
+      "observed": 93,
+      "exact": 0,
+      "within_0_0001": 0
+    }
+  },
+  "instrument_counts_by_group": {
+    "no_retained_cash_or_share_event": 15,
+    "with_cash_distribution": 2
+  },
+  "sessions_since_last_trade": {
+    "1-4 sessions": {
+      "observed": 211,
+      "exact": 209,
+      "within_0_0001": 209
+    },
+    "5-19 sessions": {
+      "observed": 330,
+      "exact": 315,
+      "within_0_0001": 315
+    },
+    "20+ sessions": {
+      "observed": 496,
+      "exact": 420,
+      "within_0_0001": 420
+    }
+  },
+  "unscored_in_life_targets": {
+    "no_retained_cash_or_share_event": 13
+  },
+  "unscored_other": 0,
+  "max_absolute_difference": "0.000816188870151770657672850",
+  "first_disagreements": [
+    {
+      "source_ticker": "603729.SH",
+      "date": "2017-07-20",
+      "anchor_date": "2017-07-17",
+      "event_class": "with_cash_distribution",
+      "prediction": "1.002860220088972137672676188",
+      "observed": "1.003",
+      "absolute_error": "0.000139779911027862327323812"
+    },
+    {
+      "source_ticker": "300391.SZ",
+      "date": "2016-06-21",
+      "anchor_date": "2016-03-24",
+      "event_class": "with_cash_distribution",
+      "prediction": "2.507816188870151770657672850",
+      "observed": "2.507",
+      "absolute_error": "0.000816188870151770657672850"
+    }
+  ],
+  "method": "Only source-marked suspensions with no raw stock_daily row. Anchor is the most recent positive-volume trade and its same-date native factor. Require both to be known by the target day. Repeat the anchor when there are no visible retained distributions. Otherwise, apply announced cash and share effects sequentially to the anchor mark, predict anchor_factor * anchor_price / adjusted_mark. Predictions are formed before joining target-day native factors. Full historical source vintages were not available. Other possible adjustments and absent corporate-action coverage are not certified. Output is research evidence only; no missing factor was written.",
+  "episodes_by_scored_group": {
+    "no_retained_cash_or_share_event": 71,
+    "with_cash_distribution": 2
+  },
+  "implemented_distributions_in_source_history": 76,
+  "share_distribution_heldout_targets": 0
+}
