@@ -15,6 +15,8 @@ import statistics
 import subprocess
 import sys
 import time
+from collections import Counter
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -160,6 +162,29 @@ def _workload_queries(manifest: dict, lookup: pl.DataFrame) -> dict:
     return queries
 
 
+@contextmanager
+def count_object_reads(root):
+    """Measure bytes returned by Python reads of canonical objects."""
+    counts = Counter()
+    open_file = Path.open
+
+    def measured_open(path, *args, **kwargs):
+        stream = open_file(path, *args, **kwargs)
+        if path.parent == root / "objects":
+            original_read = stream.read
+
+            def read(*args, **kwargs):
+                data = original_read(*args, **kwargs)
+                counts[path.name] += len(data)
+                return data
+
+            stream.read = read
+        return stream
+
+    with patch.object(Path, "open", measured_open):
+        yield counts
+
+
 def sample(config_path: Path, case: dict) -> dict:
     payload = config_path.read_bytes()
     if digest(payload) != case["config_sha256"] or identities() != case["identities"]:
@@ -195,23 +220,13 @@ def sample(config_path: Path, case: dict) -> dict:
     if query.columns is not None:
         scan = scan.select(query.columns)
 
-    read_bytes = Path.read_bytes
-    object_bytes = 0
-
-    def counted_read(path):
-        nonlocal object_bytes
-        data = read_bytes(path)
-        if path.parent == root / "objects":
-            object_bytes += len(data)
-        return data
-
-    with patch.object(Path, "read_bytes", counted_read):
+    with count_object_reads(root) as reads:
         initial_load_s = None
         if case["mode"] == "repeat":
             started = time.perf_counter()
             service.read(bound, spec["dataset"], query)
             initial_load_s = time.perf_counter() - started
-            object_bytes = 0
+            reads.clear()
         started = time.perf_counter()
         frame = (
             scan.collect()
@@ -241,7 +256,7 @@ def sample(config_path: Path, case: dict) -> dict:
         "selected_file_bytes": sum(part.size for part in files),
         "verified_object_read_bytes": None
         if case["mode"] == "direct"
-        else object_bytes,
+        else reads.total(),
         "native_scan_read_bytes": None,
         "physical_disk_read_bytes": None,
         "peak_rss_bytes": rss,
@@ -327,7 +342,7 @@ def measure(config_path: Path, output: Path, repeats: int) -> None:
                 "one load using default production cache budget"
             ),
             "read_bytes_note": (
-                "verified object bytes count actual Path.read_bytes buffers; "
+                "verified object bytes count actual Python binary read buffers; "
                 "native scanner and physical disk bytes unmeasured"
             ),
             "scope": (

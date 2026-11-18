@@ -39,6 +39,7 @@ from ditto_backtest._account_checkpoint import BacktestAccountStateSnapshot
 from ditto_backtest._statistics_types import BacktestReport
 from ditto_backtest.engine import EngineLoop
 from ditto_data.services.canonical_data import CanonicalDataService
+from scripts.evidence.canonical_read_baseline import count_object_reads
 from tooling.release.environment_identity import environment_identity
 
 
@@ -130,7 +131,6 @@ def sample(config: dict, direct: bool) -> dict:
         data_catalog_identities=("canonical:" + version,),
     )
     timings = Counter()
-    reads = Counter()
     selected = CanonicalDataService(root).bind(version) if direct else None
     original_bind = CanonicalDataService.bind
 
@@ -165,14 +165,6 @@ def sample(config: dict, direct: bool) -> dict:
 
         return measured
 
-    original_read = Path.read_bytes
-
-    def read_bytes(path):
-        payload = original_read(path)
-        if path.parent == root / "objects":
-            reads[path.name] += len(payload)
-        return payload
-
     output = state / "benchmark-results"
     with create_strategy_bundle() as bundle, ExitStack() as stack:
         for owner, method, operation, label in [
@@ -193,7 +185,7 @@ def sample(config: dict, direct: bool) -> dict:
             ),
         ]:
             stack.enter_context(patch.object(owner, method, timed(operation, label)))
-        stack.enter_context(patch.object(Path, "read_bytes", read_bytes))
+        reads = stack.enter_context(count_object_reads(root))
         started = time.perf_counter()
         report = bundle.strategy_facade.run_backtest_from_catalog(
             config=request,
