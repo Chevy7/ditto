@@ -811,7 +811,12 @@ def test_backup_requires_current_provider_content_and_completion(tmp_path, empty
             backup_workstation_state(data_root=source, backup_dir=tmp_path / "missing")
 
 
-def test_recovery_requires_the_issuer_original_named_by_the_publication(tmp_path):
+@pytest.mark.parametrize(
+    "column", ["source_snapshot_id", "end_notice_sha256", "valuation_notice_sha256"]
+)
+def test_recovery_requires_the_issuer_original_named_by_the_publication(
+    tmp_path, column
+):
     import polars as pl
     from ditto_data.services.canonical_data import CanonicalDataService
     from packages.data.tests.integration.test_canonical_publication import (
@@ -820,14 +825,16 @@ def test_recovery_requires_the_issuer_original_named_by_the_publication(tmp_path
     )
 
     source = tmp_path / "source"
-    sid = "cninfo:issuer-disclosure:sha256:" + "9" * 64
+    digest = "9" * 64
+    sid = "cninfo:issuer-disclosure:sha256:" + digest
+    inputs = _inputs()
     data = _dataset()
-    data = replace(
-        data, frame=data.frame.with_columns(pl.lit(sid).alias("source_snapshot_id"))
-    )
+    value = sid if column == "source_snapshot_id" else digest
+    if column == "source_snapshot_id":
+        inputs = inputs.model_copy(update={"source_observations": (sid,)})
+    data = replace(data, frame=data.frame.with_columns(pl.lit(value).alias(column)))
     CanonicalDataService(source / "canonical").publish(
-        {"stock_daily": data},
-        _inputs().model_copy(update={"source_observations": (sid,)}),
+        {"stock_execution": data}, inputs
     )
     with pytest.raises(RecipeError, match="notice missing"):
         backup_workstation_state(data_root=source, backup_dir=tmp_path / "backup")

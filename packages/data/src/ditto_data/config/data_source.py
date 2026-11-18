@@ -1,6 +1,9 @@
 """Data 数据源配置."""
 
+import hashlib
+import re
 from datetime import date
+from importlib.resources import files
 
 from pydantic import (
     AwareDatetime,
@@ -12,7 +15,14 @@ from pydantic import (
     model_validator,
 )
 
-from ditto_data.catalog.issuer_notice import verify_issuer_notice
+
+def verify_issuer_notice(digest: str) -> None:
+    """Verify the bundled original used to adjudicate a historical market fact."""
+    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise ValueError("invalid issuer notice digest")
+    path = files("ditto_data.services").joinpath("issuer_notices", f"{digest}.pdf")
+    if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        raise ValueError("issuer restructuring notice missing or checksum mismatch")
 
 
 class StockDistributionTerms(BaseModel):

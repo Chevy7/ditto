@@ -28,7 +28,15 @@ import orjson
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
-from ditto_data.catalog.provider_payload import schema_fingerprint
+from ditto_data.catalog.issuer_notice import (
+    issuer_notice_ids,
+    verify_publication_notices,
+)
+from ditto_data.catalog.provider_payload import (
+    FilesystemProviderPayloadStore,
+    schema_fingerprint,
+)
+from ditto_data.catalog.source_snapshot_store import verify_recovery_payloads
 
 _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 RESTRICTED_VALUATION_PREFIX = "restricted-valuation."
@@ -633,7 +641,9 @@ class CanonicalDataService:
             return names
 
     def inspect_current(
-        self, *, verify_sources: Callable[[PublicationInputs], None] | None = None
+        self,
+        *,
+        evidence_root: Path | None = None,
     ) -> dict[str, str]:
         """Verify registered inputs, including versions bound by active runs."""
         with self._reader() as connection:
@@ -656,17 +666,29 @@ class CanonicalDataService:
             for scope, identity in current.items()
         ):
             raise ValueError("canonical current scope mismatch")
-        if verify_sources is not None:
+        notices = self._verify_registered_files(manifests)
+        if evidence_root is not None:
+            store = FilesystemProviderPayloadStore(evidence_root)
             for identity in current.values():
-                verify_sources(manifests[identity].inputs)
-        self._verify_registered_files(manifests)
+                inputs = manifests[identity].inputs
+                verify_publication_notices(
+                    notices[identity].union(inputs.source_observations)
+                )
+                verify_recovery_payloads(
+                    evidence_root / "metadata/metadata.sqlite",
+                    store,
+                    inputs.source_observations,
+                    inputs.source_cutoff,
+                )
         return current
 
     def _verify_registered_files(
         self, manifests: dict[str, PublicationManifest]
-    ) -> None:
-        verified: set[tuple[str, str, int, int]] = set()
-        for manifest in manifests.values():
+    ) -> dict[str, set[str]]:
+        verified: dict[tuple[str, str, int, int], set[str]] = {}
+        notices: dict[str, set[str]] = {}
+        for identity, manifest in manifests.items():
+            notices[identity] = set()
             for definition in manifest.datasets.values():
                 for part in definition.files:
                     key = (
@@ -675,12 +697,13 @@ class CanonicalDataService:
                         part.rows,
                         part.size,
                     )
-                    if key in verified:
-                        continue
-                    frame = self._read_file(definition, part).collect()
-                    if frame.height != part.rows:
-                        raise ValueError("canonical restored row count mismatch")
-                    verified.add(key)
+                    if key not in verified:
+                        frame = self._read_file(definition, part).collect()
+                        if frame.height != part.rows:
+                            raise ValueError("canonical restored row count mismatch")
+                        verified[key] = issuer_notice_ids(frame.lazy())
+                    notices[identity].update(verified[key])
+        return notices
 
     def _read_definition(
         self,

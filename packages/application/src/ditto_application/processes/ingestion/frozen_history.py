@@ -18,6 +18,7 @@ import orjson
 import polars as pl
 from ditto_backtest.data_feed import validate_quote_prices
 from ditto_backtest.provenance import aggregate_source_snapshot_id
+from ditto_data.catalog.issuer_notice import issuer_notice_ids
 from ditto_data.catalog.provider_payload import schema_fingerprint
 from ditto_data.catalog.snapshot_completion import attests_empty_ticker_response
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
@@ -628,8 +629,12 @@ class FrozenHistoryProvider:
                 "2013 年部分预热日期按发行人已披露的停牌公告免查成交报价。"
                 + "逐日依据见 warmup_suspensions。",
             )
+        sources = set(inputs.source_observations)
+        for dataset in frames.values():
+            sources.update(issuer_notice_ids(dataset.frame.lazy()))
         return frames, inputs.model_copy(
             update={
+                "source_observations": tuple(sorted(sources)),
                 "context": scope.model_dump(mode="json"),
                 "limitations": limitations,
             }
