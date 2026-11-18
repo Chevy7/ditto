@@ -356,8 +356,8 @@ def test_concurrent_materializations_keep_independent_returns(tmp_path, monkeypa
     barrier = Barrier(4)
     read_file = service._read_file
 
-    def simultaneous_miss(definition, part):
-        scan = read_file(definition, part)
+    def simultaneous_miss(definition, part, scan_directory):
+        scan = read_file(definition, part, scan_directory)
         barrier.wait(timeout=5)
         return scan
 
