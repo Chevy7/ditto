@@ -1290,9 +1290,15 @@ def test_incremental_source_correction_matches_clean_preparation(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("volume_value", [2**53, 2**53 + 1])
+@pytest.mark.parametrize("spill_years", [False, True])
 def test_narrowing_history_restores_native_year_schema_and_large_integer(
-    tmp_path, volume_value
+    tmp_path, monkeypatch, volume_value, spill_years
 ):
+    if spill_years:
+        monkeypatch.setattr(
+            "ditto_application.processes.ingestion.frozen_history._SPILL_CELL_THRESHOLD",
+            130,
+        )
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     client = SQLiteClient(pool)
     try:

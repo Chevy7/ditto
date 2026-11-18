@@ -1278,6 +1278,8 @@ class FrozenHistoryProvider:
             ):
                 return _no_rows(dataset, start, end, False)
             return frame
+        span = (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+        year_dir = self._spill_directory(dataset, span * len(scope), "prepared-years")
         parts: list[pl.LazyFrame] = []
         for year in sorted({s.request_start[:4] for s in candidates}):
             frame = self._prepare_part(
@@ -1287,11 +1289,23 @@ class FrozenHistoryProvider:
                 max(start, year + "-01-01"),
                 min(end, year + "-12-31"),
             )
-            if isinstance(frame, pl.LazyFrame) or not frame.is_empty():
-                parts.append(frame.lazy())
+            if isinstance(frame, pl.DataFrame) and frame.is_empty():
+                continue
+            parts.append(self._annual_view(frame, year_dir, year))
         if not parts:
             return _no_rows(dataset, start, end, False)
         return _concat_retained(parts)
+
+    @staticmethod
+    def _annual_view(
+        frame: pl.DataFrame | pl.LazyFrame, directory: Path | None, year: str
+    ) -> pl.LazyFrame:
+        """Release decoded annual inputs before preparing the following year."""
+        if directory is None or isinstance(frame, pl.LazyFrame):
+            return frame.lazy()
+        path = directory / f"{year}.parquet"
+        frame.write_parquet(path)
+        return pl.scan_parquet(path)
 
     def _prepare_part(
         self,
