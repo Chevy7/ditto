@@ -26,10 +26,12 @@ def _verify_object(path: Path, checksum: str) -> None:
             raise ValueError(f"object checksum mismatch: {checksum}")
 
 
-def check(root: Path, version: str) -> dict[str, object]:
+def check(
+    root: Path, version: str, *, historical_valuation: bool = False
+) -> dict[str, object]:
     """Compare full counts and actual boundary-date rows across independent readers."""
     service = CanonicalDataService(root)
-    bound = service.bind(version)
+    bound = service.bind(version, historical_valuation=historical_valuation)
     results = {}
     objects: dict[Path, str] = {}
     with TemporaryDirectory() as tmp:
@@ -118,5 +120,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("canonical_root", type=Path)
     parser.add_argument("version")
+    parser.add_argument(
+        "--historical-valuation",
+        action="store_true",
+        help="inspect an explicitly selected restricted historical replay publication",
+    )
     args = parser.parse_args()
-    print(json.dumps(check(args.canonical_root, args.version), indent=2))
+    result = check(
+        args.canonical_root,
+        args.version,
+        historical_valuation=args.historical_valuation,
+    )
+    print(json.dumps(result, indent=2))

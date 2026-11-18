@@ -666,11 +666,22 @@ def test_suspension_anchors_survive_chunking_and_spill(spill, tmp_path, monkeypa
     assert bars["source_snapshot_id"].to_list() == [anchor_snapshot.snapshot_id] * 2
 
 
-@pytest.mark.parametrize("confirmed", [False, True])
-def test_pre_window_halt_reference_cannot_become_a_quote_anchor(confirmed):
+@pytest.mark.parametrize(
+    ("confirmed", "quote_code", "status_code"),
+    [
+        (False, "000003.SZ", "000003.SZ"),
+        (True, "000003.SZ", "000003.SZ"),
+        (True, "000003.SZ", "900003.SZ"),
+        (True, "900003.SZ", "000003.SZ"),
+        (False, "900003.SZ", "000003.SZ"),
+    ],
+)
+def test_pre_window_halt_reference_cannot_become_a_quote_anchor(
+    confirmed, quote_code, status_code
+):
     snapshots, contents = _halted_stock_catalog()
     day = date(2014, 10, 9)
-    placeholder = _bars(["000003.SZ"], [day], close=99.0).with_columns(
+    placeholder = _bars([quote_code], [day], close=99.0).with_columns(
         pl.lit(0.0).alias(name) for name in ("open", "high", "low", "volume", "amount")
     )
     _snapshot(
@@ -683,6 +694,7 @@ def test_pre_window_halt_reference_cannot_become_a_quote_anchor(confirmed):
         sequence=100,
     )
     status = placeholder.select("source_ticker", "trade_date").with_columns(
+        pl.lit(status_code).alias("source_ticker"),
         pl.lit(confirmed).alias("is_suspended"),
         pl.lit("").alias("suspend_timing"),
         pl.lit(False).alias("is_st"),
@@ -701,7 +713,12 @@ def test_pre_window_halt_reference_cannot_become_a_quote_anchor(confirmed):
         _reader(snapshots, contents), frozen_at=_RECEIPT + timedelta(seconds=3)
     )
     request = HistoryFreezeRequest(
-        ticker_ids=_IDS, asset_class="stock", start="2014-10-14", end="2014-10-17"
+        ticker_ids=_IDS,
+        asset_class="stock",
+        start="2014-10-14",
+        end="2014-10-17",
+        alias_ticker_ids={"900003.SZ": _IDS["000003.SZ"]},
+        primary_tickers=frozenset(_IDS),
     )
     if not confirmed:
         with pytest.raises(AppBuilderError, match="unconfirmed suspension anchor"):

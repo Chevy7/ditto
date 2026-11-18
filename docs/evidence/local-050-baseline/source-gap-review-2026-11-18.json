@@ -1378,5 +1378,147 @@
       },
       "scope": "Market-wide ex_date query for retained cash/share distribution events. Does not certify complete coverage for all corporate actions, rights subscriptions, or vintages."
     }
+  },
+  "restricted_replay": {
+    "code": "ac553fde8210eaaf4199c792df6d3a81482e30f1",
+    "version": "3ab96291ecda9df37837d7fc6a615f5a49644e8ab76007da65f53427572206af",
+    "run_id": "restricted-050-7d5a90b6e906",
+    "members": 17,
+    "filled_estimates": 12,
+    "days": 25,
+    "fills": 191,
+    "native_table_contains_estimates": false,
+    "ordinary_prepare": "refused",
+    "ordinary_backtest": "refused",
+    "paper_valuation": "refused",
+    "held_target_securities": 12,
+    "target_fills_on_halt": 0,
+    "exported_usage_limitation": "受限历史估值使用 2026-02-03 的已核准停牌格的先前已知原生因子。仅用于历史回放。禁止正式回测、信号、策略晋级及 Paper。",
+    "duckdb": {
+      "version": "3ab96291ecda9df37837d7fc6a615f5a49644e8ab76007da65f53427572206af",
+      "code": "ac553fde8210eaaf4199c792df6d3a81482e30f1",
+      "duckdb": "v1.5.4 (Variegata) 08e34c447b",
+      "polars": "1.43.2",
+      "rows": 14650,
+      "partitions": 38,
+      "datasets": {
+        "adj_factor": {
+          "partitions": 2,
+          "rows": 2555,
+          "columns": 7
+        },
+        "balance_sheet": {
+          "partitions": 12,
+          "rows": 753,
+          "columns": 21
+        },
+        "calendar": {
+          "partitions": 2,
+          "rows": 252,
+          "columns": 5
+        },
+        "income_statement": {
+          "partitions": 12,
+          "rows": 770,
+          "columns": 21
+        },
+        "index_daily": {
+          "partitions": 2,
+          "rows": 151,
+          "columns": 14
+        },
+        "stock_daily": {
+          "partitions": 2,
+          "rows": 2469,
+          "columns": 14
+        },
+        "stock_execution": {
+          "partitions": 2,
+          "rows": 2566,
+          "columns": 29
+        },
+        "stock_limit": {
+          "partitions": 2,
+          "rows": 2567,
+          "columns": 8
+        },
+        "stock_status": {
+          "partitions": 2,
+          "rows": 2567,
+          "columns": 10
+        }
+      },
+      "matched_restricted_marks": 12
+    }
+  },
+  "halt_reference_quotes": {
+    "roster_members": 5847,
+    "invalid_before_status": 398,
+    "all_zero": 17,
+    "carried_positive_close": 381,
+    "same_high_low_close": 1,
+    "different_instruments": 148,
+    "different_dates": 75,
+    "from": "2026-06-10",
+    "through": "2026-11-05",
+    "quote_snapshots": 18,
+    "status_snapshots": 6,
+    "invalid_after_status": 0,
+    "native_spot_check_matches": 14,
+    "native_receipts": {
+      "20260610 daily": {
+        "acquired_at": "2026-11-18T03:53:14.900727+00:00",
+        "content_sha256": "621d7d538baabbdd44350de8dbb6026b8d2d44cc47e312e705bff43459118427",
+        "size_bytes": 403934
+      },
+      "20260610 suspend_d": {
+        "acquired_at": "2026-11-18T03:53:19.099875+00:00",
+        "content_sha256": "4bbf2e53cb8019707e3009ca8f1e3b933d67d45fc3543afb1867a829c3f973d8",
+        "size_bytes": 614
+      },
+      "20260904 daily": {
+        "acquired_at": "2026-11-18T03:53:23.189727+00:00",
+        "content_sha256": "ca7e7740b4879796707fbb78837d64f79280bc44a6d1bd226110c77cebe78e93",
+        "size_bytes": 406518
+      },
+      "20260904 suspend_d": {
+        "acquired_at": "2026-11-18T03:53:25.955910+00:00",
+        "content_sha256": "4a49e0979e489981f6035562188144d575a38b65a605a79d72fc144d12206f20",
+        "size_bytes": 376
+      },
+      "20261021 daily": {
+        "acquired_at": "2026-11-18T03:53:29.541825+00:00",
+        "content_sha256": "981293d08d177567628879eae2e00541d1e88fbf23bc5bd010db0ef93650af4f",
+        "size_bytes": 404478
+      },
+      "20261021 suspend_d": {
+        "acquired_at": "2026-11-18T03:53:32.444975+00:00",
+        "content_sha256": "08ab2db636fafbd6d6ece0e87ea40090cd757ee0d4ba409947ea5259919165f4",
+        "size_bytes": 376
+      },
+      "20261105 daily": {
+        "acquired_at": "2026-11-18T03:53:35.993556+00:00",
+        "content_sha256": "230d7434860179803b18ce1127d236d9357a665fd34e314e14c0e8ffa128d5eb",
+        "size_bytes": 406451
+      },
+      "20261105 suspend_d": {
+        "acquired_at": "2026-11-18T03:53:38.559066+00:00",
+        "content_sha256": "3bc50081919e661dfca1beb8d8fe8f3436e48a726bc973bb29ec0c73916f8223",
+        "size_bytes": 342
+      }
+    },
+    "verified_against_prior_native_quote": 381,
+    "signals_include_placeholders": false
+  },
+  "execution_rule_coverage": {
+    "roster_members": 5847,
+    "unclassified_by_cash_stock_board": 361,
+    "BSE": 360,
+    "SSE": {
+      "689009.SH": {
+        "security_type": "CDR",
+        "listing_notice": "https://www.sse.com.cn/disclosure/announcement/listing/c/c_20201027_5242851.shtml"
+      }
+    }
   }
 }

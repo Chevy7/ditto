@@ -1218,10 +1218,7 @@ class FrozenHistoryProvider:
             )
             .collect()
         )
-        scope = {
-            ticker: self._ticker_ids[ticker]
-            for ticker in missing["source_ticker"].unique().to_list()
-        }
+        scope = self._anchor_scope(missing)
         if not scope:
             return
         candidates = [
@@ -1261,11 +1258,9 @@ class FrozenHistoryProvider:
                 if isinstance(quotes, pl.LazyFrame) or quotes.height:
                     anchors = self._last_anchor_quotes(quotes.lazy(), first, end, tag)
                     self._append_stock_daily_anchors(anchors)
-                    found = set(anchors["source_ticker"])
+                    found = set(anchors["instrument_id"])
                     scope = {
-                        ticker: iid
-                        for ticker, iid in scope.items()
-                        if ticker not in found
+                        ticker: iid for ticker, iid in scope.items() if iid not in found
                     }
                 if self._scratch_root is not None:
                     # 锚点搜索轮的物化已收敛为帧，目录即时回收。
@@ -1274,28 +1269,32 @@ class FrozenHistoryProvider:
                 break
             span *= 2
 
+    def _anchor_scope(self, rows: pl.DataFrame) -> dict[str, InstrumentId]:
+        """Read every frozen ticker of an instrument across historical code changes."""
+        ids = set(rows["instrument_id"])
+        return {ticker: iid for ticker, iid in self._ticker_ids.items() if iid in ids}
+
     def _last_anchor_quotes(
         self, quotes: pl.LazyFrame, start: str, end: str, tag: str
     ) -> pl.DataFrame:
         """Verify trailing pre-window placeholders before using an older trade."""
         ordered = quotes.sort("trade_date")
-        latest = ordered.group_by("source_ticker").tail(1).collect()
+        latest = ordered.group_by("instrument_id").tail(1).collect()
         placeholder = stock_halt_placeholder(quotes)
         if placeholder is None:
             return latest
-        tickers = latest.filter(placeholder)["source_ticker"].to_list()
-        if not tickers:
+        scope = self._anchor_scope(latest.filter(placeholder))
+        if not scope:
             return latest
-        scope = {ticker: self._ticker_ids[ticker] for ticker in tickers}
         status = self._freeze_dataset(
             "stock_status", scope, start=start, end=end, spill_tag=tag, allow_empty=True
         )
         if not status.collect_schema():
-            raise AppBuilderError(f"unconfirmed suspension anchor: {tickers}")
+            raise AppBuilderError(f"unconfirmed suspension anchor: {sorted(scope)}")
         try:
             selected = stock_quote_history(ordered, status.lazy())
             latest = (
-                selected.sort("trade_date").group_by("source_ticker").tail(1).collect()
+                selected.sort("trade_date").group_by("instrument_id").tail(1).collect()
             )
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc
