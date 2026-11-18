@@ -383,7 +383,7 @@ def test_bse_status_preserves_independent_native_alias_events() -> None:
         .otherwise(pl.col("source_snapshot_id"))
         .alias("source_snapshot_id"),
     )
-    raw = pl.concat([current, old])
+    raw = pl.concat([current, old, old.filter(pl.col("trade_date") == halted)])
     status = (
         reconcile_bse_status_events(raw.lazy(), current.lazy())
         .collect()
@@ -414,3 +414,16 @@ def test_bse_status_preserves_independent_native_alias_events() -> None:
     assert result["valuation_date"].to_list() == [first, first, intraday, revised]
     assert result["suspend_timing"][2] == "10:03:24-10:13:24"
     assert result["volume"][2] > 0
+
+    conflicting = old.filter(pl.col("trade_date") == intraday).with_columns(
+        pl.lit("13:01-13:11").alias("suspend_timing")
+    )
+    ambiguous = (
+        reconcile_bse_status_events(
+            pl.concat([raw, conflicting]).lazy(), current.lazy()
+        )
+        .filter(pl.col("trade_date") == intraday)
+        .collect()
+    )
+    assert ambiguous["is_suspended"].item() is None
+    assert ambiguous["is_st"].item() is True

@@ -238,6 +238,7 @@ class PrepareCanonicalHistory:
             raise AppBuilderError(
                 "pure A-share replay has no eligible members (689009.SH is a CDR)"
             )
+        provider.sample_pool = provider.sample_pool.copy()
         provider.sample_pool["scope_exclusions"] = cast(
             list[JsonValue],
             [

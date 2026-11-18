@@ -937,5 +937,30 @@
     "remaining_instruments": 46,
     "separate_execution_seed_gaps": 4,
     "positive_volume_intraday_interruptions_among_other_alias_pairs": 7
+  },
+  "additional_interval_api": {
+    "api": "suspend",
+    "requests": 46,
+    "matched_instruments": 40,
+    "matched_unique_intervals_on_active_dates": 8490,
+    "no_matching_interval": 3390,
+    "tested_dates": 11880,
+    "match": "suspend_date <= member date < resume_date and ann_date < member date; empty upper bounds excluded",
+    "usage": "Retrospective corroboration only. Neither recovered prices nor native adjustment factors. No advance knowledge of a future resumption.",
+    "counterexample": {
+      "ticker": "000629.SZ",
+      "date": "2018-07-26",
+      "daily_status_by_date_match": false,
+      "interval_start": "2017-04-20",
+      "interval_end_exclusive": "2018-08-24",
+      "interval_ann_date": "2017-04-20",
+      "issuer_suspension": "https://static.cninfo.com.cn/finalpage/2017-05-04/1203473701.PDF",
+      "issuer_resumption": "https://static.cninfo.com.cn/finalpage/2018-08-08/1205264888.PDF"
+    },
+    "provider_doc_example_2020_03_12": {
+      "published_example_matches": 9,
+      "current_daily_api_matches": 0,
+      "current_daily_api_total_returned": 21
+    }
   }
 }

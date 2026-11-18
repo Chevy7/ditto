@@ -32,6 +32,8 @@ def reconcile_bse_status_events(
     ):
         events = (
             native.filter(pl.col(flag))
+            .select(*keys, "source_ticker", detail)
+            .unique()
             .group_by(keys)
             .agg(
                 pl.col("source_ticker").first().alias("_event_ticker"),
@@ -40,9 +42,12 @@ def reconcile_bse_status_events(
             )
         )
         selected = selected.join(events, on=keys, how="left", maintain_order="left")
+        defaulted = (
+            ~pl.col(flag) & pl.col("source_ticker").str.ends_with(".BJ")
+        ).fill_null(False)
+        ambiguous = defaulted & (pl.col("_event_count") > 1)
         recovered = (
-            ~pl.col(flag)
-            & pl.col("source_ticker").str.ends_with(".BJ")
+            defaulted
             & (pl.col("_event_count") == 1)
             & (pl.col("source_ticker") != pl.col("_event_ticker"))
         ).fill_null(False)
@@ -50,9 +55,16 @@ def reconcile_bse_status_events(
             pl.when(recovered).then(pl.col("_event_ticker")).alias(origin),
             pl.when(recovered)
             .then(pl.col("_event_detail"))
+            .when(ambiguous)
+            .then(None)
             .otherwise(pl.col(detail))
             .alias(detail),
-            pl.when(recovered).then(True).otherwise(pl.col(flag)).alias(flag),
+            pl.when(recovered)
+            .then(True)
+            .when(ambiguous)
+            .then(None)
+            .otherwise(pl.col(flag))
+            .alias(flag),
         ).drop("_event_ticker", "_event_detail", "_event_count")
     return selected
 

@@ -111,6 +111,7 @@ def test_pure_a_share_execution_discloses_cdr_and_preserves_its_source_identity(
         "list_date": "2021-11-15",
         "effective_from": "2021-11-15",
     }
+    metadata_cache = provider.sample_pool
     provider.roster = [cdr, bse]
     provider.membership_intervals = [
         {k: r[k] for k in ("instrument_id", "effective_from", "effective_to")}
@@ -123,6 +124,7 @@ def test_pure_a_share_execution_discloses_cdr_and_preserves_its_source_identity(
     assert PrepareCanonicalHistory._execution_scope(provider, "csi_a_share", facts) == {
         "920001.BJ": 41
     }
+    assert "scope_exclusions" not in metadata_cache
     assert provider.roster == [bse]
     assert provider.members == ("920001.BJ",)
     assert provider.instrument_ids == (41,)
