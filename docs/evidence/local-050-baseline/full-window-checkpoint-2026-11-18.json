@@ -445,5 +445,174 @@
       "reference_prior_factor_source_snapshot_id": null
     },
     "verification": "Checked every carried mark: 7.19 for all five price columns with zero volume/amount, original 2014-12-22 quote anchor and retained issuer/daily factors. No overlapping execution gap. No shareholder right on June 25. Later resumption is a cross-check only."
+  },
+  "corrected_duckdb_comparison": {
+    "audit_code": "f1c5e30e5",
+    "duckdb": "v1.5.4 (Variegata) 08e34c447b",
+    "polars": "1.43.2",
+    "data_version_id": "37b32fd0b072912d7d35e2fbb5d67e9810ed63042c57da9c26c4a8e861875fa1",
+    "data_code": "5948efa32894e60d14bea764bba091a0f3ffe290",
+    "dataset_count": 14,
+    "partitions": 161,
+    "rows": 67259508,
+    "exact_boundary_rows": 570236,
+    "python_peak_footprint_bytes": 978670080,
+    "verification": "Independent CLI and Polars counts of all rows and all non-null columns. Exact values and dtypes on all partition boundary dates, including issuer reference source columns. Before and after SHA256 of each original checked. The process footprint measures Python. DuckDB CLI used two threads and a 256MB buffer budget.",
+    "tables": {
+      "adj_factor": {
+        "files": 14,
+        "rows": 13634916,
+        "compared_rows": 114184,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "balance_sheet": {
+        "files": 14,
+        "rows": 249245,
+        "compared_rows": 230,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "calendar": {
+        "files": 14,
+        "rows": 5089,
+        "compared_rows": 28,
+        "types": [
+          "Boolean",
+          "Date",
+          "String"
+        ]
+      },
+      "execution_gaps": {
+        "files": 13,
+        "rows": 14591,
+        "compared_rows": 232,
+        "types": [
+          "Date",
+          "Int64",
+          "String"
+        ]
+      },
+      "factor_precision_differences": {
+        "files": 7,
+        "rows": 10536,
+        "compared_rows": 9588,
+        "types": [
+          "Boolean",
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "income_statement": {
+        "files": 14,
+        "rows": 254563,
+        "compared_rows": 229,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "index_daily": {
+        "files": 13,
+        "rows": 3122,
+        "compared_rows": 26,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "issuer_suspensions": {
+        "files": 10,
+        "rows": 11763,
+        "compared_rows": 90,
+        "types": [
+          "Boolean",
+          "Date",
+          "Int64",
+          "String"
+        ]
+      },
+      "quarantined_quotes": {
+        "files": 1,
+        "rows": 2,
+        "compared_rows": 2,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "stock_daily": {
+        "files": 18,
+        "rows": 13045310,
+        "compared_rows": 109932,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "stock_execution": {
+        "files": 14,
+        "rows": 13363369,
+        "compared_rows": 112040,
+        "types": [
+          "Boolean",
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "stock_limit": {
+        "files": 14,
+        "rows": 13307449,
+        "compared_rows": 111784,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "stock_status": {
+        "files": 14,
+        "rows": 13358026,
+        "compared_rows": 111848,
+        "types": [
+          "Boolean",
+          "Date",
+          "Int64",
+          "String"
+        ]
+      },
+      "warmup_suspensions": {
+        "files": 1,
+        "rows": 1527,
+        "compared_rows": 23,
+        "types": [
+          "Boolean",
+          "Date",
+          "Int64",
+          "String"
+        ]
+      }
+    }
   }
 }
