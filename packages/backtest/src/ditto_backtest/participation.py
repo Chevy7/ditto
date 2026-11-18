@@ -91,6 +91,7 @@ def apply_market_participation(
     history: pl.DataFrame,
     *,
     knowledge_lag_days: int,
+    announced_halts: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
     """Exclude known non-trading days and count only real visible observations."""
     bounds = participation.select("instrument_id", "quote_from").unique()
@@ -131,9 +132,6 @@ def apply_market_participation(
         "instrument_id",
         pl.col("trade_date").cast(pl.String),
         "volume",
-        pl.col("halt_known_on").cast(pl.Date)
-        if "halt_known_on" in execution.columns
-        else pl.lit(None, dtype=pl.Date).alias("halt_known_on"),
         pl.col("is_suspended")
         if "is_suspended" in execution.columns
         else pl.lit(False).alias("is_suspended"),
@@ -141,6 +139,15 @@ def apply_market_participation(
     grid = grid.join(
         facts, on=["instrument_id", "trade_date"], how="left", validate="1:1"
     )
+    if announced_halts is not None:
+        grid = grid.join(
+            announced_halts,
+            on=["instrument_id", "trade_date"],
+            how="left",
+            validate="1:1",
+        )
+    else:
+        grid = grid.with_columns(pl.lit(None, dtype=pl.Date).alias("halt_known_on"))
     candidate = pl.col("status").is_in(["eligible", "warmup"])
     return (
         grid.with_columns(
@@ -149,7 +156,13 @@ def apply_market_participation(
                 & (pl.col("warmup_available") >= pl.col("warmup_required"))
                 & ~(pl.col("halt_known_on") <= pl.col("_cutoff")).fill_null(False)
             ).alias("factor_candidate"),
-            pl.when(candidate & pl.col("is_suspended"))
+            pl.when(
+                candidate
+                & (
+                    pl.col("is_suspended").fill_null(False)
+                    | pl.col("halt_known_on").is_not_null()
+                )
+            )
             .then(pl.lit("suspended"))
             .when(candidate & (pl.col("volume") == 0))
             .then(pl.lit("zero_volume"))

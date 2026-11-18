@@ -619,14 +619,25 @@ class EngineLoop:
             benchmark_close=slice_.benchmark_close,
         )
 
-    def _dequeue_delayed_signal(self) -> TargetPortfolioLike | None:
-        """取出到期的延迟信号。队列中信号数 >= execution_delay 时才有信号到期。"""
-        if (
-            self._execution_delay > 0
-            and len(self._signal_queue) >= self._execution_delay
-        ):
-            return self._signal_queue.popleft()
-        return None
+    def _dequeue_delayed_signal(self, trade_date: str) -> TargetPortfolioLike | None:
+        """Count elapsed sessions even when intervening decisions are skipped."""
+        if not self._signal_queue:
+            return None
+        formed = getattr(self._signal_queue[0], "trade_date", None)
+        if formed not in self._trading_day_index:
+            # A one-session target already present in a restored checkpoint
+            # before the first retained session is due at the next open.
+            if (
+                self._execution_delay == 1
+                and isinstance(formed, str)
+                and formed < self._trading_days[0]
+            ):
+                return self._signal_queue.popleft()
+            raise SimulationError("delayed target lacks its original trading session")
+        elapsed = self._trading_day_index[trade_date] - self._trading_day_index[formed]
+        return (
+            self._signal_queue.popleft() if elapsed >= self._execution_delay else None
+        )
 
     def _execute_delayed_signal(self, signal: TargetPortfolioLike) -> None:
         """
@@ -720,7 +731,7 @@ class EngineLoop:
         trade_date = time_slice.time_context.trade_date
         ctx = self._build_step_context(time_slice)
         delay = self._execution_delay
-        deferred_signal = self._dequeue_delayed_signal()
+        deferred_signal = self._dequeue_delayed_signal(trade_date)
 
         # 执行 Step chain
         for step in self._steps:

@@ -1010,12 +1010,27 @@ class FrozenHistoryProvider:
             )
 
     def _published_gap_datasets(self) -> tuple[str, ...]:
-        if (
-            self._publication
-            and "execution_gaps" in self._publication[1].manifest.datasets
-        ):
-            return ("execution_gaps",)
-        return ()
+        if self._publication is None:
+            return ()
+        return tuple(
+            name
+            for name in ("execution_gaps", "issuer_suspensions")
+            if name in self._publication[1].manifest.datasets
+        )
+
+    def announced_halts(self) -> pl.DataFrame | None:
+        """Return the frozen decision-time halt evidence independently of valuation."""
+        if "issuer_suspensions" not in self._frames:
+            return None
+        return (
+            self._frame_view("issuer_suspensions")
+            .select(
+                "instrument_id",
+                pl.col("trade_date").cast(pl.String),
+                pl.col("knowledge_date").alias("halt_known_on"),
+            )
+            .collect()
+        )
 
     def _freeze_source_frames(self, request: HistoryFreezeRequest) -> None:
         """Select source facts for an explicit preparation job."""
@@ -1068,7 +1083,7 @@ class FrozenHistoryProvider:
         if request.include_classification:
             self._frames["industry_mapping"] = self._freeze_classification(request)
         if request.asset_class == "stock":
-            self._normalize_stock_quotes()
+            self._normalize_stock_quotes(request)
             self._freeze_suspension_anchors(request.start)
 
     def _prepare_source_frame(
@@ -1169,7 +1184,7 @@ class FrozenHistoryProvider:
         finally:
             self._record_part = None
 
-    def _normalize_stock_quotes(self) -> None:
+    def _normalize_stock_quotes(self, request: HistoryFreezeRequest) -> None:
         """Keep proved no-trade prints out of both history and anchor selection."""
         try:
             quotes = stock_quote_history(
@@ -1177,8 +1192,6 @@ class FrozenHistoryProvider:
             )
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc
-        if self.isolate_active_gaps and self.execution_required_from:
-            quotes = self._clean_active_quotes(quotes, self.execution_required_from)
         conflicts = issuer_quote_conflicts(
             quotes, self._ticker_ids, frozen_at=self.frozen_at
         )
@@ -1193,6 +1206,8 @@ class FrozenHistoryProvider:
                 ),
             )
             quotes = quotes.join(conflicts.lazy().select(keys), on=keys, how="anti")
+        if self.isolate_active_gaps and self.execution_required_from:
+            quotes = self._clean_active_quotes(quotes, self.execution_required_from)
         self._frames["stock_daily"] = (
             quotes.collect()
             if isinstance(self._frames["stock_daily"], pl.DataFrame)
@@ -1200,6 +1215,11 @@ class FrozenHistoryProvider:
         )
 
         disclosures = reviewed_issuer_halts(
+            self._frame_view("calendar").filter(
+                pl.col("trade_date").is_between(
+                    date.fromisoformat(request.start), date.fromisoformat(request.end)
+                )
+            ),
             self._frame_view("stock_status"),
             self._frame_view("stock_daily"),
             self._ticker_ids,
@@ -1242,9 +1262,30 @@ class FrozenHistoryProvider:
         if rejected.is_empty():
             return quotes
         self._frames["quarantined_quotes"] = rejected
-        for (reason,), group in rejected.partition_by(
-            "execution_gap", as_dict=True
-        ).items():
+        # A verified halt with zero reported activity can still have a sound
+        # valuation. An intraday suspension flag alone cannot explain a print
+        # with positive volume, even when its price is invalid.
+        no_trade = (
+            rejected.filter((pl.col("volume") == 0) & (pl.col("amount") == 0))
+            .lazy()
+            .join(
+                self._frame_view("stock_status")
+                .filter(
+                    pl.col("is_suspended"),
+                    pl.col("source_snapshot_id").str.strip_chars() != "",
+                )
+                .select(keys),
+                on=keys,
+                how="semi",
+            )
+            .select(keys)
+            .collect()
+        )
+        for (reason,), group in (
+            rejected.join(no_trade, on=keys, how="anti")
+            .partition_by("execution_gap", as_dict=True)
+            .items()
+        ):
             self._record_execution_gaps(group, str(reason))
         return quotes.join(rejected.lazy().select(keys), on=keys, how="anti")
 
@@ -2114,7 +2155,6 @@ class FrozenHistoryProvider:
         rulings = self._frame_view("issuer_suspensions").select(
             *keys,
             "vendor_status_snapshot_id",
-            pl.col("knowledge_date").alias("halt_known_on"),
             pl.col("source_snapshot_id").alias("_issuer_source"),
         )
         return (
@@ -2238,13 +2278,12 @@ class FrozenHistoryProvider:
             bars, factors = research_suspension_factors(
                 bars, factors, self._frame_view("adj_factor")
             )
-        if "quarantined_quotes" in self._frames:
+        if "execution_gaps" in self._frames:
             keys = ["instrument_id", "trade_date"]
-            bars = bars.join(
-                self._frame_view("quarantined_quotes").select(keys).collect(),
-                on=keys,
-                how="anti",
+            unresolved = self._frame_view("execution_gaps").filter(
+                pl.col("execution_gap").is_in(["invalid_quote", "missing_quote_factor"])
             )
+            bars = bars.join(unresolved.select(keys).collect(), on=keys, how="anti")
         if (
             self.isolate_active_gaps
             and self.execution_required_from

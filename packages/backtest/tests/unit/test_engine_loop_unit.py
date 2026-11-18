@@ -1899,6 +1899,36 @@ class TestExecutionDelay:
         first_call_target = planner.plan.call_args_list[0][1]["target"]
         assert first_call_target is targets[0]
 
+    def test_missing_factor_decision_does_not_postpone_previous_target(
+        self, monkeypatch
+    ) -> None:
+        import sys
+
+        from ditto_backtest.steps.input_bundle import build_input_bundle
+        from ditto_backtest.steps.strategy import StrategyStep
+
+        monkeypatch.setattr(sys.modules[__name__], "DAYS", [*DAYS, "2026-03-04"])
+        loop, pipeline, planner, _ = self._make_delay_loop(execution_delay=2)
+        loop._config = replace(loop._config, end_date=DAYS[-1])
+        pipeline.run.side_effect = lambda context, bundle: _make_target(
+            bundle.trade_date
+        )
+
+        def build(ctx):
+            day = ctx.time_context.trade_date
+            return replace(
+                build_input_bundle(day, "default", "run-001", {}, None),
+                decision_data_unavailable=day == DAYS[1],
+            )
+
+        for step in loop._steps:
+            if isinstance(step, StrategyStep):
+                step._input_bundle_builder = build
+        loop.run()
+        first = planner.plan.call_args_list[0].kwargs
+        assert first["target"].trade_date == DAYS[0]
+        assert first["trade_date"] == DAYS[2]
+
     def test_restore_runtime_state_rehydrates_delayed_signal_queue(self) -> None:
         """Resume restores queues, locks, ID counters, and open trade state."""
         restore_state = BacktestRuntimeStateSnapshot(

@@ -71,6 +71,7 @@ def issuer_quote_conflicts(
 
 
 def reviewed_issuer_halts(
+    calendar: pl.LazyFrame,
     status: pl.LazyFrame,
     quotes: pl.LazyFrame,
     tickers: Mapping[str, int],
@@ -85,24 +86,24 @@ def reviewed_issuer_halts(
     ids = rules["instrument_id"].unique().to_list()
     # The closing notice bounds the retrospective interval. Never expose its
     # future resumption date to a strategy on a suspended day.
+    vendor = status.filter(
+        pl.col("instrument_id").is_in(ids),
+        pl.col("source_snapshot_id").str.strip_chars() != "",
+    ).select(
+        *keys,
+        "source_ticker",
+        pl.col("is_suspended").alias("vendor_is_suspended"),
+        pl.col("is_st").alias("vendor_is_st"),
+        pl.col("list_status").alias("vendor_list_status"),
+        pl.col("source_snapshot_id").alias("vendor_status_snapshot_id"),
+    )
     return (
-        status.filter(
-            pl.col("instrument_id").is_in(ids),
-            ~pl.col("is_suspended"),
-            pl.col("is_st").is_not_null(),
-            pl.col("list_status") == "L",
-            pl.col("source_snapshot_id").str.strip_chars() != "",
-        )
-        .select(
-            *keys,
-            "source_ticker",
-            pl.col("is_suspended").alias("vendor_is_suspended"),
-            pl.col("is_st").alias("vendor_is_st"),
-            pl.col("list_status").alias("vendor_list_status"),
-            pl.col("source_snapshot_id").alias("vendor_status_snapshot_id"),
-        )
-        .join(rules.lazy(), on=["instrument_id", "source_ticker"])
+        calendar.filter(pl.col("is_open") == 1)
+        .select("trade_date")
+        .unique()
+        .join(rules.lazy(), how="cross")
         .filter(_during_halt())
+        .join(vendor, on=[*keys, "source_ticker"], how="left", validate="1:1")
         .join(
             quotes.filter(pl.col("instrument_id").is_in(ids)).select(keys),
             on=keys,

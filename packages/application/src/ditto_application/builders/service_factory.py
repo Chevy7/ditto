@@ -1097,6 +1097,7 @@ class BacktestRuntimeBuilder:
                     end=config.end_date,
                 )
             ),
+            announced_halts=historical_provider.announced_halts(),
             knowledge_lag_days=config.knowledge_lag_days,
         )
         gaps = historical_provider.execution_gaps()

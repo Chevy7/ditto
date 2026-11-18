@@ -78,7 +78,11 @@ def test_active_issuer_status_requires_missing_quote_and_dated_vendor_identity()
 
     def select(source_id, at):
         return reviewed_issuer_halts(
-            status.lazy(), quotes.lazy(), {ticker: source_id}, frozen_at=at
+            status.lazy().select("trade_date", pl.lit(True).alias("is_open")),
+            status.lazy(),
+            quotes.lazy(),
+            {ticker: source_id},
+            frozen_at=at,
         )
 
     got = select(iid, cutoff)
@@ -86,6 +90,22 @@ def test_active_issuer_status_requires_missing_quote_and_dated_vendor_identity()
     assert got["vendor_status_snapshot_id"].item() == "vendor:receipt"
     assert got["knowledge_date"].item() == days[0]
     assert got["notice_sha256"].item() in got["source_snapshot_id"].item()
+    # Published knowledge survives both supplier agreement and missing status.
+    sparse = status.filter(pl.col("trade_date") != days[2]).with_columns(
+        pl.lit(True).alias("is_suspended")
+    )
+    independent = reviewed_issuer_halts(
+        status.lazy().select("trade_date", pl.lit(True).alias("is_open")),
+        sparse.lazy(),
+        quotes.clear().lazy(),
+        {ticker: iid},
+        frozen_at=cutoff,
+    ).sort("trade_date")
+    assert independent.select("trade_date", "vendor_is_suspended").rows() == [
+        (days[1], True),
+        (days[2], None),
+    ]
+    assert independent["knowledge_date"].unique().to_list() == [days[0]]
     assert select(iid + 1, cutoff).is_empty()
     assert select(iid, datetime(2026, 11, 17, tzinfo=UTC)).is_empty()
     conflicts = issuer_quote_conflicts(status.lazy(), {ticker: iid}, frozen_at=cutoff)

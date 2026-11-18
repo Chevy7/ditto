@@ -124,9 +124,13 @@ def test_halts_and_zero_volume_do_not_create_signal_warmup_observations():
         .otherwise(None)
         .alias("halt_known_on")
     )
-    assert apply_market_participation(grid, known, quotes, knowledge_lag_days=1)[
-        "factor_candidate"
-    ].to_list() == [False] * 6 + [True]
+    assert apply_market_participation(
+        grid,
+        execution,
+        quotes,
+        knowledge_lag_days=1,
+        announced_halts=known.select("instrument_id", "trade_date", "halt_known_on"),
+    )["factor_candidate"].to_list() == [False] * 6 + [True]
     assert result["execution_available"].all()  # Held assets remain valuated.
 
 
