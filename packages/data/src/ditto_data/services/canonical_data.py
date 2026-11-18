@@ -790,16 +790,19 @@ class CanonicalDataService:
                 else:
                     # Polars retains this anonymous file descriptor on POSIX.
                     with TemporaryFile(dir=scan_directory) as owned:
-                        digest = hashlib.sha256()
                         remaining = part.size
                         while remaining:
                             chunk = stream.read(min(remaining, 1024 * 1024))
                             if not chunk:
                                 raise ValueError("canonical file integrity mismatch")
                             owned.write(chunk)
-                            digest.update(chunk)
                             remaining -= len(chunk)
-                        if stream.read(1) or digest.hexdigest() != part.sha256:
+                        owned.seek(0)
+                        if (
+                            stream.read(1)
+                            or hashlib.file_digest(owned, "sha256").hexdigest()
+                            != part.sha256
+                        ):
                             raise ValueError("canonical file integrity mismatch")
                         owned.seek(0)
                         scan = pl.scan_parquet(owned)

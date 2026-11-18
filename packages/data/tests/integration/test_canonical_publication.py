@@ -115,6 +115,27 @@ def test_verified_scan_bounds_scratch_writes_and_reports_unusable_directory(
 
 
 @pytest.mark.integration
+def test_verified_scan_checks_the_bytes_written_to_private_storage(
+    tmp_path, monkeypatch
+):
+    service = CanonicalDataService(tmp_path, scan_directory=tmp_path / "reader-temp")
+    bound = service.bind(service.publish({"quotes": _dataset()}, _inputs()))
+
+    @contextmanager
+    def corrupt_tempfile(**kwargs):
+        with TemporaryFile(**kwargs) as stream:
+            write = stream.write
+            stream.write = lambda chunk: write(bytes([chunk[0] ^ 1]) + chunk[1:])
+            yield stream
+
+    monkeypatch.setattr(
+        "ditto_data.services.canonical_data.TemporaryFile", corrupt_tempfile
+    )
+    with pytest.raises(ValueError, match="integrity"):
+        service.scan_verified(bound, "quotes", CanonicalRead())
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("invalid", ["bytes", "revoked"])
 def test_unchanged_preparation_verifies_current_bytes_and_revocation(
     tmp_path, monkeypatch, invalid
