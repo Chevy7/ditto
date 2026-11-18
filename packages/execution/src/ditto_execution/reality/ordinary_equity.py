@@ -734,7 +734,7 @@ def ordinary_execution_fields(
             else ValueError(message)
         )
     if definition.asset_class == "stock":
-        return _stock_execution_fields(row, rules)
+        return stock_execution_bounds(row, rules)
     # Recorded turnover proves trading occurred, and a published zero-volume
     # row with its carried close is an exchange fact. Missing rows stay
     # missing: absence cannot prove a halt either.
@@ -785,9 +785,10 @@ def ordinary_execution_fields(
     }
 
 
-def _stock_execution_fields(
+def stock_execution_bounds(
     row: Mapping[str, object], rules: _InstrumentRules
 ) -> dict[str, float | bool | None]:
+    """Check stock status and dated price bands independently of distributions."""
     definition, rule, _ = rules
     iid, day = definition.instrument_id, str(row["trade_date"])
     if type(row.get("is_st")) is not bool or type(row.get("is_suspended")) is not bool:

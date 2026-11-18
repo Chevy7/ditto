@@ -3,6 +3,7 @@
 from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal
 from functools import cache
 
 import polars as pl
@@ -14,6 +15,7 @@ from ditto_execution.reality.ordinary_equity import (
     cash_stock_board,
     ordinary_equity_rules,
     ordinary_execution_fields,
+    stock_execution_bounds,
     stock_rule_history,
 )
 from ditto_execution.reality.ordinary_etf import etf_rule_history
@@ -424,3 +426,39 @@ def ordinary_market_transform(
         return pl.concat(parts)
 
     return transform
+
+
+def historical_precision_bounds(
+    candidates: pl.DataFrame, rules: InMemoryRuleProvider
+) -> pl.DataFrame:
+    """Recheck the independent price bands on verified small native factor changes."""
+    rules_on = _dated_rule_lookup(rules)
+    accepted: list[int] = []
+    gaps: list[str | None] = []
+    bounds: dict[str, list[float | None]] = {"limit_up": [], "limit_down": []}
+    for idx, row in enumerate(candidates.iter_rows(named=True)):
+        difference = abs(
+            Decimal(str(row["adj_factor"])) - Decimal(str(row["prior_factor"]))
+        )
+        if not 0 < difference <= Decimal("0.001"):
+            continue
+        gap = None
+        try:
+            row.update(
+                stock_execution_bounds(
+                    row,
+                    rules_on(
+                        InstrumentId(row["instrument_id"]), str(row["trade_date"])
+                    ),
+                )
+            )
+        except StockExecutionConflict as exc:
+            gap = exc.reason
+        for name, values in bounds.items():
+            values.append(None if gap else row[name])
+        accepted.append(idx)
+        gaps.append(gap)
+    return candidates[accepted].with_columns(
+        pl.Series("execution_gap", gaps, dtype=pl.String),
+        *(pl.Series(name, values, dtype=pl.Float64) for name, values in bounds.items()),
+    )

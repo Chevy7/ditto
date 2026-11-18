@@ -210,6 +210,17 @@ def _frames_with_execution_conflict(gap_day, reason):
             .otherwise("up_limit")
             .alias("up_limit")
         )
+    elif reason.startswith("precision"):
+        frames["adj_factor"] = frames["adj_factor"].with_columns(
+            pl.when(pl.col("trade_date") >= gap_day)
+            .then(1.001)
+            .otherwise("adj_factor")
+            .alias("adj_factor")
+        )
+        if reason == "precision_bad_limit":
+            frames["stock_limit"] = _frames_with_execution_conflict(
+                gap_day, "unverified_price_limit"
+            )["stock_limit"]
     else:
         # Holder sells after the record date but still owns the distribution right.
         frames["dividend"] = frames["dividend"].with_columns(
@@ -239,6 +250,8 @@ def _frames_with_execution_conflict(gap_day, reason):
         "invalid_quote",
         "unverified_corporate_action",
         "unverified_price_limit",
+        "precision",
+        "precision_bad_limit",
     ],
 )
 def test_gap_isolated_to_held_account_and_its_actual_decision_window(tmp_path, reason):
@@ -272,7 +285,15 @@ def test_gap_isolated_to_held_account_and_its_actual_decision_window(tmp_path, r
         )
         bound = canonical.bind(version)
         gaps = canonical.read(bound, "execution_gaps")
-        assert gaps.select("trade_date", "execution_gap").rows() == [(gap_day, reason)]
+        assert gaps.select("trade_date", "execution_gap").rows() == [
+            (
+                gap_day,
+                "unverified_corporate_action"
+                if reason.startswith("precision")
+                else reason,
+            )
+        ]
+        _assert_native_precision_evidence(canonical, bound, gap_day, reason)
         assert (
             gaps["source_snapshot_id"].item()
             in bound.manifest.inputs.source_observations
@@ -352,7 +373,11 @@ def test_gap_isolated_to_held_account_and_its_actual_decision_window(tmp_path, r
                     evidence_layout=layout,
                 ),
             )
-            if hold and reason != "unverified_price_limit":
+            if hold and reason not in {
+                "unverified_price_limit",
+                "precision",
+                "precision_bad_limit",
+            }:
                 with pytest.raises(AppProcessError, match=r"2014-10-15.*2014-10-14"):
                     service.run()
                 _assert_unsettled_exposure(runtime.brokerage.get_account(), iid, reason)
@@ -367,9 +392,35 @@ def test_gap_isolated_to_held_account_and_its_actual_decision_window(tmp_path, r
                 else:
                     assert not report.fill_log
                 assert report.nav_series[-1][0] == "2014-10-20"
-                _assert_gap_decisions(artifacts, run_id, reason)
+                _assert_gap_decisions(
+                    artifacts,
+                    run_id,
+                    "unverified_price_limit"
+                    if reason.startswith("precision")
+                    else reason,
+                )
     finally:
         pool.close()
+
+
+def _assert_native_precision_evidence(canonical, bound, gap_day, reason):
+    if not reason.startswith("precision"):
+        return
+    evidence = canonical.read(bound, "factor_precision_differences")
+    assert evidence.select(
+        "trade_date", "prior_factor", "adj_factor", "close"
+    ).rows() == [(gap_day, 1.0, 1.001, 10.0)]
+    for column in (
+        "dividend_source_snapshot_id",
+        "source_snapshot_id",
+        "previous_quote_source_snapshot_id",
+        "previous_factor_source_snapshot_id",
+        "adjustment_source_snapshot_id",
+    ):
+        assert evidence[column].item() in bound.manifest.inputs.source_observations
+    assert evidence["execution_gap"].item() == (
+        "unverified_price_limit" if reason == "precision_bad_limit" else None
+    )
 
 
 def _assert_unsettled_exposure(account, iid, reason):

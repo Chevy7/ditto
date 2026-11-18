@@ -418,4 +418,4 @@ class PrepareCanonicalHistory:
             share_conversions=provider.share_conversions,
             retain_stock_conflicts=provider.isolate_active_gaps,
         )(execution)
-        return provider.isolate_execution_conflicts(validated)
+        return provider.isolate_execution_conflicts(validated, rules)

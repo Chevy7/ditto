@@ -1,0 +1,184 @@
+{
+  "original_run": {
+    "code": "5e0e964e67a14848ebd57d3d369a996a648dfcae",
+    "version": "cfb397e47b595767e041b2f80d93ecea2e6ec100dfd4bda4f2112b2b71d36be8",
+    "run": "full-market-050-bdca70633f92",
+    "strategy": "seed_stock_selection_rotation",
+    "requested": [
+      "2014-01-02",
+      "2014-01-07"
+    ],
+    "allocation": "published strategy without overrides",
+    "startup_s": 3.722353707998991,
+    "period": [
+      "2014-01-02",
+      "2014-01-07"
+    ],
+    "nav_days": 4,
+    "fills": 2,
+    "final_nav": 997168.388,
+    "elapsed_s": 10.241425582906231,
+    "rss_bytes": 775503872
+  },
+  "factor_candidates_and_available": [
+    [
+      2225,
+      0
+    ],
+    [
+      2225,
+      0
+    ],
+    [
+      2271,
+      1
+    ],
+    [
+      2271,
+      1
+    ]
+  ],
+  "old_full_run": {
+    "id": "full-market-050-3f7e27f4b728",
+    "status": "cancelled",
+    "reason": "Incomplete pre-2014 financial disclosures identified before decade validation."
+  },
+  "financial_2013": {
+    "income_statement": {
+      "normalized_only_count": 0,
+      "normalized": {
+        "disclosure_keys": 10405,
+        "unique_tickers": 2669
+      },
+      "raw_eligible": {
+        "disclosure_keys": 10405,
+        "unique_tickers": 2669
+      },
+      "raw_only": {
+        "disclosure_keys": 0,
+        "unique_tickers": 0
+      },
+      "complete_pulls": [
+        {
+          "request_start": "2013-01-04",
+          "request_end": "2013-03-29",
+          "complete_evidence_id": "snapshot:tushare:income_statement:sha256:72296afd88f4295a9a7fb6b0354e2d075719c1dfc7d3cb338cd94f16519baff5",
+          "status": "COMPLETE",
+          "checksum": "b10c9aed876eff136e272541e8434c0d",
+          "content_rows": 1082
+        },
+        {
+          "request_start": "2013-03-30",
+          "request_end": "2013-03-30",
+          "complete_evidence_id": "snapshot:tushare:income_statement:sha256:5b7d9d6a3c71fd74feb5f398797ba202ed480df7bd1e6bd543fc63cfec52ca1f",
+          "status": "COMPLETE",
+          "checksum": "f7b86d71dfc9bd0ecfd5c8a4c3b50a04",
+          "content_rows": 118
+        },
+        {
+          "request_start": "2013-04-01",
+          "request_end": "2013-06-28",
+          "complete_evidence_id": "snapshot:tushare:income_statement:sha256:7b36f6472f189338cc316c1e704fb13ba9ee62129626dcca5525b1ccb04491f7",
+          "status": "COMPLETE",
+          "checksum": "95dd7123ad4cc24ed37b808b073f60c7",
+          "content_rows": 4006
+        },
+        {
+          "request_start": "2013-07-01",
+          "request_end": "2013-09-30",
+          "complete_evidence_id": "snapshot:tushare:income_statement:sha256:bb7aaf4a15a7df21ba7f550ebc3ab64e4b37c8000f8f28611e9552927e1a5acf",
+          "status": "COMPLETE",
+          "checksum": "3b941d1dcb6c68f4b2d7ebcdaea27b58",
+          "content_rows": 2614
+        },
+        {
+          "request_start": "2013-10-01",
+          "request_end": "2013-10-01",
+          "complete_evidence_id": null,
+          "status": "PLANNED"
+        },
+        {
+          "request_start": "2013-10-01",
+          "request_end": "2013-10-15",
+          "complete_evidence_id": "snapshot:tushare:income_statement:sha256:e3d52ddde670c59e945a7f5a08dcf0c45b8decc49677dc38419aafca4df57673",
+          "status": "COMPLETE",
+          "checksum": "e12c869936d39a785bab6a4013358075",
+          "content_rows": 29
+        },
+        {
+          "request_start": "2013-10-08",
+          "request_end": "2013-12-31",
+          "complete_evidence_id": "snapshot:tushare:income_statement:sha256:8f7bd6ea6cffa88294a72dc5036289aa97546024b0d9a44b9198988bb018284d",
+          "status": "COMPLETE",
+          "checksum": "06c89c42439c5bb1d358758460348d2a",
+          "content_rows": 2584
+        }
+      ]
+    },
+    "balance_sheet": {
+      "normalized_only_count": 0,
+      "normalized": {
+        "disclosure_keys": 10328,
+        "unique_tickers": 2669
+      },
+      "raw_eligible": {
+        "disclosure_keys": 10328,
+        "unique_tickers": 2669
+      },
+      "raw_only": {
+        "disclosure_keys": 0,
+        "unique_tickers": 0
+      },
+      "complete_pulls": [
+        {
+          "request_start": "2013-01-04",
+          "request_end": "2013-03-29",
+          "complete_evidence_id": "snapshot:tushare:balance_sheet:sha256:45a3cfccaf6faa593420f2e98fa470c954e05bae9b27d8f22c66e3ae34219945",
+          "status": "COMPLETE",
+          "checksum": "c517991cb79c881208a5bbb9c55804b4",
+          "content_rows": 1082
+        },
+        {
+          "request_start": "2013-03-30",
+          "request_end": "2013-03-30",
+          "complete_evidence_id": "snapshot:tushare:balance_sheet:sha256:08410cf5210fecff59a386efb98aa7f9ff7080be696973e99cc3ab9bd155ee8f",
+          "status": "COMPLETE",
+          "checksum": "fdc5c05bcbc461cbcaa8374ec9b0b8e4",
+          "content_rows": 116
+        },
+        {
+          "request_start": "2013-04-01",
+          "request_end": "2013-06-28",
+          "complete_evidence_id": "snapshot:tushare:balance_sheet:sha256:cd76a57063336a082858435edb67e4787aecfb321938abd61fd655e54a628052",
+          "status": "COMPLETE",
+          "checksum": "48791c69668b6cd4d227dadfd9d968ad",
+          "content_rows": 3947
+        },
+        {
+          "request_start": "2013-07-01",
+          "request_end": "2013-09-30",
+          "complete_evidence_id": "snapshot:tushare:balance_sheet:sha256:21e040f1547888927630c00eb118da8746165f03e7b6a0944c543332e49749be",
+          "status": "COMPLETE",
+          "checksum": "ac3d98b5838c832ca10e0f75453d38bb",
+          "content_rows": 2596
+        },
+        {
+          "request_start": "2013-10-01",
+          "request_end": "2013-10-15",
+          "complete_evidence_id": "snapshot:tushare:balance_sheet:sha256:eb00cb8d65a516501b5217c664712e2163e97ffc3ee3a2414d1a60fd3fa3f7ec",
+          "status": "COMPLETE",
+          "checksum": "a0e8cf32bd33484f53c112fbe48f0305",
+          "content_rows": 30
+        },
+        {
+          "request_start": "2013-10-08",
+          "request_end": "2013-12-31",
+          "complete_evidence_id": "snapshot:tushare:balance_sheet:sha256:066ceef1d3df039df2be32b848bcdb598f48ad73ef8a09f1718c439f96e5962b",
+          "status": "COMPLETE",
+          "checksum": "e14268b9ad2a0ce0666d044a1d08ddd8",
+          "content_rows": 2586
+        }
+      ]
+    }
+  }
+}

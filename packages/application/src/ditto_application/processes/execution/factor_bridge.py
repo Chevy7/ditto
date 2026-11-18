@@ -143,6 +143,7 @@ class CompiledExpressions:
 
     expressions: tuple[CompiledDerivedExpression, ...]
     weights: tuple[float, ...]
+    input_labels: tuple[str, ...] = ()
 
 
 def _require_exact_dataclass_state(value: object, *, reason: str) -> None:
@@ -571,6 +572,7 @@ class FactorBridge:
         return CompiledExpressions(
             expressions=tuple(compiled),
             weights=weights,
+            input_labels=expressions,
         )
 
     def compute_signals(

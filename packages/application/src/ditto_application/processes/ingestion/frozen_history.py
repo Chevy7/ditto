@@ -58,6 +58,7 @@ from ditto_data.services.warmup_suspensions import disclosed_warmup_suspensions
 from ditto_data.sources.etf_share_conversions import (
     ETF_SHARE_CONVERSION_RETAINED_REQUIRED_COLUMNS,
 )
+from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.accounting.conversions import (
     ShareConversion,
@@ -71,6 +72,9 @@ from ditto_application.catalog_freshness import observed_at
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.ingestion.data_provider import (
     resolve_frozen_snapshot_rows,
+)
+from ditto_application.processes.ingestion.ordinary_market import (
+    historical_precision_bounds,
 )
 from ditto_application.published_history import (
     PreparedSourcePart,
@@ -262,6 +266,7 @@ class HistoryFreezeRequest:
     include_classification: bool = False
     alias_ticker_ids: dict[str, InstrumentId] | None = None
     primary_tickers: frozenset[str] | None = None
+    ordinary_factor_precision: bool = False
 
 
 class FrozenHistoryProvider:
@@ -332,6 +337,8 @@ class FrozenHistoryProvider:
         self._benchmark_ids: dict[str, InstrumentId] = {}
         self._asset_class = ""
         self._etf_reference: pl.DataFrame | None = None
+        self.precision_window_counts: dict[str, int] = {}
+        self._announced_ex_dates: pl.DataFrame | None = None
         self.cash_dividends: tuple[Distribution, ...] = ()
         self.share_conversions: tuple[ShareConversion, ...] = ()
 
@@ -545,7 +552,13 @@ class FrozenHistoryProvider:
                 if name == "calendar"
                 else "execution"
                 if name
-                in {"stock_status", "stock_limit", "etf_reference", "execution_gaps"}
+                in {
+                    "stock_status",
+                    "stock_limit",
+                    "etf_reference",
+                    "execution_gaps",
+                    "factor_precision_differences",
+                }
                 else "publication",
             )
             for name, frame in self._frames.items()
@@ -566,6 +579,11 @@ class FrozenHistoryProvider:
         if "issuer_quote_conflicts" in frames:
             limitations += (
                 "与连续暂停上市公告冲突的报价已隔离。来源见 issuer_quote_conflicts。",
+            )
+        if "factor_precision_differences" in frames:
+            limitations += (
+                "普通历史回放按原始成交价和原份额处理已核验的小幅原生复权差异。"
+                + "逐证券日的原值、分派与价格依据见 factor_precision_differences。",
             )
         if "execution_gaps" in frames:
             limitations += (
@@ -672,6 +690,12 @@ class FrozenHistoryProvider:
         if isinstance(frame, pl.LazyFrame):
             # 大池 dividend 帧落盘物化；分红事实行数有界，按查询整体收集。
             frame = frame.collect()
+        if dataset == "dividend" and "ex_dividend_date" in frame.columns:
+            self._announced_ex_dates = (
+                frame.filter(pl.col("knowledge_date") <= pl.col("ex_dividend_date"))
+                .select("instrument_id", pl.col("ex_dividend_date").alias("trade_date"))
+                .unique()
+            )
         # 票 local-027：裁决后的 ex 回填/非持有人分配剔除先于 fail-closed 门；
         # 未裁决的缺 ex 行仍由门拦截（裁定清单在 config，证据随票）。
         # 票 local-030：同事件经济变体裁决（修订撤回/精度对/多笔合计）先
@@ -1000,6 +1024,7 @@ class FrozenHistoryProvider:
                 ),
             )
 
+        self._load_ordinary_precision(request)
         execution = self._frames[f"{request.asset_class}_execution"]
         missing = {"limit_up", "limit_down", "is_suspended"} - set(
             execution.collect_schema().names()
@@ -1008,6 +1033,53 @@ class FrozenHistoryProvider:
             raise AppBuilderError(
                 f"published execution lacks {sorted(missing)}; prepare data first"
             )
+
+    def _load_ordinary_precision(self, request: HistoryFreezeRequest) -> None:
+        if not request.ordinary_factor_precision:
+            return
+        name = "factor_precision_differences"
+        if (
+            self._publication is None
+            or name not in self._publication[1].manifest.datasets
+        ):
+            return
+        self._frames[name] = self._load_publication(
+            name,
+            CanonicalRead(
+                start=date.fromisoformat(request.start),
+                end=date.fromisoformat(request.end),
+                instrument_ids=tuple(request.ticker_ids.values()),
+            ),
+        )
+        resolved = self._frame_view("factor_precision_differences")
+        window = resolved.filter(
+            pl.col("trade_date")
+            >= date.fromisoformat(self.execution_required_from or request.start)
+        ).collect()
+        self.precision_window_counts = {
+            "security_days": window.height,
+            "securities": window["instrument_id"].n_unique(),
+            "price_limit_conflicts": window.height
+            - window["execution_gap"].null_count(),
+        }
+        strict = self._frame_view("stock_execution")
+        self._frames["stock_execution"] = pl.concat(
+            [strict, resolved.select(strict.collect_schema().names())]
+        )
+        keys = ["instrument_id", "trade_date"]
+        gaps = self._frame_view("execution_gaps")
+        self._frames["execution_gaps"] = pl.concat(
+            [
+                gaps.join(resolved.select(keys), on=keys, how="anti"),
+                resolved.filter(pl.col("execution_gap").is_not_null()).select(
+                    *keys,
+                    "source_ticker",
+                    pl.lit(self._source).alias("source"),
+                    "execution_gap",
+                    pl.col("limit_source_snapshot_id").alias("source_snapshot_id"),
+                ),
+            ]
+        )
 
     def _published_gap_datasets(self) -> tuple[str, ...]:
         if self._publication is None:
@@ -2072,13 +2144,129 @@ class FrozenHistoryProvider:
                 + missing.head(5).write_json()
             )
 
-    def isolate_execution_conflicts(self, validated: pl.DataFrame) -> pl.DataFrame:
+    def _record_precision_differences(
+        self, disputed: pl.DataFrame, rules: InMemoryRuleProvider
+    ) -> None:
+        """Pin the native inputs for ordinary factor precision accounting."""
+        if self._announced_ex_dates is None:
+            return
+        keys = ["instrument_id", "trade_date"]
+        live = (pl.col("volume") > 0) & (pl.col("amount") > 0)
+        candidates = disputed.filter(
+            pl.col("execution_gap") == "unverified_corporate_action",
+            ~pl.col("is_suspended"),
+            ~pl.col("is_valuation_only"),
+            live,
+        ).join(self._announced_ex_dates, on=keys, how="anti")
+        if candidates.is_empty():
+            return
+        # A ruled implementation may supply an ex date absent from the raw row.
+        implemented = {(int(e.instrument_id), e.ex_date) for e in self.cash_dividends}
+        if implemented:
+            candidates = candidates.join(
+                pl.DataFrame(sorted(implemented), schema=keys, orient="row"),
+                on=keys,
+                how="anti",
+            )
+        sessions = (
+            self._frame_view("calendar")
+            .filter(pl.col("is_open"))
+            .select("trade_date")
+            .sort("trade_date")
+            .with_columns(pl.col("trade_date").shift(1).alias("prior_session"))
+        )
+        factors = self._frame_view("adj_factor").select(
+            "instrument_id",
+            pl.col("trade_date").alias("prior_session"),
+            pl.col("adj_factor").alias("prior_factor"),
+            pl.col("source_snapshot_id").alias("previous_factor_source_snapshot_id"),
+        )
+        quotes = (
+            self._frame_view("stock_daily")
+            .filter(live)
+            .select(
+                "instrument_id",
+                pl.col("trade_date").alias("previous_trade_date"),
+                pl.col("close").alias("previous_trade_close"),
+                pl.col("source_snapshot_id").alias("previous_quote_source_snapshot_id"),
+            )
+        )
+        matched = (
+            candidates.lazy()
+            .join(sessions, on="trade_date")
+            .join(factors, on=["instrument_id", "prior_session"], validate="m:1")
+            .sort("trade_date")
+            .join_asof(
+                quotes.sort("previous_trade_date"),
+                by="instrument_id",
+                left_on="trade_date",
+                right_on="previous_trade_date",
+                strategy="backward",
+                allow_exact_matches=False,
+                check_sortedness=False,
+            )
+            .filter(
+                pl.col("previous_trade_close") == pl.col("pre_close"),
+                pl.col("prior_factor").is_finite(),
+                pl.col("prior_factor") > 0,
+            )
+            .collect()
+        )
+        if matched.is_empty():
+            return
+        coverage = self._dataset_candidates(
+            "dividend",
+            self._ticker_ids,
+            start=str(matched["trade_date"].min()),
+            end=str(matched["trade_date"].max()),
+        )
+        matched = matched.with_columns(
+            resolve_frozen_snapshot_rows(
+                matched.with_columns(pl.lit(self._source).alias("source")), coverage
+            )["source_snapshot_id"].alias("dividend_source_snapshot_id")
+        )
+        verified = {
+            dataset: [
+                s["snapshot_id"]
+                for s in self.sources
+                if s["verified"] and s["dataset"] == dataset
+            ]
+            for dataset in (
+                "stock_daily",
+                "adj_factor",
+                "dividend",
+                "stock_status",
+                "stock_limit",
+            )
+        }
+        matched = matched.filter(
+            pl.all_horizontal(
+                pl.col(column).is_in(verified[dataset])
+                for column, dataset in (
+                    ("source_snapshot_id", "stock_daily"),
+                    ("previous_quote_source_snapshot_id", "stock_daily"),
+                    ("adjustment_source_snapshot_id", "adj_factor"),
+                    ("previous_factor_source_snapshot_id", "adj_factor"),
+                    ("dividend_source_snapshot_id", "dividend"),
+                    ("status_source_snapshot_id", "stock_status"),
+                    ("limit_source_snapshot_id", "stock_limit"),
+                )
+            )
+        )
+        resolved = historical_precision_bounds(matched, rules)
+        if resolved.height:
+            self._frames["factor_precision_differences"] = resolved
+
+    def isolate_execution_conflicts(
+        self, validated: pl.DataFrame, rules: InMemoryRuleProvider
+    ) -> pl.DataFrame:
         """Retain a real closing mark when only the price bounds are disputed."""
         if "execution_gap" not in validated.columns:
             return validated
         disputed = validated.filter(pl.col("execution_gap").is_not_null())
         if disputed.is_empty():
             return validated.drop("execution_gap")
+        self._record_precision_differences(disputed, rules)
         for (reason,), group in disputed.partition_by(
             "execution_gap", as_dict=True
         ).items():

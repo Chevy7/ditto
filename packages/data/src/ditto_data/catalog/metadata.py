@@ -347,6 +347,8 @@ def _resolve_schedule(dataset_id: str) -> DatasetSchedule:
     """Resolve the date schedule type for a given dataset ID."""
     # Natural-days datasets
     if dataset_id in {
+        "balance_sheet",
+        "income_statement",
         "fx_daily",
         "dividend",
         "etf_dividend",

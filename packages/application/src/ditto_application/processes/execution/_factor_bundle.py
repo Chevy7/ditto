@@ -34,6 +34,9 @@ class _CompiledExpressionSet(Protocol):
     def weights(self) -> tuple[float, ...]: ...
 
     @property
+    def input_labels(self) -> tuple[str, ...]: ...
+
+    @property
     def expressions(self) -> tuple[CompiledDerivedExpression, ...]: ...
 
 
@@ -343,7 +346,9 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
         and data_feed.participation is not None
     ):
         names = {
-            factor_value_column(i): expr.derived_id
+            factor_value_column(i): compiled.input_labels[i]
+            if compiled.input_labels
+            else expr.derived_id
             for i, (expr, weight) in enumerate(
                 zip(compiled.expressions, compiled.weights, strict=True)
             )

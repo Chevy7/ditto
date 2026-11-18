@@ -765,6 +765,9 @@ class BacktestRuntimeBuilder:
                 allow_experimental_data=allow_experimental_data,
                 historical_provider=historical,
             )
+            evidence["factor_precision_differences_in_requested_window"] = (
+                historical.precision_window_counts
+            )
             evidence["input_status"] = "ready"
             return runtime
         except (AppError, ValueError, OSError) as exc:
@@ -879,13 +882,6 @@ class BacktestRuntimeBuilder:
                 else "本路径不模拟现金分配。"
             )
         )
-        resolved_config = replace(
-            resolved_config,
-            sample_pool={
-                **{key: pool.get(key) for key in ("universe_id", "name", "source_ref")},
-                "description": pool_description,
-            },
-        )
         data_feed, provider, rule_provider = self._build_data_feed(
             config=config,
             runtime=runtime,
@@ -894,6 +890,19 @@ class BacktestRuntimeBuilder:
             benchmark_ticker=benchmark_ticker,
             historical_provider=historical_provider,
             allow_experimental_data=allow_experimental_data,
+        )
+        if counts := historical_provider.precision_window_counts:
+            pool_description += (
+                f" 本次请求区间有 {counts['securities']} 只证券"
+                + f"的 {counts['security_days']} 个证券日符合原生复权精度口径。"
+                + f"其中 {counts['price_limit_conflicts']} 格涨跌停冲突,禁止成交。"
+            )
+        resolved_config = replace(
+            resolved_config,
+            sample_pool={
+                **{key: pool.get(key) for key in ("universe_id", "name", "source_ref")},
+                "description": pool_description,
+            },
         )
         settlement_days = _settlement_calendar(provider, config)
 
@@ -1026,6 +1035,7 @@ class BacktestRuntimeBuilder:
                     runtime.compiled_expressions
                 ),
                 include_classification=_requires_classification(runtime),
+                ordinary_factor_precision=True,
             )
         )
         historical_provider.freeze_cash_dividends(

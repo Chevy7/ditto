@@ -590,6 +590,7 @@ class TestFactorBundleFundamentalInjection:
         )
         assert bundle.signal_values is not None
 
+        assert compiled.input_labels == ("quality_roe", "value_pe")
         # quality_roe→roe, value_pe→-pe_ratio 两因子都能计算
         assert bundle.signal_values.height == 3
         values = bundle.signal_values["signal_value"].to_list()
