@@ -26,5 +26,32 @@
     "complete_original_audit_byte_equal": true,
     "final_account_byte_equal": true
   },
-  "scope": "Checkpoint storage and a single complete audit round trip. The full-period run, daily publication budget and five live update days are independent acceptance items."
+  "cancelled_long_run": {
+    "completed_date": "2014-11-26",
+    "completed_days": 220,
+    "requested_days": 3122,
+    "fills": 3760,
+    "runtime_bytes": 111876804,
+    "host_memory_bytes": 17179869184,
+    "macos_sample_1934_physical_footprint": "15.6G",
+    "macos_sample_2000_physical_footprint": "15.7G",
+    "lifetime_peak_physical_footprint_reported_in_both_samples": "27.6G",
+    "status": "Operator cancelled the run. The first independent rebuild overlapped report generation and did not produce a completed sample."
+  },
+  "bounded_four_day_run": {
+    "commit": "7c2263b9ea96e473fd3589d9761533625580906f",
+    "run": "full-market-050-43c42e39c25e",
+    "reference_run": "full-market-050-6f6d8ece71a3",
+    "period": ["2014-01-02", "2014-01-07"],
+    "polars_threads": 2,
+    "external_stop_threshold_bytes": 2147483648,
+    "sampled_peak_physical_footprint_bytes": 644517376,
+    "peak_resident_bytes": 758005760,
+    "startup_seconds": 3.763,
+    "elapsed_seconds": 7.751,
+    "fills": 65,
+    "final_nav": 971940.5323535299,
+    "exact_parquet_comparisons": {"nav": 4, "fill_log": 65, "portfolio_stats": 4, "trade_log": 58}
+  },
+  "scope": "Checkpoint storage, a full audit round trip, and a four-day report comparison. The full-period run, daily publication budget and five live update days are independent acceptance items."
 }
