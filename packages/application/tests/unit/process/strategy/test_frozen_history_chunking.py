@@ -319,6 +319,60 @@ def _freeze_stock_catalog(
     return provider
 
 
+@pytest.mark.parametrize("spill_threshold", [1, 50])
+def test_market_dividend_snapshot_spans_renamed_and_ordinary_chunks(
+    tmp_path, monkeypatch, spill_threshold
+):
+    snapshots, contents = [], {}
+    facts = pl.DataFrame(
+        {
+            "source_ticker": ["OLD.SZ", "NEW.SZ", "THIRD.SZ"],
+            "knowledge_date": [date(2014, 1, 2), date(2014, 1, 20), date(2014, 1, 2)],
+            "gross_dividend_per_share": [1.0, 2.0, 3.0],
+        }
+    )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="dividend",
+        request_start="2014-01-01",
+        request_end="2014-01-30",
+        frame=facts,
+    )
+    monkeypatch.setattr(frozen_history_module, "_CHUNK_CELL_BUDGET", 40)
+    monkeypatch.setattr(frozen_history_module, "_SPILL_CELL_THRESHOLD", spill_threshold)
+    provider = FrozenHistoryProvider(
+        _reader(snapshots, contents), frozen_at=_RECEIPT, scratch_root=tmp_path
+    )
+    provider.disclosure_code_periods = [
+        (1, "OLD.SZ", "2014-01-01", "2014-01-10"),
+        (1, "NEW.SZ", "2014-01-12", None),
+    ]
+    provider.disclosure_code_gaps = [(1, "2014-01-11", "2014-01-11")]
+    scope = {
+        "OLD.SZ": InstrumentId(1),
+        "NEW.SZ": InstrumentId(1),
+        "THIRD.SZ": InstrumentId(2),
+    }
+    try:
+        frame = _collect(
+            provider._freeze_dataset(
+                "dividend",
+                scope,
+                start=None,
+                end="2014-01-30",
+                coverage_starts=dict.fromkeys(scope, "2014-01-01"),
+            )
+        )
+        assert (
+            frame.select(facts.columns)
+            .sort("source_ticker")
+            .equals(facts.sort("source_ticker"))
+        )
+    finally:
+        provider.release()
+
+
 def test_chunked_and_spilled_freeze_match_single_chunk_bit_for_bit(
     tmp_path, monkeypatch
 ):

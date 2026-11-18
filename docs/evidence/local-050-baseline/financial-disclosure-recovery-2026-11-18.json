@@ -447,5 +447,116 @@
         "income_balance_dividend_disclosures": 0
       }
     ]
+  },
+  "retained_disclosure_verification": {
+    "verified_at": "2026-11-18T10:35:54.313486+00:00",
+    "verification_code_head": "37f36c7f6cf949ddb3f1b55de028a7878f648d73",
+    "original_canonical_id": "cfb397e47b595767e041b2f80d93ecea2e6ec100dfd4bda4f2112b2b71d36be8",
+    "artifact_sha256": {
+      "financial-2013-source-verification.json": "6043e497a5969bd181f943f942ba029ee6db42e4771e6a508b6fdc9eeaf7f7e1",
+      "financial-active-natural-gaps.json": "332457561afd24dad2bbafb9f3b6ce93140b962174ed93bd63986d4b15273f2e",
+      "financial-active-edge-audit.json": "a3a87a59d4b6a5241077d3290ec15b015493ac9a88c947d6cb75d025f17c2a32",
+      "financial-active-edge-verification.json": "f7fee1eb0078f2c861ee2e0abb66b8bff7de82fd310733d7d0e162ac63eec607"
+    },
+    "datasets": {
+      "income_statement": {
+        "warmup": {
+          "regular_quarter_rows": [
+            1082,
+            4006,
+            2614,
+            2584
+          ],
+          "supplementary_complete": 2,
+          "normalized_disclosure_keys": 10405,
+          "native_tickers": 2669,
+          "actual_disclosure_first": "2013-01-05",
+          "actual_disclosure_last": "2013-12-31",
+          "future_or_out_of_window_rows": 0,
+          "materialized_sql_rows": {
+            "n": 9970,
+            "instruments": 2489,
+            "earliest": "2013-01-19",
+            "latest": "2013-12-28"
+          },
+          "outstanding_keys": 0
+        },
+        "active": {
+          "target_start": "2014-01-01",
+          "target_end": "2026-11-06",
+          "retained_source_windows": 69,
+          "natural_days_uncovered_by_original_ranges": 173,
+          "uncovered_date_ranges": 38,
+          "unique_fiscal_periods": 61,
+          "native_page_observations": 133,
+          "preexisting_keys_already_recovered_in_overlap": 1512,
+          "native_keys_in_uncovered_days": 2529,
+          "native_missing_before": 1017,
+          "old_only_count": 0,
+          "supplementary_complete": 31,
+          "supplementary_acquisition_page_ids": 681,
+          "supplementary_normalized_unique_keys_including_overlapping_disclosures": 2610,
+          "native_missing_after": 0,
+          "source_failures": 0
+        }
+      },
+      "balance_sheet": {
+        "warmup": {
+          "regular_quarter_rows": [
+            1082,
+            3947,
+            2596,
+            2586
+          ],
+          "supplementary_complete": 2,
+          "normalized_disclosure_keys": 10328,
+          "native_tickers": 2669,
+          "actual_disclosure_first": "2013-01-05",
+          "actual_disclosure_last": "2013-12-31",
+          "future_or_out_of_window_rows": 0,
+          "materialized_sql_rows": {
+            "n": 9907,
+            "instruments": 2488,
+            "earliest": "2013-01-07",
+            "latest": "2013-12-28"
+          },
+          "outstanding_keys": 0
+        },
+        "active": {
+          "target_start": "2014-01-01",
+          "target_end": "2026-11-06",
+          "retained_source_windows": 69,
+          "natural_days_uncovered_by_original_ranges": 173,
+          "uncovered_date_ranges": 38,
+          "unique_fiscal_periods": 61,
+          "native_page_observations": 137,
+          "preexisting_keys_already_recovered_in_overlap": 1503,
+          "native_keys_in_uncovered_days": 2526,
+          "native_missing_before": 1023,
+          "old_only_count": 0,
+          "supplementary_complete": 31,
+          "supplementary_acquisition_page_ids": 687,
+          "supplementary_normalized_unique_keys_including_overlapping_disclosures": 1632,
+          "native_missing_after": 0,
+          "source_failures": 0
+        }
+      }
+    },
+    "disclosure_contract": "Actual native f_ann_date, consolidated statements, adapter trailing report-period window, provider snapshots retained during this recovery. Disclosure dates represent the dates reported by Tushare; acquisition evidence is timestamped 2026-11-18.",
+    "source_pit_note": "The destination SQL writer checks a dated instrument identity. Native retained rows include pre-listing IPO disclosures; they do not retroactively make the stock eligible before listing."
+  },
+  "dividend_coverage_optimization": {
+    "code": "37f36c7f6cf949ddb3f1b55de028a7878f648d73",
+    "elapsed_seconds": {
+      "dense": 312.13439308293164,
+      "compact": 118.34279970801435,
+      "bounded": 75.16040858300403
+    },
+    "native_rows": 321221,
+    "columns": 23,
+    "verified_snapshots": 5852,
+    "comparison": "all values and verified snapshot identities equal",
+    "cache": "uncontrolled OS cache",
+    "scope": "isolated dividend selection, excludes full publication"
   }
 }

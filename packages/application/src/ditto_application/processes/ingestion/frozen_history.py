@@ -1909,6 +1909,10 @@ class FrozenHistoryProvider:
                 pl.col("source_snapshot_id").is_not_null()
                 & pl.col("source_snapshot_id").is_in(consumable_ids)
             )
+            columns = ["source_ticker", "trade_date", "source_snapshot_id"]
+            if "_coverage_end" in resolved.columns:
+                columns.append("_coverage_end")
+            resolved = resolved.select(columns)
             selection.total_rows += resolved.height
             for (snapshot_id,), covered in resolved.partition_by(
                 "source_snapshot_id", as_dict=True
@@ -1919,10 +1923,7 @@ class FrozenHistoryProvider:
                     target = spill_dir / "selected" / str(snapshot_id)
                     target.mkdir(parents=True, exist_ok=True)
                     path = target / f"chunk-{index:04d}.parquet"
-                    columns = ["source_ticker", "trade_date", "source_snapshot_id"]
-                    if "_coverage_end" in covered.columns:
-                        columns.append("_coverage_end")
-                    covered.select(columns).write_parquet(path)
+                    covered.write_parquet(path)
                     selection.selected_parts.setdefault(str(snapshot_id), []).append(
                         path
                     )
