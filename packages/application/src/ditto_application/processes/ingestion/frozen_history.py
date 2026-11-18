@@ -10,6 +10,7 @@ import time
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
+from functools import partial
 from itertools import batched
 from pathlib import Path
 from typing import Literal, Self, cast
@@ -363,6 +364,7 @@ class FrozenHistoryProvider:
         self.precision_window_counts: dict[str, int] = {}
         self.disclosure_code_periods: list[tuple[int, str, str, str | None]] = []
         self.disclosure_code_gaps: list[tuple[int, str, str]] = []
+        self._cash_conflict_days: pl.DataFrame | None = None
         self._announced_ex_dates: pl.DataFrame | None = None
         self.cash_dividends: tuple[Distribution, ...] = ()
         self.share_conversions: tuple[ShareConversion, ...] = ()
@@ -852,7 +854,14 @@ class FrozenHistoryProvider:
         # 剔除非 keep 变体，再走 ex 裁决与 fail-closed 门。
         try:
             frame = apply_dividend_amount_rulings(
-                frame, self._dividend_amount_rulings, end=end
+                frame,
+                self._dividend_amount_rulings,
+                end=end,
+                on_unverified_cash=partial(
+                    self._record_dividend_conflict, end=date.fromisoformat(end)
+                )
+                if self.isolate_active_gaps
+                else None,
             )
             frame = apply_dividend_distribution_rulings(frame, self._dividend_rulings)
             selected = implemented_cash_dividends(
@@ -2865,10 +2874,59 @@ class FrozenHistoryProvider:
             )
         return bars
 
+    def _record_dividend_conflict(self, rows: pl.DataFrame, *, end: date) -> None:
+        """Quarantine the affected security when a conflicting cash claim is public."""
+        keys = ["instrument_id", "trade_date"]
+        calendar = (
+            self._frame_view("calendar")
+            .filter(pl.col("is_open"), pl.col("trade_date") <= end)
+            .select("trade_date")
+            .sort("trade_date")
+        )
+        dates = (
+            rows.unpivot(
+                on=["record_date", "ex_dividend_date"],
+                index=[
+                    "instrument_id",
+                    "source_ticker",
+                    "source_snapshot_id",
+                    "knowledge_date",
+                ],
+            )
+            .with_columns(
+                pl.max_horizontal("knowledge_date", "value").alias("visible_from")
+            )
+            .sort(["visible_from", "source_snapshot_id"])
+            .lazy()
+            .join_asof(
+                calendar,
+                left_on="visible_from",
+                right_on="trade_date",
+                strategy="forward",
+            )
+            .filter(pl.col("trade_date").is_not_null())
+            .unique(subset=keys, keep="first")
+            .collect()
+        )
+        if dates.is_empty():
+            return
+        self._record_execution_gaps(
+            dates, "unverified_corporate_action", source_column="source_snapshot_id"
+        )
+        previous = self._cash_conflict_days
+        today = dates.select(keys)
+        self._cash_conflict_days = (
+            today if previous is None else pl.concat([previous, today]).unique()
+        )
+
     def isolate_execution_conflicts(
         self, validated: pl.DataFrame, rules: InMemoryRuleProvider
     ) -> pl.DataFrame:
         """Retain a real closing mark when only the price bounds are disputed."""
+        if self._cash_conflict_days is not None:
+            validated = validated.join(
+                self._cash_conflict_days, on=["instrument_id", "trade_date"], how="anti"
+            )
         if "execution_gap" not in validated.columns:
             return validated
         disputed = validated.filter(pl.col("execution_gap").is_not_null())
@@ -2900,7 +2958,9 @@ class FrozenHistoryProvider:
             )
         self._record_execution_gaps(missing, "missing_valuation_anchor")
 
-    def _record_execution_gaps(self, frame: pl.DataFrame, reason: str) -> None:
+    def _record_execution_gaps(
+        self, frame: pl.DataFrame, reason: str, *, source_column: str | None = None
+    ) -> None:
         """Record the observed absence separately from prices, fills and halt facts."""
         keys = ["instrument_id", "trade_date"]
         if "execution_gaps" in self._frames:
@@ -2931,7 +2991,7 @@ class FrozenHistoryProvider:
             pl.lit(self._source).alias("source"),
             pl.lit(reason).alias("execution_gap"),
         )
-        observed = {
+        observed = source_column or {
             "unverified_corporate_action": "adjustment_source_snapshot_id",
             "unverified_price_limit": "limit_source_snapshot_id",
         }.get(reason)

@@ -1,5 +1,6 @@
 """Select source-backed implemented cash distributions without guessing events."""
 
+from collections.abc import Callable
 from datetime import date
 from functools import cache
 from importlib.resources import files
@@ -76,10 +77,6 @@ def _amount_ruling_anchor(ruling: DividendAmountRuling, frame: pl.DataFrame) -> 
         & (pl.col("stock_dividend_ratio") == terms.provider_share_ratio)
         & (pl.col("capitalization_ratio") == terms.provider_share_ratio)
         & (pl.col("bonus_ratio").fill_null(0.0) == 0)
-        & (pl.col("gross_dividend_per_share").fill_null(0.0) == 0)
-        & (pl.col("dividend_per_share").fill_null(0.0) == 0)
-        & pl.col("pay_date").is_null()
-        & (pl.col("taxable_share_income").fill_null(0.0) == 0)
     )
 
 
@@ -348,11 +345,42 @@ def _ruled_variant_rows(
     ruling: DividendAmountRuling,
     group: pl.DataFrame,
     announcement_axis: pl.Expr,
+    on_unverified_cash: Callable[[pl.DataFrame], None] | None,
 ) -> pl.DataFrame:
     """Collapse each keep variant to its latest-announcement row (local-030)."""
+    if ruling.nonholder_distribution:
+        ruling.nonholder_distribution.verify_notice()
+        gross = pl.col("gross_dividend_per_share")
+        net = pl.col("dividend_per_share").fill_null(0.0)
+        tax = pl.col("taxable_share_income").fill_null(0.0)
+        cash = group.filter(
+            (gross.fill_null(0.0) != 0)
+            | (net != 0)
+            | pl.col("pay_date").is_not_null()
+            | (tax != 0)
+        )
+        supported = (
+            gross.is_finite()
+            & (gross > 0)
+            & net.is_finite()
+            & net.is_between(0, gross)
+            & (pl.col("pay_date") >= pl.col("ex_dividend_date"))
+            & (tax == 0)
+        ).fill_null(False)
+        disputed = cash.filter(~supported)
+        if disputed.height:
+            if on_unverified_cash is None:
+                raise ValueError(
+                    f"unverified cash terms: {ruling.source_ticker} {ruling.ex_date}"
+                )
+            on_unverified_cash(disputed)
+        # The issuer identifies the entire matching stock leg as nonpayable.
+        # An independently specified cash leg remains payable on its own terms.
+        return cash.filter(supported).with_columns(
+            pl.lit(0.0).alias("stock_dividend_ratio"),
+            pl.lit(0.0).alias("capitalization_ratio"),
+        )
     if not ruling.keep:
-        if ruling.nonholder_distribution:
-            ruling.nonholder_distribution.verify_notice()
         # 空 keep=裁定非应付事件（重整非持有人分配/净负腿），整组剔除。
         # shortcut: loguru 裸 logger 丢弃 kwargs，留证字段须 f-string 内联
         logger.info(
@@ -467,6 +495,7 @@ def apply_dividend_amount_rulings(
     rulings: tuple[DividendAmountRuling, ...],
     *,
     end: str,
+    on_unverified_cash: Callable[[pl.DataFrame], None] | None = None,
 ) -> pl.DataFrame:
     """
     Keep adjudicated economic variants for same-event conflict groups (local-030).
@@ -509,7 +538,14 @@ def apply_dividend_amount_rulings(
     seen: set[tuple[str, date]] = set()
     for ruling in applicable:
         key = (ruling.source_ticker, ruling.ex_date)
-        if key in seen:
+        if key in seen and (
+            not ruling.nonholder_distribution
+            or frame.filter(
+                pl.col("source_ticker") == ruling.source_ticker,
+                pl.col("ex_dividend_date") == ruling.ex_date,
+                pl.col("div_proc") == "实施",
+            ).height
+        ):
             raise ValueError(
                 "duplicate dividend amount ruling: "
                 + f"{ruling.source_ticker} {ruling.ex_date}"
@@ -542,9 +578,9 @@ def apply_dividend_amount_rulings(
                 + f"{ruling.source_ticker} {ruling.ex_date}"
             )
         kept.append(
-            _ruled_variant_rows(ruling, group, announcement_axis).with_columns(
-                pl.lit(True).alias("_amount_ruled")
-            )
+            _ruled_variant_rows(
+                ruling, group, announcement_axis, on_unverified_cash
+            ).with_columns(pl.lit(True).alias("_amount_ruled"))
         )
         # 对抗轴 F1：ex 为 null 的行 anchor 比较为 null，~null=null 会被
         # filter 丢弃——fill_null 后仅移除本裁决组，同 ticker 缺 ex 行留给

@@ -2108,3 +2108,40 @@ def test_nonholder_original_is_scoped_to_receipt_and_security():
     assert receipt(before, "000001.SZ", 1000001) == receipt(
         terms.observed_at, "000001.SZ", 1000001
     )
+
+
+def test_unverified_dividend_is_visible_on_affected_sessions_only():
+    provider = FrozenHistoryProvider(
+        MagicMock(spec=SnapshotReadService), frozen_at=_RECEIPT
+    )
+    days = [date(2019, 12, day) for day in (23, 24, 25, 30)]
+    provider._frames["calendar"] = pl.DataFrame(
+        {"trade_date": days, "is_open": [True] * 4}
+    )
+    provider.sources.extend(
+        {"snapshot_id": sid, "verified": True} for sid in ("cash:A", "cash:B")
+    )
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [1, 2],
+            "source_ticker": ["A", "B"],
+            "source_snapshot_id": ["cash:A", "cash:B"],
+            "knowledge_date": [days[0], date(2019, 12, 28)],
+            "record_date": [days[1]] * 2,
+            "ex_dividend_date": [days[2]] * 2,
+        }
+    )
+    provider._record_dividend_conflict(rows, end=days[-1])
+    gaps = provider.execution_gaps()
+    assert gaps is not None
+    assert gaps.select("instrument_id", "trade_date", "source_snapshot_id").rows() == [
+        (1, days[1], "cash:A"),
+        (1, days[2], "cash:A"),
+        (2, days[3], "cash:B"),
+    ]
+    market = pl.DataFrame(
+        {"instrument_id": [1, 2, 2], "trade_date": [days[2], days[2], days[3]]}
+    )
+    assert provider.isolate_execution_conflicts(market, MagicMock()).rows() == [
+        (2, days[2])
+    ]

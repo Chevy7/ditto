@@ -1183,7 +1183,7 @@ def test_reorganization_excludes_only_the_disclosed_nonholder_shares():
             + [date(2019, 12, 23), date(2019, 12, 24)],
             "ex_dividend_date": [day] * 5,
             "share_listing_date": [day] * 5,
-            "pay_date": [None] * 5,
+            "pay_date": [None, day, None, None, None],
             "taxable_share_income": [None] * 5,
             "knowledge_date": [date(2019, 11, 14)] * 5,
             "implementation_date": [date(2019, 12, 19)] * 5,
@@ -1206,9 +1206,27 @@ def test_reorganization_excludes_only_the_disclosed_nonholder_shares():
         == 1
     )
     net_cash = frame.head(1).with_columns(pl.lit(0.5).alias("dividend_per_share"))
-    assert (
-        apply_dividend_amount_rulings(net_cash, (ruling,), end="2019-12-24").height == 1
+    with pytest.raises(ValueError, match="unverified cash terms"):
+        apply_dividend_amount_rulings(net_cash, (ruling,), end="2019-12-24")
+    defects = []
+    corrected = apply_dividend_amount_rulings(
+        pl.concat([net_cash, frame.slice(1, 1)], how="vertical_relaxed"),
+        (ruling,),
+        end="2019-12-24",
+        on_unverified_cash=defects.append,
     )
+    assert defects[0]["dividend_per_share"].to_list() == [0.5]
+    actual_cash = implemented_cash_dividends(
+        corrected.with_columns(
+            pl.lit(1005684).alias("instrument_id"),
+            pl.lit("cash-source").alias("source_snapshot_id"),
+        ),
+        start="2019-12-24",
+        end="2019-12-24",
+    )
+    assert actual_cash.select(
+        "stock_dividend_ratio", "gross_dividend_per_share"
+    ).rows() == [(0.0, 0.5)]
     conflict = ruling.model_copy(update={"basis": "contradictory ruling"})
     outside = frame.with_columns(pl.lit("000001.SZ").alias("source_ticker"))
     assert apply_dividend_amount_rulings(
@@ -1216,6 +1234,15 @@ def test_reorganization_excludes_only_the_disclosed_nonholder_shares():
     ).equals(outside)
     with pytest.raises(ValueError, match="duplicate dividend amount ruling"):
         apply_dividend_amount_rulings(frame, (ruling, conflict), end="2019-12-24")
+    different_event = frame.with_columns(
+        pl.lit(date(2020, 6, 2)).alias("ex_dividend_date")
+    )
+    assert (
+        apply_dividend_amount_rulings(
+            different_event, (ruling, conflict), end="2020-06-02"
+        ).height
+        == 5
+    )
     terms = ruling.nonholder_distribution
     assert terms
     forged = ruling.model_copy(
