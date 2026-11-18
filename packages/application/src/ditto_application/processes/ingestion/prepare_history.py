@@ -213,6 +213,55 @@ class PrepareCanonicalHistory:
             source="tushare",
         )
 
+    @staticmethod
+    def _execution_scope(
+        provider: FrozenHistoryProvider,
+        universe: str,
+        tickers: dict[str, InstrumentId],
+    ) -> dict[str, InstrumentId]:
+        """Keep the CDR in source tables and disclose its original membership."""
+        if universe != "csi_a_share":
+            return tickers
+        exclusions = [
+            row
+            for row in provider.roster
+            if (row["exchange"], row["ticker"], row["list_date"])
+            == ("SSE", "689009", "2020-10-29")
+        ]
+        if not exclusions:
+            return tickers
+        excluded = {int(str(row["instrument_id"])) for row in exclusions}
+        participants = {
+            ticker: iid for ticker, iid in tickers.items() if iid not in excluded
+        }
+        if not participants:
+            raise AppBuilderError(
+                "pure A-share replay has no eligible members (689009.SH is a CDR)"
+            )
+        provider.sample_pool["scope_exclusions"] = cast(
+            list[JsonValue],
+            [
+                {
+                    **row,
+                    "reason": "存托凭证",
+                    "knowledge_date": "2020-10-28",
+                    "source_url": "https://www.sse.com.cn/disclosure/announcement/listing/c/c_20201027_5242851.shtml",
+                }
+                for row in exclusions
+            ],
+        )
+        provider.roster = [
+            row for row in provider.roster if row["instrument_id"] not in excluded
+        ]
+        provider.membership_intervals = [
+            row
+            for row in provider.membership_intervals
+            if row["instrument_id"] not in excluded
+        ]
+        provider.members = tuple(participants)
+        provider.instrument_ids = tuple(int(iid) for iid in participants.values())
+        return participants
+
     def _prepare(
         self,
         provider: FrozenHistoryProvider,
@@ -253,6 +302,7 @@ class PrepareCanonicalHistory:
                 ),
             )
         )
+        ticker_ids = self._execution_scope(provider, request.universe, ticker_ids)
         trading_days = provider.get_schedule(request.start, request.end)[
             "trade_date"
         ].to_list()

@@ -15,6 +15,48 @@ def effective_list_bound(list_date: str, exchange: str) -> str:
     return list_date
 
 
+def reconcile_bse_status_events(
+    raw: pl.LazyFrame, selected: pl.LazyFrame
+) -> pl.LazyFrame:
+    """Recover native events split across two codes in the same Tushare snapshot."""
+    keys = ["instrument_id", "trade_date", "source_snapshot_id", "list_status"]
+    native = raw.filter(
+        pl.col("source_ticker").str.ends_with(".BJ"),
+        pl.col("source_snapshot_id").str.strip_chars() != "",
+    )
+    # StatusMerger defaults an absent halt or ST event to false for that code.
+    # A positive event for the other code is evidence only in the same snapshot.
+    for flag, detail, origin in (
+        ("is_suspended", "suspend_timing", "suspension_alias_ticker"),
+        ("is_st", "st_type", "risk_warning_alias_ticker"),
+    ):
+        events = (
+            native.filter(pl.col(flag))
+            .group_by(keys)
+            .agg(
+                pl.col("source_ticker").first().alias("_event_ticker"),
+                pl.col(detail).first().alias("_event_detail"),
+                pl.len().alias("_event_count"),
+            )
+        )
+        selected = selected.join(events, on=keys, how="left", maintain_order="left")
+        recovered = (
+            ~pl.col(flag)
+            & pl.col("source_ticker").str.ends_with(".BJ")
+            & (pl.col("_event_count") == 1)
+            & (pl.col("source_ticker") != pl.col("_event_ticker"))
+        ).fill_null(False)
+        selected = selected.with_columns(
+            pl.when(recovered).then(pl.col("_event_ticker")).alias(origin),
+            pl.when(recovered)
+            .then(pl.col("_event_detail"))
+            .otherwise(pl.col(detail))
+            .alias(detail),
+            pl.when(recovered).then(True).otherwise(pl.col(flag)).alias(flag),
+        ).drop("_event_ticker", "_event_detail", "_event_count")
+    return selected
+
+
 def stock_halt_placeholder(bars: pl.LazyFrame) -> pl.Expr | None:
     """Match a possible placeholder. Removal requires retained halt status."""
     fields = ("open", "high", "low", "close", "volume", "amount")
@@ -188,6 +230,15 @@ def stock_execution_bars(
             "is_st",
             "list_status",
             pl.col("source_snapshot_id").alias("status_source_snapshot_id"),
+            *(
+                [
+                    "suspension_alias_ticker",
+                    "risk_warning_alias_ticker",
+                    "suspend_timing",
+                ]
+                if "suspension_alias_ticker" in status.columns
+                else []
+            ),
         ),
         on=keys,
         how="left",

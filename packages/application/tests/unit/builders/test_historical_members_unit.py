@@ -1,11 +1,17 @@
 """Frozen membership identities keep their exit facts immutable across retries."""
 
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
+from ditto_application.processes.ingestion.frozen_history import FrozenHistoryProvider
 from ditto_application.processes.ingestion.historical_members import (
     freeze_membership_intervals,
     freeze_roster,
 )
+from ditto_application.processes.ingestion.prepare_history import (
+    PrepareCanonicalHistory,
+)
+from ditto_kernel.identity import InstrumentId
 
 
 def _metadata(delist_date: str | None) -> MagicMock:
@@ -82,3 +88,53 @@ def test_saved_roster_keeps_missing_exit_fact_even_after_master_updates():
     )
     assert retried[0]["delist_date"] is None
     metadata_now_with_fact.instrument.get_instrument.assert_not_called()
+
+
+def test_pure_a_share_execution_discloses_cdr_and_preserves_its_source_identity():
+    provider = FrozenHistoryProvider(None, frozen_at=datetime.now(UTC))
+    common = {"asset_class": "stock", "effective_to": None}
+    cdr = {
+        **common,
+        "instrument_id": 31,
+        "exchange": "SSE",
+        "ticker": "689009",
+        "source_ticker": "689009.SH",
+        "list_date": "2020-10-29",
+        "effective_from": "2020-10-29",
+    }
+    bse = {
+        **common,
+        "instrument_id": 41,
+        "exchange": "BSE",
+        "ticker": "920001",
+        "source_ticker": "920001.BJ",
+        "list_date": "2021-11-15",
+        "effective_from": "2021-11-15",
+    }
+    provider.roster = [cdr, bse]
+    provider.membership_intervals = [
+        {k: r[k] for k in ("instrument_id", "effective_from", "effective_to")}
+        for r in provider.roster
+    ]
+    facts = {"689009.SH": InstrumentId(31), "920001.BJ": InstrumentId(41)}
+    provider.members = tuple(facts)
+    provider.instrument_ids = tuple(facts.values())
+    assert PrepareCanonicalHistory._execution_scope(provider, "custom", facts) == facts
+    assert PrepareCanonicalHistory._execution_scope(provider, "csi_a_share", facts) == {
+        "920001.BJ": 41
+    }
+    assert provider.roster == [bse]
+    assert provider.members == ("920001.BJ",)
+    assert provider.instrument_ids == (41,)
+    assert provider.membership_intervals == [
+        {"instrument_id": 41, "effective_from": "2021-11-15", "effective_to": None}
+    ]
+    assert provider.sample_pool["scope_exclusions"] == [
+        {
+            **cdr,
+            "reason": "存托凭证",
+            "knowledge_date": "2020-10-28",
+            "source_url": "https://www.sse.com.cn/disclosure/announcement/listing/c/c_20201027_5242851.shtml",
+        }
+    ]
+    assert set(facts) == {"689009.SH", "920001.BJ"}

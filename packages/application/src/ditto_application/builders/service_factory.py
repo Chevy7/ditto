@@ -736,6 +736,11 @@ class BacktestRuntimeBuilder:
             else "ordinary_backtest",
             "restricted_suspension_valuation": restricted,
             "input_status": "blocked",
+            **(
+                {"scope_exclusions": historical.sample_pool["scope_exclusions"]}
+                if historical.sample_pool.get("scope_exclusions")
+                else {}
+            ),
             "frozen_at": historical.frozen_at.isoformat(),
             "data_version_id": historical.data_version_id,
             "start_date": config.start_date,

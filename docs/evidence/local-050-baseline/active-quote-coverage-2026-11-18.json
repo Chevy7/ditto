@@ -922,5 +922,20 @@
     "snapshot:tushare:stock_status:sha256:f90a1cc76780557d52f8ad2af707dc37fb1aee52f711aa17d1585fa712d04eb8",
     "snapshot:tushare:stock_status:sha256:fa1a42eeedac56477224831565ef074ef581565e9584ffc56ad369cfa4b02e98",
     "snapshot:tushare:stock_status:sha256:fb239f6c8021f6115a533f7bf0ff8ec15621aecc050485d2f877e32961d1a567"
-  ]
+  ],
+  "native_bse_recheck": {
+    "original_cells": 100,
+    "instruments": 12,
+    "dates": 91,
+    "native_events_on_other_alias": 100,
+    "native_status_crosschecked_by_day": 100,
+    "prior_quote_and_source_verified": 100,
+    "native_factor_and_source_verified": 100,
+    "zero_volume_and_amount": 100,
+    "also_risk_warning": 36,
+    "remaining_active_quote_gaps": 11880,
+    "remaining_instruments": 46,
+    "separate_execution_seed_gaps": 4,
+    "positive_volume_intraday_interruptions_among_other_alias_pairs": 7
+  }
 }

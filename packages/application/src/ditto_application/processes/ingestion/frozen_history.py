@@ -43,6 +43,7 @@ from ditto_data.services.cash_dividends import (
 from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_status import (
     effective_list_bound,
+    reconcile_bse_status_events,
     stock_execution_bars,
     stock_halt_placeholder,
     stock_quote_history,
@@ -550,6 +551,12 @@ class FrozenHistoryProvider:
             time_semantics="execution",
         )
         limitations = inputs.limitations
+        if self.sample_pool.get("scope_exclusions"):
+            limitations += (
+                "本发布的纯 A 股范围排除九号公司 689009.SH 这 1 只存托凭证。"
+                + "2020-10-29 上市。原始行情及成员依据保留。"
+                + "来源为上交所 2020 年第 189 号存托凭证公告。详见 scope_exclusions。",
+            )
         if "warmup_suspensions" in frames:
             limitations += (
                 "2013 年部分预热日期按发行人已披露的停牌公告免查成交报价。"
@@ -1679,11 +1686,26 @@ class FrozenHistoryProvider:
             .then(pl.lit(1))
             .otherwise(pl.lit(2))
         )
-        return frame.sort("instrument_id", "trade_date", *preference, rank).unique(
+        selected = frame.sort("instrument_id", "trade_date", *preference, rank).unique(
             subset=["instrument_id", "trade_date"],
             keep="first",
             maintain_order=True,
         )
+        if (
+            dataset == "stock_status"
+            and any(code.endswith(".BJ") for code in self._alias_tickers)
+            and {
+                "is_st",
+                "st_type",
+                "is_suspended",
+                "suspend_timing",
+                "list_status",
+                "source_snapshot_id",
+            }.issubset(names)
+        ):
+            merged = reconcile_bse_status_events(frame.lazy(), selected.lazy())
+            return merged.collect() if isinstance(frame, pl.DataFrame) else merged
+        return selected
 
     def _spill_directory(self, dataset: str, cells: int, spill_tag: str) -> Path | None:
         """Locate (or decline) the run-scoped scratch directory for one dataset."""

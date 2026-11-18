@@ -6,7 +6,11 @@ from datetime import date
 
 import polars as pl
 import pytest
-from ditto_data.services.market_status import stock_execution_bars, stock_quote_history
+from ditto_data.services.market_status import (
+    reconcile_bse_status_events,
+    stock_execution_bars,
+    stock_quote_history,
+)
 
 _SNAP = "synthetic:status-unit"
 
@@ -350,3 +354,63 @@ def test_limits_required_after_ipo_band() -> None:
             _limits([]).clear(),
             list_dates=list_dates,
         )
+
+
+@pytest.mark.pit
+def test_bse_status_preserves_independent_native_alias_events() -> None:
+    first, halted, intraday, revised = (date(2025, 9, day) for day in (15, 16, 17, 18))
+    current = _status(
+        [(1, day, False, "") for day in (first, halted, intraday, revised)]
+    )
+    current = current.with_columns(
+        pl.lit("920680.BJ").alias("source_ticker"),
+        pl.lit("").alias("st_type"),
+        (pl.col("trade_date") == halted).alias("is_st"),
+    ).with_columns(
+        pl.when("is_st").then(pl.lit("*ST")).otherwise(pl.lit("")).alias("st_type")
+    )
+    old = current.filter(pl.col("trade_date") != first).with_columns(
+        pl.lit("839680.BJ").alias("source_ticker"),
+        pl.lit(True).alias("is_suspended"),
+        (pl.col("trade_date") == intraday).alias("is_st"),
+        pl.lit("*ST").alias("st_type"),
+        pl.when(pl.col("trade_date") == intraday)
+        .then(pl.lit("10:03:24-10:13:24"))
+        .otherwise(pl.lit(""))
+        .alias("suspend_timing"),
+        pl.when(pl.col("trade_date") == revised)
+        .then(pl.lit("older-observation"))
+        .otherwise(pl.col("source_snapshot_id"))
+        .alias("source_snapshot_id"),
+    )
+    raw = pl.concat([current, old])
+    status = (
+        reconcile_bse_status_events(raw.lazy(), current.lazy())
+        .collect()
+        .sort("trade_date")
+    )
+    assert status["is_suspended"].to_list() == [False, True, True, False]
+    assert status["is_st"].to_list() == [False, True, True, False]
+    assert status["risk_warning_alias_ticker"].to_list() == [
+        None,
+        None,
+        "839680.BJ",
+        None,
+    ]
+    assert status["st_type"][2] == "*ST"
+    assert status["suspension_alias_ticker"].to_list() == [
+        None,
+        "839680.BJ",
+        "839680.BJ",
+        None,
+    ]
+    result = stock_execution_bars(
+        _bars([(1, first, 10.0), (1, intraday, 10.5), (1, revised, 10.0)]),
+        status,
+        _limits([(1, day) for day in (first, halted, intraday, revised)]),
+    ).sort("trade_date")
+    assert result["is_suspended"].to_list() == [False, True, True, False]
+    assert result["is_valuation_only"].to_list() == [False, True, False, False]
+    assert result["valuation_date"].to_list() == [first, first, intraday, revised]
+    assert result["suspend_timing"][2] == "10:03:24-10:13:24"
+    assert result["volume"][2] > 0
