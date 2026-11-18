@@ -163,7 +163,7 @@ class ExecutionAuditStateSnapshot:
             if encoding
             else _AUDIT_COLLECTIONS
         )
-        require_exact_keys(data, keys, subject="audit history")
+        require_exact_keys(data, keys, subject="canonical audit history")
         if orjson.dumps(data, option=orjson.OPT_SORT_KEYS).decode() != payload_json:
             raise ValueError("checkpoint audit history JSON is not canonical")
         _verify_records(data, "closed_trades", _trade_from_payload, _trade_to_payload)
