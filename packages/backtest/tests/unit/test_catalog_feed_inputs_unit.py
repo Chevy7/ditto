@@ -31,6 +31,7 @@ def _feed(
     *,
     rank_available: bool = False,
     require_lineage: bool = False,
+    start_date: str = DATES[2],
 ) -> ProviderBackedDataFeed:
     rows = [
         {
@@ -62,7 +63,7 @@ def _feed(
         snapshot_providers=SnapshotProviders(
             require_source_snapshot_lineage=require_lineage,
             requirements=FeedInputRequirements(
-                start_date=DATES[2],
+                start_date=start_date,
                 warmup_days=2,
                 benchmark_ticker="000300.SH",
                 rank_available=rank_available,
@@ -85,6 +86,10 @@ def test_catalog_feed_loads_benchmark_separately_without_trading_it() -> None:
     slice_ = feed.get_slice(DATES[2])
     assert slice_.benchmark_close == 4.0
     assert set(slice_.bars) == {2_000_001, 2_000_002}
+
+
+def test_weekend_start_uses_first_open_decision_cutoff() -> None:
+    _feed(start_date="2026-10-10").validate_inputs()
 
 
 def test_rank_available_uses_only_complete_windows_at_the_cutoff() -> None:

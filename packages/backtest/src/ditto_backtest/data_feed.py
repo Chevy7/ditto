@@ -595,8 +595,13 @@ class ProviderBackedDataFeed:
         if requirements is None:
             return
         days = self.trading_days()
+        run_days = [
+            day for day in days if requirements.start_date <= day <= self._end_date
+        ]
+        if not run_days:
+            raise ValueError("backtest interval contains no trading days")
         cutoff = (
-            date.fromisoformat(requirements.start_date)
+            date.fromisoformat(run_days[0])
             - timedelta(days=requirements.knowledge_lag_days)
         ).isoformat()
         prior = [day for day in days if day < cutoff]
@@ -605,11 +610,6 @@ class ProviderBackedDataFeed:
                 f"insufficient warmup calendar before {cutoff}: {len(prior)} < "
                 + f"{requirements.warmup_days}"
             )
-        run_days = [
-            day for day in days if requirements.start_date <= day <= self._end_date
-        ]
-        if not run_days:
-            raise ValueError("backtest interval contains no trading days")
         required_days = (
             prior[-requirements.warmup_days :] + run_days
             if requirements.warmup_days
