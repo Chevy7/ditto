@@ -517,3 +517,65 @@ def test_year_partitioning_rejects_duplicates_across_years_without_date_in_key(
             },
             _inputs(),
         )
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "",
+        "unknown_filing",
+        "wrong_security",
+        "decision_day",
+        "before_receipt",
+        "unregistered_end",
+    ],
+)
+def test_issuer_only_execution_status_requires_registered_dated_originals(
+    tmp_path, monkeypatch, fault
+):
+    import ditto_data.services.canonical_data as canonical
+
+    prefix = "cninfo:issuer-disclosure:sha256:"
+    opening = (
+        prefix + "7530172c06a0212470c5d0e973daabbe847c88b562ad1222dd36e4eea44396b2"
+    )
+    ending = prefix + "c6759a86f37a4a80a89bcca566b8ac82ca10f802d0acfb91f12f5efb209465d2"
+    reference = prefix + "0" * 64 if fault == "unknown_filing" else opening
+    day = date(2019, 5, 13 if fault == "decision_day" else 14)
+    data = _dataset()
+    data = replace(
+        data,
+        frame=data.frame.head(1).with_columns(
+            pl.lit(day).alias("trade_date"),
+            pl.lit(1000001 if fault == "wrong_security" else 1000410).alias(
+                "instrument_id"
+            ),
+            pl.lit(reference).alias("status_source_snapshot_id"),
+        ),
+    )
+    inputs = _inputs().model_copy(
+        update={
+            "source_observations": ("snapshot:original", reference)
+            if fault == "unregistered_end"
+            else ("snapshot:original", reference, ending),
+            "source_cutoff": datetime(
+                2026, 11, 17 if fault == "before_receipt" else 19, tzinfo=UTC
+            ),
+            "context": {"issuer_suspension_end_notices": {reference: [ending]}},
+        }
+    )
+    service = CanonicalDataService(tmp_path / "canonical")
+    if not fault:
+        version = service.publish({"stock_execution": data}, inputs)
+        assert service.inspect_current(evidence_root=tmp_path) == {
+            inputs.scope_key: version
+        }
+        return
+    with pytest.raises(ValueError, match="issuer status"):
+        service.publish({"stock_execution": data}, inputs)
+    # A pre-validation publication also has to pass the current restore gate.
+    with monkeypatch.context() as old:
+        old.setattr(canonical, "_verify_issuer_status_inputs", lambda *_: None)
+        service.publish({"stock_execution": data}, inputs)
+    with pytest.raises(ValueError, match="issuer status"):
+        service.inspect_current(evidence_root=tmp_path)

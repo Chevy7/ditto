@@ -814,7 +814,8 @@ def stock_execution_bounds(
     iid, day = definition.instrument_id, str(row["trade_date"])
     status_source = row.get("status_source_snapshot_id")
     issuer_mark = (
-        row.get("is_st") is None
+        row.get("_verified_issuer_status") is True
+        and row.get("is_st") is None
         and row.get("is_suspended") is True
         and row.get("is_valuation_only") is True
         and row.get("volume") == 0

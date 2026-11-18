@@ -7,6 +7,7 @@ from io import BytesIO
 
 import polars as pl
 
+from ditto_data.config.data_source import verify_issuer_notice
 from ditto_data.services.warmup_suspensions import visible_warmup_notices
 
 
@@ -78,6 +79,41 @@ def _during_halt() -> pl.Expr:
         & (pl.col("trade_date") < pl.col("end_exclusive"))
         & (pl.col("knowledge_date") < pl.col("trade_date"))
     )
+
+
+def verify_issuer_status_rows(
+    frame: pl.DataFrame, frozen_at: datetime
+) -> set[tuple[str, str]]:
+    """Authenticate each claimed suspension against its dated issuer originals."""
+    column = "status_source_snapshot_id"
+    if column not in frame.columns:
+        return set()
+    prefix = "cninfo:issuer-disclosure:sha256:"
+    claims = (
+        frame.lazy()
+        .filter(
+            pl.col(column).cast(pl.String).str.starts_with("cninfo:issuer-disclosure:")
+        )
+        .select("instrument_id", pl.col("trade_date").cast(pl.Date), column)
+        .unique()
+        .collect()
+    )
+    if claims.is_empty():
+        return set()
+    rules = _visible_rules(frozen_at).with_columns(
+        pl.concat_str(pl.lit(prefix), "notice_sha256").alias(column)
+    )
+    matched = claims.join(rules, on=["instrument_id", column]).filter(_during_halt())
+    if claims.join(matched, on=claims.columns, how="anti").height:
+        raise ValueError(
+            "issuer status is outside its verified security, date or receipt scope"
+        )
+    pairs = set(
+        matched.select("notice_sha256", "end_notice_sha256").unique().iter_rows()
+    )
+    for digest in {digest for pair in pairs for digest in pair}:
+        verify_issuer_notice(digest)
+    return {(prefix + opening, prefix + ending) for opening, ending in pairs}
 
 
 def issuer_quote_conflicts(

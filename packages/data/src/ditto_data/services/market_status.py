@@ -150,6 +150,14 @@ class StockExecutionCoverage:
     status_coverage: pl.DataFrame | None = None
 
 
+def _missing_anchor(
+    rows: pl.DataFrame, on_unanchored: Callable[[pl.DataFrame], None] | None
+) -> None:
+    if on_unanchored is None:
+        raise ValueError("missing prior suspension valuation: " + str(_locations(rows)))
+    on_unanchored(rows)
+
+
 def stock_execution_bars(
     bars: pl.DataFrame,
     status: pl.DataFrame,
@@ -212,6 +220,9 @@ def stock_execution_bars(
         ),
         coverage.list_dates,
     )
+    if missing.height and quotes.is_empty():
+        _missing_anchor(missing.select(keys), on_unanchored)
+        missing = missing.clear()
     if not missing.is_empty():
         # 票 local-040：suspended ∧ 当日无 bar 一律按事实全天停牌估值。
         # Tushare suspend_timing 官方无词表（doc_id=214 仅「日内停牌时间段」）
@@ -239,12 +250,8 @@ def stock_execution_bars(
             | pl.col("source_snapshot_id").is_null()
         )
         if not invalid.is_empty():
-            if on_unanchored is None:
-                raise ValueError(
-                    "missing prior suspension valuation: " + str(_locations(invalid))
-                )
             missing_keys = invalid.select(keys)
-            on_unanchored(missing_keys)
+            _missing_anchor(missing_keys, on_unanchored)
             marks = marks.join(missing_keys, on=keys, how="anti")
         marks = marks.with_columns(
             *[

@@ -582,6 +582,7 @@ def test_issuer_only_mark_has_no_price_band_and_still_checks_corporate_actions()
         "is_suspended": True,
         "is_valuation_only": True,
         "is_st": None,
+        "_verified_issuer_status": True,
         "status_source_snapshot_id": "cninfo:issuer-disclosure:sha256:" + "a" * 64,
     }
 
@@ -592,6 +593,7 @@ def test_issuer_only_mark_has_no_price_band_and_still_checks_corporate_actions()
 
     assert inspect() == {"limit_up": None, "limit_down": None}
     for invalid in (
+        {"_verified_issuer_status": False},
         {"is_valuation_only": False},
         {"is_suspended": False},
         {"volume": 1},

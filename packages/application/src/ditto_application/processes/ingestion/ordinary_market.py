@@ -3,10 +3,12 @@
 from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
 from functools import cache
 
 import polars as pl
+from ditto_data.services.issuer_suspensions import verify_issuer_status_rows
 from ditto_data.services.market_status import (
     effective_list_bound,
     issuer_valuation_mark,
@@ -72,6 +74,7 @@ def build_ordinary_rules(
         "amount",
     }
     if stock_status is not None and mark_columns.issubset(stock_status.columns):
+        verify_issuer_status_rows(stock_status, datetime.now(UTC))
         observed_status = ~(pl.col("is_st").is_null() & issuer_valuation_mark())
     status_by_id = (
         stock_status.lazy()
@@ -324,6 +327,10 @@ def ordinary_market_transform(
     def transform(frame: pl.DataFrame) -> pl.DataFrame:
         if frame.is_empty():
             return frame
+        issuer_sources = {
+            opening
+            for opening, _ in verify_issuer_status_rows(frame, datetime.now(UTC))
+        }
         # Following-session action checks require the observed native reference.
         previous_factor = (
             pl.coalesce("valuation_prior_native_factor", "adj_factor")
@@ -394,6 +401,10 @@ def ordinary_market_transform(
             columns = [c for c in validation if c in batch.columns]
             for row in batch.select(columns).iter_rows(named=True):
                 iid, day = InstrumentId(row["instrument_id"]), str(row["trade_date"])
+                row["_verified_issuer_status"] = (
+                    row.get("is_st") is None
+                    and row.get("status_source_snapshot_id") in issuer_sources
+                )
                 reason = None
                 if day >= start_date and row["_execution_available"]:
                     rules = rules_on(iid, day)

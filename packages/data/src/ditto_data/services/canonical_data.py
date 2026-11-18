@@ -39,6 +39,7 @@ from ditto_data.catalog.provider_payload import (
     schema_fingerprint,
 )
 from ditto_data.catalog.source_snapshot_store import verify_recovery_payloads
+from ditto_data.services.issuer_suspensions import verify_issuer_status_rows
 
 _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 RESTRICTED_VALUATION_PREFIX = "restricted-valuation."
@@ -140,6 +141,24 @@ class CanonicalRead:
     end: date | None = None
     instrument_ids: tuple[int, ...] | None = None
     columns: tuple[str, ...] | None = None
+
+
+def _verify_issuer_status_inputs(
+    frame: pl.DataFrame, inputs: PublicationInputs
+) -> None:
+    pairs = verify_issuer_status_rows(frame, inputs.source_cutoff)
+    if not pairs:
+        return
+    registered = set(inputs.source_observations)
+    boundaries = inputs.context.get("issuer_suspension_end_notices")
+    for opening, ending in pairs:
+        endings = boundaries.get(opening) if isinstance(boundaries, dict) else None
+        if (
+            not {opening, ending} <= registered
+            or not isinstance(endings, list)
+            or ending not in endings
+        ):
+            raise ValueError("unbound issuer status or suspension boundary evidence")
 
 
 def _digest(payload: bytes) -> str:
@@ -380,6 +399,8 @@ class CanonicalDataService:
                 raise ValueError(f"canonical {name} has null identity or time")
             if axis in keys and part.select(keys).is_duplicated().any():
                 raise ValueError(f"canonical {name} has duplicate keys")
+            if name == "stock_execution":
+                _verify_issuer_status_inputs(part, inputs)
             if not set(part["source_snapshot_id"].unique()).issubset(sources):
                 raise ValueError(
                     f"canonical {name} contains an unbound source snapshot"
@@ -668,7 +689,9 @@ class CanonicalDataService:
             for scope, identity in current.items()
         ):
             raise ValueError("canonical current scope mismatch")
-        notices = self._verify_registered_files(manifests)
+        notices = self._verify_registered_files(
+            manifests, set(current.values()) if evidence_root is not None else set()
+        )
         if evidence_root is not None:
             store = FilesystemProviderPayloadStore(evidence_root)
             for identity in current.values():
@@ -695,7 +718,7 @@ class CanonicalDataService:
         return current
 
     def _verify_registered_files(
-        self, manifests: dict[str, PublicationManifest]
+        self, manifests: dict[str, PublicationManifest], current: set[str]
     ) -> dict[str, dict[str, set[str]]]:
         verified: dict[tuple[str, str, int, int], set[str]] = {}
         notices: dict[str, dict[str, set[str]]] = {}
@@ -710,8 +733,11 @@ class CanonicalDataService:
                         part.rows,
                         part.size,
                     )
-                    if key not in verified:
+                    check_status = identity in current and name == "stock_execution"
+                    if key not in verified or check_status:
                         frame = self._read_file(definition, part).collect()
+                        if check_status:
+                            _verify_issuer_status_inputs(frame, manifest.inputs)
                         if frame.height != part.rows:
                             raise ValueError("canonical restored row count mismatch")
                         verified[key] = issuer_notice_ids(frame.lazy())

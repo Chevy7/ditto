@@ -2021,26 +2021,16 @@ def test_issuer_halt_without_vendor_status_marks_only_the_requested_window():
             "asset_class": "stock",
         }
     ]
-    rules = build_ordinary_rules(
-        None,
-        [int(_IID)],
-        asset_class="stock",
-        commission_rate=0,
-        period=(query.start, query.end),
-        historical_inputs=HistoricalRuleInputs(
-            roster,
-            [
-                "2014-09-30",
-                "2014-10-08",
-                "2014-10-09",
-                "2014-10-10",
-                "2014-10-13",
-                query.start,
-            ],
-            mark,
-        ),
-    )
-    assert _IID in rules.get_rules(query.start, [_IID])
+    # A fabricated notice on the synthetic fixture cannot set risk history.
+    with pytest.raises(ValueError, match="issuer status is outside"):
+        build_ordinary_rules(
+            None,
+            [int(_IID)],
+            asset_class="stock",
+            commission_rate=0,
+            period=(query.start, query.end),
+            historical_inputs=HistoricalRuleInputs(roster, [query.start], mark),
+        )
     provider._frames["stock_daily"] = provider._frame_view("stock_daily").filter(
         pl.col("trade_date") > days[0]
     )
