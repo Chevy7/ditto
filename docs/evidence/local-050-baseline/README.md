@@ -416,3 +416,17 @@ DuckDB 1.5.4 将已物化因子的可知时刻读为 `TIMESTAMP WITH TIME ZONE`�
 固定提交 `1f0462a0` 在隔离副本首次发布全池价格版本 `acca05073a67b2aae3330a3802fa55a247deaded5ca439a9e87442acf153420c`。2013 年预热，2014 年至 2026-11-06 交易窗，耗时 623.30 秒，峰值 RSS 8.70 GiB。操作系统缓存未控制。DuckDB 1.5.4 与 Polars 对 10 个数据集、113 个分区的 66,742,042 行核对总数及各列非空数，另对分区边界的 560,163 行逐列精确比对。该发布不含财报与基准，保留受限用途。[完整清单及复核结果](full-market-prices-2026-11-18.json)
 
 原生行情与分派无法对账的 12,902 格均未进入执行报价。只有限价冲突的 510 格保留真实估值，执行上下限为空，订单记录未成交原因。另有缺价 893 格、停牌日缺原生因子 298 格、异常原始行情 2 格。复权精度差异暂按公司行为冲突隔离。固定提交 `f7c15b5f` 的真实存储回归另外覆盖了卖清后的登记权益，缺乏可信依据时，5,000 股已登记权益保留在断点，模拟账本未产生争议股息的应收或入账。
+
+
+### 16 GiB 工作站上的长窗回放
+
+全市场构建与回放分开执行。长窗回放按月读取固定版本的执行行情，检查点按日保留账户事实并压缩重复分派声明，报告复用本次运行已经读取的基准收盘。在取得 2019-12-24 检查点的 1,459 日回放中，进程的采样物理峰值为 2.05 GiB。构建同版全市场数据的峰值为 3.55 GiB。macOS 的物理占用、RSS、系统交换空间是不同的量。[构建、账本和监测数据](full-window-progress-2026-11-19.json)
+
+在 16 GiB 机器复跑这组数据时，先在启动工作进程的 shell 设置以下环境。CLI、API 或研究进程从该环境启动后使用同一线程上限。Polars 在进程启动时确定线程池大小。观测限额由实验进程的外部监测器实施。[Polars 线程池说明](https://docs.pola.rs/api/python/stable/reference/api/polars.thread_pool_size.html)
+
+```sh
+export POLARS_MAX_THREADS=2 RAYON_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
+uv run --no-sync python -m ditto_apps.cli.main data-products prepare-history request.json
+```
+
+`request.json` 是本次研究的数据准备请求，包含历史股票池、资产类别、预热起止日、交易窗起点及需要的基准与财报。规范行情落盘为 Parquet。DuckDB 可直接读取同版清单登记的分区文件。复核脚本使用固定版本、两线程和 256 MB 的 DuckDB 缓冲上限。
