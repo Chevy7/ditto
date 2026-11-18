@@ -10,7 +10,7 @@
     "matched_cells": 1531,
     "vendor_status_false": 1219,
     "vendor_status_absent": 312,
-    "usage": "Historical cross-check against verified issuer filings. Dates on each document are public disclosure dates, not local observation times. An end notice published later is retrospective evidence. These records do not supply a quote or adjustment factor and are not registered production stock_status facts.",
+    "usage": "Historical cross-check against verified issuer filings. Dates on each document are public disclosure dates, not local observation times. An end notice published later is retrospective evidence. These records do not supply a quote or adjustment factor and are not registered production stock_status facts. The observed_at fields record the independent HTTPS retrieval on 2026-11-18 that reproduced both the stored PDF bytes and the listed digest.",
     "instruments": [
       {
         "source_ticker": "000693.SZ",
@@ -24,12 +24,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2007-05-22/23634312.PDF",
           "disclosure_date": "2007-05-22",
-          "sha256": "1c0f898aa8ea747632413a6e4d87831500e0706b88530b6110d3062968e01f6e"
+          "sha256": "1c0f898aa8ea747632413a6e4d87831500e0706b88530b6110d3062968e01f6e",
+          "observed_at": "2026-11-18T03:17:55.512518+00:00",
+          "bytes": 102420
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2014-01-10/63471125.PDF",
           "disclosure_date": "2014-01-10",
-          "sha256": "777a0cbdcb83a3e5c3d1d69918b5d772696e0d9881352d2ff6ac1679f13cb012"
+          "sha256": "777a0cbdcb83a3e5c3d1d69918b5d772696e0d9881352d2ff6ac1679f13cb012",
+          "observed_at": "2026-11-18T03:17:55.519804+00:00",
+          "bytes": 297503
         }
       },
       {
@@ -44,12 +48,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-05-03/62452294.PDF",
           "disclosure_date": "2013-05-03",
-          "sha256": "ab033cbc85ee6fe1d2b8d12dedd9ef08c56404b7379bd5c49339bc0f88eeddaa"
+          "sha256": "ab033cbc85ee6fe1d2b8d12dedd9ef08c56404b7379bd5c49339bc0f88eeddaa",
+          "observed_at": "2026-11-18T03:17:55.499930+00:00",
+          "bytes": 185203
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2014-08-06/1200100623.PDF",
           "disclosure_date": "2014-08-06",
-          "sha256": "f396244bea77c282b35d25cb3d7fe02a9d604037912c5c0e690e62ce28acb522"
+          "sha256": "f396244bea77c282b35d25cb3d7fe02a9d604037912c5c0e690e62ce28acb522",
+          "observed_at": "2026-11-18T03:17:55.635211+00:00",
+          "bytes": 225104
         }
       },
       {
@@ -64,12 +72,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-05-08/62468797.PDF",
           "disclosure_date": "2013-05-08",
-          "sha256": "3f706316bf6e72d504e9cfcf3e3070577a1c198120eb0c2cd9c6cb8c640a2530"
+          "sha256": "3f706316bf6e72d504e9cfcf3e3070577a1c198120eb0c2cd9c6cb8c640a2530",
+          "observed_at": "2026-11-18T03:17:55.670195+00:00",
+          "bytes": 267578
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2014-04-12/63828565.PDF",
           "disclosure_date": "2014-04-12",
-          "sha256": "304ec273d0027c895d54c7f5899059fc3274b3baecdf7ae25e08022f1f7963fa"
+          "sha256": "304ec273d0027c895d54c7f5899059fc3274b3baecdf7ae25e08022f1f7963fa",
+          "observed_at": "2026-11-18T03:17:55.647099+00:00",
+          "bytes": 206955
         }
       },
       {
@@ -84,12 +96,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-05-08/62468806.PDF",
           "disclosure_date": "2013-05-08",
-          "sha256": "09f6571fd6482ebb129463530ce2fcc0fed0111641e56a5a0afdfdf25a8eb17b"
+          "sha256": "09f6571fd6482ebb129463530ce2fcc0fed0111641e56a5a0afdfdf25a8eb17b",
+          "observed_at": "2026-11-18T03:17:55.701970+00:00",
+          "bytes": 126209
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2014-07-31/1200090979.PDF",
           "disclosure_date": "2014-07-31",
-          "sha256": "3e427edb9478d29292d0cf6b3579309ecd02495aa1c5226f600331dff5d1f66a"
+          "sha256": "3e427edb9478d29292d0cf6b3579309ecd02495aa1c5226f600331dff5d1f66a",
+          "observed_at": "2026-11-18T03:17:55.754676+00:00",
+          "bytes": 263041
         }
       },
       {
@@ -104,12 +120,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2012-05-07/60956647.PDF",
           "disclosure_date": "2012-05-07",
-          "sha256": "14063c2cdc7ea45ed1879809f4f727c647af57fd4ce3bae6d8f9da2804a2cb14"
+          "sha256": "14063c2cdc7ea45ed1879809f4f727c647af57fd4ce3bae6d8f9da2804a2cb14",
+          "observed_at": "2026-11-18T03:17:55.771428+00:00",
+          "bytes": 124607
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-07-26/62870248.PDF",
           "disclosure_date": "2013-07-26",
-          "sha256": "2956a51793c838ef8112c0bfa534ad425417e1738beb373ede29967519d6bd80"
+          "sha256": "2956a51793c838ef8112c0bfa534ad425417e1738beb373ede29967519d6bd80",
+          "observed_at": "2026-11-18T03:17:55.830079+00:00",
+          "bytes": 324560
         }
       },
       {
@@ -124,12 +144,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2012-05-17/61008347.PDF",
           "disclosure_date": "2012-05-17",
-          "sha256": "87a33a50c005103ae7cd95f9d41db329765e9b498c9baeae43e870f2055bd516"
+          "sha256": "87a33a50c005103ae7cd95f9d41db329765e9b498c9baeae43e870f2055bd516",
+          "observed_at": "2026-11-18T03:17:55.878578+00:00",
+          "bytes": 193579
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-06-29/62626395.PDF",
           "disclosure_date": "2013-06-29",
-          "sha256": "fc6e81fea81df59f5b4915e1020ce642018ca8ccf9102395362972e13ac19cd2"
+          "sha256": "fc6e81fea81df59f5b4915e1020ce642018ca8ccf9102395362972e13ac19cd2",
+          "observed_at": "2026-11-18T03:17:55.931769+00:00",
+          "bytes": 237782
         }
       },
       {
@@ -144,12 +168,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2007-05-22/23614948.PDF",
           "disclosure_date": "2007-05-22",
-          "sha256": "a8525d794ac0642758697306a5bf2c36f82c55171cebaca6ec5dc49e59fe69a3"
+          "sha256": "a8525d794ac0642758697306a5bf2c36f82c55171cebaca6ec5dc49e59fe69a3",
+          "observed_at": "2026-11-18T03:17:55.936014+00:00",
+          "bytes": 102043
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-04-26/62427993.PDF",
           "disclosure_date": "2013-04-26",
-          "sha256": "c37119ba4c46dced5cea247e9229edd557a45bc773fd86761644ad382e65978c"
+          "sha256": "c37119ba4c46dced5cea247e9229edd557a45bc773fd86761644ad382e65978c",
+          "observed_at": "2026-11-18T03:17:56.103669+00:00",
+          "bytes": 351544
         }
       },
       {
@@ -164,12 +192,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2007-05-11/23353419.PDF",
           "disclosure_date": "2007-05-11",
-          "sha256": "9b5550e172da35bcbfacfddfd7ba3ff9cb3f694767d037ffba3a0c8f95f7b0fd"
+          "sha256": "9b5550e172da35bcbfacfddfd7ba3ff9cb3f694767d037ffba3a0c8f95f7b0fd",
+          "observed_at": "2026-11-18T03:17:56.093374+00:00",
+          "bytes": 74490
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-04-26/62427189.PDF",
           "disclosure_date": "2013-04-26",
-          "sha256": "3dc50845fab2ba345cc68b1991cd514bc111ffaf804041847c163c5d8f4d517e"
+          "sha256": "3dc50845fab2ba345cc68b1991cd514bc111ffaf804041847c163c5d8f4d517e",
+          "observed_at": "2026-11-18T03:17:56.045746+00:00",
+          "bytes": 300559
         }
       },
       {
@@ -184,12 +216,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2011-04-28/59352068.PDF",
           "disclosure_date": "2011-04-28",
-          "sha256": "4d55d79f295e21333713fc916210aeef725d626498527ad380fdb8fe692084b2"
+          "sha256": "4d55d79f295e21333713fc916210aeef725d626498527ad380fdb8fe692084b2",
+          "observed_at": "2026-11-18T03:17:56.134831+00:00",
+          "bytes": 117154
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-04-19/62385007.PDF",
           "disclosure_date": "2013-04-19",
-          "sha256": "c78fc19ebf3c954a4dca128fd71745156dcf3df6f133a9442d601b90982cc0dc"
+          "sha256": "c78fc19ebf3c954a4dca128fd71745156dcf3df6f133a9442d601b90982cc0dc",
+          "observed_at": "2026-11-18T03:17:56.396555+00:00",
+          "bytes": 507735
         }
       },
       {
@@ -204,12 +240,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2012-08-09/61393448.PDF",
           "disclosure_date": "2012-08-09",
-          "sha256": "9f8a636f80c68999cbce1a281ad1cac79e849c381679186f42d957c78d396e47"
+          "sha256": "9f8a636f80c68999cbce1a281ad1cac79e849c381679186f42d957c78d396e47",
+          "observed_at": "2026-11-18T03:17:56.199226+00:00",
+          "bytes": 144278
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-03-26/62270416.PDF",
           "disclosure_date": "2013-03-26",
-          "sha256": "43085dd6f37ade095b56fa630447260f327a90803da56e276faf66bfba52578e"
+          "sha256": "43085dd6f37ade095b56fa630447260f327a90803da56e276faf66bfba52578e",
+          "observed_at": "2026-11-18T03:17:56.240639+00:00",
+          "bytes": 91535
         }
       },
       {
@@ -224,12 +264,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2007-05-23/23703198.PDF",
           "disclosure_date": "2007-05-23",
-          "sha256": "7957fa82c23ccaf01b7ff7d578e1730e44c3af153fe80a9307c26b65e2f72a01"
+          "sha256": "7957fa82c23ccaf01b7ff7d578e1730e44c3af153fe80a9307c26b65e2f72a01",
+          "observed_at": "2026-11-18T03:17:56.311589+00:00",
+          "bytes": 64387
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-02-07/62119656.PDF",
           "disclosure_date": "2013-02-07",
-          "sha256": "65af7790110fa47928b07010106c85f3363f58c59bd8e964c6859fc764bdb13a"
+          "sha256": "65af7790110fa47928b07010106c85f3363f58c59bd8e964c6859fc764bdb13a",
+          "observed_at": "2026-11-18T03:17:56.327593+00:00",
+          "bytes": 84572
         }
       },
       {
@@ -244,12 +288,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2007-05-23/23703366.PDF",
           "disclosure_date": "2007-05-23",
-          "sha256": "cfb6cc4aa70b34df2ac473b5dae075d34bb90dfe440647759d6b7b6b8bbd29a6"
+          "sha256": "cfb6cc4aa70b34df2ac473b5dae075d34bb90dfe440647759d6b7b6b8bbd29a6",
+          "observed_at": "2026-11-18T03:17:56.396652+00:00",
+          "bytes": 65486
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62092763.PDF",
           "disclosure_date": "2013-02-01",
-          "sha256": "da086acff2be50f140fe839ce3b66f2a3d19fd26703529bc56b3bb4f36c97e8e"
+          "sha256": "da086acff2be50f140fe839ce3b66f2a3d19fd26703529bc56b3bb4f36c97e8e",
+          "observed_at": "2026-11-18T03:17:56.473247+00:00",
+          "bytes": 674791
         }
       },
       {
@@ -264,12 +312,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2009-05-21/52743409.PDF",
           "disclosure_date": "2009-05-21",
-          "sha256": "506fbda226af862f4a91b07fdff126e78c094ceee5ff1d14ec6f97a48b046f44"
+          "sha256": "506fbda226af862f4a91b07fdff126e78c094ceee5ff1d14ec6f97a48b046f44",
+          "observed_at": "2026-11-18T03:17:56.511214+00:00",
+          "bytes": 63531
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-02-05/62109659.PDF",
           "disclosure_date": "2013-02-05",
-          "sha256": "f46eacb36e863580737e40329f911a5f40f1b27ca1f06bc55b32eeec72f61577"
+          "sha256": "f46eacb36e863580737e40329f911a5f40f1b27ca1f06bc55b32eeec72f61577",
+          "observed_at": "2026-11-18T03:17:56.547517+00:00",
+          "bytes": 435974
         }
       },
       {
@@ -284,12 +336,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2006-05-12/17063213.PDF",
           "disclosure_date": "2006-05-12",
-          "sha256": "0562e3e718c77f1bc8513e6f2695332b35f494dfaed33065479514289fccb050"
+          "sha256": "0562e3e718c77f1bc8513e6f2695332b35f494dfaed33065479514289fccb050",
+          "observed_at": "2026-11-18T03:17:56.581770+00:00",
+          "bytes": 67584
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62092904.PDF",
           "disclosure_date": "2013-02-01",
-          "sha256": "f9755116574bcf0832f5c67dd6385a81e466553c4fb652abceb4bda8034f6e6a"
+          "sha256": "f9755116574bcf0832f5c67dd6385a81e466553c4fb652abceb4bda8034f6e6a",
+          "observed_at": "2026-11-18T03:17:56.719465+00:00",
+          "bytes": 479375
         }
       },
       {
@@ -304,12 +360,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2009-03-18/50272355.PDF",
           "disclosure_date": "2009-03-18",
-          "sha256": "2d4d28ab41464355258fb132db80e80981ae4a71b4c38a72d43805bbed40ed65"
+          "sha256": "2d4d28ab41464355258fb132db80e80981ae4a71b4c38a72d43805bbed40ed65",
+          "observed_at": "2026-11-18T03:17:56.639861+00:00",
+          "bytes": 106771
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62092457.PDF",
           "disclosure_date": "2013-02-01",
-          "sha256": "07a1cf2bdaef831ce23c4908b7947056e6c0fdd666c2bb84eb5e1cc324543cd8"
+          "sha256": "07a1cf2bdaef831ce23c4908b7947056e6c0fdd666c2bb84eb5e1cc324543cd8",
+          "observed_at": "2026-11-18T03:17:56.697585+00:00",
+          "bytes": 702403
         }
       },
       {
@@ -324,12 +384,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2010-04-02/57765298.PDF",
           "disclosure_date": "2010-04-02",
-          "sha256": "e102f7567959815449ade4f0252c8e02c579b321112a80d1229d42ea32f83752"
+          "sha256": "e102f7567959815449ade4f0252c8e02c579b321112a80d1229d42ea32f83752",
+          "observed_at": "2026-11-18T03:17:56.752031+00:00",
+          "bytes": 54413
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62093187.PDF",
           "disclosure_date": "2013-02-01",
-          "sha256": "1ac085717478e280d7823d0c8dae943e06b191497b961372c69b5b33e67b312b"
+          "sha256": "1ac085717478e280d7823d0c8dae943e06b191497b961372c69b5b33e67b312b",
+          "observed_at": "2026-11-18T03:17:56.843992+00:00",
+          "bytes": 325572
         }
       },
       {
@@ -344,12 +408,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2007-05-22/23643527.PDF",
           "disclosure_date": "2007-05-22",
-          "sha256": "b2325ee631965dd8d90b5304e656735bdee0cb1671a41a27fa9928e66cf7d1f3"
+          "sha256": "b2325ee631965dd8d90b5304e656735bdee0cb1671a41a27fa9928e66cf7d1f3",
+          "observed_at": "2026-11-18T03:17:56.876506+00:00",
+          "bytes": 112764
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62092809.PDF",
           "disclosure_date": "2013-02-01",
-          "sha256": "87c793d029956f2ed8eef76fc6b2fa694c3f9eeb6e9bbb1b3d29f8d0fb42819e"
+          "sha256": "87c793d029956f2ed8eef76fc6b2fa694c3f9eeb6e9bbb1b3d29f8d0fb42819e",
+          "observed_at": "2026-11-18T03:17:56.889653+00:00",
+          "bytes": 959598
         }
       },
       {
@@ -364,12 +432,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2008-05-16/39743176.PDF",
           "disclosure_date": "2008-05-16",
-          "sha256": "8ce5d33f3f9f7d1f094ffb140fb5e6f1c97b457bfd5e792c34cf6aaac8de77be"
+          "sha256": "8ce5d33f3f9f7d1f094ffb140fb5e6f1c97b457bfd5e792c34cf6aaac8de77be",
+          "observed_at": "2026-11-18T03:17:56.992037+00:00",
+          "bytes": 119619
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62092873.PDF",
           "disclosure_date": "2013-02-01",
-          "sha256": "e8ab4b451aea1eb97e00ad0f85fdc5ea269d091ed7a537cf1fcd23b85a9a841b"
+          "sha256": "e8ab4b451aea1eb97e00ad0f85fdc5ea269d091ed7a537cf1fcd23b85a9a841b",
+          "observed_at": "2026-11-18T03:17:57.084982+00:00",
+          "bytes": 1095623
         }
       },
       {
@@ -384,12 +456,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2010-04-02/57765098.PDF",
           "disclosure_date": "2010-04-02",
-          "sha256": "1ffe7f9c1481669b94373af2851f316c2c3532e02f83c054881eb66d2a70aedc"
+          "sha256": "1ffe7f9c1481669b94373af2851f316c2c3532e02f83c054881eb66d2a70aedc",
+          "observed_at": "2026-11-18T03:17:57.005039+00:00",
+          "bytes": 91620
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62092843.PDF",
           "disclosure_date": "2013-02-01",
-          "sha256": "1b930bb54565dec096107228394bfe666da72b0d9a09bdb6db62127a979d4d89"
+          "sha256": "1b930bb54565dec096107228394bfe666da72b0d9a09bdb6db62127a979d4d89",
+          "observed_at": "2026-11-18T03:17:57.151952+00:00",
+          "bytes": 555064
         }
       },
       {
@@ -404,12 +480,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2011-03-21/59143701.PDF",
           "disclosure_date": "2011-03-21",
-          "sha256": "f0956cc7654dc7e7edc4ea5cac58d312627a461c89c516d5987fc501222deadf"
+          "sha256": "f0956cc7654dc7e7edc4ea5cac58d312627a461c89c516d5987fc501222deadf",
+          "observed_at": "2026-11-18T03:17:57.099482+00:00",
+          "bytes": 105114
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-02-08/62125251.PDF",
           "disclosure_date": "2013-02-08",
-          "sha256": "72366c59802d9293799310c09625e20fc2db063d4abc147f2d38e12714513111"
+          "sha256": "72366c59802d9293799310c09625e20fc2db063d4abc147f2d38e12714513111",
+          "observed_at": "2026-11-18T03:17:57.246058+00:00",
+          "bytes": 212366
         }
       },
       {
@@ -424,12 +504,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2007-05-19/23597870.PDF",
           "disclosure_date": "2007-05-19",
-          "sha256": "c7d4d7827b66c0545ac794a6c99562a1a167b039ce48d040d00ad4c130bc6fda"
+          "sha256": "c7d4d7827b66c0545ac794a6c99562a1a167b039ce48d040d00ad4c130bc6fda",
+          "observed_at": "2026-11-18T03:17:57.187176+00:00",
+          "bytes": 71070
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-02-01/62092773.PDF",
           "disclosure_date": "2013-02-01",
-          "sha256": "00b993988fff1d3e1a6bb2b15bf1072a4f34761ee2b672de368af319f1a33788"
+          "sha256": "00b993988fff1d3e1a6bb2b15bf1072a4f34761ee2b672de368af319f1a33788",
+          "observed_at": "2026-11-18T03:17:57.273965+00:00",
+          "bytes": 792088
         }
       },
       {
@@ -444,12 +528,16 @@
         "suspension_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2007-05-22/23615916.PDF",
           "disclosure_date": "2007-05-22",
-          "sha256": "e94997be932cf912b07fc900f995008e93998b84d57fc3a7b7a01cb8db9d0244"
+          "sha256": "e94997be932cf912b07fc900f995008e93998b84d57fc3a7b7a01cb8db9d0244",
+          "observed_at": "2026-11-18T03:17:57.306681+00:00",
+          "bytes": 89769
         },
         "end_notice": {
           "url": "https://static.cninfo.com.cn/finalpage/2013-02-08/62125682.PDF",
           "disclosure_date": "2013-02-08",
-          "sha256": "4b727de240e1d36a9f38f330cc51ce2bffb9b5c9ab8b41f043cd10c5fbf456d7"
+          "sha256": "4b727de240e1d36a9f38f330cc51ce2bffb9b5c9ab8b41f043cd10c5fbf456d7",
+          "observed_at": "2026-11-18T03:17:57.380434+00:00",
+          "bytes": 208947
         }
       }
     ],
@@ -722,6 +810,22 @@
           "factor": 3.094,
           "knowledge_date": "2026-02-04",
           "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:790ce0caf948e0f8c40df4e6ab72524f65a75b5ead90b33724fd61bb61f20743"
+        },
+        "issuer_halt_notice": {
+          "title": "关于公司股票将被终止上市暨停牌的风险提示公告",
+          "url": "https://static.cninfo.com.cn/finalpage/2026-01-30/1224956424.PDF",
+          "date": "2026-01-30",
+          "sha256": "f94d195617f5442bf38e156403200f104a0eb311e27635646dac699c7536dd47",
+          "observed_at": "2026-11-18T03:17:57.372560+00:00",
+          "bytes": 137395
+        },
+        "historical_research_check": {
+          "source_ticker": "002231.SZ",
+          "anchor_trade_date": "2026-01-29",
+          "sessions_since_anchor": 3,
+          "frozen_rule_value": "3.094",
+          "event_class": "no_retained_cash_or_share_event",
+          "matches_previous_native": true
         }
       },
       {
@@ -738,6 +842,22 @@
           "factor": 1.861,
           "knowledge_date": "2026-02-04",
           "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "issuer_halt_notice": {
+          "title": "关于筹划控制权变更事项进展暨继续停牌的公告",
+          "url": "https://static.cninfo.com.cn/finalpage/2026-01-30/1224955664.PDF",
+          "date": "2026-01-30",
+          "sha256": "06fef3329b1e64ec37e6880e343f4b38133a8d4f102de401ef13fc398c450267",
+          "observed_at": "2026-11-18T03:17:57.399383+00:00",
+          "bytes": 100495
+        },
+        "historical_research_check": {
+          "source_ticker": "002462.SZ",
+          "anchor_trade_date": "2026-01-27",
+          "sessions_since_anchor": 5,
+          "frozen_rule_value": "1.861",
+          "event_class": "no_retained_cash_or_share_event",
+          "matches_previous_native": true
         }
       },
       {
@@ -754,6 +874,22 @@
           "factor": 4.743,
           "knowledge_date": "2026-02-04",
           "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:8db838fb4efdb7412063dbe072cc04246a5d143b23da44f70a1b56e08a47ed8c"
+        },
+        "issuer_halt_notice": {
+          "title": "股票交易风险提示暨停牌核查的公告",
+          "url": "https://static.cninfo.com.cn/finalpage/2026-01-30/1224957306.pdf",
+          "date": "2026-01-30",
+          "sha256": "27ae82b67494b8dee6903ae849907eb434c041bf247786a77dad5f2ce98e6e5e",
+          "observed_at": "2026-11-18T03:17:57.542219+00:00",
+          "bytes": 98598
+        },
+        "historical_research_check": {
+          "source_ticker": "300344.SZ",
+          "anchor_trade_date": "2026-01-29",
+          "sessions_since_anchor": 3,
+          "frozen_rule_value": "4.743",
+          "event_class": "no_retained_cash_or_share_event",
+          "matches_previous_native": true
         }
       },
       {
@@ -770,6 +906,22 @@
           "factor": 3.786,
           "knowledge_date": "2026-02-04",
           "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:01cc0558121b20f3f3d0a716e6e3e59f736b67c3b726d0e1cf7b39965d968cb0"
+        },
+        "issuer_halt_notice": {
+          "title": "关于公司股票停牌暨可能被终止上市的风险提示公告",
+          "url": "https://static.cninfo.com.cn/finalpage/2026-01-23/1224949012.PDF",
+          "date": "2026-01-23",
+          "sha256": "e0dc27db7e4ea4210628ade67293add350bc3bfb23fa94413d297f48fd1c6743",
+          "observed_at": "2026-11-18T03:17:57.528449+00:00",
+          "bytes": 103311
+        },
+        "historical_research_check": {
+          "source_ticker": "300391.SZ",
+          "anchor_trade_date": "2026-01-23",
+          "sessions_since_anchor": 7,
+          "frozen_rule_value": "3.786",
+          "event_class": "no_retained_cash_or_share_event",
+          "matches_previous_native": true
         }
       },
       {
@@ -786,6 +938,22 @@
           "factor": 1.0193,
           "knowledge_date": "2026-02-04",
           "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "issuer_halt_notice": {
+          "title": "关于收购事项的停牌公告",
+          "url": "https://static.cninfo.com.cn/finalpage/2026-01-30/1224956909.PDF",
+          "date": "2026-01-30",
+          "sha256": "0fa5c21a7464078bc5303687aed499478dcab5c074a738857da2f352dafa4d54",
+          "observed_at": "2026-11-18T03:17:57.502836+00:00",
+          "bytes": 99084
+        },
+        "historical_research_check": {
+          "source_ticker": "300666.SZ",
+          "anchor_trade_date": "2026-01-29",
+          "sessions_since_anchor": 3,
+          "frozen_rule_value": "1.0193",
+          "event_class": "no_retained_cash_or_share_event",
+          "matches_previous_native": true
         }
       },
       {
@@ -802,6 +970,22 @@
           "factor": 1.005,
           "knowledge_date": "2026-02-04",
           "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "issuer_halt_notice": {
+          "title": "关于筹划重大资产重组的停牌进展公告",
+          "url": "https://static.cninfo.com.cn/finalpage/2026-01-27/1224951857.PDF",
+          "date": "2026-01-27",
+          "sha256": "07142da45cc7c5a34e6c0dbb4206cf1d3c686482044b3998895168f40c7d27b4",
+          "observed_at": "2026-11-18T03:17:57.594234+00:00",
+          "bytes": 75802
+        },
+        "historical_research_check": {
+          "source_ticker": "300912.SZ",
+          "anchor_trade_date": "2026-01-20",
+          "sessions_since_anchor": 10,
+          "frozen_rule_value": "1.005",
+          "event_class": "no_retained_cash_or_share_event",
+          "matches_previous_native": true
         }
       },
       {
@@ -818,6 +1002,22 @@
           "factor": 1.0545,
           "knowledge_date": "2026-02-04",
           "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "issuer_halt_notice": {
+          "title": "海南矿业股份有限公司关于筹划发行股份及支付现金购买资产并募集配套资金事项停牌的公告",
+          "url": "https://static.cninfo.com.cn/finalpage/2026-01-29/1224954261.PDF",
+          "date": "2026-01-29",
+          "sha256": "a6ff02ce19adf764cee4da7b0469678a25b97f96ac2bb48565166e14b2614d86",
+          "observed_at": "2026-11-18T03:17:57.625887+00:00",
+          "bytes": 128812
+        },
+        "historical_research_check": {
+          "source_ticker": "601969.SH",
+          "anchor_trade_date": "2026-01-28",
+          "sessions_since_anchor": 4,
+          "frozen_rule_value": "1.0545",
+          "event_class": "no_retained_cash_or_share_event",
+          "matches_previous_native": true
         }
       },
       {
@@ -834,6 +1034,22 @@
           "factor": 1.0538,
           "knowledge_date": "2026-02-04",
           "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:04154a2a2ab402622fc76ee81f2d23dae35151c596234765ba2d01c2cedf3bdf"
+        },
+        "issuer_halt_notice": {
+          "title": "德邦物流股份有限公司关于本次终止上市事项的停牌公告",
+          "url": "https://static.cninfo.com.cn/finalpage/2026-01-21/1224941804.PDF",
+          "date": "2026-01-21",
+          "sha256": "8137ebde8c135f93f1e7decfdd1c0cbaeff610b41a5b0dcc18ccd9f668d55ec2",
+          "observed_at": "2026-11-18T03:17:57.629221+00:00",
+          "bytes": 79202
+        },
+        "historical_research_check": {
+          "source_ticker": "603056.SH",
+          "anchor_trade_date": "2026-01-20",
+          "sessions_since_anchor": 10,
+          "frozen_rule_value": "1.0538",
+          "event_class": "no_retained_cash_or_share_event",
+          "matches_previous_native": true
         }
       },
       {
@@ -850,6 +1066,22 @@
           "factor": 2.013,
           "knowledge_date": "2026-02-04",
           "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "issuer_halt_notice": {
+          "title": "韩建河山关于筹划重大资产重组的停牌进展公告",
+          "url": "https://static.cninfo.com.cn/finalpage/2026-01-28/1224952178.PDF",
+          "date": "2026-01-28",
+          "sha256": "cb99ceecebaab8cc56de1e4848c5785235d3ce43b3228b34d96204268dd2abdc",
+          "observed_at": "2026-11-18T03:17:57.689633+00:00",
+          "bytes": 88504
+        },
+        "historical_research_check": {
+          "source_ticker": "603616.SH",
+          "anchor_trade_date": "2026-01-20",
+          "sessions_since_anchor": 10,
+          "frozen_rule_value": "2.013",
+          "event_class": "no_retained_cash_or_share_event",
+          "matches_previous_native": true
         }
       },
       {
@@ -866,6 +1098,22 @@
           "factor": 1.4088,
           "knowledge_date": "2026-02-04",
           "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "issuer_halt_notice": {
+          "title": "上海龙韵文创科技集团股份有限公司关于筹划发行股份购买资产暨关联交易事项的停牌进展公告",
+          "url": "https://static.cninfo.com.cn/finalpage/2026-01-31/1224960006.PDF",
+          "date": "2026-01-31",
+          "sha256": "58a8ddaa50873c9a8a08cce437f4be4ecd16b15f73f9729e54cb81337acfc7b3",
+          "observed_at": "2026-11-18T03:17:57.722602+00:00",
+          "bytes": 63489
+        },
+        "historical_research_check": {
+          "source_ticker": "603729.SH",
+          "anchor_trade_date": "2026-01-23",
+          "sessions_since_anchor": 7,
+          "frozen_rule_value": "1.4088",
+          "event_class": "no_retained_cash_or_share_event",
+          "matches_previous_native": true
         }
       },
       {
@@ -882,6 +1130,22 @@
           "factor": 1.7387,
           "knowledge_date": "2026-02-04",
           "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "issuer_halt_notice": {
+          "title": "吉华集团关于筹划控制权变更事项暨停牌的公告",
+          "url": "https://static.cninfo.com.cn/finalpage/2026-01-31/1224960305.PDF",
+          "date": "2026-01-31",
+          "sha256": "29095756f30312ebac298765ee763adb54d984bd2d9093ee409d4dd376ad23a9",
+          "observed_at": "2026-11-18T03:17:57.722510+00:00",
+          "bytes": 85623
+        },
+        "historical_research_check": {
+          "source_ticker": "603980.SH",
+          "anchor_trade_date": "2026-01-30",
+          "sessions_since_anchor": 2,
+          "frozen_rule_value": "1.7387",
+          "event_class": "no_retained_cash_or_share_event",
+          "matches_previous_native": true
         }
       },
       {
@@ -898,6 +1162,22 @@
           "factor": 1.0,
           "knowledge_date": "2026-02-04",
           "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "issuer_halt_notice": {
+          "title": "埃夫特关于筹划发行股份及支付现金购买资产事项的停牌公告",
+          "url": "https://static.cninfo.com.cn/finalpage/2026-01-27/1224950690.PDF",
+          "date": "2026-01-27",
+          "sha256": "5dc0aa8f472737437f1dbe346f299518fee78751fc2fdb7e91d87108bb4bfdcc",
+          "observed_at": "2026-11-18T03:17:57.793433+00:00",
+          "bytes": 147580
+        },
+        "historical_research_check": {
+          "source_ticker": "688165.SH",
+          "anchor_trade_date": "2026-01-26",
+          "sessions_since_anchor": 6,
+          "frozen_rule_value": "1.0",
+          "event_class": "no_retained_cash_or_share_event",
+          "matches_previous_native": true
         }
       },
       {
@@ -914,6 +1194,22 @@
           "factor": 1.0122,
           "knowledge_date": "2026-02-04",
           "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:efd0600b603dca070540e64ccdf9df94ba359e58b7d3b69e4007a7d6a6b86a4a"
+        },
+        "issuer_halt_notice": {
+          "date": "2026-01-29",
+          "title": "北京凯德石英股份有限公司股票停牌公告",
+          "url": "https://static.cninfo.com.cn/finalpage/2026-01-29/1224956935.PDF",
+          "sha256": "d6c997e51f2280e7965ebb3e5182805ee445f53131b4cca1e768966384eff5fc",
+          "observed_at": "2026-11-18T03:17:57.809438+00:00",
+          "bytes": 98486
+        },
+        "historical_research_check": {
+          "source_ticker": "920179.BJ",
+          "anchor_trade_date": "2026-01-29",
+          "sessions_since_anchor": 3,
+          "frozen_rule_value": "1.0122",
+          "event_class": "no_retained_cash_or_share_event",
+          "matches_previous_native": true
         }
       }
     ],
@@ -1039,6 +1335,48 @@
       "identical_native_control_values": 118,
       "supplied_target_cells": 0
     },
-    "usage": "The frozen execution query returned zero market rows for 65 post-exit dates. The 13 in-life requests on 2026-02-03 still fail on missing native adjustment factors. The following day is retrospective corroboration only. These observations neither change holdings at exit nor qualify a derived factor for publication."
+    "usage": "The frozen execution query returned zero market rows for 65 post-exit dates. The 13 in-life requests on 2026-02-03 still fail on missing native adjustment factors. The following day is retrospective corroboration only. These observations neither change holdings at exit nor qualify a derived factor for publication.",
+    "sse_day_bulletin": {
+      "date": "2026-02-03",
+      "title": "上海证券交易所2026年02月03日股票和可转债停复牌信息",
+      "url": "https://dataclouds.cninfo.com.cn/sjother2/regulatory/2026/20260203/87045dab44a34b42aa8104391cd2dab7.pdf",
+      "sha256": "a99bdc0905dc749cbd4f685e0388909e57d181c0c7a4a6d6dbc8d8898122e41e",
+      "observed_at": "2026-11-18T03:17:57.835652+00:00",
+      "bytes": 34620,
+      "verified_target_tickers": [
+        "601969.SH",
+        "603056.SH",
+        "603616.SH",
+        "603729.SH",
+        "603980.SH",
+        "688165.SH"
+      ]
+    },
+    "ex_date_query": {
+      "source": "tushare/dividend",
+      "documented_parameters": "https://tushare.pro/document/2?doc_id=103",
+      "observations": {
+        "20260203": {
+          "market_rows": 2,
+          "target_rows": [],
+          "tickers": [
+            "002772.SZ"
+          ]
+        },
+        "20260204": {
+          "market_rows": 9,
+          "target_rows": [],
+          "tickers": [
+            "001206.SZ",
+            "002035.SZ",
+            "002246.SZ",
+            "600755.SH",
+            "601878.SH",
+            "688102.SH"
+          ]
+        }
+      },
+      "scope": "Market-wide ex_date query for retained cash/share distribution events. Does not certify complete coverage for all corporate actions, rights subscriptions, or vintages."
+    }
   }
 }
