@@ -672,5 +672,92 @@
     "final_nav": 1037964.4127936391,
     "april_selection_sha256": "d52e5b83bf9104f76203a7c0aea7da9883493599cd60a9f8c0856390b2206ddc",
     "earlier_561_day_run": "Measured memory only. A holiday start preceded the first-open warmup fix."
+  },
+  "continued_market_checkpoint": {
+    "run": "full-market-050-a95c60602e7c",
+    "start": "2014-01-02",
+    "completed_days": 694,
+    "through": "2016-11-07",
+    "next": "2016-11-08",
+    "fill_count": 10080,
+    "runtime_hash": "sha256:536744e4239558344cee896d5bcc16af79f1b718530822315053a4d01433a8be",
+    "execution_commit": "eae953db2a99616913604a183bd3ad308d12dca6",
+    "watchdog": {
+      "returncode": -2,
+      "sampled_peak": 3325701120,
+      "watchdog_bytes": 4026531840
+    },
+    "stop": "deliberate interrupt after a durable checkpoint to adopt the bounded ledger encoding"
+  },
+  "ledger_prefix_parity": {
+    "parent": "full-market-050-476edbce4b1a",
+    "original_hash": "sha256:4609c6954603b6e35227742ff022df72be325ec97dd5db801e2d9b30f837520c",
+    "old_bytes": 25627197,
+    "new_bytes": 13249202,
+    "days": 561,
+    "fills": 8632,
+    "unmodified_complete_v1_bytes": true,
+    "seconds": 1.7123732920736074,
+    "peak_rss": 354533376,
+    "watchdog": {
+      "returncode": 0,
+      "sampled_peak": 268830464,
+      "watchdog_bytes": 805306368
+    },
+    "code": "de4895579"
+  },
+  "restored_fee_readback": {
+    "parent": "full-market-050-476edbce4b1a",
+    "account_note": "Used the 561-day diagnostic parent to exercise restored historic fees.",
+    "result": {
+      "code": "f0fbfdd81e84358d322cd66dc944152506e9ceaf",
+      "version": "37b32fd0b072912d7d35e2fbb5d67e9810ed63042c57da9c26c4a8e861875fa1",
+      "run": "full-market-050-433036312687",
+      "strategy": "seed_stock_selection_rotation",
+      "requested": [
+        "2014-01-02",
+        "2016-04-26"
+      ],
+      "allocation": "published strategy without overrides",
+      "startup_s": 9.93072154209949,
+      "period": [
+        "2014-01-02",
+        "2016-04-26"
+      ],
+      "nav_days": 565,
+      "fills": 8692,
+      "final_nav": 550180.9130779123,
+      "elapsed_s": 20.708943584002554,
+      "rss_bytes": 2495758336
+    },
+    "watchdog": {
+      "returncode": 0,
+      "sampled_peak": 2280300416,
+      "watchdog_bytes": 4026531840
+    },
+    "all_fee_components_tie_to_fills": true,
+    "previously_missing_fill": {
+      "fill_id": "fill-968",
+      "order_id": "plan-order-1192",
+      "instrument_id": 1005602,
+      "symbol": "000024.SZSE",
+      "trade_date": "2014-03-25",
+      "direction": "buy",
+      "quantity": 2700,
+      "price": 18.68,
+      "commission": 50.436,
+      "stamp_duty": 0.0,
+      "transfer_fee": 1.286118,
+      "total_fee": 51.722118,
+      "schedule": {
+        "instrument_id": 1005602,
+        "as_of_date": "2014-01-01",
+        "commission_rate": 0.001,
+        "min_commission": 5.0,
+        "stamp_duty_rate": 0.001,
+        "transfer_fee_rate": 2.55e-05,
+        "transfer_fee_per_share": 0.0
+      }
+    }
   }
 }
