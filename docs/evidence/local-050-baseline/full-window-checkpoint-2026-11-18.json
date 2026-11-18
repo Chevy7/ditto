@@ -759,5 +759,62 @@
         "transfer_fee_per_share": 0.0
       }
     }
+  },
+  "verified_resumed_prefix": {
+    "parent": "full-market-050-a95c60602e7c",
+    "child": "full-market-050-0e393bef127b",
+    "parent_runtime_hash": "sha256:536744e4239558344cee896d5bcc16af79f1b718530822315053a4d01433a8be",
+    "child_sample_runtime_hash": "sha256:619e67ac1c23ac9dd8d906edf1007927fddf1b192b434ade37c9bb9d120c5e31",
+    "child_sample_date": "2017-10-26",
+    "child_sample_days": 931,
+    "parent_audit_sha256": "788e92191dcaf960d47822a4f0717973250e8efe7550c834b69012c8cd8967ce",
+    "account_hash": "sha256:1f5e207d752ad5993333d7de33cec461bc065b3f9aeb0999a6e521512cab641f",
+    "equal_collections": {
+      "closed_trades": 8236,
+      "daily_snapshots": 694,
+      "fills": 10080,
+      "pre_trade_log": 18485,
+      "risk_log": 0
+    }
+  },
+  "audit_verification_benchmark": {
+    "input": "Actual 854th checkpoint through 2017-07-04",
+    "before": {
+      "bytes": 20057938,
+      "sha256": "c9e3f4294a05f8cabbd513dc1748b800c551ee3b6e9ff35ac04db702593085d4",
+      "seconds": 0.8746056670788676,
+      "rss": 277381120,
+      "returncode": 0,
+      "sampled_peak": 212518400,
+      "watchdog_bytes": 681574400
+    },
+    "after": {
+      "bytes": 20057938,
+      "sha256": "c9e3f4294a05f8cabbd513dc1748b800c551ee3b6e9ff35ac04db702593085d4",
+      "seconds": 0.8689568750560284,
+      "rss": 214073344,
+      "returncode": 0,
+      "sampled_peak": 201131584,
+      "watchdog_bytes": 681574400
+    },
+    "unit": "bytes, seconds",
+    "polars_threads": 2
+  },
+  "account_visibility_benchmark": {
+    "views": 120,
+    "original": {
+      "elapsed": 1.5151526660192758,
+      "visible": 6322,
+      "total": 42034,
+      "hash": "sha256:f156416f969aa6918f4d7a881b49be3bd76267ea4530dc017b5515cc48f8e2e9"
+    },
+    "current": {
+      "elapsed": 0.3227238329127431,
+      "visible": 6322,
+      "total": 42034,
+      "hash": "sha256:f156416f969aa6918f4d7a881b49be3bd76267ea4530dc017b5515cc48f8e2e9"
+    },
+    "settled_day": "2016-11-07",
+    "publication": "37b32fd0b072912d7d35e2fbb5d67e9810ed63042c57da9c26c4a8e861875fa1"
   }
 }
