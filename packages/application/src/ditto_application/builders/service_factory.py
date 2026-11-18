@@ -1177,6 +1177,13 @@ class BacktestRuntimeBuilder:
             require_source_snapshot_lineage=True,
             participation=participation,
             monthly_execution=partitioned,
+            restored_benchmark_closes=(
+                historical_provider.restored_benchmark_closes(
+                    benchmark_id, config.resume_checkpoint_trade_date
+                )
+                if config.resume_from_run_id and benchmark_id is not None
+                else None
+            ),
             requirements=FeedInputRequirements(
                 start_date=config.start_date,
                 warmup_days=max_lookback,

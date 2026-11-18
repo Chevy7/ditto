@@ -74,6 +74,7 @@ class SnapshotProviders:
     requirements: FeedInputRequirements | None = None
     participation: pl.DataFrame | pl.LazyFrame | None = None
     monthly_execution: bool = False
+    restored_benchmark_closes: dict[str, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -421,6 +422,7 @@ class ProviderBackedDataFeed:
         )
         self._factor_counts: dict[str, tuple[int, int]] = {}
         self._factor_exclusions: list[tuple[str, int, str]] = []
+        self.restored_benchmark_closes = self._snapshots.restored_benchmark_closes
         self._benchmark_ticker = (
             self._requirements.benchmark_ticker if self._requirements else None
         )

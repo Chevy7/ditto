@@ -1283,6 +1283,19 @@ def test_incremental_source_correction_matches_clean_preparation(
                 return
             incremental = prepare(canonical)
         assert "index_daily" in observed
+        cutoff = "2014-10-14"
+        # A resumed report retains its own pre-checkpoint index after a revision.
+        for publication in (original, incremental):
+            provider = FrozenHistoryProvider.from_publication(canonical, publication)
+            previous = provider.restored_benchmark_closes(InstrumentId(9000001), cutoff)
+            assert max(previous) == cutoff
+            expected = (
+                canonical.read(publication, "index_daily")
+                .filter(pl.col("trade_date") == date.fromisoformat(cutoff))["close"]
+                .item()
+            )
+            assert previous[cutoff] == expected
+
         assert {"adj_factor", "stock_limit", "stock_status", "calendar"}.isdisjoint(
             observed
         )

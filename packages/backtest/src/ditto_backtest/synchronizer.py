@@ -13,7 +13,7 @@ from ditto_kernel.clock import Clock, SimulatedClock
 from ditto_kernel.synchronizer import TimeSlice
 from ditto_kernel.time_context import TimeContext
 
-from ditto_backtest.data_feed import DataFeed
+from ditto_backtest.data_feed import DataFeed, ProviderBackedDataFeed
 
 __all__ = ["BacktestSynchronizer"]
 
@@ -37,6 +37,11 @@ class BacktestSynchronizer:
         self._start_date = start_date
         self._knowledge_lag_days = knowledge_lag_days
         self._benchmark_closes: dict[str, float | None] = {}
+        if (
+            isinstance(data_feed, ProviderBackedDataFeed)
+            and data_feed.restored_benchmark_closes
+        ):
+            self._benchmark_closes.update(data_feed.restored_benchmark_closes)
 
     def stream(self) -> Iterator[TimeSlice]:
         """产生时间切片流 — 回测时有限，实盘时无限."""

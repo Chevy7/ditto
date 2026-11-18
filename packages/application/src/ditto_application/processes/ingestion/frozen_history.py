@@ -1117,6 +1117,38 @@ class FrozenHistoryProvider:
                 f"published execution lacks {sorted(missing)}; prepare data first"
             )
 
+    def restored_benchmark_closes(
+        self, instrument_id: InstrumentId, through: str
+    ) -> dict[str, float]:
+        """Read the restored report's prior closes from its original bound index."""
+        if self._publication is None:
+            raise AppBuilderError("restored benchmark requires a fixed publication")
+        service, bound = self._publication
+        frame = service.read(
+            bound,
+            "index_daily",
+            CanonicalRead(
+                end=date.fromisoformat(through),
+                instrument_ids=(int(instrument_id),),
+                columns=("trade_date", "close", "source_snapshot_id"),
+            ),
+        )
+        if (
+            frame["trade_date"].is_duplicated().any()
+            or frame.filter(
+                pl.col("source_snapshot_id").str.strip_chars().fill_null("") == ""
+            ).height
+            or frame.filter(
+                pl.col("close").is_null()
+                | ~pl.col("close").is_finite()
+                | (pl.col("close") <= 0)
+            ).height
+        ):
+            raise AppBuilderError("invalid restored benchmark price or lineage")
+        return dict(
+            frame.select(pl.col("trade_date").cast(pl.String), "close").iter_rows()
+        )
+
     def published_execution_view(
         self, benchmark_ticker: str | None, start: str
     ) -> pl.LazyFrame:
