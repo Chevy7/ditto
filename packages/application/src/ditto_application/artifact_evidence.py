@@ -54,7 +54,7 @@ def save_historical_inputs_files(
     *,
     roster: list[dict[str, object]],
     membership_intervals: list[dict[str, object]],
-    participation: pl.DataFrame,
+    participation: pl.DataFrame | pl.LazyFrame,
 ) -> dict[str, dict[str, object]]:
     """
     写三个大字段文件并返回紧凑摘要（文件名 + sha256 + 行数）.
@@ -77,15 +77,16 @@ def save_historical_inputs_files(
 
 def save_participation_file(
     directory: Path,
-    frame: pl.DataFrame,
+    frame: pl.DataFrame | pl.LazyFrame,
 ) -> dict[str, object]:
     """写 participation parquet 并返回单字段摘要（DAILY_PARTICIPATION 同族复用）."""
     path = directory / _PARTICIPATION_FILE
     # 列序冻结为字典序：parquet 字节随首见键序漂移会让同内容重放的 sha256
     # 失配（正确性轴 F4），构造端未来加列/改序不再动摇证据身份。
-    frame = frame.select(sorted(frame.columns))
+    frame = frame.select(sorted(frame.collect_schema().names()))
     atomic_write(frame, path)
-    return _file_identity(path, frame.height)
+    rows = pl.scan_parquet(path).select(pl.len()).collect().item()
+    return _file_identity(path, rows)
 
 
 def load_historical_inputs_scope(

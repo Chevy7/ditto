@@ -27,7 +27,7 @@ def writer_unique_tmp(path: Path) -> Path:
 
 
 def atomic_write(
-    df: pl.DataFrame,
+    df: pl.DataFrame | pl.LazyFrame,
     path: Path,
     *,
     fsync: bool = True,
@@ -52,7 +52,10 @@ def atomic_write(
 
     # Write to temporary file first (写入者唯一名，见 writer_unique_tmp)
     temp_path = writer_unique_tmp(path)
-    df.write_parquet(temp_path, compression=compression)
+    if isinstance(df, pl.LazyFrame):
+        df.sink_parquet(temp_path, compression=compression, engine="streaming")
+    else:
+        df.write_parquet(temp_path, compression=compression)
 
     # Call fsync if requested
     if fsync:

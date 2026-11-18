@@ -860,9 +860,14 @@ def _assert_daily_matches_backtest(builder, canonical, spec, version_id, runtime
         (False, None, "during"),
     ],
 )
+@pytest.mark.parametrize("bounded", [False, True])
 def test_publication_real_trades_and_restart(
-    tmp_path, historical, benchmark, revoke, monkeypatch
+    tmp_path, historical, benchmark, revoke, monkeypatch, bounded
 ):
+    if bounded:
+        monkeypatch.setattr(
+            "ditto_application.builders.service_factory._PARTICIPATION_BATCH_CELLS", 1
+        )
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     client = SQLiteClient(pool)
     try:

@@ -42,6 +42,24 @@ class InMemoryRuleProvider:
         self._trading_rules = trading_rules or {}
         self._fee_schedules = fee_schedules or {}
 
+    def add_disjoint(self, other: InMemoryRuleProvider) -> None:
+        """Combine rule histories prepared for disjoint groups of instruments."""
+        own = (
+            self._definitions.keys()
+            | self._trading_rules.keys()
+            | self._fee_schedules.keys()
+        )
+        incoming = (
+            other._definitions.keys()
+            | other._trading_rules.keys()
+            | other._fee_schedules.keys()
+        )
+        if not own.isdisjoint(incoming):
+            raise ValueError("overlapping instrument rule histories")
+        self._definitions.update(other._definitions)
+        self._trading_rules.update(other._trading_rules)
+        self._fee_schedules.update(other._fee_schedules)
+
     # -- query methods -------------------------------------------------------
 
     def get_definition(

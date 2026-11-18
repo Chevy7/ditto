@@ -314,7 +314,7 @@ class FrozenHistoryProvider:
         self.sources: list[dict[str, object]] = []
         self.roster: list[dict[str, object]] = []
         self.membership_intervals: list[dict[str, object]] = []
-        self.participation = pl.DataFrame()
+        self.participation: pl.DataFrame | pl.LazyFrame = pl.DataFrame()
         # 票 local-043 C2：迁码别名单（旧码→同 instrument_id 的市场 scope 扩张）。
         self._alias_tickers: frozenset[str] = frozenset()
         self._primary_tickers: frozenset[str] = frozenset()
@@ -1115,6 +1115,21 @@ class FrozenHistoryProvider:
             raise AppBuilderError(
                 f"published execution lacks {sorted(missing)}; prepare data first"
             )
+
+    def published_execution_view(
+        self, benchmark_ticker: str | None, start: str
+    ) -> pl.LazyFrame:
+        """Execution rows already bounded by the verified freeze request."""
+        if self._publication is None:
+            raise AppBuilderError("execution view requires a published data version")
+        market = self._frame_view(f"{self._asset_class}_execution")
+        if benchmark_ticker is None:
+            return market
+        benchmark = self._frame_view("index_daily").filter(
+            (pl.col("instrument_id") == self._benchmark_ids[benchmark_ticker])
+            & (pl.col("trade_date") >= date.fromisoformat(start))
+        )
+        return pl.concat([market, benchmark], how="diagonal_relaxed", parallel=False)
 
     def _apply_ordinary_precision(self, request: HistoryFreezeRequest) -> None:
         if "factor_precision_differences" not in self._frames:

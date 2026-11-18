@@ -59,7 +59,8 @@ class SnapshotProviders:
     require_source_snapshot_lineage: bool = False
     market: Callable[[pl.DataFrame], pl.DataFrame] | None = None
     requirements: FeedInputRequirements | None = None
-    participation: pl.DataFrame | None = None
+    participation: pl.DataFrame | pl.LazyFrame | None = None
+    execution: pl.LazyFrame | None = None
 
 
 @dataclass(frozen=True)
@@ -241,7 +242,7 @@ def _source_snapshot_sets_by_instrument(
         if column == _SOURCE_SNAPSHOT_ID_COLUMN
         or column.endswith("_source_snapshot_id")
     ]
-    for row in df.select(["instrument_id", *source_columns]).to_dicts():
+    for row in df.select(["instrument_id", *source_columns]).iter_rows(named=True):
         iid_raw = row.get("instrument_id")
         if iid_raw is None:
             continue
@@ -366,7 +367,8 @@ class ProviderBackedDataFeed:
         self._benchmark_id = benchmark_id
         self._snapshots = snapshot_providers or SnapshotProviders()
         self._requirements = self._snapshots.requirements
-        self.participation = self._snapshots.participation
+        participation = self._snapshots.participation
+        self.participation = participation.lazy() if participation is not None else None
         self._history_gaps = (
             self.participation.filter(
                 pl.col("execution_gap").is_in(
@@ -377,9 +379,11 @@ class ProviderBackedDataFeed:
                         "unverified_corporate_action",
                     ]
                 )
-            ).select("instrument_id", "trade_date", "execution_gap")
+            )
+            .select("instrument_id", "trade_date", "execution_gap")
+            .collect()
             if self.participation is not None
-            and "execution_gap" in self.participation.columns
+            and "execution_gap" in self.participation.collect_schema()
             else None
         )
         self._factor_counts: dict[str, tuple[int, int]] = {}
@@ -392,6 +396,12 @@ class ProviderBackedDataFeed:
         )
         # Lazy-loaded caches
         self._bars_df: pl.DataFrame | None = None
+        self._bars_month: str | None = None
+        self._execution = (
+            self._ensure_prev_close(self._snapshots.execution)
+            if self._snapshots.execution is not None
+            else None
+        )
         self._trading_days_cache: list[str] | None = None
         self._source_snapshot_ids_cache: dict[InstrumentId, str] | None = None
 
@@ -453,7 +463,7 @@ class ProviderBackedDataFeed:
                 )
             )
 
-    def decision_participation(self, rows: pl.DataFrame) -> pl.DataFrame:
+    def decision_participation(self, rows: pl.LazyFrame) -> pl.LazyFrame:
         """Attach decision evidence once, when writing the run's participation file."""
         if not self._factor_counts:
             return rows
@@ -478,8 +488,13 @@ class ProviderBackedDataFeed:
             },
             orient="row",
         )
-        return rows.join(counts, on="trade_date", how="left", validate="m:1").join(
-            exclusions, on=["trade_date", "instrument_id"], how="left", validate="1:1"
+        return rows.join(
+            counts.lazy(), on="trade_date", how="left", validate="m:1"
+        ).join(
+            exclusions.lazy(),
+            on=["trade_date", "instrument_id"],
+            how="left",
+            validate="1:1",
         )
 
     def _load_bars(self) -> pl.DataFrame:
@@ -538,7 +553,6 @@ class ProviderBackedDataFeed:
             if requirements.warmup_days
             else run_days
         )
-        frame = self._load_bars()
         if self.participation is None:
             expected = (
                 pl.Series("instrument_id", list(self._id_map.values()), dtype=pl.Int64)
@@ -554,7 +568,7 @@ class ProviderBackedDataFeed:
                 & (
                     pl.col("execution_gap").is_null()
                     if requirements.rank_available
-                    and "execution_gap" in self.participation.columns
+                    and "execution_gap" in self.participation.collect_schema()
                     else pl.lit(True)
                 )
                 & pl.col("trade_date").is_between(
@@ -564,13 +578,14 @@ class ProviderBackedDataFeed:
                 pl.col("instrument_id").cast(pl.Int64),
                 pl.col("trade_date").cast(pl.String),
             )
+        expected = expected.lazy()
         if self._benchmark_id is not None:
             benchmark = pl.DataFrame({"trade_date": run_days}).select(
                 pl.lit(int(self._benchmark_id), dtype=pl.Int64).alias("instrument_id"),
                 "trade_date",
             )
-            expected = pl.concat([expected, benchmark])
-        _validate_input_rows(frame, expected)
+            expected = pl.concat([expected, benchmark.lazy()])
+        self._validate_market_window(expected)
         initial_ids = list(self._id_map.values())
         if self.participation is not None:
             # A mature listing with missing observations must not evade history
@@ -581,7 +596,9 @@ class ProviderBackedDataFeed:
                 )
                 .group_by("instrument_id")
                 .len()
-                .filter(pl.col("len") >= requirements.warmup_days)["instrument_id"]
+                .filter(pl.col("len") >= requirements.warmup_days)
+                .select("instrument_id")
+                .collect()["instrument_id"]
                 .to_list()
             )
             initial_ids = [
@@ -596,12 +613,57 @@ class ProviderBackedDataFeed:
                             & pl.col("instrument_id").is_in(listed_for_warmup)
                         )
                     )
-                )["instrument_id"].to_list()
+                )
+                .select("instrument_id")
+                .collect()["instrument_id"]
+                .to_list()
             ]
         if initial_ids:
             self.get_history(initial_ids, cutoff, requirements.warmup_days)
 
-    def _validate_required_source_snapshot_lineage(self, df: pl.DataFrame) -> None:
+    def _month_bars(self, day: str) -> pl.DataFrame:
+        """Keep only the current execution month decoded for long bound runs."""
+        view = self._execution
+        if view is None:
+            raise ValueError("monthly execution requires a fixed execution view")
+        first = date.fromisoformat(day).replace(day=1)
+        after = (first + timedelta(days=32)).replace(day=1)
+        if self._bars_month != first.isoformat() or self._bars_df is None:
+            self._bars_df = (
+                view.filter(
+                    pl.col("trade_date")
+                    .cast(pl.Date)
+                    .is_between(first, after, closed="left")
+                )
+                .sort("instrument_id", "trade_date")
+                .collect()
+            )
+            self._bars_month = first.isoformat()
+        return self._bars_df
+
+    def _validate_market_window(self, expected: pl.LazyFrame) -> None:
+        view = self._execution
+        if view is None:
+            _validate_input_rows(self._load_bars(), expected.collect())
+            return
+        self._validate_required_source_snapshot_lineage(view)
+        month = date.fromisoformat(self._start_date).replace(day=1)
+        end = date.fromisoformat(self._end_date)
+        while month <= end:
+            after = (month + timedelta(days=32)).replace(day=1)
+            wanted = expected.filter(
+                pl.col("trade_date").is_between(
+                    pl.lit(month.isoformat()), pl.lit(after.isoformat()), closed="left"
+                )
+            ).collect()
+            frame = self._month_bars(month.isoformat())
+            if not frame.is_empty() or not wanted.is_empty():
+                _validate_input_rows(frame, wanted)
+            month = after
+
+    def _validate_required_source_snapshot_lineage(
+        self, df: pl.DataFrame | pl.LazyFrame
+    ) -> None:
         """Fail closed when a research/context-bound run has incomplete bar lineage."""
         if not self._require_source_snapshot_lineage:
             return
@@ -622,32 +684,35 @@ class ProviderBackedDataFeed:
                     & pl.col("trade_date").is_between(
                         pl.lit(start), pl.lit(self._end_date)
                     )
-                )["instrument_id"]
+                )
+                .select("instrument_id")
+                .unique()
+                .collect()["instrument_id"]
             )
-        if _SOURCE_SNAPSHOT_ID_COLUMN not in df.columns:
+        if _SOURCE_SNAPSHOT_ID_COLUMN not in df.collect_schema():
             missing = sorted(int(item) for item in expected)
         else:
-            relevant = df.filter(
-                pl.col("instrument_id").is_in([int(item) for item in expected])
-            )
-            observed = {
-                InstrumentId(int(item))
-                for item in relevant["instrument_id"].unique().to_list()
-            }
-            unresolved = {
-                InstrumentId(int(item))
-                for item in relevant.filter(
-                    pl.col(_SOURCE_SNAPSHOT_ID_COLUMN).is_null()
-                    | (
-                        pl.col(_SOURCE_SNAPSHOT_ID_COLUMN)
-                        .cast(pl.String)
-                        .str.strip_chars()
-                        == ""
+            relevant = (
+                df.lazy()
+                .filter(pl.col("instrument_id").is_in([int(item) for item in expected]))
+                .group_by("instrument_id")
+                .agg(
+                    (
+                        pl.col(_SOURCE_SNAPSHOT_ID_COLUMN).is_null()
+                        | (
+                            pl.col(_SOURCE_SNAPSHOT_ID_COLUMN)
+                            .cast(pl.String)
+                            .str.strip_chars()
+                            == ""
+                        )
                     )
-                )["instrument_id"]
-                .unique()
-                .to_list()
-            }
+                    .any()
+                    .alias("invalid")
+                )
+                .collect(engine="streaming")
+            )
+            observed = set(relevant["instrument_id"])
+            unresolved = set(relevant.filter("invalid")["instrument_id"])
             missing = sorted(int(item) for item in (expected - observed) | unresolved)
         if missing:
             rendered = ", ".join(str(item) for item in missing)
@@ -656,16 +721,17 @@ class ProviderBackedDataFeed:
             )
 
     @staticmethod
-    def _ensure_prev_close(df: pl.DataFrame) -> pl.DataFrame:
+    def _ensure_prev_close[T: (pl.DataFrame, pl.LazyFrame)](df: T) -> T:
         """
         若数据不含 prev_close，则通过 shift(1) 按标的计算。
 
         首日（每个 instrument_id 的第一行）无历史 close，
         fill_null(close) 用当日 close 填充，即 prev_close == close。
         """
-        if df.is_empty() or "prev_close" in df.columns:
+        columns = df.collect_schema()
+        if (isinstance(df, pl.DataFrame) and df.is_empty()) or "prev_close" in columns:
             return df
-        if "pre_close" in df.columns:
+        if "pre_close" in columns:
             return df.with_columns(pl.col("pre_close").alias("prev_close"))
         return df.sort(["instrument_id", "trade_date"]).with_columns(
             pl.col("close")
@@ -693,7 +759,9 @@ class ProviderBackedDataFeed:
 
     def get_slice(self, date: str) -> Slice:
         """Build Slice for the given date from pre-loaded bar data."""
-        df = self._load_bars()
+        df = (
+            self._month_bars(date) if self._execution is not None else self._load_bars()
+        )
         date_obj = datetime.strptime(date, "%Y-%m-%d")
         step_time = date_obj.replace(
             hour=15,
@@ -706,7 +774,7 @@ class ProviderBackedDataFeed:
         eligible_ids = None
         unavailable_marks: dict[InstrumentId, str] = {}
         if self.participation is not None:
-            daily = self.participation.filter(pl.col("trade_date") == date)
+            daily = self.participation.filter(pl.col("trade_date") == date).collect()
             if "execution_gap" in daily.columns:
                 unavailable_marks = dict(
                     daily.filter(pl.col("execution_gap") != "unverified_price_limit")
@@ -770,10 +838,28 @@ class ProviderBackedDataFeed:
         if self._source_snapshot_ids_cache is not None:
             return self._source_snapshot_ids_cache
 
-        self._source_snapshot_ids_cache = _aggregate_source_snapshot_ids_by_instrument(
-            self._load_bars(),
-            exclude_instrument_id=self._benchmark_id,
-        )
+        if self._execution is None:
+            self._source_snapshot_ids_cache = (
+                _aggregate_source_snapshot_ids_by_instrument(
+                    self._load_bars(), exclude_instrument_id=self._benchmark_id
+                )
+            )
+        else:
+            sources: dict[InstrumentId, set[str]] = {}
+            month = date.fromisoformat(self._start_date).replace(day=1)
+            end = date.fromisoformat(self._end_date)
+            while month <= end:
+                for iid, ids in _source_snapshot_sets_by_instrument(
+                    self._month_bars(month.isoformat()),
+                    exclude_instrument_id=self._benchmark_id,
+                ).items():
+                    sources.setdefault(iid, set()).update(ids)
+                month = (month + timedelta(days=32)).replace(day=1)
+            self._source_snapshot_ids_cache = {
+                iid: aggregate
+                for iid, ids in sources.items()
+                if (aggregate := aggregate_source_snapshot_id(ids)) is not None
+            }
         return self._source_snapshot_ids_cache
 
     def get_history(

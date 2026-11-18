@@ -5,6 +5,24 @@ import pytest
 from ditto_backtest.participation import apply_market_participation, daily_participation
 
 
+def test_listing_end_after_first_hundred_open_intervals() -> None:
+    roster = [
+        {
+            "instrument_id": iid,
+            "list_date": "2014-01-01",
+            "effective_from": "2014-01-01",
+            "effective_to": None,
+            "delist_date": None,
+        }
+        for iid in range(101)
+    ]
+    roster[-1].update(delist_date="2026-07-14", effective_to="2026-07-14")
+    rows = daily_participation(
+        roster, ["2026-07-14"], warmup_days=0, knowledge_lag_days=0
+    )
+    assert rows.filter(pl.col("instrument_id") == 100)["status"].item() == "delisted"
+
+
 @pytest.mark.pit
 def test_late_listing_trading_day_warmup_and_half_open_membership() -> None:
     days = ["2026-01-30", "2026-02-02", "2026-02-03", "2026-02-09", "2026-02-10"]

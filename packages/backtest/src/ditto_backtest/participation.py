@@ -19,13 +19,21 @@ def daily_participation(
     intervals = pl.DataFrame(
         [
             {
-                **row,
+                "instrument_id": row["instrument_id"],
+                "list_date": row["list_date"],
+                "delist_date": row.get("delist_date"),
+                "effective_from": row["effective_from"],
+                "effective_to": row.get("effective_to"),
                 "quote_from": effective_list_bound(
                     str(row["list_date"]), str(row.get("exchange", ""))
                 ),
             }
             for row in roster
-        ]
+        ],
+        schema_overrides={
+            "delist_date": pl.String,
+            "effective_to": pl.String,
+        },
     ).with_columns(
         pl.col(
             "effective_from", "effective_to", "list_date", "delist_date", "quote_from"
@@ -96,7 +104,8 @@ def apply_market_participation(
     """Exclude known non-trading days and count only real visible observations."""
     bounds = participation.select("instrument_id", "quote_from").unique()
     visible = (
-        history.join(bounds, on="instrument_id", how="inner", validate="m:1")
+        history.select("instrument_id", "trade_date", "knowledge_date")
+        .join(bounds, on="instrument_id", how="inner", validate="m:1")
         .filter(pl.col("trade_date").cast(pl.Date) >= pl.col("quote_from"))
         .with_columns(
             pl.max_horizontal(

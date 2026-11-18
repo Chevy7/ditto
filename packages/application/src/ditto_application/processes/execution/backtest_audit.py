@@ -425,9 +425,13 @@ def persist_daily_participation(
         "status",
         "warmup_available",
         "warmup_required",
-        *(["execution_gap"] if "execution_gap" in participation.columns else []),
+        *(
+            ["execution_gap"]
+            if "execution_gap" in participation.collect_schema()
+            else []
+        ),
         pl.col("execution_rule")
-        if "execution_rule" in participation.columns
+        if "execution_rule" in participation.collect_schema()
         else pl.lit(None, dtype=pl.String).alias("execution_rule"),
         pl.col("trade_date").is_in(sorted(completed_days)).alias("evaluated"),
     )
@@ -443,7 +447,10 @@ def persist_daily_participation(
             metadata={
                 "evidence_files": {
                     "participation": save_participation_file(
-                        directory, data_feed.decision_participation(rows)
+                        directory,
+                        data_feed.decision_participation(rows).sort(
+                            "trade_date", "instrument_id"
+                        ),
                     )
                 }
             },

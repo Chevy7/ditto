@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from io import BytesIO
+from itertools import batched
 
 import polars as pl
 from ditto_backtest.brokerage import BacktestBrokerage
@@ -45,6 +47,7 @@ from ditto_execution.reality.ordinary_equity import (
     STOCK_HISTORY_RULES_OBSERVED_AT,
     cash_stock_board,
 )
+from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.trading import FeeModel, InstrumentRuleProvider, InstrumentRules
@@ -146,6 +149,27 @@ __all__ = [
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+_PARTICIPATION_BATCH_CELLS = 400_000
+_PARTICIPATION_EVIDENCE_COLUMNS = (
+    "instrument_id",
+    "symbol",
+    "trade_date",
+    "status",
+    "warmup_available",
+    "warmup_required",
+)
+
+
+@dataclass(frozen=True)
+class _ParticipationWindow:
+    trading_days: list[str]
+    lookback: int
+    start: str
+    etf_reference: pl.DataFrame | None
+    halts: pl.DataFrame | None
+    gaps: pl.DataFrame | None
 
 
 def _attach_participation_notes(
@@ -1059,115 +1083,66 @@ class BacktestRuntimeBuilder:
         trading_days = provider.get_schedule(data_start_date, config.end_date)[
             "trade_date"
         ].to_list()
-        participation = daily_participation(
-            historical_provider.roster,
+        batch_size = max(1, _PARTICIPATION_BATCH_CELLS // max(len(trading_days), 1))
+        partitioned = (
+            len(resolution.tickers) * len(trading_days) > _PARTICIPATION_BATCH_CELLS
+        )
+        parts: list[pl.LazyFrame] = []
+        rule_provider = InMemoryRuleProvider()
+        window = _ParticipationWindow(
             trading_days,
-            warmup_days=max_lookback,
-            knowledge_lag_days=config.knowledge_lag_days,
-            ipo_covered_ids=frozenset(
-                int(str(row["instrument_id"]))
+            max_lookback,
+            data_start_date,
+            etf_reference,
+            historical_provider.announced_halts(),
+            historical_provider.execution_gaps(),
+        )
+        for members in batched(resolution.tickers, batch_size, strict=False):
+            tickers = {ticker: resolution.id_map[ticker] for ticker in members}
+            ids = set(tickers.values())
+            roster = [
+                row
                 for row in historical_provider.roster
-                if (
-                    etf_reference is not None
-                    and int(str(row["instrument_id"])) in etf_reference["instrument_id"]
+                if int(str(row["instrument_id"])) in ids
+            ]
+            try:
+                frame, rules = self._market_participation(
+                    historical_provider=historical_provider,
+                    config=config,
+                    runtime=runtime,
+                    tickers=tickers,
+                    roster=roster,
+                    window=window,
                 )
-                or cash_stock_board(
-                    str(row["asset_class"]),
-                    str(row["exchange"]),
-                    str(row["ticker"]),
-                )
-            ),
-        ).with_columns(
-            pl.col("instrument_id")
-            .replace_strict(
-                {int(iid): ticker for ticker, iid in resolution.id_map.items()},
-                return_dtype=pl.String,
-            )
-            .alias("symbol")
-        )
-        historical_provider.participation = participation.filter(
-            pl.col("trade_date") >= config.start_date
-        ).select(
-            "instrument_id",
-            "symbol",
-            "trade_date",
-            "status",
-            "warmup_available",
-            "warmup_required",
-        )
-        execution_facts = historical_provider.get_bars(
-            BarQuery(
-                instruments=tuple(resolution.tickers),
-                start=data_start_date,
-                end=config.end_date,
-                with_execution_state=True,
-            )
-        )
-        participation = apply_market_participation(
-            participation,
-            execution_facts,
-            historical_provider.get_bars(
-                BarQuery(
-                    instruments=tuple(resolution.tickers),
-                    start=data_start_date,
-                    end=config.end_date,
-                )
-            ),
-            announced_halts=historical_provider.announced_halts(),
-            knowledge_lag_days=config.knowledge_lag_days,
-        )
-        gaps = historical_provider.execution_gaps()
-        if gaps is not None:
-            participation = participation.join(
-                gaps.select(
-                    "instrument_id",
-                    "execution_gap",
-                    pl.col("trade_date").cast(pl.String),
-                ),
-                on=["instrument_id", "trade_date"],
-                how="left",
-                validate="1:1",
-            )
-        historical_provider.participation = participation.filter(
-            pl.col("trade_date") >= config.start_date
-        ).select(
-            "instrument_id",
-            "symbol",
-            "trade_date",
-            "status",
-            "warmup_available",
-            "warmup_required",
-        )
-        rule_provider = build_ordinary_rules(
-            self._metadata_service,
-            [int(iid) for iid in resolution.id_map.values()],
-            asset_class=runtime.spec.asset_class,
-            commission_rate=runtime.spec.execution.cost_model.commission_rate,
-            period=(config.start_date, config.end_date),
-            historical_inputs=HistoricalRuleInputs(
-                historical_provider.roster,
-                trading_days,
-                execution_facts if runtime.spec.asset_class == "stock" else None,
-                etf_reference,
-            ),
-        )
-        participation = attach_ordinary_rule_descriptions(rule_provider, participation)
-        participation = _attach_participation_notes(
-            participation,
-            historical_provider.roster,
-            execution_facts,
-            asset_class=runtime.spec.asset_class,
-        )
-        historical_provider.participation = participation.filter(
-            pl.col("trade_date") >= config.start_date
-        ).select(
-            "instrument_id",
-            "symbol",
-            "trade_date",
-            "status",
-            "warmup_available",
-            "warmup_required",
-            "execution_rule",
+            except (AppError, ValueError, OSError, pl.exceptions.PolarsError):
+                if parts:
+                    historical_provider.participation = pl.concat(
+                        [
+                            *[
+                                part.filter(
+                                    pl.col("trade_date") >= config.start_date
+                                ).select(_PARTICIPATION_EVIDENCE_COLUMNS)
+                                for part in parts
+                            ],
+                            historical_provider.participation.lazy()
+                            .filter(pl.col("instrument_id").is_in(ids))
+                            .select(_PARTICIPATION_EVIDENCE_COLUMNS),
+                        ],
+                        parallel=False,
+                    )
+                raise
+            rule_provider.add_disjoint(rules)
+            if partitioned:
+                encoded = BytesIO()
+                frame.write_parquet(encoded, row_group_size=max(len(members) * 8, 256))
+                parts.append(pl.scan_parquet(encoded.getvalue()))
+            else:
+                parts.append(frame.lazy())
+        participation = pl.concat(parts, parallel=False)
+        historical_provider.participation = (
+            participation.filter(pl.col("trade_date") >= config.start_date)
+            .select(*_PARTICIPATION_EVIDENCE_COLUMNS, "execution_rule")
+            .sort("trade_date", "instrument_id")
         )
 
         # 基本面快照闭包:注入 DataFeed 数据通道,供 quality_roe / value_pe 等因子引用。
@@ -1177,17 +1152,21 @@ class BacktestRuntimeBuilder:
             if _financial_dependencies(runtime.compiled_expressions)
             else None
         )
-        classification_snapshot_fn = None
-        if _requires_classification(runtime):
-            historical_provider.validate_classification(
-                participation, start=config.start_date, lag=config.knowledge_lag_days
-            )
-            classification_snapshot_fn = historical_provider.classification_snapshot
+        classification_snapshot_fn = (
+            historical_provider.classification_snapshot
+            if _requires_classification(runtime)
+            else None
+        )
         snapshot_providers = SnapshotProviders(
             fundamental=fundamental_snapshot_fn,
             classification=classification_snapshot_fn,
             require_source_snapshot_lineage=True,
             participation=participation,
+            execution=historical_provider.published_execution_view(
+                benchmark_ticker, config.start_date
+            )
+            if partitioned
+            else None,
             requirements=FeedInputRequirements(
                 start_date=config.start_date,
                 warmup_days=max_lookback,
@@ -1207,6 +1186,108 @@ class BacktestRuntimeBuilder:
         )
         data_feed.validate_inputs()
         return data_feed, provider, rule_provider
+
+    def _market_participation(
+        self,
+        *,
+        historical_provider: FrozenHistoryProvider,
+        config: BacktestCatalogRequestConfig,
+        runtime: PublishedStrategyRuntime,
+        tickers: dict[str, InstrumentId],
+        roster: list[dict[str, object]],
+        window: _ParticipationWindow,
+    ) -> tuple[pl.DataFrame, InMemoryRuleProvider]:
+        """Prepare complete per-security histories before cross-sectional selection."""
+        participation = daily_participation(
+            roster,
+            window.trading_days,
+            warmup_days=window.lookback,
+            knowledge_lag_days=config.knowledge_lag_days,
+            ipo_covered_ids=frozenset(
+                int(str(row["instrument_id"]))
+                for row in roster
+                if (
+                    window.etf_reference is not None
+                    and int(str(row["instrument_id"]))
+                    in window.etf_reference["instrument_id"]
+                )
+                or cash_stock_board(
+                    str(row["asset_class"]),
+                    str(row["exchange"]),
+                    str(row["ticker"]),
+                )
+            ),
+        ).with_columns(
+            pl.col("instrument_id")
+            .replace_strict(
+                {int(iid): ticker for ticker, iid in tickers.items()},
+                return_dtype=pl.String,
+            )
+            .alias("symbol")
+        )
+        historical_provider.participation = participation.filter(
+            pl.col("trade_date") >= config.start_date
+        ).select(_PARTICIPATION_EVIDENCE_COLUMNS)
+        execution_facts = historical_provider.get_bars(
+            BarQuery(
+                instruments=tuple(tickers),
+                start=window.start,
+                end=config.end_date,
+                with_execution_state=True,
+            )
+        )
+        participation = apply_market_participation(
+            participation,
+            execution_facts,
+            historical_provider.get_bars(
+                BarQuery(
+                    instruments=tuple(tickers),
+                    start=window.start,
+                    end=config.end_date,
+                )
+            ),
+            announced_halts=window.halts,
+            knowledge_lag_days=config.knowledge_lag_days,
+        )
+        if window.gaps is not None:
+            participation = participation.join(
+                window.gaps.select(
+                    "instrument_id",
+                    "execution_gap",
+                    pl.col("trade_date").cast(pl.String),
+                ),
+                on=["instrument_id", "trade_date"],
+                how="left",
+                validate="1:1",
+            )
+        historical_provider.participation = participation.filter(
+            pl.col("trade_date") >= config.start_date
+        ).select(_PARTICIPATION_EVIDENCE_COLUMNS)
+        rule_provider = build_ordinary_rules(
+            self._metadata_service,
+            [int(iid) for iid in tickers.values()],
+            asset_class=runtime.spec.asset_class,
+            commission_rate=runtime.spec.execution.cost_model.commission_rate,
+            period=(config.start_date, config.end_date),
+            historical_inputs=HistoricalRuleInputs(
+                roster,
+                window.trading_days,
+                execution_facts if runtime.spec.asset_class == "stock" else None,
+                window.etf_reference,
+            ),
+        )
+        participation = attach_ordinary_rule_descriptions(rule_provider, participation)
+        participation = _attach_participation_notes(
+            participation,
+            roster,
+            execution_facts,
+            asset_class=runtime.spec.asset_class,
+        )
+        if _requires_classification(runtime):
+            historical_provider.validate_classification(
+                participation, start=config.start_date, lag=config.knowledge_lag_days
+            )
+        return participation, rule_provider
 
 
 # ===========================================================================
