@@ -218,4 +218,16 @@ class FactorEvaluationRunQueryService:
         records = self._store.list_for_factor(factor_id, limit=limit)
         for record in records:
             validate_evaluation_input(self._canonical, record.input_identity)
+        if records:
+            versions = tuple(
+                dict.fromkeys(
+                    record.input_identity.data_version_id for record in records
+                )
+            )
+            try:
+                self._canonical.assert_usable(versions[0], *versions[1:])
+            except ValueError as exc:
+                raise AppQueryError(
+                    str(exc), details={"reason": "EVALUATION_INPUT_REFUSED"}
+                ) from exc
         return tuple(to_factor_evaluation_run_summary(record) for record in records)

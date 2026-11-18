@@ -386,7 +386,8 @@ class TestAppProviderStructure:
         provider = AppMarketQueryProvider()
         method_names = {name for name in dir(provider) if not name.startswith("_")}
         expected = {
-            "forward_return_service",
+            "derived_artifact_reader",
+            "factor_evaluation_facade",
             "derived_query_facade",
             "market_query_facade",
             "source_query_facade",

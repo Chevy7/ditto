@@ -250,12 +250,12 @@ class FactorEvaluationFacade:
             if not isinstance(data_version_id, str) or not isinstance(
                 manifest_hash, str
             ):
-                raise ValueError("factor input manifest identity missing")
+                raise AppQueryError("factor input manifest identity missing")
             bound = self._canonical.bind(data_version_id)
             if published.manifest.get("data_limitations") != list(
                 bound.manifest.inputs.limitations
             ):
-                raise ValueError(
+                raise AppQueryError(
                     "factor input limitations differ from canonical publication"
                 )
             identity = FactorEvaluationInput(
@@ -278,7 +278,7 @@ class FactorEvaluationFacade:
                 factor_df = factor_df.filter(
                     pl.col("trade_date") <= pl.lit(options.end).cast(pl.Date)
                 )
-        except (DerivedError, ValueError) as exc:
+        except (DerivedError, AppQueryError, ValueError) as exc:
             raise AppQueryError(
                 f"因子 artifact 读取被拒绝: factor_id={factor_id} "
                 + f"version={resolved_version}: {exc}",
@@ -307,7 +307,7 @@ def _qualified_input() -> Generator[None]:
     """Surface refused canonical labels and withdrawals at the application boundary."""
     try:
         yield
-    except (ValueError, AdjustmentFactorMissingError) as exc:
+    except (AppQueryError, ValueError, AdjustmentFactorMissingError) as exc:
         raise AppQueryError(
             str(exc), details={"reason": "EVALUATION_INPUT_REFUSED"}
         ) from exc
@@ -320,6 +320,6 @@ def validate_evaluation_input(
     with _qualified_input():
         bound = canonical.bind(identity.data_version_id)
         if identity.data_limitations != bound.manifest.inputs.limitations:
-            raise ValueError(
+            raise AppQueryError(
                 "factor evaluation limitations differ from canonical publication"
             )

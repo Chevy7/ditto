@@ -76,7 +76,7 @@ class DerivedInput:
             or request.request_start < self.history_start
             or request.request_end > self.history_end
         ):
-            raise ValueError(
+            raise AppProcessError(
                 "canonical publication cannot cover retained output coverage"
             )
 

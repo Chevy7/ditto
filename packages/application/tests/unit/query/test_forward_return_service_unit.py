@@ -5,6 +5,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.forward_return_service import ForwardReturnService
 from ditto_data.services.canonical_data import CanonicalDataService
 from packages.application.tests.published_materialization_support import (
@@ -103,7 +104,7 @@ def test_missing_calendar_session_price_cannot_lengthen_holding_period(tmp_path:
     service = ForwardReturnService(
         canonical=canonical, publication=bound, factor_frame=_factor()
     )
-    with pytest.raises(ValueError, match="label price"):
+    with pytest.raises(AppQueryError, match="label price"):
         service.compute("stock", "2026-01-05", "2026-01-05", 1)
 
 
@@ -115,7 +116,7 @@ def test_availability_is_required_for_label_alignment(tmp_path: Path, bad: str):
         if bad == "naive"
         else pl.lit(None).alias("availability_time")
     )
-    with pytest.raises(ValueError, match="availability"):
+    with pytest.raises(AppQueryError, match="availability"):
         ForwardReturnService(canonical=canonical, publication=bound, factor_frame=frame)
 
 
@@ -156,7 +157,7 @@ def test_label_exit_disclosed_after_publication_is_unavailable(tmp_path: Path):
     service = ForwardReturnService(
         canonical=canonical, publication=bound, factor_frame=_factor()
     )
-    with pytest.raises(ValueError, match="label price"):
+    with pytest.raises(AppQueryError, match="label price"):
         service.compute("stock", "2026-01-05", "2026-01-05", 1)
 
 
@@ -174,3 +175,16 @@ def test_missing_member_value_still_has_a_disclosure_time(tmp_path: Path):
         canonical=canonical, publication=bound, factor_frame=frame
     )
     assert service.factor_frame["trade_date"].to_list() == [date(2026, 1, 7)]
+
+
+@pytest.mark.parametrize("bad", [float("inf"), float("-inf"), float("nan")])
+def test_nonfinite_member_never_gets_a_label(tmp_path: Path, bad: float):
+    canonical, bound = _published(tmp_path)
+    service = ForwardReturnService(
+        canonical=canonical,
+        publication=bound,
+        factor_frame=_factor().with_columns(pl.Series("value", [bad, 2.0])),
+    )
+    assert service.compute("stock", "2026-01-05", "2026-01-05", 1)[
+        "instrument_id"
+    ].to_list() == [2]

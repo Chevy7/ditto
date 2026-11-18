@@ -20,6 +20,7 @@ from ditto_features.materialization.provenance import (
 from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
 
+from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.materialization.dependencies import (
     classify_dependencies,
     join_frames,
@@ -59,7 +60,7 @@ class RuntimeDerivedInputProvider:
         if (market and scope.asset_class != "stock") or (
             etf and scope.asset_class != "etf"
         ):
-            raise ValueError("dependency asset class differs from canonical scope")
+            raise AppProcessError("dependency asset class differs from canonical scope")
         # ponytail: replay the complete published prefix for exact recursive state;
         # trim only after a measured checkpoint implementation proves equivalence.
         query = CanonicalRead(
@@ -113,7 +114,7 @@ class RuntimeDerivedInputProvider:
                 prepare_derived_frame(upstream, join_keys=keys, column_name=derived_id)
             )
         if not frames:
-            raise ValueError("materialization has no published input dependencies")
+            raise AppProcessError("materialization has no published input dependencies")
         frame = join_frames(frames, join_keys=keys)
         if context.plan.requires_full_day:
             frame = _dated_members(frame, scope)
@@ -137,9 +138,11 @@ class RuntimeDerivedInputProvider:
         """Validate the requested identity and its semantic scope before any read."""
         identity = context.request.source_snapshot_id
         if identity is not None and not identity.startswith("canonical:"):
-            raise ValueError("materialization requires a canonical data version")
+            raise AppProcessError("materialization requires a canonical data version")
         if identity is None and context.spec.universe_id is None:
-            raise ValueError("select a canonical data version before materialization")
+            raise AppProcessError(
+                "select a canonical data version before materialization"
+            )
         bound = self._canonical.bind(
             identity.removeprefix("canonical:") if identity is not None else None,
             scope_key=context.spec.universe_id,
@@ -150,11 +153,11 @@ class RuntimeDerivedInputProvider:
             date.fromisoformat(context.plan.compute_end),
         )
         if start < scope.start or end > scope.end or start > end:
-            raise ValueError("materialization window exceeds canonical history")
+            raise AppProcessError("materialization window exceeds canonical history")
         if context.spec.entity_keys != (
             "instrument_id",
         ) or context.spec.effective_time_keys != ("trade_date",):
-            raise ValueError(
+            raise AppProcessError(
                 "canonical materialization requires daily instrument inputs"
             )
         return bound, scope
@@ -162,7 +165,7 @@ class RuntimeDerivedInputProvider:
     def assert_usable(self, loaded: DerivedInput) -> None:
         """Refuse revoked inputs even when computation already completed."""
         if loaded.data_version_id is None:
-            raise ValueError("materialization input lacks canonical identity")
+            raise AppProcessError("materialization input lacks canonical identity")
         self._canonical.bind(loaded.data_version_id)
 
     def _load_derived(
@@ -190,7 +193,7 @@ class RuntimeDerivedInputProvider:
                 required_start = max(start, date(int(year), 1, 1)).isoformat()
                 required_end = min(end, date(int(year), 12, 31)).isoformat()
                 if run.request_start > required_start or run.request_end < required_end:
-                    raise ValueError(
+                    raise AppProcessError(
                         f"upstream {derived_id} lacks the required published prefix"
                     )
             frame = self._artifact_reader.read_run_frame(
@@ -208,7 +211,7 @@ class RuntimeDerivedInputProvider:
             if not remaining:
                 break
         if remaining:
-            raise ValueError(
+            raise AppProcessError(
                 f"upstream {derived_id} lacks this canonical version's history"
             )
         return pl.concat(frames, how="diagonal_relaxed").filter(
@@ -219,7 +222,7 @@ class RuntimeDerivedInputProvider:
 def _dated_members(frame: pl.DataFrame, scope: PublishedHistoryScope) -> pl.DataFrame:
     """Select the frozen membership on each date before cross-section operators."""
     if not scope.membership_intervals:
-        raise ValueError("cross-section materialization requires dated membership")
+        raise AppProcessError("cross-section materialization requires dated membership")
     intervals = pl.DataFrame(scope.membership_intervals).with_columns(
         pl.col("effective_from").cast(pl.Date),
         pl.col("effective_to").cast(pl.Date),

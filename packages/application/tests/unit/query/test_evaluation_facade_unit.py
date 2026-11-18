@@ -168,7 +168,7 @@ def test_actual_cost_option_changes_metrics_without_forging_input(evaluation_run
 
 
 def test_saved_evaluation_and_idempotent_replay_recheck_input(
-    evaluation_runtime, sqlite_client
+    evaluation_runtime, sqlite_client, monkeypatch
 ):
     from datetime import UTC, datetime
 
@@ -184,7 +184,7 @@ def test_saved_evaluation_and_idempotent_replay_recheck_input(
         SQLiteFactorEvaluationRunStore,
     )
 
-    facade, canonical, version, _ = evaluation_runtime
+    facade, canonical, _version, _ = evaluation_runtime
     store = SQLiteFactorEvaluationRunStore(sqlite_client)
     store.init_schema()
     process = CreateFactorEvaluationRun(
@@ -215,7 +215,17 @@ def test_saved_evaluation_and_idempotent_replay_recheck_input(
         query.get("factor.test", record.run_id).summary.input_identity
         == record.input_identity
     )
-    canonical.revoke(version, "withdrawn after saving")
+    bind = canonical.bind
+
+    def withdraw_after_binding(version_id, **kwargs):
+        qualified = bind(version_id, **kwargs)
+        canonical.revoke(version_id, "withdrawn while listing results")
+        return qualified
+
+    with monkeypatch.context() as patch:
+        patch.setattr(canonical, "bind", withdraw_after_binding)
+        with pytest.raises(AppQueryError, match="revoked"):
+            query.list_recent("factor.test")
     with pytest.raises(AppQueryError, match="revoked"):
         query.get("factor.test", record.run_id)
     with pytest.raises(AppQueryError, match="revoked"):

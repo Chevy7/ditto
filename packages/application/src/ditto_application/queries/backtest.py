@@ -179,9 +179,9 @@ class BacktestQueryFacade:
         if isinstance(version_id, str):
             try:
                 if self._canonical_data is None:
-                    raise ValueError("canonical version status unavailable")
+                    raise AppQueryError("canonical version status unavailable")
                 self._canonical_data.assert_usable(version_id)
-            except ValueError as exc:
+            except (AppQueryError, ValueError) as exc:
                 limitations = metadata.get("limitations", [])
                 metadata.update(
                     input_status="restricted",

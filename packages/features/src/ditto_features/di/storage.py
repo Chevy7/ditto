@@ -3,8 +3,6 @@
 from dishka import Provider, Scope, provide
 from ditto_platform.foundation import SQLiteClient
 
-from ditto_features.services.derived import DerivedArtifactReader
-from ditto_features.services.derived.query_service import DerivedQueryService
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
 from ditto_features.storage.sqlite.derived import (
     SQLiteDerivedCatalogReader,
@@ -48,18 +46,6 @@ class FeaturesStorageProvider(Provider):
         return DerivedCatalogService(
             catalog_reader=derived_catalog_reader,
             catalog_writer=derived_catalog_writer,
-        )
-
-    @provide
-    def derived_query_service(
-        self,
-        derived_catalog_service: DerivedCatalogService,
-        artifact_reader: DerivedArtifactReader,
-    ) -> DerivedQueryService:
-        """衍生查询服务（组合 catalog 服务与 artifact reader）."""
-        return DerivedQueryService(
-            catalog_service=derived_catalog_service,
-            artifact_reader=artifact_reader,
         )
 
     @provide

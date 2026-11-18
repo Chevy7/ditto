@@ -65,7 +65,7 @@ class PublishedValuation:
         self.limitations: tuple[str, ...] = ()
         try:
             self._load(start, end, instrument_ids, knowledge_cutoff, publication_cutoff)
-        except ValueError as exc:
+        except (AppQueryError, ValueError) as exc:
             raise AppQueryError(
                 f"published valuation unavailable: {exc}",
                 code="PUBLISHED_VALUATION_UNAVAILABLE",
@@ -87,7 +87,9 @@ class PublishedValuation:
             or not self.data_version_ids
             or len(set(self.data_version_ids)) != len(self.data_version_ids)
         ):
-            raise ValueError("explicit versions and valid aware cutoffs are required")
+            raise AppQueryError(
+                "explicit versions and valid aware cutoffs are required"
+            )
         assets: set[str] = set()
         matched: set[int] = set()
         limitations: set[str] = set()
@@ -97,14 +99,14 @@ class PublishedValuation:
             scope = inputs.context
             asset = str(scope.get("asset_class"))
             if asset not in {"stock", "etf"} or asset in assets:
-                raise ValueError("select one market publication per asset class")
+                raise AppQueryError("select one market publication per asset class")
             assets.add(asset)
             read_start = self._read_calendar(bound, start, end, publication_cutoff)
             roster = scope.get("roster")
             if not isinstance(roster, list) or not all(
                 isinstance(row, dict) for row in roster
             ):
-                raise ValueError("publication lacks its instrument roster")
+                raise AppQueryError("publication lacks its instrument roster")
             identities = {
                 int(str(row["instrument_id"])): row
                 for row in roster
@@ -112,7 +114,7 @@ class PublishedValuation:
             }
             benchmarks = scope.get("benchmark_ids", {})
             if not isinstance(benchmarks, dict):
-                raise ValueError("publication benchmark identities are invalid")
+                raise AppQueryError("publication benchmark identities are invalid")
             index_ids = {int(str(iid)) for iid in benchmarks.values()}
             for dataset, available in (
                 (f"{asset}_execution", set(identities)),
@@ -122,7 +124,9 @@ class PublishedValuation:
                 if not wanted:
                     continue
                 if wanted & matched:
-                    raise ValueError("instrument belongs to multiple selected inputs")
+                    raise AppQueryError(
+                        "instrument belongs to multiple selected inputs"
+                    )
                 matched.update(wanted)
                 self.bars.update(
                     self._read_bars(
@@ -141,7 +145,7 @@ class PublishedValuation:
                 )
             limitations.update(inputs.limitations)
         if set(instrument_ids) != matched:
-            raise ValueError(
+            raise AppQueryError(
                 "instruments absent from publications: "
                 + str(sorted(set(instrument_ids) - matched))
             )
@@ -154,19 +158,19 @@ class PublishedValuation:
         inputs = bound.manifest.inputs
         scope = inputs.context
         if inputs.source_cutoff > cutoff:
-            raise ValueError("publication inputs are future at the cutoff")
+            raise AppQueryError("publication inputs are future at the cutoff")
         if not (
             str(scope.get("execution_start")) <= start.isoformat()
             and end.isoformat() <= str(scope.get("end"))
         ):
-            raise ValueError("publication lacks the requested valuation range")
+            raise AppQueryError("publication lacks the requested valuation range")
         dates = self._service.read(bound, "calendar").sort("trade_date")
         current = dates.filter(pl.col("trade_date").is_between(start, end))
         if current.height != (end - start).days + 1:
-            raise ValueError("publication lacks the complete valuation calendar")
+            raise AppQueryError("publication lacks the complete valuation calendar")
         current = current.select("trade_date", "is_open")
         if self._calendar is not None and not current.equals(self._calendar):
-            raise ValueError("selected publications disagree on the calendar")
+            raise AppQueryError("selected publications disagree on the calendar")
         self._calendar = current
         self.trading_days = set(current.filter(pl.col("is_open"))["trade_date"])
         prior = dates.filter(
@@ -219,13 +223,13 @@ class PublishedValuation:
                     continue
                 origin = self._service.bind(version_id).manifest.inputs
                 if origin.source_cutoff > self._publication_cutoff:
-                    raise ValueError(
+                    raise AppQueryError(
                         "target publication inputs are future at the cutoff"
                     )
                 limitations.update(origin.limitations)
                 self._target_data_version_ids.add(version_id)
             self.assert_usable()
-        except ValueError as exc:
+        except (AppQueryError, ValueError) as exc:
             raise AppQueryError(f"target publication unavailable: {exc}") from exc
         self.limitations = tuple(sorted(limitations))
 
@@ -250,16 +254,16 @@ def _bar(
         if row.get(field) is not None:
             instant = datetime.fromisoformat(str(row[field]).replace("Z", "+00:00"))
             if instant.utcoffset() is None:
-                raise ValueError(f"{field} requires a timezone")
+                raise AppQueryError(f"{field} requires a timezone")
             published = max(published, instant)
     published = max(published, occurred)
     if published > cutoff:
         return None
     close = float(str(row["close"]))
     if not isfinite(close) or close <= 0:
-        raise ValueError("published valuation price is invalid")
+        raise AppQueryError("published valuation price is invalid")
     if not row.get("source_snapshot_id"):
-        raise ValueError("published valuation lacks source evidence")
+        raise AppQueryError("published valuation lacks source evidence")
     return ValuationBar(
         occurred_at=occurred,
         publication_at=published,

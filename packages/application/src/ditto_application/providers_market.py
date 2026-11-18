@@ -204,6 +204,18 @@ class AppMarketQueryProvider(Provider):
         )
 
     @provide
+    def derived_query_service(
+        self,
+        derived_catalog_service: DerivedCatalogService,
+        artifact_reader: DerivedArtifactReader,
+    ) -> DerivedQueryService:
+        """衍生查询服务（组合 catalog 服务与 artifact reader）."""
+        return DerivedQueryService(
+            catalog_service=derived_catalog_service,
+            artifact_reader=artifact_reader,
+        )
+
+    @provide
     def factor_evaluation_facade(
         self,
         artifact_reader: DerivedArtifactReader,

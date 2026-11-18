@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import polars as pl
 import pytest
+from ditto_application.exceptions import AppProcessError
 from ditto_application.queries.published_paper_inputs import PublishedPaperInputs
 from ditto_data.services.canonical_data import CanonicalDataset
 from ditto_kernel.identity import InstrumentId
@@ -124,5 +125,6 @@ def test_paper_rejects_non_current_or_incomplete_canonical_inputs(tmp_path, fail
         paper.rules(2_000_001)
         paper.settlement_date(1)
 
-    with pytest.raises(ValueError):
+    error_type = ValueError if failure == "missing_rules" else AppProcessError
+    with pytest.raises(error_type):
         read_inputs()

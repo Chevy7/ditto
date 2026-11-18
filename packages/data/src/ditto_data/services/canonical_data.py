@@ -394,16 +394,20 @@ class CanonicalDataService:
             connection.close()
         _sync_directory(self.root)
 
-    def assert_usable(self, version_id: str) -> None:
-        """Recheck completion and revocation before consuming inputs or results."""
+    def assert_usable(self, version_id: str, *other_versions: str) -> None:
+        """Qualify related results together against a single SQLite read snapshot."""
+        ids = {version_id, *other_versions}
         with self._reader() as connection:
-            row = connection.execute(
-                "SELECT revoked FROM versions WHERE id=?", (version_id,)
-            ).fetchone()
-        if row is None:
+            rows = connection.execute(
+                """SELECT revoked FROM versions
+                   WHERE id IN (SELECT value FROM json_each(?))""",
+                (orjson.dumps(sorted(ids)).decode(),),
+            ).fetchall()
+        if len(rows) != len(ids):
             raise ValueError("canonical version is not completed; prepare data first")
-        if row[0] is not None:
-            raise ValueError(f"canonical version revoked: {row[0]}")
+        for (reason,) in rows:
+            if reason is not None:
+                raise ValueError(f"canonical version revoked: {reason}")
 
     def find_prepared(
         self, scope_key: str, preparation_hash: str

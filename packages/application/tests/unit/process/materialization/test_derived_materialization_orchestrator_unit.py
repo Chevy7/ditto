@@ -2148,7 +2148,7 @@ def test_shorter_publication_cannot_erase_retained_coverage(sqlite_client, tmp_p
     original = service.materialize(request)
     before = catalog.get_state(request.derived_id)
     shorter = publish_market_inputs(canonical, {"stock_daily": frame.tail(2)})
-    with pytest.raises(ValueError, match="coverage"):
+    with pytest.raises(AppProcessError, match="coverage"):
         service.materialize(
             replace(
                 request,
@@ -2180,7 +2180,7 @@ def test_partial_upstream_year_cannot_certify_recursive_prefix(sqlite_client, tm
     )
     _seed_spec(catalog, spec)
     downstream = replace(request, derived_id=spec.id, request_start="2026-01-07")
-    with pytest.raises(ValueError, match="prefix"):
+    with pytest.raises(AppProcessError, match="prefix"):
         service.materialize(downstream)
     service.materialize(request)
     full = service.materialize(downstream)

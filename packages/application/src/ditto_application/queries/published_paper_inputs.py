@@ -13,6 +13,7 @@ from ditto_execution.reality.ordinary_equity import CashEquityListing
 from ditto_execution.reality.ordinary_etf import forward_etf_rules
 from ditto_kernel.identity import InstrumentId
 
+from ditto_application.exceptions import AppProcessError
 from ditto_application.paper_contracts import (
     PaperInstrumentRulesInput,
     PaperMarketSnapshotInput,
@@ -45,12 +46,14 @@ class PublishedPaperInputs:
             or context.get("asset_class") != "etf"
             or not str(context.get("execution_start")) <= day <= str(context.get("end"))
         ):
-            raise ValueError("Paper publication is future or lacks the execution date")
+            raise AppProcessError(
+                "Paper publication is future or lacks the execution date"
+            )
         self._publication_cutoff = max(inputs.source_cutoff, self._observed_at)
         self._cutoff = cutoff
         roster = context.get("roster")
         if not isinstance(roster, list) or not roster:
-            raise ValueError("Paper publication lacks instrument identities")
+            raise AppProcessError("Paper publication lacks instrument identities")
         self._roster = {
             int(str(row["instrument_id"])): row
             for row in roster
@@ -60,7 +63,7 @@ class PublishedPaperInputs:
             self._bound, "etf_execution", CanonicalRead(start=self.day, end=self.day)
         )
         if "knowledge_date" not in bars.columns:
-            raise ValueError("Paper execution bars lack knowledge dates")
+            raise AppProcessError("Paper execution bars lack knowledge dates")
         visible = bars.filter(
             pl.col("knowledge_date")
             <= cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date()
@@ -100,7 +103,7 @@ class PublishedPaperInputs:
             self._bar_publication(row)
             price = Decimal(str(row["close"]))
             if not price.is_finite() or price <= 0:
-                raise ValueError("Paper valuation price is invalid")
+                raise AppProcessError("Paper valuation price is invalid")
             prices[InstrumentId(iid)] = price
         return prices
 
@@ -115,19 +118,19 @@ class PublishedPaperInputs:
     def settlement_date(self, cycle: int) -> str:
         """Require every calendar date through the selected settlement session."""
         if cycle < 0:
-            raise ValueError("Paper settlement cycle must be non-negative")
+            raise AppProcessError("Paper settlement cycle must be non-negative")
         calendar = self._calendar.filter(
             pl.col("trade_date").is_between(self.day, self.day + timedelta(days=31))
         ).sort("trade_date")
         days = calendar.filter(pl.col("is_open"))["trade_date"].to_list()
         if not days or days[0] != self.day or len(days) <= cycle:
-            raise ValueError("Paper publication lacks the settlement calendar")
+            raise AppProcessError("Paper publication lacks the settlement calendar")
         end = days[cycle]
         if (
             calendar.filter(pl.col("trade_date") <= end).height
             != (end - self.day).days + 1
         ):
-            raise ValueError("Paper publication has a calendar gap")
+            raise AppProcessError("Paper publication has a calendar gap")
         return end.isoformat()
 
     def rules(self, instrument_id: int) -> PaperInstrumentRulesInput:
@@ -142,7 +145,7 @@ class PublishedPaperInputs:
                 and str(roster["delist_date"]) <= day
             )
         ):
-            raise ValueError("Paper instrument is absent or inactive")
+            raise AppProcessError("Paper instrument is absent or inactive")
         rows = self._reference.get(instrument_id, [])
         listing = CashEquityListing(
             instrument_id=InstrumentId(instrument_id),
@@ -185,18 +188,20 @@ class PublishedPaperInputs:
             if name in row:
                 value = datetime.fromisoformat(str(row[name]).replace("Z", "+00:00"))
                 if value.utcoffset() is None:
-                    raise ValueError(f"Paper {name} must be timezone-aware")
+                    raise AppProcessError(f"Paper {name} must be timezone-aware")
                 instants.append(value)
         latest = max(instants)
         if latest > self._cutoff:
-            raise ValueError("Paper bar is not visible at the cutoff")
+            raise AppProcessError("Paper bar is not visible at the cutoff")
         return latest
 
     def market(self, instrument_id: int) -> PaperMarketSnapshotInput:
         """Read a fully normalized bar; never derive prices or rescale units per run."""
         row = self._bars.get(instrument_id)
         if row is None or instrument_id not in self._roster:
-            raise ValueError("Paper publication lacks the requested instrument bar")
+            raise AppProcessError(
+                "Paper publication lacks the requested instrument bar"
+            )
         return PaperMarketSnapshotInput(
             dataset_id="etf_daily",
             source=str(self._bound.manifest.inputs.context["source"]),
@@ -220,7 +225,7 @@ def _number(value: object, name: str) -> float:
     try:
         number = float(str(value))
     except ValueError as error:
-        raise ValueError(f"Paper {name} is missing or invalid") from error
+        raise AppProcessError(f"Paper {name} is missing or invalid") from error
     if not isfinite(number) or number < 0:
-        raise ValueError(f"Paper {name} is invalid")
+        raise AppProcessError(f"Paper {name} is invalid")
     return number

@@ -37,8 +37,8 @@ class PublishedETFPaperHandoffFacts:
             try:
                 inputs.rules(iid)
                 if inputs.market(iid).is_suspended:
-                    raise ValueError("instrument is suspended")
-            except ValueError as error:
+                    raise AppProcessError("instrument is suspended")
+            except (AppProcessError, ValueError) as error:
                 unavailable[iid] = (str(error),)
             else:
                 investable.add(iid)

@@ -18,7 +18,7 @@ from ditto_application.etf_paper_contracts import (
 )
 from ditto_application.etf_paper_execution import ETFPaperExecution
 from ditto_application.etf_paper_handoff import ETFPaperHandoff
-from ditto_application.exceptions import AppConflictError
+from ditto_application.exceptions import AppConflictError, AppProcessError
 from ditto_application.processes.execution.manual_sizing import (
     AShareTradeDateResolver,
     ManualSizingService,
@@ -311,7 +311,7 @@ def test_published_paper_refuses_invalid_inputs_before_money_event(
             with pytest.raises(ValueError, match="revoked"):
                 env.execution.execute(request)
         elif failure == "signal_future":
-            with pytest.raises(ValueError, match="future"):
+            with pytest.raises(AppProcessError, match="future"):
                 env.facts.resolve(
                     request,
                     instrument_id=IID,
@@ -323,7 +323,7 @@ def test_published_paper_refuses_invalid_inputs_before_money_event(
             invalid = replace(
                 request, execution_cutoff=EXECUTION - timedelta(microseconds=1)
             )
-            with pytest.raises(ValueError, match="future"):
+            with pytest.raises(AppProcessError, match="future"):
                 env.execution.execute(invalid)
         assert len(env.journal.list_events("paper")) == 2
         assert env.sessions.list_executions("session") == ()
@@ -422,12 +422,12 @@ def test_production_next_day_knowledge_needs_later_handoff_cutoff(tmp_path):
     )
     with _environment(tmp_path, canonical) as env:
         _seed(env.journal)
-        with pytest.raises(ValueError, match="future"):
+        with pytest.raises(AppProcessError, match="future"):
             _handoff(env, signal)
         # D data becomes knowable on D+1; approval remains bound to the saved
         # D research target, while the handoff records its actual decision day.
         request = _handoff(env, signal, cutoff=handoff_cutoff)
-        with pytest.raises(ValueError, match="bar"):
+        with pytest.raises(AppProcessError, match="bar"):
             env.execution.execute(request)
         execution_cutoff = CUTOFF + timedelta(hours=40)
         execution = canonical.publish(

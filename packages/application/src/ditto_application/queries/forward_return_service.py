@@ -53,10 +53,10 @@ class ForwardReturnService:
         self._canonical.assert_usable(self._publication.version_id)
         dtype = frame.schema.get("availability_time")
         if not isinstance(dtype, pl.Datetime) or dtype.time_zone is None:
-            raise ValueError("factor availability requires an aware timestamp")
+            raise AppQueryError("factor availability requires an aware timestamp")
         frame = frame.with_columns(pl.col("trade_date").cast(pl.Date))
         if frame["availability_time"].null_count():
-            raise ValueError("factor availability must be complete")
+            raise AppQueryError("factor availability must be complete")
         sessions = self._schedule.select(
             pl.col("trade_date").alias("decision_date"),
             _close_time().alias("decision_time"),
@@ -92,7 +92,7 @@ class ForwardReturnService:
             .filter(pl.col("trade_date") == pl.col("trade_date").cum_max())
         )
         result = (
-            frame.filter(pl.col("value").is_not_null())
+            frame.filter(pl.col("value").is_finite())
             .join(mapping.select("trade_date", "decision_date"), on="trade_date")
             .drop("trade_date")
             .rename({"decision_date": "trade_date"})
@@ -121,13 +121,13 @@ class ForwardReturnService:
                 + "(uses look-ahead data)"
             )
         if asset_class != self._scope.asset_class:
-            raise ValueError("label asset class differs from canonical scope")
+            raise AppQueryError("label asset class differs from canonical scope")
         if type(holding_period) is not int or holding_period < 1:
-            raise ValueError("holding_period must be a positive integer")
+            raise AppQueryError("holding_period must be a positive integer")
         adjustment = AdjType(adj)
         start_date, end_date = date.fromisoformat(start), date.fromisoformat(end)
         if not self._scope.start <= start_date <= end_date <= self._scope.end:
-            raise ValueError("label window exceeds canonical coverage")
+            raise AppQueryError("label window exceeds canonical coverage")
         dates = (
             self._schedule.with_columns(
                 pl.col("trade_date").shift(-holding_period).alias("exit_date")
@@ -183,7 +183,7 @@ class ForwardReturnService:
                 | (pl.col("close", "exit_close") <= 0)
             )
         ).height:
-            raise ValueError(
+            raise AppQueryError(
                 "canonical label price missing or invalid at an exact session"
             )
         self._canonical.assert_usable(self._publication.version_id)

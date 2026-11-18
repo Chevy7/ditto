@@ -4,14 +4,13 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import date, datetime
-from hashlib import sha256
 from pathlib import Path
 from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
-import orjson
 import polars as pl
-from dishka import Provider, Scope, make_container, provide
+from apps.backend.tests.fixtures.research_factor_publication import publish_factor_run
+from dishka import Container, Provider, Scope, make_container, provide
 from ditto_analysis.research.catalog_service import ResearchCatalogService
 from ditto_analysis.research.domain import (
     ResearchDatasetSpecRecord,
@@ -29,12 +28,11 @@ from ditto_features.derived_types import (
 )
 from ditto_features.materialization.models import DerivedVersionStatus
 from ditto_features.models.derived import (
-    DerivedCheckpointRecord,
-    DerivedCheckpointStatus,
     DerivedSpecRecord,
     DerivedVersionRecord,
 )
 from ditto_features.services import DerivedCatalogService
+from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
 from ditto_platform.foundation import SQLiteClient
 from packages.application.tests.integration.historical_universe_support import (
     seed_history,
@@ -198,42 +196,18 @@ def _write_artifact(
     version: int,
     rows: list[dict[str, object]],
     input_snapshots: tuple[str, ...] = (),
-    catalog_service: DerivedCatalogService | None = None,
+    container: Container,
 ) -> None:
-    version_root = (
-        data_root / "derived" / "artifacts" / "series" / derived_id / f"v{version}"
-    )
+    version_root = data_root / f"derived/artifacts/series/{derived_id}/v{version}"
     version_root.mkdir(parents=True, exist_ok=True)
-    partition = version_root / "2026.parquet"
-    pl.DataFrame(rows).write_parquet(partition)
-    if catalog_service is not None:
-        # #418 读侧诚实门禁：夹具产物必须携带 COMPLETE checkpoint＋checksum。
-        catalog_service.save_checkpoints(
-            (
-                DerivedCheckpointRecord(
-                    derived_id=derived_id,
-                    version=version,
-                    partition_key="2026",
-                    status=DerivedCheckpointStatus.COMPLETE.value,
-                    rows_written=len(rows),
-                    checksum=sha256(partition.read_bytes()).hexdigest(),
-                    error_message=None,
-                    started_at="2026-03-14T12:00:00+08:00",
-                    completed_at="2026-03-14T12:00:00+08:00",
-                ),
-            )
-        )
-    if input_snapshots:
-        metadata_dir = version_root / "_runs" / f"run-{derived_id.replace('.', '-')}"
-        metadata_dir.mkdir(parents=True, exist_ok=True)
-        metadata_dir.joinpath("artifact_metadata.json").write_bytes(
-            orjson.dumps(
-                {
-                    "input_snapshots": list(input_snapshots),
-                },
-                option=orjson.OPT_INDENT_2,
-            )
-        )
+    pl.DataFrame(rows).write_parquet(version_root / "2026.parquet")
+    publish_factor_run(
+        container,
+        data_root,
+        derived_id=derived_id,
+        version=version,
+        sources=input_snapshots or ("test-source",),
+    )
 
 
 class TestResearchDatasetBuildProcess:
@@ -288,7 +262,7 @@ class TestResearchDatasetBuildProcess:
                         "availability_time": date(2026, 3, 11),
                     },
                 ],
-                catalog_service=derived_catalog,
+                container=container,
             )
             _write_artifact(
                 tmp_path,
@@ -306,7 +280,7 @@ class TestResearchDatasetBuildProcess:
                         "value": 200.0,
                     },
                 ],
-                catalog_service=derived_catalog,
+                container=container,
             )
             research_catalog.save_spine_spec(
                 ResearchSpineSpecRecord(
@@ -345,26 +319,21 @@ class TestResearchDatasetBuildProcess:
             )
             assert snapshot_record is not None
             assert snapshot.dataset_spec_version == 1
-            assert snapshot.builder_version == "historical-universe-research-v3"
+            assert snapshot.builder_version == "canonical-research-v4"
             assert snapshot_record.resolved_versions == {
                 "factor.alpha": 2,
                 "factor.beta": 1,
             }
             assert snapshot_record.dataset_spec_version == 1
-            assert snapshot_record.resolved_inputs[:-1] == (
-                {
-                    "derived_id": "factor.alpha",
-                    "version": 2,
-                    "artifact_path": "derived/artifacts/series/factor.alpha/v2",
-                    "source_snapshot_ids": [],
-                },
-                {
-                    "derived_id": "factor.beta",
-                    "version": 1,
-                    "artifact_path": "derived/artifacts/series/factor.beta/v1",
-                    "source_snapshot_ids": [],
-                },
-            )
+            reader = container.get(DerivedArtifactReader)
+            for item in snapshot_record.resolved_inputs[:-1]:
+                run = reader.read_publication(
+                    str(item["derived_id"]), int(str(item["version"]))
+                )
+                assert item["run_id"] == run.run_id
+                assert item["manifest_hash"] == run.manifest["manifest_hash"]
+                assert item["data_version_id"] == run.manifest["data_version_id"]
+                assert item["source_snapshot_ids"] == ["test-source"]
             assert snapshot_record.manifest_hash
 
             frame = pl.read_parquet(tmp_path / snapshot.data_path)
@@ -438,7 +407,7 @@ class TestResearchDatasetBuildProcess:
                         "value": 20.0,
                     },
                 ],
-                catalog_service=derived_catalog,
+                container=container,
             )
             _write_artifact(
                 tmp_path,
@@ -451,7 +420,7 @@ class TestResearchDatasetBuildProcess:
                         "value": 30.0,
                     },
                 ],
-                catalog_service=derived_catalog,
+                container=container,
             )
             research_catalog.save_spine_spec(
                 ResearchSpineSpecRecord(
@@ -547,7 +516,7 @@ class TestResearchDatasetBuildProcess:
                     },
                 ],
                 input_snapshots=("market:20260311-001",),
-                catalog_service=derived_catalog,
+                container=container,
             )
             _write_artifact(
                 tmp_path,
@@ -561,7 +530,7 @@ class TestResearchDatasetBuildProcess:
                     },
                 ],
                 input_snapshots=("market:20260310-001", "market:20260311-001"),
-                catalog_service=derived_catalog,
+                container=container,
             )
             research_catalog.save_spine_spec(
                 ResearchSpineSpecRecord(
@@ -653,7 +622,7 @@ class TestResearchDatasetBuildProcess:
                     },
                 ],
                 input_snapshots=("market:20260311-001",),
-                catalog_service=derived_catalog,
+                container=container,
             )
             research_catalog.save_spine_spec(
                 ResearchSpineSpecRecord(
@@ -693,13 +662,14 @@ class TestResearchDatasetBuildProcess:
                 "row_count": 2,
                 "spine_row_count": 2,
                 "null_counts": {"factor.alpha": 1},
+                "resolved_inputs": list(snapshot.resolved_inputs),
                 "resolved_versions": {"factor.alpha": 2},
                 "known_at_policy": "sample_time",
                 "effective_cutoff": None,
                 "source_snapshot_ids": sorted(
                     ["market:20260311-001", *sources.snapshot_ids]
                 ),
-                "builder_version": "historical-universe-research-v3",
+                "builder_version": "canonical-research-v4",
             }
             report_path = tmp_path / snapshot.data_path
             assert report_path.parent.joinpath("build_report.json").exists() is True
