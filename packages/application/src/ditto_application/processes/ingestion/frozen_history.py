@@ -388,7 +388,14 @@ class FrozenHistoryProvider:
                 (snapshot.dataset_id, snapshot.source), []
             ).append(snapshot)
         self._completed_ids = self._reader.completed_ids(inventory, self.frozen_at)
-        self._preparation_identity = identity
+        visible_references = sorted(
+            ref.source_snapshot_id
+            for ruling in self._dividend_amount_rulings
+            if (ref := ruling.suspension_reference) is not None
+        )
+        self._preparation_identity = hashlib.sha256(
+            orjson.dumps([identity, visible_references])
+        ).hexdigest()
         if (
             previous is not None
             and previous.manifest.inputs.preparation_hash is not None
@@ -585,6 +592,16 @@ class FrozenHistoryProvider:
                 "本发布的纯 A 股范围排除九号公司 689009.SH 这 1 只存托凭证。"
                 + "2020-10-29 上市。原始行情及成员依据保留。"
                 + "来源为上交所 2020 年第 189 号存托凭证公告。详见 scope_exclusions。",
+            )
+        if any(
+            row.get("source") == "cninfo:issuer-disclosure"
+            and row.get("dataset") == "dividend"
+            for row in self.sources
+        ):
+            limitations += (
+                "部分重整转增只分配给管理人。普通股东按公告持股不变。"
+                + "停牌参考价、原始报价锚及因子来源见 stock_execution。"
+                + "公告原件摘要见 sources。",
             )
         if "issuer_quote_conflicts" in frames:
             limitations += (
@@ -2612,6 +2629,38 @@ class FrozenHistoryProvider:
                     }
                 )
 
+    def _reference_factor_history(
+        self, ticker: str, iid: InstrumentId, prior: date
+    ) -> pl.LazyFrame:
+        columns = ["trade_date", "knowledge_date", "adj_factor", "source_snapshot_id"]
+        native = (
+            self._frame_view("adj_factor")
+            .filter(pl.col("instrument_id") == int(iid))
+            .select(columns)
+        )
+        first = native.select(pl.col("trade_date").min()).collect().item()
+        if first is None or first <= prior:
+            return native
+        # For a short publication beginning mid-halt, a later factor change
+        # between the event and the requested dates still invalidates its mark.
+        start, end = prior.isoformat(), (first - timedelta(days=1)).isoformat()
+        scope = {ticker: iid}
+        if not self._dataset_candidates("adj_factor", scope, start=start, end=end):
+            return native
+        earlier = self._freeze_dataset(
+            "adj_factor",
+            scope,
+            start=start,
+            end=end,
+            spill_tag="reference-factors",
+            allow_empty=True,
+        )
+        return (
+            pl.concat([earlier.lazy().select(columns), native])
+            if earlier.collect_schema()
+            else native
+        )
+
     def _apply_suspended_stock_references(self, bars: pl.DataFrame) -> pl.DataFrame:
         """Value suspended ordinary holders at a documented restructuring reference."""
         proof_columns = (
@@ -2640,8 +2689,8 @@ class FrozenHistoryProvider:
             if affected.is_empty():
                 continue
             ref.verify_notice()
-            native = self._frame_view("adj_factor").filter(
-                pl.col("instrument_id") == int(iid)
+            native = self._reference_factor_history(
+                ruling.source_ticker, iid, ref.prior_session
             )
             pair = (
                 native.filter(

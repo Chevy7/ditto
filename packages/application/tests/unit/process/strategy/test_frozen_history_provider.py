@@ -1849,6 +1849,22 @@ def test_issuer_restructuring_reference_requires_same_anchor_and_native_factors(
             },
         }
     )
+    ref = ruling.suspension_reference
+    assert ref is not None
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        ref.model_copy(update={"notice_sha256": "3" * 64}).verify_notice()
+    reader = MagicMock(spec=SnapshotReadService)
+    reader.list_snapshots.return_value = ()
+    reader.completed_ids.return_value = frozenset()
+
+    def recipe(time):
+        prepared = FrozenHistoryProvider(
+            reader, frozen_at=time, dividend_amount_rulings=(ruling,)
+        )
+        return prepared.pin_preparation_sources("immutable", MagicMock(), None)
+
+    assert recipe(_RECEIPT - timedelta(seconds=1)) != recipe(_RECEIPT)
+    assert recipe(_RECEIPT) == recipe(_RECEIPT + timedelta(seconds=1))
     provider._dividend_amount_rulings = (ruling,)
     provider._frames["adj_factor"] = pl.DataFrame(
         {
@@ -1901,6 +1917,20 @@ def test_issuer_restructuring_reference_requires_same_anchor_and_native_factors(
         None,
     ]
     assert result["valuation_date"].to_list() == bars["valuation_date"].to_list()
+    unaffected = provider._apply_suspended_stock_references(bars.head(2))
+    assert unaffected.schema == result.schema
+    assert unaffected["issuer_reference_source_snapshot_id"].null_count() == 2
+    complete_native = provider._frame_view("adj_factor").collect()
+    provider._frames["adj_factor"] = complete_native.filter(
+        pl.col("trade_date") >= days[3]
+    )
+    with patch.object(
+        provider, "_freeze_dataset", return_value=complete_native.head(3)
+    ) as read:
+        narrowed = provider._apply_suspended_stock_references(bars.tail(2))
+    assert narrowed.equals(result.tail(2))
+    assert read.call_args.kwargs["start"] == str(days[1])
+    provider._frames["adj_factor"] = complete_native
     broken = bars.with_columns(
         pl.when(pl.col("trade_date") == days[2])
         .then(pl.lit("derived:missing"))
