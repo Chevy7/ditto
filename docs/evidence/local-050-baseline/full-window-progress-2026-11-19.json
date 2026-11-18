@@ -1512,5 +1512,31 @@
       "traded_ex_dates": 42,
       "remaining_gaps_for_reviewed_events": 0
     }
+  },
+  "reported_membership_basis": {
+    "audited_run": "full-market-050-2db0840209d5",
+    "published_version": "2e0fd4141af193a21571abd8700ce07bfbb13ba79f8818cc4978b03e3b5dd2aa",
+    "fill_parquet_sha256": "c3cc40278ea76168311a26bb0867d77e72ea2315c4597b90f2678b973b9a9826",
+    "fills": 20923,
+    "distinct_traded_securities_that_joined_after_start": 266,
+    "fills_outside_frozen_intervals": 0,
+    "example": {
+      "ticker": "002716.SZ",
+      "interval": {
+        "effective_from": "2014-01-28",
+        "effective_to": null,
+        "instrument_id": 1002294
+      },
+      "first_simulated_fill": "2020-06-04"
+    },
+    "dividend_rounding_from_real_account_report": "000540.SZ 2015-03-31: 登记 1877 股, 理论送转 2815.5 股, 普通研究采用 2815 股。实际分配可能多 1 股 (2816 股)。",
+    "reporting_implementation": "9a5e02014828d2f046bef11d81a8e5ca9f8626ea",
+    "superseded_measurement": {
+      "run": "full-market-050-3aad4d602967",
+      "completed_days": 471,
+      "total_days": 3122,
+      "status": "cancelled",
+      "reason": "Retained an isolated run of the previous report implementation and switched the full verification to the corrected reporting code."
+    }
   }
 }
