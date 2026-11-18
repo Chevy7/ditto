@@ -7,6 +7,7 @@ from datetime import date
 import polars as pl
 import pytest
 from ditto_data.services.market_status import (
+    StockExecutionCoverage,
     reconcile_bse_status_events,
     stock_execution_bars,
     stock_quote_history,
@@ -187,7 +188,7 @@ def test_lookback_rows_tolerate_missing_limits_before_required_from() -> None:
         _bars([(iid, warmup, 8.0), (iid, trading, 9.0)]),
         _status([(iid, warmup, False, ""), (iid, trading, False, "")]),
         _limits([(iid, trading)]),
-        limits_required_from="2014-01-01",
+        coverage=StockExecutionCoverage(limits_required_from="2014-01-01"),
     )
     assert result["close"].to_list() == [8.0, 9.0]
     assert result.filter(pl.col("trade_date") == warmup)["limit_up"].to_list() == [None]
@@ -202,7 +203,7 @@ def test_trading_window_missing_limits_still_fails_closed() -> None:
             _bars([(iid, warmup, 8.0), (iid, trading, 9.0)]),
             _status([(iid, warmup, False, ""), (iid, trading, False, "")]),
             _limits([(iid, warmup)]),
-            limits_required_from="2014-01-01",
+            coverage=StockExecutionCoverage(limits_required_from="2014-01-01"),
         )
 
 
@@ -224,7 +225,9 @@ def test_pre_listing_rows_exempt_from_status_and_limit_checks() -> None:
         _bars([(iid, neeq, 5.0), (iid, listed, 6.0)]),
         _status([(iid, listed, False, "")]),
         _limits([(iid, listed)]),
-        list_dates=_list_dates([(iid, date(2022, 10, 28))]),
+        coverage=StockExecutionCoverage(
+            list_dates=_list_dates([(iid, date(2022, 10, 28))])
+        ),
     )
     assert result["close"].to_list() == [5.0, 6.0]
     assert result.filter(pl.col("trade_date") == neeq)["limit_up"].to_list() == [None]
@@ -239,7 +242,9 @@ def test_post_listing_missing_status_still_fails_closed() -> None:
             _bars([(iid, pre, 5.0), (iid, listed, 6.0)]),
             _status([(iid, pre, False, "")]),
             _limits([(iid, pre), (iid, listed)]),
-            list_dates=_list_dates([(iid, date(2022, 10, 28))]),
+            coverage=StockExecutionCoverage(
+                list_dates=_list_dates([(iid, date(2022, 10, 28))])
+            ),
         )
 
 
@@ -260,7 +265,7 @@ def test_pre_listing_suspended_without_anchor_exempted_paired_with_probe() -> No
         _bars([(iid, neeq, 5.0), (iid, listed, 6.0)]),
         _status([(iid, neeq, True, ""), (iid, listed, False, "")]),
         _limits([(iid, listed)]),
-        list_dates=_list_dates([(iid, listed)]),
+        coverage=StockExecutionCoverage(list_dates=_list_dates([(iid, listed)])),
     )
     assert result.sort("trade_date")["close"].to_list() == [5.0, 6.0]
 
@@ -277,9 +282,11 @@ def test_declared_status_gap_synthesizes_non_suspended_with_marker() -> None:
         _bars([(iid, gap_day, 5.0), (iid, covered, 6.0)]),
         _status([(iid, covered, False, "")]),
         _limits([(iid, gap_day), (iid, covered)]),
-        list_dates=_list_dates([(iid, date(2021, 11, 15))]),
-        limits_required_from="2022-01-01",
-        status_coverage=coverage,
+        coverage=StockExecutionCoverage(
+            list_dates=_list_dates([(iid, date(2021, 11, 15))]),
+            limits_required_from="2022-01-01",
+            status_coverage=coverage,
+        ),
     )
     gap_row = result.filter(pl.col("trade_date") == gap_day)
     assert gap_row["is_suspended"].to_list() == [False]
@@ -297,10 +304,12 @@ def test_status_gap_outside_declared_coverage_still_fails() -> None:
             _bars([(iid, date(2023, 6, 2), 6.0)]),
             _status([(iid, date(2023, 6, 1), False, "")]),
             _limits([(iid, date(2023, 6, 2))]),
-            list_dates=_list_dates([(iid, date(2021, 11, 15))]),
-            status_coverage=pl.DataFrame(
-                {"instrument_id": [iid], "coverage_from": ["2023-06-01"]},
-                schema={"instrument_id": pl.Int64, "coverage_from": pl.String},
+            coverage=StockExecutionCoverage(
+                list_dates=_list_dates([(iid, date(2021, 11, 15))]),
+                status_coverage=pl.DataFrame(
+                    {"instrument_id": [iid], "coverage_from": ["2023-06-01"]},
+                    schema={"instrument_id": pl.Int64, "coverage_from": pl.String},
+                ),
             ),
         )
 
@@ -325,7 +334,7 @@ def test_registration_ipo_band_tolerates_missing_limits() -> None:
         _bars([(iid, ipo, 30.0), (iid, settled, 33.0)]),
         _status([(iid, ipo, False, ""), (iid, settled, False, "")]),
         _limits([(iid, settled)]),
-        list_dates=list_dates,
+        coverage=StockExecutionCoverage(list_dates=list_dates),
     )
     ipo_row = result.filter(pl.col("trade_date") == ipo)
     assert ipo_row["limit_up"].to_list() == [None]
@@ -352,7 +361,7 @@ def test_limits_required_after_ipo_band() -> None:
             _bars([(iid, after_band, 33.0)]),
             _status([(iid, after_band, False, "")]),
             _limits([]).clear(),
-            list_dates=list_dates,
+            coverage=StockExecutionCoverage(list_dates=list_dates),
         )
 
 

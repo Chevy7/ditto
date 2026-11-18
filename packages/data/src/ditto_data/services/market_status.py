@@ -1,5 +1,7 @@
 """Join dated stock facts and retain explicit, non-trading suspension marks."""
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
 
 import polars as pl
@@ -126,15 +128,36 @@ def stock_quote_history(bars: pl.LazyFrame, status: pl.LazyFrame) -> pl.LazyFram
     return bars.join(placeholders, on=keys, how="anti")
 
 
+def issuer_valuation_mark() -> pl.Expr:
+    """Identify non-trading marks backed by an issuer suspension disclosure."""
+    return (
+        pl.col("is_valuation_only")
+        & pl.col("is_suspended")
+        & pl.col("status_source_snapshot_id").str.starts_with(
+            "cninfo:issuer-disclosure:sha256:"
+        )
+        & (pl.col("volume") == 0)
+        & (pl.col("amount") == 0)
+    ).fill_null(False)
+
+
+@dataclass(frozen=True)
+class StockExecutionCoverage:
+    """Frozen listing dates, status coverage rulings and the active limits window."""
+
+    limits_required_from: str | None = None
+    list_dates: pl.DataFrame | None = None
+    status_coverage: pl.DataFrame | None = None
+
+
 def stock_execution_bars(
     bars: pl.DataFrame,
     status: pl.DataFrame,
     limits: pl.DataFrame,
     *,
     valuation_history: pl.DataFrame | None = None,
-    limits_required_from: str | None = None,
-    list_dates: pl.DataFrame | None = None,
-    status_coverage: pl.DataFrame | None = None,
+    coverage: StockExecutionCoverage = StockExecutionCoverage(),
+    on_unanchored: Callable[[pl.DataFrame], None] | None = None,
 ) -> pl.DataFrame:
     """
     Carry only a verified past close for a confirmed full-day suspension.
@@ -187,7 +210,7 @@ def stock_execution_bars(
         status.filter(pl.col("is_suspended")).join(
             bars.select(keys), on=keys, how="anti"
         ),
-        list_dates,
+        coverage.list_dates,
     )
     if not missing.is_empty():
         # 票 local-040：suspended ∧ 当日无 bar 一律按事实全天停牌估值。
@@ -196,12 +219,6 @@ def stock_execution_bars(
         # 判据；「当日无 bar」本身即全天无成交的最强事实。无前值（上市首日
         # 等）由下方 prior-suspension valuation 校验 fail-closed 兜底；bar
         # 缺口冒充全天停牌的静默风险由全池横扫探针监控（票面复扫要求）。
-        if quotes.height == 0:
-            # 零行报价帧（连列都可能没有）：全部停牌格无锚，先于 asof 的
-            # 列引用以命名错误落地（ServiceBacked 空窗形态）。
-            raise ValueError(
-                "missing prior suspension valuation: " + str(_locations(missing))
-            )
         marks = (
             missing.select(keys)
             .sort("trade_date")
@@ -222,9 +239,13 @@ def stock_execution_bars(
             | pl.col("source_snapshot_id").is_null()
         )
         if not invalid.is_empty():
-            raise ValueError(
-                "missing prior suspension valuation: " + str(_locations(invalid))
-            )
+            if on_unanchored is None:
+                raise ValueError(
+                    "missing prior suspension valuation: " + str(_locations(invalid))
+                )
+            missing_keys = invalid.select(keys)
+            on_unanchored(missing_keys)
+            marks = marks.join(missing_keys, on=keys, how="anti")
         marks = marks.with_columns(
             *[
                 pl.col("close").alias(column)
@@ -271,22 +292,15 @@ def stock_execution_bars(
         how="left",
         validate="1:1",
     )
-    joined = _fill_declared_status_gaps(joined, status_coverage)
-    joined = _with_pre_listing(joined, list_dates)
-    issuer_mark = (
-        pl.col("is_valuation_only")
-        & pl.col("is_suspended")
-        & pl.col("status_source_snapshot_id").str.starts_with(
-            "cninfo:issuer-disclosure:sha256:"
-        )
-    ).fill_null(False)
+    joined = _fill_declared_status_gaps(joined, coverage.status_coverage)
+    joined = _with_pre_listing(joined, coverage.list_dates)
     unknown = joined.filter(
         ~pl.col("_pre_listing")
         & (
             pl.col("is_suspended").is_null()
             | pl.col("status_source_snapshot_id").is_null()
             | (
-                ~issuer_mark
+                ~issuer_valuation_mark()
                 & pl.any_horizontal(pl.col("is_st", "list_status").is_null())
             )
         )
@@ -295,7 +309,7 @@ def stock_execution_bars(
         raise ValueError(f"unknown stock status: {_locations(unknown)}")
     invalid_limits = joined.filter(
         ~pl.col("_pre_listing")
-        & _limit_required_scope(limits_required_from)
+        & _limit_required_scope(coverage.limits_required_from)
         # 票 local-043：注册制新股前 5 交易日无涨跌幅——该段缺 limit 行
         # 是制度事实（源端可不发行），null 不拒单是 precheck 既有正确行为。
         & (

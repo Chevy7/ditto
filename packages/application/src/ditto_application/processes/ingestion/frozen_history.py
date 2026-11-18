@@ -54,6 +54,7 @@ from ditto_data.services.issuer_suspensions import (
 )
 from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_status import (
+    StockExecutionCoverage,
     effective_list_bound,
     reconcile_bse_status_events,
     stock_execution_bars,
@@ -2864,6 +2865,17 @@ class FrozenHistoryProvider:
             for column in ("limit_up", "limit_down")
         )
 
+    def _record_unanchored_marks(self, missing: pl.DataFrame) -> None:
+        start = self.execution_required_from
+        if (
+            start is None
+            or missing.filter(pl.col("trade_date") < date.fromisoformat(start)).height
+        ):
+            raise AppBuilderError(
+                "missing prior suspension valuation: " + missing.head(5).write_json()
+            )
+        self._record_execution_gaps(missing, "missing_valuation_anchor")
+
     def _record_execution_gaps(self, frame: pl.DataFrame, reason: str) -> None:
         """Record the observed absence separately from prices, fills and halt facts."""
         keys = ["instrument_id", "trade_date"]
@@ -2913,6 +2925,7 @@ class FrozenHistoryProvider:
                 "missing_quote",
                 "missing_quote_factor",
                 "missing_valuation_factor",
+                "missing_valuation_anchor",
             }:
                 winners = set(rows["source_snapshot_id"].unique())
                 for snapshot in snapshots:
@@ -3168,9 +3181,14 @@ class FrozenHistoryProvider:
                     .collect(),
                     self._range("stock_limit", query),
                     valuation_history=valuation_history,
-                    limits_required_from=self.execution_required_from,
-                    list_dates=self._roster_list_dates(),
-                    status_coverage=self._status_coverage_frame(),
+                    coverage=StockExecutionCoverage(
+                        limits_required_from=self.execution_required_from,
+                        list_dates=self._roster_list_dates(),
+                        status_coverage=self._status_coverage_frame(),
+                    ),
+                    on_unanchored=self._record_unanchored_marks
+                    if self.isolate_active_gaps
+                    else None,
                 )
                 bars = cash_adjusted_suspension_marks(
                     bars,

@@ -7,7 +7,10 @@ from decimal import Decimal
 from functools import cache
 
 import polars as pl
-from ditto_data.services.market_status import effective_list_bound
+from ditto_data.services.market_status import (
+    effective_list_bound,
+    issuer_valuation_mark,
+)
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.reality.ordinary_equity import (
     CashEquityListing,
@@ -60,11 +63,22 @@ def build_ordinary_rules(
     )
     if frozen is None and metadata is None:
         raise AppBuilderError("instrument definitions are required")
+    observed_status = pl.lit(True)
+    mark_columns = {
+        "is_valuation_only",
+        "is_suspended",
+        "status_source_snapshot_id",
+        "volume",
+        "amount",
+    }
+    if stock_status is not None and mark_columns.issubset(stock_status.columns):
+        observed_status = ~(pl.col("is_st").is_null() & issuer_valuation_mark())
     status_by_id = (
-        stock_status.select(
-            "instrument_id", pl.col("trade_date").cast(pl.String), "is_st"
-        )
+        stock_status.lazy()
+        .filter(observed_status)
+        .select("instrument_id", pl.col("trade_date").cast(pl.String), "is_st")
         .filter(pl.col("trade_date").is_between(pl.lit(start), pl.lit(end)))
+        .collect()
         .partition_by("instrument_id", as_dict=True)
         if stock_status is not None
         else {}

@@ -1985,14 +1985,13 @@ def test_issuer_halt_without_vendor_status_marks_only_the_requested_window():
             "vendor_status_snapshot_id": pl.Series([None, None], dtype=pl.String),
         }
     )
-    mark = provider.get_bars(
-        BarQuery(
-            instruments=("000001.SZ",),
-            start="2014-10-14",
-            end="2014-10-14",
-            with_execution_state=True,
-        )
+    query = BarQuery(
+        instruments=("000001.SZ",),
+        start="2014-10-14",
+        end="2014-10-14",
+        with_execution_state=True,
     )
+    mark = provider.get_bars(query)
     assert mark.select(
         "trade_date",
         "valuation_date",
@@ -2005,6 +2004,56 @@ def test_issuer_halt_without_vendor_status_marks_only_the_requested_window():
         "status_source_snapshot_id",
     ).rows() == [
         (days[0], date(2014, 10, 13), True, True, None, None, 0.0, 0.0, source)
+    ]
+
+    from ditto_application.processes.ingestion.ordinary_market import (
+        HistoricalRuleInputs,
+        build_ordinary_rules,
+    )
+
+    roster = [
+        {
+            "source_ticker": "000001.SZ",
+            "ticker": "000001",
+            "instrument_id": int(_IID),
+            "list_date": "1991-04-03",
+            "exchange": "SZSE",
+            "asset_class": "stock",
+        }
+    ]
+    rules = build_ordinary_rules(
+        None,
+        [int(_IID)],
+        asset_class="stock",
+        commission_rate=0,
+        period=(query.start, query.end),
+        historical_inputs=HistoricalRuleInputs(
+            roster,
+            [
+                "2014-09-30",
+                "2014-10-08",
+                "2014-10-09",
+                "2014-10-10",
+                "2014-10-13",
+                query.start,
+            ],
+            mark,
+        ),
+    )
+    assert _IID in rules.get_rules(query.start, [_IID])
+    provider._frames["stock_daily"] = provider._frame_view("stock_daily").filter(
+        pl.col("trade_date") > days[0]
+    )
+    with pytest.raises(AppBuilderError, match="missing prior suspension valuation"):
+        provider.get_bars(query)
+    provider.roster = roster
+    provider.isolate_active_gaps = True
+    provider.execution_required_from = query.start
+    assert provider.get_bars(query).is_empty()
+    gaps = provider.execution_gaps()
+    assert gaps is not None
+    assert gaps.select("instrument_id", "trade_date", "execution_gap").rows() == [
+        (int(_IID), days[0], "missing_valuation_anchor")
     ]
 
 
