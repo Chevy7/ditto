@@ -665,3 +665,35 @@ def test_daily_audit_prefix_preserves_exact_signed_zero_account_hashes():
     assert [a.state_hash for _, a in restored.daily_snapshots] == [
         a.state_hash for _, a in source.daily_snapshots
     ]
+
+    import orjson
+    from ditto_backtest._checkpoint_validation import is_canonical_audit_state_json
+
+    incomplete = orjson.loads(source.to_json())
+    del incomplete["daily_snapshots"][0]["account"]["dividends"]["events"][0][
+        "pay_date"
+    ]
+    encoded = orjson.dumps(incomplete, option=orjson.OPT_SORT_KEYS).decode()
+    assert not is_canonical_audit_state_json(encoded)
+    with pytest.raises(ValueError, match="pay_date"):
+        ExecutionAuditStateSnapshot.from_canonical_json(encoded)
+
+
+@pytest.mark.parametrize("day", ["2020-06-03", "2020-06-02", "20200604"])
+def test_checkpoint_requires_canonical_increasing_account_dates(day):
+    import orjson
+
+    collector = ExecutionAuditCollector()
+    view = Account(cash=CashBook(1000, 1000, 0)).get_view()
+    collector.record_account_view("2020-06-03", view)
+    collector.record_account_view("2020-06-04", view)
+    raw = collector.snapshot_state().to_payload()
+    payload = orjson.loads(orjson.dumps(raw))
+    payload["daily_snapshots"][1]["trade_date"] = day
+    encoded = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS).decode()
+    for check in (
+        ExecutionAuditStateSnapshot.verify_canonical_json,
+        ExecutionAuditStateSnapshot.from_canonical_json,
+    ):
+        with pytest.raises(ValueError, match="account date"):
+            check(encoded)

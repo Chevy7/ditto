@@ -522,9 +522,13 @@ def _daily_snapshots_from_payload(
     previous: tuple[Distribution, ...] = ()
     known: dict[str, Distribution] = {}
     prior_book: DividendBook | None = None
+    previous_day = ""
     for raw in payload_sequence(data, "daily_snapshots"):
         row = payload_mapping(raw)
         day, account = _daily_snapshot_from_payload(row)
+        if day <= previous_day or date.fromisoformat(day).isoformat() != day:
+            raise ValueError("account dates must be canonical and strictly increasing")
+        previous_day = day
         events = account.dividends.events
         if "event_insertions" in row:
             indices = payload_sequence(row, "event_insertions")

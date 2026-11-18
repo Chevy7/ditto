@@ -22,6 +22,7 @@ from ditto_backtest._checkpoint_codec import (
     payload_float,
     payload_int,
     payload_mapping,
+    payload_required,
     payload_sequence,
     payload_str,
 )
@@ -55,7 +56,7 @@ def _event(payload: object) -> Distribution:
         record_date=date.fromisoformat(payload_str(row, "record_date")),
         ex_date=date.fromisoformat(payload_str(row, "ex_date")),
         pay_date=date.fromisoformat(payload_str(row, "pay_date"))
-        if row["pay_date"] is not None
+        if payload_required(row, "pay_date") is not None
         else None,
         gross_per_share=payload_float(row, "gross_per_share"),
         announcement_date=date.fromisoformat(payload_str(row, "announcement_date")),
@@ -63,7 +64,7 @@ def _event(payload: object) -> Distribution:
         source_ticker=payload_str(row, "source_ticker"),
         share_ratio=payload_float(row, "share_ratio"),
         listing_date=date.fromisoformat(payload_str(row, "listing_date"))
-        if row["listing_date"] is not None
+        if payload_required(row, "listing_date") is not None
         else None,
         taxable_share_income=payload_float(row, "taxable_share_income"),
         share_tax_basis=payload_str(row, "share_tax_basis"),
@@ -117,19 +118,19 @@ def dividend_from_payload(payload: object) -> DividendBook:
                 date.fromisoformat(payload_str(row, "acquired")),
                 payload_int(row, "quantity"),
                 date.fromisoformat(payload_str(row, "available_from"))
-                if row["available_from"] is not None
+                if payload_required(row, "available_from") is not None
                 else None,
             )
         )
     rights: list[DividendRight] = []
     for item in payload_sequence(data, "rights"):
         row = payload_mapping(item)
-        accrued, paid = row["accrued"], row["paid"]
+        accrued, paid = payload_required(row, "accrued"), payload_required(row, "paid")
         if type(accrued) is not bool or type(paid) is not bool:
             raise ValueError("invalid dividend state flags")
         rights.append(
             DividendRight(
-                _event(row["event"]),
+                _event(payload_required(row, "event")),
                 date.fromisoformat(payload_str(row, "acquired")),
                 payload_int(row, "quantity"),
                 payload_int(row, "remaining"),
