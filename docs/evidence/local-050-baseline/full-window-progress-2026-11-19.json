@@ -1127,5 +1127,102 @@
       "other_verified_cash_leg_preserved": true
     },
     "full_window_status": "rebuild and replay pending; do not reuse the former account checkpoint after distribution corrections"
+  },
+  "ordinary_nonholder_replay": {
+    "code": "82cc9a2701cdef0a0a47f8ed9173718a82b8e155",
+    "version": "2e0fd4141af193a21571abd8700ce07bfbb13ba79f8818cc4978b03e3b5dd2aa",
+    "build_seconds": 399.0709971250035,
+    "build_sampled_physical_peak_bytes": 3906958720,
+    "duckdb": "v1.5.4 (Variegata) 08e34c447b",
+    "polars": "1.43.2",
+    "tables": 14,
+    "rows": 67254877,
+    "files": 162,
+    "compared_rows": 564426,
+    "reviewed_events": 30,
+    "reviewed_ex_dates_with_execution_rows": 30,
+    "reviewed_ex_dates_still_isolated": 0,
+    "gap_counts": {
+      "version": "2e0fd4141af193a21571abd8700ce07bfbb13ba79f8818cc4978b03e3b5dd2aa",
+      "canonical_gaps": {
+        "invalid_quote": 2,
+        "missing_valuation_factor": 312,
+        "unverified_corporate_action": 7223,
+        "unverified_price_limit": 510
+      },
+      "ordinary_gaps_after_verified_precision": {
+        "invalid_quote": 2,
+        "missing_valuation_factor": 312,
+        "unverified_corporate_action": 2163,
+        "unverified_price_limit": 510
+      },
+      "precision_days": 5060,
+      "precision_with_limit_conflict": 0,
+      "gaps_associated_with_normal_period": {
+        "invalid_quote": 2,
+        "missing_valuation_factor": 312,
+        "unverified_corporate_action": 2163,
+        "unverified_price_limit": 510
+      }
+    },
+    "zhongtian": {
+      "run": "full-market-050-2db0840209d5",
+      "source": "snapshot:tushare:dividend:sha256:cc5bd4530db6ad6ec46bf678e5b3eb71d0aa1ccd381f0d77683168b9b5328384",
+      "entry": {
+        "acquired": "",
+        "amount": 0.0,
+        "day": "2015-04-01",
+        "event_id": "1005622:2015-03-31",
+        "kind": "share_credit",
+        "quantity": 2815
+      }
+    },
+    "zhongyin": {
+      "version": "2e0fd4141af193a21571abd8700ce07bfbb13ba79f8818cc4978b03e3b5dd2aa",
+      "run": "full-market-050-2db0840209d5",
+      "completed_days": 1460,
+      "day": "2019-12-25",
+      "nav": 169131.27403543593,
+      "fills": 18823,
+      "position_at_close": {
+        "available_quantity": 3668,
+        "average_cost": 2.20741468459152,
+        "instrument_id": 1005684,
+        "market_value": 8354.880000000001,
+        "quantity": 3868,
+        "realized_pnl": 7.029999999999987,
+        "total_fees": 23.879325,
+        "unrealized_pnl": -183.39999999999844
+      },
+      "dividend_registration": [],
+      "share_or_cash_entries": [],
+      "issuer": "cninfo:issuer-disclosure:sha256:3c1c9839c8cb57452f16e1d77d87db482752375a00c1e677624a2c4b79f58eed",
+      "quote": {
+        "instrument_id": 1005684,
+        "trade_date": "2019-12-25",
+        "source_snapshot_id": "snapshot:tushare:stock_daily:sha256:66e778d12c785e8f4b424970b9cc3e1e185716dd1f975408e0961ae99150ece9",
+        "close": 2.16,
+        "volume": 19180900.0,
+        "adj_factor": 16.841
+      }
+    },
+    "zhongyin_actual_fills_on_ex_date": [
+      {
+        "correlation_id": null,
+        "cumulative_quantity": 200,
+        "direction": "buy",
+        "event_time": "2019-12-25T15:00:00+00:00",
+        "fee": 5.00864,
+        "fill_id": "fill-18821",
+        "fill_price": 2.16,
+        "filled_quantity": 200,
+        "instrument_id": 1005684,
+        "leaves_quantity": 0,
+        "order_id": "plan-order-24782",
+        "slippage": 0.0
+      }
+    ],
+    "targeted_tests": 155,
+    "window_completed": false
   }
 }
