@@ -48,6 +48,7 @@ def _source_revision() -> str:
         ":(glob)packages/*/src/**",
         "apps/backend/src",
         "scripts/evidence/canonical_run_baseline.py",
+        "scripts/evidence/canonical_read_baseline.py",
         "tooling/release/environment_identity.py",
         "uv.lock",
         ".python-version",
