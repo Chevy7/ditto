@@ -51,3 +51,37 @@ def test_issuer_suspension_is_scoped_to_known_missing_warmup_dates():
     ]
     assert select(iid + 1, receipt).is_empty()
     assert select(iid, datetime(2026, 11, 17, tzinfo=UTC)).is_empty()
+
+
+@pytest.mark.pit
+def test_active_issuer_status_requires_missing_quote_and_dated_vendor_identity():
+    from ditto_data.services.issuer_suspensions import reviewed_issuer_halts
+
+    days = [date(2017, 5, 4), date(2017, 5, 5), date(2018, 7, 26), date(2018, 8, 24)]
+    ticker, iid = "000629.SZ", 1000178
+    status = pl.DataFrame(
+        {
+            "instrument_id": [iid] * 4,
+            "trade_date": days,
+            "source_ticker": [ticker] * 4,
+            "is_suspended": [False] * 4,
+            "is_st": [True] * 4,
+            "list_status": ["L"] * 4,
+            "source_snapshot_id": ["vendor:receipt"] * 4,
+        }
+    )
+    quotes = status.select("instrument_id", "trade_date").slice(1, 1)
+    cutoff = datetime(2026, 11, 19, tzinfo=UTC)
+
+    def select(source_id, at):
+        return reviewed_issuer_halts(
+            status.lazy(), quotes.lazy(), {ticker: source_id}, frozen_at=at
+        )
+
+    got = select(iid, cutoff)
+    assert got["trade_date"].to_list() == [days[2]]
+    assert got["vendor_status_snapshot_id"].item() == "vendor:receipt"
+    assert got["knowledge_date"].item() == days[0]
+    assert got["notice_sha256"].item() in got["source_snapshot_id"].item()
+    assert select(iid + 1, cutoff).is_empty()
+    assert select(iid, datetime(2026, 11, 17, tzinfo=UTC)).is_empty()

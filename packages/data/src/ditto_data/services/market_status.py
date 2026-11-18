@@ -243,6 +243,11 @@ def stock_execution_bars(
             "list_status",
             pl.col("source_snapshot_id").alias("status_source_snapshot_id"),
             *(
+                ["vendor_status_snapshot_id"]
+                if "vendor_status_snapshot_id" in status.columns
+                else []
+            ),
+            *(
                 [
                     "suspension_alias_ticker",
                     "risk_warning_alias_ticker",

@@ -40,6 +40,7 @@ from ditto_data.services.cash_dividends import (
     cash_adjusted_suspension_marks,
     implemented_cash_dividends,
 )
+from ditto_data.services.issuer_suspensions import reviewed_issuer_halts
 from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_status import (
     effective_list_bound,
@@ -556,6 +557,12 @@ class FrozenHistoryProvider:
                 "本发布的纯 A 股范围排除九号公司 689009.SH 这 1 只存托凭证。"
                 + "2020-10-29 上市。原始行情及成员依据保留。"
                 + "来源为上交所 2020 年第 189 号存托凭证公告。详见 scope_exclusions。",
+            )
+        if "issuer_suspensions" in frames:
+            limitations += (
+                "部分停牌日采用当时已披露的发行人公告。报价缺失及供应商状态与公告的冲突"
+                + "按证券和日期保存在 issuer_suspensions。"
+                + "持仓估值另核原始报价、原生复权和公司行为。",
             )
         if "warmup_suspensions" in frames:
             limitations += (
@@ -1153,6 +1160,15 @@ class FrozenHistoryProvider:
             else quotes
         )
 
+        disclosures = reviewed_issuer_halts(
+            self._frame_view("stock_status"),
+            self._frame_view("stock_daily"),
+            self._ticker_ids,
+            frozen_at=self.frozen_at,
+        )
+        if disclosures.height:
+            self._record_issuer_halts("issuer_suspensions", disclosures)
+
     def _freeze_classification(self, request: HistoryFreezeRequest) -> pl.DataFrame:
         """Keep first-level SW observations, including each known interval revision."""
         scope = {**request.ticker_ids, **(request.alias_ticker_ids or {})}
@@ -1220,7 +1236,7 @@ class FrozenHistoryProvider:
     def _freeze_suspension_anchors(self, start: str) -> None:
         """Retain a past quote for halts already in progress at the warmup start."""
         missing = (
-            self._frame_view("stock_status")
+            self._stock_execution_status(self._frame_view("stock_status"))
             .filter(pl.col("is_suspended"), self._before_exit("stock"))
             .join(
                 self._frame_view("stock_daily")
@@ -1906,27 +1922,56 @@ class FrozenHistoryProvider:
             )
             if disclosures.height:
                 missing = missing.join(disclosures.select(keys), on=keys, how="anti")
-                self._frames["warmup_suspensions"] = disclosures
-                self.sources.extend(
-                    disclosures.select(
-                        pl.col("source_snapshot_id").alias("snapshot_id"),
-                        pl.lit("warmup_suspensions").alias("dataset"),
-                        pl.lit("cninfo:issuer-disclosure").alias("source"),
-                        pl.col("notice_sha256").alias("checksum"),
-                        "notice_url",
-                        pl.col("knowledge_date").cast(pl.String),
-                        "observed_at",
-                        pl.col("observed_at").alias("received_at"),
-                        pl.lit(True).alias("verified"),
-                    )
-                    .unique()
-                    .to_dicts()
-                )
+                self._record_issuer_halts("warmup_suspensions", disclosures)
         if missing.height:
             raise AppBuilderError(
                 "canonical publication lacks required quotes: "
                 + missing.head(5).write_json()
             )
+
+    def _record_issuer_halts(self, dataset: str, disclosures: pl.DataFrame) -> None:
+        self._frames[dataset] = disclosures
+        published = {row["snapshot_id"] for row in self.sources}
+        self.sources.extend(
+            row
+            for row in disclosures.select(
+                pl.col("source_snapshot_id").alias("snapshot_id"),
+                pl.lit(dataset).alias("dataset"),
+                pl.lit("cninfo:issuer-disclosure").alias("source"),
+                pl.col("notice_sha256").alias("checksum"),
+                "notice_url",
+                pl.col("knowledge_date").cast(pl.String),
+                "observed_at",
+                pl.col("observed_at").alias("received_at"),
+                pl.lit(True).alias("verified"),
+            )
+            .unique()
+            .to_dicts()
+            if row["snapshot_id"] not in published
+        )
+
+    def _stock_execution_status(self, native: pl.LazyFrame) -> pl.LazyFrame:
+        if "issuer_suspensions" not in self._frames:
+            return native
+        keys = ["instrument_id", "trade_date"]
+        rulings = self._frame_view("issuer_suspensions").select(
+            *keys,
+            "vendor_status_snapshot_id",
+            pl.col("source_snapshot_id").alias("_issuer_source"),
+        )
+        return (
+            native.join(rulings, on=keys, how="left", validate="1:1")
+            .with_columns(
+                pl.when(pl.col("_issuer_source").is_not_null())
+                .then(True)
+                .otherwise(pl.col("is_suspended"))
+                .alias("is_suspended"),
+                pl.coalesce("_issuer_source", "source_snapshot_id").alias(
+                    "source_snapshot_id"
+                ),
+            )
+            .drop("_issuer_source")
+        )
 
     def get_bars(self, query: BarQuery) -> pl.DataFrame:
         """Use source availability anchors with the unchanged causal history gate."""
@@ -2006,9 +2051,11 @@ class FrozenHistoryProvider:
                 self._reject_post_exit_quotes(valuation_history, asset_class="stock")
                 bars = stock_execution_bars(
                     bars,
-                    self._range("stock_status", query).filter(
-                        self._before_exit("stock")
-                    ),
+                    self._stock_execution_status(
+                        self._range("stock_status", query).lazy()
+                    )
+                    .filter(self._before_exit("stock"))
+                    .collect(),
                     self._range("stock_limit", query),
                     valuation_history=valuation_history,
                     limits_required_from=self.execution_required_from,

@@ -1,0 +1,83 @@
+"""Retain contemporaneous issuer evidence for active days missing a stock quote."""
+
+from collections.abc import Mapping
+from datetime import date, datetime
+from importlib.resources import files
+from io import BytesIO
+
+import polars as pl
+
+
+def reviewed_issuer_halts(
+    status: pl.LazyFrame,
+    quotes: pl.LazyFrame,
+    tickers: Mapping[str, int],
+    *,
+    frozen_at: datetime,
+) -> pl.DataFrame:
+    """A disclosure can establish a halt. Valuation still needs independent facts."""
+    resource = files("ditto_data.services").joinpath("issuer_suspensions.json")
+    rules = (
+        pl.read_json(BytesIO(resource.read_bytes()))
+        .with_columns(
+            pl.col("knowledge_date", "suspended_from", "end_exclusive").str.to_date()
+        )
+        .filter(
+            pl.col("source_ticker").replace_strict(
+                tickers, default=None, return_dtype=pl.Int64
+            )
+            == pl.col("instrument_id"),
+            pl.col("observed_at").str.to_datetime(time_zone="UTC") <= frozen_at,
+            pl.col("end_notice_observed_at").str.to_datetime(time_zone="UTC")
+            <= frozen_at,
+        )
+    )
+    if rules.is_empty():
+        return pl.DataFrame()
+    keys = ["instrument_id", "trade_date"]
+    ids = rules["instrument_id"].unique().to_list()
+    # The closing notice bounds the retrospective interval. Never expose its
+    # future resumption date to a strategy on a suspended day.
+    return (
+        status.filter(
+            pl.col("instrument_id").is_in(ids),
+            pl.col("trade_date") >= date(2014, 1, 1),
+            ~pl.col("is_suspended"),
+            pl.col("is_st").is_not_null(),
+            pl.col("list_status") == "L",
+            pl.col("source_snapshot_id").str.strip_chars() != "",
+        )
+        .select(
+            *keys,
+            "source_ticker",
+            pl.col("is_suspended").alias("vendor_is_suspended"),
+            pl.col("is_st").alias("vendor_is_st"),
+            pl.col("list_status").alias("vendor_list_status"),
+            pl.col("source_snapshot_id").alias("vendor_status_snapshot_id"),
+        )
+        .join(rules.lazy(), on=["instrument_id", "source_ticker"])
+        .filter(
+            pl.col("trade_date") >= pl.col("suspended_from"),
+            pl.col("trade_date") < pl.col("end_exclusive"),
+            pl.col("knowledge_date") < pl.col("trade_date"),
+        )
+        .join(
+            quotes.filter(pl.col("instrument_id").is_in(ids)).select(keys),
+            on=keys,
+            how="anti",
+        )
+        .drop(
+            "end_exclusive",
+            "end_notice_date",
+            "end_notice_url",
+            "end_notice_sha256",
+            "end_notice_observed_at",
+        )
+        .with_columns(
+            pl.concat_str(
+                pl.lit("cninfo:issuer-disclosure:sha256:"), "notice_sha256"
+            ).alias("source_snapshot_id")
+        )
+        .sort(keys)
+        .collect()
+    )
