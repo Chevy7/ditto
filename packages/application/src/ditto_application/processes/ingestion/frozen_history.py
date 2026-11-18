@@ -1307,6 +1307,7 @@ class FrozenHistoryProvider:
             if isinstance(frame, pl.DataFrame) and frame.is_empty():
                 continue
             parts.append(self._annual_view(frame, year_dir, year))
+            del frame
         if not parts:
             return _no_rows(dataset, start, end, False)
         return _concat_retained(parts)
@@ -1381,37 +1382,69 @@ class FrozenHistoryProvider:
 
     def _normalize_stock_quotes(self, request: HistoryFreezeRequest) -> None:
         """Keep proved no-trade prints out of both history and anchor selection."""
-        try:
-            quotes = stock_quote_history(
-                self._frame_view("stock_daily"), self._frame_view("stock_status")
-            )
-        except ValueError as exc:
-            raise AppBuilderError(str(exc)) from exc
-        conflicts = issuer_quote_conflicts(
-            quotes, self._ticker_ids, frozen_at=self.frozen_at
+        raw = self._frame_view("stock_daily")
+        status = self._frame_view("stock_status")
+        factors = self._frame_view("adj_factor") if self.isolate_active_gaps else None
+        first, last = date.fromisoformat(request.start), date.fromisoformat(request.end)
+        chunks = self._spill_directory(
+            "stock_daily",
+            ((last - first).days + 1) * len(request.ticker_ids),
+            "cleaned-years",
         )
-        if conflicts.height:
-            keys = ["instrument_id", "trade_date"]
+        years = (
+            range(first.year, last.year + 1) if chunks is not None else (first.year,)
+        )
+        parts: list[pl.LazyFrame] = []
+        notices: list[pl.DataFrame] = []
+        for year in years:
+            period = (
+                pl.col("trade_date").is_between(date(year, 1, 1), date(year, 12, 31))
+                if chunks is not None
+                else pl.lit(True)
+            )
+            year_status = status.filter(period)
+            try:
+                quotes = stock_quote_history(raw.filter(period), year_status)
+            except ValueError as exc:
+                raise AppBuilderError(str(exc)) from exc
+            conflicts = issuer_quote_conflicts(
+                quotes, self._ticker_ids, frozen_at=self.frozen_at
+            )
+            if conflicts.height:
+                keys = ["instrument_id", "trade_date"]
+                notices.append(conflicts)
+                quotes = quotes.join(conflicts.lazy().select(keys), on=keys, how="anti")
+            if factors is not None and self.execution_required_from:
+                quotes = self._clean_active_quotes(
+                    quotes,
+                    self.execution_required_from,
+                    factors.filter(period),
+                    year_status,
+                )
+            if chunks is not None:
+                path = chunks / f"{year}.parquet"
+                quotes.sink_parquet(path)
+                parts.append(pl.scan_parquet(path))
+            else:
+                parts.append(quotes)
+        if notices:
             self._record_issuer_halts(
                 "issuer_quote_conflicts",
-                conflicts.with_columns(
+                pl.concat(notices).with_columns(
                     pl.concat_str(
                         pl.lit("cninfo:issuer-disclosure:sha256:"), "notice_sha256"
                     ).alias("source_snapshot_id")
                 ),
             )
-            quotes = quotes.join(conflicts.lazy().select(keys), on=keys, how="anti")
-        if self.isolate_active_gaps and self.execution_required_from:
-            quotes = self._clean_active_quotes(quotes, self.execution_required_from)
-        if isinstance(self._frames["stock_daily"], pl.DataFrame):
-            self._frames["stock_daily"] = quotes.collect()
-        elif self._scratch_root is not None:
-            # Anchor search, valuation and publication share the same cleaned history.
-            cleaned = self._scratch_root / "stock-quotes.parquet"
-            quotes.sink_parquet(cleaned)
-            self._frames["stock_daily"] = pl.scan_parquet(cleaned)
+        cleaned = pl.concat(parts, parallel=False)
+        if isinstance(self._frames["stock_daily"], pl.DataFrame) and chunks is None:
+            self._frames["stock_daily"] = cleaned.collect()
+        elif chunks is None and self._scratch_root is not None:
+            path = self._scratch_root / "stock-quotes.parquet"
+            cleaned.sink_parquet(path)
+            self._frames["stock_daily"] = pl.scan_parquet(path)
         else:
-            self._frames["stock_daily"] = quotes
+            self._frames["stock_daily"] = cleaned
 
         disclosures = reviewed_issuer_halts(
             self._frame_view("calendar").filter(
@@ -1427,7 +1460,13 @@ class FrozenHistoryProvider:
         if disclosures.height:
             self._record_issuer_halts("issuer_suspensions", disclosures)
 
-    def _clean_active_quotes(self, quotes: pl.LazyFrame, start: str) -> pl.LazyFrame:
+    def _clean_active_quotes(
+        self,
+        quotes: pl.LazyFrame,
+        start: str,
+        factors: pl.LazyFrame,
+        status: pl.LazyFrame,
+    ) -> pl.LazyFrame:
         """Isolate invalid prints before selecting valuation anchors."""
         keys = ["instrument_id", "trade_date"]
         active = quotes.filter(pl.col("trade_date") >= date.fromisoformat(start))
@@ -1443,11 +1482,9 @@ class FrozenHistoryProvider:
             pl.col(col).is_null() | ~pl.col(col).is_finite() | (pl.col(col) < 0)
             for col in ("volume", "amount")
         )
-        factors = (
-            self._frame_view("adj_factor")
-            .filter(pl.col("adj_factor").is_finite(), pl.col("adj_factor") > 0)
-            .select(keys)
-        )
+        factors = factors.filter(
+            pl.col("adj_factor").is_finite(), pl.col("adj_factor") > 0
+        ).select(keys)
         rejected = pl.concat(
             [
                 active.filter(invalid | bad_activity).with_columns(
@@ -1460,7 +1497,12 @@ class FrozenHistoryProvider:
         ).collect()
         if rejected.is_empty():
             return quotes
-        self._frames["quarantined_quotes"] = rejected
+        previous = self._frames.get("quarantined_quotes")
+        self._frames["quarantined_quotes"] = (
+            pl.concat([previous.lazy(), rejected.lazy()])
+            if previous is not None
+            else rejected
+        )
         # A verified halt with zero reported activity can still have a sound
         # valuation. An intraday suspension flag alone cannot explain a print
         # with positive volume, even when its price is invalid.
@@ -1468,12 +1510,10 @@ class FrozenHistoryProvider:
             rejected.filter((pl.col("volume") == 0) & (pl.col("amount") == 0))
             .lazy()
             .join(
-                self._frame_view("stock_status")
-                .filter(
+                status.filter(
                     pl.col("is_suspended"),
                     pl.col("source_snapshot_id").str.strip_chars() != "",
-                )
-                .select(keys),
+                ).select(keys),
                 on=keys,
                 how="semi",
             )

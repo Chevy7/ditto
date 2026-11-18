@@ -1403,9 +1403,15 @@ def test_narrowing_history_restores_native_year_schema_and_large_integer(
 
 @pytest.mark.integration
 @pytest.mark.pit
+@pytest.mark.parametrize("annual", [False, True])
 def test_formal_preparation_publishes_issuer_lookback_proof_without_prices(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, annual
 ):
+    if annual:
+        monkeypatch.setattr(
+            "ditto_application.processes.ingestion.frozen_history._SPILL_CELL_THRESHOLD",
+            100,
+        )
     ticker, iid = "000693.SZ", 1005655
     frames = _frames()
     for name, frame in frames.items():
