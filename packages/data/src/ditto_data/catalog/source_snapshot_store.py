@@ -2,23 +2,30 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, cast
 
 import orjson
 from ditto_platform.foundation import SQLiteClient
 
 from ditto_data.catalog.contracts import DataAssetRef
+from ditto_data.catalog.provider_payload import (
+    ProviderPayloadArtifact,
+    ProviderPayloadReader,
+)
 from ditto_data.catalog.source_observation import source_observation_ids
-from ditto_data.catalog.source_snapshot import ProviderSnapshot
+from ditto_data.catalog.source_snapshot import ProviderSnapshot, snapshot_identity
 from ditto_data.storage.base.sqlite_helpers import (
     partition_keys_from_json,
     partition_keys_json,
 )
 
-__all__ = ["SQLiteProviderSnapshotStore"]
+__all__ = ["SQLiteProviderSnapshotStore", "verify_recovery_payloads"]
 
 
 _INSERT_OBSERVATION_EVENT = (
@@ -54,6 +61,47 @@ def _metadata_from_json(value: object) -> tuple[tuple[str, str], ...]:
             "provider snapshot response metadata must contain string pairs"
         )
     return tuple(sorted((str(key), str(item)) for key, item in typed.items()))
+
+
+def verify_recovery_payloads(
+    database: Path, payloads: ProviderPayloadReader, sources: set[str]
+) -> None:
+    """Read the normalized provider objects named by current publications."""
+    required = [
+        sid for sid in sources if sid.startswith("snapshot:") and ":sha256:" in sid
+    ]
+    if not required:
+        return
+    with closing(
+        sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+    ) as con:
+        con.row_factory = sqlite3.Row
+        for sid in sorted(required):
+            row = con.execute(
+                "SELECT * FROM provider_snapshots WHERE snapshot_id=?", (sid,)
+            ).fetchone()
+            if row is None or not row["payload_retained"] or not row["payload_uri"]:
+                raise ValueError(f"missing retained provider payload: {sid}")
+            identity = snapshot_identity(
+                row["dataset_id"],
+                row["source"],
+                row["request_start"],
+                row["request_end"],
+                row["schema_version"],
+                row["checksum"],
+            )
+            if identity != sid:
+                raise ValueError(f"invalid provider snapshot identity: {sid}")
+            payloads.read_payload(
+                ProviderPayloadArtifact(
+                    dataset_id=row["dataset_id"],
+                    source=row["source"],
+                    checksum=row["checksum"],
+                    row_count=row["row_count"],
+                    uri=row["payload_uri"],
+                    schema_fingerprint=row["schema_fingerprint"],
+                )
+            )
 
 
 class SQLiteProviderSnapshotStore:

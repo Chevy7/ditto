@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -708,3 +709,55 @@ def test_orphan_preview_preserves_uninitialized_backup(tmp_path):
     assert CanonicalDataService(source / "canonical").prune_orphans() == ()
     assert not (source / "canonical").exists()
     backup_workstation_state(data_root=source, backup_dir=tmp_path / "backup")
+
+
+def test_backup_requires_the_current_versions_registered_provider_payload(tmp_path):
+    import polars as pl
+    from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
+    from ditto_data.catalog.source_snapshot import snapshot_identity
+    from ditto_data.services.canonical_data import CanonicalDataService
+    from packages.data.tests.integration.test_canonical_publication import (
+        _dataset,
+        _inputs,
+    )
+
+    source = tmp_path / "source"
+    data = _dataset()
+    payload = FilesystemProviderPayloadStore(source).retain_payload(
+        dataset_id="stock_daily", source="tushare", payload=data.frame.lazy().collect()
+    )
+    day = "2026-01-05"
+    fields = ("stock_daily", "tushare", day, day, "v1", payload.checksum)
+    identity = snapshot_identity(*fields)
+    database = source / "metadata" / "metadata.sqlite"
+    database.parent.mkdir(parents=True)
+    with sqlite3.connect(database) as con:
+        con.execute(
+            "CREATE TABLE provider_snapshots(snapshot_id, dataset_id, source, "
+            "request_start, request_end, schema_version, checksum, row_count, "
+            "payload_uri, schema_fingerprint, payload_retained)"
+        )
+        con.execute(
+            "INSERT INTO provider_snapshots VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                identity,
+                *fields,
+                payload.row_count,
+                payload.uri,
+                payload.schema_fingerprint,
+                1,
+            ),
+        )
+    data = replace(
+        data,
+        frame=data.frame.with_columns(pl.lit(identity).alias("source_snapshot_id")),
+    )
+    CanonicalDataService(source / "canonical").publish(
+        {"stock_daily": data},
+        _inputs().model_copy(update={"source_observations": (identity,)}),
+    )
+    backup_workstation_state(data_root=source, backup_dir=tmp_path / "complete")
+    (source / payload.uri).unlink()
+    with pytest.raises(RecipeError, match="payload"):
+        backup_workstation_state(data_root=source, backup_dir=tmp_path / "incomplete")
+    assert not (tmp_path / "incomplete").exists()

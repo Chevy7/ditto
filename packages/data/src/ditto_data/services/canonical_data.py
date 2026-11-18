@@ -632,7 +632,9 @@ class CanonicalDataService:
                     _sync_directory(path.parent)
             return names
 
-    def inspect_current(self) -> dict[str, str]:
+    def inspect_current(
+        self, *, verify_sources: Callable[[set[str]], None] | None = None
+    ) -> dict[str, str]:
         """Verify registered inputs, including versions bound by active runs."""
         with self._reader() as connection:
             rows = connection.execute(
@@ -649,10 +651,19 @@ class CanonicalDataService:
             current
         ):
             raise ValueError("canonical registered scope lacks its current pointer")
-        for scope, version_id in current.items():
-            manifest = manifests[version_id]
-            if manifest.inputs.scope_key != scope:
-                raise ValueError("canonical current scope mismatch")
+        if any(
+            manifests[identity].inputs.scope_key != scope
+            for scope, identity in current.items()
+        ):
+            raise ValueError("canonical current scope mismatch")
+        if verify_sources is not None:
+            verify_sources(
+                {
+                    source
+                    for identity in current.values()
+                    for source in manifests[identity].inputs.source_observations
+                }
+            )
         verified: set[tuple[str, str, int, int]] = set()
         for manifest in manifests.values():
             for definition in manifest.datasets.values():
