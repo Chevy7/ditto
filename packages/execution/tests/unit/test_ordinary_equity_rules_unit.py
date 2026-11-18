@@ -462,3 +462,21 @@ def test_beijing_transfer_ipo_delisting_price_protection_and_dated_costs():
         assert rules[first].price_limit_pct is None
         assert "market" not in rules[first].order_types_supported
         assert rules[following].price_limit_pct == 0.30
+
+
+def test_beijing_prelisting_neeq_status_cannot_change_trading_rules():
+    listing = CashEquityListing(
+        InstrumentId(1005020), "920130", "stock", "BSE", "2023-11-02", None
+    )
+    days = ["2021-11-15", "2023-11-02", "2023-11-03"]
+    actual = stock_trading_history(
+        listing,
+        start=days[1],
+        end=days[-1],
+        trading_days=days,
+        risk_warning={days[0]: True},
+    )
+    assert [(r.as_of_date, r.price_limit_pct) for r in actual] == [
+        (days[1], None),
+        (days[2], 0.30),
+    ]

@@ -217,7 +217,8 @@ def _beijing_trading_history(
 ) -> tuple[_TradingRuleSet, ...]:
     """Use the dated exchange opening, IPO and delisting rules."""
     opening = "2021-11-15"
-    versions: dict[str, float | None] = {opening: 0.30}
+    listed = max(opening, listing.list_date)
+    versions: dict[str, float | None] = {listed: 0.30}
     # First days announced by the issuers (documents and hashes in local-050 evidence).
     first_exit = {"920680": "2025-12-11", "920305": "2026-07-09"}.get(listing.ticker)
     for first in (listing.list_date, first_exit):
@@ -230,7 +231,11 @@ def _beijing_trading_history(
     band: float | None = 0.30
     warned = False
     for day in sorted(versions.keys() | statuses.keys() | {"2026-08-31"}):
-        if day < opening or day > end:
+        if (
+            day < listed
+            or day > end
+            or (listing.delist_date and day >= listing.delist_date)
+        ):
             continue
         band = versions.get(day, band)
         warned = statuses.get(day, warned)

@@ -56,9 +56,11 @@ def build_ordinary_rules(
     if frozen is None and metadata is None:
         raise AppBuilderError("instrument definitions are required")
     status_by_id = (
-        stock_status.filter(
-            pl.col("trade_date").cast(pl.String).is_between(pl.lit(start), pl.lit(end))
-        ).partition_by("instrument_id", as_dict=True)
+        stock_status.select(
+            "instrument_id", pl.col("trade_date").cast(pl.String), "is_st"
+        )
+        .filter(pl.col("trade_date").is_between(pl.lit(start), pl.lit(end)))
+        .partition_by("instrument_id", as_dict=True)
         if stock_status is not None
         else {}
     )
