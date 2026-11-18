@@ -1,0 +1,307 @@
+[
+  {
+    "version": "2564fc4e77ce0b38a55a59e8ea302e16fbbcbf94c2f1c99663e9fc961ce80403",
+    "duckdb": "v1.5.4 (Variegata) 08e34c447b",
+    "polars": "1.43.2",
+    "datasets": {
+      "calendar": {
+        "files": 2,
+        "rows": 577,
+        "compared_rows": 4,
+        "types": [
+          "Boolean",
+          "Date",
+          "String"
+        ]
+      },
+      "etf_daily": {
+        "files": 2,
+        "rows": 4667,
+        "compared_rows": 52,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "etf_execution": {
+        "files": 2,
+        "rows": 4667,
+        "compared_rows": 52,
+        "types": [
+          "Boolean",
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "etf_reference": {
+        "files": 6,
+        "rows": 85,
+        "compared_rows": 85,
+        "types": [
+          "Date",
+          "Int64",
+          "String"
+        ]
+      },
+      "fund_adj": {
+        "files": 2,
+        "rows": 4667,
+        "compared_rows": 52,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "index_daily": {
+        "files": 2,
+        "rows": 359,
+        "compared_rows": 4,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      }
+    }
+  },
+  {
+    "version": "88df6337cf4ef961aab1760f06d370454fb2cb205cd97e100e5a12bd7f4e96eb",
+    "duckdb": "v1.5.4 (Variegata) 08e34c447b",
+    "polars": "1.43.2",
+    "datasets": {
+      "etf_dividend": {
+        "files": 20,
+        "rows": 126,
+        "compared_rows": 76,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String",
+          "UInt32"
+        ]
+      },
+      "etf_prices": {
+        "files": 14,
+        "rows": 1638167,
+        "compared_rows": 13895,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String",
+          "UInt32"
+        ]
+      },
+      "income_statement": {
+        "files": 13,
+        "rows": 1064964,
+        "compared_rows": 2113,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String",
+          "UInt32"
+        ]
+      },
+      "prices": {
+        "files": 14,
+        "rows": 13084716,
+        "compared_rows": 109971,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String",
+          "UInt32"
+        ]
+      }
+    }
+  },
+  {
+    "version": "be38ef5183492fa5fb5e83c87fe53b43051af2e41028017146a079fba364614c",
+    "duckdb": "v1.5.4 (Variegata) 08e34c447b",
+    "polars": "1.43.2",
+    "datasets": {
+      "adj_factor": {
+        "files": 2,
+        "rows": 2030,
+        "compared_rows": 19,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "balance_sheet": {
+        "files": 1,
+        "rows": 21,
+        "compared_rows": 2,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "calendar": {
+        "files": 2,
+        "rows": 700,
+        "compared_rows": 4,
+        "types": [
+          "Boolean",
+          "Date",
+          "String"
+        ]
+      },
+      "income_statement": {
+        "files": 1,
+        "rows": 21,
+        "compared_rows": 2,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "index_daily": {
+        "files": 1,
+        "rows": 202,
+        "compared_rows": 2,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "stock_daily": {
+        "files": 2,
+        "rows": 2017,
+        "compared_rows": 19,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "stock_execution": {
+        "files": 2,
+        "rows": 2018,
+        "compared_rows": 19,
+        "types": [
+          "Boolean",
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "stock_limit": {
+        "files": 2,
+        "rows": 2030,
+        "compared_rows": 19,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "stock_status": {
+        "files": 2,
+        "rows": 2030,
+        "compared_rows": 19,
+        "types": [
+          "Boolean",
+          "Date",
+          "Int64",
+          "String"
+        ]
+      }
+    }
+  },
+  {
+    "version": "e4ba00abe060fc57c2e2f169d2a5a76e264d81c0e53cb0611a59920bf81b4ec7",
+    "duckdb": "v1.5.4 (Variegata) 08e34c447b",
+    "polars": "1.43.2",
+    "datasets": {
+      "calendar": {
+        "files": 3,
+        "rows": 548,
+        "compared_rows": 6,
+        "types": [
+          "Boolean",
+          "Date",
+          "String"
+        ]
+      },
+      "etf_daily": {
+        "files": 3,
+        "rows": 4459,
+        "compared_rows": 78,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "etf_execution": {
+        "files": 3,
+        "rows": 4459,
+        "compared_rows": 78,
+        "types": [
+          "Boolean",
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "etf_reference": {
+        "files": 6,
+        "rows": 85,
+        "compared_rows": 85,
+        "types": [
+          "Date",
+          "Int64",
+          "String"
+        ]
+      },
+      "fund_adj": {
+        "files": 3,
+        "rows": 4459,
+        "compared_rows": 78,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "index_daily": {
+        "files": 3,
+        "rows": 343,
+        "compared_rows": 6,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      }
+    }
+  }
+]

@@ -1,0 +1,257 @@
+{
+  "request": {
+    "universe": "ordinary_stock_acceptance",
+    "asset_class": "stock",
+    "start": "2013-01-01",
+    "end": "2014-10-31",
+    "trading_from": "2014-06-03",
+    "include_fundamentals": true,
+    "include_classification": false,
+    "benchmark": {
+      "000300.SH": 3000162
+    }
+  },
+  "code": "1d5d1af52ecf564f1123233aaaa876e699f827f7",
+  "samples": [
+    {
+      "previous": {
+        "seconds": 11.297461708076298,
+        "payload_reads": {
+          "stock_daily": 248,
+          "adj_factor": 248,
+          "calendar": 2,
+          "stock_status": 22,
+          "stock_limit": 22,
+          "index_daily": 1,
+          "income_statement": 4,
+          "balance_sheet": 4,
+          "dividend": 5
+        }
+      },
+      "incremental": {
+        "seconds": 6.905307333217934,
+        "payload_reads": {
+          "stock_daily": 248,
+          "adj_factor": 10,
+          "calendar": 1,
+          "stock_status": 10,
+          "stock_limit": 10,
+          "index_daily": 1,
+          "income_statement": 4,
+          "balance_sheet": 4,
+          "dividend": 5
+        }
+      },
+      "full": {
+        "seconds": 10.539178375154734,
+        "payload_reads": {
+          "stock_daily": 248,
+          "adj_factor": 248,
+          "calendar": 2,
+          "stock_status": 22,
+          "stock_limit": 22,
+          "index_daily": 1,
+          "income_statement": 4,
+          "balance_sheet": 4,
+          "dividend": 5
+        }
+      },
+      "files": {
+        "adj_factor": [
+          "dca911c4f0ea95b184d11272d716149f96bd8c7217fa6d7dd96ac58c774b9aa7",
+          "3d1eace32aea2e6a6d4960d8e35a9facfaba99bd7f44d11ebc6410428a3e83f1"
+        ],
+        "balance_sheet": [
+          "3fd0add35dd06524dbfbbada232ec20dda989485257dc2542d0d975c1bfa3a69"
+        ],
+        "calendar": [
+          "3fc11826b381e0b95c7b42606b6604db06af06b0dc9da800dbeed6448975f8a1",
+          "685427f5abe039259f88e277caf19a10b769baca281add15cd7903d342f1ebd9"
+        ],
+        "income_statement": [
+          "49d75d17cc473ad01cda3bc2ddf210e3262243b073f955e23d666c37726645ed"
+        ],
+        "index_daily": [
+          "7a25d983f41ac6be2c0dc46482294b10d0be19894ca6720334af7f6c0532dee9"
+        ],
+        "stock_daily": [
+          "9b25f910b7ede347816b3a8101427f137a534db236b1f46cf2798adb02929c2c",
+          "fdd45a684ed12c240dc4ce0afd99e5388ee430ea9aa989014f5c2171b821fdbd"
+        ],
+        "stock_execution": [
+          "affc3107da7d077ba3c7801aa9594e93d143a13682ca00bdd398bf003b637fb1",
+          "71fac25b4f925eabda53d4f278e5abcc6b984668c6819d0c1ce3637968da65b7"
+        ],
+        "stock_limit": [
+          "bae8959f6516ff0b83926643e37c5d776230cce260d094edde56ee6b99490ee7",
+          "23f836b1a362b3c0861fb58294f1b292c4d6e095419047ecd72130cc3cf885b9"
+        ],
+        "stock_status": [
+          "375b821e601282e038518f42bec5261660275f880b75ec77ca97db6ccd248269",
+          "194cced2e2e0bc1930b2f104ce8bb60b49104bf37ba9e190e254823887d4938c"
+        ]
+      },
+      "source_count": 556
+    },
+    {
+      "previous": {
+        "seconds": 9.913037874968722,
+        "payload_reads": {
+          "stock_daily": 248,
+          "adj_factor": 248,
+          "calendar": 2,
+          "stock_status": 22,
+          "stock_limit": 22,
+          "index_daily": 1,
+          "income_statement": 4,
+          "balance_sheet": 4,
+          "dividend": 5
+        }
+      },
+      "incremental": {
+        "seconds": 7.140444291988388,
+        "payload_reads": {
+          "stock_daily": 248,
+          "adj_factor": 10,
+          "calendar": 1,
+          "stock_status": 10,
+          "stock_limit": 10,
+          "index_daily": 1,
+          "income_statement": 4,
+          "balance_sheet": 4,
+          "dividend": 5
+        }
+      },
+      "full": {
+        "seconds": 7.995609374949709,
+        "payload_reads": {
+          "stock_daily": 248,
+          "adj_factor": 248,
+          "calendar": 2,
+          "stock_status": 22,
+          "stock_limit": 22,
+          "index_daily": 1,
+          "income_statement": 4,
+          "balance_sheet": 4,
+          "dividend": 5
+        }
+      },
+      "files": {
+        "adj_factor": [
+          "dca911c4f0ea95b184d11272d716149f96bd8c7217fa6d7dd96ac58c774b9aa7",
+          "3d1eace32aea2e6a6d4960d8e35a9facfaba99bd7f44d11ebc6410428a3e83f1"
+        ],
+        "balance_sheet": [
+          "3fd0add35dd06524dbfbbada232ec20dda989485257dc2542d0d975c1bfa3a69"
+        ],
+        "calendar": [
+          "3fc11826b381e0b95c7b42606b6604db06af06b0dc9da800dbeed6448975f8a1",
+          "685427f5abe039259f88e277caf19a10b769baca281add15cd7903d342f1ebd9"
+        ],
+        "income_statement": [
+          "49d75d17cc473ad01cda3bc2ddf210e3262243b073f955e23d666c37726645ed"
+        ],
+        "index_daily": [
+          "7a25d983f41ac6be2c0dc46482294b10d0be19894ca6720334af7f6c0532dee9"
+        ],
+        "stock_daily": [
+          "9b25f910b7ede347816b3a8101427f137a534db236b1f46cf2798adb02929c2c",
+          "fdd45a684ed12c240dc4ce0afd99e5388ee430ea9aa989014f5c2171b821fdbd"
+        ],
+        "stock_execution": [
+          "affc3107da7d077ba3c7801aa9594e93d143a13682ca00bdd398bf003b637fb1",
+          "71fac25b4f925eabda53d4f278e5abcc6b984668c6819d0c1ce3637968da65b7"
+        ],
+        "stock_limit": [
+          "bae8959f6516ff0b83926643e37c5d776230cce260d094edde56ee6b99490ee7",
+          "23f836b1a362b3c0861fb58294f1b292c4d6e095419047ecd72130cc3cf885b9"
+        ],
+        "stock_status": [
+          "375b821e601282e038518f42bec5261660275f880b75ec77ca97db6ccd248269",
+          "194cced2e2e0bc1930b2f104ce8bb60b49104bf37ba9e190e254823887d4938c"
+        ]
+      },
+      "source_count": 556
+    },
+    {
+      "previous": {
+        "seconds": 8.232018999988213,
+        "payload_reads": {
+          "stock_daily": 248,
+          "adj_factor": 248,
+          "calendar": 2,
+          "stock_status": 22,
+          "stock_limit": 22,
+          "index_daily": 1,
+          "income_statement": 4,
+          "balance_sheet": 4,
+          "dividend": 5
+        }
+      },
+      "incremental": {
+        "seconds": 7.39935875008814,
+        "payload_reads": {
+          "stock_daily": 248,
+          "adj_factor": 10,
+          "calendar": 1,
+          "stock_status": 10,
+          "stock_limit": 10,
+          "index_daily": 1,
+          "income_statement": 4,
+          "balance_sheet": 4,
+          "dividend": 5
+        }
+      },
+      "full": {
+        "seconds": 8.235533750150353,
+        "payload_reads": {
+          "stock_daily": 248,
+          "adj_factor": 248,
+          "calendar": 2,
+          "stock_status": 22,
+          "stock_limit": 22,
+          "index_daily": 1,
+          "income_statement": 4,
+          "balance_sheet": 4,
+          "dividend": 5
+        }
+      },
+      "files": {
+        "adj_factor": [
+          "dca911c4f0ea95b184d11272d716149f96bd8c7217fa6d7dd96ac58c774b9aa7",
+          "3d1eace32aea2e6a6d4960d8e35a9facfaba99bd7f44d11ebc6410428a3e83f1"
+        ],
+        "balance_sheet": [
+          "3fd0add35dd06524dbfbbada232ec20dda989485257dc2542d0d975c1bfa3a69"
+        ],
+        "calendar": [
+          "3fc11826b381e0b95c7b42606b6604db06af06b0dc9da800dbeed6448975f8a1",
+          "685427f5abe039259f88e277caf19a10b769baca281add15cd7903d342f1ebd9"
+        ],
+        "income_statement": [
+          "49d75d17cc473ad01cda3bc2ddf210e3262243b073f955e23d666c37726645ed"
+        ],
+        "index_daily": [
+          "7a25d983f41ac6be2c0dc46482294b10d0be19894ca6720334af7f6c0532dee9"
+        ],
+        "stock_daily": [
+          "9b25f910b7ede347816b3a8101427f137a534db236b1f46cf2798adb02929c2c",
+          "fdd45a684ed12c240dc4ce0afd99e5388ee430ea9aa989014f5c2171b821fdbd"
+        ],
+        "stock_execution": [
+          "affc3107da7d077ba3c7801aa9594e93d143a13682ca00bdd398bf003b637fb1",
+          "71fac25b4f925eabda53d4f278e5abcc6b984668c6819d0c1ce3637968da65b7"
+        ],
+        "stock_limit": [
+          "bae8959f6516ff0b83926643e37c5d776230cce260d094edde56ee6b99490ee7",
+          "23f836b1a362b3c0861fb58294f1b292c4d6e095419047ecd72130cc3cf885b9"
+        ],
+        "stock_status": [
+          "375b821e601282e038518f42bec5261660275f880b75ec77ca97db6ccd248269",
+          "194cced2e2e0bc1930b2f104ce8bb60b49104bf37ba9e190e254823887d4938c"
+        ]
+      },
+      "source_count": 556
+    }
+  ]
+}
