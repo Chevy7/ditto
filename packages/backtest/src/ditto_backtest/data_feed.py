@@ -526,13 +526,13 @@ class ProviderBackedDataFeed:
             },
             orient="row",
         )
-        return rows.join(
-            counts.lazy(), on="trade_date", how="left", validate="m:1"
-        ).join(
-            exclusions.lazy(),
-            on=["trade_date", "instrument_id"],
-            how="left",
-            validate="1:1",
+        keys = ["trade_date", "instrument_id"]
+        # Participation is unique per member/session at preparation. Keep validation
+        # on the small decision table so the full market can stream into Parquet.
+        if exclusions.select(keys).is_duplicated().any():
+            raise ValueError("duplicate factor exclusion for member and session")
+        return rows.join(counts.lazy(), on="trade_date", how="left").join(
+            exclusions.lazy(), on=keys, how="left"
         )
 
     def _load_bars(self) -> pl.DataFrame:
@@ -564,6 +564,18 @@ class ProviderBackedDataFeed:
         self._bars_df = self._ensure_prev_close(result)
         self._validate_required_source_snapshot_lineage(self._bars_df)
         return self._bars_df
+
+    def _required_quote_rows(self, participation: pl.LazyFrame) -> pl.LazyFrame:
+        required = pl.col("requires_quote")
+        if self.rank_available and "execution_gap" in participation.collect_schema():
+            required &= pl.col("execution_gap").is_null()
+        start = (
+            self._requirements.start_date if self._requirements else self._start_date
+        )
+        return participation.filter(
+            required,
+            pl.col("trade_date").is_between(pl.lit(start), pl.lit(self._end_date)),
+        )
 
     def validate_inputs(self) -> None:
         """Reject missing members/dates before the first order or return."""
@@ -601,18 +613,7 @@ class ProviderBackedDataFeed:
                 )
             )
         else:
-            expected = self.participation.filter(
-                pl.col("requires_quote")
-                & (
-                    pl.col("execution_gap").is_null()
-                    if requirements.rank_available
-                    and "execution_gap" in self.participation.collect_schema()
-                    else pl.lit(True)
-                )
-                & pl.col("trade_date").is_between(
-                    pl.lit(requirements.start_date), pl.lit(self._end_date)
-                )
-            ).select(
+            expected = self._required_quote_rows(self.participation).select(
                 pl.col("instrument_id").cast(pl.Int64),
                 pl.col("trade_date").cast(pl.String),
             )
@@ -715,18 +716,8 @@ class ProviderBackedDataFeed:
             if ticker in self._tickers and iid != self._benchmark_id
         }
         if self.participation is not None:
-            start = (
-                self._requirements.start_date
-                if self._requirements
-                else self._start_date
-            )
             expected &= set(
-                self.participation.filter(
-                    pl.col("requires_quote")
-                    & pl.col("trade_date").is_between(
-                        pl.lit(start), pl.lit(self._end_date)
-                    )
-                )
+                self._required_quote_rows(self.participation)
                 .select("instrument_id")
                 .unique()
                 .collect()["instrument_id"]

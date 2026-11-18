@@ -27,7 +27,10 @@ class _Provider(_StubProvider):
 
 
 def _feed(
-    missing: tuple[int, str] | None = None, *, rank_available: bool = False
+    missing: tuple[int, str] | None = None,
+    *,
+    rank_available: bool = False,
+    require_lineage: bool = False,
 ) -> ProviderBackedDataFeed:
     rows = [
         {
@@ -57,12 +60,13 @@ def _feed(
         },
         benchmark_id=InstrumentId(3_000_001),
         snapshot_providers=SnapshotProviders(
+            require_source_snapshot_lineage=require_lineage,
             requirements=FeedInputRequirements(
                 start_date=DATES[2],
                 warmup_days=2,
                 benchmark_ticker="000300.SH",
                 rank_available=rank_available,
-            )
+            ),
         ),
     )
 
@@ -188,3 +192,48 @@ def test_fixed_publication_refs_cover_each_actual_cutoff_and_version():
     assert first != read("a" * 64, DATES[:1] + DATES[2:])
     assert first[-1].instrument_id == 3_000_001
     assert first[-1].source_snapshot_id == "canonical:" + "a" * 64
+
+
+def test_participation_attaches_one_decision_per_member_and_preserves_other_days():
+    feed = _feed(rank_available=True)
+    rows = pl.DataFrame(
+        {"trade_date": [DATES[0], DATES[0], DATES[1]], "instrument_id": [1, 2, 1]}
+    )
+    signals = pl.DataFrame({"instrument_id": [1, 2], "signal_value": [None, 1.0]})
+    feed.record_factor_coverage(DATES[0], signals, {}, {1: "missing"})
+    actual = (
+        feed.decision_participation(rows.lazy())
+        .collect()
+        .sort("trade_date", "instrument_id")
+    )
+    assert actual.select(
+        "factor_candidates", "factor_available", "missing_factors"
+    ).rows() == [(2, 1, "missing"), (2, 1, None), (None, None, None)]
+    feed.record_factor_coverage(DATES[0], signals, {}, {1: "missing"})
+    with pytest.raises(ValueError, match="duplicate factor exclusion"):
+        feed.decision_participation(rows.lazy()).collect()
+
+
+@pytest.mark.parametrize("quarantined", [True, False])
+def test_all_window_gap_requires_lineage_only_for_actual_quotes(quarantined):
+    feed = _feed((2_000_002, "all"), rank_available=True, require_lineage=True)
+    feed.participation = pl.DataFrame(
+        [
+            {
+                "instrument_id": iid,
+                "trade_date": day,
+                "requires_quote": True,
+                "status": "suspended" if iid == 2_000_002 else "eligible",
+                "execution_gap": "missing_valuation_factor"
+                if quarantined and iid == 2_000_002
+                else None,
+            }
+            for iid in (2_000_001, 2_000_002)
+            for day in DATES
+        ]
+    ).lazy()
+    if quarantined:
+        feed.validate_inputs()
+    else:
+        with pytest.raises(ValueError, match="2000002"):
+            feed.validate_inputs()
