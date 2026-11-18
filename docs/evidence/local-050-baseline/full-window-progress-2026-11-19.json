@@ -1471,6 +1471,32 @@
       "issuer_files_verified_in_wheel": 42,
       "provider_rows_unchanged_before_announcement": 69,
       "research_turns": 2
-    }
+    },
+    "remaining_candidates_originals": [
+      {
+        "ticker": "000409.SZ",
+        "notice_date": "2015-07-16",
+        "source": "https://static.cninfo.com.cn/finalpage/2015-07-16/1201300252.PDF",
+        "sha256": "9c7e3eaf7b8aabafa66e6212ac74d2f8cddbdbb6b5fe697564aff7c5d3041a2b",
+        "observed_at": "2026-11-18T20:26:09.250593+00:00",
+        "allocation": "Transfer from eight named obligors to the other registered shareholders, announced 2.2275 shares per ten; stocks tradable 2015-07-21."
+      },
+      {
+        "ticker": "000519.SZ",
+        "notice_date": "2016-05-05",
+        "source": "https://static.cninfo.com.cn/finalpage/2016-05-05/1202294341.PDF",
+        "sha256": "418dcc4c07769403679cfbcb66512a3964b2ec5572ff08e326b298506b3bdadc",
+        "observed_at": "2026-11-18T20:26:09.386350+00:00",
+        "allocation": "Nine named obligors excluded. Announced approximately 0.8189 shares per ten for other registered shareholders, registration authority determines individual quantities."
+      },
+      {
+        "ticker": "002427.SZ",
+        "notice_date": "2022-12-06",
+        "source": "https://static.cninfo.com.cn/finalpage/2022-12-06/1215282461.PDF",
+        "sha256": "ed89483c5e11c3157d3264c75ddab7d4bf78b542bc96d01ea5dc9df3c98f424f",
+        "observed_at": "2026-11-18T19:03:34.424014+00:00",
+        "allocation": "Original holders other than the controlling shareholder participate only in the 2.5-per-ten tranche. The 10-per-ten tranche is not payable to those shareholders."
+      }
+    ]
   }
 }
