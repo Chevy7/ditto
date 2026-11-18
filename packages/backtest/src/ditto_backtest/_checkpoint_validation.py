@@ -44,7 +44,7 @@ def is_canonical_audit_state_json(payload_json: str) -> bool:
 
 def require_canonical_audit_state_json(payload_json: str) -> None:
     """Typed-decode the complete audit tree before accepting V2 evidence."""
-    ExecutionAuditStateSnapshot.from_canonical_json(payload_json)
+    ExecutionAuditStateSnapshot.verify_canonical_json(payload_json)
 
 
 def require_canonical_json(name: str, payload_json: str) -> None:

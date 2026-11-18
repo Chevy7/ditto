@@ -623,6 +623,7 @@ def test_daily_audit_stores_shared_ledger_and_right_prefixes_once():
     snapshot = collector.snapshot_state()
     encoded = snapshot.to_json()
     assert encoded.count("first-entry") == 1
+    ExecutionAuditStateSnapshot.verify_canonical_json(encoded)
     assert ExecutionAuditStateSnapshot.from_canonical_json(encoded) == snapshot
     data = orjson.loads(encoded)
     assert data["daily_snapshots"][2]["right_prefix"] == 1
@@ -630,6 +631,10 @@ def test_daily_audit_stores_shared_ledger_and_right_prefixes_once():
         data["daily_snapshots"][2]["right_prefix"] = bad
         with pytest.raises(ValueError, match="prefix"):
             ExecutionAuditStateSnapshot.from_payload(data)
+        with pytest.raises(ValueError, match="prefix"):
+            ExecutionAuditStateSnapshot.verify_canonical_json(
+                orjson.dumps(data, option=orjson.OPT_SORT_KEYS).decode()
+            )
 
 
 def test_daily_audit_prefix_preserves_exact_signed_zero_account_hashes():

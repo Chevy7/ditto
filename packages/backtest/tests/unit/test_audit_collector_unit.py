@@ -363,6 +363,9 @@ class TestAuditCheckpointState:
         """Equivalent numbers cannot create multiple hashes for one typed state."""
         payload_json = ExecutionAuditStateSnapshot(fills=(_fill_event(),)).to_json()
         drifted_json = payload_json.replace('"fee":5.0', '"fee":5')
+        ExecutionAuditStateSnapshot.verify_canonical_json(payload_json)
+        with pytest.raises(ValueError, match="not canonical"):
+            ExecutionAuditStateSnapshot.verify_canonical_json(drifted_json)
         assert drifted_json != payload_json
 
         with pytest.raises(ValueError, match="not canonical"):
