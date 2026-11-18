@@ -459,7 +459,14 @@ def apply_dividend_amount_rulings(
     applicable = [
         ruling
         for ruling in rulings
-        if ruling.ex_date <= window_end and ruling.source_ticker in frame_tickers
+        if ruling.source_ticker in frame_tickers
+        and (
+            ruling.ex_date <= window_end
+            or (
+                ruling.suspension_reference
+                and ruling.suspension_reference.notice_date <= window_end
+            )
+        )
     ]
     skipped = len(rulings) - len(applicable)
     if not applicable:
@@ -480,6 +487,8 @@ def apply_dividend_amount_rulings(
             pl.col("ex_dividend_date") == ruling.ex_date
         )
         group = ungoverned.filter(anchor)
+        if group.is_empty() and ruling.ex_date > window_end:
+            continue
         if group.height == 0:
             raise ValueError(
                 "dividend amount ruling anchors no rows: "

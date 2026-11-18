@@ -696,7 +696,7 @@ def test_sparse_revision_replaces_same_scope_without_losing_other_deltas():
 def test_unscoped_old_dividend_day_cannot_attest_an_announcement():
     with _evidence_support.evidence_stores() as stores:
 
-        def receipt(start, version, checksum, ticker=None):
+        def receipt(start, version, checksum, ticker=None, partition_keys=()):
             return _evidence_support.commit_snapshot(
                 stores,
                 dataset="dividend",
@@ -707,6 +707,7 @@ def test_unscoped_old_dividend_day_cannot_attest_an_announcement():
                 namespace="fundamental",
                 schema_version=f"fundamental.dividend.v{version}",
                 source_ticker=ticker,
+                partition_keys=partition_keys,
             )
 
         def market():
@@ -722,6 +723,8 @@ def test_unscoped_old_dividend_day_cannot_attest_an_announcement():
         assert not market()
         scoped = receipt("2026-06-20", 4, "b", "000540.SZ")
         assert not scoped.ambiguous_dividend_day
+        receipt("2026-06-20", 4, "e", partition_keys=("source_ticker=000540.SZ",))
+        receipt("2026-06-20", 5, "f", partition_keys=("exchange=SZSE",))
         covered = receipt("2026-06-19", 4, "c")
         current = receipt("2026-06-20", 5, "d")
         assert {s.snapshot_id for s in market()} == {

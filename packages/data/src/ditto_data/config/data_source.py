@@ -1,8 +1,18 @@
 """Data 数据源配置."""
 
+import hashlib
 from datetime import date
+from importlib.resources import files
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, Json, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    Json,
+    model_validator,
+)
 
 
 class StockDistributionTerms(BaseModel):
@@ -59,6 +69,36 @@ class DividendDistributionRuling(BaseModel):
     basis: str
 
 
+class SuspendedStockReference(BaseModel):
+    """Issuer reference for a restructuring without shareholder rights."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    notice_date: date
+    observed_at: AwareDatetime
+    notice_url: HttpUrl
+    notice_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    anchor_date: date
+    anchor_close: float = Field(gt=0, allow_inf_nan=False)
+    prior_session: date
+    reference_close: float = Field(gt=0, allow_inf_nan=False)
+
+    @property
+    def source_snapshot_id(self) -> str:
+        """Identity of the issuer's independently retained notice."""
+        return f"cninfo:issuer-disclosure:sha256:{self.notice_sha256}"
+
+    def verify_notice(self) -> None:
+        """Authenticate the retained disclosure before applying its accounting terms."""
+        file = files("ditto_data.services").joinpath(
+            "issuer_notices", f"{self.notice_sha256}.pdf"
+        )
+        if (
+            not file.is_file()
+            or hashlib.sha256(file.read_bytes()).hexdigest() != self.notice_sha256
+        ):
+            raise ValueError("issuer restructuring notice missing or checksum mismatch")
+
+
 class DividendAmountRuling(BaseModel):
     """
     Adjudicated economic variants for one same-event conflict group (local-030).
@@ -88,10 +128,22 @@ class DividendAmountRuling(BaseModel):
     # 噪声形态，真实公告日以公告原文/早期变体为准，须早于登记日）。
     announcement_date: date | None = None
     # 证据引用（adj_factor 除权跳变反推、精度对差值、公告合并链等）。
+    suspension_reference: SuspendedStockReference | None = None
     basis: str
 
     @model_validator(mode="after")
     def _overrides_require_kept_share_rows(self) -> "DividendAmountRuling":
+        reference = self.suspension_reference
+        if reference and (
+            self.keep
+            or not (
+                reference.anchor_date <= reference.prior_session < self.ex_date
+                and reference.notice_date < self.ex_date
+            )
+        ):
+            raise ValueError(
+                "issuer reference requires prior facts and zero shareholder rights"
+            )
         if not self.keep and (
             self.share_listing_date or self.ratio_override or self.announcement_date
         ):

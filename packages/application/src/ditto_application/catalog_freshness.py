@@ -191,8 +191,12 @@ def covering_snapshots(
         scope = dict(snapshot.response_metadata)
         if (
             snapshot.ambiguous_dividend_day
-            or scope.get("source_ticker")
+            or snapshot.source_ticker_scope
             or scope.get("exchange")
+            or any(
+                key.startswith("exchange=")
+                for key in snapshot.canonical_asset.partition_keys
+            )
         ):
             continue
         start = _parse_iso_date(snapshot.request_start)

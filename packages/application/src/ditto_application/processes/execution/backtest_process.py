@@ -568,10 +568,9 @@ class BacktestService:
         # 构建 BacktestReport
         benchmark = None
         if self._config.benchmark_id is not None:
-            levels = [
-                synchronizer.report_benchmark_close(day)
-                for day, _ in collector.get_daily_snapshots()
-            ]
+            levels = synchronizer.report_benchmark_closes(
+                [day for day, _ in collector.get_daily_snapshots()]
+            )
             if any(level is None for level in levels):
                 raise AppProcessError(
                     "declared benchmark is missing from executed report dates"

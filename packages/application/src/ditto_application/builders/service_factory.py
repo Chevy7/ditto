@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from functools import partial
 from io import BytesIO
 from itertools import batched
 
@@ -1178,9 +1179,7 @@ class BacktestRuntimeBuilder:
             participation=participation,
             monthly_execution=partitioned,
             restored_benchmark_closes=(
-                historical_provider.restored_benchmark_closes(
-                    benchmark_id, config.resume_checkpoint_trade_date
-                )
+                partial(historical_provider.restored_benchmark_closes, benchmark_id)
                 if config.resume_from_run_id and benchmark_id is not None
                 else None
             ),

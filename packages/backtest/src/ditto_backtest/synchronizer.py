@@ -37,11 +37,6 @@ class BacktestSynchronizer:
         self._start_date = start_date
         self._knowledge_lag_days = knowledge_lag_days
         self._benchmark_closes: dict[str, float | None] = {}
-        if (
-            isinstance(data_feed, ProviderBackedDataFeed)
-            and data_feed.restored_benchmark_closes
-        ):
-            self._benchmark_closes.update(data_feed.restored_benchmark_closes)
 
     def stream(self) -> Iterator[TimeSlice]:
         """产生时间切片流 — 回测时有限，实盘时无限."""
@@ -70,6 +65,17 @@ class BacktestSynchronizer:
     def uses_feed(self, feed: DataFeed) -> bool:
         """Whether these emitted prices are the ones attested by the feed."""
         return self._feed is feed
+
+    def report_benchmark_closes(self, days: list[str]) -> list[float | None]:
+        """Load the restored prefix in one index query before assembling the report."""
+        missing = [day for day in days if day not in self._benchmark_closes]
+        if (
+            missing
+            and isinstance(self._feed, ProviderBackedDataFeed)
+            and self._feed.restored_benchmark_closes
+        ):
+            self._benchmark_closes.update(self._feed.restored_benchmark_closes(missing))
+        return [self.report_benchmark_close(day) for day in days]
 
     def report_benchmark_close(self, trade_date: str) -> float | None:
         """Use the observed close or read one for a restored trading day."""

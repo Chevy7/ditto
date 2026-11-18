@@ -111,6 +111,7 @@ def commit_snapshot(
     observed_at: datetime | None = None,
     payload_retained: bool = True,
     source_ticker: str | None = None,
+    partition_keys: tuple[str, ...] = (),
     complete: bool = True,
 ) -> ProviderSnapshot:
     """Append one snapshot and drive its lifecycle to COMPLETE (or stop short)."""
@@ -131,7 +132,9 @@ def commit_snapshot(
             request_end=request_end,
             schema_version=schema_version,
             checksum=checksum,
-            canonical_asset=DataAssetRef(dataset_id=dataset, namespace=namespace),
+            canonical_asset=DataAssetRef(
+                dataset_id=dataset, namespace=namespace, partition_keys=partition_keys
+            ),
             request_parameters_hash=f"request:{dataset}:{source}:{request_start}:{request_end}:{source_ticker}",
             response_metadata=tuple(sorted(metadata)),
             row_count=row_count,

@@ -74,7 +74,7 @@ class SnapshotProviders:
     requirements: FeedInputRequirements | None = None
     participation: pl.DataFrame | pl.LazyFrame | None = None
     monthly_execution: bool = False
-    restored_benchmark_closes: dict[str, float] | None = None
+    restored_benchmark_closes: Callable[[Sequence[str]], dict[str, float]] | None = None
 
 
 @dataclass(frozen=True)

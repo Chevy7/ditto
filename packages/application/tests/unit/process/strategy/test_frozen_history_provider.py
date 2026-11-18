@@ -22,6 +22,7 @@ from ditto_backtest.data_feed import (
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.snapshot_reader import SnapshotContents, SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
+from ditto_data.config.data_source import DividendAmountRuling
 from ditto_data.provider import BarQuery
 from ditto_data.storage.fundamental.financial.income_statement_reader import (
     IncomeStatementReader,
@@ -1824,3 +1825,109 @@ def test_recent_history_matches_full_adjustment_with_sparse_and_late_factors():
         ),
         2,
     ).equals(expected.filter(pl.col("instrument_id") == int(_IID)))
+
+
+def test_issuer_restructuring_reference_requires_same_anchor_and_native_factors():
+    provider, _, _ = _provider(stock=True)
+    days = [date(2014, 10, day) for day in range(13, 18)]
+    digest = "e3378810c79be1ee497c30f831a64954413174aeef19df97eaa76531d332a50f"
+    factor_ids = [f"snapshot:tushare:adj_factor:sha256:{i:064x}" for i in range(5)]
+    ruling = DividendAmountRuling.model_validate(
+        {
+            "source_ticker": "000001.SZ",
+            "ex_date": days[2],
+            "basis": "issuer notice",
+            "suspension_reference": {
+                "notice_url": "https://example.com/notice",
+                "notice_sha256": digest,
+                "observed_at": _RECEIPT,
+                "notice_date": days[0],
+                "prior_session": days[1],
+                "anchor_date": days[0],
+                "anchor_close": 8.41,
+                "reference_close": 7.19,
+            },
+        }
+    )
+    provider._dividend_amount_rulings = (ruling,)
+    provider._frames["adj_factor"] = pl.DataFrame(
+        {
+            "instrument_id": [int(_IID)] * 5,
+            "trade_date": days,
+            "adj_factor": [4.951, 4.951, 5.792, 5.792, 5.792],
+            "source_snapshot_id": factor_ids,
+            "knowledge_date": days,
+        }
+    )
+    bars = pl.DataFrame(
+        {
+            "instrument_id": [int(_IID)] * 5,
+            "trade_date": days,
+            "knowledge_date": days,
+            "is_valuation_only": [False, True, True, True, False],
+            "valuation_date": [None, days[0], days[0], days[0], None],
+            "source_ticker": ["000001.SZ"] * 5,
+            "source_snapshot_id": ["snapshot:tushare:stock_daily:sha256:" + "a" * 64]
+            * 5,
+            "status_source_snapshot_id": [
+                "snapshot:tushare:stock_status:sha256:" + "b" * 64
+            ]
+            * 5,
+            "adjustment_source_snapshot_id": factor_ids,
+            "adj_factor": [4.951, 4.951, 5.792, 5.792, 5.792],
+            "is_suspended": [False, True, True, True, False],
+            "volume": [1, 0, 0, 0, 1],
+            "amount": [8.41, 0.0, 0.0, 0.0, 7.3],
+            **{
+                col: [8.41, 8.41, 8.41, 8.41, 7.3]
+                for col in ("close", "open", "high", "low", "pre_close")
+            },
+        }
+    )
+    result = provider._apply_suspended_stock_references(bars)
+    assert result["close"].to_list() == [8.41, 8.41, 7.19, 7.19, 7.3]
+    assert result["issuer_reference_source_snapshot_id"].to_list() == [
+        None,
+        None,
+        "cninfo:issuer-disclosure:sha256:" + digest,
+        "cninfo:issuer-disclosure:sha256:" + digest,
+        None,
+    ]
+    assert result["reference_ex_factor_source_snapshot_id"].to_list() == [
+        None,
+        None,
+        factor_ids[2],
+        factor_ids[2],
+        None,
+    ]
+    assert result["valuation_date"].to_list() == bars["valuation_date"].to_list()
+    broken = bars.with_columns(
+        pl.when(pl.col("trade_date") == days[2])
+        .then(pl.lit("derived:missing"))
+        .otherwise(pl.col("adjustment_source_snapshot_id"))
+        .alias("adjustment_source_snapshot_id")
+    )
+    with pytest.raises(AppBuilderError, match="issuer reference"):
+        provider._apply_suspended_stock_references(broken)
+    provider.sources.extend(
+        {"snapshot_id": item, "verified": True} for item in factor_ids
+    )
+    native = provider._frame_view("adj_factor").collect()
+    provider._frames["adj_factor"] = native.with_columns(
+        pl.lit(date(2099, 1, 1)).alias("knowledge_date")
+    )
+    with pytest.raises(AppBuilderError, match="issuer reference"):
+        provider._apply_suspended_stock_references(bars)
+    provider._frames["adj_factor"] = native
+    provider.isolate_active_gaps = True
+    provider._frames["adj_factor"] = pl.concat(
+        [
+            provider._frames["adj_factor"].filter(pl.col("trade_date") != days[2]),
+            provider._frames["adj_factor"].filter(pl.col("trade_date") == days[1]),
+        ]
+    )
+    result = provider._apply_suspended_stock_references(bars)
+    assert result["trade_date"].to_list() == [days[0], days[1], days[4]]
+    assert (
+        _eager(provider._frames["execution_gaps"])["trade_date"].to_list() == days[2:4]
+    )

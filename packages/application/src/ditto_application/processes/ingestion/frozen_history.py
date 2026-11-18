@@ -307,7 +307,12 @@ class FrozenHistoryProvider:
         self._publication: tuple[CanonicalDataService, BoundPublication] | None = None
         self._published_scope: PublishedHistoryScope | None = None
         self._dividend_rulings = dividend_rulings
-        self._dividend_amount_rulings = dividend_amount_rulings
+        self._dividend_amount_rulings = tuple(
+            ruling
+            for ruling in dividend_amount_rulings
+            if ruling.suspension_reference is None
+            or ruling.suspension_reference.observed_at <= frozen_at
+        )
         self.members: tuple[str, ...] = ()
         self.sample_pool: dict[str, JsonValue] = {}
         self.instrument_ids: tuple[int, ...] = ()
@@ -774,6 +779,7 @@ class FrozenHistoryProvider:
             frame = frame.collect()
         if dataset == "dividend":
             self._check_disclosure_identity(frame, dataset)
+            self._record_reference_notices(scope, date.fromisoformat(end))
         if dataset == "dividend" and "ex_dividend_date" in frame.columns:
             self._announced_ex_dates = (
                 frame.filter(pl.col("knowledge_date") <= pl.col("ex_dividend_date"))
@@ -1120,28 +1126,29 @@ class FrozenHistoryProvider:
             )
 
     def restored_benchmark_closes(
-        self, instrument_id: InstrumentId, through: str
+        self, instrument_id: InstrumentId, days: Sequence[str]
     ) -> dict[str, float]:
-        """Read the restored report's prior closes from its original bound index."""
-        if self._publication is None:
-            raise AppBuilderError("restored benchmark requires a fixed publication")
-        service, bound = self._publication
-        frame = service.read(
-            bound,
+        """Verify only the restored report dates against its original bound index."""
+        if self._publication is None or not days:
+            raise AppBuilderError(
+                "restored benchmark requires a bound version and dates"
+            )
+        requested = sorted({date.fromisoformat(day) for day in days})
+        frame = self._load_publication(
             "index_daily",
             CanonicalRead(
-                end=date.fromisoformat(through),
+                start=requested[0],
+                end=requested[-1],
                 instrument_ids=(int(instrument_id),),
                 columns=("trade_date", "close", "source_snapshot_id"),
             ),
-        )
+        ).filter(pl.col("trade_date").is_in(requested))
         if (
-            frame["trade_date"].is_duplicated().any()
+            frame.height != len(requested)
+            or frame["trade_date"].is_duplicated().any()
             or frame.filter(
-                pl.col("source_snapshot_id").str.strip_chars().fill_null("") == ""
-            ).height
-            or frame.filter(
-                pl.col("close").is_null()
+                (pl.col("source_snapshot_id").str.strip_chars().fill_null("") == "")
+                | pl.col("close").is_null()
                 | ~pl.col("close").is_finite()
                 | (pl.col("close") <= 0)
             ).height
@@ -2578,6 +2585,159 @@ class FrozenHistoryProvider:
         if resolved.height:
             self._append_evidence("factor_precision_differences", resolved)
 
+    def _record_reference_notices(
+        self, scope: dict[str, InstrumentId], end: date
+    ) -> None:
+        known = {row["snapshot_id"] for row in self.sources}
+        for ruling in self._dividend_amount_rulings:
+            ref = ruling.suspension_reference
+            if (
+                ref
+                and ruling.source_ticker in scope
+                and ref.notice_date <= end
+                and ref.source_snapshot_id not in known
+            ):
+                ref.verify_notice()
+                self.sources.append(
+                    {
+                        "snapshot_id": ref.source_snapshot_id,
+                        "source": "cninfo:issuer-disclosure",
+                        "dataset": "dividend",
+                        "checksum": ref.notice_sha256,
+                        "notice_url": str(ref.notice_url),
+                        "knowledge_date": ref.notice_date.isoformat(),
+                        "observed_at": ref.observed_at.isoformat(),
+                        "received_at": ref.observed_at.isoformat(),
+                        "verified": True,
+                    }
+                )
+
+    def _apply_suspended_stock_references(self, bars: pl.DataFrame) -> pl.DataFrame:
+        """Value suspended ordinary holders at a documented restructuring reference."""
+        proof_columns = (
+            "issuer_reference_source_snapshot_id",
+            "reference_prior_factor_source_snapshot_id",
+            "reference_ex_factor_source_snapshot_id",
+        )
+        if any(
+            r.suspension_reference is not None for r in self._dividend_amount_rulings
+        ):
+            bars = bars.with_columns(
+                pl.lit(None, dtype=pl.String).alias(name) for name in proof_columns
+            )
+        for ruling in self._dividend_amount_rulings:
+            ref = ruling.suspension_reference
+            iid = self._ticker_ids.get(ruling.source_ticker)
+            if ref is None or iid is None or "valuation_date" not in bars.columns:
+                continue
+            applies = (
+                (pl.col("instrument_id") == int(iid))
+                & pl.col("is_valuation_only").fill_null(False)
+                & (pl.col("valuation_date") < ruling.ex_date)
+                & (pl.col("trade_date") >= ruling.ex_date)
+            ).fill_null(False)
+            affected = bars.filter(applies)
+            if affected.is_empty():
+                continue
+            ref.verify_notice()
+            native = self._frame_view("adj_factor").filter(
+                pl.col("instrument_id") == int(iid)
+            )
+            pair = (
+                native.filter(
+                    pl.col("trade_date").is_in([ref.prior_session, ruling.ex_date]),
+                    pl.col("knowledge_date") <= pl.col("trade_date"),
+                    pl.col("adj_factor").is_finite(),
+                    pl.col("adj_factor") > 0,
+                    pl.col("source_snapshot_id").str.starts_with(
+                        f"snapshot:{self._source}:adj_factor:sha256:"
+                    ),
+                )
+                .sort("trade_date")
+                .select("trade_date", "adj_factor", "source_snapshot_id")
+                .collect()
+            )
+            supported = pl.lit(False)
+            if pair["trade_date"].to_list() == [ref.prior_session, ruling.ex_date]:
+                previous, current = pair["adj_factor"]
+                ratio = ref.anchor_close / ref.reference_close
+                if abs(current - previous * ratio) <= 0.001 * (1 + ratio) / 2:
+                    next_change = (
+                        native.filter(
+                            pl.col("trade_date") > ruling.ex_date,
+                            pl.col("adj_factor") != current,
+                        )
+                        .select(pl.max_horizontal("knowledge_date", "trade_date").min())
+                        .collect()
+                        .item()
+                    )
+                    visible_days = (
+                        native.filter(
+                            pl.col("knowledge_date") <= pl.col("trade_date"),
+                            pl.col("adj_factor") == current,
+                        )
+                        .select("trade_date")
+                        .collect()["trade_date"]
+                        .to_list()
+                    )
+                    supported = (
+                        (
+                            pl.lit(True)
+                            if next_change is None
+                            else pl.col("trade_date") < next_change
+                        )
+                        & pl.col("trade_date").is_in(visible_days)
+                        & (pl.col("knowledge_date") <= pl.col("trade_date"))
+                        & (pl.col("valuation_date") == ref.anchor_date)
+                        & (pl.col("close") == ref.anchor_close)
+                        & (pl.col("adj_factor") == current)
+                        & pl.col("is_suspended")
+                        & (pl.col("volume") == 0)
+                        & (pl.col("amount") == 0)
+                        & pl.all_horizontal(
+                            pl.col(name).str.starts_with(
+                                f"snapshot:{self._source}:{dataset}:sha256:"
+                            )
+                            for name, dataset in (
+                                ("source_snapshot_id", "stock_daily"),
+                                ("status_source_snapshot_id", "stock_status"),
+                                ("adjustment_source_snapshot_id", "adj_factor"),
+                            )
+                        )
+                    ).fill_null(False)
+            invalid = affected.filter(~supported)
+            if invalid.height:
+                if not self.isolate_active_gaps:
+                    raise AppBuilderError(
+                        "issuer reference lacks a verified quote, factor or suspension"
+                    )
+                self._record_execution_gaps(invalid, "unverified_corporate_action")
+                bars = bars.filter(~(applies & ~supported))
+            if affected.height == invalid.height:
+                continue
+            bars = bars.with_columns(
+                pl.when(applies).then(pl.lit(value)).otherwise(pl.col(name)).alias(name)
+                for name, value in zip(
+                    proof_columns,
+                    (ref.source_snapshot_id, *pair["source_snapshot_id"]),
+                    strict=True,
+                )
+            )
+            bars = bars.with_columns(
+                *(
+                    pl.when(applies)
+                    .then(ref.reference_close)
+                    .otherwise(pl.col(c))
+                    .alias(c)
+                    for c in ("open", "high", "low", "close", "pre_close")
+                ),
+                pl.when(applies)
+                .then(pl.max_horizontal("knowledge_date", pl.lit(ruling.ex_date)))
+                .otherwise(pl.col("knowledge_date"))
+                .alias("knowledge_date"),
+            )
+        return bars
+
     def isolate_execution_conflicts(
         self, validated: pl.DataFrame, rules: InMemoryRuleProvider
     ) -> pl.DataFrame:
@@ -2947,7 +3107,12 @@ class FrozenHistoryProvider:
             if missing.height:
                 self._record_execution_gaps(missing, "missing_valuation_factor")
                 bars = bars.join(missing, on=keys, how="anti")
-        return self._with_adjustment_factors(bars, factors)
+        bars = self._with_adjustment_factors(bars, factors)
+        return (
+            self._apply_suspended_stock_references(bars)
+            if self._asset_class == "stock"
+            else bars
+        )
 
     @staticmethod
     def _with_adjustment_factors(

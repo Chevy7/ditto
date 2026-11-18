@@ -364,6 +364,7 @@ def ordinary_market_transform(
             "volume",
             "pre_close",
             "is_st",
+            "issuer_reference_source_snapshot_id",
             *derived,
         ]
         rules_on = _dated_rule_lookup(provider)

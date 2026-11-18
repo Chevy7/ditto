@@ -710,6 +710,21 @@ def ordinary_execution_fields(
             row, conversion_ratio, factor_quantum, factor_drift_quanta
         )
     )
+    previous_close = row.get("_previous_close")
+    issuer_reference = row.get("pre_close")
+    reference_explains = (
+        bool(row.get("issuer_reference_source_snapshot_id"))
+        and isinstance(issuer_reference, (int, float))
+        and issuer_reference > 0
+        and definition.asset_class == "stock"
+        and row.get("is_suspended") is True
+        and row.get("volume") == 0
+        and cash_dividend is None
+        and isinstance(previous_close, (int, float))
+        and _conversion_factor_matches(
+            row, previous_close / issuer_reference, factor_quantum
+        )
+    )
     if (
         day >= start_date
         and row.get("_previous_adj") is not None
@@ -729,6 +744,7 @@ def ordinary_execution_fields(
                     factor_quantum,
                 )
                 or conversion_explains
+                or reference_explains
             )
         )
     ):

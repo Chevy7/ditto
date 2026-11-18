@@ -48,6 +48,32 @@ def test_dividend_amount_rulings_keep_adjudicated_variants():
             "basis": "adj 跳变 0.3000",
         }
     )
+    restructuring = DividendAmountRuling.model_validate(
+        {
+            "source_ticker": "002709.SZ",
+            "ex_date": "2026-04-29",
+            "keep": [],
+            "suspension_reference": {
+                "notice_url": "https://example.com/restructuring",
+                "notice_sha256": "b" * 64,
+                "observed_at": "2026-11-18T10:00:00Z",
+                "notice_date": "2026-04-22",
+                "anchor_date": "2026-03-05",
+                "anchor_close": 8.41,
+                "prior_session": "2026-04-28",
+                "reference_close": 7.19,
+            },
+            "basis": "Ordinary holders receive no shares",
+        }
+    )
+    assert (
+        apply_dividend_amount_rulings(frame, (restructuring,), end="2026-04-21").height
+        == frame.height
+    )
+    on_record_day = apply_dividend_amount_rulings(
+        frame, (restructuring,), end="2026-04-28"
+    )
+    assert on_record_day["source_ticker"].to_list() == ["601318.SH", "601318.SH"]
     ruled = apply_dividend_amount_rulings(frame, (revision,), end="2026-12-31")
     kept = ruled.filter(pl.col("source_ticker") == "002709.SZ")
     assert kept["gross_dividend_per_share"].to_list() == [0.3]
