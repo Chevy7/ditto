@@ -59,6 +59,7 @@ def _amount_ruling_anchor(ruling: DividendAmountRuling, frame: pl.DataFrame) -> 
         "share_listing_date",
         "implementation_date",
         "gross_dividend_per_share",
+        "dividend_per_share",
         "pay_date",
         "taxable_share_income",
         "stock_dividend_ratio",
@@ -71,11 +72,12 @@ def _amount_ruling_anchor(ruling: DividendAmountRuling, frame: pl.DataFrame) -> 
         event
         & (pl.col("record_date") == terms.record_date)
         & (pl.col("share_listing_date") == ruling.ex_date)
-        & pl.col("implementation_date").is_between(terms.notice_date, terms.record_date)
+        & (pl.col("implementation_date") == terms.notice_date)
         & (pl.col("stock_dividend_ratio") == terms.provider_share_ratio)
         & (pl.col("capitalization_ratio") == terms.provider_share_ratio)
         & (pl.col("bonus_ratio").fill_null(0.0) == 0)
         & (pl.col("gross_dividend_per_share").fill_null(0.0) == 0)
+        & (pl.col("dividend_per_share").fill_null(0.0) == 0)
         & pl.col("pay_date").is_null()
         & (pl.col("taxable_share_income").fill_null(0.0) == 0)
     )
@@ -485,15 +487,6 @@ def apply_dividend_amount_rulings(
     """
     if not rulings:
         return frame
-    seen: set[tuple[str, date]] = set()
-    for ruling in rulings:
-        key = (ruling.source_ticker, ruling.ex_date)
-        if key in seen:
-            raise ValueError(
-                "duplicate dividend amount ruling: "
-                + f"{ruling.source_ticker} {ruling.ex_date}"
-            )
-        seen.add(key)
     if not {"source_ticker", "ex_dividend_date"}.issubset(frame.columns):
         raise ValueError("amount rulings require source_ticker and ex columns")
     # 与撤回门同一公告轴（行级 coalesce，对抗轴 F4 一致性）。
@@ -513,6 +506,15 @@ def apply_dividend_amount_rulings(
             or (ruling.issuer_notice and ruling.issuer_notice.notice_date <= window_end)
         )
     ]
+    seen: set[tuple[str, date]] = set()
+    for ruling in applicable:
+        key = (ruling.source_ticker, ruling.ex_date)
+        if key in seen:
+            raise ValueError(
+                "duplicate dividend amount ruling: "
+                + f"{ruling.source_ticker} {ruling.ex_date}"
+            )
+        seen.add(key)
     skipped = len(rulings) - len(applicable)
     if not applicable:
         if skipped:

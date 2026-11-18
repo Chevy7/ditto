@@ -164,6 +164,31 @@ def test_unchanged_preparation_verifies_current_bytes_and_revocation(
 
 
 @pytest.mark.integration
+def test_unchanged_preparation_requires_registered_issuer_original(
+    tmp_path, monkeypatch
+):
+    from ditto_data.services.cash_dividends import reviewed_nonholder_distributions
+
+    rule = reviewed_nonholder_distributions()[0]
+    notice = rule.issuer_notice
+    assert notice
+    inputs = _inputs().model_copy(
+        update={
+            "preparation_hash": "a" * 64,
+            "source_observations": ("snapshot:original", notice.source_snapshot_id),
+        }
+    )
+    service = CanonicalDataService(tmp_path)
+    version = service.publish_from(lambda: ({"stock_daily": _dataset()}, inputs))
+    prepared = service.find_prepared("market", "a" * 64)
+    assert prepared is not None
+    assert prepared.version_id == version
+    monkeypatch.setattr("ditto_data.config.data_source.files", lambda _: tmp_path)
+    with pytest.raises(ValueError, match="notice missing or checksum mismatch"):
+        service.publish_from(lambda: prepared)
+
+
+@pytest.mark.integration
 def test_publication_restart_pinning_recovery_and_corruption(tmp_path, monkeypatch):
     # A first publication can crash after SQLite creates its file, before DDL.
     sqlite3.connect(tmp_path / "catalog.sqlite").close()

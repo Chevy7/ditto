@@ -277,6 +277,9 @@ class CanonicalDataService:
                 bound = self.bind(prepared.version_id, historical_valuation=True)
                 if bound != prepared:
                     raise ValueError("canonical preparation manifest mismatch")
+                verify_publication_notices(
+                    set(bound.manifest.inputs.source_observations)
+                )
                 for name, definition in bound.manifest.datasets.items():
                     for part in definition.files:
                         scan = self._read_file(definition, part)

@@ -319,7 +319,11 @@ class FrozenHistoryProvider:
             ruling
             for ruling in (
                 *dividend_amount_rulings,
-                *reviewed_nonholder_distributions(),
+                *(
+                    r
+                    for r in reviewed_nonholder_distributions()
+                    if r not in dividend_amount_rulings
+                ),
             )
             if ruling.issuer_notice is None
             or ruling.issuer_notice.observed_at <= frozen_at

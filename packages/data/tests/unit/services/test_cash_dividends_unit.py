@@ -1191,12 +1191,31 @@ def test_reorganization_excludes_only_the_disclosed_nonholder_shares():
             "capitalization_ratio": [1.361, 1.361, 0.2, 1.361, 0.0],
             "bonus_ratio": [0.0] * 4 + [1.361],
             "gross_dividend_per_share": [None, 0.5, None, None, None],
+            "dividend_per_share": [None] * 5,
         }
     )
     historical = apply_dividend_amount_rulings(frame, (ruling,), end="2019-12-18")
     assert historical.height == 5
     actual = apply_dividend_amount_rulings(frame, (ruling,), end="2019-12-24")
     assert actual["tag"].to_list() == ["cash", "other ratio", "other record", "bonus"]
+    later_notice = frame.head(1).with_columns(
+        pl.lit(date(2019, 12, 20)).alias("implementation_date")
+    )
+    assert (
+        apply_dividend_amount_rulings(later_notice, (ruling,), end="2019-12-24").height
+        == 1
+    )
+    net_cash = frame.head(1).with_columns(pl.lit(0.5).alias("dividend_per_share"))
+    assert (
+        apply_dividend_amount_rulings(net_cash, (ruling,), end="2019-12-24").height == 1
+    )
+    conflict = ruling.model_copy(update={"basis": "contradictory ruling"})
+    outside = frame.with_columns(pl.lit("000001.SZ").alias("source_ticker"))
+    assert apply_dividend_amount_rulings(
+        outside, (ruling, conflict), end="2019-12-24"
+    ).equals(outside)
+    with pytest.raises(ValueError, match="duplicate dividend amount ruling"):
+        apply_dividend_amount_rulings(frame, (ruling, conflict), end="2019-12-24")
     terms = ruling.nonholder_distribution
     assert terms
     forged = ruling.model_copy(

@@ -2084,8 +2084,10 @@ def test_nonholder_original_is_scoped_to_receipt_and_security():
     reader.list_snapshots.return_value = ()
     reader.completed_ids.return_value = frozenset()
 
-    def receipt(at, ticker, iid):
-        provider = FrozenHistoryProvider(reader, frozen_at=at)
+    def receipt(at, ticker, iid, configured=()):
+        provider = FrozenHistoryProvider(
+            reader, frozen_at=at, dividend_amount_rulings=configured
+        )
         provider.roster = [{"source_ticker": ticker, "instrument_id": iid}]
         key = provider.pin_preparation_sources("same source", MagicMock(), None)
         provider._record_reference_notices(
@@ -2096,6 +2098,7 @@ def test_nonholder_original_is_scoped_to_receipt_and_security():
     before = terms.observed_at - timedelta(microseconds=1)
     old, absent = receipt(before, "000982.SZ", 1005684)
     new, sources = receipt(terms.observed_at, "000982.SZ", 1005684)
+    assert receipt(terms.observed_at, "000982.SZ", 1005684, (rule,)) == (new, sources)
     assert old != new
     assert not absent
     assert [
