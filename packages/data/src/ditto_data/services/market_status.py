@@ -294,13 +294,14 @@ def stock_execution_bars(
     )
     joined = _fill_declared_status_gaps(joined, coverage.status_coverage)
     joined = _with_pre_listing(joined, coverage.list_dates)
+    issuer_mark = issuer_valuation_mark() if not missing.is_empty() else pl.lit(False)
     unknown = joined.filter(
         ~pl.col("_pre_listing")
         & (
             pl.col("is_suspended").is_null()
             | pl.col("status_source_snapshot_id").is_null()
             | (
-                ~issuer_valuation_mark()
+                ~issuer_mark
                 & pl.any_horizontal(pl.col("is_st", "list_status").is_null())
             )
         )
