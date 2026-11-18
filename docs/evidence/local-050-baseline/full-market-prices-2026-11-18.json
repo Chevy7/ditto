@@ -1,0 +1,186 @@
+{
+  "preparation": {
+    "code": "1f0462a08143cb951e4b932ab1d19027f1f5fae5",
+    "request": {
+      "universe": "csi_a_share",
+      "asset_class": "stock",
+      "start": "2013-01-01",
+      "end": "2026-11-06",
+      "trading_from": "2014-01-01",
+      "include_fundamentals": false,
+      "include_classification": false,
+      "benchmark": null,
+      "restricted_suspension_valuation": true
+    },
+    "cache": "OS cache uncontrolled",
+    "profiled": false,
+    "data_version_id": "acca05073a67b2aae3330a3802fa55a247deaded5ca439a9e87442acf153420c",
+    "elapsed_s": 623.2995447500143,
+    "max_rss_bytes": 9342615552,
+    "os_inblock": 0,
+    "os_oublock": 2
+  },
+  "pure_a_members": 5846,
+  "quality": [
+    {
+      "execution_gap": "invalid_quote",
+      "len": 2,
+      "instruments": 1
+    },
+    {
+      "execution_gap": "missing_quote",
+      "len": 893,
+      "instruments": 24
+    },
+    {
+      "execution_gap": "missing_valuation_factor",
+      "len": 298,
+      "instruments": 2
+    },
+    {
+      "execution_gap": "unverified_corporate_action",
+      "len": 12902,
+      "instruments": 4610
+    },
+    {
+      "execution_gap": "unverified_price_limit",
+      "len": 510,
+      "instruments": 302
+    }
+  ],
+  "disputed_bounds_with_valid_mark_and_no_executable_bounds": 510,
+  "unreconciled_actions_with_execution_row": 0,
+  "cross_read": {
+    "version": "acca05073a67b2aae3330a3802fa55a247deaded5ca439a9e87442acf153420c",
+    "duckdb": "v1.5.4 (Variegata) 08e34c447b",
+    "polars": "1.43.2",
+    "datasets": {
+      "adj_factor": {
+        "files": 14,
+        "rows": 13634916,
+        "compared_rows": 114184,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "calendar": {
+        "files": 14,
+        "rows": 5089,
+        "compared_rows": 28,
+        "types": [
+          "Boolean",
+          "Date",
+          "String"
+        ]
+      },
+      "execution_gaps": {
+        "files": 13,
+        "rows": 14605,
+        "compared_rows": 232,
+        "types": [
+          "Date",
+          "Int64",
+          "String"
+        ]
+      },
+      "issuer_suspensions": {
+        "files": 10,
+        "rows": 11763,
+        "compared_rows": 90,
+        "types": [
+          "Boolean",
+          "Date",
+          "Int64",
+          "String"
+        ]
+      },
+      "quarantined_quotes": {
+        "files": 1,
+        "rows": 2,
+        "compared_rows": 2,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "stock_daily": {
+        "files": 18,
+        "rows": 13045310,
+        "compared_rows": 109932,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "stock_execution": {
+        "files": 14,
+        "rows": 13363355,
+        "compared_rows": 112040,
+        "types": [
+          "Boolean",
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "stock_limit": {
+        "files": 14,
+        "rows": 13307449,
+        "compared_rows": 111784,
+        "types": [
+          "Date",
+          "Float64",
+          "Int64",
+          "String"
+        ]
+      },
+      "stock_status": {
+        "files": 14,
+        "rows": 13358026,
+        "compared_rows": 111848,
+        "types": [
+          "Boolean",
+          "Date",
+          "Int64",
+          "String"
+        ]
+      },
+      "warmup_suspensions": {
+        "files": 1,
+        "rows": 1527,
+        "compared_rows": 23,
+        "types": [
+          "Boolean",
+          "Date",
+          "Int64",
+          "String"
+        ]
+      }
+    }
+  },
+  "beijing_members": 360,
+  "scope_exclusions": [
+    {
+      "asset_class": "stock",
+      "delist_date": null,
+      "effective_from": "2020-10-29",
+      "effective_to": null,
+      "exchange": "SSE",
+      "instrument_id": 1003744,
+      "knowledge_date": "2020-10-28",
+      "list_date": "2020-10-29",
+      "reason": "存托凭证",
+      "source_ticker": "689009.SH",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/listing/c/c_20201027_5242851.shtml",
+      "ticker": "689009"
+    }
+  ]
+}

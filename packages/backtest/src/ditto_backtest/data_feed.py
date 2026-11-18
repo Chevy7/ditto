@@ -293,15 +293,10 @@ def validate_quote_prices(frame: pl.DataFrame) -> None:
         )
 
 
-def _validate_input_rows(frame: pl.DataFrame, expected: list[tuple[int, str]]) -> None:
+def _validate_input_rows(frame: pl.DataFrame, expected_frame: pl.DataFrame) -> None:
     """Check required actual quotes without inventing missing trading prices."""
-    expected_frame = pl.DataFrame(
-        expected,
-        schema={"instrument_id": pl.Int64, "trade_date": pl.String},
-        orient="row",
-    )
     if frame.is_empty():
-        raise ValueError(f"missing backtest inputs: {expected[:10]}")
+        raise ValueError(f"missing backtest inputs: {expected_frame.head(10).rows()}")
     actual = frame.with_columns(pl.col("trade_date").cast(pl.String))
     missing = expected_frame.join(
         actual.select("instrument_id", "trade_date"),
@@ -544,29 +539,37 @@ class ProviderBackedDataFeed:
             else run_days
         )
         frame = self._load_bars()
-        expected = [
-            (int(iid), day) for iid in self._id_map.values() for day in required_days
-        ]
-        if self.participation is not None:
-            expected = [
-                (int(iid), str(day))
-                for iid, day in self.participation.filter(
-                    pl.col("requires_quote")
-                    & (
-                        pl.col("execution_gap").is_null()
-                        if requirements.rank_available
-                        and "execution_gap" in self.participation.columns
-                        else pl.lit(True)
-                    )
-                    & pl.col("trade_date").is_between(
-                        pl.lit(requirements.start_date), pl.lit(self._end_date)
-                    )
+        if self.participation is None:
+            expected = (
+                pl.Series("instrument_id", list(self._id_map.values()), dtype=pl.Int64)
+                .to_frame()
+                .join(
+                    pl.Series("trade_date", required_days, dtype=pl.String).to_frame(),
+                    how="cross",
                 )
-                .select("instrument_id", "trade_date")
-                .iter_rows()
-            ]
+            )
+        else:
+            expected = self.participation.filter(
+                pl.col("requires_quote")
+                & (
+                    pl.col("execution_gap").is_null()
+                    if requirements.rank_available
+                    and "execution_gap" in self.participation.columns
+                    else pl.lit(True)
+                )
+                & pl.col("trade_date").is_between(
+                    pl.lit(requirements.start_date), pl.lit(self._end_date)
+                )
+            ).select(
+                pl.col("instrument_id").cast(pl.Int64),
+                pl.col("trade_date").cast(pl.String),
+            )
         if self._benchmark_id is not None:
-            expected.extend((int(self._benchmark_id), day) for day in run_days)
+            benchmark = pl.DataFrame({"trade_date": run_days}).select(
+                pl.lit(int(self._benchmark_id), dtype=pl.Int64).alias("instrument_id"),
+                "trade_date",
+            )
+            expected = pl.concat([expected, benchmark])
         _validate_input_rows(frame, expected)
         initial_ids = list(self._id_map.values())
         if self.participation is not None:
