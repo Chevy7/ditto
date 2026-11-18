@@ -180,5 +180,272 @@
         }
       ]
     }
+  },
+  "first_financial_recovery_publication": {
+    "code": "8b41608ae9fe453eb2de0e07701a39b593e368f9",
+    "request": {
+      "universe": "csi_a_share",
+      "asset_class": "stock",
+      "start": "2013-01-01",
+      "end": "2026-11-06",
+      "trading_from": "2014-01-01",
+      "include_fundamentals": true,
+      "include_classification": false,
+      "benchmark": {
+        "000300.SH": 3000162
+      },
+      "restricted_suspension_valuation": true
+    },
+    "cache": "OS cache uncontrolled",
+    "profiled": false,
+    "data_version_id": "1f7be7b5affc46fb1fb19a7acc989974501596444f9706f0a6926f411f88b3e4",
+    "elapsed_s": 962.1556412500795,
+    "max_rss_bytes": 7850672128,
+    "os_inblock": 0,
+    "os_oublock": 0,
+    "duckdb": "v1.5.4 (Variegata) 08e34c447b",
+    "polars": "1.43.2",
+    "datasets": 14,
+    "file_references": 161,
+    "rows": 67257596,
+    "boundary_rows_compared_all_columns": 570468,
+    "remaining_limitations": [
+      "active-period financial edge recovery incomplete at freeze time",
+      "dated disclosure scopes for historical ticker changes incomplete"
+    ],
+    "factor_precision_differences": {
+      "reported_rows": 10521,
+      "instruments": 4329,
+      "initial_traded_candidates": 10764,
+      "unqualified_bse_rows_without_native_status": 228,
+      "dated_disclosure_scope_rows_to_recheck": 15
+    }
+  },
+  "first_recovered_four_day_run": {
+    "code": "73e5340cf8c2689a6002ef7ae226872d14e6c4f3",
+    "version": "1f7be7b5affc46fb1fb19a7acc989974501596444f9706f0a6926f411f88b3e4",
+    "run": "full-market-050-1be1dbcbb5dd",
+    "strategy": "seed_stock_selection_rotation",
+    "requested": [
+      "2014-01-02",
+      "2014-01-07"
+    ],
+    "allocation": "published strategy without overrides",
+    "startup_s": 4.45137883303687,
+    "period": [
+      "2014-01-02",
+      "2014-01-07"
+    ],
+    "nav_days": 4,
+    "fills": 65,
+    "final_nav": 971940.5323535299,
+    "elapsed_s": 12.736651292070746,
+    "rss_bytes": 814956544,
+    "candidates_and_available": [
+      [
+        2225,
+        2218
+      ],
+      [
+        2225,
+        2218
+      ],
+      [
+        2271,
+        2263
+      ],
+      [
+        2271,
+        2263
+      ]
+    ]
+  },
+  "dated_disclosures": {
+    "code": "fc9ebc1078bab7df4fbe4b1a1f4355a214ff964a",
+    "probe_code": "8e3deac4822e7ce1d8a52606937963a310bc147de5c51cf915250dd4cd3f6fb7",
+    "four_instrument_publication": "349f911db9a435854637e1c427b110b6d116234a625dbc352ee53a0cef16667d",
+    "dated_codes": [
+      {
+        "end": "2018-12-23",
+        "instrument_id": 1000016,
+        "source_ticker": "000022.SZ",
+        "start": "1993-05-05"
+      },
+      {
+        "end": null,
+        "instrument_id": 1000016,
+        "source_ticker": "001872.SZ",
+        "start": "2018-12-25"
+      },
+      {
+        "end": "2019-12-14",
+        "instrument_id": 1000031,
+        "source_ticker": "000043.SZ",
+        "start": "1994-09-28"
+      },
+      {
+        "end": null,
+        "instrument_id": 1000031,
+        "source_ticker": "001914.SZ",
+        "start": "2019-12-16"
+      },
+      {
+        "end": "2025-02-15",
+        "instrument_id": 1001791,
+        "source_ticker": "300114.SZ",
+        "start": "2010-08-27"
+      },
+      {
+        "end": null,
+        "instrument_id": 1001791,
+        "source_ticker": "302132.SZ",
+        "start": "2025-02-17"
+      },
+      {
+        "end": "2018-02-26",
+        "instrument_id": 1002168,
+        "source_ticker": "601313.SH",
+        "start": "2012-01-16"
+      },
+      {
+        "end": null,
+        "instrument_id": 1002168,
+        "source_ticker": "601360.SH",
+        "start": "2018-02-28"
+      }
+    ],
+    "financial_rows_per_code": {
+      "income_statement": [
+        {
+          "instrument_id": 1000016,
+          "source_ticker": "001872.SZ",
+          "len": 33,
+          "first": "2019-03-30",
+          "last": "2026-10-30"
+        },
+        {
+          "instrument_id": 1000031,
+          "source_ticker": "001914.SZ",
+          "len": 28,
+          "first": "2020-04-14",
+          "last": "2026-10-30"
+        },
+        {
+          "instrument_id": 1001791,
+          "source_ticker": "300114.SZ",
+          "len": 48,
+          "first": "2013-03-28",
+          "last": "2024-10-24"
+        },
+        {
+          "instrument_id": 1001791,
+          "source_ticker": "302132.SZ",
+          "len": 8,
+          "first": "2025-03-28",
+          "last": "2026-10-30"
+        },
+        {
+          "instrument_id": 1002168,
+          "source_ticker": "601360.SH",
+          "len": 36,
+          "first": "2018-04-04",
+          "last": "2026-10-30"
+        }
+      ],
+      "balance_sheet": [
+        {
+          "instrument_id": 1000016,
+          "source_ticker": "001872.SZ",
+          "len": 33,
+          "first": "2019-03-30",
+          "last": "2026-10-30"
+        },
+        {
+          "instrument_id": 1000031,
+          "source_ticker": "001914.SZ",
+          "len": 28,
+          "first": "2020-04-14",
+          "last": "2026-10-30"
+        },
+        {
+          "instrument_id": 1001791,
+          "source_ticker": "300114.SZ",
+          "len": 48,
+          "first": "2013-03-28",
+          "last": "2024-10-24"
+        },
+        {
+          "instrument_id": 1001791,
+          "source_ticker": "302132.SZ",
+          "len": 8,
+          "first": "2025-03-28",
+          "last": "2026-10-30"
+        },
+        {
+          "instrument_id": 1002168,
+          "source_ticker": "601360.SH",
+          "len": 36,
+          "first": "2018-04-04",
+          "last": "2026-10-30"
+        }
+      ]
+    },
+    "implemented_dividends_by_code": {
+      "000022.SZ": 5,
+      "000043.SZ": 6,
+      "001872.SZ": 8,
+      "001914.SZ": 7,
+      "300114.SZ": 10,
+      "302132.SZ": 3,
+      "601360.SH": 9
+    },
+    "001872_ex_dates": [
+      "2019-07-10",
+      "2020-07-15",
+      "2021-07-21",
+      "2022-05-17",
+      "2023-06-28",
+      "2024-07-17",
+      "2025-06-25",
+      "2026-07-15"
+    ],
+    "unmapped_dates_checked": [
+      {
+        "instrument_id": 1000016,
+        "date": "2018-12-24",
+        "codes": [
+          "000022.SZ",
+          "001872.SZ"
+        ],
+        "income_balance_dividend_disclosures": 0
+      },
+      {
+        "instrument_id": 1000031,
+        "date": "2019-12-15",
+        "codes": [
+          "000043.SZ",
+          "001914.SZ"
+        ],
+        "income_balance_dividend_disclosures": 0
+      },
+      {
+        "instrument_id": 1001791,
+        "date": "2025-02-16",
+        "codes": [
+          "300114.SZ",
+          "302132.SZ"
+        ],
+        "income_balance_dividend_disclosures": 0
+      },
+      {
+        "instrument_id": 1002168,
+        "date": "2018-02-27",
+        "codes": [
+          "601313.SH",
+          "601360.SH"
+        ],
+        "income_balance_dividend_disclosures": 0
+      }
+    ]
   }
 }
