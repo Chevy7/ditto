@@ -119,6 +119,46 @@ def _ticker_chunks(scope: dict[str, InstrumentId], cells: int) -> list[tuple[str
     ]
 
 
+def _check_numeric_precision(frame: pl.LazyFrame, target: pl.Schema) -> None:
+    """A relaxed numeric promotion must preserve every real source value."""
+    changes = {
+        name: dtype
+        for name, dtype in frame.collect_schema().items()
+        if name in target
+        and dtype != target[name]
+        and dtype.is_numeric()
+        and target[name].is_numeric()
+    }
+    if not changes:
+        return
+    losses = (
+        frame.select(
+            pl.col(name)
+            .cast(target[name], strict=False)
+            .cast(dtype, strict=False)
+            .ne_missing(pl.col(name))
+            .any()
+            .alias(name)
+            for name, dtype in changes.items()
+        )
+        .collect()
+        .row(0, named=True)
+    )
+    if any(losses.values()):
+        columns = ", ".join(name for name, lost in losses.items() if lost)
+        raise AppBuilderError(f"canonical numeric precision loss: {columns}")
+
+
+def _concat_retained[T: (pl.DataFrame, pl.LazyFrame)](frames: list[T]) -> T:
+    """Combine retained parts under one losslessly representable numeric schema."""
+    merged = pl.concat(frames, how="diagonal_relaxed")
+    if len(frames) > 1:
+        target = merged.collect_schema()
+        for frame in frames:
+            _check_numeric_precision(frame.lazy(), target)
+    return merged
+
+
 def _conform_frame_schema(
     frame: pl.DataFrame, schema: pl.Schema | None
 ) -> tuple[pl.DataFrame, pl.Schema]:
@@ -142,6 +182,7 @@ def _conform_frame_schema(
             [pl.lit(None, dtype=schema[name]).alias(name) for name in missing]
         )
     try:
+        _check_numeric_precision(frame.lazy(), schema)
         return frame.cast(schema).select(list(schema)), schema
     except pl.exceptions.PolarsError as exc:
         # dtype 漂移在落盘车道必须以结构化错误落地（票 local-002 正确性
@@ -842,7 +883,7 @@ class FrozenHistoryProvider:
                     pl.lit(identity).alias("source_snapshot_id"),
                 )
             )
-        self._etf_reference = pl.concat(frames, how="diagonal_relaxed").with_columns(
+        self._etf_reference = _concat_retained(frames).with_columns(
             pl.col("effective_from").cast(pl.Date)
         )
         self._frames["etf_reference"] = self._etf_reference
@@ -1019,7 +1060,7 @@ class FrozenHistoryProvider:
                 parts.append(frame.lazy())
         if not parts:
             return _no_rows(dataset, start, end, False)
-        return pl.concat(parts, how="diagonal_relaxed")
+        return _concat_retained(parts)
 
     def _prepare_part(
         self,
@@ -1147,7 +1188,7 @@ class FrozenHistoryProvider:
                 "missing retained industry_mapping disclosures; prepare data first"
             )
         return (
-            pl.concat(frames, how="diagonal_relaxed")
+            _concat_retained(frames)
             .unique(
                 keys,
                 keep="last",
@@ -1257,13 +1298,11 @@ class FrozenHistoryProvider:
             )
             anchors.write_parquet(path)
             parts.append(path)
-            self._frames["stock_daily"] = pl.concat(
-                [current, pl.scan_parquet(path)], how="diagonal_relaxed"
+            self._frames["stock_daily"] = _concat_retained(
+                [current, pl.scan_parquet(path)]
             )
         else:
-            self._frames["stock_daily"] = pl.concat(
-                [current, anchors], how="diagonal_relaxed"
-            )
+            self._frames["stock_daily"] = _concat_retained([current, anchors])
         self._frames["stock_daily"] = self._dedup_alias(
             self._frames["stock_daily"], "trade_date"
         )
@@ -1561,9 +1600,7 @@ class FrozenHistoryProvider:
             return self._dedup_alias(pl.scan_parquet(part_paths), date_column)
         if not results:
             return _no_rows(dataset, start, end, allow_empty)
-        return self._dedup_alias(
-            pl.concat(results, how="diagonal_relaxed"), date_column
-        )
+        return self._dedup_alias(_concat_retained(results), date_column)
 
     def _dedup_alias(
         self, frame: pl.DataFrame | pl.LazyFrame, date_column: str
@@ -1667,7 +1704,7 @@ class FrozenHistoryProvider:
             raise AppBuilderError(
                 f"missing retained {dataset}: {sorted(scope)} ..{end}"
             )
-        merged = pl.concat(frames, how="diagonal_relaxed").unique(
+        merged = _concat_retained(frames).unique(
             subset=["source_ticker", "report_date", "knowledge_date"],
             keep="last",
             maintain_order=True,

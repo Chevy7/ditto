@@ -970,7 +970,10 @@ def test_incremental_source_correction_matches_clean_preparation(
 
 
 @pytest.mark.integration
-def test_narrowing_history_restores_native_year_schema_and_large_integer(tmp_path):
+@pytest.mark.parametrize("volume_value", [2**53, 2**53 + 1])
+def test_narrowing_history_restores_native_year_schema_and_large_integer(
+    tmp_path, volume_value
+):
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
@@ -1010,7 +1013,7 @@ def test_narrowing_history_restores_native_year_schema_and_large_integer(tmp_pat
                 if name == "index_daily":
                     part = part.with_columns(
                         pl.lit(
-                            2**53 + 1, dtype=pl.Int64 if year == 2014 else pl.Float64
+                            volume_value, dtype=pl.Int64 if year == 2014 else pl.Float64
                         ).alias("volume")
                     )
                 reader = _retain(client, tmp_path, {name: part}, window=(start, end))
@@ -1051,12 +1054,18 @@ def test_narrowing_history_restores_native_year_schema_and_large_integer(tmp_pat
             )
 
         inc = CanonicalDataService(tmp_path / "incremental")
-        prepare(inc, "2015-01-15")
+        if volume_value == 2**53:
+            prepare(inc, "2015-01-15")
+        else:
+            prior = prepare(inc, "2014-12-31")
+            with pytest.raises(AppBuilderError, match=r"numeric precision.*volume"):
+                prepare(inc, "2015-01-15")
+            assert inc.bind(scope_key="cn_stock").version_id == prior.version_id
         narrow = prepare(inc, "2014-12-31")
         clean = prepare(CanonicalDataService(tmp_path / "clean"), "2014-12-31")
         assert narrow.manifest.datasets == clean.manifest.datasets
         volume = inc.read(narrow, "index_daily")["volume"]
         assert volume.dtype == pl.Int64
-        assert volume.unique().to_list() == [2**53 + 1]
+        assert volume.unique().to_list() == [volume_value]
     finally:
         pool.close()
