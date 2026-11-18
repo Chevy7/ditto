@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime
 import polars as pl
 import pytest
 from ditto_data.services.warmup_suspensions import disclosed_warmup_suspensions
+from pydantic import JsonValue, TypeAdapter
 
 
 @pytest.mark.pit
@@ -58,6 +59,7 @@ def test_active_issuer_status_requires_missing_quote_and_dated_vendor_identity()
     from ditto_data.services.issuer_suspensions import (
         issuer_quote_conflicts,
         reviewed_issuer_halts,
+        suspension_end_notices,
     )
 
     days = [date(2017, 5, 4), date(2017, 5, 5), date(2018, 7, 26), date(2018, 8, 24)]
@@ -89,6 +91,26 @@ def test_active_issuer_status_requires_missing_quote_and_dated_vendor_identity()
     assert got["trade_date"].to_list() == [days[2]]
     assert got["vendor_status_snapshot_id"].item() == "vendor:receipt"
     assert got["knowledge_date"].item() == days[0]
+    assert "end_notice_sha256" not in got.columns
+    primary = got["source_snapshot_id"].item()
+    pairs = suspension_end_notices({ticker: iid}, cutoff, {primary})
+    assert set(pairs) == {primary}
+    assert len(pairs[primary]) == 1
+    assert pairs[primary][0] != primary
+    from ditto_data.catalog.issuer_notice import require_suspension_end_notices
+
+    context: dict[str, JsonValue] = {
+        "sources": [{"dataset": "issuer_suspensions", "snapshot_id": primary}]
+    }
+    with pytest.raises(ValueError, match="prepare data again"):
+        require_suspension_end_notices(context, (primary,))
+    require_suspension_end_notices(
+        TypeAdapter(dict[str, JsonValue]).validate_python(
+            {**context, "issuer_suspension_end_notices": pairs}
+        ),
+        (primary, *pairs[primary]),
+    )
+
     assert got["notice_sha256"].item() in got["source_snapshot_id"].item()
     # Published knowledge survives both supplier agreement and missing status.
     sparse = status.filter(pl.col("trade_date") != days[2]).with_columns(

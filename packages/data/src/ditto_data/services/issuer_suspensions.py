@@ -27,6 +27,31 @@ def _rules(tickers: Mapping[str, int], frozen_at: datetime) -> pl.DataFrame:
     )
 
 
+def suspension_end_notices(
+    tickers: Mapping[str, int], frozen_at: datetime, notices: set[str]
+) -> dict[str, list[str]]:
+    """Pin retrospective boundary documents separately from decision-time rows."""
+    if not notices:
+        return {}
+    prefix = "cninfo:issuer-disclosure:sha256:"
+    pairs = (
+        _rules(tickers, frozen_at)
+        .select(
+            pl.concat_str(pl.lit(prefix), "notice_sha256").alias("notice"),
+            pl.concat_str(pl.lit(prefix), "end_notice_sha256").alias("end_notice"),
+        )
+        .filter(pl.col("notice").is_in(notices))
+        .unique()
+        .sort("notice", "end_notice")
+    )
+    result: dict[str, list[str]] = {}
+    for notice, ending in pairs.iter_rows():
+        result.setdefault(notice, []).append(ending)
+    if result.keys() != notices:
+        raise ValueError("missing original boundary for an issuer suspension")
+    return result
+
+
 def _during_halt() -> pl.Expr:
     return (
         (pl.col("trade_date") >= pl.col("suspended_from"))

@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 from ditto_data.catalog.issuer_notice import (
     issuer_notice_ids,
+    require_suspension_end_notices,
     verify_publication_notices,
 )
 from ditto_data.catalog.provider_payload import (
@@ -671,6 +672,9 @@ class CanonicalDataService:
             store = FilesystemProviderPayloadStore(evidence_root)
             for identity in current.values():
                 inputs = manifests[identity].inputs
+                require_suspension_end_notices(
+                    inputs.context, inputs.source_observations
+                )
                 verify_publication_notices(
                     notices[identity].union(inputs.source_observations)
                 )

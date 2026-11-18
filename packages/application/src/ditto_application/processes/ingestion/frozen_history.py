@@ -46,6 +46,7 @@ from ditto_data.services.cash_dividends import (
 from ditto_data.services.issuer_suspensions import (
     issuer_quote_conflicts,
     reviewed_issuer_halts,
+    suspension_end_notices,
 )
 from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_status import (
@@ -512,6 +513,15 @@ class FrozenHistoryProvider:
         execution: pl.DataFrame | pl.LazyFrame,
     ) -> tuple[dict[str, CanonicalDataset], PublicationInputs]:
         """Describe prepared facts while their private staging remains available."""
+        end_notices = suspension_end_notices(
+            self._ticker_ids,
+            self.frozen_at,
+            {
+                str(row["snapshot_id"])
+                for row in self.sources
+                if row.get("dataset") == "issuer_suspensions"
+            },
+        )
         scope = PublishedHistoryScope(
             asset_class=cast(Literal["stock", "etf"], self._asset_class),
             source=self._source,
@@ -532,6 +542,7 @@ class FrozenHistoryProvider:
                 list[dict[str, JsonValue]],
                 sorted(self.sources, key=lambda row: str(row["snapshot_id"])),
             ),
+            issuer_suspension_end_notices=end_notices,
             preparation_parts=self._preparation_parts,
             status_coverage=self.status_coverage,
             cash_dividends=self.cash_dividends,
@@ -630,6 +641,7 @@ class FrozenHistoryProvider:
                 + "逐日依据见 warmup_suspensions。",
             )
         sources = set(inputs.source_observations)
+        sources.update(ending for endings in end_notices.values() for ending in endings)
         for dataset in frames.values():
             sources.update(issuer_notice_ids(dataset.frame.lazy()))
         return frames, inputs.model_copy(

@@ -36,6 +36,7 @@ class PublishedHistoryScope(BaseModel):
     roster: list[dict[str, JsonValue]]
     membership_intervals: list[dict[str, JsonValue]]
     sources: list[dict[str, JsonValue]]
+    issuer_suspension_end_notices: dict[str, list[str]] = {}
     status_coverage: dict[str, str]
     preparation_parts: dict[str, PreparedSourcePart] = {}
     cash_dividends: tuple[Distribution, ...]
