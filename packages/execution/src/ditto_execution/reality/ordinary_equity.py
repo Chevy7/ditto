@@ -32,6 +32,7 @@ __all__ = [
     "MIN_ORDINARY_LISTED_DAYS",
     "RULES_EFFECTIVE_FROM",
     "RULES_OBSERVED_AT",
+    "STOCK_HISTORY_RULES_OBSERVED_AT",
     "CashEquityListing",
     "StockExecutionConflict",
     "cash_stock_board",
@@ -43,6 +44,7 @@ __all__ = [
 ]
 
 RULES_OBSERVED_AT = "2026-11-08T06:22:22+00:00"
+STOCK_HISTORY_RULES_OBSERVED_AT = "2026-11-18T10:57:18+00:00"
 RULES_EFFECTIVE_FROM = "2023-08-28"
 MIN_ORDINARY_LISTED_DAYS = 30
 _A_SHARE_CODE_LENGTH = 6
@@ -281,7 +283,7 @@ def stock_trading_history(
     """Dated domestic stock trading rules; fee coverage is a separate requirement."""
     if cash_stock_board(listing.asset_class, listing.exchange, listing.ticker) is None:
         raise ValueError(f"not a covered domestic A share: {listing.instrument_id}")
-    if not "2014-01-01" <= start <= end <= RULES_OBSERVED_AT[:10]:
+    if not "2014-01-01" <= start <= end <= STOCK_HISTORY_RULES_OBSERVED_AT[:10]:
         raise ValueError(
             "stock trading rules cover 2014-01-01 through the observed date"
         )
@@ -522,9 +524,12 @@ def ordinary_equity_rules(
     if historical_reconstruction and listing.asset_class == "etf":
         raise ValueError("ETF history requires retained dated declarations")
     effective_from = "2014-01-01" if historical_stock else RULES_EFFECTIVE_FROM
-    if not effective_from <= start <= end <= RULES_OBSERVED_AT[:10]:
+    observed = (
+        STOCK_HISTORY_RULES_OBSERVED_AT if historical_stock else RULES_OBSERVED_AT
+    )
+    if not effective_from <= start <= end <= observed[:10]:
         raise ValueError(
-            "ordinary rule coverage is " + f"{effective_from}..{RULES_OBSERVED_AT[:10]}"
+            "ordinary rule coverage is " + f"{effective_from}..{observed[:10]}"
         )
     if not historical_stock and (
         (date.fromisoformat(start) - date.fromisoformat(listing.list_date)).days

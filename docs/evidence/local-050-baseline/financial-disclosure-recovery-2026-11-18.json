@@ -558,5 +558,260 @@
     "comparison": "all values and verified snapshot identities equal",
     "cache": "uncontrolled OS cache",
     "scope": "isolated dividend selection, excludes full publication"
+  },
+  "ordinary_full_market": {
+    "base": {
+      "code": "fca691500b1954c6994d98a33615b73237e8df5d",
+      "request": {
+        "universe": "csi_a_share",
+        "asset_class": "stock",
+        "start": "2013-01-01",
+        "end": "2026-11-05",
+        "trading_from": "2014-01-01",
+        "include_fundamentals": true,
+        "include_classification": false,
+        "benchmark": {
+          "000300.SH": 3000162
+        },
+        "restricted_suspension_valuation": false
+      },
+      "cache": "OS cache uncontrolled",
+      "profiled": false,
+      "data_version_id": "9cbf0eccc113356c8cec2f47da02e370bd0b6a11dd873ae4aa0350007b2ad7bf",
+      "elapsed_s": 591.7826398748439,
+      "max_rss_bytes": 8034746368,
+      "os_inblock": 0,
+      "os_oublock": 0
+    },
+    "one_trading_day": {
+      "code": "fca691500b1954c6994d98a33615b73237e8df5d",
+      "request": {
+        "universe": "csi_a_share",
+        "asset_class": "stock",
+        "start": "2013-01-01",
+        "end": "2026-11-06",
+        "trading_from": "2014-01-01",
+        "include_fundamentals": true,
+        "include_classification": false,
+        "benchmark": {
+          "000300.SH": 3000162
+        },
+        "restricted_suspension_valuation": false
+      },
+      "cache": "OS cache uncontrolled",
+      "profiled": false,
+      "data_version_id": "46e2ad6d087062e63da1278e61800d6d57d1dff29d48390a48c79caa694369ff",
+      "elapsed_s": 601.7907049169298,
+      "max_rss_bytes": 7900659712,
+      "os_inblock": 0,
+      "os_oublock": 0
+    },
+    "added_listing": {
+      "source_ticker": "920085.BJ",
+      "list_date": "2026-11-06",
+      "prior_participating_a_shares": 5845,
+      "participating_a_shares": 5846
+    },
+    "reader_versions": [
+      "v1.5.4 (Variegata) 08e34c447b",
+      "1.43.2"
+    ],
+    "datasets": 14,
+    "files": 161,
+    "rows": 67259508,
+    "boundary_rows": 570236,
+    "dataset_counts": {
+      "adj_factor": 13634916,
+      "balance_sheet": 249245,
+      "calendar": 5089,
+      "execution_gaps": 14592,
+      "factor_precision_differences": 10536,
+      "income_statement": 254563,
+      "index_daily": 3122,
+      "issuer_suspensions": 11763,
+      "quarantined_quotes": 2,
+      "stock_daily": 13045310,
+      "stock_execution": 13363368,
+      "stock_limit": 13307449,
+      "stock_status": 13358026,
+      "warmup_suspensions": 1527
+    },
+    "precision_qualified_instruments": 4333,
+    "original_empty_factor_observations": {
+      "asof": "2026-11-18T10:56:28.616914+00:00",
+      "data_date": "2026-02-03",
+      "symbols": 13,
+      "isolated_gap_count": 13,
+      "proof": [
+        {
+          "snapshot": "snapshot:tushare:adj_factor:sha256:e1b4ec6a54f526269b89f64eba5cd3214ebd1d03ebb818228b8343c529c25625",
+          "symbols": [
+            "603616.SH"
+          ],
+          "normalized_rows": 0,
+          "normalized_file": false,
+          "original_receipts": [
+            "acd1bcbfac350f65667fd88dae2f69f73940c58495a6d9a884b28779cfcb8934"
+          ]
+        },
+        {
+          "snapshot": "snapshot:tushare:adj_factor:sha256:a91f40dda64d09fe72684396d6fcd0245c64c4581d8581bc2d576382cdb32701",
+          "symbols": [
+            "300666.SZ"
+          ],
+          "normalized_rows": 0,
+          "normalized_file": false,
+          "original_receipts": [
+            "7f045d7693cb80eb583b24ce6e3278b1c9bc230cb31658ca57117c5040fe3bda"
+          ]
+        },
+        {
+          "snapshot": "snapshot:tushare:adj_factor:sha256:34988bfa8e51d1e5b78639eb386d93fd80b5217b8b8a5cd06e71e4527012cf89",
+          "symbols": [
+            "300912.SZ"
+          ],
+          "normalized_rows": 0,
+          "normalized_file": false,
+          "original_receipts": [
+            "ef39f82fa1e889c46e34eba8ebe85f0cb0ae7cea8a608f798e0eaa0c05627ee9"
+          ]
+        },
+        {
+          "snapshot": "snapshot:tushare:adj_factor:sha256:d6a6f2645718b057ed043643c817137e32b8bac0709368ec382e8d6fd87df6e5",
+          "symbols": [
+            "688165.SH"
+          ],
+          "normalized_rows": 0,
+          "normalized_file": false,
+          "original_receipts": [
+            "51362ce7437171bdd5d7369e58c1c5302f3bd32e8876b57ecc230256e8b4a4cb"
+          ]
+        },
+        {
+          "snapshot": "snapshot:tushare:adj_factor:sha256:790ce0caf948e0f8c40df4e6ab72524f65a75b5ead90b33724fd61bb61f20743",
+          "symbols": [
+            "002231.SZ"
+          ],
+          "normalized_rows": 66,
+          "normalized_file": true,
+          "original_receipts": [
+            "946011faae156161707d2da5a2ef263902101ba802c353cc1fdbef0f46d290a9",
+            "a3f4f8a7513e8e3781260ae76799b310de91e805590469fd5f7e930ab01780f2"
+          ]
+        },
+        {
+          "snapshot": "snapshot:tushare:adj_factor:sha256:01cc0558121b20f3f3d0a716e6e3e59f736b67c3b726d0e1cf7b39965d968cb0",
+          "symbols": [
+            "300391.SZ"
+          ],
+          "normalized_rows": 66,
+          "normalized_file": true,
+          "original_receipts": [
+            "e68e22064d800fd325144e066df5fd6edcbe9448b76de53120f0013fa91bb9fc",
+            "f0cfdcbba9b108abb7e628eff6bbd6baf884291e68ac0fd4302a9cd6ae11b48a"
+          ]
+        },
+        {
+          "snapshot": "snapshot:tushare:adj_factor:sha256:8e50d7bfba81a242c678e0ec78aed5d2b6335e721283316a47f18ba5f2fcb177",
+          "symbols": [
+            "601969.SH"
+          ],
+          "normalized_rows": 0,
+          "normalized_file": false,
+          "original_receipts": [
+            "2fc5b7df4d95e3d697839bd503a6c22bab1e44771ebdf041d298c5d8ca22f31e"
+          ]
+        },
+        {
+          "snapshot": "snapshot:tushare:adj_factor:sha256:04154a2a2ab402622fc76ee81f2d23dae35151c596234765ba2d01c2cedf3bdf",
+          "symbols": [
+            "603056.SH"
+          ],
+          "normalized_rows": 66,
+          "normalized_file": true,
+          "original_receipts": [
+            "83b4cb863b418a24e3d09e24544a93361a5a2553a51da1b32991b0ae02c7e39f",
+            "c600f86ca2f80e412aa0d738b3c1fd4edb78f1bb4a65526a079070cbec13c668"
+          ]
+        },
+        {
+          "snapshot": "snapshot:tushare:adj_factor:sha256:27ef5c60bcd0288e771c5693ca34070590bfe3ee17166614b8013679c98dae3f",
+          "symbols": [
+            "002462.SZ"
+          ],
+          "normalized_rows": 0,
+          "normalized_file": false,
+          "original_receipts": [
+            "94b789a07dd72df6c830ae9f95f5c09049e4f19b9d743c2ecb388122afa0efeb"
+          ]
+        },
+        {
+          "snapshot": "snapshot:tushare:adj_factor:sha256:8db838fb4efdb7412063dbe072cc04246a5d143b23da44f70a1b56e08a47ed8c",
+          "symbols": [
+            "300344.SZ"
+          ],
+          "normalized_rows": 66,
+          "normalized_file": true,
+          "original_receipts": [
+            "1a6b91469de63bed39584ad66e9c73e775f188ea950e15a7fce1d5ca71b772a2",
+            "684802d1bd1d43db7d2961cbd5db44d7a1b41d34bcafb614590ccd13ef6633cb"
+          ]
+        },
+        {
+          "snapshot": "snapshot:tushare:adj_factor:sha256:edcd79be30e7bf1eacc8001b3b6838c4b15162ab7467278420ee20c892afdf29",
+          "symbols": [
+            "603729.SH"
+          ],
+          "normalized_rows": 0,
+          "normalized_file": false,
+          "original_receipts": [
+            "3db90b0205c74658e952c505376e582630a7a853cf65a970211339cee0ed96b2"
+          ]
+        },
+        {
+          "snapshot": "snapshot:tushare:adj_factor:sha256:3462228c5977e5c25ce4f4fee423a9f0a93c37dda308142d74a18182983d262c",
+          "symbols": [
+            "603980.SH"
+          ],
+          "normalized_rows": 0,
+          "normalized_file": false,
+          "original_receipts": [
+            "0d1abab704da1be530291d9397abcd519c5a6980715609765a7be5c5ac357357"
+          ]
+        },
+        {
+          "snapshot": "snapshot:tushare:adj_factor:sha256:41843a86e26773476dc4e6061c653ac4d588adec30395d636b30a3516ea13380",
+          "symbols": [
+            "920179.BJ"
+          ],
+          "normalized_rows": 0,
+          "normalized_file": false,
+          "original_receipts": [
+            "92645e1289cc14446afa8ea108f8fd21c308fe265b6438d8d2d2eba0357dc2be"
+          ]
+        }
+      ]
+    },
+    "four_sessions": {
+      "code": "fca691500b1954c6994d98a33615b73237e8df5d",
+      "version": "46e2ad6d087062e63da1278e61800d6d57d1dff29d48390a48c79caa694369ff",
+      "run": "full-market-050-89dce611546b",
+      "strategy": "seed_stock_selection_rotation",
+      "requested": [
+        "2014-01-02",
+        "2014-01-07"
+      ],
+      "allocation": "published strategy without overrides",
+      "startup_s": 4.905505458125845,
+      "period": [
+        "2014-01-02",
+        "2014-01-07"
+      ],
+      "nav_days": 4,
+      "fills": 65,
+      "final_nav": 971940.5323535299,
+      "elapsed_s": 12.658040500013158,
+      "rss_bytes": 810991616
+    }
   }
 }
