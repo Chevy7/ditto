@@ -1,222 +1,270 @@
-"""Tests for FactorEvaluationFacade -- 封装 DerivedArtifactReader + FactorEvaluator."""
+"""Factor evaluation through actual canonical data and immutable factor runs."""
 
-from __future__ import annotations
-
-from unittest.mock import MagicMock, patch
+from datetime import date
+from pathlib import Path
 
 import polars as pl
+import pytest
+from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.evaluation import (
     EvaluationOptions,
     FactorEvaluationFacade,
 )
-from ditto_features.evaluation.report import (
-    FactorEvaluationReport,
-    ICSummary,
-    LongShortResult,
-    TailRiskMetrics,
+from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_features.evaluation.evaluator import FactorEvaluator
+from ditto_platform.foundation import SQLiteClient, SQLitePool
+from packages.application.tests.published_materialization_support import (
+    materialize_factor,
+    publish_market_inputs,
 )
 
 
-def _make_report(**overrides: object) -> FactorEvaluationReport:
-    """构造一个带默认值的 FactorEvaluationReport，支持按需覆写字段."""
-    defaults: dict[str, object] = {
-        "factor_id": "unknown",
-        "factor_version": 0,
-        "evaluation_period": ("2024-01-01", "2024-06-30"),
-        "holding_period": 5,
-        "n_quantiles": 5,
-        "rank_ic_summary": ICSummary(
-            mean=0.05, std=0.1, icir=0.5, t_stat=2.0, p_value=0.04, win_rate=0.55
+@pytest.fixture
+def sqlite_client():
+    schema = (
+        Path(__file__).resolve().parents[5]
+        / "packages/data/src/ditto_data/scripts/schema.sql"
+    )
+    pool = SQLitePool(":memory:", schema_path=schema)
+    pool.init_schema()
+    yield SQLiteClient(pool)
+    pool.close()
+
+
+@pytest.fixture
+def evaluation_runtime(sqlite_client, tmp_path):
+    days = [date(2026, 1, day) for day in (2, 5, 6, 7, 8, 9, 12)]
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1] * 7 + [2] * 7 + [3] * 7,
+            "trade_date": days * 3,
+            "close": [
+                10.0,
+                20.0,
+                22.0,
+                24.0,
+                25.0,
+                26.0,
+                27.0,
+                20.0,
+                40.0,
+                50.0,
+                60.0,
+                70.0,
+                80.0,
+                90.0,
+                30.0,
+                60.0,
+                90.0,
+                120.0,
+                150.0,
+                180.0,
+                210.0,
+            ],
+        }
+    )
+    calendar = pl.DataFrame(
+        {"trade_date": pl.date_range(days[0], days[-1], eager=True)}
+    ).with_columns(
+        pl.col("trade_date").dt.weekday().le(5).cast(pl.Int64).alias("is_open")
+    )
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    version = publish_market_inputs(
+        canonical, {"stock_daily": frame, "calendar": calendar}
+    )
+    reader, result = materialize_factor(
+        sqlite_client,
+        tmp_path,
+        canonical,
+        version,
+        factor_id="factor.test",
+        expression="market.close",
+        start="2026-01-02",
+        end="2026-01-12",
+    )
+    facade = FactorEvaluationFacade(artifact_reader=reader, canonical=canonical)
+    return facade, canonical, version, result.run_id
+
+
+@pytest.mark.parametrize("version", [None, 1])
+@pytest.mark.parametrize("kind", ["report", "series"])
+def test_actual_evaluation_pins_identity_and_available_decision_dates(
+    evaluation_runtime, version, kind
+):
+    facade, _canonical, data_id, run_id = evaluation_runtime
+    call = facade.evaluate if kind == "report" else facade.evaluate_series
+    result = call(
+        "factor.test",
+        version,
+        options=EvaluationOptions(holding_period=1, n_quantiles=2),
+    )
+    assert result.factor_id == "factor.test"
+    assert result.factor_version == 1
+    assert result.input_identity.data_version_id == data_id
+    assert result.input_identity.factor_run_id == run_id
+    assert result.input_identity.data_limitations == ("historical reconstruction",)
+    period = result.evaluation_period if kind == "report" else result.period
+    assert period[0] == "2026-01-05"
+    if kind == "report":
+        assert result.rank_ic_summary.mean == pytest.approx(1.0)
+        assert dict(result.ic_decay)[1] == pytest.approx(1.0)
+        assert 20 not in dict(result.ic_decay)
+    else:
+        assert result.ic["ic"].to_list() == pytest.approx([1.0] * result.ic.height)
+
+
+@pytest.mark.parametrize("kind", ["report", "series"])
+def test_withdrawal_during_calculation_prevents_result(
+    evaluation_runtime, monkeypatch, kind
+):
+    facade, canonical, data_id, _ = evaluation_runtime
+    method = "evaluate" if kind == "report" else "evaluate_series"
+    original = getattr(FactorEvaluator, method)
+
+    def withdraw(self, *args, **kwargs):
+        result = original(self, *args, **kwargs)
+        canonical.revoke(data_id, "withdrawn during metrics")
+        return result
+
+    monkeypatch.setattr(FactorEvaluator, method, withdraw)
+    with pytest.raises(AppQueryError, match="revoked"):
+        getattr(facade, method)(
+            "factor.test", 1, options=EvaluationOptions(holding_period=1, n_quantiles=2)
+        )
+
+
+def test_empty_requested_window_is_explicit_missing_input(evaluation_runtime):
+    facade, *_ = evaluation_runtime
+    with pytest.raises(AppQueryError) as error:
+        facade.evaluate(
+            "factor.test",
+            1,
+            options=EvaluationOptions(start="2026-01-02", end="2026-01-02"),
+        )
+    assert error.value.details["reason"] == "MATERIALIZED_INPUT_MISSING"
+
+
+def test_unpublished_factor_is_explicit_failure(evaluation_runtime):
+    facade, *_ = evaluation_runtime
+    with pytest.raises(AppQueryError):
+        facade.evaluate("factor.missing")
+
+
+def test_actual_cost_option_changes_metrics_without_forging_input(evaluation_runtime):
+    facade, *_ = evaluation_runtime
+    plain = facade.evaluate(
+        "factor.test",
+        1,
+        options=EvaluationOptions(holding_period=1, n_quantiles=2, cost_bps=0),
+    )
+    costly = facade.evaluate(
+        "factor.test",
+        1,
+        options=EvaluationOptions(holding_period=1, n_quantiles=2, cost_bps=100),
+    )
+    assert costly.input_identity == plain.input_identity
+    assert costly.cost_bps == 100
+    assert costly.net_return_after_cost <= plain.net_return_after_cost
+
+
+def test_saved_evaluation_and_idempotent_replay_recheck_input(
+    evaluation_runtime, sqlite_client
+):
+    from datetime import UTC, datetime
+
+    from ditto_application.mutation_idempotency import MutationIdempotency
+    from ditto_application.processes.research.create_factor_evaluation_run import (
+        CreateFactorEvaluationRun,
+        CreateFactorEvaluationRunRequest,
+    )
+    from ditto_application.queries.factor_evaluation_runs import (
+        FactorEvaluationRunQueryService,
+    )
+    from ditto_features.storage.sqlite.evaluation_run_store import (
+        SQLiteFactorEvaluationRunStore,
+    )
+
+    facade, canonical, version, _ = evaluation_runtime
+    store = SQLiteFactorEvaluationRunStore(sqlite_client)
+    store.init_schema()
+    process = CreateFactorEvaluationRun(
+        facade=facade,
+        canonical=canonical,
+        store=store,
+        clock=lambda: datetime(2027, 1, 1, tzinfo=UTC),
+    )
+    request = CreateFactorEvaluationRunRequest(
+        factor_id="factor.test",
+        holding_period=1,
+        n_quantiles=2,
+        rolling_ir_window=2,
+        asset_class="stock",
+        dataset_id="daily",
+        catalog_snapshot_id="requested-sample",
+        universe="equities",
+        idempotency=MutationIdempotency(
+            operation_id="evaluation",
+            resource_id="factor.test",
+            key_hash="a" * 64,
+            request_hash="b" * 64,
         ),
-        "pearson_ic_summary": ICSummary(
-            mean=0.04, std=0.1, icir=0.4, t_stat=1.8, p_value=0.07, win_rate=0.53
+    )
+    record = process.create(request)
+    query = FactorEvaluationRunQueryService(store, canonical)
+    assert (
+        query.get("factor.test", record.run_id).summary.input_identity
+        == record.input_identity
+    )
+    canonical.revoke(version, "withdrawn after saving")
+    with pytest.raises(AppQueryError, match="revoked"):
+        query.get("factor.test", record.run_id)
+    with pytest.raises(AppQueryError, match="revoked"):
+        query.list_recent("factor.test")
+    with pytest.raises(AppQueryError, match="revoked"):
+        process.create(request)
+    assert store.get(record.run_id) == record
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("adj", "first_known", "values"),
+    [
+        ("hfq", date(2026, 1, 7), [10.0, 40.0, 90.0]),
+        ("qfq", date(2026, 1, 8), [10.0 / 3.0, 40.0 / 3.0, 30.0]),
+    ],
+)
+def test_etf_adjusted_factor_uses_actual_row_and_baseline_disclosures(
+    sqlite_client, tmp_path, adj, first_known, values
+):
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    dates = [date(2026, 1, d) for d in [5, 6, 7]]
+    bars = pl.DataFrame(
+        {"instrument_id": [1] * 3, "trade_date": dates, "close": [10.0, 20.0, 30.0]}
+    ).with_columns(pl.col("close").alias(col) for col in ("open", "high", "low"))
+    factors = bars.select("instrument_id", "trade_date").with_columns(
+        pl.Series("adj_factor", [1.0, 2.0, 3.0]),
+        pl.Series(
+            "knowledge_date",
+            [first_known if adj == "hfq" else dates[0], dates[1], date(2026, 1, 8)],
         ),
-        "ic_decay": [(1, 0.05), (2, 0.03)],
-        "ic_half_life": 10.0,
-        "ic_autocorrelation": [(1, 0.6)],
-        "quantile_annual_returns": {1: 0.02, 2: 0.04, 3: 0.06, 4: 0.08, 5: 0.10},
-        "long_short": LongShortResult(
-            annual_return=0.08,
-            annual_volatility=0.12,
-            sharpe=0.67,
-            portfolio_ir=0.67,
-            sortino=0.90,
-            max_drawdown=0.05,
-            calmar=1.60,
-            tail_risk=TailRiskMetrics(
-                cvar_95=0.03,
-                cvar_99=0.05,
-                skewness=-0.2,
-                kurtosis=3.1,
-                max_single_day_loss=-0.04,
-            ),
-        ),
-        "avg_turnover": 0.3,
-        "net_return_after_cost": 0.07,
-        "turnover_adjusted_ir": 0.5,
-        "grinold_kahn_ir": 0.6,
-        "sub_period_ic": {},
-        "n_observations": 1000,
-        "n_dates": 120,
-        "computed_at": "2024-07-01T00:00:00Z",
-        "dataset_id": "stock_daily",
-        "catalog_snapshot_id": "catalog-snap-001",
-        "universe": "csi_300",
-        "cost_bps": 5.0,
-    }
-    defaults.update(overrides)
-    return FactorEvaluationReport(**defaults)  # type: ignore[arg-type]
-
-
-class TestFactorEvaluationFacadeEvaluate:
-    """FactorEvaluationFacade.evaluate -- 委托到 artifact_reader + FactorEvaluator."""
-
-    @patch("ditto_application.queries.evaluation.FactorEvaluator")
-    def test_delegates_and_stamps_identity(self, mock_evaluator_cls: MagicMock) -> None:
-        """验证 read_frame + FactorEvaluator.evaluate 被调用,
-        且 report 的 factor_id/factor_version 被覆写.
-        """
-        factor_df = pl.DataFrame(
-            {"instrument_id": [1], "trade_date": ["2024-01-01"], "value": [0.5]}
-        )
-        artifact_reader = MagicMock(spec=["read_frame"])
-        artifact_reader.read_frame.return_value = factor_df
-
-        inner_report = _make_report()
-        mock_evaluator_instance = MagicMock(spec=["evaluate"])
-        mock_evaluator_instance.evaluate.return_value = inner_report
-        mock_evaluator_cls.return_value = mock_evaluator_instance
-
-        forward_return_service = MagicMock(spec=["get_forward_returns"])
-        facade = FactorEvaluationFacade(
-            artifact_reader=artifact_reader,
-            forward_return_service=forward_return_service,
-        )
-
-        options = EvaluationOptions(
-            start="2024-01-01", end="2024-06-30", holding_period=10, n_quantiles=3
-        )
-        result = facade.evaluate("my_factor", version=7, options=options)
-
-        # 验证 artifact_reader 被正确调用
-        artifact_reader.read_frame.assert_called_once_with(
-            derived_id="my_factor",
-            version=7,
-            start="2024-01-01",
-            end="2024-06-30",
-        )
-
-        # 验证 FactorEvaluator 被实例化时注入了 forward_return_provider
-        mock_evaluator_cls.assert_called_once_with(
-            forward_return_provider=forward_return_service
-        )
-
-        # 验证 evaluator.evaluate 被调用（factor_df + config + start/end）
-        mock_evaluator_instance.evaluate.assert_called_once()
-        call_args = mock_evaluator_instance.evaluate.call_args
-        assert call_args.args[0] is factor_df
-        config = call_args.kwargs["config"]
-        assert config.holding_period == 10
-        assert config.n_quantiles == 3
-
-        # 验证返回 report 的 factor_id 和 factor_version 被覆写
-        assert result.factor_id == "my_factor"
-        assert result.factor_version == 7
-
-        # 验证其余字段从内部 report 透传
-        assert result.holding_period == inner_report.holding_period
-        assert result.rank_ic_summary == inner_report.rank_ic_summary
-        assert result.n_observations == inner_report.n_observations
-
-    @patch("ditto_application.queries.evaluation.FactorEvaluator")
-    def test_stamps_report_contract_context(
-        self,
-        mock_evaluator_cls: MagicMock,
-    ) -> None:
-        """Facade should stamp catalog/universe/cost context into the report."""
-        factor_df = pl.DataFrame(
-            {"instrument_id": [1], "trade_date": ["2024-01-01"], "value": [0.5]}
-        )
-        artifact_reader = MagicMock(spec=["read_frame"])
-        artifact_reader.read_frame.return_value = factor_df
-        mock_evaluator_instance = MagicMock(spec=["evaluate"])
-        mock_evaluator_instance.evaluate.return_value = _make_report()
-        mock_evaluator_cls.return_value = mock_evaluator_instance
-
-        facade = FactorEvaluationFacade(
-            artifact_reader=artifact_reader,
-            forward_return_service=MagicMock(spec=["get_forward_returns"]),
-        )
-
-        result = facade.evaluate(
-            "quality_roe",
-            version=3,
-            options=EvaluationOptions(
-                dataset_id="stock_daily",
-                catalog_snapshot_id="catalog-snap-20240630",
-                universe="csi_300",
-                cost_bps=8.0,
-            ),
-        )
-
-        assert result.dataset_id == "stock_daily"
-        assert result.catalog_snapshot_id == "catalog-snap-20240630"
-        assert result.universe == "csi_300"
-        assert result.cost_bps == 8.0
-
-
-class TestFactorEvaluationFacadeEvaluateSeries:
-    """FactorEvaluationFacade.evaluate_series -- 同一输入装配 + 身份盖章."""
-
-    def test_delegates_and_stamps_identity(self) -> None:
-        import polars as pl
-        from ditto_features.evaluation.series import FactorEvaluationSeries
-
-        factor_df = pl.DataFrame(
-            {
-                "instrument_id": [1, 2],
-                "trade_date": ["2026-01-05", "2026-01-05"],
-                "value": [0.5, -0.5],
-            },
-        )
-        with (
-            patch(
-                "ditto_application.queries.evaluation.FactorEvaluator",
-            ) as mock_evaluator_cls,
-            patch.object(
-                FactorEvaluationFacade,
-                "_resolve_version",
-                return_value=3,
-            ) as mock_resolve,
-        ):
-            artifact_reader = MagicMock(spec=["read_frame"])
-            artifact_reader.read_frame.return_value = factor_df
-            facade = FactorEvaluationFacade(
-                artifact_reader=artifact_reader,
-                forward_return_service=MagicMock(),
-            )
-            series = FactorEvaluationSeries(
-                factor_id="unknown",
-                factor_version=0,
-                period=("2026-01-05", "2026-01-09"),
-                holding_period=5,
-                n_quantiles=5,
-                n_dates=1,
-                ic=pl.DataFrame({"trade_date": ["2026-01-05"], "ic": [0.2]}),
-                rolling_ir=pl.DataFrame(
-                    {"trade_date": ["2026-01-05"], "rolling_ir": [None]},
-                ),
-                quantile_nav=pl.DataFrame({"trade_date": ["2026-01-05"]}),
-                ls_nav=pl.DataFrame({"trade_date": ["2026-01-05"], "ls_nav": [1.0]}),
-                monthly_ic=pl.DataFrame(
-                    {"year": [2026], "month": [1], "mean_ic": [0.2], "days": [1]},
-                ),
-            )
-            mock_evaluator_cls.return_value.evaluate_series.return_value = series
-
-            result = facade.evaluate_series("momentum_20", options=EvaluationOptions())
-
-        mock_resolve.assert_called_once_with("momentum_20", None)
-        assert result.factor_id == "momentum_20"
-        assert result.factor_version == 3
-        assert result.n_dates == 1
+    )
+    data_id = publish_market_inputs(
+        canonical, {"etf_daily": bars, "fund_adj": factors}, asset_class="etf"
+    )
+    reader, _ = materialize_factor(
+        sqlite_client,
+        tmp_path,
+        canonical,
+        data_id,
+        factor_id="adjusted",
+        expression="etf.close",
+        start=str(dates[0]),
+        end=str(dates[-1]),
+        adj=adj,
+    )
+    frame = reader.read_publication("adjusted", 1).frame.sort("trade_date")
+    assert frame["value"].to_list() == pytest.approx(values)
+    assert (
+        frame["availability_time"].dt.convert_time_zone("Asia/Shanghai").dt.date()[0]
+        == first_known
+    )

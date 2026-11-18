@@ -11,15 +11,23 @@ import type { FactorEvaluationRunSummary } from "../api/factor-evaluation-runs";
  * - 标签版本 = label_definition（前向收益语义的版本化标识）；
  * - 成本口径 = cost_bps。
  *
- * 合并规则：五轴「同值」的 run 才并入同一比较（IC 叠加 + 汇总表）；
+ * 合并规则：六轴「同值」的 run 才并入同一比较（IC 叠加 + 汇总表）；
  * 任一轴不同即不兼容，分开解释逐轴原因。不合成跨窗口指标、不制造排名。
  */
 
-export const RUN_CALIBER_AXES = ["assetPool", "timeSample", "returnDefinition", "labelVersion", "costPolicy"] as const;
+export const RUN_CALIBER_AXES = [
+	"dataVersion",
+	"assetPool",
+	"timeSample",
+	"returnDefinition",
+	"labelVersion",
+	"costPolicy",
+] as const;
 
 export type RunCaliberAxis = (typeof RUN_CALIBER_AXES)[number];
 
 export const RUN_CALIBER_AXIS_LABELS: Readonly<Record<RunCaliberAxis, string>> = {
+	dataVersion: "规范数据版本",
 	assetPool: "池（资产类/universe）",
 	timeSample: "时间样本",
 	returnDefinition: "收益定义（持有期/分位/复权）",
@@ -37,6 +45,7 @@ export function runCaliberFacts(run: FactorEvaluationRunSummary): RunCaliberFact
 	return {
 		runId: run.runId,
 		values: {
+			dataVersion: run.inputIdentity.dataVersionId,
 			assetPool: `${run.assetClass} · ${run.universe}`,
 			timeSample: `${run.periodStart} → ${run.periodEnd}`,
 			returnDefinition: `持有${run.holdingPeriod}日 · ${run.nQuantiles}分位 · ${run.adj}`,
@@ -54,7 +63,7 @@ export type RunComparabilityExcluded = {
 export type RunComparabilityPartition = {
 	/** 锚点：选择顺序中的首个 run。 */
 	readonly anchorRunId: string | null;
-	/** 与锚点五轴同值、并入同一比较的 run id（含锚点）。 */
+	/** 与锚点六轴同值、并入同一比较的 run id（含锚点）。 */
 	readonly members: readonly string[];
 	/** 不并入比较的 run 及逐轴原因。 */
 	readonly excluded: readonly RunComparabilityExcluded[];

@@ -11,13 +11,14 @@ payload is the artifact.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import cast
 
 import orjson
 import polars as pl
 
+from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.r3_diagnostics_identity import (
     R3FactorDiagnosticsProvenance,
 )
@@ -25,14 +26,14 @@ from ditto_features.evaluation.report import ICSummary
 from ditto_features.evaluation.series import FactorEvaluationSeries
 
 __all__ = [
-    "FACTOR_EVALUATION_LABEL_DEFINITION_V1",
+    "FACTOR_EVALUATION_LABEL_DEFINITION_V2",
     "FactorEvaluationRunRecord",
     "MonthlyIcObservation",
     "QuantileNavPath",
 ]
 
-FACTOR_EVALUATION_LABEL_DEFINITION_V1 = (
-    "factor-evaluation.label.forward_return.close_to_close.v1"
+FACTOR_EVALUATION_LABEL_DEFINITION_V2 = (
+    "factor-evaluation.label.available_cross_section.close_to_close.v2"
 )
 """Label identity of the ``evaluate_series`` forward-return producer.
 
@@ -43,7 +44,7 @@ return definition). Bumping this string is a label-semantics change and
 therefore a comparability break against older runs.
 """
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _RUN_ID_PREFIX = "factor-evaluation:sha256:"
 _MONTHS_PER_YEAR = 12
 
@@ -128,6 +129,7 @@ class FactorEvaluationRunRecord:
     """
 
     provenance: R3FactorDiagnosticsProvenance
+    input_identity: FactorEvaluationInput
     asset_class: str
     adj: str
     holding_period: int
@@ -164,7 +166,10 @@ class FactorEvaluationRunRecord:
         _bounded_int(self.holding_period, field_name="holding_period", minimum=1)
         _bounded_int(self.n_quantiles, field_name="n_quantiles", minimum=2)
         _bounded_int(self.rolling_ir_window, field_name="rolling_ir_window", minimum=2)
-        _text(self.label_definition, field_name="label_definition")
+        if type(self.input_identity) is not FactorEvaluationInput:
+            raise ValueError("factor evaluation requires actual input identity")
+        if self.label_definition != FACTOR_EVALUATION_LABEL_DEFINITION_V2:
+            raise ValueError("unsupported factor evaluation label definition")
         self._validate_series_shapes()
         if type(self.ic_summary) is not ICSummary:
             raise ValueError("ic_summary must be an ICSummary")
@@ -236,6 +241,8 @@ class FactorEvaluationRunRecord:
         The label identity is fixed to this module's versioned forward-return
         definition — the only label producer behind ``evaluate_series``.
         """
+        if series.input_identity is None:
+            raise ValueError("factor evaluation series lacks actual input identity")
         dates = tuple(
             str(value) for value in series.ic["trade_date"].cast(pl.String).to_list()
         )
@@ -261,12 +268,13 @@ class FactorEvaluationRunRecord:
         )
         return cls(
             provenance=provenance,
+            input_identity=series.input_identity,
             asset_class=asset_class,
             adj=adj,
             holding_period=series.holding_period,
             n_quantiles=series.n_quantiles,
             rolling_ir_window=rolling_ir_window,
-            label_definition=FACTOR_EVALUATION_LABEL_DEFINITION_V1,
+            label_definition=FACTOR_EVALUATION_LABEL_DEFINITION_V2,
             n_dates=series.n_dates,
             dates=dates,
             ic=tuple(
@@ -309,6 +317,7 @@ class FactorEvaluationRunRecord:
         """
         return {
             "schema_version": self.schema_version,
+            "input_identity": asdict(self.input_identity),
             "provenance": self.provenance.canonical_payload(),
             "return_definition": {
                 "adj": self.adj,
@@ -367,6 +376,10 @@ class FactorEvaluationRunRecord:
             evaluation_period = cast(
                 "list[object]", provenance_data["evaluation_period"]
             )
+            input_data = cast("dict[str, object]", data["input_identity"])
+            limitations = input_data["data_limitations"]
+            if not isinstance(limitations, (list, tuple)):
+                raise ValueError("invalid factor evaluation data limitations")
             record = cls(
                 provenance=R3FactorDiagnosticsProvenance(
                     # cast 而非 str()：非 str 的畸形值须原样流入 provenance
@@ -381,6 +394,18 @@ class FactorEvaluationRunRecord:
                     catalog_snapshot_id=str(provenance_data["catalog_snapshot_id"]),
                     universe=str(provenance_data["universe"]),
                     cost_bps=float(cast("float", provenance_data["cost_bps"])),
+                ),
+                input_identity=FactorEvaluationInput(
+                    data_version_id=_text(
+                        input_data["data_version_id"], field_name="data version"
+                    ),
+                    factor_run_id=_text(
+                        input_data["factor_run_id"], field_name="factor run"
+                    ),
+                    factor_manifest_hash=_text(
+                        input_data["factor_manifest_hash"], field_name="manifest hash"
+                    ),
+                    data_limitations=tuple(cast("list[str]", limitations)),
                 ),
                 asset_class=str(return_definition["asset_class"]),
                 adj=str(return_definition["adj"]),

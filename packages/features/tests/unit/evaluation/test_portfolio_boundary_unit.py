@@ -366,3 +366,28 @@ class TestTurnoverAdjustedIRBoundary:
         """Various autocorrelations produce finite results."""
         result = turnover_adjusted_ir(0.05, rho)
         assert math.isfinite(result)
+
+
+@pytest.mark.pit
+def test_future_cross_section_cannot_move_earlier_quantile_cutoffs():
+    frame = pl.DataFrame(
+        {
+            "trade_date": [date(2026, 1, 5)] * 4,
+            "instrument_id": [1, 2, 3, 4],
+            "value": [10.0, 20.0, 30.0, 40.0],
+            "forward_return": [0.0, 0.02, 0.04, 0.06],
+        }
+    )
+    future = frame.with_columns(
+        pl.lit(date(2026, 1, 6)).alias("trade_date"),
+        (pl.col("value") + 1000).alias("value"),
+    )
+
+    def evaluate(df):
+        return quantile_returns(
+            df.drop("forward_return"), df.drop("value"), n_quantiles=2
+        ).filter(pl.col("trade_date") == date(2026, 1, 5))
+
+    baseline = evaluate(frame)
+    assert baseline["mean_return"].to_list() == pytest.approx([0.01, 0.05])
+    assert evaluate(pl.concat([frame, future])).equals(baseline)

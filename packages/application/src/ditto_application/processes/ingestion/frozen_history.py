@@ -54,12 +54,16 @@ from ditto_portfolio.accounting.conversions import (
 )
 from ditto_portfolio.accounting.dividends import Distribution
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import JsonValue
 
 from ditto_application.catalog_freshness import observed_at
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.ingestion.data_provider import (
     resolve_frozen_snapshot_rows,
+)
+from ditto_application.published_history import (
+    PublishedHistoryScope,
+    open_trading_schedule,
 )
 
 # 财务披露数据集：披露锚（公告日）与快照拉取窗是两个时间轴，冻结按披露键
@@ -205,52 +209,6 @@ class HistoryFreezeRequest:
     include_classification: bool = False
     alias_ticker_ids: dict[str, InstrumentId] | None = None
     primary_tickers: frozenset[str] | None = None
-
-
-class PublishedHistoryScope(BaseModel):
-    """Identity and event facts fixed alongside a canonical history publication."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-    asset_class: Literal["stock", "etf"]
-    source: str
-    start: date
-    end: date
-    execution_start: date
-    ticker_ids: dict[str, int]
-    benchmark_ids: dict[str, int]
-    members: tuple[str, ...]
-    sample_pool: dict[str, JsonValue]
-    roster: list[dict[str, JsonValue]]
-    membership_intervals: list[dict[str, JsonValue]]
-    sources: list[dict[str, JsonValue]]
-    status_coverage: dict[str, str]
-    cash_dividends: tuple[Distribution, ...]
-    share_conversions: tuple[ShareConversion, ...]
-
-
-def open_trading_schedule(
-    frame: pl.DataFrame | pl.LazyFrame, start: str, end: str
-) -> pl.DataFrame:
-    """Check every calendar day, including closures, before selecting sessions."""
-    frame = frame.filter(
-        pl.col("trade_date").is_between(
-            date.fromisoformat(start), date.fromisoformat(end)
-        )
-    )
-    if isinstance(frame, pl.LazyFrame):
-        frame = frame.collect()
-    if (
-        frame["trade_date"].n_unique()
-        != (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
-        or "is_open" not in frame.columns
-        or frame["is_open"].null_count()
-    ):
-        raise AppBuilderError(f"incomplete frozen calendar: {start}..{end}")
-    return (
-        frame.filter(pl.col("is_open") == 1)
-        .select(pl.col("trade_date").cast(pl.String))
-        .sort("trade_date")
-    )
 
 
 class FrozenHistoryProvider:

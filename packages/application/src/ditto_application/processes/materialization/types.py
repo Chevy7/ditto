@@ -329,6 +329,6 @@ def prepare_input_frame(
 
 
 def _dependency_input_column(dependency: str) -> str:
-    if dependency.startswith("market."):
-        return dependency.removeprefix("market.")
+    if dependency.startswith(("market.", "etf.")):
+        return dependency.partition(".")[2]
     return dependency

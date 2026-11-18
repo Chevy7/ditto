@@ -122,6 +122,7 @@ def apply_qfq_adj(
         for column in (
             "trade_date",
             "knowledge_date",
+            "availability_time",
             "source",
             "source_ticker",
             "source_snapshot_id",

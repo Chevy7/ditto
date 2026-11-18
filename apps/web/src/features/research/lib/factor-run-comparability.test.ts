@@ -6,6 +6,12 @@ function run(overrides: Partial<FactorEvaluationRunSummary> = {}): FactorEvaluat
 		runId: `factor-evaluation:sha256:${overrides.runId ?? "a".repeat(64)}`,
 		factorId: "fx-momentum-20",
 		factorVersion: 1,
+		inputIdentity: {
+			dataVersionId: "1".repeat(64),
+			factorRunId: "factor-run",
+			factorManifestHash: "2".repeat(64),
+			dataLimitations: ["historical reconstruction"],
+		},
 		periodStart: "2026-01-05",
 		periodEnd: "2026-02-13",
 		holdingPeriod: 5,
@@ -17,7 +23,7 @@ function run(overrides: Partial<FactorEvaluationRunSummary> = {}): FactorEvaluat
 		catalogSnapshotId: "snap-fx",
 		universe: "etf-fixture",
 		costBps: 0,
-		labelDefinition: "factor-evaluation.label.forward_return.close_to_close.v1",
+		labelDefinition: "factor-evaluation.label.available_cross_section.close_to_close.v2",
 		nDates: 30,
 		createdAt: "2026-11-12T09:30:00Z",
 		...overrides,
@@ -26,7 +32,14 @@ function run(overrides: Partial<FactorEvaluationRunSummary> = {}): FactorEvaluat
 
 describe("factor run comparability", () => {
 	it("exposes the ticket 750 caliber axes", () => {
-		expect(RUN_CALIBER_AXES).toEqual(["assetPool", "timeSample", "returnDefinition", "labelVersion", "costPolicy"]);
+		expect(RUN_CALIBER_AXES).toEqual([
+			"dataVersion",
+			"assetPool",
+			"timeSample",
+			"returnDefinition",
+			"labelVersion",
+			"costPolicy",
+		]);
 	});
 
 	it("keeps five-axis identical runs as members anchored on selection order", () => {
@@ -68,8 +81,19 @@ describe("factor run comparability", () => {
 
 	it("carries the label version axis explicitly from the saved identity", () => {
 		const facts = runCaliberFacts(run());
-		expect(facts.values.labelVersion).toBe("factor-evaluation.label.forward_return.close_to_close.v1");
+		expect(facts.values.labelVersion).toBe("factor-evaluation.label.available_cross_section.close_to_close.v2");
 		expect(facts.values.assetPool).toBe("etf · etf-fixture");
 		expect(facts.values.costPolicy).toBe("0 bps");
 	});
+});
+
+it("keeps different canonical versions out of the same comparison", () => {
+	const first = run();
+	const changed = run({
+		runId: "b".repeat(64),
+		inputIdentity: { ...first.inputIdentity, dataVersionId: "2".repeat(64) },
+	});
+	const partition = partitionRunsByComparability([first, changed]);
+	expect(partition.members).toEqual([first.runId]);
+	expect(partition.excluded[0]?.reasons[0]).toContain("规范数据版本不同");
 });

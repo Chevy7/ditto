@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 1c98fc57c54b24ae10b726a8a83fd542e5584efce197280ff0c179acca172eaa
+ * Schema SHA-256: 32a99a7a89b8bb5ea6b11be1b360c978be72fcd4cbcb24f7a7f549ee16fe7a34
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -12241,6 +12241,20 @@ export interface components {
             start_date: string;
         };
         /**
+         * FactorEvaluationInputResponse
+         * @description Verified value/label source, preserved on reports and saved runs.
+         */
+        FactorEvaluationInputResponse: {
+            /** Data Limitations */
+            data_limitations: string[];
+            /** Data Version Id */
+            data_version_id: string;
+            /** Factor Manifest Hash */
+            factor_manifest_hash: string;
+            /** Factor Run Id */
+            factor_run_id: string;
+        };
+        /**
          * FactorEvaluationRunDetailResponse
          * @description Saved series + summary for one evaluation run, read back as stored.
          */
@@ -12273,6 +12287,7 @@ export interface components {
             /** Holding Period */
             holding_period: number;
             ic_summary: components["schemas"]["ICSummaryResponse"];
+            input_identity: components["schemas"]["FactorEvaluationInputResponse"];
             /** Label Definition */
             label_definition: string;
             /** N Dates */
@@ -12329,6 +12344,7 @@ export interface components {
             factor_version: number;
             /** Holding Period */
             holding_period: number;
+            input_identity: components["schemas"]["FactorEvaluationInputResponse"];
             /** Label Definition */
             label_definition: string;
             /** N Dates */
@@ -12372,6 +12388,7 @@ export interface components {
             holding_period: number;
             /** Ic */
             ic: (number | null)[];
+            input_identity: components["schemas"]["FactorEvaluationInputResponse"];
             /** Ls Nav */
             ls_nav: (number | null)[];
             /** Monthly Ic */

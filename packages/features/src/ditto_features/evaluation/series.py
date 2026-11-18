@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 import polars as pl
 
+from ditto_features.evaluation.input_identity import FactorEvaluationInput
+
 __all__ = [
     "DEFAULT_ROLLING_IR_WINDOW",
     "FactorEvaluationSeries",
@@ -54,6 +56,7 @@ class FactorEvaluationSeries:
     quantile_nav: pl.DataFrame
     ls_nav: pl.DataFrame
     monthly_ic: pl.DataFrame
+    input_identity: FactorEvaluationInput | None = None
 
 
 def rolling_ir_series(

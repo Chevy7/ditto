@@ -47,7 +47,6 @@ from ditto_application.queries.evaluation import FactorEvaluationFacade
 from ditto_application.queries.factor_evaluation_runs import (
     FactorEvaluationRunQueryService,
 )
-from ditto_application.queries.forward_return_service import ForwardReturnService
 from ditto_application.queries.fundamental import FundamentalQueryFacade
 from ditto_application.queries.futures import FuturesQueryFacade
 from ditto_application.queries.fx import FXQueryFacade
@@ -191,14 +190,6 @@ class AppMarketQueryProvider(Provider):
         )
 
     @provide
-    def forward_return_service(
-        self,
-        market_service: MarketService,
-    ) -> ForwardReturnService:
-        """前向收益率计算服务."""
-        return ForwardReturnService(market_service=market_service)
-
-    @provide
     def derived_artifact_reader(
         self,
         catalog: DerivedCatalogService,
@@ -216,32 +207,35 @@ class AppMarketQueryProvider(Provider):
     def factor_evaluation_facade(
         self,
         artifact_reader: DerivedArtifactReader,
-        forward_return_service: ForwardReturnService,
+        canonical: CanonicalDataService,
     ) -> FactorEvaluationFacade:
         """因子 IC 评估 facade — 物化 artifact 读取 + 前向收益 + 评估编排."""
         return FactorEvaluationFacade(
             artifact_reader=artifact_reader,
-            forward_return_service=forward_return_service,
+            canonical=canonical,
         )
 
     @provide
     def factor_evaluation_run_query(
         self,
         store: SQLiteFactorEvaluationRunStore,
+        canonical: CanonicalDataService,
     ) -> FactorEvaluationRunQueryService:
         """已保存评价运行的精确读取（不触发计算）."""
-        return FactorEvaluationRunQueryService(store)
+        return FactorEvaluationRunQueryService(store, canonical)
 
     @provide
     def create_factor_evaluation_run(
         self,
         facade: FactorEvaluationFacade,
         store: SQLiteFactorEvaluationRunStore,
+        canonical: CanonicalDataService,
     ) -> CreateFactorEvaluationRun:
         """显式评价运行创建进程 — 真实评估 + 失败不留假工件."""
         return CreateFactorEvaluationRun(
             facade=facade,
             store=store,
+            canonical=canonical,
             clock=lambda: datetime.now(UTC),
         )
 

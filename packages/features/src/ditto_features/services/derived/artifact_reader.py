@@ -118,7 +118,7 @@ class DerivedArtifactReader:
         self._require_published_version(derived_id, version)
         run = self._catalog_service.get_latest_successful_run(derived_id, version)
         if run is None:
-            raise ValueError("derived publication has no successful run")
+            raise DerivedNotFoundError(derived_id=derived_id, version=version)
         manifest = self.read_run_manifest(derived_id, version, run.run_id)
         if manifest is None:
             raise ValueError("derived publication manifest missing")

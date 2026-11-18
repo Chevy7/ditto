@@ -5,12 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.run_records import FactorEvaluationRunRecord
 from ditto_features.storage.sqlite.evaluation_run_store import (
     SQLiteFactorEvaluationRunStore,
 )
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.queries.evaluation import validate_evaluation_input
 
 __all__ = [
     "FactorEvaluationRunDetailView",
@@ -30,6 +33,7 @@ class FactorEvaluationRunSummaryView:
     """Application-owned projection of one saved run's identity and stats."""
 
     run_id: str
+    input_identity: FactorEvaluationInput
     factor_id: str
     factor_version: int
     period_start: date
@@ -70,6 +74,7 @@ class MonthlyIcView:
 class FactorEvaluationRunSeriesView:
     """Saved per-date series columns exactly as stored."""
 
+    input_identity: FactorEvaluationInput
     factor_id: str
     factor_version: int
     holding_period: int
@@ -113,6 +118,7 @@ def to_factor_evaluation_run_summary(
     """Project one saved run into its identity/stats summary view."""
     return FactorEvaluationRunSummaryView(
         run_id=record.run_id,
+        input_identity=record.input_identity,
         factor_id=record.provenance.factor_id,
         factor_version=record.provenance.factor_version,
         period_start=date.fromisoformat(record.provenance.evaluation_period[0]),
@@ -149,6 +155,7 @@ def to_factor_evaluation_run_detail(
         ),
         series=FactorEvaluationRunSeriesView(
             factor_id=summary.factor_id,
+            input_identity=record.input_identity,
             factor_version=summary.factor_version,
             holding_period=summary.holding_period,
             n_quantiles=summary.n_quantiles,
@@ -180,8 +187,11 @@ def to_factor_evaluation_run_detail(
 class FactorEvaluationRunQueryService:
     """Exact saved-run reads; never re-evaluates and never writes artifacts."""
 
-    def __init__(self, store: SQLiteFactorEvaluationRunStore) -> None:
+    def __init__(
+        self, store: SQLiteFactorEvaluationRunStore, canonical: CanonicalDataService
+    ) -> None:
         self._store = store
+        self._canonical = canonical
 
     def get(self, factor_id: str, run_id: str) -> FactorEvaluationRunDetailView:
         """Return one saved run bound to its factor, or raise not-found."""
@@ -195,6 +205,7 @@ class FactorEvaluationRunQueryService:
                     "run_id": run_id,
                 },
             )
+        validate_evaluation_input(self._canonical, record.input_identity)
         return to_factor_evaluation_run_detail(record)
 
     def list_recent(
@@ -204,7 +215,7 @@ class FactorEvaluationRunQueryService:
         limit: int = 20,
     ) -> tuple[FactorEvaluationRunSummaryView, ...]:
         """List one factor's saved runs, newest first."""
-        return tuple(
-            to_factor_evaluation_run_summary(record)
-            for record in self._store.list_for_factor(factor_id, limit=limit)
-        )
+        records = self._store.list_for_factor(factor_id, limit=limit)
+        for record in records:
+            validate_evaluation_input(self._canonical, record.input_identity)
+        return tuple(to_factor_evaluation_run_summary(record) for record in records)

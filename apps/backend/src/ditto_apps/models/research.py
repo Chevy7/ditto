@@ -523,6 +523,16 @@ class FactorDiagnosticsResponse(BaseModel):
     content_hash: str
 
 
+class FactorEvaluationInputResponse(BaseModel):
+    """Verified value/label source, preserved on reports and saved runs."""
+
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+    data_version_id: str
+    factor_run_id: str
+    factor_manifest_hash: str
+    data_limitations: list[str]
+
+
 class FactorEvaluationSeriesResponse(BaseModel):
     """
     Per-date factor evaluation series columns.
@@ -535,6 +545,7 @@ class FactorEvaluationSeriesResponse(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    input_identity: FactorEvaluationInputResponse
     factor_id: str
     factor_version: int
     holding_period: int
@@ -623,6 +634,7 @@ class FactorEvaluationRunSummaryResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     run_id: str
+    input_identity: FactorEvaluationInputResponse
     factor_id: str
     factor_version: int
     period_start: date
@@ -647,6 +659,7 @@ class FactorEvaluationRunDetailResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     run_id: str
+    input_identity: FactorEvaluationInputResponse
     factor_id: str
     factor_version: int
     period_start: date

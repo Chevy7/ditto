@@ -38,10 +38,6 @@ from ditto_kernel.exceptions import DittoError
 
 from ditto_application.config import now_iso
 from ditto_application.exceptions import AppProcessError, AppQueryError
-from ditto_application.processes.ingestion.frozen_history import (
-    PublishedHistoryScope,
-    open_trading_schedule,
-)
 from ditto_application.processes.research_dataset_helpers import (
     _attach_known_at,
     _build_dataset_report,
@@ -51,6 +47,10 @@ from ditto_application.processes.research_dataset_helpers import (
     _normalize_trade_dates,
     _parse_cutoff,
     _pit_join,
+)
+from ditto_application.published_history import (
+    PublishedHistoryScope,
+    open_trading_schedule,
 )
 from ditto_application.queries.historical_universe import (
     HistoricalUniverseQuery,

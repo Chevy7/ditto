@@ -87,14 +87,15 @@ class TestPrepareInputFrameSuccess:
             "volume",
         }
 
-    def test_dependency_found_via_stripped_prefix(self) -> None:
+    @pytest.mark.parametrize("namespace", ["market", "etf"])
+    def test_dependency_found_via_stripped_prefix(self, namespace: str) -> None:
         """Dependency 'market.close' is matched by input column 'close'."""
         spec = _make_spec()
         frame = _make_frame("close")
         result = prepare_input_frame(
             frame=frame,
             spec=spec,
-            dependencies=("market.close",),
+            dependencies=(f"{namespace}.close",),
         )
         assert "close" in result.columns
 

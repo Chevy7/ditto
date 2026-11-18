@@ -11,6 +11,7 @@ from typing import cast
 
 import orjson
 
+from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.r3_diagnostics_identity import (
     R3FactorDiagnosticsProvenance,
 )
@@ -719,6 +720,8 @@ class FactorEvaluationReport:
     catalog_snapshot_id: str = ""
     universe: str = ""
     cost_bps: float = 0.0
+
+    input_identity: FactorEvaluationInput | None = None
 
     # Fama-MacBeth and factor exposure (optional)
     fama_macbeth: FamaMacBethResult | None = None

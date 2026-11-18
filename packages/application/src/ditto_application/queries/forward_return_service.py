@@ -1,46 +1,105 @@
-"""
-Forward return computation service.
-
-Relocated from ``ditto_data.services.forward_return_service`` because the
-service depends on :class:`MarketService` (data-layer I/O) while its primary
-consumer (:class:`FactorEvaluationFacade`) lives in the app query layer.
-Placing it here keeps the dependency direction clean — *app → data* — without
-forcing analytics to depend on data.
-"""
+"""Offline evaluation labels over one fixed canonical publication."""
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 
 import polars as pl
-from ditto_data.services.market_service import MarketService
+from ditto_data.services.canonical_data import (
+    BoundPublication,
+    CanonicalDataService,
+    CanonicalRead,
+)
+from ditto_data.services.market_adjustment import adjust_retained_bars
+from ditto_data.services.market_types import AdjType
 from ditto_platform.foundation import get_environment
 
 from ditto_application.exceptions import AppQueryError
-
-__all__ = ["ForwardReturnService"]
+from ditto_application.published_history import (
+    PublishedHistoryScope,
+    open_trading_schedule,
+    visible_daily_facts,
+)
 
 
 class ForwardReturnService:
-    """
-    Compute forward returns from market data.
+    """Use complete sessions for labels, and actual availability for signal dates."""
 
-    Wraps :class:`MarketService` to produce forward return series for
-    factor evaluation.  For a given *holding_period* ``T``, the forward
-    return at time ``t`` is ``close[t+T] / close[t] - 1``.
+    def __init__(
+        self,
+        *,
+        canonical: CanonicalDataService,
+        publication: BoundPublication,
+        factor_frame: pl.DataFrame,
+    ) -> None:
+        self._canonical = canonical
+        self._publication = publication
+        self._scope = PublishedHistoryScope.model_validate(
+            publication.manifest.inputs.context
+        )
+        calendar = canonical.read(publication, "calendar")
+        self._schedule = open_trading_schedule(
+            calendar, self._scope.start.isoformat(), self._scope.end.isoformat()
+        ).with_columns(pl.col("trade_date").str.to_date())
+        self.factor_frame = self.align_factor(factor_frame)
 
-    The service delegates to :meth:`MarketService.get_stock_bars` or
-    :meth:`MarketService.get_etf_bars` depending on *asset_class*,
-    computes the shifted ratio, and drops the trailing ``T`` dates per
-    instrument (where the forward return is undefined).
+    def align_factor(self, frame: pl.DataFrame) -> pl.DataFrame:
+        """
+        Move each complete cross-section to its first usable session close.
 
-    .. warning::
-       此服务使用未来数据（shift(-holding_period)），仅限离线因子评估使用。
-       禁止用于任何实盘信号生成路径。
-    """
-
-    def __init__(self, market_service: MarketService) -> None:
-        self._market_service = market_service
+        If delayed cross-sections land on the same session, use the latest
+        effective cross-section as a whole, never a mixture of their members.
+        """
+        self._canonical.assert_usable(self._publication.version_id)
+        dtype = frame.schema.get("availability_time")
+        if not isinstance(dtype, pl.Datetime) or dtype.time_zone is None:
+            raise ValueError("factor availability requires an aware timestamp")
+        frame = frame.with_columns(pl.col("trade_date").cast(pl.Date))
+        if frame["availability_time"].null_count():
+            raise ValueError("factor availability must be complete")
+        sessions = self._schedule.select(
+            pl.col("trade_date").alias("decision_date"),
+            _close_time().alias("decision_time"),
+        )
+        ready = (
+            frame.group_by("trade_date")
+            .agg(
+                pl.col("availability_time")
+                .max()
+                .dt.convert_time_zone("UTC")
+                .alias("ready")
+            )
+            .with_columns(
+                pl.max_horizontal("ready", _close_time() - pl.duration(hours=15)).alias(
+                    "ready"
+                )
+            )
+        )
+        mapping = (
+            ready.sort("ready")
+            .join_asof(
+                sessions.sort("decision_time"),
+                left_on="ready",
+                right_on="decision_time",
+                strategy="forward",
+                allow_exact_matches=False,
+            )
+            .drop_nulls("decision_date")
+            .filter(
+                pl.col("trade_date") == pl.col("trade_date").max().over("decision_date")
+            )
+            .sort("decision_date")
+            .filter(pl.col("trade_date") == pl.col("trade_date").cum_max())
+        )
+        result = (
+            frame.filter(pl.col("value").is_not_null())
+            .join(mapping.select("trade_date", "decision_date"), on="trade_date")
+            .drop("trade_date")
+            .rename({"decision_date": "trade_date"})
+            .sort(["trade_date", "instrument_id"])
+        )
+        self._canonical.assert_usable(self._publication.version_id)
+        return result
 
     def compute(
         self,
@@ -51,85 +110,92 @@ class ForwardReturnService:
         adj: str = "none",
     ) -> pl.DataFrame:
         """
-        Compute forward return series.
+        Close[D+T]/close[D]-1, with D+T counted on the published calendar.
 
-        Args:
-            asset_class: ``"stock"`` or ``"etf"``.
-            start: Start date (``YYYY-MM-DD``).
-            end: End date (``YYYY-MM-DD``).
-            holding_period: Number of trading days to look ahead.
-            adj: Adjustment type (``"none"``, ``"qfq"``, ``"hfq"``).
-
-        Returns:
-            ``pl.DataFrame[instrument_id, trade_date, forward_return]``
-            with the last *holding_period* dates per instrument dropped.
-
-        Raises:
-            RuntimeError: If called in production environment.
-
+        Unmatured tail sessions have no label. A mature label missing either
+        endpoint is refused instead of silently extending its holding period.
         """
-        # Forward return uses look-ahead data (close[t+T]).
-        # This is intentionally restricted to development/testing.
-
         if get_environment().is_production:
-            msg = (
-                "forward_return_service.compute() not available in "
-                "production (uses look-ahead data)"
+            raise AppQueryError(
+                "forward_return_service.compute() not available in production "
+                + "(uses look-ahead data)"
             )
-            raise AppQueryError(msg)
-        # Fetch a wider range so that close[t+T] is available for the
-        # requested end date.  We add a generous calendar buffer.
-        extended_end = _extend_end_date(end, holding_period)
-
-        if asset_class == "etf":
-            bars = self._market_service.get_etf_bars(start, extended_end, adj=adj)
-        else:
-            bars = self._market_service.get_stock_bars(start, extended_end)
-
-        if bars.is_empty() or "close" not in bars.columns:
+        if asset_class != self._scope.asset_class:
+            raise ValueError("label asset class differs from canonical scope")
+        if type(holding_period) is not int or holding_period < 1:
+            raise ValueError("holding_period must be a positive integer")
+        adjustment = AdjType(adj)
+        start_date, end_date = date.fromisoformat(start), date.fromisoformat(end)
+        if not self._scope.start <= start_date <= end_date <= self._scope.end:
+            raise ValueError("label window exceeds canonical coverage")
+        dates = (
+            self._schedule.with_columns(
+                pl.col("trade_date").shift(-holding_period).alias("exit_date")
+            )
+            .filter(pl.col("trade_date").is_between(start_date, end_date))
+            .drop_nulls("exit_date")
+        )
+        candidates = self.factor_frame.select("instrument_id", "trade_date").join(
+            dates, on="trade_date"
+        )
+        if candidates.is_empty():
+            self._canonical.assert_usable(self._publication.version_id)
             return pl.DataFrame(
                 schema={
                     "instrument_id": pl.Int64,
-                    "trade_date": pl.Utf8,
+                    "trade_date": pl.Date,
                     "forward_return": pl.Float64,
-                },
+                }
             )
-
-        result = (
-            # 输出契约为 ISO 字符串日期（与因子 artifact 的 trade_date 同
-            # dtype 才能 join）；market service 可能返回 date 类型，这里统
-            # 一归一（ISO 字符串序即时间序）。
-            bars.with_columns(pl.col("trade_date").cast(pl.Utf8))
-            .sort(["instrument_id", "trade_date"])
-            .with_columns(
-                forward_return=(
-                    pl.col("close").shift(-holding_period).over("instrument_id")
-                    / pl.col("close")
-                    - 1
-                ),
+        ids = tuple(sorted(candidates["instrument_id"].unique().to_list()))
+        query = CanonicalRead(
+            start=start_date,
+            end=date.fromisoformat(str(dates["exit_date"].max())),
+            instrument_ids=ids,
+        )
+        cutoff = self._publication.manifest.inputs.source_cutoff
+        bars = visible_daily_facts(
+            self._canonical.read(self._publication, f"{asset_class}_daily", query),
+            cutoff,
+        )
+        if adjustment != AdjType.NONE:
+            factors = self._canonical.read(
+                self._publication,
+                "adj_factor" if asset_class == "stock" else "fund_adj",
+                query,
             )
-            .filter(pl.col("forward_return").is_not_null())
-            .select("instrument_id", "trade_date", "forward_return")
+            bars = adjust_retained_bars(
+                bars, visible_daily_facts(factors, cutoff), adj=adjustment, asof=None
+            )
+        prices = bars.select("instrument_id", "trade_date", "close")
+        result = candidates.join(
+            prices, on=["instrument_id", "trade_date"], how="left", validate="1:1"
+        ).join(
+            prices.rename({"trade_date": "exit_date", "close": "exit_close"}),
+            on=["instrument_id", "exit_date"],
+            how="left",
+            validate="m:1",
+        )
+        if result.filter(
+            pl.any_horizontal(
+                pl.col("close", "exit_close").is_null()
+                | ~pl.col("close", "exit_close").is_finite()
+                | (pl.col("close", "exit_close") <= 0)
+            )
+        ).height:
+            raise ValueError(
+                "canonical label price missing or invalid at an exact session"
+            )
+        self._canonical.assert_usable(self._publication.version_id)
+        return result.select(
+            "instrument_id",
+            "trade_date",
+            (pl.col("exit_close") / pl.col("close") - 1).alias("forward_return"),
         )
 
-        # Trim to the original requested range (keep rows where trade_date
-        # falls within [start, end]).
-        return result.filter(
-            (pl.col("trade_date") >= start) & (pl.col("trade_date") <= end),
-        )
 
-
-def _extend_end_date(end: str, holding_period: int) -> str:
-    """
-    Extend *end* by a generous calendar buffer.
-
-    Trading calendars have roughly 5 out of 7 days, so we multiply the
-    holding period by a calendar factor of 2 and add a small safety
-    margin to ensure we capture enough future close prices.
-    """
-    try:
-        end_date = date.fromisoformat(end[:10])
-    except (ValueError, TypeError):
-        return end
-    extended = end_date + timedelta(days=holding_period * 2 + 10)
-    return extended.isoformat()
+def _close_time() -> pl.Expr:
+    return (
+        pl.col("trade_date").cast(pl.Datetime).dt.replace_time_zone("Asia/Shanghai")
+        + pl.duration(hours=15)
+    ).dt.convert_time_zone("UTC")

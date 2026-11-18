@@ -162,7 +162,7 @@ class TestSaveDatasetSnapshot:
 
         service.save_dataset_snapshot(record)
 
-        writer.write_dataset_snapshot.assert_called_once_with(record)
+        writer.write_dataset_snapshot.assert_called_once_with(record, validate=None)
 
 
 class TestGetSpineSpec:

@@ -5,9 +5,8 @@ The catalog is the single server-side statement of which governed factors
 can enter selection conditions and weights. Eligibility is decided by the
 exact resolver the assembly engine runs (:func:`resolve_factor_nodes`):
 a factor the engine would reject fail-closed (financial-statement leaves,
-python executors, unresolvable dependencies, cross-sectional-nested
-time-series recipes) never appears as a choosable field, and the reported
-lookback is the same dependency-composed window the planner uses.
+python executors, unresolvable dependencies) never appears as a choosable field.
+The reported lookback is the same dependency-composed window the planner uses.
 """
 
 from __future__ import annotations

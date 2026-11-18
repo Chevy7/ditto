@@ -17,6 +17,8 @@ from ditto_application.processes.research.create_factor_evaluation_run import (
     CreateFactorEvaluationRunRequest,
 )
 from ditto_application.queries.evaluation import FactorEvaluationFacade
+from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.series import FactorEvaluationSeries
 from ditto_features.storage.sqlite.evaluation_run_store import (
     SQLiteFactorEvaluationRunStore,
@@ -26,9 +28,16 @@ from ditto_platform.foundation import SQLiteClient, SQLitePool
 _OPERATION = "research_create_factor_evaluation_run"
 
 
+def _canonical():
+    canonical = MagicMock(spec=CanonicalDataService)
+    canonical.bind.return_value.manifest.inputs.limitations = ()
+    return canonical
+
+
 def _series(n_dates: int = 3) -> FactorEvaluationSeries:
     dates = [f"2026-01-0{index + 1}" for index in range(n_dates)]
     return FactorEvaluationSeries(
+        input_identity=FactorEvaluationInput("1" * 64, "factor-run", "2" * 64, ()),
         factor_id="fx-momentum-20",
         factor_version=1,
         period=("2026-01-01", f"2026-01-0{n_dates}"),
@@ -107,6 +116,7 @@ def process(
     clock: Iterator[datetime],
 ) -> CreateFactorEvaluationRun:
     return CreateFactorEvaluationRun(
+        canonical=_canonical(),
         facade=facade,
         store=store,
         clock=lambda: next(clock),
@@ -139,7 +149,10 @@ def test_create_failure_leaves_no_fake_artifacts(
         details={"reason": "MATERIALIZED_INPUT_MISSING"},
     )
     process = CreateFactorEvaluationRun(
-        facade=facade, store=store, clock=lambda: datetime(2026, 11, 12, tzinfo=UTC)
+        canonical=_canonical(),
+        facade=facade,
+        store=store,
+        clock=lambda: datetime(2026, 11, 12, tzinfo=UTC),
     )
     with pytest.raises(AppQueryError):
         process.create(_request())
@@ -152,7 +165,10 @@ def test_empty_evaluation_window_fails_closed(
     facade = MagicMock(spec=FactorEvaluationFacade)
     facade.evaluate_series.return_value = _series(n_dates=0)
     process = CreateFactorEvaluationRun(
-        facade=facade, store=store, clock=lambda: datetime(2026, 11, 12, tzinfo=UTC)
+        canonical=_canonical(),
+        facade=facade,
+        store=store,
+        clock=lambda: datetime(2026, 11, 12, tzinfo=UTC),
     )
     with pytest.raises(AppCommandError) as excinfo:
         process.create(_request())
@@ -171,7 +187,10 @@ def test_empty_ic_axis_fails_as_window_empty(
         ic=pl.DataFrame(schema={"trade_date": pl.String, "ic": pl.Float64}),
     )
     process = CreateFactorEvaluationRun(
-        facade=facade, store=store, clock=lambda: datetime(2026, 11, 12, tzinfo=UTC)
+        canonical=_canonical(),
+        facade=facade,
+        store=store,
+        clock=lambda: datetime(2026, 11, 12, tzinfo=UTC),
     )
     with pytest.raises(AppCommandError) as excinfo:
         process.create(_request())
@@ -192,7 +211,10 @@ def test_short_ls_nav_axis_fails_as_window_empty(
         ),
     )
     process = CreateFactorEvaluationRun(
-        facade=facade, store=store, clock=lambda: datetime(2026, 11, 12, tzinfo=UTC)
+        canonical=_canonical(),
+        facade=facade,
+        store=store,
+        clock=lambda: datetime(2026, 11, 12, tzinfo=UTC),
     )
     with pytest.raises(AppCommandError) as excinfo:
         process.create(_request())

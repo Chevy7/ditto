@@ -23,34 +23,13 @@ from ditto_application.queries.evaluation import FactorEvaluationFacade
 from ditto_application.queries.factor_evaluation_runs import (
     FactorEvaluationRunQueryService,
 )
-from ditto_application.queries.forward_return_service import ForwardReturnService
 from ditto_apps.api.routes.research_factor_evaluation_routes import router
 from ditto_apps.middleware import configure_exception_handlers
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
-from ditto_data.services.deps import MarketReaders
-from ditto_data.services.market_service import MarketService
-from ditto_data.storage.market.etf.bars.bars_reader import EtfBarsReader
-from ditto_data.storage.market.etf.status.status_reader import EtfStatusReader
-from ditto_data.storage.market.stock.adj.adj_factor_reader import (
-    StockAdjFactorReader,
-)
-from ditto_data.storage.market.stock.bars.bars_reader import StockBarsReader
-from ditto_data.storage.market.stock.status.status_reader import (
-    StockStatusReader,
-)
-from ditto_data.storage.metadata.instrument.instrument_reader import (
-    InstrumentReader,
-)
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_features.models.derived import (
-    DerivedCheckpointRecord,
-    DerivedCheckpointStatus,
     DerivedSpecRecord,
-    DerivedStateRecord,
     DerivedVersionRecord,
-)
-from ditto_features.services import DerivedArtifactReader
-from ditto_features.services.derived.artifact_persistence_service import (
-    ArtifactPersistenceService,
 )
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
 from ditto_features.storage.sqlite.derived import (
@@ -61,13 +40,15 @@ from ditto_features.storage.sqlite.evaluation_run_store import (
     SQLiteFactorEvaluationRunStore,
 )
 from ditto_platform.foundation import (
-    OnDuplicate,
-    ParquetStore,
     SQLiteClient,
     SQLitePool,
 )
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from packages.application.tests.published_materialization_support import (
+    materialize_factor,
+    publish_market_inputs,
+)
 
 FACTOR_ID = "fx-momentum-20"
 EMPTY_FACTOR_ID = "fx-empty-window"
@@ -118,35 +99,14 @@ def _bars_frame(instrument_index: int, instrument_id: int) -> pl.DataFrame:
     return pl.DataFrame(rows)
 
 
-def _factor_frame() -> pl.DataFrame:
-    """Factor value = normalized instrument rank (predictive by construction)."""
-    rows = []
-    for instrument_index, instrument_id in enumerate(INSTRUMENT_IDS):
-        value = (instrument_index - (N_INSTRUMENTS - 1) / 2) / ((N_INSTRUMENTS - 1) / 2)
-        for day in _TRADING_DAYS:
-            rows.append(
-                {
-                    "instrument_id": instrument_id,
-                    "trade_date": day.isoformat(),
-                    "value": round(value, 6),
-                },
-            )
-    return pl.DataFrame(rows).sort(["instrument_id", "trade_date"])
-
-
-def _seed_factor(
-    catalog: DerivedCatalogService,
-    persistence: ArtifactPersistenceService,
-    *,
-    with_partitions: bool,
-) -> None:
+def _seed_empty_factor(catalog: DerivedCatalogService) -> None:
     spec = DerivedSpecRecord(
-        derived_id=(FACTOR_ID if with_partitions else EMPTY_FACTOR_ID),
+        derived_id=EMPTY_FACTOR_ID,
         version=1,
         role="factor",
         materialization_profile="series",
         spec_hash="f" * 64,
-        spec_json={"factor_id": FACTOR_ID, "description": "integration factor"},
+        spec_json={"factor_id": EMPTY_FACTOR_ID, "description": "integration factor"},
         created_at="2026-02-14T00:00:00Z",
     )
     catalog.save_spec(spec)
@@ -162,46 +122,6 @@ def _seed_factor(
             updated_at=None,
         ),
     )
-    frame = _factor_frame()
-    catalog.save_state(
-        DerivedStateRecord(
-            derived_id=spec.derived_id,
-            active_version=1,
-            coverage_start=START_DATE,
-            coverage_end=END_DATE,
-            watermark=END_DATE,
-            latest_run_id="fx-seed-run-1",
-            latest_run_status="succeeded",
-            total_rows=frame.height if with_partitions else 0,
-            updated_at="2026-02-14T00:00:00Z",
-        ),
-    )
-    if not with_partitions:
-        return
-    partitions = persistence.write_durable_partitions(
-        spec=spec,
-        time_key="trade_date",
-        run_id="fx-seed-run-1",
-        frame=frame,
-        request_start=START_DATE,
-        request_end=END_DATE,
-    )
-    catalog.save_checkpoints(
-        tuple(
-            DerivedCheckpointRecord(
-                derived_id=spec.derived_id,
-                version=1,
-                partition_key=partition.partition_key,
-                status=DerivedCheckpointStatus.COMPLETE,
-                rows_written=partition.row_count,
-                checksum=partition.checksum,
-                error_message=None,
-                started_at="2026-02-14T00:00:00Z",
-                completed_at="2026-02-14T00:00:00Z",
-            )
-            for partition in partitions
-        )
-    )
 
 
 @pytest.fixture
@@ -213,49 +133,34 @@ def web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]
     sqlite_path = root / "metadata" / "metadata.sqlite"
     pool = SQLitePool(str(sqlite_path))
     client = SQLiteClient(pool)
-    parquet_store = ParquetStore(
-        root,
-        key_columns=("instrument_id", "trade_date"),
-        date_column="trade_date",
-        instrument_column="instrument_id",
-    )
-    parquet_store.write(
-        "market/etf/bars",
-        pl.concat(
-            [
-                _bars_frame(index, instrument_id)
-                for index, instrument_id in enumerate(INSTRUMENT_IDS)
-            ],
-        ),
-        OnDuplicate.ERROR.value,
-        year=2026,
-    )
     catalog = DerivedCatalogService(
         catalog_reader=SQLiteDerivedCatalogReader(client),
         catalog_writer=SQLiteDerivedCatalogWriter(client),
     )
-    persistence = ArtifactPersistenceService(artifact_root=root)
-    _seed_factor(catalog, persistence, with_partitions=True)
-    _seed_factor(catalog, persistence, with_partitions=False)
-
-    facade = FactorEvaluationFacade(
-        artifact_reader=DerivedArtifactReader(
-            catalog_service=catalog,
-            artifact_root=root,
-        ),
-        forward_return_service=ForwardReturnService(
-            market_service=MarketService(
-                read_ports=MarketReaders(
-                    stock_bars=StockBarsReader(parquet_store),
-                    stock_status=StockStatusReader(parquet_store),
-                    stock_adj=StockAdjFactorReader(parquet_store),
-                    etf_bars=EtfBarsReader(parquet_store),
-                    etf_status=EtfStatusReader(parquet_store),
-                    instrument=InstrumentReader(client),
-                ),
-            ),
-        ),
+    _seed_empty_factor(catalog)
+    canonical = CanonicalDataService(root / "canonical")
+    bars = pl.concat(
+        [_bars_frame(index, iid) for index, iid in enumerate(INSTRUMENT_IDS)]
+    ).with_columns(pl.col("trade_date").str.to_date())
+    calendar = pl.DataFrame(
+        {"trade_date": pl.date_range(_TRADING_DAYS[0], _TRADING_DAYS[-1], eager=True)}
+    ).with_columns(
+        pl.col("trade_date").dt.weekday().le(5).cast(pl.Int64).alias("is_open")
     )
+    version_id = publish_market_inputs(
+        canonical, {"etf_daily": bars, "calendar": calendar}, asset_class="etf"
+    )
+    reader, _ = materialize_factor(
+        client,
+        root,
+        canonical,
+        version_id,
+        factor_id=FACTOR_ID,
+        expression="etf.close",
+        start=START_DATE,
+        end=END_DATE,
+    )
+    facade = FactorEvaluationFacade(artifact_reader=reader, canonical=canonical)
     run_store = SQLiteFactorEvaluationRunStore(client)
     run_store.init_schema()
     clock = iter(datetime(2026, 11, 12, 9, minute, tzinfo=UTC) for minute in range(60))
@@ -267,13 +172,14 @@ def web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]
         def create_process(self) -> CreateFactorEvaluationRun:
             return CreateFactorEvaluationRun(
                 facade=facade,
+                canonical=canonical,
                 store=run_store,
                 clock=lambda: next(clock),
             )
 
         @provide
         def run_query(self) -> FactorEvaluationRunQueryService:
-            return FactorEvaluationRunQueryService(run_store)
+            return FactorEvaluationRunQueryService(run_store, canonical)
 
     app = FastAPI()
     configure_exception_handlers(app)
@@ -353,6 +259,25 @@ def test_http_evaluation_run_create_readback_and_idempotent_replay(
         4,
         5,
     ]
+
+
+def test_http_withdrawal_refuses_saved_reads_and_replay(
+    web: TestClient, tmp_path: Path
+):
+    path = f"/api/v1/research/factors/{FACTOR_ID}/evaluation-runs"
+    headers = {"Idempotency-Key": "key-withdraw"}
+    created = web.post(path, json=_body(), headers=headers)
+    assert created.status_code == 201
+    data = created.json()["data"]
+    version = data["input_identity"]["data_version_id"]
+    CanonicalDataService(tmp_path / "state" / "canonical").revoke(version, "withdrawn")
+    for response in (
+        web.get(path),
+        web.get(f"{path}/{data['run_id']}"),
+        web.post(path, json=_body(), headers=headers),
+    ):
+        assert response.status_code == 422, response.text
+        assert response.json()["error_code"] == "EVALUATION_INPUT_REFUSED"
 
 
 def test_http_evaluation_run_key_reuse_with_different_request_fails_closed(

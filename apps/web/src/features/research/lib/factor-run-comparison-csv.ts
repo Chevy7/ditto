@@ -1,12 +1,9 @@
 import type { FactorEvaluationRunDetail, FactorEvaluationRunSummary } from "../api/factor-evaluation-runs";
-import {
-	RUN_CALIBER_AXIS_LABELS,
-	type RunCaliberAxis,
-	type RunComparabilityPartition,
-} from "./factor-run-comparability";
+import { RUN_CALIBER_AXES, RUN_CALIBER_AXIS_LABELS, type RunComparabilityPartition } from "./factor-run-comparability";
 
 export type FactorRunMetricsRow = {
 	readonly runId: string;
+	readonly dataLimitations: string;
 	readonly period: string;
 	readonly holdingPeriod: number;
 	readonly nQuantiles: number;
@@ -28,6 +25,7 @@ export function factorRunMetricsRow(
 	const decimals = (value: number): string => value.toFixed(4);
 	return {
 		runId: summary.runId,
+		dataLimitations: summary.inputIdentity.dataLimitations.join("; "),
 		period: `${summary.periodStart} → ${summary.periodEnd}`,
 		holdingPeriod: summary.holdingPeriod,
 		nQuantiles: summary.nQuantiles,
@@ -58,13 +56,7 @@ export function toFactorRunComparisonCsv(
 ): string {
 	const factByRun = new Map(partition.facts.map((fact) => [fact.runId, fact]));
 	const reasonByRun = new Map(partition.excluded.map((item) => [item.runId, item.reasons]));
-	const caliberColumns: readonly RunCaliberAxis[] = [
-		"assetPool",
-		"timeSample",
-		"returnDefinition",
-		"labelVersion",
-		"costPolicy",
-	];
+	const caliberColumns = RUN_CALIBER_AXES;
 	const header = [
 		"run_id",
 		"period",
@@ -78,6 +70,7 @@ export function toFactorRunComparisonCsv(
 		"win_rate",
 		"factor_dates",
 		"series_dates",
+		"data_limitations",
 		...caliberColumns,
 		"comparison_conclusion",
 	];
@@ -98,6 +91,7 @@ export function toFactorRunComparisonCsv(
 			row.winRate,
 			String(row.nDates),
 			String(row.nSeriesDates),
+			row.dataLimitations,
 			...caliberColumns.map((axis) => fact?.values[axis] ?? "未记录"),
 			conclusion,
 		]

@@ -35,6 +35,7 @@ from ditto_apps.api.mutation_idempotency import (
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.research import (
     CreateFactorEvaluationRunBody,
+    FactorEvaluationInputResponse,
     FactorEvaluationRunDetailResponse,
     FactorEvaluationRunSummaryResponse,
     FactorEvaluationSeriesResponse,
@@ -59,6 +60,9 @@ def _to_summary_dto(
     # fail-closed 校验；view/record 层以 str 传递，契约层收紧为 Literal。
     return FactorEvaluationRunSummaryResponse(
         run_id=view.run_id,
+        input_identity=FactorEvaluationInputResponse.model_validate(
+            view.input_identity
+        ),
         factor_id=view.factor_id,
         factor_version=view.factor_version,
         period_start=view.period_start,
@@ -93,6 +97,9 @@ def _to_detail_dto(
             win_rate=view.ic_summary.win_rate,
         ),
         series=FactorEvaluationSeriesResponse(
+            input_identity=FactorEvaluationInputResponse.model_validate(
+                view.series.input_identity
+            ),
             factor_id=view.series.factor_id,
             factor_version=view.series.factor_version,
             holding_period=view.series.holding_period,

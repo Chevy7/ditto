@@ -21,6 +21,12 @@ function summaryDto(overrides: Record<string, unknown> = {}): Record<string, unk
 		run_id: RUN_ID,
 		factor_id: FACTOR_ID,
 		factor_version: 1,
+		input_identity: {
+			data_version_id: "1".repeat(64),
+			factor_run_id: "factor-run",
+			factor_manifest_hash: "2".repeat(64),
+			data_limitations: ["historical reconstruction"],
+		},
 		period_start: "2026-01-05",
 		period_end: "2026-02-13",
 		holding_period: 5,
@@ -32,7 +38,7 @@ function summaryDto(overrides: Record<string, unknown> = {}): Record<string, unk
 		catalog_snapshot_id: "snap-fx",
 		universe: "etf-fixture",
 		cost_bps: 0,
-		label_definition: "factor-evaluation.label.forward_return.close_to_close.v1",
+		label_definition: "factor-evaluation.label.available_cross_section.close_to_close.v2",
 		n_dates: 30,
 		created_at: "2026-11-12T09:30:00Z",
 		...overrides,
@@ -59,7 +65,7 @@ describe("factor evaluation run api client", () => {
 		);
 		expect(created.runId).toBe(RUN_ID);
 		expect(created.universe).toBe("etf-fixture");
-		expect(created.labelDefinition).toBe("factor-evaluation.label.forward_return.close_to_close.v1");
+		expect(created.labelDefinition).toBe("factor-evaluation.label.available_cross_section.close_to_close.v2");
 
 		const request = capturedRequest(fetchMock.mock.calls);
 		expect(request.method).toBe("POST");
@@ -98,6 +104,12 @@ describe("factor evaluation run api client", () => {
 			series: {
 				factor_id: FACTOR_ID,
 				factor_version: 1,
+				input_identity: {
+					data_version_id: "1".repeat(64),
+					factor_run_id: "factor-run",
+					factor_manifest_hash: "2".repeat(64),
+					data_limitations: ["historical reconstruction"],
+				},
 				holding_period: 5,
 				n_quantiles: 5,
 				rolling_ir_window: 20,
@@ -126,4 +138,14 @@ describe("factor evaluation run api client", () => {
 			createFactorEvaluationRun(FACTOR_ID, { datasetId: "d", catalogSnapshotId: "s", universe: "u" }, "key-2"),
 		).rejects.toThrow("评价运行响应身份无效");
 	});
+});
+
+it("rejects a result without exact canonical input evidence", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn<typeof fetch>(async () =>
+			jsonResponse({ data: [summaryDto({ input_identity: { data_version_id: "latest" } })] }),
+		),
+	);
+	await expect(fetchFactorEvaluationRuns(FACTOR_ID)).rejects.toThrow("评价输入身份或数据限制无效");
 });

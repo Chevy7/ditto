@@ -17,7 +17,7 @@ from ditto_features.evaluation.report import (
     TailRiskMetrics,
 )
 from ditto_features.evaluation.run_records import (
-    FACTOR_EVALUATION_LABEL_DEFINITION_V1,
+    FACTOR_EVALUATION_LABEL_DEFINITION_V2,
     FactorEvaluationRunRecord,
     MonthlyIcObservation,
     QuantileNavPath,
@@ -27,7 +27,7 @@ from ditto_features.evaluation.series import (
 )
 
 __all__ = [
-    "FACTOR_EVALUATION_LABEL_DEFINITION_V1",
+    "FACTOR_EVALUATION_LABEL_DEFINITION_V2",
     "AttributionContribution",
     "ClosePriceProvider",
     "FactorEvaluationReport",

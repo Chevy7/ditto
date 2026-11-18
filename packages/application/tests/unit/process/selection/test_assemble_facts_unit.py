@@ -963,7 +963,7 @@ def test_discovery_port_failures_propagate() -> None:
     assert error.value.details["reason"] == "ASSEMBLY_UNIVERSE_SCOPE_UNSUPPORTED"
 
 
-def test_cross_sectional_nesting_of_time_series_is_rejected() -> None:
+def test_nested_liquidity_runs_through_selection() -> None:
     provider = _FakeProvider(_bars_frame(rows_per_instrument={1: 30}))
     history = _FakeHistory(_roster_frame((1,)))
     process = _process(
@@ -973,10 +973,9 @@ def test_cross_sectional_nesting_of_time_series_is_rejected() -> None:
             liquidity=ALL_FACTOR_SPECS["liquidity"],
         ),
     )
-    with pytest.raises(AppProcessError) as error:
-        process.assemble(_request(factors=("liquidity",)))
-
-    assert error.value.details["reason"] == "ASSEMBLY_FACTOR_EXPRESSION_UNSUPPORTED"
+    result = process.assemble(_request(factors=("liquidity",)))
+    values = {item.name: item.value for item in result.instruments[0].factor_values}
+    assert values == {"liquidity": pytest.approx(1.0)}
 
 
 def test_limit_band_uses_raw_prices_not_adjusted() -> None:

@@ -7,7 +7,15 @@ export type FactorEvaluationSeries = FactorEvaluationRunDetail["series"];
 
 type CreateRunBody = components["schemas"]["CreateFactorEvaluationRunBody"];
 
+export type FactorEvaluationInput = {
+	readonly dataVersionId: string;
+	readonly factorRunId: string;
+	readonly factorManifestHash: string;
+	readonly dataLimitations: readonly string[];
+};
+
 export type FactorEvaluationRunSummary = {
+	readonly inputIdentity: FactorEvaluationInput;
 	readonly runId: string;
 	readonly factorId: string;
 	readonly factorVersion: number;
@@ -42,9 +50,30 @@ export type FactorEvaluationRunCreateRequest = {
 	readonly costBps?: number;
 };
 
+function toInput(value: components["schemas"]["FactorEvaluationInputResponse"]): FactorEvaluationInput {
+	if (
+		!value ||
+		!/^[a-f0-9]{64}$/u.test(value.data_version_id) ||
+		!/^[a-f0-9]{64}$/u.test(value.factor_manifest_hash) ||
+		typeof value.factor_run_id !== "string" ||
+		!value.factor_run_id.trim() ||
+		!Array.isArray(value.data_limitations) ||
+		value.data_limitations.some((item) => typeof item !== "string" || !item.trim())
+	) {
+		throw new Error("评价输入身份或数据限制无效");
+	}
+	return {
+		dataVersionId: value.data_version_id,
+		factorRunId: value.factor_run_id,
+		factorManifestHash: value.factor_manifest_hash,
+		dataLimitations: [...value.data_limitations],
+	};
+}
+
 function toSummary(value: RunSummaryDTO): FactorEvaluationRunSummary {
 	return {
 		runId: value.run_id,
+		inputIdentity: toInput(value.input_identity),
 		factorId: value.factor_id,
 		factorVersion: value.factor_version,
 		periodStart: value.period_start,
@@ -114,5 +143,8 @@ export async function fetchFactorEvaluationRun(factorId: string, runId: string):
 		params: { path: { factor_id: factorId, run_id: runId } },
 	});
 	if (result.run_id !== runId) throw new Error("评价运行响应身份不匹配");
+	const input = toInput(result.input_identity);
+	const seriesInput = toInput(result.series.input_identity);
+	if (JSON.stringify(input) !== JSON.stringify(seriesInput)) throw new Error("评价序列输入身份不匹配");
 	return result;
 }

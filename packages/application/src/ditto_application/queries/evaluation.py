@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 import polars as pl
-from ditto_features.errors import DerivedError
+from ditto_data.errors.integrity import AdjustmentFactorMissingError
+from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_features.errors import DerivedError, DerivedNotFoundError
 from ditto_features.evaluation.evaluator import (
     EvaluationConfig,
     FactorEvaluator,
 )
+from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.report import FactorEvaluationReport
 from ditto_features.evaluation.series import (
     DEFAULT_ROLLING_IR_WINDOW,
@@ -74,10 +79,10 @@ class FactorEvaluationFacade:
         self,
         *,
         artifact_reader: DerivedArtifactReader,
-        forward_return_service: ForwardReturnService,
+        canonical: CanonicalDataService,
     ) -> None:
         self._artifact_reader = artifact_reader
-        self._forward_return_service = forward_return_service
+        self._canonical = canonical
 
     def evaluate(
         self,
@@ -109,30 +114,33 @@ class FactorEvaluationFacade:
         """
         resolved_version = self._resolve_version(factor_id, version)
 
-        factor_df = self._read_factor_frame(
+        factor_df, forward_returns, identity = self._read_factor_frame(
             factor_id,
             resolved_version,
             options=options,
         )
 
         evaluator = FactorEvaluator(
-            forward_return_provider=self._forward_return_service,
+            forward_return_provider=forward_returns,
         )
         config = EvaluationConfig(
             asset_class=options.asset_class,
             adj=options.adj,
             holding_period=options.holding_period,
+            cost_bps=options.cost_bps,
             n_quantiles=options.n_quantiles,
             run_regime_ic=options.run_regime_ic,
             run_performance_attribution=options.run_performance_attribution,
         )
-        report = evaluator.evaluate(
-            factor_df,
-            config=config,
-            start=options.start,
-            end=options.end,
-        )
+        with _qualified_input():
+            report = evaluator.evaluate(
+                factor_df,
+                config=config,
+                start=options.start,
+                end=options.end,
+            )
 
+            self._canonical.assert_usable(identity.data_version_id)
         # The evaluator defaults to factor_id="unknown". Stamp request-level
         # identity and launch contract context so the report is auditable.
         return replace(
@@ -143,6 +151,7 @@ class FactorEvaluationFacade:
             catalog_snapshot_id=options.catalog_snapshot_id,
             universe=options.universe,
             cost_bps=options.cost_bps,
+            input_identity=identity,
         )
 
     def evaluate_series(
@@ -162,34 +171,38 @@ class FactorEvaluationFacade:
         """
         resolved_version = self._resolve_version(factor_id, version)
 
-        factor_df = self._read_factor_frame(
+        factor_df, forward_returns, identity = self._read_factor_frame(
             factor_id,
             resolved_version,
             options=options,
         )
 
         evaluator = FactorEvaluator(
-            forward_return_provider=self._forward_return_service,
+            forward_return_provider=forward_returns,
         )
         config = EvaluationConfig(
             asset_class=options.asset_class,
             adj=options.adj,
             holding_period=options.holding_period,
+            cost_bps=options.cost_bps,
             n_quantiles=options.n_quantiles,
             run_regime_ic=options.run_regime_ic,
             run_performance_attribution=options.run_performance_attribution,
         )
-        series = evaluator.evaluate_series(
-            factor_df,
-            config=config,
-            start=options.start,
-            end=options.end,
-            rolling_ir_window=rolling_ir_window,
-        )
+        with _qualified_input():
+            series = evaluator.evaluate_series(
+                factor_df,
+                config=config,
+                start=options.start,
+                end=options.end,
+                rolling_ir_window=rolling_ir_window,
+            )
+            self._canonical.assert_usable(identity.data_version_id)
         return replace(
             series,
             factor_id=factor_id,
             factor_version=resolved_version,
+            input_identity=identity,
         )
 
     def _resolve_version(
@@ -212,7 +225,12 @@ class FactorEvaluationFacade:
         except DerivedError as exc:
             raise AppQueryError(
                 f"无法解析因子 artifact 版本: factor_id={factor_id}",
-                details={"factor_id": factor_id},
+                details={
+                    "factor_id": factor_id,
+                    "reason": "MATERIALIZED_INPUT_MISSING"
+                    if isinstance(exc, DerivedNotFoundError)
+                    else "ARTIFACT_READ_REFUSED",
+                },
             ) from exc
 
     def _read_factor_frame(
@@ -221,45 +239,87 @@ class FactorEvaluationFacade:
         resolved_version: int,
         *,
         options: EvaluationOptions,
-    ) -> pl.DataFrame:
-        """
-        读取物化因子帧；空产物显式缺失（#418 诚实状态）.
-
-        读不到行说明该因子没有可评估的物化输入（未物化、窗口无产物或读取
-        被完成门禁拒绝后无剩余行）。此时以 ``MATERIALIZED_INPUT_MISSING``
-        fail closed，绝不静默产出全零报告冒充评估。
-
-        """
+    ) -> tuple[pl.DataFrame, ForwardReturnService, FactorEvaluationInput]:
+        """Pin the actual run, align availability, and bind its label publication."""
         try:
-            factor_df = self._artifact_reader.read_frame(
-                derived_id=factor_id,
-                version=resolved_version,
-                start=options.start,
-                end=options.end,
+            published = self._artifact_reader.read_publication(
+                factor_id, resolved_version
             )
-        except DerivedError as exc:
-            # 读门禁拒绝（未发布/部分写入/身份漂移）保持 application 边界
-            # 异常语义，reason 区分于缺失态。
+            data_version_id = published.manifest.get("data_version_id")
+            manifest_hash = published.manifest.get("manifest_hash")
+            if not isinstance(data_version_id, str) or not isinstance(
+                manifest_hash, str
+            ):
+                raise ValueError("factor input manifest identity missing")
+            bound = self._canonical.bind(data_version_id)
+            if published.manifest.get("data_limitations") != list(
+                bound.manifest.inputs.limitations
+            ):
+                raise ValueError(
+                    "factor input limitations differ from canonical publication"
+                )
+            identity = FactorEvaluationInput(
+                data_version_id,
+                published.run_id,
+                manifest_hash,
+                bound.manifest.inputs.limitations,
+            )
+            forward_returns = ForwardReturnService(
+                canonical=self._canonical,
+                publication=bound,
+                factor_frame=published.frame,
+            )
+            factor_df = forward_returns.factor_frame
+            if options.start is not None:
+                factor_df = factor_df.filter(
+                    pl.col("trade_date") >= pl.lit(options.start).cast(pl.Date)
+                )
+            if options.end is not None:
+                factor_df = factor_df.filter(
+                    pl.col("trade_date") <= pl.lit(options.end).cast(pl.Date)
+                )
+        except (DerivedError, ValueError) as exc:
             raise AppQueryError(
-                "因子 artifact 读取被拒绝: "
-                + f"factor_id={factor_id} version={resolved_version}: {exc}",
+                f"因子 artifact 读取被拒绝: factor_id={factor_id} "
+                + f"version={resolved_version}: {exc}",
                 details={
                     "factor_id": factor_id,
                     "version": resolved_version,
-                    "reason": "ARTIFACT_READ_REFUSED",
+                    "reason": "MATERIALIZED_INPUT_MISSING"
+                    if isinstance(exc, DerivedNotFoundError)
+                    else "ARTIFACT_READ_REFUSED",
                 },
             ) from exc
         if factor_df.is_empty():
             raise AppQueryError(
-                "无物化输入可评估: "
-                + f"factor_id={factor_id} version={resolved_version} "
-                + f"window={options.start or 'earliest'}..{options.end or 'latest'}",
+                f"无物化输入可评估: factor_id={factor_id} version={resolved_version}",
                 details={
                     "factor_id": factor_id,
                     "version": resolved_version,
                     "reason": "MATERIALIZED_INPUT_MISSING",
                 },
             )
-        # 真实物化 artifact 的 trade_date 是 date dtype，前向收益服务输出 ISO
-        # 字符串；评估器在 prepare_data 中统一归一到 date（#418）。
-        return factor_df
+        return factor_df, forward_returns, identity
+
+
+@contextmanager
+def _qualified_input() -> Generator[None]:
+    """Surface refused canonical labels and withdrawals at the application boundary."""
+    try:
+        yield
+    except (ValueError, AdjustmentFactorMissingError) as exc:
+        raise AppQueryError(
+            str(exc), details={"reason": "EVALUATION_INPUT_REFUSED"}
+        ) from exc
+
+
+def validate_evaluation_input(
+    canonical: CanonicalDataService, identity: FactorEvaluationInput
+) -> None:
+    """Reject withdrawn inputs and altered limitation claims on saved results."""
+    with _qualified_input():
+        bound = canonical.bind(identity.data_version_id)
+        if identity.data_limitations != bound.manifest.inputs.limitations:
+            raise ValueError(
+                "factor evaluation limitations differ from canonical publication"
+            )

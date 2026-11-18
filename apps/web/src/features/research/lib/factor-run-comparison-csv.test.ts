@@ -10,6 +10,12 @@ function summary(overrides: Partial<FactorEvaluationRunSummary> = {}): FactorEva
 		runId: `factor-evaluation:sha256:${overrides.runId ?? "a".repeat(64)}`,
 		factorId: "fx-momentum-20",
 		factorVersion: 1,
+		inputIdentity: {
+			dataVersionId: "1".repeat(64),
+			factorRunId: "factor-run",
+			factorManifestHash: "2".repeat(64),
+			dataLimitations: ["historical reconstruction"],
+		},
 		periodStart: "2026-01-05",
 		periodEnd: "2026-02-13",
 		holdingPeriod: 5,
@@ -21,7 +27,7 @@ function summary(overrides: Partial<FactorEvaluationRunSummary> = {}): FactorEva
 		catalogSnapshotId: "snap-fx",
 		universe: "etf-fixture",
 		costBps: 0,
-		labelDefinition: "factor-evaluation.label.forward_return.close_to_close.v1",
+		labelDefinition: "factor-evaluation.label.available_cross_section.close_to_close.v2",
 		nDates: 30,
 		createdAt: "2026-11-12T09:30:00Z",
 		...overrides,
@@ -33,6 +39,12 @@ function detail(mean: number, seriesDates: number): RunDetailDTO {
 		run_id: "irrelevant",
 		factor_id: "fx-momentum-20",
 		factor_version: 1,
+		input_identity: {
+			data_version_id: "1".repeat(64),
+			factor_run_id: "factor-run",
+			factor_manifest_hash: "2".repeat(64),
+			data_limitations: ["historical reconstruction"],
+		},
 		period_start: "2026-01-05",
 		period_end: "2026-02-13",
 		holding_period: 5,
@@ -44,7 +56,7 @@ function detail(mean: number, seriesDates: number): RunDetailDTO {
 		catalog_snapshot_id: "snap-fx",
 		universe: "etf-fixture",
 		cost_bps: 0,
-		label_definition: "factor-evaluation.label.forward_return.close_to_close.v1",
+		label_definition: "factor-evaluation.label.available_cross_section.close_to_close.v2",
 		n_dates: 30,
 		created_at: "2026-11-12T09:30:00Z",
 		ic_summary: {
@@ -58,6 +70,12 @@ function detail(mean: number, seriesDates: number): RunDetailDTO {
 		series: {
 			factor_id: "fx-momentum-20",
 			factor_version: 1,
+			input_identity: {
+				data_version_id: "1".repeat(64),
+				factor_run_id: "factor-run",
+				factor_manifest_hash: "2".repeat(64),
+				data_limitations: ["historical reconstruction"],
+			},
 			holding_period: 5,
 			n_quantiles: 5,
 			rolling_ir_window: 20,
@@ -106,7 +124,7 @@ describe("factor run comparison csv", () => {
 		const csv = toFactorRunComparisonCsv([factorRunMetricsRow(first, detail(0.1, 25))], partition);
 		const headerLines = csv.split("\r\n").slice(0, 4);
 		expect(headerLines[1]).toContain("池（资产类/universe）/时间样本/收益定义（持有期/分位/复权）/标签版本/成本口径");
-		expect(headerLines[2]).toBe("# label_identity=factor-evaluation.label.forward_return.close_to_close.v1");
+		expect(headerLines[2]).toBe("# label_identity=factor-evaluation.label.available_cross_section.close_to_close.v2");
 		expect(headerLines[3]).toContain("保存工件的 ICSummary");
 	});
 });

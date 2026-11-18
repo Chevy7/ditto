@@ -27,12 +27,13 @@ from ditto_apps.models.research import (
     FactorEvaluationRunDetailResponse,
     FactorEvaluationRunSummaryResponse,
 )
+from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.r3_diagnostics_identity import (
     R3FactorDiagnosticsProvenance,
 )
 from ditto_features.evaluation.report import ICSummary
 from ditto_features.evaluation.run_records import (
-    FACTOR_EVALUATION_LABEL_DEFINITION_V1,
+    FACTOR_EVALUATION_LABEL_DEFINITION_V2,
     FactorEvaluationRunRecord,
     MonthlyIcObservation,
     QuantileNavPath,
@@ -55,6 +56,9 @@ def _record(**overrides: object) -> FactorEvaluationRunRecord:
 
 def _base_record() -> FactorEvaluationRunRecord:
     return FactorEvaluationRunRecord(
+        input_identity=FactorEvaluationInput(
+            "1" * 64, "factor-run", "2" * 64, ("historical reconstruction",)
+        ),
         provenance=R3FactorDiagnosticsProvenance(
             factor_id=FACTOR_ID,
             factor_version=1,
@@ -69,7 +73,7 @@ def _base_record() -> FactorEvaluationRunRecord:
         holding_period=5,
         n_quantiles=2,
         rolling_ir_window=2,
-        label_definition=FACTOR_EVALUATION_LABEL_DEFINITION_V1,
+        label_definition=FACTOR_EVALUATION_LABEL_DEFINITION_V2,
         n_dates=2,
         dates=("2026-01-05", "2026-01-06"),
         ic=(0.2, -0.1),
@@ -125,7 +129,7 @@ async def test_create_maps_request_and_returns_summary() -> None:
     assert request.idempotency.operation_id == "research_create_factor_evaluation_run"
     assert result.data.run_id.startswith("factor-evaluation:sha256:")
     assert result.data.period_start == date(2026, 1, 5)
-    assert result.data.label_definition == FACTOR_EVALUATION_LABEL_DEFINITION_V1
+    assert result.data.label_definition == FACTOR_EVALUATION_LABEL_DEFINITION_V2
 
 
 async def test_create_maps_missing_input_to_unprocessable() -> None:

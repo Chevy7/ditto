@@ -365,7 +365,8 @@ function FactorRunCompareSection({
 
 function CaliberTable({ partition }: { readonly partition: RunComparabilityPartition }) {
 	return (
-		<div className="min-w-0 overflow-x-auto">
+		// biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to scroll all comparison columns.
+		<section className="min-w-0 overflow-x-auto" aria-label="运行比较口径" tabIndex={0}>
 			<table className="w-full min-w-3xl border-collapse text-xs" data-testid="factor-run-caliber">
 				<thead>
 					<tr className="border-b border-(--color-border-subtle) text-left text-(--color-foreground-tertiary)">
@@ -421,7 +422,7 @@ function CaliberTable({ partition }: { readonly partition: RunComparabilityParti
 			) : (
 				<p className="mt-2 text-xs text-(--color-foreground-tertiary)">所选运行五轴同值：IC 叠加与汇总表同图呈现。</p>
 			)}
-		</div>
+		</section>
 	);
 }
 
@@ -603,6 +604,10 @@ export function FactorEvaluationWorkbench({
 										</td>
 										<td className="px-2 py-1.5 font-data text-(--color-foreground-tertiary)">
 											{run.universe} · {run.catalogSnapshotId}
+											<span className="block font-data" title={run.inputIdentity.dataVersionId}>
+												数据版本 {run.inputIdentity.dataVersionId.slice(0, 12)}
+											</span>
+											<span className="block">{run.inputIdentity.dataLimitations.join("；") || "无额外数据限制"}</span>
 										</td>
 										<td className="px-2 py-1.5 font-data text-(--color-foreground-tertiary)">
 											<span className="block max-w-40 break-all">{run.createdAt}</span>

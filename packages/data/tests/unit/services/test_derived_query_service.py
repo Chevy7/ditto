@@ -46,6 +46,12 @@ from ditto_features.storage.sqlite.derived import (
 )
 
 
+def _mock_artifact_reader() -> MagicMock:
+    reader = MagicMock(spec=DerivedArtifactReader)
+    reader.assert_frame_usable.side_effect = lambda frame: frame
+    return reader
+
+
 def _state_record(active_version: int | None = 3) -> DerivedStateRecord:
     return DerivedStateRecord(
         derived_id="factor.momentum_20d",
@@ -497,7 +503,7 @@ class TestQueryForEvaluation:
         catalog_service.list_specs.return_value = ()
         catalog_service.get_version.return_value = None
 
-        artifact_reader = MagicMock(spec=DerivedArtifactReader)
+        artifact_reader = _mock_artifact_reader()
         artifact_reader.resolve_offline_version.return_value = 1
         artifact_reader.read_frame.return_value = pl.DataFrame(
             {
@@ -544,7 +550,7 @@ class TestQueryForEvaluation:
         catalog_service.list_specs.return_value = ()
         catalog_service.get_version.return_value = None
 
-        artifact_reader = MagicMock(spec=DerivedArtifactReader)
+        artifact_reader = _mock_artifact_reader()
         artifact_reader.resolve_offline_version.return_value = 1
 
         call_count = 0
@@ -593,7 +599,7 @@ class TestQueryForEvaluation:
         catalog_service.list_specs.return_value = ()
         catalog_service.get_version.return_value = None
 
-        artifact_reader = MagicMock(spec=DerivedArtifactReader)
+        artifact_reader = _mock_artifact_reader()
         artifact_reader.resolve_offline_version.return_value = 2
         artifact_reader.read_frame.return_value = pl.DataFrame(
             {
@@ -634,7 +640,7 @@ class TestQueryForEvaluation:
         catalog_service.list_specs.return_value = ()
         catalog_service.get_version.return_value = None
 
-        artifact_reader = MagicMock(spec=DerivedArtifactReader)
+        artifact_reader = _mock_artifact_reader()
         artifact_reader.resolve_offline_version.return_value = 1
         artifact_reader.read_frame.return_value = pl.DataFrame()
 
@@ -658,7 +664,7 @@ class TestQueryForEvaluation:
         catalog_service.list_specs.return_value = ()
         catalog_service.get_version.return_value = None
 
-        artifact_reader = MagicMock(spec=DerivedArtifactReader)
+        artifact_reader = _mock_artifact_reader()
         artifact_reader.resolve_offline_version.return_value = 1
         # Return unsorted data
         artifact_reader.read_frame.return_value = pl.DataFrame(
@@ -711,7 +717,7 @@ class TestStreamingMemoryManagement:
         catalog_service.list_specs.return_value = ()
         catalog_service.get_version.return_value = None
 
-        artifact_reader = MagicMock(spec=DerivedArtifactReader)
+        artifact_reader = _mock_artifact_reader()
         artifact_reader.resolve_offline_version.return_value = 1
         artifact_reader.read_frame.return_value = pl.DataFrame(
             {
@@ -751,7 +757,7 @@ class TestStreamingMemoryManagement:
         catalog_service.list_specs.return_value = ()
         catalog_service.get_version.return_value = None
 
-        artifact_reader = MagicMock(spec=DerivedArtifactReader)
+        artifact_reader = _mock_artifact_reader()
         artifact_reader.resolve_serving_version.return_value = 2
         artifact_reader.read_frame.return_value = pl.DataFrame(
             {
@@ -787,7 +793,7 @@ class TestStreamingMemoryManagement:
         catalog_service.list_specs.return_value = ()
         catalog_service.get_version.return_value = None
 
-        artifact_reader = MagicMock(spec=DerivedArtifactReader)
+        artifact_reader = _mock_artifact_reader()
         artifact_reader.resolve_offline_version.return_value = 1
         artifact_reader.read_frame.return_value = pl.DataFrame(
             {
@@ -824,7 +830,7 @@ class TestStreamingMemoryManagement:
         catalog_service.list_specs.return_value = ()
         catalog_service.get_version.return_value = None
 
-        artifact_reader = MagicMock(spec=DerivedArtifactReader)
+        artifact_reader = _mock_artifact_reader()
         artifact_reader.resolve_offline_version.return_value = 1
         artifact_reader.read_frame.return_value = pl.DataFrame(
             {
@@ -860,7 +866,7 @@ class TestStreamingMemoryManagement:
         catalog_service.list_specs.return_value = ()
         catalog_service.get_version.return_value = None
 
-        artifact_reader = MagicMock(spec=DerivedArtifactReader)
+        artifact_reader = _mock_artifact_reader()
         artifact_reader.resolve_serving_version.return_value = 2
         artifact_reader.resolve_offline_version.return_value = 3
         artifact_reader.read_frame.return_value = pl.DataFrame(
@@ -905,7 +911,7 @@ class TestStreamingMemoryManagement:
             }
         )
 
-        artifact_reader = MagicMock(spec=DerivedArtifactReader)
+        artifact_reader = _mock_artifact_reader()
         artifact_reader.resolve_offline_version.return_value = 1
         artifact_reader.read_frame.return_value = lazy_frame
 
@@ -939,7 +945,7 @@ class TestStreamingMemoryManagement:
         catalog_service.list_specs.return_value = ()
         catalog_service.get_version.return_value = None
 
-        artifact_reader = MagicMock(spec=DerivedArtifactReader)
+        artifact_reader = _mock_artifact_reader()
         artifact_reader.resolve_offline_version.return_value = 1
 
         def mock_read_frame(**kwargs: object) -> pl.LazyFrame | pl.DataFrame:

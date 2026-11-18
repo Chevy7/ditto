@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.selection.assemble_facts import resolve_factor_nodes
 from ditto_application.queries.selection_factor_catalog import (
     SelectionFactorCatalogQuery,
@@ -27,11 +25,8 @@ def test_lists_only_assembly_eligible_factors() -> None:
     # fail closed），python 执行器因子没有 expression 面包。
     assert "ep_ttm" not in ids
     assert "relative_strength_60d" not in ids
-    # 装配引擎必拒的配方同样不得出现（#740 F1）：cs_rank 嵌套 ts 算子
-    # 需要 materialized intermediates，引擎按 ASSEMBLY_FACTOR_EXPRESSION_
-    # UNSUPPORTED 拒绝——目录若收录即用户可选中、提交即 422。
-    assert "liquidity" not in ids
-    assert "alpha_001" not in ids
+    assert "liquidity" in ids
+    assert "alpha_001" in ids
     # 每个因子恰好一个条目，稳定排序。
     assert ids == sorted(ids)
     assert len(ids) == len(set(ids))
@@ -60,12 +55,6 @@ def test_eligibility_matches_the_real_assembly_path() -> None:
     compiler = ExpressionCompiler()
     for entry in _query().list_entries():
         resolve_factor_nodes(ALL_FACTOR_SPECS.get, compiler, (entry.factor_id,))
-
-    # 引擎必拒的两个代表（cs/ts 嵌套）在 resolver 上如实失败。
-    for rejected in ("liquidity", "alpha_001"):
-        with pytest.raises(AppProcessError) as error:
-            resolve_factor_nodes(ALL_FACTOR_SPECS.get, compiler, (rejected,))
-        assert error.value.details["reason"] == "ASSEMBLY_FACTOR_EXPRESSION_UNSUPPORTED"
 
 
 def test_lookback_composes_across_the_dependency_chain() -> None:

@@ -75,9 +75,9 @@ def _resolve_factor_spec(
 def _compiled_factor(
     compiler: ExpressionCompiler, factor_id: str, spec: FactorSpec
 ) -> CompiledDerivedExpression:
-    """Compile one node; reject cross-sectional-nested-time-series recipes."""
+    """Compile the complete ordered program for one node."""
     try:
-        compiled = compiler.compile(
+        return compiler.compile(
             build_signal_spec(spec.expression, 0, derived_id=factor_id, version=1)
         )
     except ExpressionCompileError as error:
@@ -85,20 +85,6 @@ def _compiled_factor(
             f"registered factor failed to compile: {factor_id}",
             details={"reason": "ASSEMBLY_FACTOR_COMPILE", "factor_id": factor_id},
         ) from error
-    operators = compiled.analysis.operator_names
-    if any(op.startswith("cs_") for op in operators) and any(
-        op.startswith("ts_") for op in operators
-    ):
-        raise AppProcessError(
-            "factor nests a time-series operator under a "
-            + "cross-sectional operator; the production recipe with "
-            + "materialized intermediates is required",
-            details={
-                "reason": "ASSEMBLY_FACTOR_EXPRESSION_UNSUPPORTED",
-                "factor_id": factor_id,
-            },
-        )
-    return compiled
 
 
 def _dependency_leaves(
@@ -134,8 +120,8 @@ def resolve_factor_nodes(
 
     Resolves the transitive closure of ``requested`` factor ids in
     dependency order, rejecting (fail-closed, via :class:`AppProcessError`)
-    unknown ids, python executors, unresolvable dependencies, cycles,
-    compile failures, and cross-sectional-nested-time-series recipes. The
+    unknown ids, python executors, unresolvable dependencies, cycles and
+    compile failures. The
     eligible-factor catalog reuses this exact resolver, so it can never
     advertise a factor the engine would refuse.
     """

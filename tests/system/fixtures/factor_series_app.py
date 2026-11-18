@@ -1,12 +1,8 @@
 """Real evaluation-stack factor chart fixture over a seeded isolated store.
 
-Charts under test read saved evaluation-run artifacts created by the real
-POST path: derived factor artifact (seeded through the production
-catalog/persistence services) + ETF bars (seeded parquet) feed
-``FactorEvaluator.evaluate_series`` over ``ForwardReturnService``. Prices are
-engineered so the factor rank predicts forward returns (positive IC with
-quantile monotonicity). A second catalog-only factor (no materialized
-partitions) exercises the MATERIALIZED_INPUT_MISSING fail-closed journey.
+The real POST path evaluates a materialized ETF close expression against the
+same canonical ETF prices and calendar. A catalog-only factor exercises the
+missing materialization response.
 """
 
 from __future__ import annotations
@@ -19,24 +15,13 @@ from pathlib import Path
 import polars as pl
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
-from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_features.models.derived import (
-    DerivedCheckpointRecord,
-    DerivedCheckpointStatus,
-    DerivedSpecRecord,
-    DerivedStateRecord,
-    DerivedVersionRecord,
-)
-from ditto_features.services.derived.artifact_persistence_service import (
-    ArtifactPersistenceService,
-)
+from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_features.models.derived import DerivedSpecRecord, DerivedVersionRecord
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
-from ditto_platform.foundation import (
-    OnDuplicate,
-    ParquetStore,
-    SQLiteClient,
-    SQLitePool,
+from ditto_platform.foundation import SQLiteClient, SQLitePool
+from packages.application.tests.published_materialization_support import (
+    materialize_factor,
+    publish_market_inputs,
 )
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
@@ -81,11 +66,6 @@ def _close_path(instrument_index: int) -> list[float]:
     return closes
 
 
-def _ticker(instrument_index: int, *, with_suffix: bool) -> str:
-    digits = f"51{instrument_index % 10:02d}{(instrument_index * 7) % 90 + 10:02d}"
-    return f"{digits}.SH" if with_suffix else digits
-
-
 def _bars_frame(instrument_index: int, instrument_id: int) -> pl.DataFrame:
     closes = _close_path(instrument_index)
     rows = []
@@ -109,38 +89,15 @@ def _bars_frame(instrument_index: int, instrument_id: int) -> pl.DataFrame:
     return pl.DataFrame(rows)
 
 
-def _factor_frame() -> pl.DataFrame:
-    """因子值 = 标的秩（-1..1 归一），与次日收益严格同向 → IC 显著为正."""
-    rows = []
-    for instrument_index, instrument_id in enumerate(INSTRUMENT_IDS):
-        value = (instrument_index - (N_INSTRUMENTS - 1) / 2) / ((N_INSTRUMENTS - 1) / 2)
-        for day in TRADING_DAYS:
-            rows.append(
-                {
-                    "instrument_id": instrument_id,
-                    "trade_date": day.isoformat(),
-                    "value": round(value, 6),
-                },
-            )
-    return pl.DataFrame(rows).sort(["instrument_id", "trade_date"])
-
-
-def _seed_factor(
-    catalog: DerivedCatalogService,
-    persistence: ArtifactPersistenceService,
-    *,
-    derived_id: str,
-    with_partitions: bool,
-) -> None:
-    """Seed one published factor; catalog-only factors keep zero partitions."""
+def _seed_empty_factor(catalog: DerivedCatalogService) -> None:
     spec = DerivedSpecRecord(
-        derived_id=derived_id,
+        derived_id=EMPTY_FACTOR_ID,
         version=1,
         role="factor",
         materialization_profile="series",
         spec_hash="f" * 64,
         spec_json={
-            "factor_id": derived_id,
+            "factor_id": EMPTY_FACTOR_ID,
             "description": "fixture momentum-like rank factor",
         },
         created_at="2026-04-25T00:00:00Z",
@@ -148,7 +105,7 @@ def _seed_factor(
     catalog.save_spec(spec)
     catalog.save_version(
         DerivedVersionRecord(
-            derived_id=derived_id,
+            derived_id=EMPTY_FACTOR_ID,
             version=1,
             status="published",
             engine_version="fixture-v1",
@@ -158,94 +115,39 @@ def _seed_factor(
             updated_at=None,
         ),
     )
-    factor_frame = _factor_frame()
-    catalog.save_state(
-        DerivedStateRecord(
-            derived_id=derived_id,
-            active_version=1,
-            coverage_start=START_DATE,
-            coverage_end=END_DATE,
-            watermark=END_DATE,
-            latest_run_id="fx-seed-run-1",
-            latest_run_status="succeeded",
-            total_rows=factor_frame.height if with_partitions else 0,
-            updated_at="2026-04-25T00:00:00Z",
-        ),
-    )
-    if not with_partitions:
-        return
-    partitions = persistence.write_durable_partitions(
-        spec=spec,
-        time_key="trade_date",
-        run_id="fx-seed-run-1",
-        frame=factor_frame,
-        request_start=START_DATE,
-        request_end=END_DATE,
-    )
-    catalog.save_checkpoints(
-        tuple(
-            DerivedCheckpointRecord(
-                derived_id=derived_id,
-                version=1,
-                partition_key=partition.partition_key,
-                status=DerivedCheckpointStatus.COMPLETE,
-                rows_written=partition.row_count,
-                checksum=partition.checksum,
-                error_message=None,
-                started_at="2026-04-25T00:00:00Z",
-                completed_at="2026-04-25T00:00:00Z",
-            )
-            for partition in partitions
-        )
-    )
 
 
 def _seed() -> None:
     create_fresh_runtime(_state)
     pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
-    client = SQLiteClient(pool)
-    writer = InstrumentWriter(client=client, cache=None)
-    for instrument_index, instrument_id in enumerate(INSTRUMENT_IDS):
-        writer.register(
-            instrument_id,
-            InstrumentRegistration(
-                source_ticker=_ticker(instrument_index, with_suffix=True),
-                ticker=_ticker(instrument_index, with_suffix=False),
-                name=f"ETF-因子验收-{instrument_index}",
-                exchange="SSE",
-                asset_class="etf",
-                list_date="2019-01-01",
-            ),
-        )
-    store = ParquetStore(
-        _state,
-        key_columns=("instrument_id", "trade_date"),
-        date_column="trade_date",
-        instrument_column="instrument_id",
-    )
-    store.write(
-        "market/etf/bars",
-        pl.concat(
-            [
-                _bars_frame(index, instrument_id)
-                for index, instrument_id in enumerate(INSTRUMENT_IDS)
-            ],
-        ),
-        OnDuplicate.ERROR.value,
-        year=2026,
-    )
-
-    # 衍生因子 artifact：catalog 记录 + 持久分区走生产写入器（路径合同一致）。
     container = make_app_container()
     try:
-        catalog = container.get(DerivedCatalogService)
+        _seed_empty_factor(container.get(DerivedCatalogService))
+        canonical = container.get(CanonicalDataService)
+        bars = pl.concat(
+            [_bars_frame(index, iid) for index, iid in enumerate(INSTRUMENT_IDS)]
+        ).with_columns(pl.col("trade_date").str.to_date())
+        calendar = pl.DataFrame(
+            {"trade_date": pl.date_range(TRADING_DAYS[0], TRADING_DAYS[-1], eager=True)}
+        ).with_columns(
+            pl.col("trade_date").dt.weekday().le(5).cast(pl.Int64).alias("is_open")
+        )
+        version_id = publish_market_inputs(
+            canonical, {"etf_daily": bars, "calendar": calendar}, asset_class="etf"
+        )
+        materialize_factor(
+            SQLiteClient(pool),
+            _state,
+            canonical,
+            version_id,
+            factor_id=FACTOR_ID,
+            expression="etf.close",
+            start=START_DATE,
+            end=END_DATE,
+        )
     finally:
+        pool.close_all()
         container.close()
-    persistence = ArtifactPersistenceService(artifact_root=_state)
-    _seed_factor(catalog, persistence, derived_id=FACTOR_ID, with_partitions=True)
-    _seed_factor(
-        catalog, persistence, derived_id=EMPTY_FACTOR_ID, with_partitions=False
-    )
 
 
 _seed()

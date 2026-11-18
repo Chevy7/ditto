@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 
 import polars as pl
@@ -20,7 +20,6 @@ from ditto_features.materialization.provenance import (
 from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
 
-from ditto_application.processes.ingestion.frozen_history import PublishedHistoryScope
 from ditto_application.processes.materialization.dependencies import (
     classify_dependencies,
     join_frames,
@@ -29,6 +28,10 @@ from ditto_application.processes.materialization.dependencies import (
     resolve_adj_type,
 )
 from ditto_application.processes.materialization.types import DerivedInput, InputContext
+from ditto_application.published_history import (
+    PublishedHistoryScope,
+    visible_daily_facts,
+)
 
 
 class RuntimeDerivedInputProvider:
@@ -68,7 +71,7 @@ class RuntimeDerivedInputProvider:
         frames: list[pl.DataFrame] = []
         identities = [f"canonical:{bound.version_id}"]
         for contract in dependency_contracts(context.dependencies):
-            raw = _with_availability(
+            raw = visible_daily_facts(
                 self._canonical.read(bound, contract.catalog_dataset_id, query),
                 bound.manifest.inputs.source_cutoff,
             )
@@ -77,25 +80,20 @@ class RuntimeDerivedInputProvider:
                 contract.catalog_dataset_id in {"stock_daily", "etf_daily"}
                 and adj != AdjType.NONE
             ):
-                factors = _with_availability(
+                factors = visible_daily_facts(
                     self._canonical.read(
                         bound,
-                        "adj_factor"
-                        if scope.asset_class == "stock"
-                        else "etf_adj_factor",
+                        "adj_factor" if scope.asset_class == "stock" else "fund_adj",
                         query,
                     ),
                     bound.manifest.inputs.source_cutoff,
                 )
                 raw = adjust_retained_bars(raw, factors, adj=adj, asof=None)
-                # Adjustment anchors depend on the retained factor prefix too.
-                availability = factors.group_by("instrument_id").agg(
-                    pl.col("availability_time").max().alias("factor_available")
-                )
-                raw = raw.join(availability, on="instrument_id").with_columns(
-                    pl.max_horizontal("availability_time", "factor_available").alias(
-                        "availability_time"
-                    )
+                anchors = ["availability_time", "adjustment_availability_time"]
+                if adj == AdjType.QFQ:
+                    anchors.append("adjustment_baseline_availability_time")
+                raw = raw.with_columns(
+                    pl.max_horizontal(anchors).alias("availability_time")
                 )
             frames.append(
                 prepare_market_frame(
@@ -216,33 +214,6 @@ class RuntimeDerivedInputProvider:
         return pl.concat(frames, how="diagonal_relaxed").filter(
             pl.col("trade_date").is_between(start, end)
         ), identities
-
-
-def _with_availability(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
-    """Daily facts are known no earlier than close and their publication anchors."""
-    for column in ("knowledge_date", "source_snapshot_id"):
-        if column not in frame.columns or frame[column].null_count():
-            raise ValueError(f"canonical factor input lacks {column}")
-    anchors = [
-        pl.col("knowledge_date")
-        .cast(pl.Date)
-        .cast(pl.Datetime)
-        .dt.replace_time_zone("Asia/Shanghai")
-        .dt.convert_time_zone("UTC"),
-        (pl.col("trade_date").cast(pl.Date).cast(pl.Datetime) + pl.duration(hours=15))
-        .dt.replace_time_zone("Asia/Shanghai")
-        .dt.convert_time_zone("UTC"),
-    ]
-    for column in ("published_at", "available_at"):
-        if column not in frame.columns or frame[column].null_count() == frame.height:
-            continue
-        values = frame[column].cast(pl.String).drop_nulls()
-        if not values.str.contains(r"(?:Z|[+-]\d{2}:\d{2})$").all():
-            raise ValueError(f"{column} requires a timezone")
-        anchors.append(pl.col(column).cast(pl.String).str.to_datetime(time_zone="UTC"))
-    return frame.with_columns(
-        pl.max_horizontal(anchors).alias("availability_time")
-    ).filter(pl.col("availability_time") <= cutoff.astimezone(UTC))
 
 
 def _dated_members(frame: pl.DataFrame, scope: PublishedHistoryScope) -> pl.DataFrame:

@@ -99,3 +99,111 @@ def publish_market_inputs(
             },
         ),
     )
+
+
+def materialize_factor(
+    client,
+    root,
+    canonical: CanonicalDataService,
+    version_id: str,
+    *,
+    factor_id: str,
+    expression: str,
+    start: str,
+    end: str,
+    adj: str = "none",
+):
+    """Exercise the real compiler, input provider, catalog and immutable writer."""
+    from dataclasses import asdict
+
+    from ditto_application.processes.materialization.orchestrator import (
+        DerivedMaterializationOrchestrator,
+        MaterializationRuntimePorts,
+    )
+    from ditto_application.processes.materialization.runtime_input_provider import (
+        RuntimeDerivedInputProvider,
+    )
+    from ditto_features.compile_cache import SQLiteCompileCache
+    from ditto_features.derived_types import (
+        DerivedRole,
+        DerivedSpec,
+        MaterializationProfile,
+    )
+    from ditto_features.materialization.contracts import DerivedMaterializationRequest
+    from ditto_features.materialization.models import (
+        DerivedRunMode,
+        DerivedRunTrigger,
+    )
+    from ditto_features.models.derived import DerivedSpecRecord, DerivedVersionRecord
+    from ditto_features.services.derived.artifact_persistence_service import (
+        ArtifactPersistenceService,
+    )
+    from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
+    from ditto_features.services.derived_catalog_service import DerivedCatalogService
+    from ditto_features.storage.sqlite.derived import (
+        SQLiteDerivedCatalogReader,
+        SQLiteDerivedCatalogWriter,
+    )
+    from ditto_kernel.strategy import ExecutionPolicy
+
+    catalog = DerivedCatalogService(
+        catalog_reader=SQLiteDerivedCatalogReader(client),
+        catalog_writer=SQLiteDerivedCatalogWriter(client),
+    )
+    spec = DerivedSpec(
+        id=factor_id,
+        version=1,
+        role=DerivedRole.FACTOR,
+        materialization_profile=MaterializationProfile.SERIES,
+        expression=expression,
+        execution_policy=ExecutionPolicy(adj_type=adj),
+    )
+    catalog.save_spec(
+        DerivedSpecRecord(
+            derived_id=factor_id,
+            version=1,
+            role="factor",
+            materialization_profile="SERIES",
+            spec_hash="f" * 64,
+            spec_json=asdict(spec),
+            created_at="2027-01-01T00:00:00Z",
+        )
+    )
+    catalog.save_version(
+        DerivedVersionRecord(
+            derived_id=factor_id,
+            version=1,
+            status="published",
+            engine_version="expr-v3",
+            is_online=False,
+            is_primary=True,
+            created_at="2027-01-01T00:00:00Z",
+            updated_at=None,
+        )
+    )
+    reader = DerivedArtifactReader(
+        catalog_service=catalog, artifact_root=root, check_input_version=canonical.bind
+    )
+    orchestrator = DerivedMaterializationOrchestrator(
+        MaterializationRuntimePorts(
+            catalog_service=catalog,
+            compile_cache_service=SQLiteCompileCache(client),
+            input_provider=RuntimeDerivedInputProvider(
+                canonical=canonical, catalog_service=catalog, artifact_root=root
+            ),
+            artifact_writer=ArtifactPersistenceService(root),
+            artifact_reader=reader,
+        )
+    )
+    result = orchestrator.materialize(
+        DerivedMaterializationRequest(
+            derived_id=factor_id,
+            version=1,
+            mode=DerivedRunMode.FULL,
+            trigger=DerivedRunTrigger.MANUAL,
+            request_start=start,
+            request_end=end,
+            source_snapshot_id=f"canonical:{version_id}",
+        )
+    )
+    return reader, result

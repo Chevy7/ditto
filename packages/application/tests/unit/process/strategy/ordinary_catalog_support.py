@@ -140,7 +140,7 @@ def catalog_runtime_builder(
 
     from ditto_application.artifact_evidence import ArtifactFileLayout
     from ditto_application.builders.service_factory import BacktestRuntimeBuilder
-    from ditto_application.processes.ingestion.frozen_history import (
+    from ditto_application.published_history import (
         PublishedHistoryScope,
     )
     from ditto_data.services.canonical_data import (

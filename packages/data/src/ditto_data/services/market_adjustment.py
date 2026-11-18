@@ -48,6 +48,7 @@ def _join_factors(
         for column in (
             "trade_date",
             "knowledge_date",
+            "availability_time",
             "source",
             "source_ticker",
             "source_snapshot_id",

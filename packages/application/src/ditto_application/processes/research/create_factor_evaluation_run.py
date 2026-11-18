@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_features.evaluation.metrics import ic_summary
 from ditto_features.evaluation.r3_diagnostics_identity import (
     R3FactorDiagnosticsProvenance,
@@ -24,6 +25,7 @@ from ditto_application.mutation_idempotency import MutationIdempotency
 from ditto_application.queries.evaluation import (
     EvaluationOptions,
     FactorEvaluationFacade,
+    validate_evaluation_input,
 )
 
 __all__ = [
@@ -69,10 +71,12 @@ class CreateFactorEvaluationRun:
         facade: FactorEvaluationFacade,
         store: SQLiteFactorEvaluationRunStore,
         clock: Callable[[], datetime],
+        canonical: CanonicalDataService,
     ) -> None:
         self._facade = facade
         self._store = store
         self._clock = clock
+        self._canonical = canonical
 
     def create(
         self, request: CreateFactorEvaluationRunRequest
@@ -143,6 +147,9 @@ class CreateFactorEvaluationRun:
         try:
             return self._store.save(
                 record,
+                validate=lambda: validate_evaluation_input(
+                    self._canonical, record.input_identity
+                ),
                 fence=(
                     None
                     if request.idempotency is None
@@ -206,6 +213,7 @@ class CreateFactorEvaluationRun:
                     "run_id": fence.run_id,
                 },
             )
+        validate_evaluation_input(self._canonical, stored.input_identity)
         return stored
 
 

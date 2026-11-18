@@ -135,9 +135,9 @@ test.describe
 			await expect(heatmap).toBeVisible();
 			expect((await heatmap.textContent()) ?? "").toContain("1.000");
 
-			// 序列轴 = 已成熟标签日期（80 因子日 − 5 持有期）；汇总与图同源同值。
-			await expect(page.getByText(/序列 75 个评估日/)).toBeVisible();
-			await expect(page.getByText(/因子窗口 80 日/)).toBeVisible();
+			// 序列轴 = 已成熟标签日期（80 个收盘 − 1 个下一可用交易日 − 5 个持有期交易日）；汇总与图同源同值。
+			await expect(page.getByText(/序列 74 个评估日/)).toBeVisible();
+			await expect(page.getByText(/因子窗口 79 日/)).toBeVisible();
 			const summary = page.getByTestId("factor-run-ic-summary");
 			await expect(summary).toContainText("1.0000");
 
@@ -222,6 +222,7 @@ test.describe
 			expect(csv).toContain("收益定义");
 			// 与表同值：表格里呈现的 IC 均值串（1.0000）原样出现在导出中。
 			expect(csv).toContain("1.0000");
+			expect(csv).toContain("historical reconstruction");
 
 			await expectNoSeriousAccessibilityViolations(page);
 			expect(

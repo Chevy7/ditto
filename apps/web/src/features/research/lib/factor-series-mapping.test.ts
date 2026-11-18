@@ -5,6 +5,12 @@ import { heatmapBucket, icSeries, monthlyIcRows, quantileSeries } from "./factor
 const RESPONSE: FactorEvaluationSeries = {
 	factor_id: "momentum_20",
 	factor_version: 1,
+	input_identity: {
+		data_version_id: "1".repeat(64),
+		factor_run_id: "factor-run",
+		factor_manifest_hash: "2".repeat(64),
+		data_limitations: ["historical reconstruction"],
+	},
 	holding_period: 5,
 	n_quantiles: 5,
 	rolling_ir_window: 20,

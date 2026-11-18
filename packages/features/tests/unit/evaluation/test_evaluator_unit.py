@@ -364,7 +364,14 @@ class TestFactorEvaluatorEvaluate:
             end="2024-06-01",
         )
 
-        assert len(mock_provider.compute_calls) == 1
+        assert [call["holding_period"] for call in mock_provider.compute_calls] == [
+            10,
+            1,
+            2,
+            3,
+            5,
+            20,
+        ]
         call = mock_provider.compute_calls[0]
         assert call["asset_class"] == "stock"
         assert call["holding_period"] == 10
@@ -1057,7 +1064,9 @@ class TestComputeICDecaySafe:
     def test_respects_lag_parameter(self) -> None:
         """Should produce one entry per lag."""
         factor_df, _ = _make_factor_and_return(n_dates=50, n_entities=50)
-        result, _ = compute_ic_decay_safe(factor_df, [1, 2, 3, 5])
+        result, _ = compute_ic_decay_safe(
+            factor_df, [1, 2, 3, 5], close_df=factor_df.rename({"value": "close"})
+        )
         assert len(result) == 4
         lags = [lag for lag, _ in result]
         assert lags == [1, 2, 3, 5]
@@ -1072,9 +1081,7 @@ class TestComputeICDecaySafe:
             },
         )
         result, half_life = compute_ic_decay_safe(empty_df, [1, 5])
-        # ic_decay on empty data produces zero ICs per lag
-        assert len(result) == 2
-        assert all(ic == 0.0 for _, ic in result)
+        assert result == []
         assert half_life is None
 
     def test_with_close_df_uses_close_not_factor_value(self) -> None:
@@ -1137,21 +1144,10 @@ class TestComputeICDecaySafe:
         for lag, ic in result_with_close:
             assert math.isfinite(ic), f"IC at lag {lag} should be finite"
 
-        # Without close_df (old pseudo-close behavior)
-        result_without, _ = compute_ic_decay_safe(
-            factor_df,
-            [5, 10, 20],
-        )
-        assert len(result_without) == 3
-
-        # The IC values should differ between the two approaches
-        # because one uses close prices for forward returns and the other
-        # uses factor values as pseudo-close.
-        ics_with = [ic for _, ic in result_with_close]
-        ics_without = [ic for _, ic in result_without]
-        assert ics_with != ics_without, (
-            "IC decay with close_df should differ from pseudo-close approach"
-        )
+        # Missing prices must not relabel factor autocorrelation as return IC.
+        result_without, half_life = compute_ic_decay_safe(factor_df, [5, 10, 20])
+        assert result_without == []
+        assert half_life is None
 
     def test_close_df_none_falls_back_to_empty(self) -> None:
         """When close_df is None and factor_df is empty, should return zeros."""
@@ -1167,8 +1163,7 @@ class TestComputeICDecaySafe:
             [1, 5],
             close_df=None,
         )
-        assert len(result) == 2
-        assert all(ic == 0.0 for _, ic in result)
+        assert result == []
         assert half_life is None
 
 

@@ -1,0 +1,47 @@
+{
+  "fixed_sha": "d77213c7ca47d3fd7cd99c7da7a61413259838a6",
+  "source_sha256": "54a6eda5bf081b8b6f2e083afc0ca5d1fb82de5b7595c4e12d21ebe73a904ab1",
+  "scope": "synthetic provider + actual ProviderBackedDataFeed callback; not full engine or P0/P1",
+  "members": 512,
+  "rows_per_dataset": 32768,
+  "queries": 80,
+  "lazy_plan_setup_seconds": 7.499475032091141e-07,
+  "paired_seconds": [
+    {
+      "old": 0.7527452919166535,
+      "old_checksum": 116192.28000000001,
+      "new": 0.3099369590636343,
+      "new_checksum": 116192.28000000001
+    },
+    {
+      "new": 0.28868995793163776,
+      "new_checksum": 116192.28000000001,
+      "old": 0.8256165408529341,
+      "old_checksum": 116192.28000000001
+    },
+    {
+      "old": 0.38175033312290907,
+      "old_checksum": 116192.28000000001,
+      "new": 0.3655323749408126,
+      "new_checksum": 116192.28000000001
+    },
+    {
+      "new": 0.41550670797005296,
+      "new_checksum": 116192.28000000001,
+      "old": 0.5941968329716474,
+      "old_checksum": 116192.28000000001
+    },
+    {
+      "old": 0.38159862509928644,
+      "old_checksum": 116192.28000000001,
+      "new": 0.20629362482577562,
+      "new_checksum": 116192.28000000001
+    }
+  ],
+  "old_median": 0.5941968329716474,
+  "new_median": 0.3099369590636343,
+  "process_peak_rss_bytes": 180584448,
+  "rss_scope": "whole paired process with both copies",
+  "timing_caveat": "OS cache uncontrolled, concurrent parent work not isolated",
+  "semantic_cases": 92
+}

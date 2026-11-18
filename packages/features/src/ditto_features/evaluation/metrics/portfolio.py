@@ -63,10 +63,13 @@ def quantile_returns(
     )
     result = (
         joined.with_columns(
-            quantile=pl.col(factor_col).qcut(
+            quantile=pl.col(factor_col)
+            .qcut(
                 n_quantiles,
                 labels=[str(i + 1) for i in range(n_quantiles)],
-            ),
+                allow_duplicates=True,
+            )
+            .over(date_col),
         )
         .group_by(date_col, "quantile")
         .agg(

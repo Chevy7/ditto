@@ -13,12 +13,13 @@ from typing import cast
 import polars as pl
 import pytest
 from ditto_features.errors import EvaluationRunIntegrityError
+from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.r3_diagnostics_identity import (
     R3FactorDiagnosticsProvenance,
 )
 from ditto_features.evaluation.report import ICSummary
 from ditto_features.evaluation.run_records import (
-    FACTOR_EVALUATION_LABEL_DEFINITION_V1,
+    FACTOR_EVALUATION_LABEL_DEFINITION_V2,
     FactorEvaluationRunRecord,
     MonthlyIcObservation,
     QuantileNavPath,
@@ -69,13 +70,16 @@ def _record(**overrides: object) -> FactorEvaluationRunRecord:
 
 def _base_record() -> FactorEvaluationRunRecord:
     return FactorEvaluationRunRecord(
+        input_identity=FactorEvaluationInput(
+            "1" * 64, "factor-run", "2" * 64, ("historical reconstruction",)
+        ),
         provenance=_provenance(),
         asset_class="etf",
         adj="none",
         holding_period=5,
         n_quantiles=2,
         rolling_ir_window=2,
-        label_definition=FACTOR_EVALUATION_LABEL_DEFINITION_V1,
+        label_definition=FACTOR_EVALUATION_LABEL_DEFINITION_V2,
         n_dates=4,
         dates=_DATES,
         ic=_IC,
@@ -139,6 +143,9 @@ def test_misaligned_series_shapes_fail_closed() -> None:
 
 def test_from_series_freezes_evaluator_output_shapes() -> None:
     series = FactorEvaluationSeries(
+        input_identity=FactorEvaluationInput(
+            "1" * 64, "factor-run", "2" * 64, ("historical reconstruction",)
+        ),
         factor_id="fx-momentum-20",
         factor_version=1,
         period=("2026-01-05", "2026-01-08"),
@@ -179,7 +186,7 @@ def test_from_series_freezes_evaluator_output_shapes() -> None:
     assert record.rolling_ir == (None, 1.0)
     assert [column.quantile for column in record.quantile_nav] == [1, 2]
     assert record.monthly_ic[0].days == 2
-    assert record.label_definition == FACTOR_EVALUATION_LABEL_DEFINITION_V1
+    assert record.label_definition == FACTOR_EVALUATION_LABEL_DEFINITION_V2
 
 
 def test_store_round_trip_is_byte_stable(store: SQLiteFactorEvaluationRunStore) -> None:
@@ -405,3 +412,31 @@ def test_replay_fence_bind_failure_rolls_back_and_releases_write_lock(
     assert client.conn.in_transaction is False
     assert store.find_fence(fence[0], fence[1]) is None
     _save_from_second_pool_immediately(db_path, record, fence=fence)
+
+
+def test_final_input_validation_failure_rolls_back_run_and_fence(store):
+    calls = 0
+
+    def validate():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise ValueError("input withdrawn during persistence")
+
+    record = _record()
+    with pytest.raises(ValueError, match="withdrawn"):
+        store.save(record, fence=("evaluation", "key", "request"), validate=validate)
+    assert calls == 2
+    assert store.get(record.run_id) is None
+    assert store.find_fence("evaluation", "key") is None
+    assert store.save(record) == record
+
+
+def test_exact_input_changes_saved_evaluation_identity():
+    record = _record()
+    for changed in (
+        replace(record.input_identity, data_version_id="3" * 64),
+        replace(record.input_identity, factor_run_id="corrected-factor-run"),
+        replace(record.input_identity, factor_manifest_hash="4" * 64),
+    ):
+        assert replace(record, input_identity=changed).run_id != record.run_id

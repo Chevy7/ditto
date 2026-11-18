@@ -18983,6 +18983,38 @@
         "title": "FactorDiagnosticsResponse",
         "type": "object"
       },
+      "FactorEvaluationInputResponse": {
+        "description": "Verified value/label source, preserved on reports and saved runs.",
+        "properties": {
+          "data_limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Limitations",
+            "type": "array"
+          },
+          "data_version_id": {
+            "title": "Data Version Id",
+            "type": "string"
+          },
+          "factor_manifest_hash": {
+            "title": "Factor Manifest Hash",
+            "type": "string"
+          },
+          "factor_run_id": {
+            "title": "Factor Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data_version_id",
+          "factor_run_id",
+          "factor_manifest_hash",
+          "data_limitations"
+        ],
+        "title": "FactorEvaluationInputResponse",
+        "type": "object"
+      },
       "FactorEvaluationRunDetailResponse": {
         "description": "Saved series + summary for one evaluation run, read back as stored.",
         "properties": {
@@ -19035,6 +19067,9 @@
           "ic_summary": {
             "$ref": "#/components/schemas/ICSummaryResponse"
           },
+          "input_identity": {
+            "$ref": "#/components/schemas/FactorEvaluationInputResponse"
+          },
           "label_definition": {
             "title": "Label Definition",
             "type": "string"
@@ -19075,6 +19110,7 @@
         },
         "required": [
           "run_id",
+          "input_identity",
           "factor_id",
           "factor_version",
           "period_start",
@@ -19146,6 +19182,9 @@
             "title": "Holding Period",
             "type": "integer"
           },
+          "input_identity": {
+            "$ref": "#/components/schemas/FactorEvaluationInputResponse"
+          },
           "label_definition": {
             "title": "Label Definition",
             "type": "string"
@@ -19183,6 +19222,7 @@
         },
         "required": [
           "run_id",
+          "input_identity",
           "factor_id",
           "factor_version",
           "period_start",
@@ -19238,6 +19278,9 @@
             },
             "title": "Ic",
             "type": "array"
+          },
+          "input_identity": {
+            "$ref": "#/components/schemas/FactorEvaluationInputResponse"
           },
           "ls_nav": {
             "items": {
@@ -19305,6 +19348,7 @@
           }
         },
         "required": [
+          "input_identity",
           "factor_id",
           "factor_version",
           "holding_period",

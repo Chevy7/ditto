@@ -1,0 +1,84 @@
+"""Scope, complete sessions and visibility of daily facts in a bound publication."""
+
+from datetime import UTC, date, datetime
+from typing import Literal
+
+import polars as pl
+from ditto_portfolio.accounting.conversions import ShareConversion
+from ditto_portfolio.accounting.dividends import Distribution
+from pydantic import BaseModel, ConfigDict, JsonValue
+
+from ditto_application.exceptions import AppBuilderError
+
+
+class PublishedHistoryScope(BaseModel):
+    """Identity and event facts fixed alongside a canonical history publication."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    asset_class: Literal["stock", "etf"]
+    source: str
+    start: date
+    end: date
+    execution_start: date
+    ticker_ids: dict[str, int]
+    benchmark_ids: dict[str, int]
+    members: tuple[str, ...]
+    sample_pool: dict[str, JsonValue]
+    roster: list[dict[str, JsonValue]]
+    membership_intervals: list[dict[str, JsonValue]]
+    sources: list[dict[str, JsonValue]]
+    status_coverage: dict[str, str]
+    cash_dividends: tuple[Distribution, ...]
+    share_conversions: tuple[ShareConversion, ...]
+
+
+def open_trading_schedule(
+    frame: pl.DataFrame | pl.LazyFrame, start: str, end: str
+) -> pl.DataFrame:
+    """Check every calendar day, including closures, before selecting sessions."""
+    frame = frame.filter(
+        pl.col("trade_date").is_between(
+            date.fromisoformat(start), date.fromisoformat(end)
+        )
+    )
+    if isinstance(frame, pl.LazyFrame):
+        frame = frame.collect()
+    if (
+        frame["trade_date"].n_unique()
+        != (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+        or "is_open" not in frame.columns
+        or frame["is_open"].null_count()
+    ):
+        raise AppBuilderError(f"incomplete frozen calendar: {start}..{end}")
+    return (
+        frame.filter(pl.col("is_open") == 1)
+        .select(pl.col("trade_date").cast(pl.String))
+        .sort("trade_date")
+    )
+
+
+def visible_daily_facts(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
+    """Daily facts are known no earlier than close and their publication anchors."""
+    for column in ("knowledge_date", "source_snapshot_id"):
+        if column not in frame.columns or frame[column].null_count():
+            raise ValueError(f"canonical factor input lacks {column}")
+    anchors = [
+        pl.col("knowledge_date")
+        .cast(pl.Date)
+        .cast(pl.Datetime)
+        .dt.replace_time_zone("Asia/Shanghai")
+        .dt.convert_time_zone("UTC"),
+        (pl.col("trade_date").cast(pl.Date).cast(pl.Datetime) + pl.duration(hours=15))
+        .dt.replace_time_zone("Asia/Shanghai")
+        .dt.convert_time_zone("UTC"),
+    ]
+    for column in ("published_at", "available_at"):
+        if column not in frame.columns or frame[column].null_count() == frame.height:
+            continue
+        values = frame[column].cast(pl.String).drop_nulls()
+        if not values.str.contains(r"(?:Z|[+-]\d{2}:\d{2})$").all():
+            raise ValueError(f"{column} requires a timezone")
+        anchors.append(pl.col(column).cast(pl.String).str.to_datetime(time_zone="UTC"))
+    return frame.with_columns(
+        pl.max_horizontal(anchors).alias("availability_time")
+    ).filter(pl.col("availability_time") <= cutoff.astimezone(UTC))

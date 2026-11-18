@@ -88,34 +88,11 @@ def compute_ic_decay_safe(
     *,
     close_df: pl.DataFrame | None = None,
 ) -> tuple[list[tuple[int, float]], float | None]:
-    """
-    Safely compute IC decay, returning empty list on failure.
-
-    When *close_df* is provided, forward returns are derived from actual
-    close prices (correct IC decay).  When omitted, factor values are
-    used as pseudo-close (computes factor autocorrelation, not true IC
-    decay) to preserve the legacy no-close-data behavior.
-    """
+    """Compute label IC decay only when actual close prices are provided."""
+    if close_df is None:
+        return [], None
     try:
-        if close_df is not None:
-            return ic_decay(
-                factor_df,
-                close_df,
-                lags=lags,
-                factor_col="value",
-            )
-        # Fallback: use factor values as pseudo-close (legacy behavior)
-        pseudo_close = factor_df.select(
-            pl.col("trade_date"),
-            pl.col("instrument_id"),
-            pl.col("value").alias("close"),
-        )
-        return ic_decay(
-            pseudo_close,
-            pseudo_close,
-            lags=lags,
-            factor_col="close",
-        )
+        return ic_decay(factor_df, close_df, lags=lags, factor_col="value")
     except (pl_exc.ColumnNotFoundError, pl_exc.ComputeError, ValueError):
         logger.debug("IC decay 计算失败, 返回空结果", exc_info=True)
         return [], None

@@ -40,6 +40,7 @@ from ditto_apps.models.common import APIResponse
 from ditto_apps.models.research import (
     FactorDescriptorResponse,
     FactorDiagnosticsResponse,
+    FactorEvaluationInputResponse,
     FactorEvaluationSeriesResponse,
     MonthlyIcCell,
     NodeDescriptorResponse,
@@ -234,6 +235,9 @@ async def get_research_factor_evaluation_series(
     ]
     return APIResponse(
         data=FactorEvaluationSeriesResponse(
+            input_identity=FactorEvaluationInputResponse.model_validate(
+                series.input_identity
+            ),
             factor_id=series.factor_id,
             factor_version=series.factor_version,
             holding_period=series.holding_period,

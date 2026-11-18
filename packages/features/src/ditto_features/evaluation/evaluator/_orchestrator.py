@@ -41,6 +41,7 @@ from ditto_features.evaluation.metrics import (
     sub_period_ic,
     turnover_adjusted_ir,
 )
+from ditto_features.evaluation.metrics._math import fit_ic_half_life
 from ditto_features.evaluation.report import (
     FactorEvaluationReport,
 )
@@ -291,11 +292,31 @@ class FactorEvaluator:
 
         # IC decay + half-life
         close_df = self._resolve_close_df(config, effective_start, effective_end)
-        decay_results, half_life = compute_ic_decay_safe(
-            data.factor_df,
-            effective_lags,
-            close_df=close_df,
-        )
+        if close_df is None:
+            decay_results: list[tuple[int, float]] = []
+            for lag in effective_lags:
+                labels = (
+                    data.return_df
+                    if lag == config.holding_period
+                    else self._fr_provider.compute(
+                        asset_class=config.asset_class,
+                        start=effective_start,
+                        end=effective_end,
+                        holding_period=lag,
+                        adj=config.adj,
+                    )
+                )
+                if labels.is_empty():
+                    continue
+                labels = labels.with_columns(pl.col("trade_date").cast(pl.Date))
+                mean = rank_ic(data.factor_df, labels)["ic"].drop_nans().mean()
+                if isinstance(mean, float):
+                    decay_results.append((lag, mean))
+            half_life = fit_ic_half_life(decay_results)
+        else:
+            decay_results, half_life = compute_ic_decay_safe(
+                data.factor_df, effective_lags, close_df=close_df
+            )
 
         # IC 自相关
         ic_acf = ic_autocorrelation(rank_ic_df, max_lag=config.ic_autocorr_max_lag)

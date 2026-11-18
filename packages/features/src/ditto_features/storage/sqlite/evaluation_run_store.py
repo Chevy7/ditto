@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import datetime
 from typing import NamedTuple
@@ -140,7 +140,9 @@ class SQLiteFactorEvaluationRunStore:
         self._sqlite_client.commit()
 
     @contextmanager
-    def _write_transaction(self) -> Generator[None]:
+    def _write_transaction(
+        self, validate: Callable[[], None] | None = None
+    ) -> Generator[None]:
         """
         Run one immediate write transaction over the pooled connection.
 
@@ -152,6 +154,8 @@ class SQLiteFactorEvaluationRunStore:
         conn.execute("BEGIN IMMEDIATE")
         try:
             yield
+            if validate is not None:
+                validate()
             conn.commit()
         except BaseException:
             conn.rollback()
@@ -162,6 +166,7 @@ class SQLiteFactorEvaluationRunStore:
         record: FactorEvaluationRunRecord,
         *,
         fence: tuple[str, str, str] | None = None,
+        validate: Callable[[], None] | None = None,
     ) -> FactorEvaluationRunRecord:
         """
         Append one run (and optionally its idempotency fence) atomically.
@@ -175,6 +180,8 @@ class SQLiteFactorEvaluationRunStore:
             record.payload, option=orjson.OPT_SORT_KEYS
         ).decode()
         payload_hash = record_payload_hash(record)
+        if validate is not None:
+            validate()
         existing = self.get(record.run_id)
         if existing is not None:
             if existing.identity_payload != record.identity_payload:
@@ -182,13 +189,11 @@ class SQLiteFactorEvaluationRunStore:
                     "factor evaluation run identity already owns different content",
                     run_id=record.run_id,
                 )
-            if fence is not None and self.find_fence(fence[0], fence[1]) is None:
-                # The run predates this key: bind the fence to the stored run
-                # so the retry contract still holds, without rewriting content.
-                with self._write_transaction():
+            with self._write_transaction(validate):
+                if fence is not None and self.find_fence(fence[0], fence[1]) is None:
                     self._bind_fence(*fence, record.run_id)
             return existing
-        with self._write_transaction():
+        with self._write_transaction(validate):
             self._sqlite_client.execute(
                 _INSERT_RUN,
                 (
