@@ -719,7 +719,10 @@ class CanonicalDataService:
         """Pin each verified partition independently of the canonical source path."""
         definition = self._read_definition(bound, dataset, query)
         if self._scan_directory is not None:
-            self._scan_directory.mkdir(parents=True, exist_ok=True)
+            try:
+                self._scan_directory.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise ValueError("unable to create canonical scan directory") from exc
         scan = pl.concat(
             self._verified_partitions(
                 dataset, definition, query, scan_directory=self._scan_directory
@@ -776,24 +779,30 @@ class CanonicalDataService:
         """Verify the exact owned source which Polars will scan."""
         source = self.root / "objects" / f"{part.sha256}.parquet"
         try:
-            if scan_directory is None:
-                payload = source.read_bytes()
-                if len(payload) != part.size or _digest(payload) != part.sha256:
+            with source.open("rb") as stream:
+                if os.fstat(stream.fileno()).st_size != part.size:
                     raise ValueError("canonical file integrity mismatch")
-                scan = pl.scan_parquet(payload)
-            else:
-                # Polars owns a duplicate file descriptor. The anonymous file survives
-                # lazy collection and is reclaimed when the last scan releases it.
-                with TemporaryFile(dir=scan_directory) as owned:
-                    with source.open("rb") as stream:
-                        shutil.copyfileobj(stream, owned)
-                    if owned.tell() != part.size:
+                if scan_directory is None:
+                    payload = stream.read(part.size + 1)
+                    if len(payload) != part.size or _digest(payload) != part.sha256:
                         raise ValueError("canonical file integrity mismatch")
-                    owned.seek(0)
-                    if hashlib.file_digest(owned, "sha256").hexdigest() != part.sha256:
-                        raise ValueError("canonical file integrity mismatch")
-                    owned.seek(0)
-                    scan = pl.scan_parquet(owned)
+                    scan = pl.scan_parquet(payload)
+                else:
+                    # Polars retains this anonymous file descriptor on POSIX.
+                    with TemporaryFile(dir=scan_directory) as owned:
+                        digest = hashlib.sha256()
+                        remaining = part.size
+                        while remaining:
+                            chunk = stream.read(min(remaining, 1024 * 1024))
+                            if not chunk:
+                                raise ValueError("canonical file integrity mismatch")
+                            owned.write(chunk)
+                            digest.update(chunk)
+                            remaining -= len(chunk)
+                        if stream.read(1) or digest.hexdigest() != part.sha256:
+                            raise ValueError("canonical file integrity mismatch")
+                        owned.seek(0)
+                        scan = pl.scan_parquet(owned)
         except OSError as exc:
             raise ValueError(
                 "canonical file integrity: unable to read or pin partition"

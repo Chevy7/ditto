@@ -1,8 +1,11 @@
 """Real Parquet/SQLite publication, pinned reads and restart failure boundaries."""
 
+import os
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from tempfile import TemporaryFile
 
 import polars as pl
 import pytest
@@ -68,6 +71,47 @@ def test_verified_scan_owns_each_partition_before_materialization(tmp_path, on_d
     service.revoke(version, "withdrawn")
     with pytest.raises(ValueError, match="revoked"):
         service.scan_verified(bound, "quotes", query)
+
+
+@pytest.mark.integration
+def test_verified_scan_bounds_scratch_writes_and_reports_unusable_directory(
+    tmp_path, monkeypatch
+):
+    scratch = tmp_path / "reader-temp"
+    service = CanonicalDataService(tmp_path, scan_directory=scratch)
+    bound = service.bind(service.publish({"quotes": _dataset()}, _inputs()))
+    part = bound.manifest.datasets["quotes"].files[0]
+    path = tmp_path / "objects" / f"{part.sha256}.parquet"
+    inode = path.stat().st_ino
+    fstat = os.fstat
+    written = []
+
+    def append_after_stat(fd):
+        status = fstat(fd)
+        if status.st_ino == inode:
+            with path.open("ab") as stream:
+                stream.write(b"x" * (part.size * 4))
+        return status
+
+    @contextmanager
+    def tracked_tempfile(**kwargs):
+        with TemporaryFile(**kwargs) as stream:
+            try:
+                yield stream
+            finally:
+                written.append(stream.seek(0, 2))
+
+    monkeypatch.setattr(
+        "ditto_data.services.canonical_data.TemporaryFile", tracked_tempfile
+    )
+    monkeypatch.setattr(os, "fstat", append_after_stat)
+    with pytest.raises(ValueError, match="integrity"):
+        service.scan_verified(bound, "quotes", CanonicalRead())
+    assert written == [part.size]
+    scratch.rmdir()
+    scratch.touch()
+    with pytest.raises(ValueError, match="scan directory"):
+        service.scan_verified(bound, "quotes", CanonicalRead())
 
 
 @pytest.mark.integration
