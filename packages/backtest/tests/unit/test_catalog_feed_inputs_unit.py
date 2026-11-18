@@ -151,11 +151,31 @@ def test_market_without_quotes_reports_empty_expected_scope(monthly: bool) -> No
 
 
 def test_fixed_publication_refs_cover_each_actual_cutoff_and_version():
-    from dataclasses import replace
+    class Published(_Provider):
+        def __init__(self, version, bars, calendar):
+            super().__init__(bars, calendar)
+            self.data_version_id = version
+
+        def recent_bars(self, query, lookback):
+            return self.get_bars(query)
+
+        def published_execution_view(self, benchmark_ticker, start):
+            return self._bars_df.lazy()
 
     def read(version, days):
-        feed = _feed()
-        feed._snapshots = replace(feed._snapshots, data_version_id=version)
+        sample = _feed()
+        assert isinstance(sample._provider, _Provider)
+        feed = ProviderBackedDataFeed(
+            Published(
+                version, sample._provider._bars_df, pl.DataFrame({"trade_date": DATES})
+            ),
+            tickers=sample._tickers,
+            start_date=DATES[0],
+            end_date=DATES[-1],
+            id_map=sample._id_map,
+            benchmark_id=sample._benchmark_id,
+            snapshot_providers=sample._snapshots,
+        )
         for day in days:
             feed.get_slice(day)
         feed.get_history([InstrumentId(2_000_001)], DATES[2], 1)

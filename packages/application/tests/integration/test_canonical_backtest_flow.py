@@ -1635,3 +1635,70 @@ def test_disclosures_follow_dated_code_through_rename(tmp_path, missing_mapping)
         assert (event["source_ticker"], event["ex_date"]) == (new, "2014-10-17")
     finally:
         pool.close()
+
+
+@pytest.mark.integration
+def test_sharded_publication_preserves_every_security_and_precision_observation(
+    tmp_path, monkeypatch
+):
+    tickers = {1000001: "000001.SZ", 1000002: "000002.SZ"}
+    frames = _frames_with_execution_conflict(date(2014, 10, 15), "precision")
+    for name, frame in frames.items():
+        if name not in {"calendar", "index_daily"}:
+            frames[name] = pl.concat(
+                [frame, frame.with_columns(pl.lit("000002.SZ").alias("source_ticker"))]
+            )
+    metadata = make_metadata("stock")
+    metadata.universe.get_constituent_history.return_value = [
+        {"instrument_id": iid, "effective_from": "2010-01-01", "effective_to": None}
+        for iid in tickers
+    ]
+    metadata.instrument.get_instrument.side_effect = lambda iid: {
+        "ticker": tickers[iid][:6],
+        "exchange": "SZSE",
+        "asset_class": "stock",
+        "list_date": "1991-04-03",
+    }
+    metadata.instrument.get_source_ticker.side_effect = lambda iid, *_: tickers[iid]
+    metadata.instrument.get_ticker_aliases.return_value = [
+        (t, i, True) for i, t in tickers.items()
+    ]
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        snapshots = _retain(SQLiteClient(pool), tmp_path, frames)
+
+        def publish(tag):
+            catalog = CanonicalDataService(tmp_path / tag)
+            prepare = PrepareCanonicalHistory(
+                metadata,
+                snapshots,
+                catalog,
+                DataSourceSettings(),
+                FreezeScratchLayout(tmp_path / "scratch"),
+                ResearchExecutionSettings(
+                    code_version="a" * 40, environment_lock_hash="b" * 64
+                ),
+            )
+            bound = catalog.bind(
+                prepare.run(
+                    HistoryPreparationRequest(
+                        "cn_stock", "stock", "2014-09-01", "2014-10-24", "2014-10-13"
+                    )
+                )
+            )
+            return catalog, bound
+
+        _, eager = publish("eager")
+        monkeypatch.setattr(
+            "ditto_application.processes.ingestion.prepare_history._EXECUTION_BATCH_CELLS",
+            1,
+        )
+        catalog, sharded = publish("shards")
+        assert catalog.read(sharded, "factor_precision_differences").height == 2
+        assert eager.manifest.datasets == sharded.manifest.datasets
+        assert (
+            eager.manifest.inputs.source_observations
+            == sharded.manifest.inputs.source_observations
+        )
+    finally:
+        pool.close()

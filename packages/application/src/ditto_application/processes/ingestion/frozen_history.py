@@ -496,7 +496,7 @@ class FrozenHistoryProvider:
         *,
         start: str,
         end: str,
-        execution: pl.DataFrame,
+        execution: pl.DataFrame | pl.LazyFrame,
     ) -> tuple[dict[str, CanonicalDataset], PublicationInputs]:
         """Describe prepared facts while their private staging remains available."""
         scope = PublishedHistoryScope(
@@ -1498,12 +1498,7 @@ class FrozenHistoryProvider:
         ).collect()
         if rejected.is_empty():
             return quotes
-        previous = self._frames.get("quarantined_quotes")
-        self._frames["quarantined_quotes"] = (
-            pl.concat([previous.lazy(), rejected.lazy()])
-            if previous is not None
-            else rejected
-        )
+        self._append_evidence("quarantined_quotes", rejected)
         # A verified halt with zero reported activity can still have a sound
         # valuation. An intraday suspension flag alone cannot explain a print
         # with positive volume, even when its price is invalid.
@@ -1595,20 +1590,26 @@ class FrozenHistoryProvider:
 
     def _freeze_suspension_anchors(self, start: str) -> None:
         """Retain a past quote for halts already in progress at the warmup start."""
-        missing = (
-            self._stock_execution_status(self._frame_view("stock_status"))
-            .filter(pl.col("is_suspended"), self._before_exit("stock"))
-            .join(
-                self._frame_view("stock_daily")
-                .group_by("instrument_id")
-                .agg(pl.col("trade_date").min().alias("_first_quote")),
-                on="instrument_id",
-                how="left",
-            )
+        first_quotes = (
+            self._frame_view("stock_daily")
+            .group_by("instrument_id")
+            .agg(pl.col("trade_date").min().alias("_first_quote"))
+        )
+        before_quote = (
+            self._frame_view("stock_status")
+            .select("instrument_id", "trade_date", "is_suspended", "source_snapshot_id")
+            .filter(self._before_exit("stock"))
+            .join(first_quotes, on="instrument_id", how="left")
             .filter(
                 pl.col("_first_quote").is_null()
                 | (pl.col("trade_date") < pl.col("_first_quote"))
             )
+        )
+        missing = (
+            self._stock_execution_status(before_quote)
+            .filter(pl.col("is_suspended"))
+            .select("instrument_id")
+            .unique()
             .collect()
         )
         scope = self._anchor_scope(missing)
@@ -2442,15 +2443,24 @@ class FrozenHistoryProvider:
             .sort("trade_date")
             .with_columns(pl.col("trade_date").shift(1).alias("prior_session"))
         )
-        factors = self._frame_view("adj_factor").select(
-            "instrument_id",
-            pl.col("trade_date").alias("prior_session"),
-            pl.col("adj_factor").alias("prior_factor"),
-            pl.col("source_snapshot_id").alias("previous_factor_source_snapshot_id"),
+        members = pl.col("instrument_id").is_in(
+            candidates["instrument_id"].unique().to_list()
+        )
+        factors = (
+            self._frame_view("adj_factor")
+            .filter(members)
+            .select(
+                "instrument_id",
+                pl.col("trade_date").alias("prior_session"),
+                pl.col("adj_factor").alias("prior_factor"),
+                pl.col("source_snapshot_id").alias(
+                    "previous_factor_source_snapshot_id"
+                ),
+            )
         )
         quotes = (
             self._frame_view("stock_daily")
-            .filter(live)
+            .filter(members, live)
             .select(
                 "instrument_id",
                 pl.col("trade_date").alias("previous_trade_date"),
@@ -2531,7 +2541,7 @@ class FrozenHistoryProvider:
         )
         resolved = historical_precision_bounds(matched, rules)
         if resolved.height:
-            self._frames["factor_precision_differences"] = resolved
+            self._append_evidence("factor_precision_differences", resolved)
 
     def isolate_execution_conflicts(
         self, validated: pl.DataFrame, rules: InMemoryRuleProvider
@@ -2644,8 +2654,14 @@ class FrozenHistoryProvider:
         frame = self._frames.get("execution_gaps")
         return frame.lazy().collect() if frame is not None else None
 
+    def _append_evidence(self, dataset: str, rows: pl.DataFrame) -> None:
+        previous = self._frames.get(dataset)
+        self._frames[dataset] = (
+            pl.concat([previous.lazy(), rows.lazy()]) if previous is not None else rows
+        )
+
     def _record_issuer_halts(self, dataset: str, disclosures: pl.DataFrame) -> None:
-        self._frames[dataset] = disclosures
+        self._append_evidence(dataset, disclosures)
         published = {row["snapshot_id"] for row in self.sources}
         self.sources.extend(
             row
@@ -2742,13 +2758,12 @@ class FrozenHistoryProvider:
             # price/factor join by securities, including at the widest interval.
             size = max(1, 200_000 // max((end - first).days + 1, 1))
             for group in batched(ready, size, strict=False):
-                frame = self.get_bars(
-                    replace(query, start=first.isoformat(), instruments=group)
-                )
                 pieces.append(
-                    frame.group_by("instrument_id", maintain_order=True).tail(lookback)
+                    self._read_bars(
+                        replace(query, start=first.isoformat(), instruments=group),
+                        lookback,
+                    )
                 )
-                del frame
             span *= 2
         return (
             pl.concat(pieces).sort("instrument_id", "trade_date")
@@ -2758,6 +2773,9 @@ class FrozenHistoryProvider:
 
     def get_bars(self, query: BarQuery) -> pl.DataFrame:
         """Use source availability anchors with the unchanged causal history gate."""
+        return self._read_bars(query, None)
+
+    def _read_bars(self, query: BarQuery, lookback: int | None) -> pl.DataFrame:
         if query.frequency != "daily" or query.adj not in {"none", "qfq", "hfq"}:
             raise AppBuilderError("unsupported frozen historical bar query")
         dataset = query.dataset_id or f"{self._asset_class}_daily"
@@ -2788,6 +2806,10 @@ class FrozenHistoryProvider:
                     "historical adjusted prices require a decision cutoff"
                 )
             bars = bars.filter(pl.col("knowledge_date") <= cutoff)
+            if lookback is not None:
+                bars = bars.group_by("instrument_id", maintain_order=True).tail(
+                    lookback
+                )
             adjusted = adjust_retained_bars(
                 bars, factors, adj=AdjType(query.adj), asof=cutoff
             )

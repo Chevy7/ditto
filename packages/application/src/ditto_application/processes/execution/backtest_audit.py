@@ -448,9 +448,7 @@ def persist_daily_participation(
                 "evidence_files": {
                     "participation": save_participation_file(
                         directory,
-                        data_feed.decision_participation(rows).sort(
-                            "trade_date", "instrument_id"
-                        ),
+                        data_feed.decision_participation(rows),
                     )
                 }
             },

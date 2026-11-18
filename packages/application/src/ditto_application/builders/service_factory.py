@@ -1133,7 +1133,7 @@ class BacktestRuntimeBuilder:
                         ],
                         how="diagonal",
                         parallel=False,
-                    ).sort("trade_date", "instrument_id")
+                    )
                 if partitioned:
                     raise AppBuilderError(
                         f"verified {checked}/{len(resolution.tickers)} securities; "
@@ -1151,11 +1151,9 @@ class BacktestRuntimeBuilder:
                 parts.append(frame.lazy())
             del frame
         participation = pl.concat(parts, parallel=False)
-        historical_provider.participation = (
-            participation.filter(pl.col("trade_date") >= config.start_date)
-            .select(*_PARTICIPATION_EVIDENCE_COLUMNS, "execution_rule")
-            .sort("trade_date", "instrument_id")
-        )
+        historical_provider.participation = participation.filter(
+            pl.col("trade_date") >= config.start_date
+        ).select(*_PARTICIPATION_EVIDENCE_COLUMNS, "execution_rule")
 
         # 基本面快照闭包:注入 DataFeed 数据通道,供 quality_roe / value_pe 等因子引用。
         # maturity gate 经 facade 的 allow_experimental_data 生效。
@@ -1174,13 +1172,7 @@ class BacktestRuntimeBuilder:
             classification=classification_snapshot_fn,
             require_source_snapshot_lineage=True,
             participation=participation,
-            data_version_id=historical_provider.data_version_id,
-            recent_bars=historical_provider.recent_bars if partitioned else None,
-            execution=historical_provider.published_execution_view(
-                benchmark_ticker, config.start_date
-            )
-            if partitioned
-            else None,
+            monthly_execution=partitioned,
             requirements=FeedInputRequirements(
                 start_date=config.start_date,
                 warmup_days=max_lookback,

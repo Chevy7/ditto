@@ -1806,3 +1806,21 @@ def test_recent_history_matches_full_adjustment_with_sparse_and_late_factors():
         provider.get_bars(query).group_by("instrument_id", maintain_order=True).tail(2)
     )
     assert provider.recent_bars(query, 2).equals(expected)
+
+    # The requested rows still have their native factors when an unused old price
+    # predates all known factors. A smaller and a wider search agree.
+    provider._frames["fund_adj"] = provider._frame_view("fund_adj").filter(
+        ~(
+            (pl.col("instrument_id") == int(_IID))
+            & (pl.col("trade_date") == base + timedelta(days=2))
+        )
+    )
+    assert provider.recent_bars(query, 2).equals(expected)
+    assert provider.recent_bars(
+        replace(
+            query,
+            start=(base + timedelta(days=2)).isoformat(),
+            instruments=("510300.SH",),
+        ),
+        2,
+    ).equals(expected.filter(pl.col("instrument_id") == int(_IID)))

@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
-from itertools import groupby
+from itertools import batched, groupby
+from pathlib import Path
 from typing import Literal, cast
 from uuid import uuid4
 
@@ -45,6 +46,8 @@ from ditto_application.processes.ingestion.ordinary_market import (
     ordinary_market_transform,
 )
 from ditto_application.settings import ResearchExecutionSettings
+
+_EXECUTION_BATCH_CELLS = 400_000
 
 
 @dataclass(frozen=True)
@@ -108,10 +111,11 @@ class PrepareCanonicalHistory:
         ):
             nonlocal provider
             settings = self._settings.model_copy(deep=True)
+            scratch = self._scratch.run_dir(f"publication-{uuid4().hex}")
             provider = FrozenHistoryProvider(
                 self._snapshots,
                 frozen_at=datetime.now(UTC),
-                scratch_root=self._scratch.run_dir(f"publication-{uuid4().hex}"),
+                scratch_root=scratch,
                 dividend_rulings=settings.dividend_distribution_rulings,
                 dividend_amount_rulings=settings.dividend_amount_rulings,
             )
@@ -148,7 +152,7 @@ class PrepareCanonicalHistory:
             ).hexdigest()
             if current := self._canonical.find_prepared(scope_key, preparation_hash):
                 return current
-            execution = self._prepare(provider, request, settings, aliases)
+            execution = self._prepare(provider, request, settings, aliases, scratch)
             source_ids = tuple(
                 sorted({str(row["snapshot_id"]) for row in provider.sources})
             )
@@ -330,7 +334,8 @@ class PrepareCanonicalHistory:
         request: HistoryPreparationRequest,
         settings: DataSourceSettings,
         aliases: list[tuple[str, int, bool]],
-    ) -> pl.DataFrame:
+        scratch: Path,
+    ) -> pl.DataFrame | pl.LazyFrame:
         ticker_ids = {
             str(row["source_ticker"]): InstrumentId(int(str(row["instrument_id"])))
             for row in provider.roster
@@ -381,17 +386,73 @@ class PrepareCanonicalHistory:
                 start=request.trading_from, end=request.end
             )
             etf_reference = provider.freeze_etf_reference()
-        execution = provider.get_bars(
-            BarQuery(
-                instruments=tuple(ticker_ids),
-                start=execution_start,
-                end=request.end,
-                with_execution_state=True,
+        batch_size = max(1, _EXECUTION_BATCH_CELLS // max(1, len(trading_days)))
+        spill = len(ticker_ids) > batch_size
+        if spill:
+            scratch.mkdir(parents=True, exist_ok=True)
+        parts: list[tuple[tuple[str, ...], pl.LazyFrame]] = []
+        intervals: list[pl.DataFrame] = []
+        for idx, members in enumerate(batched(ticker_ids, batch_size, strict=False)):
+            frame = provider.get_bars(
+                BarQuery(
+                    instruments=members,
+                    start=execution_start,
+                    end=request.end,
+                    with_execution_state=True,
+                )
             )
-        )
+            if "is_valuation_only" in frame.columns:
+                intervals.append(
+                    frame.filter(pl.col("is_valuation_only"))
+                    .group_by("instrument_id", "valuation_date", "is_valuation_only")
+                    .agg(pl.col("trade_date").max())
+                )
+            if spill:
+                path = scratch / f"execution-raw-{idx}.parquet"
+                frame.write_parquet(path)
+                parts.append((members, pl.scan_parquet(path)))
+            else:
+                parts.append((members, frame.lazy()))
+            del frame
         provider.freeze_cash_dividends(
-            start=request.trading_from, end=request.end, valuation_bars=execution
+            start=request.trading_from,
+            end=request.end,
+            valuation_bars=pl.concat(intervals) if intervals else None,
         )
+        verified: list[pl.LazyFrame] = []
+        for idx, (members, raw) in enumerate(parts):
+            scope = {t: ticker_ids[t] for t in members}
+            frame = self._validate_execution(
+                provider,
+                request,
+                scope,
+                raw.collect(),
+                trading_days,
+                execution_start,
+                etf_reference,
+            )
+            if not spill:
+                return frame
+            path = scratch / f"execution-verified-{idx}.parquet"
+            frame.write_parquet(path)
+            verified.append(pl.scan_parquet(path))
+            del frame
+        return pl.concat(verified, how="diagonal_relaxed", parallel=False)
+
+    def _validate_execution(
+        self,
+        provider: FrozenHistoryProvider,
+        request: HistoryPreparationRequest,
+        ticker_ids: dict[str, InstrumentId],
+        execution: pl.DataFrame,
+        trading_days: list[str],
+        execution_start: str,
+        etf_reference: pl.DataFrame | None,
+    ) -> pl.DataFrame:
+        ids = set(ticker_ids.values())
+        roster = [
+            row for row in provider.roster if int(str(row["instrument_id"])) in ids
+        ]
         if "valuation_notice_sha256" in execution.columns:
             estimates = {
                 int(iid): (anchor, target)
@@ -435,13 +496,13 @@ class PrepareCanonicalHistory:
             )
             execution = pl.concat([warmup, execution], how="diagonal_relaxed")
         participation = daily_participation(
-            provider.roster,
+            roster,
             trading_days,
             warmup_days=0,
             knowledge_lag_days=0,
             ipo_covered_ids=frozenset(
                 int(str(row["instrument_id"]))
-                for row in provider.roster
+                for row in roster
                 if (
                     etf_reference is not None
                     and int(str(row["instrument_id"])) in etf_reference["instrument_id"]
@@ -465,7 +526,7 @@ class PrepareCanonicalHistory:
             commission_rate=0,
             period=(request.trading_from, request.end),
             historical_inputs=HistoricalRuleInputs(
-                provider.roster,
+                roster,
                 trading_days,
                 execution if request.asset_class == "stock" else None,
                 etf_reference,

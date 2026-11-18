@@ -90,6 +90,7 @@ from ditto_backtest.steps import (
     TradingStep,
 )
 from ditto_backtest.steps.input_bundle import build_input_bundle
+from ditto_backtest.synchronizer import BacktestSynchronizer
 
 __all__ = [
     "EngineConfig",
@@ -299,6 +300,8 @@ class EngineLoop:
         has_refs = (
             isinstance(self._data_feed, ProviderBackedDataFeed)
             and self._data_feed.records_input_refs
+            and isinstance(self._synchronizer, BacktestSynchronizer)
+            and self._synchronizer.uses_feed(self._data_feed)
         )
         return build_steps(
             StepDeps(

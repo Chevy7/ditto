@@ -62,6 +62,10 @@ class BacktestSynchronizer:
                 unavailable_marks=slice_.unavailable_marks,
             )
 
+    def uses_feed(self, feed: DataFeed) -> bool:
+        """Whether these emitted prices are the ones attested by the feed."""
+        return self._feed is feed
+
     def report_benchmark_close(self, trade_date: str) -> float | None:
         """Use the observed close or read one for a restored trading day."""
         if trade_date in self._benchmark_closes:

@@ -12,7 +12,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
-from typing import Any, Protocol
+from re import fullmatch
+from typing import Any, Protocol, runtime_checkable
 
 import orjson
 import polars as pl
@@ -45,6 +46,18 @@ FundamentalSnapshotFn = Callable[[Sequence[InstrumentId], date], pl.DataFrame]
 ClassificationSnapshotFn = Callable[[Sequence[InstrumentId], date], pl.DataFrame]
 
 
+@runtime_checkable
+class _PublishedBars(Protocol):
+    @property
+    def data_version_id(self) -> str | None: ...
+
+    def recent_bars(self, query: BarQuery, lookback: int) -> pl.DataFrame: ...
+
+    def published_execution_view(
+        self, benchmark_ticker: str | None, start: str
+    ) -> pl.LazyFrame: ...
+
+
 @dataclass(frozen=True)
 class SnapshotProviders:
     """
@@ -60,9 +73,7 @@ class SnapshotProviders:
     market: Callable[[pl.DataFrame], pl.DataFrame] | None = None
     requirements: FeedInputRequirements | None = None
     participation: pl.DataFrame | pl.LazyFrame | None = None
-    execution: pl.LazyFrame | None = None
-    recent_bars: Callable[[BarQuery, int], pl.DataFrame] | None = None
-    data_version_id: str | None = None
+    monthly_execution: bool = False
 
 
 @dataclass(frozen=True)
@@ -371,6 +382,16 @@ class ProviderBackedDataFeed:
         self._benchmark_id = benchmark_id
         self._snapshots = snapshot_providers or SnapshotProviders()
         self._requirements = self._snapshots.requirements
+        self._published = (
+            provider
+            if isinstance(provider, _PublishedBars) and self._snapshots.market is None
+            else None
+        )
+        self._version = (
+            self._published.data_version_id if self._published is not None else None
+        )
+        if self._version is not None and not fullmatch(r"[0-9a-f]{64}", self._version):
+            raise ValueError("invalid bound publication identity")
         participation = self._snapshots.participation
         self.participation = participation.lazy() if participation is not None else None
         self._history_gaps = (
@@ -401,11 +422,19 @@ class ProviderBackedDataFeed:
         # Lazy-loaded caches
         self._bars_df: pl.DataFrame | None = None
         self._bars_month: str | None = None
-        self._execution = (
-            self._ensure_prev_close(self._snapshots.execution)
-            if self._snapshots.execution is not None
-            else None
-        )
+        self._execution: pl.LazyFrame | None = None
+        if self._snapshots.monthly_execution:
+            if (
+                self._published is None
+                or self._version is None
+                or self._requirements is None
+            ):
+                raise ValueError("monthly execution requires a bound publication")
+            self._execution = self._ensure_prev_close(
+                self._published.published_execution_view(
+                    self._benchmark_ticker, self._requirements.start_date
+                )
+            )
         self._trading_days_cache: list[str] | None = None
         self._source_snapshot_ids_cache: dict[InstrumentId, str] | None = None
 
@@ -902,8 +931,8 @@ class ProviderBackedDataFeed:
                 asof=as_of_date,
             )
             df = (
-                self._snapshots.recent_bars(query, lookback_days)
-                if self._snapshots.recent_bars is not None
+                self._published.recent_bars(query, lookback_days)
+                if self._published is not None and self._version is not None
                 else self._provider.get_bars(query)
             )
             if not df.is_empty():
@@ -979,7 +1008,7 @@ class ProviderBackedDataFeed:
         """Hash actual consumed rows, including benchmark, history and revisions."""
         if self._requirements is None or frame.is_empty():
             return
-        if self._snapshots.data_version_id is not None:
+        if self._version is not None:
             # The verified publication owns the prices and revisions. Each bit
             # identifies an actual request cutoff, including repeat and reordered reads.
             offset = (
@@ -1022,7 +1051,7 @@ class ProviderBackedDataFeed:
 
     def consumed_input_refs(self) -> tuple[InputRef, ...]:
         """One manifest identity per dependency; trading universe stays separate."""
-        if version := self._snapshots.data_version_id:
+        if version := self._version:
             return tuple(
                 InputRef(
                     instrument_id=iid,

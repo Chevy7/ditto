@@ -339,95 +339,111 @@ class CanonicalDataService:
     ) -> PublishedDataset:
         if re.fullmatch(r"[a-z][a-z0-9_]*", name) is None:
             raise ValueError(f"invalid canonical dataset: {name}")
-        frame = (
-            dataset.frame.collect()
-            if isinstance(dataset.frame, pl.LazyFrame)
-            else dataset.frame
-        )
-        keys = dataset.key_columns
-        required = {*keys, dataset.date_column, "source_snapshot_id"}
-        if dataset.time_semantics == "publication":
-            required.add("knowledge_date")
-        if frame.is_empty() or not keys or not required.issubset(frame.columns):
-            raise ValueError(f"canonical {name} missing rows, identity or time columns")
-        if frame.select(
-            pl.any_horizontal(pl.col(sorted(required)).is_null()).any()
-        ).item():
-            raise ValueError(f"canonical {name} has null identity or time")
-        if frame.select(keys).is_duplicated().any():
-            raise ValueError(f"canonical {name} has duplicate keys")
-        if frame.schema[dataset.date_column] != pl.Date:
-            raise ValueError(f"canonical {name} partition axis must be Date")
-        if (
-            "knowledge_date" in frame.columns
-            and frame.schema["knowledge_date"] != pl.Date
-        ):
-            raise ValueError(f"canonical {name} knowledge axis must be Date")
-        if not set(frame["source_snapshot_id"].unique().to_list()).issubset(
-            inputs.source_observations
-        ):
-            raise ValueError(f"canonical {name} contains an unbound source snapshot")
-        ordered = frame.sort(keys)
-        return PublishedDataset(
-            date_column=dataset.date_column,
-            key_columns=keys,
-            time_semantics=dataset.time_semantics,
-            schema_fingerprint=schema_fingerprint(ordered),
-            files=self._write_years(staging, ordered, dataset, previous),
-        )
-
-    def _write_years(
-        self,
-        staging: Path,
-        ordered: pl.DataFrame,
-        dataset: CanonicalDataset,
-        previous: PublishedDataset | None,
-    ) -> tuple[PublishedFile, ...]:
+        view = dataset.frame.lazy()
+        schema = view.collect_schema()
+        axis, keys = dataset.date_column, dataset.key_columns
+        required, years = self._publication_years(name, dataset, view, schema)
+        fingerprint = schema_fingerprint(pl.DataFrame(schema=schema))
         prior_files = (
             {part.start.year: part for part in previous.files}
             if previous is not None
-            and previous.schema_fingerprint == schema_fingerprint(ordered)
-            and previous.date_column == dataset.date_column
-            and previous.key_columns == dataset.key_columns
+            and previous.schema_fingerprint == fingerprint
+            and previous.date_column == axis
+            and previous.key_columns == keys
             and previous.time_semantics == dataset.time_semantics
             else {}
         )
+        sources = set(inputs.source_observations)
         files: list[PublishedFile] = []
-        for year in sorted(ordered[dataset.date_column].dt.year().unique().to_list()):
-            part = ordered.filter(
-                pl.col(dataset.date_column).dt.year() == year
-            ).rechunk()
-            # Plain Parquet normalizes Arrow slices, string buffers and null padding.
-            plain = BytesIO()
-            part.write_parquet(plain, compression="uncompressed", statistics=False)
-            normalized = _digest(plain.getvalue())
-            plain.close()
-            prior = prior_files.get(year)
-            if (
-                previous is not None
-                and prior is not None
-                and normalized == prior.normalized_sha256
-            ):
-                self._read_file(previous, prior)
-                files.append(prior)
-                continue
-            buffer = BytesIO()
-            part.write_parquet(buffer, compression="zstd", statistics=True)
-            payload = buffer.getvalue()
-            digest = _digest(payload)
-            _install(staging, self.root / "objects" / f"{digest}.parquet", payload)
-            bounds = part[dataset.date_column]
+        for year in years:
+            part = view.filter(
+                pl.col(axis).is_between(date(year, 1, 1), date(year, 12, 31))
+            ).collect()
+            if part.select(
+                pl.any_horizontal(pl.col(sorted(required)).is_null()).any()
+            ).item():
+                raise ValueError(f"canonical {name} has null identity or time")
+            if axis in keys and part.select(keys).is_duplicated().any():
+                raise ValueError(f"canonical {name} has duplicate keys")
+            if not set(part["source_snapshot_id"].unique()).issubset(sources):
+                raise ValueError(
+                    f"canonical {name} contains an unbound source snapshot"
+                )
             files.append(
-                PublishedFile(
-                    sha256=digest,
-                    normalized_sha256=normalized,
-                    size=len(payload),
-                    rows=len(part),
-                    start=cast(date, bounds.min()),
-                    end=cast(date, bounds.max()),
+                self._write_year(
+                    staging,
+                    part.sort(keys).rechunk(),
+                    axis,
+                    previous,
+                    prior_files.get(year),
                 )
             )
-        return tuple(files)
+            del part
+        return PublishedDataset(
+            date_column=axis,
+            key_columns=keys,
+            time_semantics=dataset.time_semantics,
+            schema_fingerprint=fingerprint,
+            files=tuple(files),
+        )
+
+    @staticmethod
+    def _publication_years(
+        name: str, dataset: CanonicalDataset, view: pl.LazyFrame, schema: pl.Schema
+    ) -> tuple[set[str], list[int]]:
+        axis, keys = dataset.date_column, dataset.key_columns
+        required = {*keys, axis, "source_snapshot_id"}
+        if dataset.time_semantics == "publication":
+            required.add("knowledge_date")
+        if not keys or not required.issubset(schema):
+            raise ValueError(f"canonical {name} missing rows, identity or time columns")
+        if schema[axis] != pl.Date:
+            raise ValueError(f"canonical {name} partition axis must be Date")
+        if "knowledge_date" in schema and schema["knowledge_date"] != pl.Date:
+            raise ValueError(f"canonical {name} knowledge axis must be Date")
+        years = view.select(pl.col(axis).dt.year().unique()).collect().to_series()
+        if years.is_empty():
+            raise ValueError(f"canonical {name} missing rows, identity or time columns")
+        if years.null_count():
+            raise ValueError(f"canonical {name} has null identity or time")
+        if axis not in keys and view.select(keys).collect().is_duplicated().any():
+            raise ValueError(f"canonical {name} has duplicate keys")
+        return required, sorted(years.to_list())
+
+    def _write_year(
+        self,
+        staging: Path,
+        part: pl.DataFrame,
+        axis: str,
+        previous: PublishedDataset | None,
+        prior: PublishedFile | None,
+    ) -> PublishedFile:
+        # Plain Parquet normalizes Arrow slices, string buffers and null padding.
+        plain = BytesIO()
+        part.write_parquet(plain, compression="uncompressed", statistics=False)
+        normalized = _digest(plain.getvalue())
+        plain.close()
+        if (
+            previous is not None
+            and prior is not None
+            and normalized == prior.normalized_sha256
+        ):
+            self._read_file(previous, prior)
+            return prior
+        buffer = BytesIO()
+        part.write_parquet(buffer, compression="zstd", statistics=True)
+        payload = buffer.getvalue()
+        digest = _digest(payload)
+        _install(staging, self.root / "objects" / f"{digest}.parquet", payload)
+        bounds = part[axis]
+        return PublishedFile(
+            sha256=digest,
+            normalized_sha256=normalized,
+            size=len(payload),
+            rows=len(part),
+            start=cast(date, bounds.min()),
+            end=cast(date, bounds.max()),
+        )
 
     def _initialize_catalog(self) -> None:
         """Recover an interrupted first registration while holding the writer lock."""

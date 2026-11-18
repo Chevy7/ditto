@@ -431,3 +431,19 @@ def test_restricted_valuation_requires_explicit_historical_binding(tmp_path):
     service.revoke(restricted, "withdrawn")
     with pytest.raises(ValueError, match="withdrawn"):
         service.bind(restricted, scope_key="market", historical_valuation=True)
+
+
+def test_year_partitioning_rejects_duplicates_across_years_without_date_in_key(
+    tmp_path,
+):
+    service = CanonicalDataService(tmp_path)
+    bars = _dataset()
+    with pytest.raises(ValueError, match="duplicate keys"):
+        service.publish(
+            {
+                "quotes": replace(
+                    bars, frame=bars.frame.lazy(), key_columns=("instrument_id",)
+                )
+            },
+            _inputs(),
+        )
