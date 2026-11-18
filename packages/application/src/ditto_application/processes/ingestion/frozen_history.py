@@ -1804,13 +1804,22 @@ class FrozenHistoryProvider:
 
     def prepare_calendar(self, *, start: str, end: str, warmup: int, lag: int) -> str:
         """Expand verified calendar coverage until the required sessions exist."""
+
+        def prior_sessions(days: list[str]) -> list[str]:
+            opening = next((day for day in days if day >= start), None)
+            if opening is None:
+                raise AppBuilderError(
+                    "no open trading session in requested calendar window"
+                )
+            cutoff = (date.fromisoformat(opening) - timedelta(days=lag)).isoformat()
+            return [day for day in days if day < cutoff]
+
         if self._published_scope is not None:
             self._frames["calendar"] = self._load_publication("calendar")
             frame = self._frames["calendar"]
             earliest = cast(date, frame["trade_date"].min()).isoformat()
             days = self.get_schedule(earliest, end)["trade_date"].to_list()
-            cutoff = (date.fromisoformat(start) - timedelta(days=lag)).isoformat()
-            prior = [day for day in days if day < cutoff]
+            prior = prior_sessions(days)
             if len(prior) < warmup:
                 raise AppBuilderError(
                     "published calendar has insufficient warmup; prepare data first"
@@ -1824,7 +1833,6 @@ class FrozenHistoryProvider:
         if not candidates:
             raise AppBuilderError("missing retained calendar")
         earliest = min(s.request_start for s in candidates)
-        cutoff = (date.fromisoformat(start) - timedelta(days=lag)).isoformat()
         span = max(31, warmup * 2 + lag)
         while True:
             first = max(
@@ -1837,7 +1845,7 @@ class FrozenHistoryProvider:
                 end=end,
             )
             days = self.get_schedule(first, end)["trade_date"].to_list()
-            prior = [day for day in days if day < cutoff]
+            prior = prior_sessions(days)
             if len(prior) >= warmup:
                 return prior[-warmup] if warmup else start
             if first == earliest:

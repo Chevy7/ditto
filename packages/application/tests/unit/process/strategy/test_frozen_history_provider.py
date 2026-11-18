@@ -471,6 +471,13 @@ def test_warmup_expands_calendar_until_actual_sessions_exist():
         provider.prepare_calendar(start="2014-10-16", end="2014-10-17", warmup=3, lag=0)
         == "2014-08-01"
     )
+    assert (
+        provider.prepare_calendar(start="2014-10-02", end="2014-10-17", warmup=1, lag=1)
+        == provider.prepare_calendar(
+            start="2014-10-16", end="2014-10-17", warmup=1, lag=1
+        )
+        == "2014-10-01"
+    )
     assert len(provider.sources) == 1
     assert provider.sources[0]["received_at"] == _RECEIPT.isoformat()
 
