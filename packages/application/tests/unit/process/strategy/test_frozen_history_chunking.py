@@ -666,6 +666,60 @@ def test_suspension_anchors_survive_chunking_and_spill(spill, tmp_path, monkeypa
     assert bars["source_snapshot_id"].to_list() == [anchor_snapshot.snapshot_id] * 2
 
 
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_pre_window_halt_reference_cannot_become_a_quote_anchor(confirmed):
+    snapshots, contents = _halted_stock_catalog()
+    day = date(2014, 10, 9)
+    placeholder = _bars(["000003.SZ"], [day], close=99.0).with_columns(
+        pl.lit(0.0).alias(name) for name in ("open", "high", "low", "volume", "amount")
+    )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="stock_daily",
+        request_start=str(day),
+        request_end=str(day),
+        frame=placeholder,
+        sequence=100,
+    )
+    status = placeholder.select("source_ticker", "trade_date").with_columns(
+        pl.lit(confirmed).alias("is_suspended"),
+        pl.lit("").alias("suspend_timing"),
+        pl.lit(False).alias("is_st"),
+        pl.lit("L").alias("list_status"),
+    )
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="stock_status",
+        request_start=str(day),
+        request_end=str(day),
+        frame=status,
+        sequence=101,
+    )
+    provider = FrozenHistoryProvider(
+        _reader(snapshots, contents), frozen_at=_RECEIPT + timedelta(seconds=3)
+    )
+    request = HistoryFreezeRequest(
+        ticker_ids=_IDS, asset_class="stock", start="2014-10-14", end="2014-10-17"
+    )
+    if not confirmed:
+        with pytest.raises(AppBuilderError, match="unconfirmed suspension anchor"):
+            provider.freeze(request)
+        return
+    provider.freeze(request)
+    bars = provider.get_bars(
+        BarQuery(
+            instruments=("000003.SZ",),
+            start="2014-10-14",
+            end="2014-10-15",
+            with_execution_state=True,
+        )
+    )
+    assert bars["valuation_date"].to_list() == [date(2014, 8, 1)] * 2
+    assert bars["close"].to_list() == [9.0] * 2
+
+
 def test_suspension_anchor_search_skips_empty_middle_span(tmp_path):
     """锚搜索跨过「请求窗覆盖但无行」的空段继续扩窗（票 local-041）。
 
@@ -1082,16 +1136,16 @@ def test_alias_dedup_prefers_primary_code_when_member_is_old_code():
     assert kept == [11.0]
 
 
+@pytest.mark.parametrize("post_exit", [False, True])
 @pytest.mark.parametrize("spill", [False, True])
-def test_retained_alias_trade_cannot_hide_behind_exit_day_zero_print(
-    tmp_path, monkeypatch, spill
+def test_alias_trade_cannot_hide_behind_a_halt_placeholder(
+    tmp_path, monkeypatch, spill, post_exit
 ):
     current, old = _TICKERS[0], "900001.SZ"
     day = _DAYS[1]  # The retained status already marks this date suspended.
     snapshots, contents = _stock_catalog()
     placeholder = _bars([current], [day]).with_columns(
-        pl.lit(0.0).alias(name)
-        for name in ("open", "high", "low", "close", "volume", "amount")
+        pl.lit(0.0).alias(name) for name in ("open", "high", "low", "volume", "amount")
     )
     _snapshot(
         snapshots,
@@ -1113,19 +1167,27 @@ def test_retained_alias_trade_cannot_hide_behind_exit_day_zero_print(
     provider.roster = [
         {
             "instrument_id": int(_IDS[current]),
-            "delist_date": day.isoformat(),
+            "delist_date": day.isoformat() if post_exit else None,
             "source_ticker": current,
             "asset_class": "stock",
         }
     ]
-    with pytest.raises(AppBuilderError, match=rf"quoted after exit: {old} {day}"):
-        provider.freeze(
-            HistoryFreezeRequest(
-                ticker_ids={current: _IDS[current]},
-                asset_class="stock",
-                start=_DAYS[0].isoformat(),
-                end=day.isoformat(),
-                alias_ticker_ids={old: _IDS[current]},
-                primary_tickers=frozenset({current}),
-            )
-        )
+    request = HistoryFreezeRequest(
+        ticker_ids={current: _IDS[current]},
+        asset_class="stock",
+        start=_DAYS[0].isoformat(),
+        end=day.isoformat(),
+        alias_ticker_ids={old: _IDS[current]},
+        primary_tickers=frozenset({current}),
+    )
+    if post_exit:
+        with pytest.raises(AppBuilderError, match=rf"quoted after exit: {old} {day}"):
+            provider.freeze(request)
+        return
+    provider.freeze(request)
+    actual = (
+        provider._frame_view("stock_daily")
+        .filter(pl.col("trade_date") == day)
+        .collect()
+    )
+    assert actual.select("source_ticker", "volume").rows() == [(old, 1000.0)]

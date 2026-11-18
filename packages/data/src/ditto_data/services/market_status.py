@@ -15,22 +15,37 @@ def effective_list_bound(list_date: str, exchange: str) -> str:
     return list_date
 
 
-def zero_stock_print(bars: pl.LazyFrame) -> pl.Expr | None:
+def stock_halt_placeholder(bars: pl.LazyFrame) -> pl.Expr | None:
     """Match a possible placeholder. Removal requires retained halt status."""
     fields = ("open", "high", "low", "close", "volume", "amount")
-    if not set(fields).issubset(bars.collect_schema().names()):
+    names = bars.collect_schema().names()
+    if not set(fields).issubset(names):
         return None
-    return pl.all_horizontal(pl.col(*fields) == 0).fill_null(False)
+    all_zero = pl.all_horizontal(pl.col(*fields) == 0)
+    if "pre_close" not in names:
+        return all_zero.fill_null(False)
+    close = pl.col("close")
+    carried_close = (
+        pl.all_horizontal(pl.col("open", "volume", "amount") == 0)
+        & close.is_finite()
+        & (close > 0)
+        & (close == pl.col("pre_close"))
+        & (
+            pl.all_horizontal(pl.col("high", "low") == 0)
+            | pl.all_horizontal(pl.col("high", "low") == close)
+        )
+    )
+    return (all_zero | carried_close).fill_null(False)
 
 
 def stock_quote_history(bars: pl.LazyFrame, status: pl.LazyFrame) -> pl.LazyFrame:
-    """A confirmed halt's all-zero print is absence of a trade, not a zero price."""
-    zero_print = zero_stock_print(bars)
-    if zero_print is None:
+    """Remove zero-activity placeholders only with independent dated halt evidence."""
+    placeholder = stock_halt_placeholder(bars)
+    if placeholder is None:
         return bars
     keys = ["instrument_id", "trade_date"]
     placeholders = (
-        bars.filter(zero_print)
+        bars.filter(placeholder)
         .select(keys)
         .join(
             status.filter(

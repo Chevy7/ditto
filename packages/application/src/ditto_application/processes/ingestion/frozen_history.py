@@ -44,8 +44,8 @@ from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_status import (
     effective_list_bound,
     stock_execution_bars,
+    stock_halt_placeholder,
     stock_quote_history,
-    zero_stock_print,
 )
 from ditto_data.services.market_types import AdjType
 from ditto_data.services.suspension_valuation import research_suspension_factors
@@ -1259,11 +1259,7 @@ class FrozenHistoryProvider:
                     allow_empty=True,
                 )
                 if isinstance(quotes, pl.LazyFrame) or quotes.height:
-                    anchors = (
-                        quotes.sort("trade_date").group_by("source_ticker").tail(1)
-                    )
-                    if isinstance(anchors, pl.LazyFrame):
-                        anchors = anchors.collect()
+                    anchors = self._last_anchor_quotes(quotes.lazy(), first, end, tag)
                     self._append_stock_daily_anchors(anchors)
                     found = set(anchors["source_ticker"])
                     scope = {
@@ -1277,6 +1273,41 @@ class FrozenHistoryProvider:
             if first == earliest:
                 break
             span *= 2
+
+    def _last_anchor_quotes(
+        self, quotes: pl.LazyFrame, start: str, end: str, tag: str
+    ) -> pl.DataFrame:
+        """Verify trailing pre-window placeholders before using an older trade."""
+        ordered = quotes.sort("trade_date")
+        latest = ordered.group_by("source_ticker").tail(1).collect()
+        placeholder = stock_halt_placeholder(quotes)
+        if placeholder is None:
+            return latest
+        tickers = latest.filter(placeholder)["source_ticker"].to_list()
+        if not tickers:
+            return latest
+        scope = {ticker: self._ticker_ids[ticker] for ticker in tickers}
+        status = self._freeze_dataset(
+            "stock_status", scope, start=start, end=end, spill_tag=tag, allow_empty=True
+        )
+        if not status.collect_schema():
+            raise AppBuilderError(f"unconfirmed suspension anchor: {tickers}")
+        try:
+            selected = stock_quote_history(ordered, status.lazy())
+            latest = (
+                selected.sort("trade_date").group_by("source_ticker").tail(1).collect()
+            )
+        except ValueError as exc:
+            raise AppBuilderError(str(exc)) from exc
+        unresolved = latest.filter(placeholder)
+        if unresolved.height:
+            raise AppBuilderError(
+                "unconfirmed suspension anchor: "
+                + str(
+                    unresolved.select("source_ticker", "trade_date").head(10).to_dicts()
+                )
+            )
+        return latest
 
     def _append_stock_daily_anchors(self, anchors: pl.DataFrame) -> None:
         """Append suspension anchor rows to the frozen stock_daily frame."""
@@ -1620,15 +1651,16 @@ class FrozenHistoryProvider:
             or "instrument_id" not in names
         ):
             return frame
-        if dataset == "stock_daily" and self.roster:
-            # A zero print on the primary code can hide a real old-code quote.
-            # The normal status check still decides whether zero prints may be removed.
+        preference: list[pl.Expr] = []
+        if dataset == "stock_daily":
+            # Keep a real alias trade ahead of either code's no-trade placeholder.
             quotes = frame.lazy()
-            zero_print = zero_stock_print(quotes)
-            self._reject_post_exit_quotes(
-                quotes.filter(~zero_print) if zero_print is not None else quotes,
-                asset_class="stock",
-            )
+            placeholder = stock_halt_placeholder(quotes)
+            if placeholder is not None:
+                preference.append(placeholder)
+                quotes = quotes.filter(~placeholder)
+            if self.roster:
+                self._reject_post_exit_quotes(quotes, asset_class="stock")
         # 对抗轴 F2：偏好序=primary 现码 > 成员码 > 别名旧码——起点早于
         # 迁码日时成员解析为旧码，去重仍须保留现码行。
         rank = (
@@ -1638,7 +1670,7 @@ class FrozenHistoryProvider:
             .then(pl.lit(1))
             .otherwise(pl.lit(2))
         )
-        return frame.sort("instrument_id", "trade_date", rank).unique(
+        return frame.sort("instrument_id", "trade_date", *preference, rank).unique(
             subset=["instrument_id", "trade_date"],
             keep="first",
             maintain_order=True,

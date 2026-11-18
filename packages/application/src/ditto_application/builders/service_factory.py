@@ -723,6 +723,13 @@ class BacktestRuntimeBuilder:
         restricted = bound.manifest.inputs.scope_key.startswith(
             RESTRICTED_VALUATION_PREFIX
         )
+        # Standalone reports carry the same qualified input limitations as the run.
+        historical.sample_pool["description"] = " ".join(
+            (
+                str(historical.sample_pool.get("description") or ""),
+                *bound.manifest.inputs.limitations,
+            )
+        ).strip()
         evidence: dict[str, object] = {
             "purpose": "historical_reconstruction"
             if config.historical_reconstruction

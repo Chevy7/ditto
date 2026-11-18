@@ -79,10 +79,17 @@ def test_suspended_day_without_bar_valuates_from_prior_close() -> None:
     assert suspended["valuation_date"].to_list() == [d0]
 
 
+@pytest.mark.parametrize(("close", "extreme"), [(0.0, 0.0), (8.0, 0.0), (8.0, 8.0)])
 @pytest.mark.parametrize("prior", [False, True])
-def test_confirmed_suspension_zero_print_requires_a_real_prior_quote(prior):
+def test_confirmed_suspension_print_requires_a_real_prior_quote(prior, close, extreme):
     d0, d1 = date(2026, 1, 15), date(2026, 1, 16)
-    placeholder = _bars([(1, d1, 0.0)]).with_columns(pl.lit(0.0).alias("volume"))
+    placeholder = _bars([(1, d1, 0.0)]).with_columns(
+        pl.lit(0.0).alias("volume"),
+        pl.lit(close).alias("close"),
+        pl.lit(close).alias("pre_close"),
+        pl.lit(extreme).alias("high"),
+        pl.lit(extreme).alias("low"),
+    )
     bars = pl.concat([_bars([(1, d0, 10.0)]), placeholder]) if prior else placeholder
     status = _status([(1, d0, False, ""), (1, d1, True, "")])
     if not prior:
@@ -95,10 +102,17 @@ def test_confirmed_suspension_zero_print_requires_a_real_prior_quote(prior):
     assert result["valuation_date"].to_list() == [d0, d0]
 
 
-@pytest.mark.parametrize("unproved", ["active", "missing", "lineage", "volume", "high"])
+@pytest.mark.parametrize(
+    "unproved",
+    ["active", "missing", "lineage", "volume", "amount", "high", "pre_close", "open"],
+)
 def test_zero_print_is_not_dropped_without_complete_suspension_evidence(unproved):
     day = date(2026, 1, 16)
-    bars = _bars([(1, day, 0.0)]).with_columns(pl.lit(0.0).alias("volume"))
+    bars = _bars([(1, day, 0.0)]).with_columns(
+        pl.lit(0.0).alias("volume"),
+        pl.lit(8.0).alias("close"),
+        pl.lit(8.0).alias("pre_close"),
+    )
     status = _status([(1, day, unproved != "active", "")])
     if unproved == "missing":
         status = status.clear()
@@ -106,7 +120,7 @@ def test_zero_print_is_not_dropped_without_complete_suspension_evidence(unproved
         status = status.with_columns(
             pl.lit(None, dtype=pl.String).alias("source_snapshot_id")
         )
-    elif unproved in {"volume", "high"}:
+    elif unproved in {"volume", "amount", "high", "pre_close", "open"}:
         bars = bars.with_columns(pl.lit(1.0).alias(unproved))
     assert stock_quote_history(bars.lazy(), status.lazy()).collect().equals(bars)
 

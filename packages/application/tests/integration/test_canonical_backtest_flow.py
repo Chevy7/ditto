@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import MagicMock
 
+import orjson
 import polars as pl
 import pytest
 from ditto_application.artifact_evidence import ArtifactFileLayout
@@ -477,6 +478,18 @@ def _assert_bad_execution_preserves_current(
     assert canonical.bind(scope_key="cn_stock").version_id == version_id
 
 
+def _assert_saved_input_evidence(root, run_id, artifacts, canonical, version_id):
+    evidence = artifacts.get_artifact(f"{run_id}:historical_inputs")
+    assert evidence is not None
+    assert evidence.metadata["data_version_id"] == version_id
+    saved = orjson.loads((root / run_id / run_id / "backtest_report.json").read_bytes())
+    label = " ".join(saved["usage_context"]["limitations"])
+    assert all(
+        limitation in label
+        for limitation in canonical.bind(version_id).manifest.inputs.limitations
+    )
+
+
 def _assert_public_replay_keeps_version(
     pool, root, metadata, strategy_builder, canonical, artifacts, version_id
 ):
@@ -682,9 +695,9 @@ def test_publication_real_trades_and_restart(
             reports.append(service.run())
             if run_id == "first":
                 _publish_corrected_prices(canonical, version_id)
-            evidence = artifacts.get_artifact(f"{run_id}:historical_inputs")
-            assert evidence is not None
-            assert evidence.metadata["data_version_id"] == version_id
+            _assert_saved_input_evidence(
+                tmp_path, run_id, artifacts, canonical, version_id
+            )
             assert runtime.brokerage.get_account().positions
             assert runtime.brokerage.get_account().cash.available < 100_000
         assert reports[0].fill_log
