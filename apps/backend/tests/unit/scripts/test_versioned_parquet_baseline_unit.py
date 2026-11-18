@@ -109,3 +109,47 @@ def test_worker_rejects_changed_measurement_code(tmp_path):
                 "manifest_sha256": digest(manifest.read_bytes()),
             },
         )
+
+
+def test_duckdb_audit_reads_verified_copies_and_detects_object_replacement(
+    tmp_path, monkeypatch
+):
+    import shutil
+    import subprocess
+
+    from ditto_data.services.canonical_data import CanonicalDataService
+    from packages.application.tests.published_materialization_support import (
+        publish_market_inputs,
+    )
+    from scripts.evidence.check_duckdb_parquet import check
+
+    if shutil.which("duckdb") is None:
+        pytest.skip("standalone DuckDB CLI unavailable")
+    service = CanonicalDataService(tmp_path / "canonical")
+    bars = pl.DataFrame(
+        {
+            "trade_date": [date(2025, 12, 31), date(2026, 1, 2)],
+            "instrument_id": [2**53 + 1, 2**53 + 1],
+            "close": [10.0, 11.0],
+        }
+    )
+    version = publish_market_inputs(service, {"stock_daily": bars})
+    bound = service.bind(version)
+    source = (
+        service.root
+        / "objects"
+        / (bound.manifest.datasets["stock_daily"].files[0].sha256 + ".parquet")
+    )
+    execute = subprocess.check_output
+
+    def replace_after_verification(command, **options):
+        assert str(service.root) not in command[-1]
+        if "-json" in command:
+            pl.read_parquet(source).with_columns(
+                pl.lit(999.0).alias("close")
+            ).write_parquet(source)
+        return execute(command, **options)
+
+    monkeypatch.setattr(subprocess, "check_output", replace_after_verification)
+    with pytest.raises(ValueError, match="object checksum mismatch"):
+        check(service.root, version)

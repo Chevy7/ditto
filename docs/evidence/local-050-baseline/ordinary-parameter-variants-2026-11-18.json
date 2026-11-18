@@ -1,0 +1,339 @@
+{
+  "version": "be38ef5183492fa5fb5e83c87fe53b43051af2e41028017146a079fba364614c",
+  "code": "a2f94ac6cdd23b68f826cd4ac5d61b2a3c729b51",
+  "environment": "baa96e18f5276fab76d0fa95114b81ad414c18932448007f4b948a2480dc9a16",
+  "objects": [
+    "3d1eace32aea2e6a6d4960d8e35a9facfaba99bd7f44d11ebc6410428a3e83f1.parquet",
+    "3fc11826b381e0b95c7b42606b6604db06af06b0dc9da800dbeed6448975f8a1.parquet",
+    "3fd0add35dd06524dbfbbada232ec20dda989485257dc2542d0d975c1bfa3a69.parquet",
+    "49d75d17cc473ad01cda3bc2ddf210e3262243b073f955e23d666c37726645ed.parquet",
+    "685427f5abe039259f88e277caf19a10b769baca281add15cd7903d342f1ebd9.parquet",
+    "71fac25b4f925eabda53d4f278e5abcc6b984668c6819d0c1ce3637968da65b7.parquet",
+    "7a25d983f41ac6be2c0dc46482294b10d0be19894ca6720334af7f6c0532dee9.parquet",
+    "fdd45a684ed12c240dc4ce0afd99e5388ee430ea9aa989014f5c2171b821fdbd.parquet"
+  ],
+  "source_payload_reads": 0,
+  "preparations": 0,
+  "runs": [
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 100000,
+        "participation_rate": 0.0001
+      },
+      "seconds": 0.2496230830438435,
+      "fills": 11,
+      "days": 15,
+      "nav": 102017.84959932501,
+      "result_sha256": "777bc29148e12c99d823e070075f51b2ae0dd9755d7bde363e90f5ab407f0ad9"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 100000,
+        "participation_rate": 0.0005
+      },
+      "seconds": 0.2247355419676751,
+      "fills": 11,
+      "days": 15,
+      "nav": 102017.84959932501,
+      "result_sha256": "777bc29148e12c99d823e070075f51b2ae0dd9755d7bde363e90f5ab407f0ad9"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 100000,
+        "participation_rate": 0.001
+      },
+      "seconds": 0.2269780409988016,
+      "fills": 11,
+      "days": 15,
+      "nav": 102017.84959932501,
+      "result_sha256": "777bc29148e12c99d823e070075f51b2ae0dd9755d7bde363e90f5ab407f0ad9"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 100000,
+        "participation_rate": 0.01
+      },
+      "seconds": 0.23158937506377697,
+      "fills": 11,
+      "days": 15,
+      "nav": 102017.84959932501,
+      "result_sha256": "777bc29148e12c99d823e070075f51b2ae0dd9755d7bde363e90f5ab407f0ad9"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 100000,
+        "participation_rate": 0.05
+      },
+      "seconds": 0.22491654218174517,
+      "fills": 11,
+      "days": 15,
+      "nav": 102017.84959932501,
+      "result_sha256": "777bc29148e12c99d823e070075f51b2ae0dd9755d7bde363e90f5ab407f0ad9"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 250000,
+        "participation_rate": 0.0001
+      },
+      "seconds": 0.2395544999744743,
+      "fills": 15,
+      "days": 15,
+      "nav": 255322.23560876003,
+      "result_sha256": "4993ae1604edf813e6b83abc11923dc66f974c8e3a7d7bb59f622941006933c0"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 250000,
+        "participation_rate": 0.0005
+      },
+      "seconds": 0.2275551250204444,
+      "fills": 15,
+      "days": 15,
+      "nav": 255322.23560876003,
+      "result_sha256": "4993ae1604edf813e6b83abc11923dc66f974c8e3a7d7bb59f622941006933c0"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 250000,
+        "participation_rate": 0.001
+      },
+      "seconds": 0.22550016711466014,
+      "fills": 15,
+      "days": 15,
+      "nav": 255322.23560876003,
+      "result_sha256": "4993ae1604edf813e6b83abc11923dc66f974c8e3a7d7bb59f622941006933c0"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 250000,
+        "participation_rate": 0.01
+      },
+      "seconds": 0.23854845808818936,
+      "fills": 15,
+      "days": 15,
+      "nav": 255322.23560876003,
+      "result_sha256": "4993ae1604edf813e6b83abc11923dc66f974c8e3a7d7bb59f622941006933c0"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 250000,
+        "participation_rate": 0.05
+      },
+      "seconds": 0.22597208293154836,
+      "fills": 15,
+      "days": 15,
+      "nav": 255322.23560876003,
+      "result_sha256": "4993ae1604edf813e6b83abc11923dc66f974c8e3a7d7bb59f622941006933c0"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 500000,
+        "participation_rate": 0.0001
+      },
+      "seconds": 0.23359779105521739,
+      "fills": 38,
+      "days": 15,
+      "nav": 510758.7587377649,
+      "result_sha256": "20389f28b4f9a2a6774536e44a110b726339a8d9ff956d2f99d8f381c4174b05"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 500000,
+        "participation_rate": 0.0005
+      },
+      "seconds": 0.24446383398026228,
+      "fills": 37,
+      "days": 15,
+      "nav": 510723.851599045,
+      "result_sha256": "46030c16bfcb6d2ce3ba22f4d01250c602348d493087468cc84be3334d14c5c9"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 500000,
+        "participation_rate": 0.001
+      },
+      "seconds": 0.24675891711376607,
+      "fills": 37,
+      "days": 15,
+      "nav": 510723.851599045,
+      "result_sha256": "46030c16bfcb6d2ce3ba22f4d01250c602348d493087468cc84be3334d14c5c9"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 500000,
+        "participation_rate": 0.01
+      },
+      "seconds": 0.2347810419742018,
+      "fills": 37,
+      "days": 15,
+      "nav": 510723.851599045,
+      "result_sha256": "46030c16bfcb6d2ce3ba22f4d01250c602348d493087468cc84be3334d14c5c9"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 500000,
+        "participation_rate": 0.05
+      },
+      "seconds": 0.24187079118564725,
+      "fills": 37,
+      "days": 15,
+      "nav": 510723.851599045,
+      "result_sha256": "46030c16bfcb6d2ce3ba22f4d01250c602348d493087468cc84be3334d14c5c9"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 1000000,
+        "participation_rate": 0.0001
+      },
+      "seconds": 0.24370479118078947,
+      "fills": 61,
+      "days": 15,
+      "nav": 1021397.8479792147,
+      "result_sha256": "1c187176b850a4ae4e6b5572f8db627d633eeccd576292c8cd72b3ec77d61e32"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 1000000,
+        "participation_rate": 0.0005
+      },
+      "seconds": 0.24299658392556012,
+      "fills": 55,
+      "days": 15,
+      "nav": 1021532.4860834598,
+      "result_sha256": "a8b98111842fb7f250b38893d7973a147b9be6bf3858f905a78dd93b4f888925"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 1000000,
+        "participation_rate": 0.001
+      },
+      "seconds": 0.24857362499460578,
+      "fills": 55,
+      "days": 15,
+      "nav": 1021532.4860834598,
+      "result_sha256": "a8b98111842fb7f250b38893d7973a147b9be6bf3858f905a78dd93b4f888925"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 1000000,
+        "participation_rate": 0.01
+      },
+      "seconds": 0.23811554186977446,
+      "fills": 55,
+      "days": 15,
+      "nav": 1021532.4860834598,
+      "result_sha256": "a8b98111842fb7f250b38893d7973a147b9be6bf3858f905a78dd93b4f888925"
+    },
+    {
+      "request": {
+        "strategy_id": "ordinary_stock_acceptance",
+        "strategy_version": "1",
+        "historical_reconstruction": true,
+        "start_date": "2014-10-13",
+        "end_date": "2014-10-31",
+        "initial_cash": 1000000,
+        "participation_rate": 0.05
+      },
+      "seconds": 0.24878208292648196,
+      "fills": 55,
+      "days": 15,
+      "nav": 1021532.4860834598,
+      "result_sha256": "a8b98111842fb7f250b38893d7973a147b9be6bf3858f905a78dd93b4f888925"
+    }
+  ]
+}
