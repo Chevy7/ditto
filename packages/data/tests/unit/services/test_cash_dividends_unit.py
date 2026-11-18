@@ -1165,3 +1165,46 @@ def test_drop_ruling_swallowing_distinct_events_fails_loud():
     assert (
         apply_dividend_distribution_rulings(twin_announcements, (ruling,)).height == 0
     )
+
+
+def test_reorganization_excludes_only_the_disclosed_nonholder_shares():
+    from ditto_data.services.cash_dividends import reviewed_nonholder_distributions
+
+    ruling = next(
+        r for r in reviewed_nonholder_distributions() if r.source_ticker == "000982.SZ"
+    )
+    day = date(2019, 12, 25)
+    frame = pl.DataFrame(
+        {
+            "tag": ["restructuring", "cash", "other ratio", "other record", "bonus"],
+            "source_ticker": ["000982.SZ"] * 5,
+            "div_proc": ["实施"] * 5,
+            "record_date": [date(2019, 12, 24)] * 3
+            + [date(2019, 12, 23), date(2019, 12, 24)],
+            "ex_dividend_date": [day] * 5,
+            "share_listing_date": [day] * 5,
+            "pay_date": [None] * 5,
+            "taxable_share_income": [None] * 5,
+            "knowledge_date": [date(2019, 11, 14)] * 5,
+            "implementation_date": [date(2019, 12, 19)] * 5,
+            "stock_dividend_ratio": [1.361, 1.361, 0.2, 1.361, 1.361],
+            "capitalization_ratio": [1.361, 1.361, 0.2, 1.361, 0.0],
+            "bonus_ratio": [0.0] * 4 + [1.361],
+            "gross_dividend_per_share": [None, 0.5, None, None, None],
+        }
+    )
+    historical = apply_dividend_amount_rulings(frame, (ruling,), end="2019-12-18")
+    assert historical.height == 5
+    actual = apply_dividend_amount_rulings(frame, (ruling,), end="2019-12-24")
+    assert actual["tag"].to_list() == ["cash", "other ratio", "other record", "bonus"]
+    terms = ruling.nonholder_distribution
+    assert terms
+    forged = ruling.model_copy(
+        update={
+            "nonholder_distribution": terms.model_copy(
+                update={"notice_sha256": "0" * 64}
+            )
+        }
+    )
+    with pytest.raises(ValueError, match="notice missing or checksum mismatch"):
+        apply_dividend_amount_rulings(frame, (forged,), end="2019-12-24")

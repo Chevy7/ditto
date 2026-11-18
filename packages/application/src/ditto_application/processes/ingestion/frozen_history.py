@@ -45,6 +45,7 @@ from ditto_data.services.cash_dividends import (
     apply_dividend_distribution_rulings,
     cash_adjusted_suspension_marks,
     implemented_cash_dividends,
+    reviewed_nonholder_distributions,
 )
 from ditto_data.services.issuer_suspensions import (
     issuer_quote_conflicts,
@@ -316,9 +317,12 @@ class FrozenHistoryProvider:
         self._dividend_rulings = dividend_rulings
         self._dividend_amount_rulings = tuple(
             ruling
-            for ruling in dividend_amount_rulings
-            if ruling.suspension_reference is None
-            or ruling.suspension_reference.observed_at <= frozen_at
+            for ruling in (
+                *dividend_amount_rulings,
+                *reviewed_nonholder_distributions(),
+            )
+            if ruling.issuer_notice is None
+            or ruling.issuer_notice.observed_at <= frozen_at
         )
         self.members: tuple[str, ...] = ()
         self.sample_pool: dict[str, JsonValue] = {}
@@ -395,10 +399,14 @@ class FrozenHistoryProvider:
                 (snapshot.dataset_id, snapshot.source), []
             ).append(snapshot)
         self._completed_ids = self._reader.completed_ids(inventory, self.frozen_at)
+        scope_tickers = {str(row["source_ticker"]) for row in self.roster} | {
+            ticker for _, ticker, _, _ in self.disclosure_code_periods
+        }
         visible_references = sorted(
-            ref.source_snapshot_id
+            ruling.model_dump_json()
             for ruling in self._dividend_amount_rulings
-            if (ref := ruling.suspension_reference) is not None
+            if ruling.issuer_notice is not None
+            and (not scope_tickers or ruling.source_ticker in scope_tickers)
         )
         self._preparation_identity = hashlib.sha256(
             orjson.dumps(
@@ -2661,7 +2669,7 @@ class FrozenHistoryProvider:
     ) -> None:
         known = {row["snapshot_id"] for row in self.sources}
         for ruling in self._dividend_amount_rulings:
-            ref = ruling.suspension_reference
+            ref = ruling.issuer_notice
             if (
                 ref
                 and ruling.source_ticker in scope
@@ -2674,6 +2682,18 @@ class FrozenHistoryProvider:
                         "snapshot_id": ref.source_snapshot_id,
                         "source": "cninfo:issuer-disclosure",
                         "dataset": "dividend",
+                        "source_ticker": ruling.source_ticker,
+                        "ex_date": ruling.ex_date.isoformat(),
+                        **(
+                            {
+                                "treatment": "nonholder_capital_increase",
+                                "record_date": terms.record_date.isoformat(),
+                                "provider_share_ratio": terms.provider_share_ratio,
+                                "ordinary_holder_share_ratio": 0.0,
+                            }
+                            if (terms := ruling.nonholder_distribution)
+                            else {}
+                        ),
                         "checksum": ref.notice_sha256,
                         "notice_url": str(ref.notice_url),
                         "knowledge_date": ref.notice_date.isoformat(),

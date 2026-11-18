@@ -1,0 +1,392 @@
+[
+  {
+    "source_ticker": "000410.SZ",
+    "ex_date": "2019-12-23",
+    "basis": "关于公司重整计划资本公积金转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2019-12-17",
+      "observed_at": "2026-11-18T19:03:22.615869+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2019-12-17/1207169746.PDF",
+      "notice_sha256": "0daf9861e6add79a9a6f70c4d2e5b6437d9ef2b8e37a4bb0c280ca4fe1791b9b",
+      "record_date": "2019-12-20",
+      "provider_share_ratio": 1.2
+    }
+  },
+  {
+    "source_ticker": "000523.SZ",
+    "ex_date": "2021-12-09",
+    "basis": "关于重整计划中资本公积转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2021-12-03",
+      "observed_at": "2026-11-18T19:03:23.068839+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2021-12-03/1211779449.PDF",
+      "notice_sha256": "de3a3a3b4045eaeb02ffdad39f9630d4a309c036f304e623400d2824fadcf11a",
+      "record_date": "2021-12-08",
+      "provider_share_ratio": 1.569
+    }
+  },
+  {
+    "source_ticker": "000595.SZ",
+    "ex_date": "2020-11-30",
+    "basis": "关于重整计划中资本公积金转增股票事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2020-11-25",
+      "observed_at": "2026-11-18T19:03:23.429347+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2020-11-25/1208793565.PDF",
+      "notice_sha256": "73b3cefa5dddc2726541cb261cfc5f0395f9cd4ec5a705c6efad49aba236271d",
+      "record_date": "2020-11-27",
+      "provider_share_ratio": 0.503
+    }
+  },
+  {
+    "source_ticker": "000620.SZ",
+    "ex_date": "2023-12-26",
+    "basis": "关于重整计划资本公积金转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2023-12-20",
+      "observed_at": "2026-11-18T19:03:24.172652+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2023-12-20/1218666665.PDF",
+      "notice_sha256": "79071f4c86efba94ccadf46c46c4ad0cab7417b6ae6adc409b294717ba04b68d",
+      "record_date": "2023-12-25",
+      "provider_share_ratio": 2.09582
+    }
+  },
+  {
+    "source_ticker": "000656.SZ",
+    "ex_date": "2025-09-12",
+    "basis": "关于重整计划资本公积金转增股本事项实施暨风险提示的公告",
+    "nonholder_distribution": {
+      "notice_date": "2025-09-09",
+      "observed_at": "2026-11-18T19:03:24.563815+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2025-09-09/1224645547.PDF",
+      "notice_sha256": "5321bf10d2c213a64874cc23159a3f4f5a5a8de3511c2114088deb7d3ea9c052",
+      "record_date": "2025-09-11",
+      "provider_share_ratio": 1.0
+    }
+  },
+  {
+    "source_ticker": "000711.SZ",
+    "ex_date": "2023-12-18",
+    "basis": "关于重整计划中资本公积转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2023-12-12",
+      "observed_at": "2026-11-18T19:03:24.975966+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2023-12-12/1218581599.PDF",
+      "notice_sha256": "124bafbc7876220d7fed16d3ed9ff892f7d921ec44a72fd0e6d7d046a76c163a",
+      "record_date": "2023-12-15",
+      "provider_share_ratio": 1.790921
+    }
+  },
+  {
+    "source_ticker": "000792.SZ",
+    "ex_date": "2020-03-31",
+    "basis": "关于重整计划资本公积金转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2020-03-25",
+      "observed_at": "2026-11-18T19:03:25.768068+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2020-03-25/1207399015.PDF",
+      "notice_sha256": "005cc6c67fefea6582b1991ea0e711591e865574381748d0326ee5101f8b49a5",
+      "record_date": "2020-03-30",
+      "provider_share_ratio": 0.95
+    }
+  },
+  {
+    "source_ticker": "000980.SZ",
+    "ex_date": "2021-12-15",
+    "basis": "公司关于重整计划中资本公积金转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2021-12-09",
+      "observed_at": "2026-11-18T19:03:25.960534+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2021-12-09/1211847799.PDF",
+      "notice_sha256": "c2a398f063b2dd06a43ff938bffc9492ae31afae6cd30ebff6752254b1f8c8af",
+      "record_date": "2021-12-14",
+      "provider_share_ratio": 1.5
+    }
+  },
+  {
+    "source_ticker": "000982.SZ",
+    "ex_date": "2019-12-25",
+    "basis": "关于重整计划资本公积金转增股票事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2019-12-19",
+      "observed_at": "2026-11-18T19:03:38.290431+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2019-12-19/1207176341.PDF",
+      "notice_sha256": "3c1c9839c8cb57452f16e1d77d87db482752375a00c1e677624a2c4b79f58eed",
+      "record_date": "2019-12-24",
+      "provider_share_ratio": 1.361
+    }
+  },
+  {
+    "source_ticker": "002072.SZ",
+    "ex_date": "2021-12-24",
+    "basis": "关于重整计划中资本公积转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2021-12-18",
+      "observed_at": "2026-11-18T19:03:28.634515+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2021-12-18/1211946446.PDF",
+      "notice_sha256": "d6163cbae7c6784466b00751b33340bff1eb6c7809ee6dd078c157622879b356",
+      "record_date": "2021-12-23",
+      "provider_share_ratio": 1.08909
+    }
+  },
+  {
+    "source_ticker": "002086.SZ",
+    "ex_date": "2023-12-29",
+    "basis": "关于资本公积金转增股本实施后首个交易日开盘参考价调整事项的风险提示公告",
+    "nonholder_distribution": {
+      "notice_date": "2023-12-23",
+      "observed_at": "2026-11-18T19:03:28.904004+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2023-12-23/1218707071.PDF",
+      "notice_sha256": "20d7a229517e54d60ae618924650fc44a4e29cea2f63ef6bd88798ffdec3520b",
+      "record_date": "2023-12-28",
+      "provider_share_ratio": 1.59
+    }
+  },
+  {
+    "source_ticker": "002122.SZ",
+    "ex_date": "2022-12-22",
+    "basis": "关于重整计划中资本公积转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2022-12-16",
+      "observed_at": "2026-11-18T19:03:29.674992+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2022-12-16/1215367221.PDF",
+      "notice_sha256": "491679ef2875a347a6232a5316fdba351be86fc976899dd70285ec61e226151a",
+      "record_date": "2022-12-21",
+      "provider_share_ratio": 0.628
+    }
+  },
+  {
+    "source_ticker": "002157.SZ",
+    "ex_date": "2023-12-08",
+    "basis": "关于资本公积转增股本实施后首个交易日开盘参考价调整事项的风险提示公告",
+    "nonholder_distribution": {
+      "notice_date": "2023-12-02",
+      "observed_at": "2026-11-18T19:03:30.283200+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2023-12-02/1218498401.PDF",
+      "notice_sha256": "2b09202017f2fdc3913ecb385e8227ea631387ecf8a6a9f94f9bfe44ccaf1203",
+      "record_date": "2023-12-07",
+      "provider_share_ratio": 1.623
+    }
+  },
+  {
+    "source_ticker": "002175.SZ",
+    "ex_date": "2021-12-27",
+    "basis": "关于重整计划中资本公积转增股本实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2021-12-21",
+      "observed_at": "2026-11-18T19:03:30.341690+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2021-12-21/1211970924.PDF",
+      "notice_sha256": "af2ef05aa152c274e9b32cee6f07bf7bb56db63db2eba00d229503e8c10c220e",
+      "record_date": "2021-12-24",
+      "provider_share_ratio": 0.69384138
+    }
+  },
+  {
+    "source_ticker": "002210.SZ",
+    "ex_date": "2020-12-30",
+    "basis": "关于重整计划中资本公积转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2020-12-24",
+      "observed_at": "2026-11-18T19:03:30.854119+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2020-12-24/1208971425.PDF",
+      "notice_sha256": "ddb81b8f935141b237b4302e8ca0d2e34e5a53ba4d65c427d3c88ce37a8cfabc",
+      "record_date": "2020-12-29",
+      "provider_share_ratio": 0.61
+    }
+  },
+  {
+    "source_ticker": "002217.SZ",
+    "ex_date": "2024-12-31",
+    "basis": "关于重整计划资本公积金转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2024-12-25",
+      "observed_at": "2026-11-18T19:03:31.549144+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2024-12-25/1222130353.PDF",
+      "notice_sha256": "76f75e2a4cd072a2ce58dcf4461bc8869719b82c1e23f59ccf73fddfa33f6a88",
+      "record_date": "2024-12-30",
+      "provider_share_ratio": 1.4
+    }
+  },
+  {
+    "source_ticker": "002251.SZ",
+    "ex_date": "2024-08-02",
+    "basis": "关于重整计划资本公积金转增股本实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2024-07-30",
+      "observed_at": "2026-11-18T19:03:31.715482+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2024-07-30/1220746948.PDF",
+      "notice_sha256": "a379304c34453b6618a0382cee5c0483a7bbf129ea80ad9a564426ffd9fc96ee",
+      "record_date": "2024-08-01",
+      "provider_share_ratio": 2.2
+    }
+  },
+  {
+    "source_ticker": "002310.SZ",
+    "ex_date": "2024-12-30",
+    "basis": "关于重整计划资本公积金转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2024-12-24",
+      "observed_at": "2026-11-18T19:03:32.445952+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2024-12-24/1222115435.PDF",
+      "notice_sha256": "ea6874978316972753b98ffa9099e58cad879aac29d6d7d5bffa606f41f37d4f",
+      "record_date": "2024-12-27",
+      "provider_share_ratio": 1.234
+    }
+  },
+  {
+    "source_ticker": "002356.SZ",
+    "ex_date": "2022-01-04",
+    "basis": "关于重整计划中资本公积转增股本实施及涉及实施后首个交易日开盘参考价调整事项的风险提示公告",
+    "nonholder_distribution": {
+      "notice_date": "2021-12-29",
+      "observed_at": "2026-11-18T19:03:32.522807+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2021-12-29/1212056982.PDF",
+      "notice_sha256": "f76586e7d0cec3fae68ff517677842f0d9ffb8ade29e33e0bab3f2908a41101c",
+      "record_date": "2021-12-31",
+      "provider_share_ratio": 1.484
+    }
+  },
+  {
+    "source_ticker": "002366.SZ",
+    "ex_date": "2022-12-22",
+    "basis": "关于重整计划资本公积金转增股本实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2022-12-16",
+      "observed_at": "2026-11-18T19:03:33.755674+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2022-12-16/1215368236.PDF",
+      "notice_sha256": "a3221e82d28b910b8c5344b0c6f435806b0cbd3a6cfd9f14b3523db4e41f6772",
+      "record_date": "2022-12-21",
+      "provider_share_ratio": 1.4
+    }
+  },
+  {
+    "source_ticker": "002482.SZ",
+    "ex_date": "2023-12-20",
+    "basis": "关于重整计划资本公积转增股本实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2023-12-14",
+      "observed_at": "2026-11-18T19:03:35.007148+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2023-12-14/1218609774.PDF",
+      "notice_sha256": "eb87dfcdfa267e7697adb662551032899ab358838740fbe8d97f514a5cae9be2",
+      "record_date": "2023-12-19",
+      "provider_share_ratio": 1.44
+    }
+  },
+  {
+    "source_ticker": "002501.SZ",
+    "ex_date": "2020-12-31",
+    "basis": "关于重整计划中资本公积转增股本实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2020-12-29",
+      "observed_at": "2026-11-18T19:03:35.403303+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2020-12-29/1209008336.PDF",
+      "notice_sha256": "d2251e5944883bb1d3a4d9e95adc269697a9db360216511d4289d19ca5108800",
+      "record_date": "2020-12-30",
+      "provider_share_ratio": 1.9222061
+    }
+  },
+  {
+    "source_ticker": "002721.SZ",
+    "ex_date": "2023-11-17",
+    "basis": "关于重整计划资本公积金转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2023-11-13",
+      "observed_at": "2026-11-18T19:03:37.338927+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2023-11-13/1218307814.PDF",
+      "notice_sha256": "af3eb6eab5a409e336cfea35c1741aa4bc462a992fcf6170af7519403b693c11",
+      "record_date": "2023-11-16",
+      "provider_share_ratio": 1.8
+    }
+  },
+  {
+    "source_ticker": "002766.SZ",
+    "ex_date": "2022-01-04",
+    "basis": "关于重整计划中资本公积转增股本实施及实施后首个交易日开盘参考价调整事项的风险提示公告",
+    "nonholder_distribution": {
+      "notice_date": "2021-12-29",
+      "observed_at": "2026-11-18T19:03:37.409857+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2021-12-29/1212047463.PDF",
+      "notice_sha256": "0a342c7bfd3ad3cad2a14586a8a5b98d56ea71c0999f226945d3d70c18d5aca0",
+      "record_date": "2021-12-31",
+      "provider_share_ratio": 1.0
+    }
+  },
+  {
+    "source_ticker": "300071.SZ",
+    "ex_date": "2021-12-30",
+    "basis": "关于重整计划资本公积金转增股本实施及涉及实施后首个交易日开盘参考价调整事项的风险提示公告",
+    "nonholder_distribution": {
+      "notice_date": "2021-12-27",
+      "observed_at": "2026-11-18T19:03:33.239001+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2021-12-27/1212031481.PDF",
+      "notice_sha256": "bf5ac055f72769eb4460dddc3f03aa3a31faadbcd56e52fe5a52e853187408a1",
+      "record_date": "2021-12-29",
+      "provider_share_ratio": 0.38
+    }
+  },
+  {
+    "source_ticker": "300256.SZ",
+    "ex_date": "2022-08-31",
+    "basis": "关于重整计划资本公积金转增股本实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2022-08-25",
+      "observed_at": "2026-11-18T19:03:36.266789+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2022-08-25/1214388605.PDF",
+      "notice_sha256": "37eb13dff3475481a24cb786d6955745ab506b70057bdf6dc54f07317ec456c7",
+      "record_date": "2022-08-30",
+      "provider_share_ratio": 1.368
+    }
+  },
+  {
+    "source_ticker": "600117.SH",
+    "ex_date": "2023-12-01",
+    "basis": "西宁特殊钢股份有限公司关于资本公积金转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2023-11-27",
+      "observed_at": "2026-11-18T19:03:26.337763+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2023-11-27/1218448462.PDF",
+      "notice_sha256": "c333e41b4ef5b1f14a4d629473bb1b2adb3387452c053b3fd7b8d62b3af0006d",
+      "record_date": "2023-11-30",
+      "provider_share_ratio": 2.11459
+    }
+  },
+  {
+    "source_ticker": "600136.SH",
+    "ex_date": "2023-12-21",
+    "basis": "武汉当代明诚文化体育集团股份有限公司关于重整计划资本公积金转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2023-12-15",
+      "observed_at": "2026-11-18T19:03:26.575371+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2023-12-15/1218619538.PDF",
+      "notice_sha256": "d0056d61a7ffed59ede1000db493bee528e6c119b5cd3266993c21831ca91175",
+      "record_date": "2023-12-20",
+      "provider_share_ratio": 2.5
+    }
+  },
+  {
+    "source_ticker": "600759.SH",
+    "ex_date": "2023-12-25",
+    "basis": "洲际油气股份有限公司关于重整计划资本公积金转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2023-12-19",
+      "observed_at": "2026-11-18T19:03:27.771767+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2023-12-19/1218655204.PDF",
+      "notice_sha256": "df306307c1337dd60e58eb5cbaa2b41832f95046503966e6ddbe213d5f2bedde",
+      "record_date": "2023-12-22",
+      "provider_share_ratio": 0.833
+    }
+  },
+  {
+    "source_ticker": "603363.SH",
+    "ex_date": "2024-12-26",
+    "basis": "福建傲农生物科技集团股份有限公司关于重整计划资本公积金转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2024-12-20",
+      "observed_at": "2026-11-18T19:03:37.962810+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2024-12-20/1222077056.PDF",
+      "notice_sha256": "a5752cfc192e0919e16641c000592d68ac37efdca496d54229d4e3492fe26ced",
+      "record_date": "2024-12-25",
+      "provider_share_ratio": 2.0
+    }
+  }
+]

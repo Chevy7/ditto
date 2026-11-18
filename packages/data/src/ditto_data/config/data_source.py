@@ -79,18 +79,14 @@ class DividendDistributionRuling(BaseModel):
     basis: str
 
 
-class SuspendedStockReference(BaseModel):
-    """Issuer reference for a restructuring without shareholder rights."""
+class IssuerNotice(BaseModel):
+    """Dated original retained for one issuer ruling."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     notice_date: date
     observed_at: AwareDatetime
     notice_url: HttpUrl
     notice_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    anchor_date: date
-    anchor_close: float = Field(gt=0, allow_inf_nan=False)
-    prior_session: date
-    reference_close: float = Field(gt=0, allow_inf_nan=False)
 
     @property
     def source_snapshot_id(self) -> str:
@@ -100,6 +96,22 @@ class SuspendedStockReference(BaseModel):
     def verify_notice(self) -> None:
         """Authenticate the retained disclosure before applying its accounting terms."""
         verify_issuer_notice(self.notice_sha256)
+
+
+class SuspendedStockReference(IssuerNotice):
+    """Issuer reference for a restructuring without shareholder rights."""
+
+    anchor_date: date
+    anchor_close: float = Field(gt=0, allow_inf_nan=False)
+    prior_session: date
+    reference_close: float = Field(gt=0, allow_inf_nan=False)
+
+
+class NonholderDistribution(IssuerNotice):
+    """A capital increase distributed entirely to creditors or plan investors."""
+
+    record_date: date
+    provider_share_ratio: float = Field(gt=0, allow_inf_nan=False)
 
 
 class DividendAmountRuling(BaseModel):
@@ -132,10 +144,25 @@ class DividendAmountRuling(BaseModel):
     announcement_date: date | None = None
     # 证据引用（adj_factor 除权跳变反推、精度对差值、公告合并链等）。
     suspension_reference: SuspendedStockReference | None = None
+    nonholder_distribution: NonholderDistribution | None = None
     basis: str
+
+    @property
+    def issuer_notice(self) -> IssuerNotice | None:
+        """Original proving the ruling, including the local receipt cutoff."""
+        return self.nonholder_distribution or self.suspension_reference
 
     @model_validator(mode="after")
     def _overrides_require_kept_share_rows(self) -> "DividendAmountRuling":
+        exclusion = self.nonholder_distribution
+        if exclusion and (
+            self.keep
+            or self.suspension_reference
+            or not exclusion.notice_date < exclusion.record_date < self.ex_date
+        ):
+            raise ValueError(
+                "nonholder distribution requires a prior notice and exact record date"
+            )
         reference = self.suspension_reference
         if reference and (
             self.keep

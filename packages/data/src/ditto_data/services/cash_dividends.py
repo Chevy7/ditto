@@ -1,9 +1,12 @@
 """Select source-backed implemented cash distributions without guessing events."""
 
 from datetime import date
+from functools import cache
+from importlib.resources import files
 
 import polars as pl
 from ditto_platform.foundation import logger
+from pydantic import TypeAdapter
 
 from ditto_data.config.data_source import (
     DividendAmountRuling,
@@ -33,6 +36,49 @@ _FACT_CLAIM_COLUMNS = (
     "share_tax_basis",
     "dividend_yield",
 )
+
+
+@cache
+def reviewed_nonholder_distributions() -> tuple[DividendAmountRuling, ...]:
+    """Issuer originals are shared by every research profile."""
+    path = files("ditto_data.services").joinpath("nonholder_distributions.json")
+    return TypeAdapter(tuple[DividendAmountRuling, ...]).validate_json(
+        path.read_bytes()
+    )
+
+
+def _amount_ruling_anchor(ruling: DividendAmountRuling, frame: pl.DataFrame) -> pl.Expr:
+    event = (pl.col("source_ticker") == ruling.source_ticker) & (
+        pl.col("ex_dividend_date") == ruling.ex_date
+    )
+    terms = ruling.nonholder_distribution
+    if terms is None:
+        return event
+    required = {
+        "record_date",
+        "share_listing_date",
+        "implementation_date",
+        "gross_dividend_per_share",
+        "pay_date",
+        "taxable_share_income",
+        "stock_dividend_ratio",
+        "capitalization_ratio",
+        "bonus_ratio",
+    }
+    if not required.issubset(frame.columns):
+        return pl.lit(False)
+    return (
+        event
+        & (pl.col("record_date") == terms.record_date)
+        & (pl.col("share_listing_date") == ruling.ex_date)
+        & pl.col("implementation_date").is_between(terms.notice_date, terms.record_date)
+        & (pl.col("stock_dividend_ratio") == terms.provider_share_ratio)
+        & (pl.col("capitalization_ratio") == terms.provider_share_ratio)
+        & (pl.col("bonus_ratio").fill_null(0.0) == 0)
+        & (pl.col("gross_dividend_per_share").fill_null(0.0) == 0)
+        & pl.col("pay_date").is_null()
+        & (pl.col("taxable_share_income").fill_null(0.0) == 0)
+    )
 
 
 def _fact_free_stubs(frame: pl.DataFrame) -> pl.Expr:
@@ -303,6 +349,8 @@ def _ruled_variant_rows(
 ) -> pl.DataFrame:
     """Collapse each keep variant to its latest-announcement row (local-030)."""
     if not ruling.keep:
+        if ruling.nonholder_distribution:
+            ruling.nonholder_distribution.verify_notice()
         # 空 keep=裁定非应付事件（重整非持有人分配/净负腿），整组剔除。
         # shortcut: loguru 裸 logger 丢弃 kwargs，留证字段须 f-string 内联
         logger.info(
@@ -462,10 +510,7 @@ def apply_dividend_amount_rulings(
         if ruling.source_ticker in frame_tickers
         and (
             ruling.ex_date <= window_end
-            or (
-                ruling.suspension_reference
-                and ruling.suspension_reference.notice_date <= window_end
-            )
+            or (ruling.issuer_notice and ruling.issuer_notice.notice_date <= window_end)
         )
     ]
     skipped = len(rulings) - len(applicable)
@@ -483,11 +528,11 @@ def apply_dividend_amount_rulings(
     ungoverned = implemented.with_columns(pl.lit(False).alias("_amount_ruled"))
     kept: list[pl.DataFrame] = [others] if others.height else []
     for ruling in applicable:
-        anchor = (pl.col("source_ticker") == ruling.source_ticker) & (
-            pl.col("ex_dividend_date") == ruling.ex_date
-        )
+        anchor = _amount_ruling_anchor(ruling, ungoverned)
         group = ungoverned.filter(anchor)
-        if group.is_empty() and ruling.ex_date > window_end:
+        if group.is_empty() and (
+            ruling.ex_date > window_end or ruling.nonholder_distribution
+        ):
             continue
         if group.height == 0:
             raise ValueError(

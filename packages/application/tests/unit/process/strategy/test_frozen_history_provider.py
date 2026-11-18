@@ -2070,3 +2070,38 @@ def test_preparation_key_changes_when_the_second_issuer_document_becomes_visible
     assert recipe(before, "000001.SZ", 1000001) == recipe(
         received, "000001.SZ", 1000001
     )
+
+
+def test_nonholder_original_is_scoped_to_receipt_and_security():
+    from ditto_data.services.cash_dividends import reviewed_nonholder_distributions
+
+    rule = next(
+        r for r in reviewed_nonholder_distributions() if r.source_ticker == "000982.SZ"
+    )
+    terms = rule.nonholder_distribution
+    assert terms is not None
+    reader = MagicMock(spec=SnapshotReadService)
+    reader.list_snapshots.return_value = ()
+    reader.completed_ids.return_value = frozenset()
+
+    def receipt(at, ticker, iid):
+        provider = FrozenHistoryProvider(reader, frozen_at=at)
+        provider.roster = [{"source_ticker": ticker, "instrument_id": iid}]
+        key = provider.pin_preparation_sources("same source", MagicMock(), None)
+        provider._record_reference_notices(
+            {ticker: InstrumentId(iid)}, terms.record_date
+        )
+        return key, provider.sources
+
+    before = terms.observed_at - timedelta(microseconds=1)
+    old, absent = receipt(before, "000982.SZ", 1005684)
+    new, sources = receipt(terms.observed_at, "000982.SZ", 1005684)
+    assert old != new
+    assert not absent
+    assert [
+        (s["snapshot_id"], s["source_ticker"], s["ordinary_holder_share_ratio"])
+        for s in sources
+    ] == [(terms.source_snapshot_id, "000982.SZ", 0.0)]
+    assert receipt(before, "000001.SZ", 1000001) == receipt(
+        terms.observed_at, "000001.SZ", 1000001
+    )
