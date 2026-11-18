@@ -198,7 +198,8 @@ class TestDefaultMetadataScheduleAssignments:
             ("etf_daily", "trading_days"),
             ("calendar", "trading_days"),
             ("stock_basic", "trading_days"),
-            ("balance_sheet", "trading_days"),
+            ("balance_sheet", "natural_days"),
+            ("income_statement", "natural_days"),
             ("index_weight", "trading_days"),
         ],
     )
