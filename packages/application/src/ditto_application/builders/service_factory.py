@@ -1035,7 +1035,7 @@ class BacktestRuntimeBuilder:
                     runtime.compiled_expressions
                 ),
                 include_classification=_requires_classification(runtime),
-                ordinary_factor_precision=True,
+                ordinary_replay=True,
             )
         )
         historical_provider.freeze_cash_dividends(

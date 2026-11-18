@@ -266,7 +266,7 @@ class HistoryFreezeRequest:
     include_classification: bool = False
     alias_ticker_ids: dict[str, InstrumentId] | None = None
     primary_tickers: frozenset[str] | None = None
-    ordinary_factor_precision: bool = False
+    ordinary_replay: bool = False
 
 
 class FrozenHistoryProvider:
@@ -1001,11 +1001,9 @@ class FrozenHistoryProvider:
             f"{request.asset_class}_execution",
             "fund_adj" if request.asset_class == "etf" else "adj_factor",
         ]
-        datasets.extend(self._published_gap_datasets())
+        datasets.extend(self._published_event_datasets(request))
         if request.benchmark:
             datasets.append("index_daily")
-        if request.financial_datasets:
-            datasets.extend(request.financial_datasets)
         if request.include_classification:
             datasets.append("industry_mapping")
         for dataset in datasets:
@@ -1024,7 +1022,7 @@ class FrozenHistoryProvider:
                 ),
             )
 
-        self._load_ordinary_precision(request)
+        self._apply_ordinary_precision(request)
         execution = self._frames[f"{request.asset_class}_execution"]
         missing = {"limit_up", "limit_down", "is_suspended"} - set(
             execution.collect_schema().names()
@@ -1034,23 +1032,9 @@ class FrozenHistoryProvider:
                 f"published execution lacks {sorted(missing)}; prepare data first"
             )
 
-    def _load_ordinary_precision(self, request: HistoryFreezeRequest) -> None:
-        if not request.ordinary_factor_precision:
+    def _apply_ordinary_precision(self, request: HistoryFreezeRequest) -> None:
+        if "factor_precision_differences" not in self._frames:
             return
-        name = "factor_precision_differences"
-        if (
-            self._publication is None
-            or name not in self._publication[1].manifest.datasets
-        ):
-            return
-        self._frames[name] = self._load_publication(
-            name,
-            CanonicalRead(
-                start=date.fromisoformat(request.start),
-                end=date.fromisoformat(request.end),
-                instrument_ids=tuple(request.ticker_ids.values()),
-            ),
-        )
         resolved = self._frame_view("factor_precision_differences")
         window = resolved.filter(
             pl.col("trade_date")
@@ -1081,14 +1065,31 @@ class FrozenHistoryProvider:
             ]
         )
 
-    def _published_gap_datasets(self) -> tuple[str, ...]:
+    def _published_event_datasets(
+        self, request: HistoryFreezeRequest
+    ) -> tuple[str, ...]:
         if self._publication is None:
             return ()
-        return tuple(
+        datasets = self._publication[1].manifest.datasets
+        names = ["execution_gaps", "issuer_suspensions"]
+        if request.ordinary_replay:
+            names.append("factor_precision_differences")
+        start, end = date.fromisoformat(request.start), date.fromisoformat(request.end)
+        gaps = tuple(
             name
-            for name in ("execution_gaps", "issuer_suspensions")
-            if name in self._publication[1].manifest.datasets
+            for name in names
+            if name in datasets and datasets[name].files_for_window(start, end)
         )
+        # A published statement with only later disclosures supplies no as-of facts.
+        # An absent dataset still fails at the canonical read boundary.
+        financials = tuple(
+            name
+            for name in request.financial_datasets
+            if not request.ordinary_replay
+            or name not in datasets
+            or datasets[name].files_for_window(None, end)
+        )
+        return gaps + financials
 
     def announced_halts(self) -> pl.DataFrame | None:
         """Return the frozen decision-time halt evidence independently of valuation."""

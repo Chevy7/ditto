@@ -406,6 +406,30 @@ def test_gap_isolated_to_held_account_and_its_actual_decision_window(tmp_path, r
 def _assert_native_precision_evidence(canonical, bound, gap_day, reason):
     if not reason.startswith("precision"):
         return
+    # A narrow request predating every optional gap and precision partition is healthy.
+    provider = FrozenHistoryProvider.from_publication(canonical, bound)
+    provider.execution_required_from = "2014-10-13"
+    provider.freeze(
+        HistoryFreezeRequest(
+            ticker_ids={"000001.SZ": InstrumentId(1000001)},
+            asset_class="stock",
+            start="2014-10-13",
+            end="2014-10-14",
+            ordinary_replay=True,
+        )
+    )
+    assert provider.execution_gaps() is None
+    assert (
+        provider.get_bars(
+            BarQuery(
+                instruments=("000001.SZ",),
+                start="2014-10-13",
+                end="2014-10-14",
+                with_execution_state=True,
+            )
+        ).height
+        == 2
+    )
     evidence = canonical.read(bound, "factor_precision_differences")
     assert evidence.select(
         "trade_date", "prior_factor", "adj_factor", "close"

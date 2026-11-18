@@ -95,6 +95,59 @@ def test_prepared_history_restarts_without_source_reader(tmp_path, monkeypatch):
 
 
 @pytest.mark.pit
+def test_ordinary_financial_window_before_first_disclosure(tmp_path, monkeypatch):
+    snapshots, contents = history_support._stock_catalog()
+    prepared = history_support._freeze_stock_catalog(
+        snapshots, contents, scratch_root=tmp_path / "scratch", monkeypatch=monkeypatch
+    )
+    for name in ("income_statement", "balance_sheet"):
+        prepared._frames[name] = prepared._frame_view(name).with_columns(
+            pl.lit(date(2014, 10, 17)).alias("knowledge_date")
+        )
+    service = CanonicalDataService(tmp_path / "canonical")
+    query = BarQuery(
+        instruments=tuple(history_support._IDS),
+        start="2014-10-13",
+        end="2014-10-17",
+        with_execution_state=True,
+    )
+    version = service.publish(
+        *prepared.publication(
+            PublicationInputs(
+                source_observations=tuple(
+                    str(row["snapshot_id"]) for row in prepared.sources
+                ),
+                source_cutoff=prepared.frozen_at,
+                mapping_hash="1" * 64,
+                rules_hash="2" * 64,
+                code_hash="3" * 64,
+                environment_hash="4" * 64,
+                limitations=(),
+            ),
+            start=query.start,
+            end=query.end,
+            execution=prepared.get_bars(query),
+        )
+    )
+    provider = FrozenHistoryProvider.from_publication(service, service.bind(version))
+    provider.freeze(
+        HistoryFreezeRequest(
+            ticker_ids=history_support._IDS,
+            asset_class="stock",
+            start=query.start,
+            end="2014-10-14",
+            financial_datasets=("income_statement", "balance_sheet"),
+            ordinary_replay=True,
+        )
+    )
+    early = provider.financial_snapshot(
+        tuple(history_support._IDS.values()), date(2014, 10, 14)
+    )
+    assert early.height == len(history_support._IDS)
+    assert early["roe"].null_count() == early["eps"].null_count() == early.height
+
+
+@pytest.mark.pit
 def test_batched_financial_selection_respects_revision_and_entity_cutoffs(
     tmp_path, monkeypatch
 ):

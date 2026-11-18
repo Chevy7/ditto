@@ -92,6 +92,17 @@ class PublishedDataset(BaseModel):
     schema_fingerprint: str
     files: tuple[PublishedFile, ...] = Field(min_length=1)
 
+    def files_for_window(
+        self, start: date | None, end: date | None
+    ) -> tuple[PublishedFile, ...]:
+        """Return physical partitions intersecting an inclusive date window."""
+        return tuple(
+            part
+            for part in self.files
+            if (start is None or part.end >= start)
+            and (end is None or part.start <= end)
+        )
+
 
 class PublicationManifest(BaseModel):
     """The one complete dataset combination selected by a request."""
@@ -667,11 +678,7 @@ class CanonicalDataService:
                 self._cache.move_to_end(key)
                 return cached.clone()
         frames: list[pl.DataFrame] = []
-        for part in definition.files:
-            if (query.start is not None and part.end < query.start) or (
-                query.end is not None and part.start > query.end
-            ):
-                continue
+        for part in definition.files_for_window(query.start, query.end):
             scan = self._read_file(definition, part)
             frames.append(_project(scan, definition.date_column, query))
         if not frames:
