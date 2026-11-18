@@ -1254,3 +1254,39 @@ def test_reorganization_excludes_only_the_disclosed_nonholder_shares():
     )
     with pytest.raises(ValueError, match="notice missing or checksum mismatch"):
         apply_dividend_amount_rulings(frame, (forged,), end="2019-12-24")
+
+
+def test_nonholder_distribution_matches_the_disclosed_later_listing_only():
+    from ditto_data.services.cash_dividends import reviewed_nonholder_distributions
+
+    ruling = next(
+        r for r in reviewed_nonholder_distributions() if r.source_ticker == "600221.SH"
+    )
+    day = date(2021, 12, 6)
+    record = date(2021, 12, 3)
+    listing = date(2021, 12, 7)
+    frame = pl.DataFrame(
+        {
+            "source_ticker": ["600221.SH"] * 3,
+            "div_proc": ["实施"] * 3,
+            "record_date": [record] * 3,
+            "ex_dividend_date": [day] * 3,
+            "share_listing_date": [listing, day, listing],
+            "pay_date": [None, None, listing],
+            "taxable_share_income": [None] * 3,
+            "knowledge_date": [date(2021, 11, 30)] * 3,
+            "implementation_date": [date(2021, 11, 30)] * 3,
+            "stock_dividend_ratio": [1.0] * 3,
+            "capitalization_ratio": [1.0] * 3,
+            "bonus_ratio": [0.0] * 3,
+            "gross_dividend_per_share": [None, None, 0.5],
+            "dividend_per_share": [None] * 3,
+        }
+    )
+    actual = apply_dividend_amount_rulings(frame, (ruling,), end=str(record))
+    assert actual.sort("share_listing_date").select(
+        "share_listing_date", "stock_dividend_ratio", "gross_dividend_per_share"
+    ).rows() == [
+        (day, 1.0, None),
+        (listing, 0.0, 0.5),
+    ]

@@ -111,6 +111,8 @@ class NonholderDistribution(IssuerNotice):
     """A capital increase distributed entirely to creditors or plan investors."""
 
     record_date: date
+    # Raw provider row identity; restricted shares may only reach the administrator.
+    provider_listing_date: date
     provider_share_ratio: float = Field(gt=0, allow_inf_nan=False)
 
 
@@ -158,10 +160,15 @@ class DividendAmountRuling(BaseModel):
         if exclusion and (
             self.keep
             or self.suspension_reference
-            or not exclusion.notice_date < exclusion.record_date < self.ex_date
+            or not (
+                exclusion.notice_date
+                < exclusion.record_date
+                < self.ex_date
+                <= exclusion.provider_listing_date
+            )
         ):
             raise ValueError(
-                "nonholder distribution requires a prior notice and exact record date"
+                "nonholder notice, record, ex and listing dates must be ordered"
             )
         reference = self.suspension_reference
         if reference and (

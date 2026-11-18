@@ -72,7 +72,7 @@ def _amount_ruling_anchor(ruling: DividendAmountRuling, frame: pl.DataFrame) -> 
     return (
         event
         & (pl.col("record_date") == terms.record_date)
-        & (pl.col("share_listing_date") == ruling.ex_date)
+        & (pl.col("share_listing_date") == terms.provider_listing_date)
         & (pl.col("implementation_date") == terms.notice_date)
         & (pl.col("stock_dividend_ratio") == terms.provider_share_ratio)
         & (pl.col("capitalization_ratio") == terms.provider_share_ratio)

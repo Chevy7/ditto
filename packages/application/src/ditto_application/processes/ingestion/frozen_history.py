@@ -2713,6 +2713,9 @@ class FrozenHistoryProvider:
                                 "treatment": "nonholder_capital_increase",
                                 "record_date": terms.record_date.isoformat(),
                                 "provider_share_ratio": terms.provider_share_ratio,
+                                "provider_listing_date": str(
+                                    terms.provider_listing_date
+                                ),
                                 "ordinary_holder_share_ratio": 0.0,
                             }
                             if (terms := ruling.nonholder_distribution)
