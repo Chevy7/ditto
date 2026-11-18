@@ -350,3 +350,42 @@ def test_concurrent_materializations_keep_independent_returns(tmp_path, monkeypa
     part = bound.manifest.datasets["stock_daily"].files[-1]
     (tmp_path / "objects" / f"{part.sha256}.parquet").write_bytes(b"damaged")
     assert service.read(bound, "stock_daily", query)["close"].item() == 10
+
+
+def test_changed_year_only_reencodes_affected_parquet_and_matches_clean_build(
+    tmp_path, monkeypatch
+):
+    service = CanonicalDataService(tmp_path / "incremental")
+    inputs = _inputs()
+    first = service.publish({"bars": _dataset()}, inputs)
+    changed = {"bars": _dataset(11.0)}
+    clean = CanonicalDataService(tmp_path / "clean")
+    expected = clean.publish(changed, inputs)
+    writes = []
+    original = pl.DataFrame.write_parquet
+
+    def write(frame, *args, **kwargs):
+        writes.append(frame["trade_date"].dt.year().unique().item())
+        return original(frame, *args, **kwargs)
+
+    monkeypatch.setattr(pl.DataFrame, "write_parquet", write)
+    actual = service.publish(changed, inputs)
+    assert actual == expected
+    assert writes == [2026]
+    before = service.bind(first).manifest.datasets["bars"].files
+    after = service.bind(actual).manifest.datasets["bars"].files
+    assert before[0] == after[0]
+    assert before[1].sha256 != after[1].sha256
+    # Removing a whole year must drop it from the new manifest.
+    bars = _dataset(11.0)
+    shortened = replace(
+        bars, frame=bars.frame.filter(pl.col("trade_date").dt.year() == 2026)
+    )
+    writes.clear()
+    clipped = service.publish({"bars": shortened}, inputs)
+    assert writes == []
+    assert service.bind(clipped).manifest.datasets["bars"].files == (after[1],)
+    # A logical match cannot bless a damaged immutable object.
+    (service.root / "objects" / f"{after[1].sha256}.parquet").write_bytes(b"broken")
+    with pytest.raises(ValueError, match="integrity"):
+        service.publish({"bars": shortened}, inputs)

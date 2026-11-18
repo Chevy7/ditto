@@ -73,6 +73,7 @@ class PublishedFile(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     sha256: _Digest
+    normalized_sha256: _Digest | None = None
     size: int = Field(gt=0)
     rows: int = Field(gt=0)
     start: date
@@ -246,10 +247,20 @@ class CanonicalDataService:
             for name in ("objects", "versions", "staging"):
                 (self.root / name).mkdir(exist_ok=True)
             _sync_directory(self.root)
+            previous = self.current_for_preparation(inputs.scope_key)
+            reusable = (
+                previous.manifest.datasets
+                if previous is not None
+                and previous.manifest.inputs.code_hash == inputs.code_hash
+                and previous.manifest.inputs.environment_hash == inputs.environment_hash
+                else {}
+            )
             with TemporaryDirectory(dir=self.root / "staging") as directory:
                 staging = Path(directory)
                 published = {
-                    name: self._write_dataset(staging, name, datasets[name], inputs)
+                    name: self._write_dataset(
+                        staging, name, datasets[name], inputs, reusable.get(name)
+                    )
                     for name in sorted(datasets)
                 }
                 fingerprint = _digest(
@@ -295,6 +306,7 @@ class CanonicalDataService:
         name: str,
         dataset: CanonicalDataset,
         inputs: PublicationInputs,
+        previous: PublishedDataset | None,
     ) -> PublishedDataset:
         if re.fullmatch(r"[a-z][a-z0-9_]*", name) is None:
             raise ValueError(f"invalid canonical dataset: {name}")
@@ -327,9 +339,46 @@ class CanonicalDataService:
         ):
             raise ValueError(f"canonical {name} contains an unbound source snapshot")
         ordered = frame.sort(keys)
+        return PublishedDataset(
+            date_column=dataset.date_column,
+            key_columns=keys,
+            time_semantics=dataset.time_semantics,
+            schema_fingerprint=schema_fingerprint(ordered),
+            files=self._write_years(staging, ordered, dataset, previous),
+        )
+
+    def _write_years(
+        self,
+        staging: Path,
+        ordered: pl.DataFrame,
+        dataset: CanonicalDataset,
+        previous: PublishedDataset | None,
+    ) -> tuple[PublishedFile, ...]:
+        prior_files = (
+            {part.start.year: part for part in previous.files}
+            if previous is not None
+            and previous.schema_fingerprint == schema_fingerprint(ordered)
+            and previous.date_column == dataset.date_column
+            and previous.key_columns == dataset.key_columns
+            and previous.time_semantics == dataset.time_semantics
+            else {}
+        )
         files: list[PublishedFile] = []
         for year in sorted(ordered[dataset.date_column].dt.year().unique().to_list()):
-            part = ordered.filter(pl.col(dataset.date_column).dt.year() == year)
+            part = ordered.filter(
+                pl.col(dataset.date_column).dt.year() == year
+            ).rechunk()
+            # Hash ordered, typed IPC bytes before Parquet compression.
+            normalized = _digest(part.serialize())
+            prior = prior_files.get(year)
+            if (
+                previous is not None
+                and prior is not None
+                and normalized == prior.normalized_sha256
+            ):
+                self._read_file(previous, prior)
+                files.append(prior)
+                continue
             buffer = BytesIO()
             part.write_parquet(buffer, compression="zstd", statistics=True)
             payload = buffer.getvalue()
@@ -339,19 +388,14 @@ class CanonicalDataService:
             files.append(
                 PublishedFile(
                     sha256=digest,
+                    normalized_sha256=normalized,
                     size=len(payload),
                     rows=len(part),
                     start=cast(date, bounds.min()),
                     end=cast(date, bounds.max()),
                 )
             )
-        return PublishedDataset(
-            date_column=dataset.date_column,
-            key_columns=keys,
-            time_semantics=dataset.time_semantics,
-            schema_fingerprint=schema_fingerprint(ordered),
-            files=tuple(files),
-        )
+        return tuple(files)
 
     def _initialize_catalog(self) -> None:
         """Recover an interrupted first registration while holding the writer lock."""
@@ -408,6 +452,16 @@ class CanonicalDataService:
         for (reason,) in rows:
             if reason is not None:
                 raise ValueError(f"canonical version revoked: {reason}")
+
+    def current_for_preparation(self, scope_key: str) -> BoundPublication | None:
+        """Select an eligible current publication while holding the preparation lock."""
+        with self._reader() as connection:
+            row = connection.execute(
+                """SELECT v.id FROM current c JOIN versions v ON v.id=c.version_id
+                   WHERE c.scope_key=? AND v.revoked IS NULL""",
+                (scope_key,),
+            ).fetchone()
+        return self.bind(str(row[0]), scope_key=scope_key) if row else None
 
     def find_prepared(
         self, scope_key: str, preparation_hash: str
