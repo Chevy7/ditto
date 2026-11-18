@@ -1497,6 +1497,20 @@
         "observed_at": "2026-11-18T19:03:34.424014+00:00",
         "allocation": "Original holders other than the controlling shareholder participate only in the 2.5-per-ten tranche. The 10-per-ten tranche is not payable to those shareholders."
       }
-    ]
+    ],
+    "full_market_publication": {
+      "version": "e7e01e2195d589a02d980c8d7990333f46f2e62606051b84c3f68d42b7105d2d",
+      "code": "96c11f8d2d88682c2e03cbdb36838c2bba2eb890",
+      "seconds": 408.5345997919794,
+      "sampled_peak_bytes": 3585536192,
+      "duckdb": "v1.5.4 (Variegata) 08e34c447b",
+      "polars": "1.43.2",
+      "datasets": 14,
+      "partition_references": 162,
+      "rows": 67254877,
+      "compared_partition_edge_rows": 564427,
+      "traded_ex_dates": 42,
+      "remaining_gaps_for_reviewed_events": 0
+    }
   }
 }
