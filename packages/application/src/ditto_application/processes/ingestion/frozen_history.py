@@ -10,6 +10,7 @@ import time
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
+from itertools import batched
 from pathlib import Path
 from typing import Literal, Self, cast
 
@@ -2685,6 +2686,74 @@ class FrozenHistoryProvider:
                 ),
             )
             .drop("_issuer_source")
+        )
+
+    def recent_bars(self, query: BarQuery, lookback: int) -> pl.DataFrame:
+        """Keep the original decision-time adjustment and baseline for each tail."""
+        if not query.asof or query.adj != "qfq" or lookback < 1:
+            raise AppBuilderError(
+                "recent history requires a positive QFQ window and cutoff"
+            )
+        floor, end, cutoff = map(
+            date.fromisoformat, (query.start, query.end, query.asof)
+        )
+        remaining = list(query.instruments)
+        quotes = self._frame_view(f"{self._asset_class}_daily")
+        factors = self._frame_view(
+            "fund_adj" if self._asset_class == "etf" else "adj_factor"
+        )
+        pieces: list[pl.DataFrame] = []
+        span = max(10, lookback * 2)
+        while remaining:
+            first = max(floor, end - timedelta(days=span - 1))
+            if first == floor:
+                ready = remaining
+                remaining = []
+            else:
+                visible = (
+                    pl.col("trade_date").is_between(first, end)
+                    & (pl.col("knowledge_date") <= cutoff)
+                    & pl.col("instrument_id").is_in(
+                        [self._ticker_ids[t] for t in remaining]
+                    )
+                )
+                # A known factor at or before the first quote preserves every backward
+                # match. The latest visible baseline is then in this same interval.
+                anchors = (
+                    factors.filter(visible)
+                    .group_by("instrument_id")
+                    .agg(pl.col("trade_date").min().alias("first_factor"))
+                )
+                covered = set(
+                    quotes.filter(visible)
+                    .group_by("instrument_id")
+                    .agg(pl.len(), pl.col("trade_date").min().alias("first_quote"))
+                    .join(anchors, on="instrument_id")
+                    .filter(
+                        pl.col("len") >= lookback,
+                        pl.col("first_factor") <= pl.col("first_quote"),
+                    )
+                    .select("instrument_id")
+                    .collect()["instrument_id"]
+                )
+                ready = [t for t in remaining if self._ticker_ids[t] in covered]
+                remaining = [t for t in remaining if self._ticker_ids[t] not in covered]
+            # Sparse histories may extend to the original start. Bound the decoded
+            # price/factor join by securities, including at the widest interval.
+            size = max(1, 200_000 // max((end - first).days + 1, 1))
+            for group in batched(ready, size, strict=False):
+                frame = self.get_bars(
+                    replace(query, start=first.isoformat(), instruments=group)
+                )
+                pieces.append(
+                    frame.group_by("instrument_id", maintain_order=True).tail(lookback)
+                )
+                del frame
+            span *= 2
+        return (
+            pl.concat(pieces).sort("instrument_id", "trade_date")
+            if pieces
+            else self.get_bars(query).clear()
         )
 
     def get_bars(self, query: BarQuery) -> pl.DataFrame:

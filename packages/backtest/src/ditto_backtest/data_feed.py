@@ -61,6 +61,7 @@ class SnapshotProviders:
     requirements: FeedInputRequirements | None = None
     participation: pl.DataFrame | pl.LazyFrame | None = None
     execution: pl.LazyFrame | None = None
+    recent_bars: Callable[[BarQuery, int], pl.DataFrame] | None = None
 
 
 @dataclass(frozen=True)
@@ -649,6 +650,7 @@ class ProviderBackedDataFeed:
         self._validate_required_source_snapshot_lineage(view)
         month = date.fromisoformat(self._start_date).replace(day=1)
         end = date.fromisoformat(self._end_date)
+        observed = False
         while month <= end:
             after = (month + timedelta(days=32)).replace(day=1)
             wanted = expected.filter(
@@ -657,9 +659,12 @@ class ProviderBackedDataFeed:
                 )
             ).collect()
             frame = self._month_bars(month.isoformat())
+            observed |= not frame.is_empty()
             if not frame.is_empty() or not wanted.is_empty():
                 _validate_input_rows(frame, wanted)
             month = after
+        if not observed:
+            raise ValueError("missing backtest inputs: []")
 
     def _validate_required_source_snapshot_lineage(
         self, df: pl.DataFrame | pl.LazyFrame
@@ -878,19 +883,20 @@ class ProviderBackedDataFeed:
         返回按 (instrument_id, trade_date) 排序的 DataFrame。
         """
         if self._requirements is not None and lookback_days > 0:
-            tickers = tuple(
-                ticker for ticker, iid in self._id_map.items() if iid in instrument_ids
+            requested = set(instrument_ids)
+            query = BarQuery(
+                instruments=tuple(
+                    t for t, iid in self._id_map.items() if iid in requested
+                ),
+                start=self._start_date,
+                end=(date.fromisoformat(as_of_date) - timedelta(days=1)).isoformat(),
+                adj="qfq",
+                asof=as_of_date,
             )
-            df = self._provider.get_bars(
-                BarQuery(
-                    instruments=tickers,
-                    start=self._start_date,
-                    end=(
-                        date.fromisoformat(as_of_date) - timedelta(days=1)
-                    ).isoformat(),
-                    adj="qfq",
-                    asof=as_of_date,
-                )
+            df = (
+                self._snapshots.recent_bars(query, lookback_days)
+                if self._snapshots.recent_bars is not None
+                else self._provider.get_bars(query)
             )
             if not df.is_empty():
                 if "knowledge_date" not in df.columns:

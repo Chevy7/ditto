@@ -138,3 +138,13 @@ def test_actual_history_rejects_missing_lineage_after_preflight() -> None:
     )
     with pytest.raises(ValueError, match=r"history.*lineage"):
         feed.get_history([InstrumentId(2_000_001)], "2026-10-13", 2)
+
+
+@pytest.mark.parametrize("monthly", [True, False])
+def test_market_without_quotes_reports_empty_expected_scope(monthly: bool) -> None:
+    feed = _feed()
+    empty = feed._load_bars().clear()
+    feed._bars_df = empty
+    feed._execution = empty.lazy() if monthly else None
+    with pytest.raises(ValueError, match=r"missing backtest inputs: \[\]"):
+        feed._validate_market_window(empty.select("trade_date", "instrument_id").lazy())

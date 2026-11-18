@@ -1164,6 +1164,15 @@ def test_published_industry_reaches_real_neutralization(tmp_path, industry):
                 (ValueError, AppBuilderError), match=r"industry_mapping|classification"
             ):
                 runtime_builder.build_published_runtime(config=config)
+            record = artifacts.get_artifact("industry:historical_inputs")
+            assert record is not None
+            assert record.metadata["input_status"] == "blocked"
+            if industry == "future":
+                from pathlib import Path
+
+                rows = pl.read_parquet(Path(record.file_path) / "participation.parquet")
+                assert rows.height > 0
+                assert rows["execution_rule"].null_count() == 0
             return
         runtime = runtime_builder.build_published_runtime(config=config)
         iid = InstrumentId(1000001)

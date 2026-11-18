@@ -1759,3 +1759,50 @@ def test_stock_history_without_financial_evidence_fails_closed(evidence):
         AppBuilderError, match=r"missing retained (income_statement|balance_sheet)"
     ):
         _freeze_without_financial_evidence(evidence)
+
+
+@pytest.mark.pit
+def test_recent_history_matches_full_adjustment_with_sparse_and_late_factors():
+    provider, _, _ = _provider()
+    quote = provider._frame_view("etf_daily").limit(1).collect()
+    factor = provider._frame_view("fund_adj").limit(1).collect()
+    base = date(2014, 10, 1)
+
+    def rows(template, offsets, iid):
+        return pl.concat(
+            [
+                template.with_columns(
+                    pl.lit(int(iid), dtype=pl.Int64).alias("instrument_id"),
+                    pl.lit(base + timedelta(days=day)).alias("trade_date"),
+                    pl.lit(base + timedelta(days=known)).alias("knowledge_date"),
+                    pl.lit(f"{iid}-{day}-{known}").alias("source_snapshot_id"),
+                )
+                for day, known in offsets
+            ]
+        )
+
+    sparse = InstrumentId(int(_IID) + 1)
+    provider._ticker_ids["SPARSE"] = sparse
+    provider._frames["etf_daily"] = pl.concat(
+        [
+            rows(quote, [(2, 2), (26, 26), (27, 27), (28, 35)], _IID),
+            rows(quote, [(1, 1), (20, 20)], sparse),
+        ]
+    )
+    provider._frames["fund_adj"] = pl.concat(
+        [
+            rows(factor, [(2, 2), (25, 25), (28, 28), (28, 35)], _IID),
+            rows(factor, [(1, 1), (28, 28)], sparse),
+        ]
+    ).with_columns((pl.col("trade_date").dt.day() * 1.0).alias("adj_factor"))
+    query = BarQuery(
+        instruments=("510300.SH", "SPARSE"),
+        start=base.isoformat(),
+        end="2014-10-30",
+        adj="qfq",
+        asof="2014-10-31",
+    )
+    expected = (
+        provider.get_bars(query).group_by("instrument_id", maintain_order=True).tail(2)
+    )
+    assert provider.recent_bars(query, 2).equals(expected)

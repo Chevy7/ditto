@@ -795,7 +795,7 @@ class BacktestRuntimeBuilder:
             )
             evidence["input_status"] = "ready"
             return runtime
-        except (AppError, ValueError, OSError) as exc:
+        except (AppError, ValueError, OSError, pl.exceptions.PolarsError) as exc:
             evidence["reason"] = str(exc)
             # 构建失败的 provider 不再进入执行；立即回收 scratch 物化。
             historical.release()
@@ -1097,6 +1097,7 @@ class BacktestRuntimeBuilder:
             historical_provider.announced_halts(),
             historical_provider.execution_gaps(),
         )
+        checked = 0
         for members in batched(resolution.tickers, batch_size, strict=False):
             tickers = {ticker: resolution.id_map[ticker] for ticker in members}
             ids = set(tickers.values())
@@ -1114,30 +1115,41 @@ class BacktestRuntimeBuilder:
                     roster=roster,
                     window=window,
                 )
-            except (AppError, ValueError, OSError, pl.exceptions.PolarsError):
+            except (AppError, ValueError, OSError, pl.exceptions.PolarsError) as exc:
                 if parts:
                     historical_provider.participation = pl.concat(
                         [
                             *[
                                 part.filter(
                                     pl.col("trade_date") >= config.start_date
-                                ).select(_PARTICIPATION_EVIDENCE_COLUMNS)
+                                ).select(
+                                    *_PARTICIPATION_EVIDENCE_COLUMNS, "execution_rule"
+                                )
                                 for part in parts
                             ],
-                            historical_provider.participation.lazy()
-                            .filter(pl.col("instrument_id").is_in(ids))
-                            .select(_PARTICIPATION_EVIDENCE_COLUMNS),
+                            historical_provider.participation.lazy().filter(
+                                pl.col("instrument_id").is_in(ids)
+                            ),
                         ],
+                        how="diagonal",
                         parallel=False,
-                    )
+                    ).sort("trade_date", "instrument_id")
+                if partitioned:
+                    raise AppBuilderError(
+                        f"verified {checked}/{len(resolution.tickers)} securities; "
+                        + f"failed batch {members[0]}..{members[-1]}: {exc}"
+                    ) from exc
                 raise
+            checked += len(members)
             rule_provider.add_disjoint(rules)
             if partitioned:
                 encoded = BytesIO()
                 frame.write_parquet(encoded, row_group_size=max(len(members) * 8, 256))
                 parts.append(pl.scan_parquet(encoded.getvalue()))
+                encoded.close()
             else:
                 parts.append(frame.lazy())
+            del frame
         participation = pl.concat(parts, parallel=False)
         historical_provider.participation = (
             participation.filter(pl.col("trade_date") >= config.start_date)
@@ -1162,6 +1174,7 @@ class BacktestRuntimeBuilder:
             classification=classification_snapshot_fn,
             require_source_snapshot_lineage=True,
             participation=participation,
+            recent_bars=historical_provider.recent_bars if partitioned else None,
             execution=historical_provider.published_execution_view(
                 benchmark_ticker, config.start_date
             )
@@ -1284,6 +1297,9 @@ class BacktestRuntimeBuilder:
             asset_class=runtime.spec.asset_class,
         )
         if _requires_classification(runtime):
+            historical_provider.participation = participation.filter(
+                pl.col("trade_date") >= config.start_date
+            ).select(*_PARTICIPATION_EVIDENCE_COLUMNS, "execution_rule")
             historical_provider.validate_classification(
                 participation, start=config.start_date, lag=config.knowledge_lag_days
             )
