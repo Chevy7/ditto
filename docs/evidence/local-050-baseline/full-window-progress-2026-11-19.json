@@ -298,15 +298,23 @@
     "run": "full-market-050-f6c3d69f7ae1",
     "checkpoint": {
       "run_id": "full-market-050-f6c3d69f7ae1",
-      "completed_days": 1260,
+      "completed_days": 1304,
       "total_days": 3122,
-      "completed_trade_date": "2019-03-05",
-      "resume_from": "2019-03-06",
-      "fill_count": 16693,
-      "nav": 253187.52544783574,
-      "runtime_state_hash": "sha256:5ad2f45d4743f297432a72afdd0c2bf73e57af78f2e90938c7f9281103e32261"
+      "completed_trade_date": "2019-05-10",
+      "resume_from": "2019-05-13",
+      "fill_count": 17317,
+      "nav": 211081.62205383583,
+      "runtime_state_hash": "sha256:c9dda7e5d16d509ba39cdd7d1be7133d0f3b4bd5aa71f973be56dd27c1f5218a"
     },
-    "from_start": true
+    "from_start": true,
+    "sampled_peak_bytes": 1827511680,
+    "elapsed_seconds": 1918.352513083024,
+    "stopped": {
+      "on": "2019-05-13",
+      "reason": "Held 000995.SZ had no published execution mark",
+      "source_ticker": "000995.SZ",
+      "instrument_id": 1000410
+    }
   },
   "workstation_recovery": {
     "source": "2026-11-18 forward five-stock acceptance profile, captured local files only; no fallback from restored root",
@@ -413,5 +421,109 @@
       "2026-11-23",
       "2026-11-24"
     ]
+  },
+  "issuer_halt_review": {
+    "source_version": "8dcf6a5da5a936844ef56e257b9413c3db95840db820019aa6b99d7924d72770",
+    "reviewed_notices": [
+      {
+        "source_ticker": "000760.SZ",
+        "instrument_id": 1005660,
+        "suspended_from": "2020-07-03",
+        "end_exclusive": "2020-07-07",
+        "knowledge_date": "2020-07-03",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2020-07-03/1207995124.PDF",
+        "notice_sha256": "9f0e938c4ff2c515a6fdc15b108f7ab737b65ec49179a2133aa0f7ee0f0dc712",
+        "observed_at": "2026-11-18T17:16:02.645772+00:00",
+        "end_notice_url": "https://static.cninfo.com.cn/finalpage/2020-07-06/1208002924.PDF",
+        "end_notice_sha256": "759a88b11ea20ac504a624d719ec995682707018ae0e2f06b742a143d2af3902",
+        "end_notice_observed_at": "2026-11-18T05:21:48.390701+00:00",
+        "end_notice_date": "2020-07-06"
+      },
+      {
+        "source_ticker": "000939.SZ",
+        "instrument_id": 1005678,
+        "suspended_from": "2019-04-29",
+        "end_exclusive": "2019-05-14",
+        "knowledge_date": "2019-04-29",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2019-04-29/1206125494.PDF",
+        "notice_sha256": "7403b1aeaa580e79de83988714506659aaa54054550216c5b11452cc81eabe83",
+        "observed_at": "2026-11-18T05:21:48.631374+00:00",
+        "end_notice_url": "https://static.cninfo.com.cn/finalpage/2019-05-13/1206257692.PDF",
+        "end_notice_sha256": "7b97108e9b91a6be930dce9fd3575e4c1da3aa725c6d5ec1e5c698e1732eae59",
+        "end_notice_observed_at": "2026-11-18T05:21:48.583787+00:00",
+        "end_notice_date": "2019-05-13"
+      },
+      {
+        "source_ticker": "000995.SZ",
+        "instrument_id": 1000410,
+        "suspended_from": "2019-04-26",
+        "end_exclusive": "2019-05-14",
+        "knowledge_date": "2019-04-26",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2019-04-26/1206105240.PDF",
+        "notice_sha256": "98cf3b67a367d560085065829289bd06f7366b23da2dc3351d6727547afd15e0",
+        "observed_at": "2026-11-18T05:21:46.456174+00:00",
+        "end_notice_url": "https://static.cninfo.com.cn/finalpage/2019-05-13/1206258688.PDF",
+        "end_notice_sha256": "7530172c06a0212470c5d0e973daabbe847c88b562ad1222dd36e4eea44396b2",
+        "end_notice_observed_at": "2026-11-18T05:21:46.318516+00:00",
+        "end_notice_date": "2019-05-13"
+      },
+      {
+        "source_ticker": "300362.SZ",
+        "instrument_id": 1005888,
+        "suspended_from": "2020-05-13",
+        "end_exclusive": "2021-07-19",
+        "knowledge_date": "2020-05-09",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2020-05-09/1207723750.PDF",
+        "notice_sha256": "376b7944495a7ef97ed1558614c77d0531949ada2a75b6848e6131dc414932a9",
+        "observed_at": "2026-11-18T05:21:54.611227+00:00",
+        "end_notice_url": "https://static.cninfo.com.cn/finalpage/2021-07-16/1210501643.PDF",
+        "end_notice_sha256": "05db30297078ca17a7d1d59abf67a504f3945d0e8b84159b0ee7ad0394303b49",
+        "end_notice_observed_at": "2026-11-18T17:16:02.766913+00:00",
+        "end_notice_date": "2021-07-16"
+      },
+      {
+        "source_ticker": "600634.SH",
+        "instrument_id": 1005758,
+        "suspended_from": "2020-12-09",
+        "end_exclusive": "2021-06-02",
+        "knowledge_date": "2020-12-05",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2020-12-05/1208857998.PDF",
+        "notice_sha256": "dc8172e56adf0e7d913a89674fab4edf31af290f41e24b8c653cb46669a46fc9",
+        "observed_at": "2026-11-18T05:21:50.312618+00:00",
+        "end_notice_url": "https://static.cninfo.com.cn/finalpage/2021-05-26/1210086374.PDF",
+        "end_notice_sha256": "7a5000899a17738c6a591982bb66f25f44b83d713ebca9358425f7a4c490478a",
+        "end_notice_observed_at": "2026-11-18T05:21:50.494599+00:00",
+        "end_notice_date": "2021-05-26"
+      }
+    ],
+    "previous_missing_quote_rows": 893,
+    "positive_halt_evidence_for_previous_missing_quotes": {
+      "000760.SZ": 1,
+      "000939.SZ": 1,
+      "000995.SZ": 1,
+      "300362.SZ": 289,
+      "600634.SH": 115
+    },
+    "contradictory_quote_rows_in_new_intervals": 0,
+    "huangtai": {
+      "native_status_rows": 0,
+      "native_daily_rows": 0,
+      "native_limit_rows": 0,
+      "last_trade": "2019-04-25",
+      "last_real_close": 7.47,
+      "last_real_volume_shares": 6476255,
+      "native_factor_on_2019_05_13": 1.686,
+      "factor_snapshot_id": "snapshot:tushare:adj_factor:sha256:6901ce534a895bcd8e57f01f6636c26ab2a19f1147df1fd252979f1cee5be88c",
+      "decision_time_opening_notice": "2019-04-26",
+      "decision_disclosure_usable_from": "2019-05-14"
+    },
+    "disclosure_only_build": {
+      "version": "4ed78f98a9bc14e0315b525665c95383ccd1c4d1daebb148710b7e0da100e2dc",
+      "code": "f4c23703867ba4f772d2e91104f5d46fca2fdcf6",
+      "seconds": 562.2244782918133,
+      "sampled_peak_bytes": 3795661248,
+      "real_issuer_rows_but_zero_marks_on_2019_05_13": true
+    },
+    "revised_mark_implementation": "6c3cc3263"
   }
 }
