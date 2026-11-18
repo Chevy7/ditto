@@ -711,11 +711,20 @@ def test_orphan_preview_preserves_uninitialized_backup(tmp_path):
     backup_workstation_state(data_root=source, backup_dir=tmp_path / "backup")
 
 
-def test_backup_requires_the_current_versions_registered_provider_payload(tmp_path):
+@pytest.mark.parametrize("empty", [False, True])
+def test_backup_requires_current_provider_content_and_completion(tmp_path, empty):
     import polars as pl
+    from ditto_data.catalog.contracts import DataAssetRef
     from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
-    from ditto_data.catalog.source_snapshot import snapshot_identity
+    from ditto_data.catalog.source_snapshot import (
+        ProviderSnapshot,
+        ProviderSnapshotDraft,
+        request_parameters_hash,
+    )
+    from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
+    from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
     from ditto_data.services.canonical_data import CanonicalDataService
+    from ditto_platform.foundation import SQLiteClient, SQLitePool
     from packages.data.tests.integration.test_canonical_publication import (
         _dataset,
         _inputs,
@@ -723,41 +732,102 @@ def test_backup_requires_the_current_versions_registered_provider_payload(tmp_pa
 
     source = tmp_path / "source"
     data = _dataset()
+    inputs = _inputs()
     payload = FilesystemProviderPayloadStore(source).retain_payload(
         dataset_id="stock_daily", source="tushare", payload=data.frame.lazy().collect()
     )
     day = "2026-01-05"
-    fields = ("stock_daily", "tushare", day, day, "v1", payload.checksum)
-    identity = snapshot_identity(*fields)
+    checksum = "empty:sha256:" + "a" * 64 if empty else payload.checksum
+    ticker = "000001.SZ"
+    snapshot = ProviderSnapshot.create(
+        ProviderSnapshotDraft(
+            dataset_id="stock_daily",
+            source="tushare",
+            request_start=day,
+            request_end=day,
+            schema_version="v1",
+            checksum=checksum,
+            canonical_asset=DataAssetRef("stock_daily", "market"),
+            request_parameters_hash=request_parameters_hash(
+                "stock_daily", "tushare", day, day, ticker
+            ),
+            response_metadata=(
+                ("snapshot_layer", "verified_empty_provider_observation"),
+                ("source_ticker", ticker),
+                ("canonical_checksum", checksum),
+                ("canonical_row_count", "0"),
+            )
+            if empty
+            else (),
+            row_count=0 if empty else payload.row_count,
+            payload_uri=None if empty else payload.uri,
+            payload_retained=not empty,
+            created_at=inputs.source_cutoff,
+            schema_fingerprint=None if empty else payload.schema_fingerprint,
+        )
+    )
     database = source / "metadata" / "metadata.sqlite"
     database.parent.mkdir(parents=True)
-    with sqlite3.connect(database) as con:
-        con.execute(
-            "CREATE TABLE provider_snapshots(snapshot_id, dataset_id, source, "
-            "request_start, request_end, schema_version, checksum, row_count, "
-            "payload_uri, schema_fingerprint, payload_retained)"
-        )
-        con.execute(
-            "INSERT INTO provider_snapshots VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                identity,
-                *fields,
-                payload.row_count,
-                payload.uri,
-                payload.schema_fingerprint,
-                1,
-            ),
-        )
+    pool = SQLitePool(str(database))
+    client = SQLiteClient(pool)
+    try:
+        SQLiteProviderSnapshotStore(client).append_snapshot(snapshot)
+        SQLitePartitionLifecycleStore(client)
+    finally:
+        pool.close_all()
+    sid = snapshot.snapshot_id
     data = replace(
-        data,
-        frame=data.frame.with_columns(pl.lit(identity).alias("source_snapshot_id")),
+        data, frame=data.frame.with_columns(pl.lit(sid).alias("source_snapshot_id"))
     )
     CanonicalDataService(source / "canonical").publish(
         {"stock_daily": data},
-        _inputs().model_copy(update={"source_observations": (identity,)}),
+        inputs.model_copy(update={"source_observations": (sid,)}),
     )
-    backup_workstation_state(data_root=source, backup_dir=tmp_path / "complete")
-    (source / payload.uri).unlink()
-    with pytest.raises(RecipeError, match="payload"):
+    with pytest.raises(RecipeError, match="COMPLETE"):
         backup_workstation_state(data_root=source, backup_dir=tmp_path / "incomplete")
-    assert not (tmp_path / "incomplete").exists()
+    with sqlite3.connect(database) as con:
+        con.execute(
+            "INSERT INTO ingestion_partition_checkpoints "
+            "(chunk_id,dataset_id,source,request_start,request_end,status,payload_id,"
+            "complete_evidence_id,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                "test",
+                "stock_daily",
+                "tushare",
+                day,
+                day,
+                "COMPLETE",
+                f"payload:{checksum}:test:{sid}",
+                sid,
+                inputs.source_cutoff.isoformat(),
+            ),
+        )
+    if empty:
+        (source / payload.uri).unlink()
+    backup_workstation_state(data_root=source, backup_dir=tmp_path / "complete")
+    if not empty:
+        (source / payload.uri).unlink()
+        with pytest.raises(RecipeError, match="payload"):
+            backup_workstation_state(data_root=source, backup_dir=tmp_path / "missing")
+
+
+def test_recovery_requires_the_issuer_original_named_by_the_publication(tmp_path):
+    import polars as pl
+    from ditto_data.services.canonical_data import CanonicalDataService
+    from packages.data.tests.integration.test_canonical_publication import (
+        _dataset,
+        _inputs,
+    )
+
+    source = tmp_path / "source"
+    sid = "cninfo:issuer-disclosure:sha256:" + "9" * 64
+    data = _dataset()
+    data = replace(
+        data, frame=data.frame.with_columns(pl.lit(sid).alias("source_snapshot_id"))
+    )
+    CanonicalDataService(source / "canonical").publish(
+        {"stock_daily": data},
+        _inputs().model_copy(update={"source_observations": (sid,)}),
+    )
+    with pytest.raises(RecipeError, match="notice missing"):
+        backup_workstation_state(data_root=source, backup_dir=tmp_path / "backup")

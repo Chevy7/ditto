@@ -205,7 +205,7 @@ class SQLitePartitionLifecycleStore:
             "SELECT * FROM ingestion_partition_checkpoints WHERE chunk_id = ?",
             [chunk_id],
         )
-        return None if row is None else _checkpoint_from_row(row)
+        return None if row is None else checkpoint_from_row(row)
 
     def get_latest_checkpoint(self, chunk_id: str) -> PartitionCheckpoint | None:
         """Resolve revisions by durable event order, independent of clock drift."""
@@ -219,7 +219,7 @@ class SQLitePartitionLifecycleStore:
             """,
             [chunk_id, len(prefix), prefix],
         )
-        return None if row is None else _checkpoint_from_row(row)
+        return None if row is None else checkpoint_from_row(row)
 
     def list_incomplete(
         self,
@@ -254,7 +254,7 @@ class SQLitePartitionLifecycleStore:
                 source,
             ],
         )
-        return tuple(_checkpoint_from_row(row) for row in rows)
+        return tuple(checkpoint_from_row(row) for row in rows)
 
     def list_complete(
         self,
@@ -282,7 +282,7 @@ class SQLitePartitionLifecycleStore:
                 ORDER BY request_start, request_end, chunk_id"""
             parameters.insert(0, complete_evidence_id)
         rows = self._client.fetchall(query, parameters)
-        return tuple(_checkpoint_from_row(row) for row in rows)
+        return tuple(checkpoint_from_row(row) for row in rows)
 
     def list_events(self, chunk_id: str) -> tuple[PartitionLifecycleEvent, ...]:
         """Return append-only lifecycle events in transition order."""
@@ -399,7 +399,8 @@ def _optional_status(value: object) -> PartitionLifecycleStatus | None:
     return None if value is None else PartitionLifecycleStatus(str(value))
 
 
-def _checkpoint_from_row(row: dict[str, Any]) -> PartitionCheckpoint:
+def checkpoint_from_row(row: dict[str, Any]) -> PartitionCheckpoint:
+    """Decode a persisted lifecycle checkpoint."""
     return PartitionCheckpoint(
         chunk_id=str(row["chunk_id"]),
         dataset_id=str(row["dataset_id"]),

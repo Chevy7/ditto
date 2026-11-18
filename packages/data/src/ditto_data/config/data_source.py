@@ -1,8 +1,6 @@
 """Data 数据源配置."""
 
-import hashlib
 from datetime import date
-from importlib.resources import files
 
 from pydantic import (
     AwareDatetime,
@@ -13,6 +11,8 @@ from pydantic import (
     Json,
     model_validator,
 )
+
+from ditto_data.catalog.issuer_notice import verify_issuer_notice
 
 
 class StockDistributionTerms(BaseModel):
@@ -89,14 +89,7 @@ class SuspendedStockReference(BaseModel):
 
     def verify_notice(self) -> None:
         """Authenticate the retained disclosure before applying its accounting terms."""
-        file = files("ditto_data.services").joinpath(
-            "issuer_notices", f"{self.notice_sha256}.pdf"
-        )
-        if (
-            not file.is_file()
-            or hashlib.sha256(file.read_bytes()).hexdigest() != self.notice_sha256
-        ):
-            raise ValueError("issuer restructuring notice missing or checksum mismatch")
+        verify_issuer_notice(self.notice_sha256)
 
 
 class DividendAmountRuling(BaseModel):

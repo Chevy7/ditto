@@ -633,7 +633,7 @@ class CanonicalDataService:
             return names
 
     def inspect_current(
-        self, *, verify_sources: Callable[[set[str]], None] | None = None
+        self, *, verify_sources: Callable[[PublicationInputs], None] | None = None
     ) -> dict[str, str]:
         """Verify registered inputs, including versions bound by active runs."""
         with self._reader() as connection:
@@ -657,13 +657,14 @@ class CanonicalDataService:
         ):
             raise ValueError("canonical current scope mismatch")
         if verify_sources is not None:
-            verify_sources(
-                {
-                    source
-                    for identity in current.values()
-                    for source in manifests[identity].inputs.source_observations
-                }
-            )
+            for identity in current.values():
+                verify_sources(manifests[identity].inputs)
+        self._verify_registered_files(manifests)
+        return current
+
+    def _verify_registered_files(
+        self, manifests: dict[str, PublicationManifest]
+    ) -> None:
         verified: set[tuple[str, str, int, int]] = set()
         for manifest in manifests.values():
             for definition in manifest.datasets.values():
@@ -680,7 +681,6 @@ class CanonicalDataService:
                     if frame.height != part.rows:
                         raise ValueError("canonical restored row count mismatch")
                     verified.add(key)
-        return current
 
     def _read_definition(
         self,

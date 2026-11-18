@@ -40,6 +40,20 @@ def checkpoint_matches_snapshot(
     )
 
 
+def is_completed_checkpoint(
+    checkpoint: PartitionCheckpoint,
+    snapshot: ProviderSnapshot,
+    completed_before: datetime | None,
+) -> bool:
+    """Verify the exact completed input visible by the publication cutoff."""
+    return (
+        checkpoint.status is PartitionLifecycleStatus.COMPLETE
+        and checkpoint.complete_evidence_id == snapshot.snapshot_id
+        and (completed_before is None or checkpoint.updated_at <= completed_before)
+        and checkpoint_matches_snapshot(checkpoint, snapshot)
+    )
+
+
 def snapshot_completed(
     snapshot: ProviderSnapshot,
     lifecycle: PartitionLifecycleReader,
@@ -48,9 +62,7 @@ def snapshot_completed(
 ) -> bool:
     """The COMPLETE row itself pins the exact snapshot identity it attests."""
     return any(
-        checkpoint_matches_snapshot(checkpoint, snapshot)
-        and checkpoint.complete_evidence_id == snapshot.snapshot_id
-        and (completed_before is None or checkpoint.updated_at <= completed_before)
+        is_completed_checkpoint(checkpoint, snapshot, completed_before)
         for checkpoint in lifecycle.list_complete(
             dataset_id=snapshot.dataset_id,
             source=snapshot.source,
@@ -72,11 +84,9 @@ def completed_snapshots(
         checkpoint.complete_evidence_id
         for dataset_id in {snapshot.dataset_id for snapshot in candidates}
         for checkpoint in lifecycle.list_complete(dataset_id=dataset_id)
-        if (completed_before is None or checkpoint.updated_at <= completed_before)
-        and checkpoint.complete_evidence_id is not None
-        and checkpoint.complete_evidence_id in by_id
-        and checkpoint_matches_snapshot(
-            checkpoint, by_id[checkpoint.complete_evidence_id]
+        if checkpoint.complete_evidence_id in by_id
+        and is_completed_checkpoint(
+            checkpoint, by_id[checkpoint.complete_evidence_id], completed_before
         )
     }
     return tuple(item for item in candidates if item.snapshot_id in completed)

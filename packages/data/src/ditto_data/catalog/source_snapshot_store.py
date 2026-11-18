@@ -18,8 +18,13 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     ProviderPayloadReader,
 )
+from ditto_data.catalog.snapshot_completion import (
+    attests_empty_ticker_response,
+    is_completed_checkpoint,
+)
 from ditto_data.catalog.source_observation import source_observation_ids
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, snapshot_identity
+from ditto_data.catalog.source_snapshot import ProviderSnapshot
+from ditto_data.ingestion.partition_state_store import checkpoint_from_row
 from ditto_data.storage.base.sqlite_helpers import (
     partition_keys_from_json,
     partition_keys_json,
@@ -64,7 +69,10 @@ def _metadata_from_json(value: object) -> tuple[tuple[str, str], ...]:
 
 
 def verify_recovery_payloads(
-    database: Path, payloads: ProviderPayloadReader, sources: set[str]
+    database: Path,
+    payloads: ProviderPayloadReader,
+    sources: tuple[str, ...],
+    cutoff: datetime,
 ) -> None:
     """Read the normalized provider objects named by current publications."""
     required = [
@@ -80,26 +88,35 @@ def verify_recovery_payloads(
             row = con.execute(
                 "SELECT * FROM provider_snapshots WHERE snapshot_id=?", (sid,)
             ).fetchone()
-            if row is None or not row["payload_retained"] or not row["payload_uri"]:
-                raise ValueError(f"missing retained provider payload: {sid}")
-            identity = snapshot_identity(
-                row["dataset_id"],
-                row["source"],
-                row["request_start"],
-                row["request_end"],
-                row["schema_version"],
-                row["checksum"],
+            if row is None:
+                raise ValueError(f"missing provider snapshot: {sid}")
+            snapshot = _snapshot_from_row(dict(row))
+            if snapshot.expected_snapshot_id() != sid or snapshot.created_at > cutoff:
+                raise ValueError(f"invalid provider snapshot identity or time: {sid}")
+            checkpoints = con.execute(
+                """SELECT * FROM ingestion_partition_checkpoints
+                   WHERE complete_evidence_id=?""",
+                (sid,),
             )
-            if identity != sid:
-                raise ValueError(f"invalid provider snapshot identity: {sid}")
+            if not any(
+                is_completed_checkpoint(
+                    checkpoint_from_row(dict(record)), snapshot, cutoff
+                )
+                for record in checkpoints
+            ):
+                raise ValueError(f"provider snapshot has no COMPLETE checkpoint: {sid}")
+            if attests_empty_ticker_response(snapshot):
+                continue
+            if not snapshot.payload_retained or snapshot.payload_uri is None:
+                raise ValueError(f"missing retained provider payload: {sid}")
             payloads.read_payload(
                 ProviderPayloadArtifact(
-                    dataset_id=row["dataset_id"],
-                    source=row["source"],
-                    checksum=row["checksum"],
-                    row_count=row["row_count"],
-                    uri=row["payload_uri"],
-                    schema_fingerprint=row["schema_fingerprint"],
+                    dataset_id=snapshot.dataset_id,
+                    source=snapshot.source,
+                    checksum=snapshot.checksum,
+                    row_count=snapshot.row_count,
+                    uri=snapshot.payload_uri,
+                    schema_fingerprint=snapshot.schema_fingerprint,
                 )
             )
 
@@ -464,7 +481,9 @@ class SQLiteProviderSnapshotStore:
         return tuple(_snapshot_from_row(row, self._client) for row in rows)
 
 
-def _snapshot_from_row(row: dict[str, Any], client: SQLiteClient) -> ProviderSnapshot:
+def _snapshot_from_row(
+    row: dict[str, Any], client: SQLiteClient | None = None
+) -> ProviderSnapshot:
     return ProviderSnapshot(
         snapshot_id=str(row["snapshot_id"]),
         dataset_id=str(row["dataset_id"]),
@@ -493,7 +512,9 @@ def _snapshot_from_row(row: dict[str, Any], client: SQLiteClient) -> ProviderSna
             if row.get("schema_fingerprint") is not None
             else None
         ),
-        observations=tuple(
+        observations=()
+        if client is None
+        else tuple(
             sorted(
                 datetime.fromisoformat(str(event["observed_at"]))
                 for event in client.fetchall(
