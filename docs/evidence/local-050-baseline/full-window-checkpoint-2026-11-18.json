@@ -42,7 +42,10 @@
     "commit": "7c2263b9ea96e473fd3589d9761533625580906f",
     "run": "full-market-050-43c42e39c25e",
     "reference_run": "full-market-050-6f6d8ece71a3",
-    "period": ["2014-01-02", "2014-01-07"],
+    "period": [
+      "2014-01-02",
+      "2014-01-07"
+    ],
     "polars_threads": 2,
     "external_stop_threshold_bytes": 2147483648,
     "sampled_peak_physical_footprint_bytes": 644517376,
@@ -51,7 +54,303 @@
     "elapsed_seconds": 7.751,
     "fills": 65,
     "final_nav": 971940.5323535299,
-    "exact_parquet_comparisons": {"nav": 4, "fill_log": 65, "portfolio_stats": 4, "trade_log": 58}
+    "exact_parquet_comparisons": {
+      "nav": 4,
+      "fill_log": 65,
+      "portfolio_stats": 4,
+      "trade_log": 58
+    }
   },
-  "scope": "Checkpoint storage, a full audit round trip, and a four-day report comparison. The full-period run, daily publication budget and five live update days are independent acceptance items."
+  "scope": "All memory values are one local process with two Polars threads. Resumed runs preserve prior account history. A complete full-window NAV and five live EODs have independent acceptance conditions.",
+  "independent_full_builds": {
+    "commit": "e029faf605d5b7e60770473154a2b75a6ce8c624",
+    "polars_threads": 2,
+    "reference_publication": "46e2ad6d087062e63da1278e61800d6d57d1dff29d48390a48c79caa694369ff",
+    "tables": 14,
+    "file_references": 161,
+    "rows": 67259508,
+    "samples": [
+      {
+        "data_version_id": "1885d9cdff1a007536469ae46318487e51c0b888ee8d263bf1b6a31486c6239a",
+        "seconds": 374.208,
+        "footprint_bytes": 3781112896,
+        "peak_rss_bytes": 3929522176,
+        "datasets_exact": true,
+        "events_multiset_sha256": "cfecc7daba4207141c196aac665bd866d5f3d6e6f6e25e8de16ff5ef07274c60",
+        "build_fingerprint": "c203e891cab261cfb9566a8c2ecaa55eca7daa160cb195ff23a240d071e413e4"
+      },
+      {
+        "data_version_id": "53ff4718c4cf52214e20016a20a394798eefd05fe33e8be49962faf9d1b0b346",
+        "seconds": 379.177,
+        "footprint_bytes": 3677286848,
+        "peak_rss_bytes": 4050665472,
+        "datasets_exact": true,
+        "events_multiset_sha256": "cfecc7daba4207141c196aac665bd866d5f3d6e6f6e25e8de16ff5ef07274c60",
+        "build_fingerprint": "28368ef3c0d6e311ae9112e5286eaab3bf866400166b9f110c2e7f5621bf375d"
+      },
+      {
+        "data_version_id": "2bd2dc0dc769d7e728fc84c4162341c5680a6c322f96ce6eb1c2c86355802015",
+        "seconds": 390.115,
+        "footprint_bytes": 3591418944,
+        "peak_rss_bytes": 2927296512,
+        "datasets_exact": true,
+        "events_multiset_sha256": "cfecc7daba4207141c196aac665bd866d5f3d6e6f6e25e8de16ff5ef07274c60",
+        "build_fingerprint": "741d5c85899354f3105226ea23b6ec57918446530b779ca741d7b328bd7280fe"
+      }
+    ],
+    "cash_dividend_facts": 42035,
+    "known_difference": "All partition descriptors, byte hashes and normalized hashes match the original. The same cash dividend facts were ordered differently, producing different build fingerprints. Identical-fingerprint acceptance requires retesting the canonical order."
+  },
+  "verified_220_day_prefix": {
+    "prior_run": "full-market-050-9a1c9685c064",
+    "later_run": "full-market-050-b3f8a8654764",
+    "comparison_date": "2014-11-26",
+    "days": 220,
+    "old_fills": 3760,
+    "new_prefix_fills": 3760,
+    "account_different_fields": [],
+    "fill_different_fields": [],
+    "nav": 1072227.8750550982
+  },
+  "bounded_participation_sink": {
+    "summary": {
+      "file": "participation.parquet",
+      "rows": 18232480,
+      "sha256": "9453b1248e1b2cd97077437dbcc50e8a63e5c7027e1489c9db6a2060351e0415"
+    },
+    "seconds": 1.855165584012866,
+    "exact_rows": 9872,
+    "overlap_dates_total_rows": 23360,
+    "disclosed_exclusions": 30,
+    "peak_footprint_bytes": 651857472,
+    "input": "Full historical participation grid and the prior four sessions of recorded factor coverage. Exact intersection compared across five decision columns."
+  },
+  "resumed_ordinary_run": {
+    "commit": "8816b30f081c6a5d8e63ae83e6130a10e3434266",
+    "run_id": "full-market-050-7922757ffa81",
+    "parent": "full-market-050-b3f8a8654764",
+    "completed_days": 361,
+    "requested_days": 3122,
+    "last_completed_date": "2015-06-25",
+    "completed_fills": 6048,
+    "replay_nav": 1236645.6290410934,
+    "peak_footprint_bytes": 2586355904,
+    "peak_rss_bytes": 2729279488,
+    "elapsed_s": 175.656,
+    "halt_date": "2015-06-26",
+    "halt_reason": "held_valuation_missing: 002015.SZ, unverified_corporate_action. The stored record-day entitlement requires a corrected publication before this NAV series can be accepted."
+  },
+  "issuer_facts": [
+    {
+      "ticker": "000540.SZ",
+      "record_date": "2015-03-31",
+      "registered_quantity": 1877,
+      "share_ratio": "1.5",
+      "theoretical": "2815.5",
+      "ordinary_booked": 2815,
+      "possible_upper": 2816,
+      "credit_date": "2015-04-01",
+      "report": "full-market-050-f74ebfc47ed4",
+      "url": "https://epaper.stcn.com/paper/zqsb/page/1/2015-03/25/B069/20150325B069_pdf.pdf"
+    },
+    {
+      "ticker": "002015.SZ",
+      "notice": "2015-081",
+      "published": "2015-06-19",
+      "url": "https://static.cninfo.com.cn/finalpage/2015-06-19/1201170190.PDF",
+      "sha256": "e3378810c79be1ee497c30f831a64954413174aeef19df97eaa76531d332a50f",
+      "record_date": "2015-06-25",
+      "ex_date": "2015-06-26",
+      "new_shares_for_existing_holders": 0,
+      "last_trade_date": "2014-12-22",
+      "last_trade_close": 8.41,
+      "native_factor_before": 4.951,
+      "native_factor_on_ex_date": 5.792,
+      "issuer_reference_price": 7.19,
+      "incorrect_post_event_mark_in_original": 5.035928143712575,
+      "first_resumption_session": "2016-01-11",
+      "resumption_preclose": 7.19
+    }
+  ],
+  "forward_sessions": [
+    {
+      "witness": {
+        "day": "2026-11-18",
+        "strategy": "ordinary_stock_acceptance",
+        "code": "3c8afec478cc6660f4f2644882b4fa17b9217dc2",
+        "started_at": "2026-11-18T14:00:42.881766+00:00",
+        "members": 5,
+        "data_version_id": "abc550210591bf9738451acc9d7e996c74c59b162e99fac20fabda3303abeb36",
+        "prepare_seconds": 8.254547416931018,
+        "tables": {
+          "adj_factor": 255,
+          "balance_sheet": 259,
+          "calendar": 110,
+          "income_statement": 259,
+          "index_daily": 51,
+          "stock_daily": 255,
+          "stock_execution": 255,
+          "stock_limit": 255,
+          "stock_status": 255
+        },
+        "verified_reuse_seconds": 6.053678916068748,
+        "daily_market_bars": 5,
+        "daily_source_version": "abc550210591bf9738451acc9d7e996c74c59b162e99fac20fabda3303abeb36",
+        "run": "forward-050-f5b14c748637",
+        "nav_days": 1,
+        "fills": 4,
+        "final_nav": 999248.38502,
+        "success": true,
+        "finished_at": "2026-11-18T14:00:57.515208+00:00"
+      },
+      "ingestion": {
+        "stock_daily": {
+          "status": "success",
+          "rows": 5573,
+          "message": "数据摄取成功",
+          "received_at": "2026-11-18T13:55:21.181858+00:00"
+        },
+        "adj_factor": {
+          "status": "success",
+          "rows": 5585,
+          "message": "数据摄取成功",
+          "received_at": "2026-11-18T13:55:29.397793+00:00"
+        },
+        "stock_status": {
+          "status": "success",
+          "rows": 5580,
+          "message": "数据摄取成功",
+          "received_at": "2026-11-18T13:55:41.230891+00:00"
+        },
+        "stock_limit": {
+          "status": "success",
+          "rows": 5859,
+          "message": "数据摄取成功",
+          "received_at": "2026-11-18T13:55:48.517151+00:00"
+        },
+        "index_daily": {
+          "status": "failed",
+          "rows": null,
+          "message": "FETCH_ERROR",
+          "received_at": "2026-11-18T13:56:50.472942+00:00"
+        },
+        "income_statement": {
+          "status": "success",
+          "rows": 45553,
+          "message": "数据摄取成功",
+          "received_at": "2026-11-18T13:58:52.298399+00:00"
+        },
+        "balance_sheet": {
+          "status": "success",
+          "rows": 45274,
+          "message": "数据摄取成功",
+          "received_at": "2026-11-18T13:59:53.421847+00:00"
+        },
+        "dividend": {
+          "status": "success",
+          "rows": 24,
+          "message": "数据摄取成功",
+          "received_at": "2026-11-18T13:59:56.036413+00:00"
+        },
+        "index_daily_000300": {
+          "status": "success",
+          "rows": 1,
+          "message": "数据摄取成功",
+          "received_at": "2026-11-18T14:00:31.377832+00:00"
+        }
+      },
+      "retained_receipts": [
+        {
+          "dataset_id": "adj_factor",
+          "request_start": "2026-11-18",
+          "request_end": "2026-11-18",
+          "snapshot_id": "snapshot:tushare:adj_factor:sha256:d7260665e2f8bc08d613c2c1575460cad4d45d5d8483864935b77e48f23b01af",
+          "schema_version": "market.adj_factor.v1",
+          "row_count": 5585,
+          "created_at": "2026-11-18T13:55:29.395969+00:00",
+          "payload_retained": 1,
+          "checksum": "65e008cca67e457dac3fcae6db444878"
+        },
+        {
+          "dataset_id": "balance_sheet",
+          "request_start": "2026-11-18",
+          "request_end": "2026-11-18",
+          "snapshot_id": "snapshot:tushare:balance_sheet:sha256:3b5949aebd48997a138359320d7d65ae0f4a92556c89b192a20f4f75b8c051bb",
+          "schema_version": "fundamental.balance_sheet.v1",
+          "row_count": 49366,
+          "created_at": "2026-11-18T13:59:53.386027+00:00",
+          "payload_retained": 1,
+          "checksum": "3d7cdaca6fce8c8ffdd863f3b82ab0aa"
+        },
+        {
+          "dataset_id": "dividend",
+          "request_start": "2026-11-17",
+          "request_end": "2026-11-18",
+          "snapshot_id": "snapshot:tushare:dividend:sha256:d052bd5882a28998a8a3dcaf62f10519cc9bfd5f9a2a654daaeeae28200641b4",
+          "schema_version": "fundamental.dividend.v5",
+          "row_count": 25,
+          "created_at": "2026-11-18T13:59:55.829943+00:00",
+          "payload_retained": 1,
+          "checksum": "566630a5d45ace13d7b9fe62b55fb742"
+        },
+        {
+          "dataset_id": "income_statement",
+          "request_start": "2026-11-18",
+          "request_end": "2026-11-18",
+          "snapshot_id": "snapshot:tushare:income_statement:sha256:387995a0cc7c9feec4a0bbed5c4e69712da6192719734ddffa854089b9971f76",
+          "schema_version": "fundamental.income_statement.v1",
+          "row_count": 50012,
+          "created_at": "2026-11-18T13:58:52.138067+00:00",
+          "payload_retained": 1,
+          "checksum": "4a2bbe81cbf15be669df6cfbbd7ff069"
+        },
+        {
+          "dataset_id": "index_daily",
+          "request_start": "2026-11-18",
+          "request_end": "2026-11-18",
+          "snapshot_id": "snapshot:tushare:index_daily:sha256:8c8a60b177601c1c6287e0c300ded081cb0c7b4b77f499172c9fabd87d799de5",
+          "schema_version": "market.index_daily.v1",
+          "row_count": 1,
+          "created_at": "2026-11-18T14:00:31.376159+00:00",
+          "payload_retained": 1,
+          "checksum": "64474ea467fa1efc25ae0837f661c856"
+        },
+        {
+          "dataset_id": "stock_daily",
+          "request_start": "2026-11-18",
+          "request_end": "2026-11-18",
+          "snapshot_id": "snapshot:tushare:stock_daily:sha256:c6e52005e2c98d9e43fb0a3f162c8a2aee84312c9a6d7df7ddc03b63ccc13752",
+          "schema_version": "market.stock_daily.v1",
+          "row_count": 5573,
+          "created_at": "2026-11-18T13:55:21.178291+00:00",
+          "payload_retained": 1,
+          "checksum": "0f8ee378d59d68a4852e5b5a873a49be"
+        },
+        {
+          "dataset_id": "stock_limit",
+          "request_start": "2026-11-18",
+          "request_end": "2026-11-18",
+          "snapshot_id": "snapshot:tushare:stock_limit:sha256:1563fff075aaae00cbb28e324b7d9c1d253515183906a6b8c893160a567f2269",
+          "schema_version": "market.stock_limit.v1",
+          "row_count": 5940,
+          "created_at": "2026-11-18T13:55:48.514473+00:00",
+          "payload_retained": 1,
+          "checksum": "2e63f665eaf22313cc55244b6ee0e300"
+        },
+        {
+          "dataset_id": "stock_status",
+          "request_start": "2026-11-18",
+          "request_end": "2026-11-18",
+          "snapshot_id": "snapshot:tushare:stock_status:sha256:5edf2caaf3b00f45ee4592f3beb7d23147e793120391886324a6745485de4b21",
+          "schema_version": "market.stock_status.v1",
+          "row_count": 5582,
+          "created_at": "2026-11-18T13:55:41.228341+00:00",
+          "payload_retained": 1,
+          "checksum": "c1281d1b33950554fe5ae70190cc3fce"
+        }
+      ],
+      "peak_publish_footprint_bytes": 1047630784,
+      "coverage": "ordinary_stock_acceptance (five stocks), two uses of the same version, actual evening, not a full-market refresh. The unscoped index request failed; the dedicated benchmark request returned one retained row."
+    }
+  ]
 }
