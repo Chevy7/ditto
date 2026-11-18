@@ -175,7 +175,7 @@ class BacktestQueryFacade:
         historical = config.get("historical_reconstruction") is True
         evidence = self._artifact_service.get_artifact(f"{run_id}:historical_inputs")
         metadata = dict(evidence.metadata) if evidence is not None else {}
-        version_id = metadata.get("data_version_id")
+        version_id = metadata.get("data_version_id") or config.get("data_version_id")
         if isinstance(version_id, str):
             try:
                 if self._canonical_data is None:
@@ -220,7 +220,7 @@ class BacktestQueryFacade:
                 else "unrecorded",
             ),
             "frozen_at": metadata.get("frozen_at", ""),
-            "data_version_id": metadata.get("data_version_id"),
+            "data_version_id": version_id,
             "reason": metadata.get("reason", record.error_message or ""),
             "members": metadata.get("members", []),
             "sources": metadata.get("sources", []),

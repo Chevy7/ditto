@@ -37,6 +37,7 @@ describe("ordinary versioned backtest submission", () => {
 		await user.type(screen.getByLabelText("结束日期"), "2025-01-31");
 		await user.clear(screen.getByLabelText("初始资金（元）"));
 		await user.type(screen.getByLabelText("初始资金（元）"), "250000.50");
+		await user.type(screen.getByLabelText("规范数据版本（选填）"), "a".repeat(64));
 		await user.click(screen.getByLabelText("允许实验数据"));
 		await user.click(screen.getByRole("button", { name: "提交回测" }));
 		await screen.findByRole("alert");
@@ -59,6 +60,7 @@ describe("ordinary versioned backtest submission", () => {
 			initial_cash: 250000.5,
 			allow_experimental_data: true,
 			historical_reconstruction: false,
+			data_version_id: "a".repeat(64),
 		});
 		second.unmount();
 		render(<BacktestCreateForm strategyId="seed_etf_industry_rotation" version={4} />, { wrapper });

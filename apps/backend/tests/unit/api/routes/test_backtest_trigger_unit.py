@@ -274,6 +274,7 @@ class TestBuildFlowParams:
             start_date="2025-01-01",
             end_date="2025-01-31",
             allow_experimental_data=True,
+            data_version_id="a" * 64,
         )
         result = BacktestRunResult(
             run_id="run-exp",
@@ -283,6 +284,7 @@ class TestBuildFlowParams:
 
         params = build_flow_params(command, result)
 
+        assert params["data_version_id"] == "a" * 64
         assert params["allow_experimental_data"] is True
 
     def test_restore_flow_params_preserves_experimental_data_opt_in(self) -> None:
@@ -301,6 +303,7 @@ class TestBuildFlowParams:
 
         params = restore_flow_params_from_config(
             '{"start_date":"2025-02-03",'
+            f'"data_version_id":"{"a" * 64}",'
             '"resume_account_state_json":"{\\"nav\\":100.0}",'
             '"resume_account_state_hash":"sha256:account",'
             '"resume_settlement_state_json":"{\\"frozen_quantities\\":[]}",'
@@ -309,6 +312,7 @@ class TestBuildFlowParams:
             '"resume_runtime_state_hash":"sha256:runtime"}'
         )
 
+        assert params["data_version_id"] == "a" * 64
         assert params["resume_account_state_json"] == '{"nav":100.0}'
         assert params["resume_account_state_hash"] == "sha256:account"
         assert params["resume_settlement_state_json"] == '{"frozen_quantities":[]}'

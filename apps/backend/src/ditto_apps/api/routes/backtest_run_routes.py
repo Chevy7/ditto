@@ -96,6 +96,8 @@ def build_flow_params(
         "allow_experimental_data": command.allow_experimental_data,
         "historical_reconstruction": command.historical_reconstruction,
     }
+    if command.data_version_id is not None:
+        params["data_version_id"] = command.data_version_id
     if result.strategy_version is not None:
         params["strategy_version"] = result.strategy_version
     if result.cost_config is not None:
@@ -138,6 +140,7 @@ def restore_flow_params_from_config(
         "parameter_overrides",
         "allow_experimental_data",
         "historical_reconstruction",
+        "data_version_id",
         "resume_from_run_id",
         "resume_checkpoint_trade_date",
         "resume_checkpoint_completed_days",
@@ -215,6 +218,7 @@ async def trigger_backtest(
         cost_config=to_cost_config(body),
         allow_experimental_data=body.allow_experimental_data,
         historical_reconstruction=body.historical_reconstruction,
+        data_version_id=body.data_version_id,
         idempotency=(
             mutation_idempotency(
                 operation_id="backtests_trigger_backtest",
@@ -222,9 +226,12 @@ async def trigger_backtest(
                 raw_key=idempotency_key,
                 request_payload=body.model_dump(
                     mode="json",
-                    exclude={"historical_reconstruction"}
-                    if not body.historical_reconstruction
-                    else set(),
+                    exclude=(
+                        {"historical_reconstruction"}
+                        if not body.historical_reconstruction
+                        else set()
+                    )
+                    | ({"data_version_id"} if body.data_version_id is None else set()),
                 ),
             )
             if idempotency_key is not None

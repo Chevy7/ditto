@@ -12601,6 +12601,19 @@
             ],
             "description": "成本模型配置"
           },
+          "data_version_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "固定已准备的规范数据版本。省略时使用策略样本池的当前版本。",
+            "title": "Data Version Id"
+          },
           "end_date": {
             "description": "结束日期 (YYYY-MM-DD)",
             "minLength": 1,

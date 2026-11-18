@@ -10,6 +10,7 @@ from __future__ import annotations
 from unittest.mock import Mock
 
 import pytest
+from ditto_application.exceptions import AppCommandError
 from ditto_application.queries.artifact_utils import compute_total_return
 from ditto_apps.jobs.flows.backtest import (
     BacktestFlowRequest,
@@ -161,6 +162,7 @@ class TestRunBacktestFlow:
             run_id="run-versioned",
             strategy_id="my-strategy",
             strategy_version=7,
+            data_version_id="a" * 64,
             start_date="2025-01-01",
             end_date="2025-06-30",
         )
@@ -168,6 +170,19 @@ class TestRunBacktestFlow:
         call_kwargs = mock_facade.run_backtest_from_catalog.call_args
         config = call_kwargs.kwargs.get("config") or call_kwargs[1].get("config")
         assert config.strategy_version == "7"
+        assert config.data_catalog_identities == ("canonical:" + "a" * 64,)
+
+    @pytest.mark.parametrize("invalid", ["", "bad", 3, False])
+    def test_rejects_malformed_data_version(self, invalid, mock_facade):
+        with pytest.raises(AppCommandError, match="data_version_id"):
+            RUNNER(
+                run_id="bad",
+                strategy_id="test",
+                start_date="2026-01-01",
+                end_date="2026-02-01",
+                data_version_id=invalid,
+            )
+        mock_facade.run_backtest_from_catalog.assert_not_called()
 
     def test_passes_fill_config_to_facade(
         self,

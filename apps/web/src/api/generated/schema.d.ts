@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 32a99a7a89b8bb5ea6b11be1b360c978be72fcd4cbcb24f7a7f549ee16fe7a34
+ * Schema SHA-256: 772cf92f200f5ea8c3142e0ff0cecf080ac2b21499140cca772ee91f770a984f
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9464,6 +9464,11 @@ export interface components {
             allow_experimental_data: boolean;
             /** @description 成本模型配置 */
             cost_config?: components["schemas"]["CostConfigRequest"] | null;
+            /**
+             * Data Version Id
+             * @description 固定已准备的规范数据版本。省略时使用策略样本池的当前版本。
+             */
+            data_version_id?: string | null;
             /**
              * End Date
              * @description 结束日期 (YYYY-MM-DD)

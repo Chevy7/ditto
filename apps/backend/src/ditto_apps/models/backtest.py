@@ -187,6 +187,11 @@ class CreateBacktestRunRequest(BaseModel):
         gt=0,
         description="初始资金",
     )
+    data_version_id: str | None = Field(
+        default=None,
+        pattern=r"^[a-f0-9]{64}$",
+        description="固定已准备的规范数据版本。省略时使用策略样本池的当前版本。",
+    )
     historical_reconstruction: bool = Field(
         default=False,
         description="普通历史重建:冻结实际留存来源;不认证本地历史持有或严格快照重放",

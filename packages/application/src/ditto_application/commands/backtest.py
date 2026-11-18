@@ -8,6 +8,7 @@ Prefect flow 提交由 apps API 层负责（apps 边界）。
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import date
@@ -61,6 +62,17 @@ __all__ = [
 ]
 
 
+def requested_data_version(value: object) -> str | None:
+    """An omitted version selects the current scope; a malformed pin is rejected."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or re.fullmatch(r"[a-f0-9]{64}", value) is None:
+        raise AppCommandError(
+            "data_version_id must be a 64-character lowercase hex digest"
+        )
+    return value
+
+
 @dataclass(frozen=True)
 class BacktestRunCommand:
     """回测触发命令."""
@@ -75,6 +87,11 @@ class BacktestRunCommand:
     allow_experimental_data: bool = False
     historical_reconstruction: bool = False
     idempotency: MutationIdempotency | None = None
+    data_version_id: str | None = None
+
+    def __post_init__(self) -> None:
+        """Reject invalid pins before creating a run."""
+        requested_data_version(self.data_version_id)
 
 
 @dataclass(frozen=True)
@@ -182,6 +199,8 @@ class BacktestRunHandler:
             "historical_reconstruction": command.historical_reconstruction,
             "universe": legacy_spec.universe,
         }
+        if command.data_version_id is not None:
+            config_data["data_version_id"] = command.data_version_id
         if command.cost_config is not None:
             config_data["cost_config"] = {
                 "commission_rate": command.cost_config.commission_rate,

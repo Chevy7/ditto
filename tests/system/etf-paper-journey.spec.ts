@@ -15,8 +15,10 @@ test("approved ETF target fills once through the real Paper ledger", async ({
 	expect(fixtureResponse.ok()).toBe(true);
 	const fixture = (await fixtureResponse.json()) as {
 		signal_reference: string;
-		execution_reference: string;
-		market: string;
+		signal_version: string;
+		execution_version: string;
+		review_date: string;
+		review_version: string;
 		account_id: string;
 	};
 	await page.goto("/markets");
@@ -63,6 +65,8 @@ test("approved ETF target fills once through the real Paper ledger", async ({
 	await expect(workspace.getByText(/· review_approved ·/)).toBeVisible();
 	await workspace.getByLabel("Paper 账户").selectOption(fixture.account_id);
 	await workspace.getByLabel("下一交易日").fill("2026-09-02");
+	await workspace.getByLabel("信号日数据版本").fill(fixture.signal_version);
+	await workspace.getByLabel("交接证据截止时间").fill("2026-09-01T17:00");
 	await workspace.getByLabel("Paper 授权人").fill("browser operator");
 	await workspace
 		.getByLabel("Paper 授权理由")
@@ -75,10 +79,7 @@ test("approved ETF target fills once through the real Paper ledger", async ({
 	await page.reload();
 	await expect(workspace.getByText(/Paper 会话 .+ 已创建/)).toBeVisible();
 	await workspace.getByLabel("执行日证据截止时间").fill("2026-09-03T16:00");
-	await workspace
-		.getByLabel("执行日 ETF 参考快照 ID")
-		.fill(fixture.execution_reference);
-	await workspace.getByLabel("执行日 ETF 行情快照 ID").fill(fixture.market);
+	await workspace.getByLabel("执行日数据版本").fill(fixture.execution_version);
 	await workspace.getByLabel("执行日证据截止时间").fill("2026-09-03T14:00");
 	await workspace.getByRole("button", { name: "按已批准意图模拟成交" }).click();
 	await expect(workspace.getByRole("alert")).toContainText("Paper 执行失败");
@@ -118,23 +119,17 @@ test("approved ETF target fills once through the real Paper ledger", async ({
 	await expect(review.getByText(/Paper 模拟成交账本/)).toBeVisible();
 	await expect(review.getByText(/510300：实际/)).toBeVisible();
 	await expect(review.getByText(/缺少同日价格证据，无法计算实际权重/)).toBeVisible();
-	const now = new Date();
-	const reviewDay = new Date(now.getTime() + 86_400_000).toISOString().slice(0, 10);
+	const reviewDay = fixture.review_date;
 	await review.getByLabel("复盘账本日期").fill(reviewDay);
-	await review.getByLabel("复盘价格快照").fill(fixture.market);
+	await review.getByLabel("复盘规范数据版本").fill(fixture.review_version);
 	await review.getByLabel("复盘知识截止").fill("2026-09-03T14:00");
 	// The pre-evidence cutoff hides target details and fails the valuation.
 	await expect(review.getByText(/所选知识截止早于该版本/)).toBeVisible();
 	await expect(review.getByText(/估值失败：/)).toBeVisible();
-	await review.getByLabel("复盘知识截止").fill(
-		await page.evaluate(() => {
-			const instant = new Date();
-			return new Date(instant.getTime() + 60_000 - instant.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-		}),
-	);
+	await review.getByLabel("复盘知识截止").fill(`${reviewDay}T17:00`);
 	const valuationResponse = await request.get(
 		`${apiOrigin}/api/v1/portfolio/etf-allocations/${allocationId}/versions/${versionId}/review`,
-		{ params: { account_kind: "paper", account_id: fixture.account_id, as_of: reviewDay, knowledge_cutoff: now.toISOString(), source_snapshot_ids: fixture.market } },
+		{ params: { account_kind: "paper", account_id: fixture.account_id, as_of: reviewDay, knowledge_cutoff: `${reviewDay}T09:00:00Z`, data_version_ids: fixture.review_version } },
 	);
 	expect(valuationResponse.status(), await valuationResponse.text()).toBe(200);
 	const valuationData = (await valuationResponse.json()) as {
@@ -176,6 +171,7 @@ test("restricted ETF cannot enter Paper and returns to tool selection", async ({
 	expect(fixtureResponse.ok()).toBe(true);
 	const fixture = (await fixtureResponse.json()) as {
 		signal_reference: string;
+		signal_version: string;
 		account_id: string;
 	};
 	await page.goto("/markets");
@@ -195,6 +191,8 @@ test("restricted ETF cannot enter Paper and returns to tool selection", async ({
 	await workspace.getByRole("button", { name: "研究审查通过" }).click();
 	await workspace.getByLabel("Paper 账户").selectOption(fixture.account_id);
 	await workspace.getByLabel("下一交易日").fill("2026-09-02");
+	await workspace.getByLabel("信号日数据版本").fill(fixture.signal_version);
+	await workspace.getByLabel("交接证据截止时间").fill("2026-09-01T17:00");
 	await workspace.getByLabel("Paper 授权人").fill("browser operator");
 	await workspace
 		.getByLabel("Paper 授权理由")
@@ -204,7 +202,7 @@ test("restricted ETF cannot enter Paper and returns to tool selection", async ({
 	await expect(workspace.getByRole("alert")).toContainText(
 		"not investable; choose alternatives",
 	);
-	await expect(workspace.getByRole("alert")).toContainText("restricted_or_invalid");
+	await expect(workspace.getByRole("alert")).toContainText("ETF trading restriction");
 	// The refusal names the restricted tool by its business ticker.
 	await expect(workspace.getByRole("alert")).toContainText("510301");
 	await expect(workspace.getByRole("alert")).not.toContainText("2000102");
@@ -214,7 +212,7 @@ test("restricted ETF cannot enter Paper and returns to tool selection", async ({
 	expect(new URL(page.url()).searchParams.has("paperSession")).toBe(false);
 });
 
-test("independent ETF inputs survive handoff and execution", async ({ request }) => {
+test("signal and execution ETF publications survive handoff and execution", async ({ request }) => {
 	const fixture = await (await request.get(`${apiOrigin}/system-fixture/etf-paper`)).json();
 	const allocation = `${apiOrigin}/api/v1/portfolio/etf-allocations/composed`;
 	const post = async (url: string, key: string, data: object) => {
@@ -224,7 +222,7 @@ test("independent ETF inputs survive handoff and execution", async ({ request })
 	};
 	const version = await post(`${allocation}/versions`, "save", {
 		asof: "2026-09-01", knowledge_cutoff: "2026-09-01T09:00:00Z",
-		source_snapshot_id: fixture.signal_etf_basic, instrument_ids: [2000101],
+		source_snapshot_id: fixture.signal_reference, instrument_ids: [2000101],
 		mode: "equal", cash_weight: "0.5", max_position_weight: "0.5",
 		reason: "isolated combination contract, not LIVE configuration",
 	});
@@ -242,28 +240,26 @@ test("independent ETF inputs survive handoff and execution", async ({ request })
 	const common = { ...identity, authorization_id: authorization.authorization_id, signal_date: "2026-09-01" };
 	const handoff = {
 		...common, decision_date: "2026-09-01", knowledge_cutoff: "2026-09-01T09:00:00Z",
-		source_snapshot_id: fixture.signal_etf_basic,
-		input_snapshot_ids: { etf_daily: fixture.signal_etf_daily, etf_reference: fixture.signal_reference },
-	};
-	for (const [rules, reason] of [[fixture.execution_reference, "future"], [fixture.pending_rules, "not consumable"]]) {
-		const rejected = await request.post(`${base}/paper-handoffs`, {
-			headers: { "Idempotency-Key": `reject-${reason.replaceAll(" ", "-")}` },
-			data: { ...handoff, input_snapshot_ids: { ...handoff.input_snapshot_ids, etf_reference: rules } },
-		});
-		expect(rejected.status()).toBe(422);
-		expect(await rejected.text()).toContain(reason);
-	}
+        data_version_id: fixture.signal_version,
+    };
+    for (const [id, reason] of [[fixture.execution_version, "future"], ["f".repeat(64), "completed"]]) {
+        const rejected = await request.post(`${base}/paper-handoffs`, {
+            headers: { "Idempotency-Key": `reject-${reason}` },
+            data: { ...handoff, data_version_id: id },
+        });
+        expect(rejected.status()).toBe(422);
+        expect(await rejected.text()).toContain(reason);
+    }
 	await post(`${base}/paper-handoffs`, "handoff", handoff);
 	const execution = {
 		...common, execution_cutoff: "2026-09-03T08:00:00Z",
-		reference_snapshot_id: fixture.execution_etf_basic, market_snapshot_id: fixture.market,
-		input_snapshot_ids: { etf_daily: fixture.execution_etf_daily, etf_reference: fixture.execution_reference },
+		data_version_id: fixture.execution_version,
 	};
 	const first = await post(`${base}/paper-executions`, "execute", execution);
 	expect(first.outcomes[0].status).toBe("filled");
 	expect(await post(`${base}/paper-executions`, "execute", execution)).toEqual(first);
 	const persisted = await request.get(`${apiOrigin}/system-fixture/etf-paper/composed-rule-identity`);
-	expect(await persisted.json()).toEqual({ rule_snapshot_id: fixture.execution_reference, rule_cutoff: "2026-09-03T08:00:00+00:00" });
+	expect(await persisted.json()).toEqual({ rule_snapshot_id: `canonical:${fixture.execution_version}`, rule_cutoff: "2026-09-03T08:00:00+00:00" });
 });
 
 test("saved allocation reopens from the business list without a kept URL", async ({

@@ -30,6 +30,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 	const [historicalReconstruction, setHistoricalReconstruction] = useState(
 		saved.get("historicalReconstruction") === "true",
 	);
+	const [dataVersionId, setDataVersionId] = useState(saved.get("dataVersionId") ?? "");
 	const [storageError, setStorageError] = useState("");
 	const submit = useMutation({
 		mutationFn: createBacktestRun,
@@ -80,6 +81,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 					endDate,
 					initialCash: Number(initialCash),
 					allowExperimental,
+					...(dataVersionId ? { dataVersionId } : {}),
 					...(historicalReconstruction ? { historicalReconstruction: true } : {}),
 				};
 				const fingerprint = JSON.stringify(input);
@@ -93,6 +95,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 					initialCash,
 					allowExperimental: String(allowExperimental),
 					historicalReconstruction: String(historicalReconstruction),
+					dataVersionId,
 					fingerprint,
 					key: idempotencyKey,
 				});
@@ -202,6 +205,22 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 						required
 					/>
 				</label>
+				<label className="block">
+					规范数据版本（选填）
+					<input
+						className={fieldClass}
+						value={dataVersionId}
+						onChange={(event) => setDataVersionId(event.currentTarget.value.trim())}
+						pattern="[a-f0-9]{64}"
+						title="64 位小写十六进制数据版本"
+						placeholder="留空使用策略样本池当前发布"
+						aria-describedby="backtest-data-version-help"
+					/>
+				</label>
+				<p id="backtest-data-version-help" className="text-xs text-(--color-foreground-secondary)">
+					准备数据可运行 <code>uv run python -m ditto_apps.cli.main data-products prepare-history 请求.json</code>
+					，再填入返回的数据版本。
+				</p>
 				<label className="block">
 					初始资金（元）
 					<input

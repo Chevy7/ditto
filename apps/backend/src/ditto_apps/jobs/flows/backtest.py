@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
-from ditto_application.commands.backtest import CostConfig
+from ditto_application.commands.backtest import CostConfig, requested_data_version
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
@@ -45,6 +45,7 @@ class BacktestFlowRequest:
     fill_mode: FillMode = "partial"
     allow_experimental_data: bool = False
     historical_reconstruction: bool = False
+    data_version_id: str | None = None
     parent_run_id: str = ""
     resume_from_run_id: str = ""
     resume_checkpoint_trade_date: str = ""
@@ -82,6 +83,7 @@ class BacktestFlowRequest:
                 "allow_experimental_data",
                 False,
             ),
+            data_version_id=requested_data_version(params.get("data_version_id")),
             historical_reconstruction=_bool_param(
                 params, "historical_reconstruction", False
             ),
@@ -166,6 +168,9 @@ def run_backtest_flow(
 
     config = BacktestCatalogRequestConfig(
         historical_reconstruction=flow_request.historical_reconstruction,
+        data_catalog_identities=(f"canonical:{flow_request.data_version_id}",)
+        if flow_request.data_version_id is not None
+        else (),
         strategy_id=flow_request.strategy_id,
         strategy_version=(
             str(flow_request.strategy_version)

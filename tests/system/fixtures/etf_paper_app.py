@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib
 import os
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -17,6 +17,7 @@ from ditto_application.commands.paper_account import (
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
 from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
 from ditto_data.ingestion.partition_state import (
@@ -25,6 +26,11 @@ from ditto_data.ingestion.partition_state import (
 )
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.models.metadata import InstrumentRegistration
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
 from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
@@ -167,6 +173,124 @@ def _reference_rows(
     return rows
 
 
+def _paper_version(
+    reader: SnapshotReadService,
+    reference: ProviderSnapshot,
+    market: ProviderSnapshot,
+    calendar: ProviderSnapshot,
+    day: date,
+    cutoff: datetime,
+) -> str:
+    """Publish a recorded, dated quote and its rules into the actual test catalog."""
+    ids = [ETF_ID, BLOCKED_ID]
+    tickers = ["510300", "510301"]
+    units = {
+        "lot_size": "count",
+        "tick_size": "price",
+        "settlement_cycle": "days",
+        "commission_rate": "ratio",
+        "min_commission": "currency",
+        "stamp_duty_rate": "ratio",
+        "transfer_fee_rate": "ratio",
+        "price_limit_pct": "ratio",
+    }
+    rules = pl.DataFrame(
+        [
+            {
+                "instrument_id": row[0],
+                "field": row[1],
+                "value": row[2],
+                "unit": units.get(str(row[1]), "text"),
+                "basis": reference.snapshot_id,
+                "effective_from": day,
+                "effective_to": None,
+                "source_snapshot_id": reference.snapshot_id,
+            }
+            for row in _reference_rows(reference, day)
+        ]
+        + [
+            {
+                "instrument_id": iid,
+                "field": "trading_category",
+                "value": "equity",
+                "unit": "text",
+                "basis": reference.snapshot_id,
+                "effective_from": day,
+                "effective_to": None,
+                "source_snapshot_id": reference.snapshot_id,
+            }
+            for iid in ids
+        ]
+    )
+    rows = reader.read(market.snapshot_id, completed_before=cutoff).frame
+    bars = rows.with_columns(
+        pl.col("source_ticker")
+        .replace_strict(dict(zip(["510300.SH", "510301.SH"], ids, strict=True)))
+        .alias("instrument_id"),
+        pl.col("trade_date").cast(pl.Date),
+        pl.lit(day).alias("knowledge_date"),
+        pl.lit(market.snapshot_id).alias("source_snapshot_id"),
+        pl.lit(False).alias("is_suspended"),
+        pl.lit(11.0).alias("limit_up"),
+        pl.lit(9.0).alias("limit_down"),
+    )
+    sessions = reader.read(
+        calendar.snapshot_id, completed_before=cutoff
+    ).frame.with_columns(
+        pl.col("trade_date").cast(pl.Date),
+        pl.lit(calendar.snapshot_id).alias("source_snapshot_id"),
+    )
+    return CanonicalDataService(_state / "canonical").publish(
+        {
+            "etf_execution": CanonicalDataset(
+                bars, "trade_date", ("instrument_id", "trade_date"), "execution"
+            ),
+            "etf_reference": CanonicalDataset(
+                rules,
+                "effective_from",
+                ("instrument_id", "field", "effective_from"),
+                "execution",
+            ),
+            "calendar": CanonicalDataset(
+                sessions, "trade_date", ("trade_date",), "calendar"
+            ),
+        },
+        PublicationInputs(
+            source_observations=tuple(
+                sorted(
+                    {reference.snapshot_id, market.snapshot_id, calendar.snapshot_id}
+                )
+            ),
+            source_cutoff=cutoff,
+            mapping_hash="1" * 64,
+            rules_hash="2" * 64,
+            code_hash="3" * 64,
+            environment_hash="4" * 64,
+            limitations=("isolated system fixture",),
+            scope_key="browser_etf",
+            context={
+                "asset_class": "etf",
+                "sources": [
+                    {"dataset": item.dataset_id, "snapshot_id": item.snapshot_id}
+                    for item in (reference, market, calendar)
+                ],
+                "source": _SOURCE,
+                "execution_start": day.isoformat(),
+                "end": day.isoformat(),
+                "roster": [
+                    {
+                        "instrument_id": iid,
+                        "ticker": ticker,
+                        "exchange": "SSE",
+                        "list_date": "2010-01-01",
+                    }
+                    for iid, ticker in zip(ids, tickers, strict=True)
+                ],
+            },
+        ),
+    )
+
+
 def _seed() -> dict[str, str]:
     create_fresh_runtime(_state)
     pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
@@ -259,53 +383,7 @@ def _seed() -> dict[str, str]:
                 }
             ),
         )
-        # Separate producer identities for the composition contract check.
-        # These recorded test rules are not evidence of production configuration.
-        split_inputs = {}
-        for label, reference, day in (
-            ("signal", signal, SIGNAL),
-            ("execution", execution, TRADE),
-        ):
-            rows = _reference_rows(reference, day)
-            for dataset, fields in (
-                ("etf_basic", {"asset_class", "tracking_index"}),
-                ("etf_daily", {"price_close"}),
-            ):
-                selected = [row for row in rows if row[1] in fields]
-                snapshot = _snapshot(
-                    client,
-                    payloads,
-                    dataset=dataset,
-                    day=day,
-                    visible=reference.created_at,
-                    frame=pl.DataFrame(
-                        {
-                            "instrument_id": [row[0] for row in selected],
-                            "field": [row[1] for row in selected],
-                            "value": [row[2] for row in selected],
-                        }
-                    ),
-                )
-                client.executemany(
-                    """INSERT INTO etf_reference_observation
-                       (instrument_id, field, value, unit, observed_on, published_at,
-                        effective_from, source, source_snapshot_id)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    [[*row[:-1], snapshot.snapshot_id] for row in selected],
-                )
-                split_inputs[f"{label}_{dataset}"] = snapshot.snapshot_id
-        pending = _snapshot(
-            client,
-            payloads,
-            dataset="etf_reference",
-            day=SIGNAL,
-            visible=SIGNAL_VISIBLE,
-            complete=False,
-            frame=pl.DataFrame({"status": ["uncompleted configured rules"]}),
-        )
-        split_inputs["pending_rules"] = pending.snapshot_id
-        client.commit()
-        _snapshot(
+        calendar = _snapshot(
             client,
             payloads,
             dataset="calendar",
@@ -320,6 +398,69 @@ def _seed() -> dict[str, str]:
             # Calendar payloads never carry rows outside their declared
             # request window; the three-session span is requested as such.
             request_end=date(2026, 9, 3),
+        )
+        signal_bars = _snapshot(
+            client,
+            payloads,
+            dataset="etf_daily",
+            day=SIGNAL,
+            visible=SIGNAL_VISIBLE,
+            frame=pl.DataFrame(
+                [
+                    {
+                        "source_ticker": ticker,
+                        "trade_date": SIGNAL.isoformat(),
+                        "open": 10.0,
+                        "high": 10.2,
+                        "low": 9.9,
+                        "close": 10.0,
+                        "pre_close": 10.0,
+                        "volume": 1000000.0,
+                        "amount": 10000000.0,
+                    }
+                    for ticker in ("510300.SH", "510301.SH")
+                ]
+            ),
+        )
+        reader = SnapshotReadService(
+            SQLiteProviderSnapshotStore(client),
+            payloads,
+            SQLitePartitionLifecycleStore(client),
+        )
+        signal_version = _paper_version(
+            reader, signal, signal_bars, calendar, SIGNAL, SIGNAL_VISIBLE
+        )
+        execution_version = _paper_version(
+            reader, execution, bar, calendar, TRADE, EXECUTION_VISIBLE
+        )
+        review_day = datetime.now(UTC).date() + timedelta(days=2)
+        review_time = datetime.combine(review_day, time(8), tzinfo=UTC)
+        review_calendar = _snapshot(
+            client,
+            payloads,
+            dataset="calendar",
+            day=review_day,
+            visible=review_time,
+            frame=pl.DataFrame({"trade_date": [review_day], "is_open": [True]}),
+        )
+        review_bars = _snapshot(
+            client,
+            payloads,
+            dataset="etf_daily",
+            day=review_day,
+            visible=review_time,
+            frame=pl.DataFrame(
+                [
+                    {
+                        "source_ticker": "510300.SH",
+                        "trade_date": review_day,
+                        "close": 10.1,
+                    }
+                ]
+            ),
+        )
+        review_version = _paper_version(
+            reader, execution, review_bars, review_calendar, review_day, review_time
         )
     finally:
         pool.close_all()
@@ -346,7 +487,10 @@ def _seed() -> dict[str, str]:
             )
         )
     return {
-        **split_inputs,
+        "signal_version": signal_version,
+        "execution_version": execution_version,
+        "review_version": review_version,
+        "review_date": review_day.isoformat(),
         "signal_reference": signal.snapshot_id,
         "execution_reference": execution.snapshot_id,
         "market": bar.snapshot_id,

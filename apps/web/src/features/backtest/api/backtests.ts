@@ -10,6 +10,7 @@ export async function createBacktestRun(input: {
 	readonly initialCash: number;
 	readonly allowExperimental: boolean;
 	readonly historicalReconstruction?: boolean;
+	readonly dataVersionId?: string;
 }) {
 	const result = await apiClient.post("/api/v1/backtests/runs", {
 		params: { header: { "Idempotency-Key": input.idempotencyKey } },
@@ -21,6 +22,7 @@ export async function createBacktestRun(input: {
 			initial_cash: input.initialCash,
 			allow_experimental_data: input.allowExperimental,
 			historical_reconstruction: input.historicalReconstruction ?? false,
+			...(input.dataVersionId ? { data_version_id: input.dataVersionId } : {}),
 		},
 	});
 	if (
