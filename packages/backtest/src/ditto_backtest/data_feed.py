@@ -325,19 +325,27 @@ def _validate_input_rows(frame: pl.DataFrame, expected_frame: pl.DataFrame) -> N
     if actual.select("instrument_id", "trade_date").is_duplicated().any():
         raise ValueError("duplicate backtest member/date inputs")
     relevant = actual.join(
-        expected_frame, on=["instrument_id", "trade_date"], how="semi"
+        expected_frame, on=["instrument_id", "trade_date"], how="inner"
     )
-    if (
-        "execution_gap" in relevant.columns
-        and relevant["execution_gap"].is_not_null().any()
-    ):
+    observed_gap = (
+        pl.col("execution_gap") if "execution_gap" in relevant.columns else pl.lit(None)
+    )
+    allowed_gap = (
+        pl.col("allowed_gap") if "allowed_gap" in relevant.columns else pl.lit(None)
+    )
+    if relevant.select((~observed_gap.eq_missing(allowed_gap)).any()).item():
         raise ValueError(
             "required backtest inputs have an unresolved execution conflict"
         )
     validate_quote_prices(relevant)
     if (
         _SOURCE_SNAPSHOT_ID_COLUMN not in relevant.columns
-        or relevant[_SOURCE_SNAPSHOT_ID_COLUMN].null_count()
+        or relevant[_SOURCE_SNAPSHOT_ID_COLUMN]
+        .cast(pl.String)
+        .str.strip_chars()
+        .fill_null("")
+        .eq("")
+        .any()
     ):
         raise ValueError(
             "source snapshot lineage is incomplete for required backtest inputs"
@@ -531,9 +539,9 @@ class ProviderBackedDataFeed:
         # on the small decision table so the full market can stream into Parquet.
         if exclusions.select(keys).is_duplicated().any():
             raise ValueError("duplicate factor exclusion for member and session")
-        return rows.join(counts.lazy(), on="trade_date", how="left").join(
-            exclusions.lazy(), on=keys, how="left"
-        )
+        return rows.join(
+            counts.lazy(), on="trade_date", how="left", maintain_order="left"
+        ).join(exclusions.lazy(), on=keys, how="left", maintain_order="left")
 
     def _load_bars(self) -> pl.DataFrame:
         """Lazy-load all bar data via DataProvider.get_bars()."""
@@ -568,7 +576,9 @@ class ProviderBackedDataFeed:
     def _required_quote_rows(self, participation: pl.LazyFrame) -> pl.LazyFrame:
         required = pl.col("requires_quote")
         if self.rank_available and "execution_gap" in participation.collect_schema():
-            required &= pl.col("execution_gap").is_null()
+            required &= pl.col("execution_gap").is_null() | (
+                pl.col("execution_gap") == "unverified_price_limit"
+            )
         start = (
             self._requirements.start_date if self._requirements else self._start_date
         )
@@ -613,9 +623,16 @@ class ProviderBackedDataFeed:
                 )
             )
         else:
-            expected = self._required_quote_rows(self.participation).select(
+            required = self._required_quote_rows(self.participation)
+            expected = required.select(
                 pl.col("instrument_id").cast(pl.Int64),
                 pl.col("trade_date").cast(pl.String),
+                (
+                    pl.col("execution_gap")
+                    if self.rank_available
+                    and "execution_gap" in required.collect_schema()
+                    else pl.lit(None, dtype=pl.String)
+                ).alias("allowed_gap"),
             )
         expected = expected.lazy()
         if self._benchmark_id is not None:
@@ -623,7 +640,7 @@ class ProviderBackedDataFeed:
                 pl.lit(int(self._benchmark_id), dtype=pl.Int64).alias("instrument_id"),
                 "trade_date",
             )
-            expected = pl.concat([expected, benchmark.lazy()])
+            expected = pl.concat([expected, benchmark.lazy()], how="diagonal")
         self._validate_market_window(expected)
         initial_ids = list(self._id_map.values())
         if self.participation is not None:

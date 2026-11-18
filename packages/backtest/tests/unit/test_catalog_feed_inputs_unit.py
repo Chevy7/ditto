@@ -237,3 +237,36 @@ def test_all_window_gap_requires_lineage_only_for_actual_quotes(quarantined):
     else:
         with pytest.raises(ValueError, match="2000002"):
             feed.validate_inputs()
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "reason"),
+    [
+        ("close", 0.0, "invalid OHLC"),
+        ("source_snapshot_id", None, "source snapshot lineage"),
+        ("execution_gap", None, "unresolved execution conflict"),
+    ],
+)
+def test_limit_only_gap_still_requires_an_attested_mark(column, value, reason):
+    feed = _feed(rank_available=True, require_lineage=True)
+    provider = feed._provider
+    assert isinstance(provider, _Provider)
+    member = pl.col("instrument_id") == 2_000_002
+    tags = pl.when(member).then(pl.lit("unverified_price_limit")).otherwise(None)
+    provider._bars_df = provider._bars_df.with_columns(tags.alias("execution_gap"))
+    feed.participation = (
+        provider._bars_df.lazy()
+        .filter(pl.col("instrument_id") != 3_000_001)
+        .select(
+            "instrument_id",
+            "trade_date",
+            "execution_gap",
+            pl.lit(True).alias("requires_quote"),
+            pl.lit("eligible").alias("status"),
+        )
+    )
+    provider._bars_df = provider._bars_df.with_columns(
+        pl.when(member).then(pl.lit(value)).otherwise(pl.col(column)).alias(column)
+    )
+    with pytest.raises(ValueError, match=reason):
+        feed.validate_inputs()
