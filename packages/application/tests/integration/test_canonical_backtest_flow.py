@@ -211,6 +211,16 @@ def _frames_with_execution_conflict(gap_day, reason):
             .alias("up_limit")
         )
     else:
+        # Holder sells after the record date but still owns the distribution right.
+        frames["dividend"] = frames["dividend"].with_columns(
+            pl.lit("实施").alias("div_proc"),
+            pl.lit(date(2014, 10, 10)).alias("knowledge_date"),
+            pl.lit(date(2014, 10, 10)).alias("implementation_date"),
+            pl.lit(date(2014, 10, 13)).alias("record_date"),
+            pl.lit(gap_day).alias("ex_dividend_date"),
+            pl.lit(date(2014, 10, 16)).alias("pay_date"),
+            pl.lit(1.0).alias("gross_dividend_per_share"),
+        )
         frames["adj_factor"] = frames["adj_factor"].with_columns(
             pl.when(pl.col("trade_date") >= gap_day)
             .then(1.5)
@@ -293,9 +303,10 @@ def test_gap_isolated_to_held_account_and_its_actual_decision_window(tmp_path, r
                 self.hold = hold
 
             def process(self, frame, context):
-                return frame.with_columns(
-                    pl.lit(0.5 if self.hold else 0.0).alias("weight")
-                )
+                weight = 0.5 if self.hold else 0.0
+                if reason == "unverified_corporate_action":
+                    self.hold = False
+                return frame.with_columns(pl.lit(weight).alias("weight"))
 
         for hold in (True, False):
             run_id = "held" if hold else "control"
@@ -344,12 +355,7 @@ def test_gap_isolated_to_held_account_and_its_actual_decision_window(tmp_path, r
             if hold and reason != "unverified_price_limit":
                 with pytest.raises(AppProcessError, match=r"2014-10-15.*2014-10-14"):
                     service.run()
-                assert (
-                    runtime.brokerage.get_account()
-                    .positions[InstrumentId(iid)]
-                    .quantity
-                    > 0
-                )
+                _assert_unsettled_exposure(runtime.brokerage.get_account(), iid, reason)
                 report = orjson.loads(
                     (tmp_path / run_id / run_id / "backtest_report.json").read_bytes()
                 )
@@ -364,6 +370,16 @@ def test_gap_isolated_to_held_account_and_its_actual_decision_window(tmp_path, r
                 _assert_gap_decisions(artifacts, run_id, reason)
     finally:
         pool.close()
+
+
+def _assert_unsettled_exposure(account, iid, reason):
+    if reason == "unverified_corporate_action":
+        assert not any(position.quantity for position in account.positions.values())
+        assert [right.quantity for right in account.dividends.rights] == [5_000]
+        assert not account.dividends.rights[0].accrued
+        assert not account.dividends.rights[0].paid
+    else:
+        assert account.positions[InstrumentId(iid)].quantity > 0
 
 
 def _assert_gap_decisions(

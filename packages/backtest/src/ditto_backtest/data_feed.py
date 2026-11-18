@@ -116,7 +116,7 @@ class Slice:
     source_snapshot_ids: dict[InstrumentId, str] = field(default_factory=dict)
     eligible_ids: frozenset[InstrumentId] | None = None
     data_version_id: str | None = None
-    unavailable_marks: frozenset[InstrumentId] = frozenset()
+    unavailable_marks: dict[InstrumentId, str] = field(default_factory=dict)
 
     @property
     def strategy_bars(self) -> dict[InstrumentId, _MarketSnapshot]:
@@ -701,15 +701,14 @@ class ProviderBackedDataFeed:
 
         day_df = df.filter(pl.col("trade_date").cast(pl.String) == date)
         eligible_ids = None
-        unavailable_marks: frozenset[InstrumentId] = frozenset()
+        unavailable_marks: dict[InstrumentId, str] = {}
         if self.participation is not None:
             daily = self.participation.filter(pl.col("trade_date") == date)
             if "execution_gap" in daily.columns:
-                unavailable_marks = frozenset(
-                    InstrumentId(int(iid))
-                    for iid in daily.filter(
-                        pl.col("execution_gap") != "unverified_price_limit"
-                    )["instrument_id"]
+                unavailable_marks = dict(
+                    daily.filter(pl.col("execution_gap") != "unverified_price_limit")
+                    .select("instrument_id", "execution_gap")
+                    .iter_rows()
                 )
             selected = (
                 pl.col("factor_candidate")

@@ -106,6 +106,26 @@ __all__ = [
 # ---------------------------------------------------------------------------
 
 
+def _unvalued_exposures(
+    account: AccountView, time_slice: TimeSlice
+) -> list[InstrumentId]:
+    missing = time_slice.unavailable_marks
+    held = {
+        iid
+        for iid in missing
+        if iid in account.positions and account.positions[iid].quantity
+    }
+    affected_rights = {
+        right.event.instrument_id
+        for right in account.dividends.rights
+        if right.quantity > 0
+        and not right.accrued
+        and right.event.ex_date.isoformat() == time_slice.time_context.trade_date
+        and missing.get(right.event.instrument_id) == "unverified_corporate_action"
+    }
+    return sorted(held | affected_rights)
+
+
 class EngineLoop:
     """
     回测引擎主循环 -- 通过 TradingStep chain 编排每日执行流程.
@@ -409,12 +429,7 @@ class EngineLoop:
                 break
             trade_date = time_slice.time_context.trade_date
             if time_slice.unavailable_marks:
-                positions = self._brokerage.get_account().positions
-                missing = sorted(
-                    iid
-                    for iid in time_slice.unavailable_marks
-                    if iid in positions and positions[iid].quantity
-                )
+                missing = _unvalued_exposures(self._brokerage.get_account(), time_slice)
                 if missing:
                     self._failure_artifacts.append(
                         BacktestFailureArtifact(
@@ -422,7 +437,8 @@ class EngineLoop:
                             step_name="valuation",
                             failure_code="held_valuation_missing",
                             message=(
-                                f"{trade_date} 持仓缺少可验证估值 {missing}。"
+                                f"{trade_date} 持仓或已登记权益缺少可验证估值"
+                                f" {missing}。"
                                 f"最后可信净值日 {last_completed or '无'}"
                             ),
                         )

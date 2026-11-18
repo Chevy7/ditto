@@ -223,7 +223,9 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
     ):
         # A realized gap cannot remove a name from its earlier decision universe.
         instrument_ids.extend(
-            sorted((slice_.eligible_ids & slice_.unavailable_marks) - bars.keys())
+            sorted(
+                slice_.eligible_ids.intersection(slice_.unavailable_marks) - bars.keys()
+            )
         )
     if not instrument_ids:
         bundle = build_input_bundle(
