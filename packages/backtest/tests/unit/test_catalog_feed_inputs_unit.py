@@ -148,3 +148,23 @@ def test_market_without_quotes_reports_empty_expected_scope(monthly: bool) -> No
     feed._execution = empty.lazy() if monthly else None
     with pytest.raises(ValueError, match=r"missing backtest inputs: \[\]"):
         feed._validate_market_window(empty.select("trade_date", "instrument_id").lazy())
+
+
+def test_fixed_publication_refs_cover_each_actual_cutoff_and_version():
+    from dataclasses import replace
+
+    def read(version, days):
+        feed = _feed()
+        feed._snapshots = replace(feed._snapshots, data_version_id=version)
+        for day in days:
+            feed.get_slice(day)
+        feed.get_history([InstrumentId(2_000_001)], DATES[2], 1)
+        assert not feed._consumed_inputs
+        return feed.consumed_input_refs()
+
+    first = read("a" * 64, DATES)
+    assert first == read("a" * 64, list(reversed(DATES)) + DATES)
+    assert first != read("b" * 64, DATES)
+    assert first != read("a" * 64, DATES[:1] + DATES[2:])
+    assert first[-1].instrument_id == 3_000_001
+    assert first[-1].source_snapshot_id == "canonical:" + "a" * 64

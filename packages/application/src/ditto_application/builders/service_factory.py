@@ -1174,6 +1174,7 @@ class BacktestRuntimeBuilder:
             classification=classification_snapshot_fn,
             require_source_snapshot_lineage=True,
             participation=participation,
+            data_version_id=historical_provider.data_version_id,
             recent_bars=historical_provider.recent_bars if partitioned else None,
             execution=historical_provider.published_execution_view(
                 benchmark_ticker, config.start_date

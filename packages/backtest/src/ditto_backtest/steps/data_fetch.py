@@ -34,7 +34,7 @@ class DataFetchStep:
         brokerage: Brokerage,
         strategy_context: StrategyContext,
         input_instruments: set[InstrumentId],
-        bar_fingerprints: dict[InstrumentId, list[tuple[str, float]]],
+        bar_fingerprints: dict[InstrumentId, list[tuple[str, float]]] | None,
         source_snapshot_ids: dict[InstrumentId, set[str]] | None = None,
     ) -> None:
         self._brokerage = brokerage
@@ -54,10 +54,11 @@ class DataFetchStep:
         self._input_instruments.update(ctx.bars.keys())
 
         # 累积 bar 数据指纹 -- (date, close) per instrument
-        for iid, bar in ctx.bars.items():
-            if iid not in self._bar_fingerprints:
-                self._bar_fingerprints[iid] = []
-            self._bar_fingerprints[iid].append((trade_date, bar.close))
+        if self._bar_fingerprints is not None:
+            for iid, bar in ctx.bars.items():
+                self._bar_fingerprints.setdefault(iid, []).append(
+                    (trade_date, bar.close)
+                )
 
         if self._source_snapshot_ids is not None:
             for iid, snapshot_id in ctx.source_snapshot_ids.items():

@@ -296,6 +296,10 @@ class EngineLoop:
 
     def _build_steps(self) -> tuple[TradingStep, ...]:
         """构建 TradingStep chain — 委托给 engine_steps.build_steps。"""
+        has_refs = (
+            isinstance(self._data_feed, ProviderBackedDataFeed)
+            and self._data_feed.records_input_refs
+        )
         return build_steps(
             StepDeps(
                 config=self._config,
@@ -314,8 +318,8 @@ class EngineLoop:
                 risk_runtime=self._risk_runtime,
                 strategy_context=self._strategy_context,
                 input_instruments=self._input_instruments,
-                bar_fingerprints=self._bar_fingerprints,
-                source_snapshot_ids=self._source_snapshot_ids,
+                bar_fingerprints=None if has_refs else self._bar_fingerprints,
+                source_snapshot_ids=None if has_refs else self._source_snapshot_ids,
                 rule_ref_collector=self._rule_ref_collector,
                 trade_builder=self._trade_builder,
                 recorded_trade_ids=self._recorded_trade_ids,

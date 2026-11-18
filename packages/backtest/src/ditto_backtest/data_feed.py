@@ -62,6 +62,7 @@ class SnapshotProviders:
     participation: pl.DataFrame | pl.LazyFrame | None = None
     execution: pl.LazyFrame | None = None
     recent_bars: Callable[[BarQuery, int], pl.DataFrame] | None = None
+    data_version_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -360,6 +361,8 @@ class ProviderBackedDataFeed:
         snapshot_providers: SnapshotProviders | None = None,
     ) -> None:
         self._consumed_inputs: dict[tuple[int, str, str], InputRef] = {}
+        self._bound_uses: dict[InstrumentId, dict[str, int]] = {}
+        self._bound_ranges: dict[InstrumentId, tuple[str, str]] = {}
         self._provider = provider
         self._tickers = tickers
         self._start_date = start_date
@@ -438,6 +441,11 @@ class ProviderBackedDataFeed:
             iid: "回看窗口公司行为未核实" if action else "回看窗口缺报价"
             for iid, action in affected.iter_rows()
         }
+
+    @property
+    def records_input_refs(self) -> bool:
+        """Whether actual feed reads already cover the engine's close fingerprints."""
+        return self._requirements is not None
 
     @property
     def rank_available(self) -> bool:
@@ -971,6 +979,26 @@ class ProviderBackedDataFeed:
         """Hash actual consumed rows, including benchmark, history and revisions."""
         if self._requirements is None or frame.is_empty():
             return
+        if self._snapshots.data_version_id is not None:
+            # The verified publication owns the prices and revisions. Each bit
+            # identifies an actual request cutoff, including repeat and reordered reads.
+            offset = (
+                date.fromisoformat(cutoff) - date.fromisoformat(self._start_date)
+            ).days
+            if offset < 0:
+                raise ValueError("consumed cutoff predates the frozen window")
+            mask = 1 << offset
+            observed = frame.group_by("instrument_id").agg(
+                pl.col("trade_date").min().cast(pl.String).alias("first"),
+                pl.col("trade_date").max().cast(pl.String).alias("last"),
+            )
+            for key, first, last in observed.iter_rows():
+                iid = InstrumentId(key)
+                uses = self._bound_uses.setdefault(iid, {})
+                uses[kind] = uses.get(kind, 0) | mask
+                prior = self._bound_ranges.get(iid, (first, last))
+                self._bound_ranges[iid] = (min(first, prior[0]), max(last, prior[1]))
+            return
         sources = _aggregate_source_snapshot_ids_by_instrument(frame)
         for key, group in frame.partition_by("instrument_id", as_dict=True).items():
             iid = InstrumentId(int(key[0]))
@@ -994,6 +1022,31 @@ class ProviderBackedDataFeed:
 
     def consumed_input_refs(self) -> tuple[InputRef, ...]:
         """One manifest identity per dependency; trading universe stays separate."""
+        if version := self._snapshots.data_version_id:
+            return tuple(
+                InputRef(
+                    instrument_id=iid,
+                    date_range=self._bound_ranges[iid],
+                    source="backtest:canonical:execution-history-benchmark",
+                    source_snapshot_id="canonical:" + version,
+                    data_hash="sha256:"
+                    + sha256(
+                        orjson.dumps(
+                            [
+                                version,
+                                int(iid),
+                                self._start_date,
+                                self._bound_ranges[iid],
+                                [
+                                    (kind, format(bits, "x"))
+                                    for kind, bits in sorted(uses.items())
+                                ],
+                            ]
+                        )
+                    ).hexdigest(),
+                )
+                for iid, uses in sorted(self._bound_uses.items())
+            )
         grouped: dict[InstrumentId, list[InputRef]] = {}
         for _, ref in sorted(self._consumed_inputs.items()):
             grouped.setdefault(ref.instrument_id, []).append(ref)

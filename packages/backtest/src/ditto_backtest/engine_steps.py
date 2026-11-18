@@ -134,8 +134,8 @@ class StepDeps:
     risk_runtime: BacktestRiskRuntime | None
     strategy_context: StrategyContext
     input_instruments: set[InstrumentId]
-    bar_fingerprints: dict[InstrumentId, list[tuple[str, float]]]
-    source_snapshot_ids: dict[InstrumentId, set[str]]
+    bar_fingerprints: dict[InstrumentId, list[tuple[str, float]]] | None
+    source_snapshot_ids: dict[InstrumentId, set[str]] | None
     rule_ref_collector: RuleRefCollector
     trade_builder: TradeBuilder
     recorded_trade_ids: set[str]
