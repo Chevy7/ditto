@@ -28,6 +28,7 @@ from ditto_data.catalog.snapshot_completion import (
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
+    report_period_gaps_for_snapshot,
 )
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
@@ -409,7 +410,7 @@ def observed_snapshot_ids(
             if (
                 snapshot.created_at <= knowledge_cutoff
                 and snapshot.payload_retained
-                and not snapshot.known_report_period_gaps
+                and not report_period_gaps_for_snapshot(snapshot.snapshot_id)
             ):
                 identities.add(snapshot.snapshot_id)
     return tuple(sorted(identities))

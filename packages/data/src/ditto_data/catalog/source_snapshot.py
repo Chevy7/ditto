@@ -16,6 +16,7 @@ __all__ = [
     "ProviderSnapshotDraft",
     "ProviderSnapshotReader",
     "ProviderSnapshotWriter",
+    "report_period_gaps_for_snapshot",
     "request_parameters_hash",
     "snapshot_identity",
 ]
@@ -28,6 +29,16 @@ _SECRET_MARKERS: tuple[str, ...] = (
     "secret",
     "token",
 )
+
+
+def report_period_gaps_for_snapshot(snapshot_id: str) -> tuple[str, ...]:
+    """Coverage adjudication for the exact incomplete 2026-11-19 income receipt."""
+    if snapshot_id == (
+        "snapshot:tushare:income_statement:sha256:"
+        "cb34781756abe79a542fb5083799b8162255568739ac7f1d8dde8e74ba647b6b"
+    ):
+        return ("2025-12-31", "2026-06-30")
+    return ()
 
 
 def _validate_text(field: str, value: str) -> None:
@@ -116,13 +127,8 @@ class ProviderSnapshot:
 
     @property
     def known_report_period_gaps(self) -> tuple[str, ...]:
-        """Coverage adjudication for the exact 2026-11-19 income receipt."""
-        if self.snapshot_id == (
-            "snapshot:tushare:income_statement:sha256:"
-            "cb34781756abe79a542fb5083799b8162255568739ac7f1d8dde8e74ba647b6b"
-        ):
-            return ("2025-12-31", "2026-06-30")
-        return ()
+        """Known gaps from adjudication of this exact receipt."""
+        return report_period_gaps_for_snapshot(self.snapshot_id)
 
     @property
     def ambiguous_dividend_day(self) -> bool:
