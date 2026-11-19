@@ -55,9 +55,9 @@ describe("FactorDiagnosticsView", () => {
 
 		await expect(screen.findByText("factor-diagnostic-1")).resolves.toBeInTheDocument();
 		expect(screen.getByText(SCOPE.snapshotId)).toBeInTheDocument();
-		expect(screen.getByText(SCOPE.registryHash)).toBeInTheDocument();
+		expect(screen.getByTitle(SCOPE.registryHash)).toHaveTextContent("ffffffffffff…ffffffff");
 		expect(screen.getByText("2024-01-01 → 2024-12-31")).toBeInTheDocument();
-		expect(screen.getByText("c".repeat(64))).toBeInTheDocument();
+		expect(screen.getByTitle("c".repeat(64))).toHaveTextContent("cccccccccccc…cccccccc");
 		expect(query.get("snapshot_id")).toBe(SCOPE.snapshotId);
 		expect(query.get("registry_hash")).toBe(SCOPE.registryHash);
 	});

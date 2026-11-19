@@ -438,7 +438,8 @@ describe("reopen and return context (#741)", () => {
 		const alertHeading = await screen.findByText("未找到该固定运行");
 		const alert = alertHeading.closest("div[role='alert']");
 		expect(alert).not.toBeNull();
-		expect(alert).toHaveTextContent(missingId);
+		expect(alert).toHaveTextContent("selection-run:sha256:999999999999…99999999");
+		expect(screen.getByTitle(missingId)).toBeInTheDocument();
 		// 不偷换：证据面板保持未选中，而不是静默换成最新运行。
 		expect(screen.getByText("exact run required")).toBeInTheDocument();
 

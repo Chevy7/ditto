@@ -40,7 +40,7 @@ describe("AgentAuthorPreview", () => {
 		expect(screen.getByRole("cell", { name: "Momentum v4" })).toBeInTheDocument();
 		expect(screen.getByRole("cell", { name: "Momentum v5" })).toBeInTheDocument();
 		expect(screen.getByText("evidence-7")).toBeInTheDocument();
-		expect(screen.getByText("c".repeat(64))).toBeInTheDocument();
+		expect(screen.getByTitle("c".repeat(64))).toHaveTextContent("cccccccccccc…cccccccc");
 		expect(screen.getByText(/strategy-12@4/)).toBeInTheDocument();
 	});
 });

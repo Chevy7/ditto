@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import { CatalogLayout } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { sessionCalendarDate } from "@/lib/iso-calendar-date";
@@ -194,7 +195,9 @@ export function SelectionWorkspacePage({
 					{pinnedRunMissing && pinnedRunId !== undefined && (
 						<div role="alert" className="border-b border-(--color-border-subtle) px-4 py-3 text-xs leading-5">
 							<p className="font-medium text-(--color-risk-critical-fg)">未找到该固定运行</p>
-							<p className="mt-1 break-all font-mono text-(--color-foreground-tertiary)">{pinnedRunId}</p>
+							<p className="mt-1 break-all font-mono text-(--color-foreground-tertiary)">
+								<IdentityText value={pinnedRunId} />
+							</p>
 							<p className="mt-1 text-(--color-foreground-tertiary)">
 								运行历史只保存已创建的固定结果；链接可能指向从未创建的运行，也可能是后端暂不可达。不会自动替换为最新运行。
 							</p>

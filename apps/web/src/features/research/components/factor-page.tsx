@@ -1,6 +1,7 @@
 import { useParams } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import { ObjectHubLayout, ShellHeaderExtension } from "@/features/shell";
 import type { FactorDiagnosticsScope } from "../api/factor-diagnostics";
 import { FactorDiagnosticsView } from "./factor-diagnostics-view";
@@ -39,7 +40,7 @@ function RequirementRow({ label, value }: { readonly label: string; readonly val
 					value ? "font-data text-(--color-foreground)" : "text-(--color-led-warning)"
 				}`}
 			>
-				{value || "未绑定"}
+				<IdentityText value={value || "未绑定"} />
 			</dd>
 		</div>
 	);
@@ -197,7 +198,9 @@ export function FactorPage({ initialScope = null }: FactorPageProps) {
 						<div className="min-w-0 text-xs text-(--color-foreground-tertiary)">
 							{scope ? (
 								<>
-									<span className="font-data text-(--color-foreground-secondary)">{scope.snapshotId}</span>
+									<span className="font-data text-(--color-foreground-secondary)">
+										<IdentityText value={scope.snapshotId} />
+									</span>
 									<span className="mx-2">·</span>
 									<span className="font-data">
 										{scope.startDate} → {scope.endDate}

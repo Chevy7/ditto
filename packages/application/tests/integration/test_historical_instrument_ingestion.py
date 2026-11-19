@@ -122,6 +122,7 @@ def test_retired_ingestion_repeats_without_duplicate_or_reassigned_rows(
         assert runtime.store.read("market/stock/bars").equals(rows)
 
 
+@pytest.mark.pit
 @pytest.mark.parametrize(
     "dataset", ["income_statement", "balance_sheet", "cash_flow", "dividend"]
 )
@@ -180,5 +181,21 @@ def test_historical_disclosures_use_announcement_identity(tmp_path, service, dat
             record["instrument_id"]
             for record in client.fetchall(f"SELECT instrument_id FROM {dataset}")
         ] == [1]
+
+        # The reused code's later announcement maps to the new issuer even when
+        # its report period or ex-dividend date still points back to 2012.
+        announced = date(2025, 1, 15)
+        later = frame.with_columns(
+            pl.lit(announced).alias("knowledge_date"),
+            pl.lit(announced).alias("effective_from"),
+        )
+        later_result = writer.write_data(
+            dataset, later, announced.isoformat(), OnDuplicate.KEEP_FIRST
+        )
+        assert later_result.rows_written == 1
+        assert sorted(
+            record["instrument_id"]
+            for record in client.fetchall(f"SELECT instrument_id FROM {dataset}")
+        ) == [1, 4]
     finally:
         pool.close()

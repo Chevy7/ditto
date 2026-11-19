@@ -290,10 +290,10 @@ test.describe.serial("reopen fixed runs and hand off to research (#741)", () => 
 
 		// 比较名单变化：退出候选与 why-out 迁移可见。两次运行 as_of 相同、
 		// 历史按 run 身份字典序排列，按身份勾选保证 before=第一次运行。
-		const shortLabel = (runId: string) =>
-			`加入运行对比 ${runId.split(":sha256:")[1]?.slice(0, 12)}`;
-		await page.getByRole("checkbox", { name: shortLabel(secondRunId) }).check();
-		await page.getByRole("checkbox", { name: shortLabel(firstRunId) }).check();
+		const historyCard = (runId: string) =>
+			page.getByTitle(runId, { exact: true }).and(page.locator("button")).filter({ hasText: "in /" }).locator("..");
+		await historyCard(secondRunId).getByRole("checkbox").check();
+		await historyCard(firstRunId).getByRole("checkbox").check();
 		await page.getByRole("button", { name: "比较 2 个运行" }).click();
 		await expect(page.getByText(/退出候选/)).toContainText(STOCK_B_ID);
 		await expect(page.getByText(`${STOCK_B_ID} · 入选 → below_top_k`)).toBeVisible();
@@ -304,7 +304,8 @@ test.describe.serial("reopen fixed runs and hand off to research (#741)", () => 
 			`${webOrigin}/markets/screener?spec=screener-fixture-handoff&run=${encodeURIComponent(missing)}`,
 		);
 		await expect(page.getByText("未找到该固定运行")).toBeVisible();
-		await expect(page.getByText(missing)).toBeVisible();
+		await expect(page.getByTitle(missing, { exact: true })).toBeVisible();
+		await expect(page.getByText(missing, { exact: true })).toHaveCount(0);
 		await expect(page.getByText("exact run required")).toBeVisible();
 	});
 
