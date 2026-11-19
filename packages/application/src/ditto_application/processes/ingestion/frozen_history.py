@@ -1366,11 +1366,15 @@ class FrozenHistoryProvider:
             quotes = quotes.join(conflicts.lazy().select(keys), on=keys, how="anti")
         if self.isolate_active_gaps and self.execution_required_from:
             quotes = self._clean_active_quotes(quotes, self.execution_required_from)
-        self._frames["stock_daily"] = (
-            quotes.collect()
-            if isinstance(self._frames["stock_daily"], pl.DataFrame)
-            else quotes
-        )
+        if isinstance(self._frames["stock_daily"], pl.DataFrame):
+            self._frames["stock_daily"] = quotes.collect()
+        elif self._scratch_root is not None:
+            # Anchor search, valuation and publication share the same cleaned history.
+            cleaned = self._scratch_root / "stock-quotes.parquet"
+            quotes.sink_parquet(cleaned)
+            self._frames["stock_daily"] = pl.scan_parquet(cleaned)
+        else:
+            self._frames["stock_daily"] = quotes
 
         disclosures = reviewed_issuer_halts(
             self._frame_view("calendar").filter(
@@ -1542,6 +1546,7 @@ class FrozenHistoryProvider:
         earliest = min(s.request_start for s in candidates)
         end = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
         span = 31
+        original_scope_size = len(scope)
         while scope:
             first = max(
                 earliest, (date.fromisoformat(start) - timedelta(days=span)).isoformat()
@@ -1568,7 +1573,8 @@ class FrozenHistoryProvider:
                 )
                 if isinstance(quotes, pl.LazyFrame) or quotes.height:
                     anchors = self._last_anchor_quotes(quotes.lazy(), first, end, tag)
-                    self._append_stock_daily_anchors(anchors)
+                    if not anchors.is_empty():
+                        self._append_stock_daily_anchors(anchors)
                     found = set(anchors["instrument_id"])
                     scope = {
                         ticker: iid for ticker, iid in scope.items() if iid not in found
@@ -1579,6 +1585,11 @@ class FrozenHistoryProvider:
             if first == earliest:
                 break
             span *= 2
+        if len(scope) < original_scope_size:
+            # Search only appends disjoint, pre-window anchors. Check the union once.
+            self._frames["stock_daily"] = self._dedup_alias(
+                self._frames["stock_daily"], "stock_daily"
+            )
 
     def _anchor_scope(self, rows: pl.DataFrame) -> dict[str, InstrumentId]:
         """Read every frozen ticker of an instrument across historical code changes."""
@@ -1653,9 +1664,6 @@ class FrozenHistoryProvider:
             )
         else:
             self._frames["stock_daily"] = _concat_retained([current, anchors])
-        self._frames["stock_daily"] = self._dedup_alias(
-            self._frames["stock_daily"], "stock_daily"
-        )
 
     def prepare_calendar(self, *, start: str, end: str, warmup: int, lag: int) -> str:
         """Expand verified calendar coverage until the required sessions exist."""

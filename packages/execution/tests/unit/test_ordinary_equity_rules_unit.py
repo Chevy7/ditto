@@ -53,6 +53,38 @@ def test_cash_event_reconciles_rounded_ex_reference_and_rejects_other_actions():
         ordinary_execution_fields(row, rules, start_date="2023-06-12")
 
 
+def test_latest_verified_stock_session_applies_only_to_historical_stock_rules():
+    listing = CashEquityListing(
+        InstrumentId(1), "600000", "stock", "SSE", "1999-11-10", None
+    )
+    expected = ordinary_equity_rules(
+        listing,
+        commission_rate=0.001,
+        start="2026-11-06",
+        end="2026-11-06",
+        historical_reconstruction=True,
+    )
+    assert (
+        ordinary_equity_rules(
+            listing,
+            commission_rate=0.001,
+            start="2026-11-09",
+            end="2026-11-18",
+            historical_reconstruction=True,
+        )
+        == expected
+    )
+    for end, historical in [("2026-11-19", True), ("2026-11-18", False)]:
+        with pytest.raises(ValueError, match="ordinary rule coverage"):
+            ordinary_equity_rules(
+                listing,
+                commission_rate=0.001,
+                start="2026-11-09",
+                end=end,
+                historical_reconstruction=historical,
+            )
+
+
 def test_pre_2014_ipo_calendar_keeps_supported_rules_without_extending_coverage() -> (
     None
 ):

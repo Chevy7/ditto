@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from functools import lru_cache
 from math import isfinite
 
 from ditto_kernel.identity import InstrumentId as _InstrumentId
@@ -32,6 +33,7 @@ __all__ = [
     "MIN_ORDINARY_LISTED_DAYS",
     "RULES_EFFECTIVE_FROM",
     "RULES_OBSERVED_AT",
+    "STOCK_HISTORY_RULES_OBSERVED_AT",
     "CashEquityListing",
     "StockExecutionConflict",
     "cash_stock_board",
@@ -43,6 +45,7 @@ __all__ = [
 ]
 
 RULES_OBSERVED_AT = "2026-11-08T06:22:22+00:00"
+STOCK_HISTORY_RULES_OBSERVED_AT = "2026-11-18T10:57:18+00:00"
 RULES_EFFECTIVE_FROM = "2023-08-28"
 MIN_ORDINARY_LISTED_DAYS = 30
 _A_SHARE_CODE_LENGTH = 6
@@ -281,7 +284,7 @@ def stock_trading_history(
     """Dated domestic stock trading rules; fee coverage is a separate requirement."""
     if cash_stock_board(listing.asset_class, listing.exchange, listing.ticker) is None:
         raise ValueError(f"not a covered domestic A share: {listing.instrument_id}")
-    if not "2014-01-01" <= start <= end <= RULES_OBSERVED_AT[:10]:
+    if not "2014-01-01" <= start <= end <= STOCK_HISTORY_RULES_OBSERVED_AT[:10]:
         raise ValueError(
             "stock trading rules cover 2014-01-01 through the observed date"
         )
@@ -522,9 +525,12 @@ def ordinary_equity_rules(
     if historical_reconstruction and listing.asset_class == "etf":
         raise ValueError("ETF history requires retained dated declarations")
     effective_from = "2014-01-01" if historical_stock else RULES_EFFECTIVE_FROM
-    if not effective_from <= start <= end <= RULES_OBSERVED_AT[:10]:
+    observed = (
+        STOCK_HISTORY_RULES_OBSERVED_AT if historical_stock else RULES_OBSERVED_AT
+    )
+    if not effective_from <= start <= end <= observed[:10]:
         raise ValueError(
-            "ordinary rule coverage is " + f"{effective_from}..{RULES_OBSERVED_AT[:10]}"
+            "ordinary rule coverage is " + f"{effective_from}..{observed[:10]}"
         )
     if not historical_stock and (
         (date.fromisoformat(start) - date.fromisoformat(listing.list_date)).days
@@ -829,14 +835,13 @@ def stock_execution_bounds(
     ):
         raise ValueError(f"missing stock previous close: {iid} {day}")
     for name, direction in (("limit_up", 1), ("limit_down", -1)):
-        band = Decimal(str(rule.price_limit_pct))
-        expected = _band_tick(previous, band, direction, definition)
-        if expected == previous:
-            expected = round_to_tick(
-                Decimal(str(previous)) + direction * Decimal(str(definition.tick_size)),
-                definition.tick_size,
-            )
-        expected = max(definition.tick_size, expected)
+        expected = _band_tick(
+            previous,
+            rule.price_limit_pct,
+            direction,
+            definition.tick_size,
+            definition.board_segment == "beijing",
+        )
         if row.get(name) != expected:
             raise StockExecutionConflict(
                 "unverified_price_limit",
@@ -845,18 +850,23 @@ def stock_execution_bounds(
     return {}
 
 
+@lru_cache(maxsize=32768)
 def _band_tick(
-    previous: float, band: Decimal, direction: int, definition: _InstrumentDefinition
+    previous: float, band: float, direction: int, tick_size: float, beijing: bool
 ) -> float:
-    raw = Decimal(str(previous)) * (1 + direction * band)
-    if definition.board_segment == "beijing":
-        return float(
-            raw.quantize(
-                Decimal(str(definition.tick_size)),
-                rounding=ROUND_FLOOR if direction > 0 else ROUND_CEILING,
-            )
+    tick = Decimal(str(tick_size))
+    close = Decimal(str(previous))
+    raw = close * (1 + direction * Decimal(str(band)))
+    expected = (
+        float(
+            raw.quantize(tick, rounding=ROUND_FLOOR if direction > 0 else ROUND_CEILING)
         )
-    return round_to_tick(raw, definition.tick_size)
+        if beijing
+        else round_to_tick(raw, tick_size)
+    )
+    if expected == previous:
+        expected = round_to_tick(close + direction * tick, tick_size)
+    return max(tick_size, expected)
 
 
 def _registration_date(board: str | None) -> str:

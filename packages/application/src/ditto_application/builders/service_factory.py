@@ -42,6 +42,7 @@ from ditto_execution.planner import ExecutionPlanner, SimpleExecutionPlanner
 from ditto_execution.reality import AShareFeeModel
 from ditto_execution.reality.ordinary_equity import (
     RULES_OBSERVED_AT,
+    STOCK_HISTORY_RULES_OBSERVED_AT,
     cash_stock_board,
 )
 from ditto_kernel.identity import InstrumentId
@@ -866,8 +867,13 @@ class BacktestRuntimeBuilder:
 
         pool = historical_provider.sample_pool
         pool_description = str(pool.get("description") or "")
+        rules_observed_at = (
+            STOCK_HISTORY_RULES_OBSERVED_AT
+            if runtime.spec.asset_class == "stock"
+            else RULES_OBSERVED_AT
+        )
         pool_description += (
-            f" 普通规则核对时间 {RULES_OBSERVED_AT};仅覆盖已核实名单,"
+            f" 普通规则核对时间 {rules_observed_at};仅覆盖已核实名单,"
             + "未认证历史可得性。股票终止上市后持仓保留,"
             + "估值锚定退出前最后已证报价,不虚构清算或回款;"
             + "无报价停牌沿用停牌估值语义。"
