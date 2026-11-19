@@ -39,7 +39,11 @@ from ditto_backtest.participation import apply_market_participation, daily_parti
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
+from ditto_data.catalog.source_snapshot import (
+    ProviderSnapshot,
+    ProviderSnapshotDraft,
+    request_parameters_hash,
+)
 from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.ingestion.partition_state import (
@@ -107,7 +111,11 @@ def _retain(client, root, frames, *, receipt=_RECEIPT, window=None):
                 schema_version="test.v1",
                 checksum=checksum,
                 canonical_asset=DataAssetRef(dataset_id=dataset, namespace="market"),
-                request_parameters_hash="a" * 32,
+                request_parameters_hash=(
+                    request_parameters_hash(dataset, "tushare", first, last, None)
+                    if artifact is None
+                    else "a" * 32
+                ),
                 response_metadata=(
                     (
                         ("snapshot_layer", "verified_empty_provider_observation"),

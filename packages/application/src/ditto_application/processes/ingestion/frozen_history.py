@@ -2384,10 +2384,7 @@ class FrozenHistoryProvider:
                     if self._inventory is not None
                     else self._reader.completed_ids((snapshot,), self.frozen_at)
                 )
-                if (
-                    snapshot.snapshot_id != snapshot.expected_snapshot_id()
-                    or snapshot.snapshot_id not in completed
-                ):
+                if snapshot.snapshot_id not in completed:
                     raise AppBuilderError(
                         f"{dataset} has unproved empty receipt: {snapshot.snapshot_id}"
                     )

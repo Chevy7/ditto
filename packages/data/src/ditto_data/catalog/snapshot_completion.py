@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable
 from datetime import datetime
 
-from ditto_data.catalog.source_snapshot import ProviderSnapshot
+from ditto_data.catalog.source_snapshot import ProviderSnapshot, request_parameters_hash
 from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
     PartitionLifecycleReader,
@@ -124,4 +124,13 @@ def attests_empty_provider_response(snapshot: ProviderSnapshot) -> bool:
         and metadata.get("snapshot_layer") == "verified_empty_provider_observation"
         and re.fullmatch(r"empty:sha256:[0-9a-f]{64}", snapshot.checksum) is not None
         and canonical_write_identity(snapshot) == (snapshot.checksum, 0)
+        and snapshot.snapshot_id == snapshot.expected_snapshot_id()
+        and snapshot.request_parameters_hash
+        == request_parameters_hash(
+            snapshot.dataset_id,
+            snapshot.source,
+            snapshot.request_start,
+            snapshot.request_end,
+            metadata.get("source_ticker"),
+        )
     )
