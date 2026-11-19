@@ -1,6 +1,6 @@
 # 本地票 local-037：UI 证据标识收敛（A 类 12 处全长裸 ID + 截断工具合一）
 
-状态：已实施，待合入本地 main｜来源：证据链 ROI 裁决 Q4-B/Q8/Q9b/Q9e（docs/research/2026-11-15-evidence-chain-roi-verdict.md §7 清单；UI 暴露审计）｜优先级：中
+状态：已完成关闭。实现与复审修订 `c1c29b4d6`、`baa9a5fae`、`74a78a164` 已进入本地 `main`｜来源：证据链 ROI 裁决 Q4-B/Q8/Q9b/Q9e（docs/research/2026-11-15-evidence-chain-roi-verdict.md §7 清单；UI 暴露审计）｜优先级：中
 
 2026-11-17 归整：独立保留，与 [local-050](local-050.md) 的版本展示对齐；复用现有工具，不扩建标识服务。
 
