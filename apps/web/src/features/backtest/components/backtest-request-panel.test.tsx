@@ -199,6 +199,30 @@ it("shows current revocation restrictions on a saved run", async () => {
 	expect(screen.getByText(/canonical version revoked: incorrect source/)).toBeVisible();
 });
 
+it("shows the fixed version of each run when a correction shares the old digest prefix", async () => {
+	const original = `${"a".repeat(56)}11223344`;
+	const corrected = `${"a".repeat(56)}55667788`;
+	const correctedRun = { ...run, runId: "corrected-run" };
+	server.use(
+		http.get("/api/v1/backtests/runs/:id/request", ({ params }) =>
+			HttpResponse.json({
+				data: {
+					...request,
+					run_id: params["id"],
+					data_version_id: params["id"] === correctedRun.runId ? corrected : original,
+				},
+			}),
+		),
+	);
+	const view = render(<BacktestRequestPanel run={run} />, { wrapper });
+	expect(await screen.findByTitle(original)).toHaveTextContent("aaaaaaaaaaaa…11223344");
+	view.rerender(<BacktestRequestPanel run={correctedRun} />);
+	expect(await screen.findByTitle(corrected)).toHaveTextContent("aaaaaaaaaaaa…55667788");
+	view.rerender(<BacktestRequestPanel run={run} />);
+	expect(await screen.findByTitle(original)).toHaveTextContent("aaaaaaaaaaaa…11223344");
+	expect(screen.queryByTitle(corrected)).not.toBeInTheDocument();
+});
+
 it.each([{ run_id: "another-run" }, { purpose: "unknown" }, { input_status: "unknown" }])(
 	"rejects mismatched request identity or semantics: %j",
 	async (invalid) => {

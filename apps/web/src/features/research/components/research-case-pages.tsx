@@ -164,7 +164,9 @@ export function ResearchCaseDetailPage({
 			<div className="grid min-h-80 place-items-center p-8">
 				<div className="max-w-lg border-l-2 border-(--color-risk-warning-fg) pl-5">
 					<p className="text-sm font-semibold text-(--color-foreground)">未找到该研究用例</p>
-					<p className="mt-2 break-all font-mono text-xs text-(--color-foreground-tertiary)">{caseId}</p>
+					<p className="mt-2 break-all font-mono text-xs text-(--color-foreground-tertiary)">
+						<IdentityText value={caseId} />
+					</p>
 					<p className="mt-2 text-xs leading-5 text-(--color-foreground-tertiary)">
 						用例只在创建时持久化一次；该链接可能指向从未创建的用例。不会替换为其他用例。
 					</p>

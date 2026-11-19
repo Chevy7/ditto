@@ -1,5 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { IdentityText } from "@/components/ui/identity-text";
 import { fetchETFAllocationReview, listETFAllocationVersions } from "../api/etf-allocations";
 import { fetchManualAccountLedger, fetchManualAccounts } from "../api/manual-accounts";
 import { fetchPaperAccountLedger, fetchPaperAccounts } from "../api/paper-accounts";
@@ -180,7 +181,8 @@ export function ETFAllocationReview({
 			{version && cutoffAdmitsVersion && (
 				<div>
 					<p>
-						研究配置 · {version.asof} · 快照 {version.sourceSnapshotId} · 审查 {version.reviewStatus}
+						研究配置 · {version.asof} · 快照 <IdentityText value={version.sourceSnapshotId} /> · 审查{" "}
+						{version.reviewStatus}
 					</p>
 					<p>目标现金比例 {version.cashWeight}</p>
 					<ul>
@@ -278,8 +280,9 @@ export function ETFAllocationReview({
 			{valuation.data && (
 				<section aria-label="ETF 目标与实际估值">
 					<p>
-						{valuation.data.dataLimitations.join("；")} · 估值快照 {valuation.data.valuationSnapshotId} · 账本{" "}
-						{valuation.data.ledgerHash}
+						{valuation.data.dataLimitations.join("；")} · 估值快照{" "}
+						<IdentityText value={valuation.data.valuationSnapshotId} /> · 账本{" "}
+						<IdentityText value={valuation.data.ledgerHash} />
 					</p>
 					<p>
 						目标现金 {valuation.data.targetCashWeight}；实际现金 {valuation.data.actualCashWeight}；现金差异{" "}
@@ -319,7 +322,7 @@ export function ETFAllocationReview({
 				<div>
 					<p>
 						{kind === "paper" ? "Paper 模拟成交账本" : "Manual 用户记录账本"} · {snapshot.as_of} ·{" "}
-						{snapshot.ledger_hash}
+						<IdentityText value={snapshot.ledger_hash} />
 					</p>
 					<p>
 						实际现金 {snapshot.cash.total} CNY；账户总值{" "}

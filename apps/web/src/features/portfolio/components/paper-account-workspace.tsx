@@ -1328,7 +1328,9 @@ function FillInspector({ execution }: { readonly execution?: PaperExecutionRecei
 		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
 			<header className="border-b border-(--color-border-subtle) px-4 py-3">
 				<h2 className="text-sm font-semibold text-(--color-foreground)">成交假设与快照血缘</h2>
-				<p className="mt-1 break-all font-data text-xs text-(--color-foreground-tertiary)">{execution.request_hash}</p>
+				<p className="mt-1 break-all font-data text-xs text-(--color-foreground-tertiary)">
+					<IdentityText value={execution.request_hash} />
+				</p>
 				<p className="mt-1 text-[11px] leading-5 text-(--color-foreground-tertiary)">
 					{operatorGiven
 						? "快照与规则为人工给定（operator-snapshot · 人工条件模拟）；以下哈希是模拟撮合证据，未经行情核验。"
@@ -1356,7 +1358,9 @@ function FillInspector({ execution }: { readonly execution?: PaperExecutionRecei
 						].map(([label, value]) => (
 							<div key={label} className="grid gap-1 rounded-(--radius-sm) bg-(--color-surface-strip) px-3 py-2">
 								<dt className="uppercase tracking-wide text-(--color-foreground-tertiary)">{label}</dt>
-								<dd className="break-all font-data text-(--color-foreground-secondary)">{value}</dd>
+								<dd className="break-all font-data text-(--color-foreground-secondary)">
+									{value ? <IdentityText value={value} /> : value}
+								</dd>
 							</div>
 						))}
 					</dl>

@@ -493,7 +493,12 @@ export function PortfolioComparisonWorkspace({ identity }: PortfolioComparisonWo
 						<IdentityText value={comparison.data.valuation_snapshot_id} />
 					</p>
 					<p className="mt-1 max-w-[34rem] font-data">
-						<IdentityText value={comparison.data.data_version_ids.join(" + ")} />
+						{comparison.data.data_version_ids.map((version, index) => (
+							<span key={version}>
+								{index > 0 && " + "}
+								<IdentityText value={version} />
+							</span>
+						))}
 						{comparison.data.data_limitations.join("；")}
 					</p>
 				</div>

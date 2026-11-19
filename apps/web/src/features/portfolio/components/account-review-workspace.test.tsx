@@ -80,7 +80,7 @@ describe("AccountReviewWorkspace（票 778）", () => {
 		await user.type(screen.getByTestId("review-deviation"), "510300 缺价日暴露了缺口");
 		await user.type(screen.getByTestId("review-improvement"), "次日先核对快照覆盖");
 		await user.click(screen.getByTestId("review-save"));
-		await screen.findByText(REVIEW_ID);
+		await screen.findByTitle(REVIEW_ID);
 		const savedBody = posted[0] as Record<string, unknown>;
 		expect(savedBody["account_kind"]).toBe("paper");
 		expect(savedBody["session_id"]).toBe("cmp-live-paper-main-session");

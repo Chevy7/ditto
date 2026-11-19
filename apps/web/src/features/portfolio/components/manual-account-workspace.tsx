@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import {
 	correctManualAccountEvent,
 	createManualAccount,
@@ -602,7 +603,9 @@ function LedgerPanel({
 						{events.length === snapshotEventCount && valuationComplete ? "重建完整" : "需要核对"}
 					</span>
 				</div>
-				<p className="mt-1 break-all font-data text-xs text-(--color-foreground-tertiary)">{ledgerHash}</p>
+				<p className="mt-1 break-all font-data text-xs text-(--color-foreground-tertiary)">
+					<IdentityText value={ledgerHash} />
+				</p>
 				<p className="mt-1 text-[11px] text-(--color-foreground-tertiary)">不可直接编辑；冲正和更正会追加新事件</p>
 			</header>
 			{reversalTarget && (
@@ -726,7 +729,7 @@ function LedgerPanel({
 								)}
 							</div>
 							<p className="mt-2 break-all font-data text-[9px] text-(--color-foreground-tertiary)">
-								{event.event_hash}
+								<IdentityText value={event.event_hash} />
 							</p>
 						</article>
 					);

@@ -110,7 +110,7 @@ export function AgentFindingsSection({
 							{agentRun && (
 								<div className="mt-3 space-y-2">
 									<p className="text-xs leading-relaxed text-(--color-foreground-secondary)">
-										{agentRun.outputSummary ?? `Agent run ${agentRun.status}`}
+										<IdentityText value={agentRun.outputSummary ?? `Agent run ${agentRun.status}`} />
 									</p>
 									<div className="flex flex-wrap gap-1.5 text-[11px] text-(--color-foreground-tertiary)">
 										{agentRun.toolRecords.map((record) => (

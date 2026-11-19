@@ -296,7 +296,12 @@ export function AccountHistoryResult({
 				<IdentityText value={history.result_id} /> · {history.method} · {history.valuation_policy_version}
 				<br />
 				规范数据版本：
-				<IdentityText value={history.data_version_ids.join("、")} />
+				{history.data_version_ids.map((version, index) => (
+					<span key={version}>
+						{index > 0 && "、"}
+						<IdentityText value={version} />
+					</span>
+				))}
 				{history.data_limitations.length > 0 && <span> · {history.data_limitations.join("；")}</span>}
 			</p>
 			{reviewHref && (

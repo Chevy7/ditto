@@ -147,7 +147,9 @@ function ReopenedReview({ reviewId }: { readonly reviewId: string }) {
 					{kindLabel(data.accountKind)}
 				</span>
 			</header>
-			<p className="mt-2 break-all font-mono text-xs text-(--color-foreground-tertiary)">{data.reviewId}</p>
+			<p className="mt-2 break-all font-mono text-xs text-(--color-foreground-tertiary)">
+				<IdentityText value={data.reviewId} />
+			</p>
 			<p className="mt-1 text-xs text-(--color-foreground-secondary)">
 				账户 <span className="font-mono">{data.accountId}</span>
 				{data.sessionId !== null ? (
@@ -190,7 +192,9 @@ function ReopenedReview({ reviewId }: { readonly reviewId: string }) {
 function SavedReviewEntry({ summary }: { readonly summary: AccountPeriodReviewSummary }) {
 	return (
 		<li data-testid="account-review-entry" className="rounded border border-(--color-border-subtle) p-2 text-xs">
-			<p className="break-all font-mono text-(--color-foreground-tertiary)">{summary.reviewId}</p>
+			<p className="break-all font-mono text-(--color-foreground-tertiary)">
+				<IdentityText value={summary.reviewId} />
+			</p>
 			<p className="mt-1 text-(--color-foreground-secondary)">{summary.judgment}</p>
 			<p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-(--color-foreground-tertiary)">
 				<span>
@@ -395,7 +399,10 @@ function NewReviewForm({ prefill }: { readonly prefill: AccountReviewPrefill }) 
 				)}
 				{save.isSuccess && (
 					<p className="break-all text-xs text-(--color-foreground-secondary)">
-						已保存 <span className="font-mono">{save.data.reviewId}</span>
+						已保存{" "}
+						<span className="font-mono">
+							<IdentityText value={save.data.reviewId} />
+						</span>
 						<a
 							href={`/portfolio/reviews?id=${encodeURIComponent(save.data.reviewId)}`}
 							className="ml-2 font-medium text-(--color-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"

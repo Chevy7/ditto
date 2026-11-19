@@ -101,7 +101,7 @@ test.describe.serial("post-period account review journey（票 778）", () => {
 		await page.getByTestId("review-improvement").fill("次日先核对快照覆盖再下结论");
 		await page.getByTestId("review-save").click();
 		await expect(page.getByText(/account-review:sha256:/).first()).toBeVisible();
-		reviewId = (await page.getByText(/account-review:sha256:/).first().textContent()) ?? "";
+		reviewId = (await page.getByRole("button", { name: /account-review:sha256:/ }).first().getAttribute("title")) ?? "";
 		expect(reviewId).toMatch(/^account-review:sha256:[0-9a-f]{64}$/u);
 		const reopenLink = page.getByRole("link", { name: "重开本复盘" }).first();
 		await expect(reopenLink).toHaveAttribute(
