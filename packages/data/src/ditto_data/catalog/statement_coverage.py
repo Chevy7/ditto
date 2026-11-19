@@ -41,7 +41,7 @@ def missing_statement_periods(
     cutoff = min(
         datetime.now(_SHANGHAI), datetime.combine(end_day, time.max, _SHANGHAI)
     )
-    earliest = min(missing).isoformat()
+    earliest = max(min(missing).isoformat(), start or "")
     candidates = [
         snapshot
         for snapshot in reader.list_snapshots(dataset_id=dataset, source=source)

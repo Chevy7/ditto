@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import polars as pl
-from ditto_data.catalog.dataset_spec import expects_rows_per_trading_day
 from ditto_data.catalog.snapshot_completion import canonical_write_identity
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
@@ -203,13 +202,6 @@ class MetadataManager:
                 trade_date=trade_date,
                 reason="incomplete_success_evidence",
             )
-            return IngestionSkipDecision(should_skip=False)
-
-        if (
-            dataset == "fund_share"
-            and row_count == 0
-            and expects_rows_per_trading_day(dataset, trade_date)
-        ):
             return IngestionSkipDecision(should_skip=False)
 
         verifier = self._verifier()

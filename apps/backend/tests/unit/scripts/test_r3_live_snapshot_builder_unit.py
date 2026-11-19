@@ -972,6 +972,7 @@ def test_observed_source_snapshots_use_only_completed_history() -> None:
             request_end="2026-07-31",
             checksum=f"checksum-{snapshot_id}",
             payload_retained=True,
+            known_report_period_gaps=(),
             payload_uri=f"artifact://{snapshot_id}",
             created_at=datetime(2026, 8, 1, tzinfo=UTC),
         )
@@ -986,6 +987,7 @@ def test_observed_source_snapshots_use_only_completed_history() -> None:
         request_end="2025-12-31",
         checksum="checksum-etf-daily-old",
         payload_retained=True,
+        known_report_period_gaps=(),
         payload_uri="artifact://etf-daily-old",
         created_at=datetime(2026, 8, 1, tzinfo=UTC),
     )

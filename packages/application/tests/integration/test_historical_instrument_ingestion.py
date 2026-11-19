@@ -7,11 +7,13 @@ from unittest.mock import Mock
 import polars as pl
 import pytest
 import yaml
+from ditto_application.catalog_freshness import covering_snapshots
 from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.backfill_manager import BackfillManager
 from ditto_application.processes.ingestion.data_writer import IngestionDataWriter
 from ditto_application.processes.ingestion.retry_manager import RetryManager
+from ditto_application.providers_selection import completed_snapshot_index
 from ditto_application.queries.snapshot_readiness import (
     FieldRequirement,
     SnapshotReadinessQuery,
@@ -216,6 +218,8 @@ def test_market_statement_rejects_missing_previously_completed_periods(
             )
         )
         assert result.fields[0].reason_codes == ("SNAPSHOT_COVERAGE_MISSING",)
+        index = completed_snapshot_index(ports.lifecycle_reader, ports.snapshot_reader)
+        assert receipt.snapshot_id not in index.snapshot_ids(dataset)
         source.fetch_income_statement.side_effect = SourceRateLimitError(
             message="re-ingestion attempted", source="tushare"
         )
@@ -388,7 +392,13 @@ def test_fund_share_repair_waits_for_etf_coverage(
         }
     )
     client = Mock()
-    client.query.side_effect = [rows.head(1), rows.head(0), rows.head(2), rows.tail(1)]
+    client.query.side_effect = [
+        rows.head(0),
+        rows.head(1),
+        rows.head(0),
+        rows.head(2),
+        rows.tail(1),
+    ]
     market = Mock(
         spec=MarketFetcher,
         fetch_fund_share=ETFTushareAdapter(_client=client).fetch_fund_share,
@@ -399,10 +409,30 @@ def test_fund_share_repair_waits_for_etf_coverage(
         coordinator, _ = _coordinator(
             runtime, _MarketSource(), service, market_fetcher=market
         )
+        with monkeypatch.context() as legacy:
+            legacy.setattr(
+                "ditto_application.processes.ingestion.post_ingest.expects_rows_per_trading_day",
+                lambda dataset, date: False,
+            )
+            old = coordinator.ingest_date(dataset, day)
+        assert old.status == "success"
+        assert old.row_count == 0
+        ports = runtime.ports
+        recorded = ports.lifecycle_reader.list_complete(dataset_id=dataset)
+        assert len(recorded) == 1
+        assert (
+            covering_snapshots(
+                ports.snapshot_reader,
+                dataset=dataset,
+                source="tushare",
+                trade_date=day,
+            )
+            == ()
+        )
         pending = coordinator.ingest_date(dataset, day)
         assert pending.error == "FETCH_ERROR"
         assert "ETF coverage pending" in pending.message
-        assert runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset) == ()
+        assert ports.lifecycle_reader.list_complete(dataset_id=dataset) == recorded
         refresh = BackfillManager(
             coordinator,
             service,
@@ -411,7 +441,7 @@ def test_fund_share_repair_waits_for_etf_coverage(
         )
         empty_retry = refresh.backfill_missing(dataset, force_refresh_days=5)
         assert empty_retry.results[0].error == "EMPTY_DATA_UNEXPECTED"
-        assert runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset) == ()
+        assert ports.lifecycle_reader.list_complete(dataset_id=dataset) == recorded
         healed = refresh.backfill_missing(dataset, force_refresh_days=5)
         assert healed.success_count == 1
         frame = runtime.store.read("market/etf/fund_share")

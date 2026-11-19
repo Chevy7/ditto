@@ -209,6 +209,7 @@ def completed_snapshot_index(
                 # per-ticker/per-exchange request cannot prove the whole
                 # market, so it must not advance the live session (#583).
                 and snapshot.market_wide
+                and not snapshot.known_report_period_gaps
             )
 
         def snapshot_ids(self, dataset_id: str) -> tuple[str, ...]:
