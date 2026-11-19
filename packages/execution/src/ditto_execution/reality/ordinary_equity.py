@@ -687,21 +687,30 @@ class StockExecutionConflict(ValueError):
         self.reason = reason
 
 
-# Each argument retains its own dated source and validation scope.
-def ordinary_execution_fields(  # noqa: PLR0913
+@dataclass(frozen=True, slots=True)
+class ExecutionDistribution:
+    """Holder amounts and any distinct issuer-verified exchange formula."""
+
+    cash_per_share: float
+    shares_per_share: float = 0.0
+    exchange_reference: tuple[float, float] | None = None
+
+
+def ordinary_execution_fields(
     row: Mapping[str, object],
     rules: _InstrumentRules,
     *,
     start_date: str,
-    cash_dividend: float | None = None,
-    share_ratio: float = 0.0,
+    distribution: ExecutionDistribution | None = None,
     conversion_ratio: float = 0.0,
     factor_drift_quanta: int = 0,
-    stock_reference_terms: tuple[float, float] | None = None,
 ) -> dict[str, float | bool | None]:
     """Validate daily execution state and derive verified ETF price bands."""
     definition, rule, _ = rules
     iid, day = definition.instrument_id, str(row["trade_date"])
+    cash_dividend = distribution.cash_per_share if distribution else None
+    share_ratio = distribution.shares_per_share if distribution else 0.0
+    stock_reference_terms = distribution.exchange_reference if distribution else None
     factor_quantum = (
         _STOCK_ADJ_FACTOR_QUANTUM
         if definition.asset_class == "stock"

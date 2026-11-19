@@ -8,6 +8,7 @@ from ditto_execution.orders.model import Order
 from ditto_execution.reality.order import order_rule_rejection
 from ditto_execution.reality.ordinary_equity import (
     CashEquityListing,
+    ExecutionDistribution,
     cash_stock_board,
     ordinary_execution_fields,
     stock_rule_history,
@@ -182,15 +183,13 @@ def test_differential_dividend_checks_reference_and_native_factors() -> None:
     }
     with pytest.raises(ValueError, match="corporate action"):
         ordinary_execution_fields(
-            row, rules, start_date=day, cash_dividend=0.55, share_ratio=0.4
+            row, rules, start_date=day, distribution=ExecutionDistribution(0.55, 0.4)
         )
     result = ordinary_execution_fields(
         row,
         rules,
         start_date=day,
-        cash_dividend=0.55,
-        share_ratio=0.4,
-        stock_reference_terms=(0.5472, 0.397966),
+        distribution=ExecutionDistribution(0.55, 0.4, (0.5472, 0.397966)),
     )
     assert result == {}
     for invalid in (
@@ -204,7 +203,5 @@ def test_differential_dividend_checks_reference_and_native_factors() -> None:
                 {**row, **invalid},
                 rules,
                 start_date=day,
-                cash_dividend=0.55,
-                share_ratio=0.4,
-                stock_reference_terms=(0.5472, 0.397966),
+                distribution=ExecutionDistribution(0.55, 0.4, (0.5472, 0.397966)),
             )

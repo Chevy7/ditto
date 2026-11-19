@@ -16,6 +16,7 @@ from ditto_data.services.market_status import (
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.reality.ordinary_equity import (
     CashEquityListing,
+    ExecutionDistribution,
     StockExecutionConflict,
     cash_stock_board,
     ordinary_equity_rules,
@@ -28,7 +29,6 @@ from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import InstrumentRules
 from ditto_portfolio.accounting.conversions import ShareConversion
-from ditto_portfolio.accounting.dividends import Distribution
 
 from ditto_application.exceptions import AppBuilderError
 
@@ -309,29 +309,22 @@ def _dated_rule_lookup(
     return lookup
 
 
-# Calendar, distributions and exchange hints are independent validation inputs.
-def ordinary_market_transform(  # noqa: PLR0913
+def ordinary_market_transform(
     provider: InMemoryRuleProvider,
     *,
     start_date: str,
     participation: pl.DataFrame | None = None,
-    cash_dividends: tuple[Distribution, ...] = (),
+    distributions: dict[tuple[InstrumentId, str], ExecutionDistribution] | None = None,
     share_conversions: tuple[ShareConversion, ...] = (),
-    stock_distribution_references: dict[tuple[InstrumentId, str], tuple[float, float]]
-    | None = None,
     retain_stock_conflicts: bool = False,
     source_cutoff: datetime | None = None,
 ) -> Callable[[pl.DataFrame], pl.DataFrame]:
     """Use real status/limits for stocks and the verified ETF limit formula."""
-    dividends = {
-        (int(e.instrument_id), e.ex_date.isoformat()): e for e in cash_dividends
-    }
+    dividends = distributions or {}
     conversions = {
         (int(e.instrument_id), e.effective_date.isoformat()): e
         for e in share_conversions
     }
-
-    references = stock_distribution_references or {}
 
     def transform(frame: pl.DataFrame) -> pl.DataFrame:
         if frame.is_empty():
@@ -417,18 +410,13 @@ def ordinary_market_transform(  # noqa: PLR0913
                 if day >= start_date and row["_execution_available"]:
                     rules = rules_on(iid, day)
                     conversion = conversions.get((int(iid), day))
-                    dividend = dividends.get((int(iid), day))
                     try:
                         row.update(
                             ordinary_execution_fields(
                                 row,
                                 rules,
                                 start_date=start_date,
-                                share_ratio=dividend.share_ratio if dividend else 0.0,
-                                cash_dividend=dividend.gross_per_share
-                                if dividend
-                                else None,
-                                stock_reference_terms=references.get((iid, day)),
+                                distribution=dividends.get((iid, day)),
                                 conversion_ratio=conversion.ratio
                                 if conversion
                                 else 0.0,

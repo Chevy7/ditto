@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 from ditto_execution.reality.ordinary_equity import (
     CashEquityListing,
+    ExecutionDistribution,
     is_mainboard_stock,
     ordinary_equity_rules,
     ordinary_execution_fields,
@@ -37,7 +38,10 @@ def test_cash_event_reconciles_rounded_ex_reference_and_rejects_other_actions():
     }
     assert (
         ordinary_execution_fields(
-            row, rules, start_date="2023-06-12", cash_dividend=0.285
+            row,
+            rules,
+            start_date="2023-06-12",
+            distribution=ExecutionDistribution(0.285),
         )
         == {}
     )
@@ -47,7 +51,7 @@ def test_cash_event_reconciles_rounded_ex_reference_and_rejects_other_actions():
                 {**row, "adj_factor": factor},
                 rules,
                 start_date="2023-06-12",
-                cash_dividend=0.285,
+                distribution=ExecutionDistribution(0.285),
             )
     with pytest.raises(ValueError, match="corporate action"):
         ordinary_execution_fields(row, rules, start_date="2023-06-12")

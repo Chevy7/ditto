@@ -26,7 +26,10 @@ from ditto_data.services.canonical_data import (
 from ditto_data.services.cash_dividends import cash_adjusted_suspension_marks
 from ditto_data.services.metadata_service import MetadataService
 from ditto_data.services.suspension_valuation import VALUATION_LIMITATION
-from ditto_execution.reality.ordinary_equity import cash_stock_board
+from ditto_execution.reality.ordinary_equity import (
+    ExecutionDistribution,
+    cash_stock_board,
+)
 from ditto_kernel.identity import InstrumentId
 from pydantic import JsonValue
 
@@ -533,15 +536,22 @@ class PrepareCanonicalHistory:
                 source_cutoff=provider.frozen_at,
             ),
         )
+        references = provider.stock_distribution_references(
+            ticker_ids, start=request.trading_from, end=request.end
+        )
+        distributions: dict[tuple[InstrumentId, str], ExecutionDistribution] = {}
+        for event in provider.cash_dividends:
+            if event.instrument_id in ids:
+                key = event.instrument_id, event.ex_date.isoformat()
+                distributions[key] = ExecutionDistribution(
+                    event.gross_per_share, event.share_ratio, references.get(key)
+                )
         validated = ordinary_market_transform(
             rules,
             start_date=request.trading_from,
             participation=participation,
-            cash_dividends=provider.cash_dividends,
+            distributions=distributions,
             share_conversions=provider.share_conversions,
-            stock_distribution_references=provider.stock_distribution_references(
-                ticker_ids, start=request.trading_from, end=request.end
-            ),
             retain_stock_conflicts=provider.isolate_active_gaps,
             source_cutoff=provider.frozen_at,
         )(execution)

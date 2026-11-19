@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 from ditto_execution.reality.ordinary_equity import (
     CashEquityListing,
+    ExecutionDistribution,
     ordinary_execution_fields,
 )
 from ditto_execution.reality.ordinary_etf import etf_rule_history
@@ -198,7 +199,7 @@ def test_etf_cash_reconciles_source_factor_and_ex_price_without_accepting_folds(
         "volume": 100.0,
     }
     assert ordinary_execution_fields(
-        row, rules, start_date="2025-06-18", cash_dividend=0.088
+        row, rules, start_date="2025-06-18", distribution=ExecutionDistribution(0.088)
     ) == {"limit_up": 4.291, "limit_down": 3.511, "is_suspended": False}
     for changed, cash, shares in [
         ({}, None, 0),
@@ -212,8 +213,9 @@ def test_etf_cash_reconciles_source_factor_and_ex_price_without_accepting_folds(
                 {**row, **changed},
                 rules,
                 start_date="2025-06-18",
-                cash_dividend=cash,
-                share_ratio=shares,
+                distribution=ExecutionDistribution(cash, shares)
+                if cash is not None
+                else None,
             )
 
 
@@ -311,7 +313,7 @@ def test_same_day_conversion_and_cash_distribution_aborts_honestly():
             row,
             rules,
             start_date="2022-07-05",
-            cash_dividend=0.02,
+            distribution=ExecutionDistribution(0.02),
             conversion_ratio=4.0,
         )
 
