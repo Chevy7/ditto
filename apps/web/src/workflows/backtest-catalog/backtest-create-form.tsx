@@ -59,8 +59,22 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 		}
 	}
 	const runId = submit.data?.runId ?? saved.get("runId");
+	const input = {
+		strategyId,
+		strategyVersion,
+		startDate,
+		endDate,
+		initialCash: Number(initialCash),
+		allowExperimental,
+		...(dataVersionId ? { dataVersionId } : {}),
+		...(historicalReconstruction ? { historicalReconstruction: true } : {}),
+	};
+	const fingerprint = JSON.stringify(input);
+	const key = saved.get("fingerprint") === fingerprint ? saved.get("key") : null;
+	// Requests with a lost receipt must be able to replay their original key.
 	const checkCoverage =
 		historicalReconstruction &&
+		!key &&
 		!runId &&
 		Boolean(strategyId) &&
 		Number.isSafeInteger(strategyVersion) &&
@@ -73,8 +87,8 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 		retry: false,
 		staleTime: 0,
 	});
-	const coverageEnd = checkCoverage ? coverage.data?.endDate : undefined;
-	const coveragePending = checkCoverage && coverage.isPending;
+	const coveragePending = checkCoverage && (coverage.isPending || coverage.isFetching);
+	const coverageEnd = checkCoverage && !coveragePending && coverage.isSuccess ? coverage.data.endDate : undefined;
 	const endOutsideCoverage = Boolean(coverageEnd && endDate > coverageEnd);
 	const published = (strategies.data ?? []).filter((entry) => entry.lifecycleState === "published");
 	const fieldClass = "mt-1 w-full rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-app) p-2";
@@ -93,18 +107,6 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 					strategyVersion <= 0
 				)
 					return;
-				const input = {
-					strategyId,
-					strategyVersion,
-					startDate,
-					endDate,
-					initialCash: Number(initialCash),
-					allowExperimental,
-					...(dataVersionId ? { dataVersionId } : {}),
-					...(historicalReconstruction ? { historicalReconstruction: true } : {}),
-				};
-				const fingerprint = JSON.stringify(input);
-				const key = saved.get("fingerprint") === fingerprint ? saved.get("key") : null;
 				const idempotencyKey = key || crypto.randomUUID();
 				const attempt = new URLSearchParams({
 					strategyId,
@@ -241,6 +243,14 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 							</p>
 						) : null}
 						{coverage.isError ? <p>暂无法核对规范数据覆盖范围。</p> : null}
+						<button
+							type="button"
+							className="underline disabled:opacity-50"
+							disabled={coveragePending}
+							onClick={() => void coverage.refetch()}
+						>
+							重新核对覆盖范围
+						</button>
 					</div>
 				) : null}
 				<label className="block">

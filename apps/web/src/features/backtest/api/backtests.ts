@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 
 export async function fetchBacktestHistoricalCoverage(
 	strategyId: string,
@@ -17,7 +18,9 @@ export async function fetchBacktestHistoricalCoverage(
 	});
 	if (
 		!coverage ||
-		!/^\d{4}-\d{2}-\d{2}$/u.test(coverage.end_date) ||
+		typeof coverage.end_date !== "string" ||
+		!isValidIsoCalendarDate(coverage.end_date) ||
+		typeof coverage.data_version_id !== "string" ||
 		!/^[a-f0-9]{64}$/u.test(coverage.data_version_id) ||
 		(dataVersionId && coverage.data_version_id !== dataVersionId)
 	) {
