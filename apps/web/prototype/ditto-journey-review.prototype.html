@@ -56,7 +56,8 @@
       display: grid;
       gap: 6px;
     }
-    #ditto-journey-prototype button {
+    #ditto-journey-prototype button,
+    #ditto-journey-prototype select {
       font: inherit;
       padding: 6px 10px;
       border: 1px solid var(--rule);
@@ -65,6 +66,7 @@
       background: var(--surface);
       min-height: 34px;
     }
+    #ditto-journey-prototype select { max-inline-size: 100%; }
     #ditto-journey-prototype button[aria-pressed="true"] { background: var(--subtle); border-color: var(--action); }
     #ditto-journey-prototype button.journey-main { background: var(--action); color: var(--on-action); border-color: transparent; }
     #ditto-journey-prototype table { width: 100%; border-collapse: collapse; }
@@ -97,7 +99,11 @@
     #ditto-journey-prototype .journey-facts dt { color: var(--quiet); }
     #ditto-journey-prototype .journey-facts dd { margin: 0; font-weight: 600; }
     #ditto-journey-prototype [data-readout] { min-height: 1.55em; margin-top: 6px; color: var(--quiet); }
-    @media (pointer: coarse) { #ditto-journey-prototype button { min-height: 44px; } }
+    @media (pointer: coarse) {
+      #ditto-journey-prototype button,
+      #ditto-journey-prototype select { min-height: 44px; }
+      #ditto-journey-prototype select { font-size: 16px; }
+    }
   </style>
   <div class="journey-picker">
     <p><strong>Ditto 任务试走</strong> <span class="journey-muted">· 低保真原型 · 全部数据为样例</span></p>
@@ -147,13 +153,13 @@
       const todaySummary = {
         discovery: [["固定结果", "11-18 收盘"], ["当前候选", "3 只"], ["新入选", "1 只"]],
         research: [["继续上次任务", "价值轮动"], ["基线／变体", "v3／v4"], ["待核对", "净收益、回撤、换手"]],
-        portfolio: [["复盘期间", "11-16 至 11-18"], ["可查阅对象", "Manual／Paper／Model"]],
+        portfolio: [["复盘期间", "11-16 至 11-18"]],
         system: [["目标交易日", "11-19"], ["最后可用发布", "11-18"]],
       };
       const journeys = {
         discovery: ["打开固定筛选结果", "selection"],
         research: ["继续上次任务 · 价值轮动 v3/v4", "comparison"],
-        portfolio: ["打开账户列表", "accounts"],
+        portfolio: ["打开账户复盘", "review"],
         system: ["查看 11-19 收盘发布", "publication"],
       };
 
@@ -181,7 +187,7 @@
           case "basis": return { ...state, comparison: value, message: value === "matching" ? "两次运行可比" : "费用口径不同，暂停显示差值" };
           case "read-evidence":
             return { ...state, evidence: value, message: value === "ready" ? "已读回原比较集合" : "读取中断，已保留所选运行" };
-          case "account": return { ...state, account: value, screen: "review", message: "" };
+          case "account": return { ...state, account: value, message: "已切换至 " + accounts[value][1] };
           case "save-plan":
             return {
               ...state, savedPlans: { ...state.savedPlans, [state.account]: true },
@@ -303,14 +309,18 @@
           baseline: ["Research · 原回测报告", () => title("价值轮动 v3 · 基线报告", "原样读回 · 样本截止 " + date)
             + `<p>沪深 A 股 · 沪深 300 基准 · 含费用 · 净收益 +6.1%</p>`
             + actions(button("返回原比较集合", "navigate", "comparison", true))],
-          accounts: ["Today → Portfolio · 复盘", () => title("选择复盘对象", "结束期间 11-16 至 11-18")
-            + actions(...Object.entries(accounts).map(([key, details]) => button(details[0] + " · " + details[1], "account", key)))
-            + actions(button("按需查看三组合比较", "navigate", "account-comparison"), button("返回 Today", "navigate", "today"))],
-          review: ["Portfolio · 账户复盘", () => title(account, kind + " · 11-16 至 11-18")
+          review: ["Portfolio", () => title("账户复盘", "11-16 至 11-18")
+            + `<div class="journey-row">
+              <select aria-label="切换复盘对象" data-action="account">
+                ${Object.entries(accounts).map(([key, [type, name]]) =>
+                  `<option value="${key}"${state.account === key ? " selected" : ""}>${type} · ${name}</option>`).join("")}
+              </select>
+              ${button("三组合比较", "navigate", "account-comparison")}
+            </div>`
             + summary(accountSummary)
             + `<p>${facts}</p>`
             + (saved ? note("关联次日计划已在试走中保存") : "")
-            + actions(button("返回账户列表", "navigate", "accounts"), button("带着复盘进入次日计划", "navigate", "plan", true))],
+            + actions(button("带着复盘进入次日计划", "navigate", "plan", true), button("返回 Today", "navigate", "today"))],
           plan: ["Portfolio → Markets · 次日计划", () => title("次日观察计划", "来自 " + kind + " · " + account + " · 11-18 复盘")
             + `<p>观察日期 11-19 · 重新核对候选状态与资金流影响。</p>`
             + (saved ? note("计划已在当前试走中记录") : actions(button("保存样例计划", "save-plan", "", true)))
@@ -321,7 +331,7 @@
               <tbody><tr><th scope="row">Model</th><td>11-16 尚无目标</td></tr>
                 <tr><th scope="row">Paper</th><td>11-18 估值缺失</td></tr>
                 <tr><th scope="row">Manual</th><td>估值可读 · 期间含入金</td></tr></tbody></table>`
-            + actions(button("返回账户列表", "navigate", "accounts", true))],
+            + actions(button("返回账户复盘", "navigate", "review", true))],
           publication: ["Today → System · 收盘发布", () => title("11-19 股票收盘发布", "最新核查 · 样例回执")
             + notice("发布失败 · 缺少当日证券状态凭据。受影响的当日研究与建议保持阻断。")
             + summary([["API 连接", "最近检查通过"], ["11-19 摄取", "证券状态缺回执"],
@@ -339,7 +349,7 @@
           target => target.dataset.action === focus.action && target.dataset.value === focus.value);
         const selectedRow = panel.querySelector(`[data-action="preview"][data-value="${state.selected}"]`);
         const destination = focus.action === "selection-return"
-          ? selectedRow : same || panel.querySelector(".journey-main") || panel.querySelector("button");
+          ? selectedRow : same || panel.querySelector("select") || panel.querySelector(".journey-main") || panel.querySelector("button");
         destination?.focus({ preventScroll: true });
       }
 
@@ -349,6 +359,12 @@
         const { action, value } = trigger.dataset;
         state = transition(state, action, value);
         render(action === "scenario" ? null : { action, value });
+      });
+      panel.addEventListener("change", event => {
+        const control = event.target.closest('select[data-action="account"]');
+        if (!control) return;
+        state = transition(state, "account", control.value);
+        render({ action: "account", value: control.value });
       });
       render();
     })();
