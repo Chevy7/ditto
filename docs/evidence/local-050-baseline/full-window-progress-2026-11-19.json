@@ -2551,5 +2551,162 @@
         "test_seconds": 1121.68
       }
     }
+  },
+  "verified_opening_full_replay": {
+    "code": "3b06d54b5899c14bf628b90504a8eebd42d22024",
+    "version": "7077fb7e99df852ff6b4299e6168451bc1a4c1f1daa2a53e14f6b84d63287394",
+    "run": "full-market-050-3912cf3a46f9",
+    "strategy": "seed_stock_selection_rotation",
+    "requested": [
+      "2014-01-02",
+      "2026-11-06"
+    ],
+    "allocation": "published strategy without overrides",
+    "checkpoint_interval_days": 20,
+    "startup_s": 108.17109279194847,
+    "period": [
+      "2014-01-02",
+      "2026-11-06"
+    ],
+    "nav_days": 3122,
+    "fills": 32242,
+    "final_nav": 45391.22656468632,
+    "elapsed_s": 4619.0663854999,
+    "rss_bytes": 3118432256,
+    "watch": {
+      "returncode": 0,
+      "sampled_peak": 3698601600,
+      "watchdog_bytes": 4026531840
+    },
+    "sqlite_status": [
+      "completed",
+      3122,
+      3122
+    ],
+    "calendar_matches": 3122,
+    "input_instruments": 5840,
+    "fills_outside_membership": 0,
+    "filled_instruments_that_joined_after_start": 456,
+    "artifact_sha256": {
+      "nav.parquet": "b92229ef0cb260f8d9b9f0cdbf669f2f6e7c1c97ace0079df83e667234f9dd9f",
+      "fill_log.parquet": "80d726293560ba8469e2fe86d86bb0e0b7b46cec1c73b0bdfc76e03aa05066b6",
+      "portfolio_stats.parquet": "19bb3337b79efa6a6a091665e7fc32fe45f83f55e8579ed8bd9e7aa280421041",
+      "trade_log.parquet": "d2c82cab308cc1723c0a744c6ba2e386a4050e96595879395d6b7987504bc382",
+      "manifest.json": "9c3813df0feb5b5fd2f6556375a78696c0cc8df13f4b452dff7cce70e44aa12d",
+      "pre_trade_log.json": "994a871c1b5032fc5087a9ce251c5a3d9760cf64d493d96f554bd613fbf5cfab",
+      "backtest_report.json": "f47b481b9f44e5a9b9fba3a6eba4ed48f82c46f9de6382f088afba326789ceec"
+    },
+    "xinyan": {
+      "code": "3b06d54b5899c14bf628b90504a8eebd42d22024",
+      "version": "7077fb7e99df852ff6b4299e6168451bc1a4c1f1daa2a53e14f6b84d63287394",
+      "run": "full-market-050-3912cf3a46f9",
+      "checkpoint_days": 2920,
+      "fills": [
+        {
+          "correlation_id": null,
+          "cumulative_quantity": 3,
+          "direction": "sell",
+          "event_time": "2025-12-24T15:00:00+00:00",
+          "fee": 5.0051714,
+          "fill_id": "fill-31163",
+          "fill_price": 3.38,
+          "filled_quantity": 3,
+          "instrument_id": 1001906,
+          "leaves_quantity": 0,
+          "order_id": "plan-order-46306",
+          "slippage": 0.0
+        }
+      ],
+      "registered_rights": [],
+      "settled_entitlements": [],
+      "registration_day_2025_12_23": {
+        "available_quantity": 865,
+        "average_cost": 3.22,
+        "instrument_id": 1001906,
+        "market_value": 2932.35,
+        "quantity": 865,
+        "realized_pnl": 5.9499999999999975,
+        "total_fees": 10.0894915,
+        "unrealized_pnl": 147.04999999999993
+      },
+      "reopening_day_2025_12_24": {
+        "available_quantity": 862,
+        "average_cost": 3.22,
+        "instrument_id": 1001906,
+        "market_value": 2913.56,
+        "quantity": 862,
+        "realized_pnl": 6.429999999999996,
+        "total_fees": 15.0946629,
+        "unrealized_pnl": 137.91999999999973
+      }
+    },
+    "aixu": {
+      "code": "3b06d54b5899c14bf628b90504a8eebd42d22024",
+      "version": "7077fb7e99df852ff6b4299e6168451bc1a4c1f1daa2a53e14f6b84d63287394",
+      "run": "full-market-050-3912cf3a46f9",
+      "checked_checkpoint": 2480,
+      "registration_day": {
+        "available_quantity": 100,
+        "average_cost": 37.92,
+        "instrument_id": 1000954,
+        "market_value": 4039.0,
+        "quantity": 100,
+        "realized_pnl": 0.0,
+        "total_fees": 5.03792,
+        "unrealized_pnl": 246.9999999999999
+      },
+      "ex_day": {
+        "available_quantity": 140,
+        "average_cost": 27.085714285714285,
+        "instrument_id": 1000954,
+        "market_value": 4117.4,
+        "quantity": 140,
+        "realized_pnl": 0.0,
+        "total_fees": 5.03792,
+        "unrealized_pnl": 325.4000000000001
+      },
+      "entries": [
+        {
+          "acquired": "2023-06-09",
+          "amount": 55.00000000000001,
+          "day": "2023-06-16",
+          "event_id": "1000954:2023-06-15",
+          "kind": "receivable",
+          "quantity": 100
+        },
+        {
+          "acquired": "2023-06-09",
+          "amount": 55.00000000000001,
+          "day": "2023-06-16",
+          "event_id": "1000954:2023-06-15",
+          "kind": "cash_payment",
+          "quantity": 100
+        },
+        {
+          "acquired": "",
+          "amount": 0.0,
+          "day": "2023-06-16",
+          "event_id": "1000954:2023-06-15",
+          "kind": "share_credit",
+          "quantity": 40
+        },
+        {
+          "acquired": "",
+          "amount": 0.0,
+          "day": "2023-06-16",
+          "event_id": "1000954:2023-06-15",
+          "kind": "share_release",
+          "quantity": 40
+        },
+        {
+          "acquired": "2023-06-09",
+          "amount": -11.000000000000002,
+          "day": "2023-06-26",
+          "event_id": "1000954:2023-06-15",
+          "kind": "tax_reserved",
+          "quantity": 100
+        }
+      ]
+    }
   }
 }
