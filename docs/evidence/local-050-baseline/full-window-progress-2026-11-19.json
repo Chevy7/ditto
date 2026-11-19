@@ -3366,5 +3366,251 @@
         "free_bytes_after": 25031196672
       }
     }
+  },
+  "through_2026_11_18": {
+    "publication": {
+      "code": "3b06d54b5899c14bf628b90504a8eebd42d22024",
+      "previous": "7077fb7e99df852ff6b4299e6168451bc1a4c1f1daa2a53e14f6b84d63287394",
+      "version": "9bbd262745385b93cf326f81e8ce2896a74a094642b61e6338434ea27262d2fa",
+      "through": "2026-11-18",
+      "source_cutoff": "2026-11-19T05:17:12.264204+00:00",
+      "elapsed_seconds": 432.90178745798767,
+      "members": 5848,
+      "datasets": {
+        "adj_factor": 13679589,
+        "balance_sheet": 249265,
+        "calendar": 5101,
+        "execution_gaps": 8049,
+        "factor_precision_differences": 5060,
+        "income_statement": 255013,
+        "index_daily": 3130,
+        "issuer_suspensions": 12608,
+        "quarantined_quotes": 2,
+        "stock_daily": 13089892,
+        "stock_execution": 13414540,
+        "stock_limit": 13354194,
+        "stock_status": 13402681,
+        "warmup_suspensions": 1527
+      },
+      "reused_partition_references": 149
+    },
+    "build_seconds": 399.7067346670665,
+    "build_sampled_peak_bytes": 4114413120,
+    "retained_source_import": {
+      "sessions_through": "2026-11-18",
+      "payloads": {
+        "adj_factor": {
+          "snapshot:tushare:adj_factor:sha256:40183fbca7c923f0ebdbfe1e55c8cbf7c01f749b61fb79cef228a37f48527fb6": "2026-11-09",
+          "snapshot:tushare:adj_factor:sha256:33243dd5902bc92b082380c20cef43406df778c99037667ff70d5c94890223d2": "2026-11-10",
+          "snapshot:tushare:adj_factor:sha256:a62e6bf408375579ebdc128adb96b440cf09791cf8b3baa6b8163ab790aee0cd": "2026-11-11",
+          "snapshot:tushare:adj_factor:sha256:7bd103b1ceb0b1cc0ecbce2807f178fd413c1b7c8d241cea9767517476dfa48b": "2026-11-12",
+          "snapshot:tushare:adj_factor:sha256:cfe9f784efc4321a2af57e93d511a669a43c9acb47529e414493643be238eed2": "2026-11-13",
+          "snapshot:tushare:adj_factor:sha256:19408068732fce599ed7aa2719629aaa46dc6545d9530793ccc75c584b176e40": "2026-11-16",
+          "snapshot:tushare:adj_factor:sha256:11712df807fe1cafdce17f4daf2da0bacb453db09969ef2ca7736cce745b92e5": "2026-11-17",
+          "snapshot:tushare:adj_factor:sha256:d7260665e2f8bc08d613c2c1575460cad4d45d5d8483864935b77e48f23b01af": "2026-11-18"
+        },
+        "balance_sheet": {
+          "snapshot:tushare:balance_sheet:sha256:b6668b1283a136c046a97ce1d80a29973558df332176a6eaaaf9a0d48b968a05": "2026-11-10",
+          "snapshot:tushare:balance_sheet:sha256:badaedb7f8317df9aa77af5336a7c1a5e4b9a18f164db5e07e242db5aca981e6": "2026-11-09",
+          "snapshot:tushare:balance_sheet:sha256:f3a09bc7e2024c30f44960aecb7aee60c8719417323cf95acac1648344330726": "2026-11-11",
+          "snapshot:tushare:balance_sheet:sha256:762f0cfbccfef519446af03c7afbf4994f807402dcceb79b4187817ee75bf534": "2026-11-12",
+          "snapshot:tushare:balance_sheet:sha256:391e58ad68e7f4c870b254c2ac256ac505a9acb96e7723239ccb798369ccc000": "2026-11-13",
+          "snapshot:tushare:balance_sheet:sha256:efbeee6a5d5d08be815552430eeb75264605096b6eb496ad9c97f64d24b4f980": "2026-11-16",
+          "snapshot:tushare:balance_sheet:sha256:9dbe6e35094a1d2e95494aa53cd5a14a8efbaa4b7b1ceadf13293abeee42201e": "2026-11-17",
+          "snapshot:tushare:balance_sheet:sha256:3b5949aebd48997a138359320d7d65ae0f4a92556c89b192a20f4f75b8c051bb": "2026-11-18"
+        },
+        "dividend": {
+          "snapshot:tushare:dividend:sha256:fe74474c06bc109718185e7dde164aa1d358d2b07b8cb7aa45d33f8ea5067b1a": "2026-11-09",
+          "snapshot:tushare:dividend:sha256:c285885f028013ddb4ff107ffb124891d8a159079ca9c8566d0e4ddf8d9464e9": "2026-11-10",
+          "snapshot:tushare:dividend:sha256:bcf4f9e12772848ee73a06398a8740b51e34fd9f3259818f65baffa9f06073f2": "2026-11-11",
+          "snapshot:tushare:dividend:sha256:ec3b29efd61e31439c656fb777289016d61519aca9d410740b41e2082d880405": "2026-11-12",
+          "snapshot:tushare:dividend:sha256:5b493d41e2f5f807de2719b9a3708ec1d4142aa86b7c67df8e8b2806d485838f": "2026-11-13",
+          "snapshot:tushare:dividend:sha256:059b65a05b8738727e4017f7a1291cce3c5e258e235337d87a83b4e5f1ffebd5": "2026-11-16",
+          "snapshot:tushare:dividend:sha256:f7c992cdedd8891d75b033d932f8a8ff71d2258151169fea86801d779c6d0e97": "2026-11-17",
+          "snapshot:tushare:dividend:sha256:d6c67b957e247cfe7159c0055bfbfa55a4c9c86b3edc2f9131d4e0431c24d0aa": "2026-11-17",
+          "snapshot:tushare:dividend:sha256:d052bd5882a28998a8a3dcaf62f10519cc9bfd5f9a2a654daaeeae28200641b4": "2026-11-18",
+          "snapshot:tushare:dividend:sha256:090f393028301b2e7bc57d10364dd3c23eb656ef7c03d179aba0beee8a84e9be": "2026-11-18"
+        },
+        "income_statement": {
+          "snapshot:tushare:income_statement:sha256:5425a27d6a5f6269598c091dfa2970faa99082e66abd0a0ac20c2460b549b1dc": "2026-11-10",
+          "snapshot:tushare:income_statement:sha256:7556b0ee463ea8e22aa2e015594efb294432750043e8b143afbbcaa90625d474": "2026-11-09",
+          "snapshot:tushare:income_statement:sha256:924fc3351723b86cffce9a550060d6bd5af8bb0cd4545e6245cce7ed8ae5e30e": "2026-11-11",
+          "snapshot:tushare:income_statement:sha256:c9cf660e4c96f6582e5027ac8f0269657b69694c423b67d4e635f7e427a8646b": "2026-11-12",
+          "snapshot:tushare:income_statement:sha256:8c3e66938426aee9723a81413e414808ddd2ce7ee84f872336eecb8a089a9988": "2026-11-13",
+          "snapshot:tushare:income_statement:sha256:eefb4b817716559b7305b118920412459b1bd94395f6b62b6136c246196740ba": "2026-11-16",
+          "snapshot:tushare:income_statement:sha256:f335a8e1ad58fb17e95ff23f2079c619df815d0282a89633bd67dd0520c141d2": "2026-11-17",
+          "snapshot:tushare:income_statement:sha256:387995a0cc7c9feec4a0bbed5c4e69712da6192719734ddffa854089b9971f76": "2026-11-18"
+        },
+        "index_daily": {
+          "snapshot:tushare:index_daily:sha256:399a369de8218d2675bbaee11bb51ce5654ee9075fb81cbecc61a5e4f55b061b": "2026-11-09",
+          "snapshot:tushare:index_daily:sha256:8a03d2d23c669d931d13a4797d636bace67e35cc524dc32b441285584555ba73": "2026-11-10",
+          "snapshot:tushare:index_daily:sha256:344d3c2236e6bc8ef9fb195d2731a66e948399f339ad399149e4a5b7cecccfb1": "2026-11-11",
+          "snapshot:tushare:index_daily:sha256:cc619b007414c9b59f29c4e9fc91d07b7be6ad70a61ce45c20adbf486f08461f": "2026-11-12",
+          "snapshot:tushare:index_daily:sha256:3f9018ea94284fda8e0a319671c7bf15ae2cea3f88ffddfeef2c0e8b618dc56d": "2026-11-13",
+          "snapshot:tushare:index_daily:sha256:3db83e3ed5c1129e695ae1f92192f8e8f67200f703df0caf4811ca4a0f5bd647": "2026-11-16",
+          "snapshot:tushare:index_daily:sha256:0127ab58ce23c194097e37b370efa777a7fefbd7d26f1596f52f56399f98c50b": "2026-11-17",
+          "snapshot:tushare:index_daily:sha256:8c8a60b177601c1c6287e0c300ded081cb0c7b4b77f499172c9fabd87d799de5": "2026-11-18",
+          "snapshot:tushare:index_daily:sha256:ddccfd9f2484567ce180b3f124194b01e78c4db65241487be9d47a6d35808b32": "2026-11-18"
+        },
+        "stock_basic": {
+          "snapshot:tushare:stock_basic:sha256:0bc6796f4f51a74b0b70f887db70b65c2137be78ac1d188af4c4d8eb2097cff2": "2026-11-09",
+          "snapshot:tushare:stock_basic:sha256:4e899655bc71c87f29cc08d1e16155f875a1ec66abe780edfd4d490d3b71a34e": "2026-11-09",
+          "snapshot:tushare:stock_basic:sha256:c80605b7d5c8761b70257e4776e9268623df01355add19d2c66a104f51a5ad13": "2026-11-10",
+          "snapshot:tushare:stock_basic:sha256:96f1b5581cd493eafbc2e5d14346576914add155ee8b052e112a22a5387d7068": "2026-11-11",
+          "snapshot:tushare:stock_basic:sha256:597f3760e0dc1cec0ef88cb88cace458d7f069fbeb74b9e61afcd009583fafdf": "2026-11-12",
+          "snapshot:tushare:stock_basic:sha256:a6b540e5fc8f0f76f9085c385fe15d936cde62efb8aac1056171de0c8fe7e6f5": "2026-11-13",
+          "snapshot:tushare:stock_basic:sha256:549048850cf39e181a861d436163faa533eb67c698ab14fb4a566f13057b8b77": "2026-11-16",
+          "snapshot:tushare:stock_basic:sha256:a6060b34f7ff67a7be443ae992bd44bc8436aec480f4211ed701763a8d660d3e": "2026-11-17",
+          "snapshot:tushare:stock_basic:sha256:747353d59a1451c2b7bbcabd54a4f3171bab33572128f59a5232782aac9a6f24": "2026-11-18"
+        },
+        "stock_daily": {
+          "snapshot:tushare:stock_daily:sha256:33cb80031051138d25cf65ea99be25c3124d842a83130867a55d8b2ee0277ac0": "2026-11-09",
+          "snapshot:tushare:stock_daily:sha256:b8e05b4ea517fc4c0a03f2003f816423837ac0cb37a35a1e5cfc8d2dc34ded29": "2026-11-10",
+          "snapshot:tushare:stock_daily:sha256:11dedf798b6546e0b528a973c7d9f1c01550c4a4b2eb4a383585a745620ae505": "2026-11-11",
+          "snapshot:tushare:stock_daily:sha256:27310702454f2670feca28674fb1e65e7147e9689e525ca5fdd44f8ec78774d3": "2026-11-12",
+          "snapshot:tushare:stock_daily:sha256:d810835558933688559104aa3fbee60fafc900b5117beab049d3cebad7251940": "2026-11-13",
+          "snapshot:tushare:stock_daily:sha256:40935f6dfa780ab2e3b1e5b0611bd3bda387d6b6dc0694718d16440c641962ba": "2026-11-16",
+          "snapshot:tushare:stock_daily:sha256:e2b38018f928f6880aa774733291fb5a5ea5885d18f18ed265a262a5f1e22579": "2026-11-17",
+          "snapshot:tushare:stock_daily:sha256:c6e52005e2c98d9e43fb0a3f162c8a2aee84312c9a6d7df7ddc03b63ccc13752": "2026-11-18"
+        },
+        "stock_limit": {
+          "snapshot:tushare:stock_limit:sha256:14ac0c47764045d675e954d244ab21dd03479941647bc66b25b5ce2993705c95": "2026-11-09",
+          "snapshot:tushare:stock_limit:sha256:ca4f507dfb518f92e4d15ea1c2a605c8b87518745bb8a5e184942c408c941396": "2026-11-10",
+          "snapshot:tushare:stock_limit:sha256:081c6828c1b3b16e23941f3c91ac815e00ef2bff5bc090fd5bf2367f74d7b78f": "2026-11-11",
+          "snapshot:tushare:stock_limit:sha256:21c23fed2b943f3103e54f9d08310b4e4cf1b04d31bc3d29d664e25425e8edb6": "2026-11-12",
+          "snapshot:tushare:stock_limit:sha256:bfe91d4b142a2a208640f4e5c3e423fe3c1ea057939104bbe8a89592e2eee6f7": "2026-11-13",
+          "snapshot:tushare:stock_limit:sha256:c5e4c5f847168595b75a31da695d144efaf03ef4566c3b95b656c20f8d394a05": "2026-11-16",
+          "snapshot:tushare:stock_limit:sha256:0f00a1487bf4d71b198d43f42678a812c663c865b02ef1bb3425cb155490f7a9": "2026-11-17",
+          "snapshot:tushare:stock_limit:sha256:1563fff075aaae00cbb28e324b7d9c1d253515183906a6b8c893160a567f2269": "2026-11-18"
+        },
+        "stock_status": {
+          "snapshot:tushare:stock_status:sha256:fd292b60e11587b7a2c794cd487c15da4ef7d9cb3241b42408614b80a4d0a73a": "2026-11-09",
+          "snapshot:tushare:stock_status:sha256:13f1121749129e4e6fb1b01fefc6b8ad72a3dce6bbb16d91cece4c49ff077b3d": "2026-11-10",
+          "snapshot:tushare:stock_status:sha256:7da9a64a8084ff3e1d4041262219f28a5a7438740ed214278a8c2345343009e3": "2026-11-11",
+          "snapshot:tushare:stock_status:sha256:cd51d0d8935cd63c846493023bc8b28253a973b581e1049753994573f068523a": "2026-11-11",
+          "snapshot:tushare:stock_status:sha256:d5ffcfafe555ae0175faadcd8bcebd28a2252433580ca90a08e7056ffdeda3a2": "2026-11-12",
+          "snapshot:tushare:stock_status:sha256:89ae87f87198f41b7edc8e2d3098b5e645ec62b413a5a6a0d698be2204d9abbe": "2026-11-13",
+          "snapshot:tushare:stock_status:sha256:2e8ac4018bbfbebf46ede34f74c8607bdbf39d0871800f0f87731b81b6e597a3": "2026-11-16",
+          "snapshot:tushare:stock_status:sha256:d6e4e8a7bbc0e04d72ae5cdb9eb442b4d1f9c45e5ef3b90c818af78b6f8ad1e5": "2026-11-17",
+          "snapshot:tushare:stock_status:sha256:5edf2caaf3b00f45ee4592f3beb7d23147e793120391886324a6745485de4b21": "2026-11-18"
+        }
+      },
+      "raw_receipt_count": 73,
+      "listing": [
+        {
+          "instrument_id": 1005932,
+          "effective_from": "2026-11-10",
+          "effective_to": null,
+          "source_ticker": "688827.SH"
+        },
+        {
+          "instrument_id": 1005933,
+          "effective_from": "2026-11-17",
+          "effective_to": null,
+          "source_ticker": "920309.BJ"
+        }
+      ]
+    },
+    "announcement_window_recheck": {
+      "chunk_id": "chunk:tushare:dividend:ann-date-v2:closed-session-release:2026-11-07:2026-11-18",
+      "first": "2026-11-07",
+      "last": "2026-11-18",
+      "status": "success",
+      "rows": 142,
+      "message": "数据摄取成功"
+    },
+    "validation": {
+      "data_version_id": "9bbd262745385b93cf326f81e8ce2896a74a094642b61e6338434ea27262d2fa",
+      "sessions": [
+        "2026-11-09",
+        "2026-11-10",
+        "2026-11-11",
+        "2026-11-12",
+        "2026-11-13",
+        "2026-11-16",
+        "2026-11-17",
+        "2026-11-18"
+      ],
+      "counts_match_duckdb": {
+        "stock_daily": {
+          "2026-11-09": 5573,
+          "2026-11-10": 5573,
+          "2026-11-11": 5574,
+          "2026-11-12": 5573,
+          "2026-11-13": 5571,
+          "2026-11-16": 5572,
+          "2026-11-17": 5573,
+          "2026-11-18": 5573
+        },
+        "stock_execution": {
+          "2026-11-09": 5574,
+          "2026-11-10": 5574,
+          "2026-11-11": 5578,
+          "2026-11-12": 5578,
+          "2026-11-13": 5574,
+          "2026-11-16": 5577,
+          "2026-11-17": 5575,
+          "2026-11-18": 5578
+        },
+        "adj_factor": {
+          "2026-11-09": 5583,
+          "2026-11-10": 5584,
+          "2026-11-11": 5584,
+          "2026-11-12": 5584,
+          "2026-11-13": 5584,
+          "2026-11-16": 5584,
+          "2026-11-17": 5585,
+          "2026-11-18": 5585
+        },
+        "stock_limit": {
+          "2026-11-09": 5842,
+          "2026-11-10": 5843,
+          "2026-11-11": 5843,
+          "2026-11-12": 5843,
+          "2026-11-13": 5843,
+          "2026-11-16": 5843,
+          "2026-11-17": 5844,
+          "2026-11-18": 5844
+        },
+        "stock_status": {
+          "2026-11-09": 5580,
+          "2026-11-10": 5580,
+          "2026-11-11": 5580,
+          "2026-11-12": 5580,
+          "2026-11-13": 5581,
+          "2026-11-16": 5580,
+          "2026-11-17": 5580,
+          "2026-11-18": 5580
+        },
+        "index_daily": {
+          "2026-11-09": 1,
+          "2026-11-10": 1,
+          "2026-11-11": 1,
+          "2026-11-12": 1,
+          "2026-11-13": 1,
+          "2026-11-16": 1,
+          "2026-11-17": 1,
+          "2026-11-18": 1
+        }
+      },
+      "run": "recent-050-close-9bbd26274538",
+      "nav_days": 8,
+      "fills": 150,
+      "elapsed_seconds": 7.501816875068471
+    },
+    "app_report_read_back_after_retirement": true,
+    "retired_release": {
+      "retired": "7077fb7e99df852ff6b4299e6168451bc1a4c1f1daa2a53e14f6b84d63287394",
+      "current": "9bbd262745385b93cf326f81e8ce2896a74a094642b61e6338434ea27262d2fa",
+      "removed_objects": 13,
+      "available_bytes_before": 27290136576,
+      "available_bytes_after": 27388833792
+    },
+    "extra_rehearsal_backup_removed": {
+      "removed_path": "/Users/chevy/Desktop/code/ditto-local-050/.cache/local-050/current-full-recovery-b_9ixk3a/backup",
+      "last_verified_version": "7077fb7e99df852ff6b4299e6168451bc1a4c1f1daa2a53e14f6b84d63287394",
+      "available_bytes_before": 24580739072,
+      "available_bytes_after": 27503087616
+    }
   }
 }
