@@ -2236,25 +2236,41 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
             "trade_date": [terms.record_date, ruling.ex_date],
             "valuation_date": [proof.anchor_date, ruling.ex_date],
             "close": [proof.anchor_close, 3.38],
+            "adj_factor": [18.378, 21.6324],
             "source_snapshot_id": ["snapshot:tushare:stock_daily:sha256:quote"] * 2,
             "adjustment_source_snapshot_id": ["snapshot:tushare:adj_factor:sha256:adj"]
             * 2,
         }
     )
 
-    def prepare(cutoff, rows):
+    def prepare(cutoff, rows, *, anchor_amount=4.0, reference=2.88):
         provider = FrozenHistoryProvider(reader, frozen_at=cutoff, source="tushare")
+        provider._frames["stock_daily"] = bars.head(1).with_columns(
+            pl.lit(proof.anchor_date).alias("trade_date"),
+            pl.lit(10.0).alias("volume"),
+            pl.lit(anchor_amount).alias("amount"),
+        )
+        provider._frames["adj_factor"] = bars.select(
+            "instrument_id",
+            "trade_date",
+            pl.col("trade_date").alias("knowledge_date"),
+            "adj_factor",
+            pl.col("adjustment_source_snapshot_id").alias("source_snapshot_id"),
+        )
         provider.roster = [
             {"source_ticker": ruling.source_ticker, "instrument_id": iid}
         ]
         key = provider.pin_preparation_sources("same identity", MagicMock(), None)
-        reference = provider.restructuring_opening_references(scope, rows)
+        reference = provider.restructuring_opening_references(
+            scope, rows, [str(terms.record_date), str(ruling.ex_date)]
+        )
         return key, reference, provider.sources
 
     before = proof.observed_at - timedelta(microseconds=1)
     old, unseen, old_sources = prepare(before, bars)
     new, verified, new_sources = prepare(proof.observed_at, bars)
     assert old != new
+    assert prepare(before, bars, reference=2.87) == (old, unseen, old_sources)
     assert unseen == {}
     assert old_sources == []
     assert verified == {(iid, str(ruling.ex_date)): 2.88}
@@ -2265,3 +2281,8 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
     _, inaccessible, sources = prepare(proof.observed_at, wrong_anchor)
     assert inaccessible == {}
     assert sources == []
+
+    _, missing_prior, _ = prepare(proof.observed_at, bars.tail(1))
+    assert missing_prior == {}
+    _, untraded_anchor, _ = prepare(proof.observed_at, bars, anchor_amount=0)
+    assert untraded_anchor == {}

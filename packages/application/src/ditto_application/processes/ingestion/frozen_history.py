@@ -412,7 +412,9 @@ class FrozenHistoryProvider:
             ticker for _, ticker, _, _ in self.disclosure_code_periods
         }
         visible_references = sorted(
-            ruling.model_dump_json()
+            ruling.model_dump_json(
+                exclude={"nonholder_distribution": {"opening_reference"}}
+            )
             for ruling in self._dividend_amount_rulings
             if ruling.issuer_notice is not None
             and (not scope_tickers or ruling.source_ticker in scope_tickers)
@@ -2776,14 +2778,16 @@ class FrozenHistoryProvider:
         return references
 
     def restructuring_opening_references(
-        self, ticker_ids: dict[str, InstrumentId], execution: pl.DataFrame
+        self,
+        ticker_ids: dict[str, InstrumentId],
+        execution: pl.DataFrame,
+        trading_days: Sequence[str],
     ) -> dict[tuple[InstrumentId, str], float]:
         """Keep the exchange opening reference tied to a real predecessor quote."""
         if not {"source_snapshot_id", "adjustment_source_snapshot_id"}.issubset(
             execution.columns
         ):
             return {}
-        sessions_needed = 2
         references: dict[tuple[InstrumentId, str], float] = {}
         for ruling in self._dividend_amount_rulings:
             terms = ruling.nonholder_distribution
@@ -2796,36 +2800,31 @@ class FrozenHistoryProvider:
                 for event in self.cash_dividends
             ):
                 continue
-            pair = (
-                execution.filter(
-                    pl.col("instrument_id") == iid,
-                    pl.col("trade_date") <= ruling.ex_date,
-                )
-                .sort("trade_date")
-                .tail(sessions_needed)
+            ex_date = str(ruling.ex_date)
+            previous = next(
+                (
+                    date.fromisoformat(day)
+                    for day in reversed(trading_days)
+                    if day < ex_date
+                ),
+                None,
             )
-            if (
-                pair.height != sessions_needed
-                or pair["trade_date"][-1] != ruling.ex_date
-            ):
+            if previous is None:
+                continue
+            pair = execution.filter(
+                pl.col("instrument_id") == iid,
+                pl.col("trade_date").is_in([previous, ruling.ex_date]),
+            ).sort("trade_date")
+            if pair["trade_date"].to_list() != [previous, ruling.ex_date]:
                 continue
             prior = pair.row(0, named=True)
-            native_source = f"snapshot:{self._source}:"
             if (
                 prior.get("valuation_date") != proof.anchor_date
                 or prior.get("close") != proof.anchor_close
-                or not all(
-                    str(source).startswith(f"{native_source}{dataset}:sha256:")
-                    for column, dataset in (
-                        ("source_snapshot_id", "stock_daily"),
-                        ("adjustment_source_snapshot_id", "adj_factor"),
-                    )
-                    for source in pair[column]
-                )
+                or not self._has_native_opening_inputs(pair, iid, proof.anchor_date)
             ):
                 continue
             proof.verify_notice()
-            ex_date = str(ruling.ex_date)
             references[iid, ex_date] = proof.reference_close
             self.sources.append(
                 {
@@ -2847,6 +2846,53 @@ class FrozenHistoryProvider:
                 }
             )
         return references
+
+    def _has_native_opening_inputs(
+        self, pair: pl.DataFrame, iid: InstrumentId, anchor_date: date
+    ) -> bool:
+        if not {"stock_daily", "adj_factor"}.issubset(self._frames):
+            return False
+        native_prefix = f"snapshot:{self._source}:"
+        if not all(
+            str(source).startswith(f"{native_prefix}stock_daily:sha256:")
+            for source in pair["source_snapshot_id"]
+        ):
+            return False
+        anchor = (
+            self._frame_view("stock_daily")
+            .filter(
+                pl.col("instrument_id") == iid,
+                pl.col("trade_date") == anchor_date,
+                pl.col("volume").is_finite(),
+                pl.col("volume") > 0,
+                pl.col("amount").is_finite(),
+                pl.col("amount") > 0,
+            )
+            .select("close", "source_snapshot_id")
+            .collect()
+        )
+        if anchor.rows() != [pair.select("close", "source_snapshot_id").row(0)]:
+            return False
+        factors = (
+            self._frame_view("adj_factor")
+            .filter(
+                pl.col("instrument_id") == iid,
+                pl.col("trade_date").is_in(pair["trade_date"].to_list()),
+                pl.col("knowledge_date") <= pl.col("trade_date"),
+                pl.col("source_snapshot_id").str.starts_with(
+                    f"{native_prefix}adj_factor:sha256:"
+                ),
+            )
+            .sort("trade_date")
+            .select("trade_date", "adj_factor", "source_snapshot_id")
+            .collect()
+        )
+        return (
+            factors.rows()
+            == pair.select(
+                "trade_date", "adj_factor", "adjustment_source_snapshot_id"
+            ).rows()
+        )
 
     def _record_reference_notices(
         self, scope: dict[str, InstrumentId], end: date

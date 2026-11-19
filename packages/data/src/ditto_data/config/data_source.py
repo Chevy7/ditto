@@ -212,7 +212,7 @@ class DividendAmountRuling(BaseModel):
             and exclusion
             and not (
                 proof.anchor_date
-                < exclusion.record_date
+                <= exclusion.record_date
                 <= proof.notice_date
                 < self.ex_date
             )
