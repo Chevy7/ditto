@@ -1867,5 +1867,379 @@
     },
     "deployment_code": "10370a225c373e7fd9566ed587dd2738e6bab582",
     "grouped_terms_tests": 169
+  },
+  "xinyan_reopening": {
+    "last_checkpoint": {
+      "completed_trade_date": "2025-12-23",
+      "completed_days": 2913,
+      "fill_count": 31154,
+      "nav": 58280.86092888632,
+      "account_state_hash": "sha256:b2efc5d6358e5a5240db60774212c81d069d3a14f35ea3cd5003e8109f1f29c8",
+      "run": "full-market-050-1a42a9c6cd3b",
+      "time": "2026-11-19T09:25:16.060315+08:00",
+      "status": "running"
+    },
+    "failed_run_watch": {
+      "returncode": 1,
+      "sampled_peak": 3176901632,
+      "watchdog_bytes": 4026531840
+    },
+    "remaining_sessions": 209,
+    "account_before": {
+      "last_date": "2025-12-23",
+      "days": 2913,
+      "nav": 58280.86092888632,
+      "fills": 31154,
+      "positions": [
+        {
+          "available_quantity": 865,
+          "average_cost": 3.22,
+          "instrument_id": 1001906,
+          "market_value": 2932.35,
+          "quantity": 865,
+          "realized_pnl": 5.9499999999999975,
+          "total_fees": 10.0894915,
+          "unrealized_pnl": 147.04999999999993
+        }
+      ],
+      "rights": [
+        {
+          "accrued": false,
+          "acquired": "2025-12-17",
+          "event": {
+            "announcement_date": "2025-12-18",
+            "asset_class": "stock",
+            "ex_date": "2025-12-24",
+            "gross_per_share": 0.0,
+            "instrument_id": 1001906,
+            "listing_date": "2025-12-24",
+            "pay_date": null,
+            "record_date": "2025-12-23",
+            "share_ratio": 1.2,
+            "share_tax_basis": "",
+            "source_snapshot_id": "snapshot:tushare:dividend:sha256:6e79eb7078b4c8fc6a281556f4c84ded676db2c39ec1a22b2e9108626db79b5f",
+            "source_ticker": "300159.SZ",
+            "taxable_share_income": 0.0
+          },
+          "paid": false,
+          "quantity": 865,
+          "remaining": 865
+        }
+      ]
+    },
+    "anchor": {
+      "source_ticker": "300159.SZ",
+      "trade_date": "2025-12-22",
+      "knowledge_date": "2025-12-23",
+      "open": 3.31,
+      "high": 3.55,
+      "low": 3.31,
+      "close": 3.39,
+      "pre_close": 3.24,
+      "volume": 1310642.33,
+      "amount": 445292.998,
+      "pct_change": 4.6296,
+      "source_snapshot_id": "snapshot:tushare:stock_daily:sha256:38d826495241eb96c4df9cf99379abdc40dcb1df08b5f657d1492407ff415656",
+      "source": "tushare",
+      "instrument_id": 1001906
+    },
+    "traded_day": {
+      "source_ticker": "300159.SZ",
+      "trade_date": "2025-12-24",
+      "knowledge_date": "2025-12-25",
+      "open": 3.3,
+      "high": 3.46,
+      "low": 3.27,
+      "close": 3.38,
+      "pre_close": 2.88,
+      "volume": 1056479.0,
+      "amount": 356239.984,
+      "pct_change": 17.3611,
+      "source_snapshot_id": "snapshot:tushare:stock_daily:sha256:38d826495241eb96c4df9cf99379abdc40dcb1df08b5f657d1492407ff415656",
+      "source": "tushare",
+      "instrument_id": 1001906
+    },
+    "native": [
+      {
+        "source_ticker": "300159.SZ",
+        "trade_date": "2025-12-22",
+        "knowledge_date": "2025-12-22",
+        "adj_factor": 18.378,
+        "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:d26e8cda9277f2341333fe221755cf02b4e02806391d777eba6bc15d493783cf",
+        "source": "tushare",
+        "instrument_id": 1001906
+      },
+      {
+        "source_ticker": "300159.SZ",
+        "trade_date": "2025-12-23",
+        "knowledge_date": "2025-12-23",
+        "adj_factor": 18.378,
+        "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:d26e8cda9277f2341333fe221755cf02b4e02806391d777eba6bc15d493783cf",
+        "source": "tushare",
+        "instrument_id": 1001906
+      },
+      {
+        "source_ticker": "300159.SZ",
+        "trade_date": "2025-12-24",
+        "knowledge_date": "2025-12-24",
+        "adj_factor": 21.6324,
+        "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:d26e8cda9277f2341333fe221755cf02b4e02806391d777eba6bc15d493783cf",
+        "source": "tushare",
+        "instrument_id": 1001906
+      }
+    ],
+    "verified_expected_close_value": 2923.7,
+    "same_restructuring_notice_cases": [
+      {
+        "source_ticker": "000430.SZ",
+        "ex_date": "2025-12-29",
+        "basis": "张家界旅游集团股份有限公司关于重整计划资本公积转增股本事项实施的公告",
+        "nonholder_distribution": {
+          "notice_date": "2025-12-25",
+          "observed_at": "2026-11-19T01:34:37.517194+00:00",
+          "notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-25/1224896863.PDF",
+          "notice_sha256": "55be2687192b2c9c40150f3103e827828d8c51d825f58c3d6919a075e9cb83bb",
+          "record_date": "2025-12-26",
+          "provider_listing_date": "2025-12-29",
+          "provider_share_ratio": 1.0,
+          "opening_reference": {
+            "notice_date": "2025-12-27",
+            "observed_at": "2026-11-19T01:37:31.810818+00:00",
+            "notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-27/1224901404.PDF",
+            "notice_sha256": "2ec746d5aac8bcb3db7a04e7f9f646ebb3ea5cc9bb1414f1ca134475d72aed7e",
+            "anchor_date": "2025-12-25",
+            "anchor_close": 7.9,
+            "reference_close": 6.87
+          }
+        }
+      },
+      {
+        "source_ticker": "000691.SZ",
+        "ex_date": "2026-01-05",
+        "basis": "关于重整计划资本公积金转增股本事项实施的公告",
+        "nonholder_distribution": {
+          "notice_date": "2025-12-27",
+          "observed_at": "2026-11-19T01:34:39.126146+00:00",
+          "notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-27/1224902023.PDF",
+          "notice_sha256": "8c757514bb44252ff0d14a3dc75180cda9ad02c97ae382b4fc88cb1bc614d222",
+          "record_date": "2025-12-31",
+          "provider_listing_date": "2026-01-05",
+          "provider_share_ratio": 0.5,
+          "opening_reference": {
+            "notice_date": "2025-12-31",
+            "observed_at": "2026-11-19T01:37:34.188705+00:00",
+            "notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-31/1224915353.PDF",
+            "notice_sha256": "b0a44599a519c7ebf209e8ecfda60ab7fa1d01bc9b9fb41a3539d7fd4228b62b",
+            "anchor_date": "2025-12-30",
+            "anchor_close": 9.1,
+            "reference_close": 7.05
+          }
+        }
+      },
+      {
+        "source_ticker": "000793.SZ",
+        "ex_date": "2026-06-22",
+        "basis": "关于重整计划资本公积金转增股本事项实施的公告",
+        "nonholder_distribution": {
+          "notice_date": "2026-06-12",
+          "observed_at": "2026-11-19T01:37:36.090970+00:00",
+          "notice_url": "https://static.cninfo.com.cn/finalpage/2026-06-12/1225365705.PDF",
+          "notice_sha256": "d3db31693e2db79910e2f19e82e053e47259ce4722db5567d7e6b4e89ed645f9",
+          "record_date": "2026-06-18",
+          "provider_listing_date": "2026-06-22",
+          "provider_share_ratio": 1.2,
+          "opening_reference": {
+            "notice_date": "2026-06-18",
+            "observed_at": "2026-11-19T01:37:36.346561+00:00",
+            "notice_url": "https://static.cninfo.com.cn/finalpage/2026-06-18/1225376732.PDF",
+            "notice_sha256": "1774aaa58e69a346dea781171c8de6ef73e2e1505cfd659a9ae3de55c0222f65",
+            "anchor_date": "2026-06-17",
+            "anchor_close": 2.63,
+            "reference_close": 2.51
+          }
+        }
+      },
+      {
+        "source_ticker": "000908.SZ",
+        "ex_date": "2026-03-11",
+        "basis": "关于重整计划资本公积金转增股本事项实施的公告",
+        "nonholder_distribution": {
+          "notice_date": "2026-03-04",
+          "observed_at": "2026-11-19T01:37:35.178294+00:00",
+          "notice_url": "https://static.cninfo.com.cn/finalpage/2026-03-04/1224993850.PDF",
+          "notice_sha256": "3eb3bc0572ad90ea2253373189ddd0714a4fd481759daf9b777b3ba92107edf6",
+          "record_date": "2026-03-10",
+          "provider_listing_date": "2026-03-11",
+          "provider_share_ratio": 1.0,
+          "opening_reference": {
+            "notice_date": "2026-03-10",
+            "observed_at": "2026-11-19T01:37:34.923950+00:00",
+            "notice_url": "https://static.cninfo.com.cn/finalpage/2026-03-10/1225001945.PDF",
+            "notice_sha256": "e7045a28b81e7895bad51f5cc9f550bb72e737b1dcde8705f40688d9b1d96473",
+            "anchor_date": "2026-03-09",
+            "anchor_close": 6.37,
+            "reference_close": 4.36
+          }
+        }
+      },
+      {
+        "source_ticker": "002713.SZ",
+        "ex_date": "2025-12-30",
+        "basis": "关于重整计划资本公积金转增股本事项实施的公告",
+        "nonholder_distribution": {
+          "notice_date": "2025-12-24",
+          "observed_at": "2026-11-19T01:37:32.562698+00:00",
+          "notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-24/1224894734.PDF",
+          "notice_sha256": "3b977a8a385924631e3015b5aba073ce2e1f01a491eb4e34d96f34fe84b776c8",
+          "record_date": "2025-12-29",
+          "provider_listing_date": "2025-12-30",
+          "provider_share_ratio": 1.26775047
+        }
+      },
+      {
+        "source_ticker": "002822.SZ",
+        "ex_date": "2025-12-30",
+        "basis": "关于重整计划资本公积金转增股本事项实施的公告",
+        "nonholder_distribution": {
+          "notice_date": "2025-12-24",
+          "observed_at": "2026-11-19T01:37:32.886143+00:00",
+          "notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-24/1224894737.PDF",
+          "notice_sha256": "d6e6565d0614e7a797566d8c89eb9a9af2888046e953043c1744eba039dd4f46",
+          "record_date": "2025-12-29",
+          "provider_listing_date": "2025-12-30",
+          "provider_share_ratio": 1.031
+        }
+      },
+      {
+        "source_ticker": "300091.SZ",
+        "ex_date": "2026-02-12",
+        "basis": "关于重整计划资本公积金转增股本事项实施的公告",
+        "nonholder_distribution": {
+          "notice_date": "2026-02-09",
+          "observed_at": "2026-11-19T01:37:34.569387+00:00",
+          "notice_url": "https://static.cninfo.com.cn/finalpage/2026-02-09/1224973868.PDF",
+          "notice_sha256": "56dcd55dde34dce44872e53abb023ec51867ae317ca4c9fa19b6f52c1dcf7a68",
+          "record_date": "2026-02-11",
+          "provider_listing_date": "2026-02-12",
+          "provider_share_ratio": 0.908
+        }
+      },
+      {
+        "source_ticker": "300125.SZ",
+        "ex_date": "2025-12-29",
+        "basis": "关于重整计划资本公积转增股本事项实施的公告",
+        "nonholder_distribution": {
+          "notice_date": "2025-12-22",
+          "observed_at": "2026-11-19T01:34:37.700066+00:00",
+          "notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-22/1224892669.PDF",
+          "notice_sha256": "5ac3b6c5f40a48d930fa4a114ef4136315044155c9ab4d6e74f0253acccc4766",
+          "record_date": "2025-12-26",
+          "provider_listing_date": "2025-12-29",
+          "provider_share_ratio": 1.5,
+          "opening_reference": {
+            "notice_date": "2025-12-26",
+            "observed_at": "2026-11-19T01:37:31.744750+00:00",
+            "notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-26/1224901804.PDF",
+            "notice_sha256": "3e8047694c8bd172f2c7e2a65e231b375540d9151119cfa5cd2645bfb8f5d5cb",
+            "anchor_date": "2025-12-25",
+            "anchor_close": 7.86,
+            "reference_close": 6.22
+          }
+        }
+      },
+      {
+        "source_ticker": "300159.SZ",
+        "ex_date": "2025-12-24",
+        "basis": "关于重整计划资本公积金转增股本事项实施的公告",
+        "nonholder_distribution": {
+          "notice_date": "2025-12-18",
+          "observed_at": "2026-11-19T01:27:57.051158+00:00",
+          "notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-18/1224885894.PDF",
+          "notice_sha256": "7e9db0920d01dfb4f00589f1c69614241f90b8775f5017b5f45220c2dbf33ad7",
+          "record_date": "2025-12-23",
+          "provider_listing_date": "2025-12-24",
+          "provider_share_ratio": 1.2,
+          "opening_reference": {
+            "notice_date": "2025-12-23",
+            "observed_at": "2026-11-19T01:28:10.048917+00:00",
+            "notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-23/1224893286.PDF",
+            "notice_sha256": "0e7e865ecf7b83e2161a0be2878b9a475cda8b5b574ab1d8111c8d2208f1d4bf",
+            "anchor_date": "2025-12-22",
+            "anchor_close": 3.39,
+            "reference_close": 2.88
+          }
+        }
+      }
+    ],
+    "staged_small_pool": {
+      "version": "faf5a549e166418f80b04195de5a288726113bfeb9a2b5171e7bb128fec157bd",
+      "results": [
+        {
+          "ticker": "000430.SZ",
+          "day": "2025-12-29",
+          "rows": 1,
+          "proof": true,
+          "snapshot": "cninfo:issuer-disclosure:sha256:55be2687192b2c9c40150f3103e827828d8c51d825f58c3d6919a075e9cb83bb"
+        },
+        {
+          "ticker": "000691.SZ",
+          "day": "2026-01-05",
+          "rows": 1,
+          "proof": true,
+          "snapshot": "cninfo:issuer-disclosure:sha256:8c757514bb44252ff0d14a3dc75180cda9ad02c97ae382b4fc88cb1bc614d222"
+        },
+        {
+          "ticker": "000793.SZ",
+          "day": "2026-06-22",
+          "rows": 1,
+          "proof": true,
+          "snapshot": "cninfo:issuer-disclosure:sha256:d3db31693e2db79910e2f19e82e053e47259ce4722db5567d7e6b4e89ed645f9"
+        },
+        {
+          "ticker": "000908.SZ",
+          "day": "2026-03-11",
+          "rows": 1,
+          "proof": true,
+          "snapshot": "cninfo:issuer-disclosure:sha256:3eb3bc0572ad90ea2253373189ddd0714a4fd481759daf9b777b3ba92107edf6"
+        },
+        {
+          "ticker": "002713.SZ",
+          "day": "2025-12-30",
+          "rows": 0,
+          "proof": false,
+          "snapshot": "cninfo:issuer-disclosure:sha256:3b977a8a385924631e3015b5aba073ce2e1f01a491eb4e34d96f34fe84b776c8"
+        },
+        {
+          "ticker": "002822.SZ",
+          "day": "2025-12-30",
+          "rows": 0,
+          "proof": false,
+          "snapshot": "cninfo:issuer-disclosure:sha256:d6e6565d0614e7a797566d8c89eb9a9af2888046e953043c1744eba039dd4f46"
+        },
+        {
+          "ticker": "300091.SZ",
+          "day": "2026-02-12",
+          "rows": 0,
+          "proof": false,
+          "snapshot": "cninfo:issuer-disclosure:sha256:56dcd55dde34dce44872e53abb023ec51867ae317ca4c9fa19b6f52c1dcf7a68"
+        },
+        {
+          "ticker": "300125.SZ",
+          "day": "2025-12-29",
+          "rows": 1,
+          "proof": true,
+          "snapshot": "cninfo:issuer-disclosure:sha256:5ac3b6c5f40a48d930fa4a114ef4136315044155c9ab4d6e74f0253acccc4766"
+        },
+        {
+          "ticker": "300159.SZ",
+          "day": "2025-12-24",
+          "rows": 1,
+          "proof": true,
+          "snapshot": "cninfo:issuer-disclosure:sha256:7e9db0920d01dfb4f00589f1c69614241f90b8775f5017b5f45220c2dbf33ad7"
+        }
+      ],
+      "elapsed": 13.292644666973501
+    },
+    "code_for_full_market": "3b06d54b5899c14bf628b90504a8eebd42d22024"
   }
 }
