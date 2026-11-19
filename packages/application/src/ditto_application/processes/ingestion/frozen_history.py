@@ -2379,7 +2379,18 @@ class FrozenHistoryProvider:
             candidates, key=lambda item: (observed_at(item), item.snapshot_id)
         ):
             if attests_empty_provider_response(snapshot):
-                # Candidate selection already proved COMPLETE at frozen_at.
+                completed = (
+                    self._completed_ids
+                    if self._inventory is not None
+                    else self._reader.completed_ids((snapshot,), self.frozen_at)
+                )
+                if (
+                    snapshot.snapshot_id != snapshot.expected_snapshot_id()
+                    or snapshot.snapshot_id not in completed
+                ):
+                    raise AppBuilderError(
+                        f"{dataset} has unproved empty receipt: {snapshot.snapshot_id}"
+                    )
                 self._source_evidence(snapshot)["verified"] = True
                 if self._record_part is not None:
                     self._record_part.add(snapshot.snapshot_id)

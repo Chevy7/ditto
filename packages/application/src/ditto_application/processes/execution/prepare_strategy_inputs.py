@@ -379,7 +379,8 @@ class PrepareStrategyInputs:
             observed[name] = frozenset(
                 item.snapshot_id
                 for item in inventory
-                if item.request_end == trade_date
+                if not item.source_ticker_scope
+                or item.source_ticker_scope.intersection(scope.ticker_ids)
                 or snapshot_request_scope(item) in by_request
             )
             if current_day:
