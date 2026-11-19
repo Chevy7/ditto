@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ditto 任务试走原型</title>
+</head>
+<body>
+<section id="ditto-journey-prototype" aria-label="Ditto 任务试走">
+  <style>
+    #ditto-journey-prototype {
+      color-scheme: light dark;
+      --surface: light-dark(#fcfcfd, #1b1e25);
+      --subtle: light-dark(#eff2f7, #262c37);
+      --ink: light-dark(#202a3b, #edf1f7);
+      --quiet: light-dark(#505d70, #b6c1d2);
+      --rule: light-dark(#cdd5e1, #424d60);
+      --action: light-dark(#264f9e, #bfd1ff);
+      --on-action: light-dark(#fff, #172848);
+      --warning: light-dark(#824222, #f0be9e);
+      --variant-line: light-dark(#7d4b91, #d3a5e6);
+      color: var(--ink);
+      font: 14px/1.55 system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    #ditto-journey-prototype h2,
+    #ditto-journey-prototype h3,
+    #ditto-journey-prototype p { margin: 0; }
+    #ditto-journey-prototype h2 { font-size: 22px; line-height: 1.2; }
+    #ditto-journey-prototype h3 { font-size: 16px; }
+    #ditto-journey-prototype .journey-picker { margin-bottom: 10px; }
+    #ditto-journey-prototype .journey-picker p { margin-bottom: 6px; }
+    #ditto-journey-prototype .journey-window {
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      background: var(--surface);
+      overflow: clip;
+    }
+    #ditto-journey-prototype .journey-path {
+      border-bottom: 1px solid var(--rule);
+      background: var(--subtle);
+      padding: 8px 16px;
+      color: var(--quiet);
+    }
+    #ditto-journey-prototype .journey-layout { display: grid; gap: 12px; padding: 16px; }
+    #ditto-journey-prototype .journey-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    #ditto-journey-prototype .journey-muted { color: var(--quiet); }
+    #ditto-journey-prototype .journey-notice {
+      border-left: 3px solid var(--warning);
+      padding: 6px 10px;
+      background: var(--subtle);
+    }
+    #ditto-journey-prototype .journey-detail {
+      border-left: 2px solid var(--rule);
+      padding-left: 10px;
+      display: grid;
+      gap: 6px;
+    }
+    #ditto-journey-prototype button {
+      font: inherit;
+      padding: 6px 10px;
+      border: 1px solid var(--rule);
+      border-radius: 5px;
+      color: var(--ink);
+      background: var(--surface);
+      min-height: 34px;
+    }
+    #ditto-journey-prototype button[aria-pressed="true"] { background: var(--subtle); border-color: var(--action); }
+    #ditto-journey-prototype button.journey-main { background: var(--action); color: var(--on-action); border-color: transparent; }
+    #ditto-journey-prototype table { width: 100%; border-collapse: collapse; }
+    #ditto-journey-prototype th,
+    #ditto-journey-prototype td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--rule); }
+    #ditto-journey-prototype tr[data-current] { background: var(--subtle); }
+    #ditto-journey-prototype .journey-numeric { white-space: nowrap; text-align: right; }
+    #ditto-journey-prototype .journey-thumb { width: clamp(42px, 12vw, 92px); }
+    #ditto-journey-prototype .journey-spark { display: block; width: 100%; height: 22px; }
+    #ditto-journey-prototype .journey-plot { margin: 0; min-width: 0; max-width: 640px; }
+    #ditto-journey-prototype .journey-plot svg { display: block; width: 100%; height: clamp(82px, 17vw, 126px); }
+    #ditto-journey-prototype .journey-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+    #ditto-journey-prototype .journey-legend span::before {
+      content: "";
+      display: inline-block;
+      width: 16px;
+      margin-inline-end: 5px;
+      border-top: 2px solid var(--action);
+      vertical-align: 0.25em;
+    }
+    #ditto-journey-prototype .journey-legend span + span::before {
+      border-top: 2px dashed var(--variant-line);
+    }
+    #ditto-journey-prototype .journey-facts {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 20px;
+      margin: 0;
+    }
+    #ditto-journey-prototype .journey-facts dt { color: var(--quiet); }
+    #ditto-journey-prototype .journey-facts dd { margin: 0; font-weight: 600; }
+    #ditto-journey-prototype [data-readout] { min-height: 1.55em; margin-top: 6px; color: var(--quiet); }
+    @media (pointer: coarse) { #ditto-journey-prototype button { min-height: 44px; } }
+  </style>
+  <div class="journey-picker">
+    <p><strong>Ditto 任务试走</strong> <span class="journey-muted">· 低保真原型 · 全部数据为样例</span></p>
+    <div class="journey-row" role="group" aria-label="选择试走路径">
+      <button type="button" data-action="scenario" data-value="discovery" aria-pressed="true">盘后找候选</button>
+      <button type="button" data-action="scenario" data-value="research" aria-pressed="false">研究复验</button>
+      <button type="button" data-action="scenario" data-value="portfolio" aria-pressed="false">账户复盘</button>
+      <button type="button" data-action="scenario" data-value="system" aria-pressed="false">发布失败</button>
+    </div>
+  </div>
+  <section class="journey-window" aria-label="当前工作面">
+    <nav class="journey-path" data-path aria-label="当前路径"></nav>
+    <div class="journey-layout" data-screen></div>
+  </section>
+  <p data-readout role="status" aria-live="polite"></p>
+  <script>
+    (() => {
+      const root = document.getElementById("ditto-journey-prototype");
+      const panel = root.querySelector("[data-screen]");
+      const path = root.querySelector("[data-path]");
+      const readout = root.querySelector("[data-readout]");
+      const date = "2026-11-18";
+      const run = "收盘质量筛选 · 11-18";
+      const candidates = [
+        { id: "600519", name: "贵州茅台", sector: "食品饮料", score: "0.84", status: "新入选",
+          trend: [100, 99.2, 99.8, 100.4, 101, 100.6, 101.8, 101.6, 102.2, 102.4],
+          reason: "质量分位 93%，成交额通过下限。" },
+        { id: "600036", name: "招商银行", sector: "银行", score: "0.77", status: "连续入选",
+          trend: [100, 100.7, 101.1, 100.4, 99.8, 99.1, 99.6, 98.8, 99.3, 99.2],
+          reason: "质量分位 81%，估值因子通过阈值。" },
+        { id: "601318", name: "中国平安", sector: "非银金融", score: "0.62", status: "连续入选",
+          trend: [100, 99.6, 99.2, 98.8, 99.5, 100.3, 101, 101.6, 101.1, 101.4],
+          reason: "连续观察两天，成交额刚达到筛选下限。" },
+      ];
+      const accounts = {
+        manual: ["Manual", "我的 A 股记录", "实际账本中含一笔外部入金。",
+          [["期初估值", "¥100,000"], ["期末估值", "¥112,450"], ["外部入金", "+¥10,000"], ["账本费用", "¥36"]]],
+        paper: ["Paper", "A 股模拟账户", "11-18 缺少有效估值。",
+          [["模拟成交", "3 笔"], ["模拟费用", "¥28"], ["期末估值", "缺失"]]],
+        model: ["Model", "价值轮动目标", "11-16 尚无目标记录。",
+          [["目标持仓", "12 只"], ["最大单标的目标权重", "18.0%"]]],
+      };
+      const backtests = [
+        [100, 102, 100.5, 94.554, 96.8, 101.5, 105.6, 106.1],
+        [100, 103, 100.2, 94.657, 99.1, 103.6, 107.9, 106.8],
+      ];
+      const todaySummary = {
+        discovery: [["固定结果", "11-18 收盘"], ["当前候选", "3 只"], ["新入选", "1 只"]],
+        research: [["继续上次任务", "价值轮动"], ["基线／变体", "v3／v4"], ["待核对", "净收益、回撤、换手"]],
+        portfolio: [["复盘期间", "11-16 至 11-18"], ["可查阅对象", "Manual／Paper／Model"]],
+        system: [["目标交易日", "11-19"], ["最后可用发布", "11-18"]],
+      };
+      const journeys = {
+        discovery: ["打开固定筛选结果", "selection"],
+        research: ["继续上次任务 · 价值轮动 v3/v4", "comparison"],
+        portfolio: ["打开账户列表", "accounts"],
+        system: ["查看 11-19 收盘发布", "publication"],
+      };
+
+      function initial(journey) {
+        return {
+          journey, screen: "today", selected: "600036", ascending: false,
+          preview: false, comparison: "matching", evidence: "ready", fromSelection: false,
+          account: "manual", savedPlans: {}, checked: false, message: "",
+        };
+      }
+
+      function transition(state, action, value) {
+        switch (action) {
+          case "scenario": return initial(value);
+          case "navigate": return { ...state, screen: value, message: "" };
+          case "sort": return { ...state, ascending: !state.ascending, message: "已切换分数排序" };
+          case "preview":
+            return {
+              ...state, selected: value, preview: state.selected !== value || !state.preview,
+              message: candidates.find(candidate => candidate.id === value).name + " · " + run,
+            };
+          case "instrument": return { ...state, screen: "instrument", selected: value, message: "沿用筛选观察日 " + date };
+          case "selection-return": return { ...state, screen: "selection", message: "已回到原候选行，沿用原排序" };
+          case "handoff": return { ...state, screen: "case", fromSelection: true, message: "研究用例已带入固定筛选结果" };
+          case "basis": return { ...state, comparison: value, message: value === "matching" ? "两次运行可比" : "费用口径不同，暂停显示差值" };
+          case "read-evidence":
+            return { ...state, evidence: value, message: value === "ready" ? "已读回原比较集合" : "读取中断，已保留所选运行" };
+          case "account": return { ...state, account: value, screen: "review", message: "" };
+          case "save-plan":
+            return {
+              ...state, savedPlans: { ...state.savedPlans, [state.account]: true },
+              message: "试走中已保存计划，可返回原复盘",
+            };
+          case "check-publication": return { ...state, checked: true, message: "证据已重读。11-19 发布仍失败。" };
+          default: return state;
+        }
+      }
+
+      const button = (label, action, value = "", main = false) =>
+        `<button type="button" data-action="${action}" data-value="${value}"${main ? ' class="journey-main"' : ""}>${label}</button>`;
+      const actions = (...buttons) => `<div class="journey-row">${buttons.join("")}</div>`;
+      const note = text => `<p class="journey-muted">${text}</p>`;
+      const notice = text => `<p class="journey-notice">${text}</p>`;
+      const title = (label, context) => `<div><h2>${label}</h2>${note(context)}</div>`;
+      const summary = items => `<dl class="journey-facts">${items.map(([label, value]) =>
+        `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
+      const normalizeChange = values => (values.at(-1) / values[0] - 1) * 100;
+      const drawdown = values => Math.min(...values.map((value, index) =>
+        (value / Math.max(...values.slice(0, index + 1)) - 1) * 100));
+      const signed = value => (value > 0 ? "+" : value < 0 ? "−" : "") + Math.abs(value).toFixed(1);
+
+      function plot(series, label, min, max, compact = false) {
+        const y = value => 3 + 38 * (max - value) / (max - min);
+        const guide = `<line x1="2" y1="${y(100)}" x2="98" y2="${y(100)}" stroke="var(--rule)" vector-effect="non-scaling-stroke" />`;
+        const lines = series.map((values, index) => {
+          const points = values.map((value, i) => `${2 + 96 * i / (values.length - 1)},${y(value)}`).join(" ");
+          return `<polyline points="${points}" fill="none" vector-effect="non-scaling-stroke"
+            stroke-width="${compact ? 1.5 : 2}" stroke="${index ? "var(--variant-line)" : "var(--action)"}"
+            ${index ? 'stroke-dasharray="5 3"' : ""} stroke-linejoin="round" />`;
+        });
+        return `<svg class="${compact ? "journey-spark" : ""}" viewBox="0 0 100 44" preserveAspectRatio="none"
+          role="img" aria-label="${label}">${guide}${lines.join("")}</svg>`;
+      }
+
+      function comparisonResults() {
+        const metrics = [
+          ["净收益", ...backtests.map(normalizeChange), true],
+          ["最大回撤", ...backtests.map(drawdown), true],
+          ["换手率", 41, 48, false],
+        ];
+        return `<figure class="journey-plot">
+          <figcaption><strong>累计净值</strong> <span class="journey-muted">· 期初 = 100 · 8 个示意点</span></figcaption>
+          ${plot(backtests, "累计净值对比，基线从 100 到 106.1，变体从 100 到 106.8", 90, 110)}
+          <div class="journey-legend"><span>v3 基线</span><span>v4 变体</span></div>
+        </figure>
+        <table><thead><tr><th scope="col">指标</th><th scope="col" class="journey-numeric">v3</th>
+          <th scope="col" class="journey-numeric">v4</th><th scope="col" class="journey-numeric">差值</th></tr></thead>
+          <tbody>${metrics.map(([label, base, variant, showSign]) => `<tr><th scope="row">${label}</th>
+            <td class="journey-numeric">${showSign ? signed(base) : base}%</td>
+            <td class="journey-numeric">${showSign ? signed(variant) : variant}%</td>
+            <td class="journey-numeric">${signed(variant - base)} pp</td></tr>`).join("")}</tbody></table>`;
+      }
+      let state = initial("discovery");
+
+      function render(focus) {
+        const current = candidates.find(candidate => candidate.id === state.selected);
+        const [kind, account, facts, accountSummary] = accounts[state.account];
+        const saved = state.savedPlans[state.account];
+        const matching = state.comparison === "matching";
+        const loaded = state.evidence === "ready";
+        const order = state.ascending ? [...candidates].reverse() : candidates;
+        for (const choice of root.querySelectorAll("[data-action=scenario]")) {
+          choice.setAttribute("aria-pressed", String(choice.dataset.value === state.journey));
+        }
+
+        const screens = {
+          today: ["Today", () => {
+            const [entry, screen] = journeys[state.journey];
+            return title("收盘工作台", "观察日 " + date)
+              + (state.journey === "system" ? notice("11-19 股票数据尚未就绪。11-18 是最后可用发布，供历史研究查看；次日建议待核实。") : "")
+              + summary(todaySummary[state.journey])
+              + actions(button(entry, "navigate", screen, true));
+          }],
+          selection: ["Today → Markets · 筛选结果", () => title("固定筛选结果", run + " · 观察日 " + date)
+            + (state.journey === "system"
+              ? notice("正在查看 11-18 历史结果。11-19 发布尚未就绪。")
+                + actions(button("返回当前发布状态", "navigate", "publication"))
+              : "")
+            + note("缩略图为近 10 日前复权价格，首日 = 100。")
+            + actions(button(state.ascending ? "综合分 ↑" : "综合分 ↓", "sort"))
+            + `<table><thead><tr><th scope="col">标的</th><th scope="col">综合分／近 10 日</th><th scope="col">快查</th></tr></thead><tbody>
+              ${order.map(candidate => `<tr${state.selected === candidate.id ? ' data-current=""' : ""}>
+                <td>${button(candidate.name + " " + candidate.id, "instrument", candidate.id)}
+                  ${note(candidate.sector + " · " + candidate.status)}</td>
+                <td>${candidate.score}
+                  <div class="journey-thumb">${plot([candidate.trend], candidate.name + "近 10 日前复权走势", 97.5, 103, true)}</div>
+                  <span>${signed(normalizeChange(candidate.trend))}%</span></td>
+                <td>${button(candidate.name + " · 理由", "preview", candidate.id)}</td></tr>`
+                + (state.preview && state.selected === candidate.id ? `<tr><td colspan="3"><div class="journey-detail">
+                  <p>${candidate.reason}</p>${actions(button("打开标的详情", "instrument", candidate.id), button("带入研究", "handoff", "", true))}
+                </div></td></tr>` : "")).join("")}
+              </tbody></table>`
+            + (state.journey === "system" ? "" : actions(button("返回 Today", "navigate", "today")))],
+          instrument: ["Markets · 标的详情", () => title(current.name + " " + current.id, "日线详情 · 观察日 " + date)
+            + note("来自 " + run + " · 前复权")
+            + `<figure class="journey-plot"><figcaption><strong>近 10 日前复权走势</strong>
+                <span class="journey-muted"> · 期初 = 100 · ${signed(normalizeChange(current.trend))}%</span></figcaption>
+                ${plot([current.trend], current.name + "近 10 日前复权走势", 97.5, 103)}</figure>`
+            + `<p>候选理由　${current.reason}</p>`
+            + actions(button("返回原列表行", "selection-return"), button("带入研究", "handoff", "", true))],
+          case: ["Markets → Research · 研究用例", () => title("价值轮动研究", current.name + " " + current.id + " · " + date)
+            + `<p>固定输入　${run} · 沪深 A 股筛选结果</p>`
+            + actions(button("回到原筛选", "selection-return"), button("比较 v3 与 v4", "navigate", "comparison", true))],
+          comparison: ["Research · 回测比较", () => title("价值轮动 · 基线与变体", "样本 2026-01-05 至 2026-11-18 · 基准沪深 300")
+            + (state.fromSelection ? note("研究入口　" + run + " · " + current.name + " · " + date) : "")
+            + `<p>基线 v3（含费用）　/　变体 ${matching ? "v4（含费用）" : "v4-G（未计费用）"}</p>`
+            + (loaded
+              ? matching ? comparisonResults()
+                : notice("不可比 · 两次运行的费用口径不同。独立报告仍可打开，共同比较先暂停。")
+              : notice("本次证据读取失败。已保留当前基线、变体与样本区间。"))
+            + actions(
+              button("查看基线原报告", "navigate", "baseline"),
+              button(matching ? "换成未计费用的变体" : "换回同口径变体", "basis", matching ? "different" : "matching"),
+              loaded ? button("模拟证据读取失败", "read-evidence", "failed") : button("重读同一对结果", "read-evidence", "ready", true),
+            )
+            + actions(state.fromSelection ? button("返回研究用例", "navigate", "case") : button("返回 Today", "navigate", "today"))],
+          baseline: ["Research · 原回测报告", () => title("价值轮动 v3 · 基线报告", "原样读回 · 样本截止 " + date)
+            + `<p>沪深 A 股 · 沪深 300 基准 · 含费用 · 净收益 +6.1%</p>`
+            + actions(button("返回原比较集合", "navigate", "comparison", true))],
+          accounts: ["Today → Portfolio · 复盘", () => title("选择复盘对象", "结束期间 11-16 至 11-18")
+            + actions(...Object.entries(accounts).map(([key, details]) => button(details[0] + " · " + details[1], "account", key)))
+            + actions(button("按需查看三组合比较", "navigate", "account-comparison"), button("返回 Today", "navigate", "today"))],
+          review: ["Portfolio · 账户复盘", () => title(account, kind + " · 11-16 至 11-18")
+            + summary(accountSummary)
+            + `<p>${facts}</p>`
+            + (saved ? note("关联次日计划已在试走中保存") : "")
+            + actions(button("返回账户列表", "navigate", "accounts"), button("带着复盘进入次日计划", "navigate", "plan", true))],
+          plan: ["Portfolio → Markets · 次日计划", () => title("次日观察计划", "来自 " + kind + " · " + account + " · 11-18 复盘")
+            + `<p>观察日期 11-19 · 重新核对候选状态与资金流影响。</p>`
+            + (saved ? note("计划已在当前试走中记录") : actions(button("保存样例计划", "save-plan", "", true)))
+            + actions(button("返回同一账户复盘", "navigate", "review"))],
+          "account-comparison": ["Portfolio · 三组合历史比较", () => title("三组合历史比较", "请求区间 11-16 至 11-18")
+            + notice("三方仅 11-17 有共同有效估值，无法计算共同区间收益。各对象的历史仍可单独查阅。")
+            + `<table><thead><tr><th scope="col">对象</th><th scope="col">区间边界</th></tr></thead>
+              <tbody><tr><th scope="row">Model</th><td>11-16 尚无目标</td></tr>
+                <tr><th scope="row">Paper</th><td>11-18 估值缺失</td></tr>
+                <tr><th scope="row">Manual</th><td>估值可读 · 期间含入金</td></tr></tbody></table>`
+            + actions(button("返回账户列表", "navigate", "accounts", true))],
+          publication: ["Today → System · 收盘发布", () => title("11-19 股票收盘发布", "最新核查 · 样例回执")
+            + notice("发布失败 · 缺少当日证券状态凭据。受影响的当日研究与建议保持阻断。")
+            + summary([["API 连接", "最近检查通过"], ["11-19 摄取", "证券状态缺回执"],
+              ["11-19 发布", "失败"], ["最后可用发布", "11-18"]])
+            + (state.checked ? note("已重新读取发布证据，当前回执仍为失败。") : "")
+            + actions(button("重新读取发布证据", "check-publication", "", true), button("查看旧筛选结果", "navigate", "selection"))
+            + actions(button("返回受影响任务", "navigate", "today"))],
+        };
+        const [location, content] = screens[state.screen];
+        path.textContent = location;
+        panel.innerHTML = content();
+        readout.textContent = state.message;
+        if (!focus) return;
+        const same = [...panel.querySelectorAll("button")].find(
+          target => target.dataset.action === focus.action && target.dataset.value === focus.value);
+        const selectedRow = panel.querySelector(`[data-action="preview"][data-value="${state.selected}"]`);
+        const destination = focus.action === "selection-return"
+          ? selectedRow : same || panel.querySelector(".journey-main") || panel.querySelector("button");
+        destination?.focus({ preventScroll: true });
+      }
+
+      root.addEventListener("click", event => {
+        const trigger = event.target.closest("button[data-action]");
+        if (!trigger) return;
+        const { action, value } = trigger.dataset;
+        state = transition(state, action, value);
+        render(action === "scenario" ? null : { action, value });
+      });
+      render();
+    })();
+  </script>
+</section>
+</body>
+</html>
