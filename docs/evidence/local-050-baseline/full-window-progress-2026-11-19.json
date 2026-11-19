@@ -1537,6 +1537,135 @@
       "total_days": 3122,
       "status": "cancelled",
       "reason": "Retained an isolated run of the previous report implementation and switched the full verification to the corrected reporting code."
+    },
+    "verified_prefix": {
+      "previous": "full-market-050-3aad4d602967",
+      "corrected": "full-market-050-4438b5b31e34",
+      "old_version": "e7e01e2195d589a02d980c8d7990333f46f2e62606051b84c3f68d42b7105d2d",
+      "new_version": "85a3f75096f3792c715003dc60113fdc497f7e2baeacbe76d4110871942baf11",
+      "sessions": 460,
+      "through": "2015-11-20",
+      "new_checkpoint_days": 780,
+      "matching_rows": {
+        "daily_snapshots": {
+          "rows": 460,
+          "sha256": "65da43d451df87fe9a99d020e05a531553947c64b8e432f929d3b60e82b0d682"
+        },
+        "fills": {
+          "rows": 7391,
+          "sha256": "d2ac881969561fa2e97331b74f89d8554bba52aa30efc67701cd6329aac26bc6"
+        },
+        "pre_trade_log": {
+          "rows": 12334,
+          "sha256": "97265ac08e60dabd91fc01770e1ed51cd31beb7f6524792d2d64576d62091249"
+        },
+        "closed_trades": {
+          "rows": 6154,
+          "sha256": "31a5f1ff39243da82d7eee48c2567bc1153032073cd81722e4e9c80524f7c405"
+        }
+      },
+      "full_cancelled_report": {
+        "sessions": 471,
+        "through": "2015-12-07",
+        "matching_fills": 7555,
+        "final_nav": 749180.1821034364,
+        "nav_source_sha256": "386b3e284ad8f47fc13385c04e8861dc21029159ba183d310d97a18a0542fe02",
+        "fill_source_sha256": "1594799247bfd84fa9b8a11b91e0b440626afe897257c8521a718c0c9688f98c"
+      }
+    }
+  },
+  "aixu_differential_dividend": {
+    "last_checkpoint": {
+      "completed_trade_date": "2023-06-15",
+      "completed_days": 2301,
+      "fill_count": 26995,
+      "nav": 90732.02284758631,
+      "account_state_hash": "sha256:c312df4b008ec3bb7ca126dd43e1a159e3af8a10890aa67d18596788318022b1",
+      "run": "full-market-050-4438b5b31e34",
+      "time": "2026-11-19T05:33:57.824606+08:00",
+      "status": "running"
+    },
+    "run_watch": {
+      "returncode": 1,
+      "sampled_peak": 2879040000,
+      "watchdog_bytes": 4026531840
+    },
+    "last_registered_holding": 100,
+    "event_date": "2023-06-16",
+    "reported_holder_cash_per_share": 0.55,
+    "reported_holder_share_ratio": 0.4,
+    "exchange_diluted_cash_per_share": 0.5472,
+    "exchange_diluted_share_ratio": 0.397966,
+    "raw_opening_reference": 28.5,
+    "previous_close": 40.39,
+    "raw_close": 29.41,
+    "prior_native_factor": 4.893,
+    "current_native_factor": 6.935,
+    "independent_local_rebuild": {
+      "version": "3093b3fe257a6f64c0e6685a79c7038632c0ebdcb48d438242fcf17f264253fb",
+      "mark": [
+        {
+          "trade_date": "2023-06-16",
+          "close": 29.41,
+          "volume": 62131150.0,
+          "adj_factor": 6.935,
+          "source_snapshot_id": "snapshot:tushare:stock_daily:sha256:ed284ee6613221e27273257fc2c98e57f4825ee2d35ce0d5fea39f273e20d8a6"
+        }
+      ],
+      "issuer": {
+        "checksum": "d15c58b400930cb3ac75d241a55ec67f545a8e96e980ac96241d503de3176726",
+        "dataset": "dividend",
+        "ex_date": "2023-06-16",
+        "knowledge_date": "2023-06-12",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2023-06-12/1217034921.PDF",
+        "observed_at": "2026-11-18T23:59:22.879856+00:00",
+        "ordinary_holder_cash": 0.55,
+        "ordinary_holder_share_ratio": 0.4,
+        "received_at": "2026-11-18T23:59:22.879856+00:00",
+        "record_date": "2023-06-15",
+        "reference_cash": 0.5472,
+        "reference_share_ratio": 0.397966,
+        "snapshot_id": "cninfo:issuer-disclosure:sha256:d15c58b400930cb3ac75d241a55ec67f545a8e96e980ac96241d503de3176726",
+        "source": "cninfo:issuer-disclosure",
+        "source_ticker": "600732.SH",
+        "treatment": "differential_exchange_reference",
+        "verified": true
+      },
+      "seconds": 31.367206959053874
+    },
+    "expected_account_receipts_before_simulated_orders": {
+      "cash": 55,
+      "additional_shares": 40
+    },
+    "revised_code_for_full_market": "dd26db1a05a7dbecdee4f88e1be04c8b7699e28c",
+    "earlier_jingui_actual_ledger": {
+      "code": "9a5e02014828d2f046bef11d81a8e5ca9f8626ea",
+      "version": "85a3f75096f3792c715003dc60113fdc497f7e2baeacbe76d4110871942baf11",
+      "run": "full-market-050-4438b5b31e34",
+      "checkpoint_days": 1720,
+      "dec28_position": {
+        "available_quantity": 3321,
+        "average_cost": 2.7314337925217878,
+        "instrument_id": 1002294,
+        "market_value": 8767.44,
+        "quantity": 3321,
+        "realized_pnl": -28.6883750351419,
+        "total_fees": 57.9828644,
+        "unrealized_pnl": -303.6516249648567
+      },
+      "dec29_position": {
+        "available_quantity": 3321,
+        "average_cost": 2.7314337925217878,
+        "instrument_id": 1002294,
+        "market_value": 8634.6,
+        "quantity": 3321,
+        "realized_pnl": -28.6883750351419,
+        "total_fees": 57.9828644,
+        "unrealized_pnl": -436.49162496485684
+      },
+      "fills": [],
+      "registered_rights": [],
+      "settled_entitlements": []
     }
   }
 }
