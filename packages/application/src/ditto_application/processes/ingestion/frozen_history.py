@@ -2863,6 +2863,7 @@ class FrozenHistoryProvider:
             .filter(
                 pl.col("instrument_id") == iid,
                 pl.col("trade_date") == anchor_date,
+                pl.col("knowledge_date") <= pair["trade_date"][-1],
                 pl.col("volume").is_finite(),
                 pl.col("volume") > 0,
                 pl.col("amount").is_finite(),

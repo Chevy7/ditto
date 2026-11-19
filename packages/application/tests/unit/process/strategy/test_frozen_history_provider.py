@@ -2243,7 +2243,7 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
         }
     )
 
-    def prepare(cutoff, rows, *, anchor_amount=4.0, reference=2.88):
+    def prepare(cutoff, rows, *, anchor_amount=4.0, reference=2.88, anchor_known=None):
         provider = FrozenHistoryProvider(reader, frozen_at=cutoff, source="tushare")
         changed = terms.model_copy(
             update={
@@ -2257,6 +2257,7 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
         )
         provider._frames["stock_daily"] = bars.head(1).with_columns(
             pl.lit(proof.anchor_date).alias("trade_date"),
+            pl.lit(anchor_known or terms.record_date).alias("knowledge_date"),
             pl.lit(10.0).alias("volume"),
             pl.lit(anchor_amount).alias("amount"),
         )
@@ -2298,3 +2299,7 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
     assert missing_prior == {}
     _, untraded_anchor, _ = prepare(proof.observed_at, bars, anchor_amount=0)
     assert untraded_anchor == {}
+    _, late_anchor, _ = prepare(
+        proof.observed_at, bars, anchor_known=ruling.ex_date + timedelta(days=1)
+    )
+    assert late_anchor == {}
