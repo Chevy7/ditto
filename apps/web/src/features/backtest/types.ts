@@ -15,6 +15,10 @@ export interface BacktestRun {
 	readonly totalDays: number;
 }
 
+export function isBacktestInProgress(status: string | undefined): boolean {
+	return status === "pending" || status === "running";
+}
+
 export interface BacktestAlphaStats {
 	readonly annualizedReturn: number;
 	readonly annualizedVolatility: number;

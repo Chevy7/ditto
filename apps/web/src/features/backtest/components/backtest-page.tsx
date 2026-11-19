@@ -134,6 +134,9 @@ export function BacktestPage() {
 		<section aria-label="回测结果工作台" className="flex h-full min-h-0 flex-col">
 			<ShellHeaderExtension>
 				<div className="ml-auto flex min-w-0 items-center gap-2 overflow-hidden">
+					<Button asChild size="sm" variant="outline">
+						<a href="/research/backtests?status=active">进行中的回测</a>
+					</Button>
 					<PageActionBar
 						ariaLabel="回测结果操作"
 						actions={backtestActions.map((action) =>

@@ -1,7 +1,9 @@
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
+import { mockBacktestRuns } from "@/mocks/fixtures/backtest";
 import { mockExperimentDetail } from "@/mocks/fixtures/experiment-workbench";
 import { mockReviewPacket } from "@/mocks/fixtures/review-live";
 import { server } from "@/mocks/server";
@@ -102,5 +104,31 @@ describe("research nested routes", () => {
 		expect(await screen.findByRole("heading", { name: "Backtest bt-001" })).toBeInTheDocument();
 		expect(screen.queryByRole("region", { name: "受控回测目录" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("navigation", { name: "研究子导航" })).not.toBeInTheDocument();
+	});
+
+	it("opens queued and running backtests directly from the strategy detail", async () => {
+		const user = userEvent.setup();
+		const runs = mockBacktestRuns.flatMap((run) =>
+			run.status === "running" ? [run, { ...run, run_id: "bt-queued", status: "pending" }] : [run],
+		);
+		server.use(http.get("/api/v1/backtests/runs", () => HttpResponse.json({ data: runs })));
+		renderRoute("/research/strategies/seed_stock_selection_rotation");
+
+		await user.click(await screen.findByRole("link", { name: "进行中的回测" }));
+		expect(await screen.findByRole("button", { name: "选择回测 bt-queued" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "选择回测 bt-002" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "选择回测 bt-001" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "选择回测 bt-003" })).not.toBeInTheDocument();
+
+		await user.selectOptions(screen.getByRole("combobox", { name: "按状态筛选回测" }), "all");
+		expect(screen.getByRole("button", { name: "选择回测 bt-001" })).toBeInTheDocument();
+	});
+
+	it("links a failed backtest directly to the in-progress list", async () => {
+		renderRoute("/research/backtests/bt-003");
+		expect(await screen.findByRole("link", { name: "进行中的回测" })).toHaveAttribute(
+			"href",
+			"/research/backtests?status=active",
+		);
 	});
 });

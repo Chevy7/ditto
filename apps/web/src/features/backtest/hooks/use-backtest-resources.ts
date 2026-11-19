@@ -7,6 +7,7 @@ import {
 	fetchBacktestRun,
 	fetchBacktestTrades,
 } from "../api/backtests";
+import { isBacktestInProgress } from "../types";
 
 export const backtestKeys = {
 	all: ["backtests"] as const,
@@ -21,7 +22,7 @@ export const backtestKeys = {
 export function useBacktestRun(runId: string) {
 	return useQuery({
 		queryKey: backtestKeys.run(runId),
-		refetchInterval: (query) => (["pending", "running"].includes(query.state.data?.status ?? "") ? 2000 : false),
+		refetchInterval: (query) => (isBacktestInProgress(query.state.data?.status) ? 2000 : false),
 		queryFn: () => fetchBacktestRun(runId),
 		enabled: runId.length > 0,
 	});

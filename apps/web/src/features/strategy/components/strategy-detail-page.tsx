@@ -67,6 +67,11 @@ export function StrategyDetailPage({
 					>
 						提交回测
 					</Button>
+					<Button asChild size="sm" variant="outline">
+						<Link to="/research/backtests" search={{ status: "active" }}>
+							进行中的回测
+						</Link>
+					</Button>
 					<Button size="sm" variant="outline" onClick={() => setOverlay("copy")} disabled={!detail.data}>
 						复制策略
 					</Button>
