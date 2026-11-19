@@ -14,6 +14,7 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
+from ditto_application.catalog_freshness import aggregate_source_snapshot_ids
 from ditto_application.exceptions import AppProcessError
 from ditto_application.execution_dto import intent_to_record
 from ditto_application.processes.execution.manual_sizing import AShareTradeDateResolver
@@ -68,6 +69,7 @@ from ditto_application.processes.execution.signal_package_payload import (
     validate_target_numbers as _validate_target_numbers,
 )
 from ditto_application.processes.execution.signal_snapshot import SignalSnapshotProcess
+from ditto_application.published_history import publication_dataset_sources
 from ditto_application.signal_package_contract import (
     compute_signal_package_checksum,
     verify_signal_package_metadata,
@@ -112,11 +114,21 @@ class SignalPackagePublisher:
         sources = bound.manifest.inputs.context.get("sources")
         if not isinstance(sources, list):
             raise AppProcessError("canonical source evidence is missing")
+        by_dataset = publication_dataset_sources(
+            [row for row in sources if isinstance(row, dict)]
+        )
         available = {
-            (row.get("dataset"), row.get("snapshot_id"))
-            for row in sources
-            if isinstance(row, dict)
+            (dataset, source_id)
+            for dataset, members in by_dataset.items()
+            for source_id in members
         }
+        available.update(
+            (dataset, aggregate)
+            for dataset, members in by_dataset.items()
+            if dataset in bound.manifest.datasets
+            and (aggregate := aggregate_source_snapshot_ids(tuple(sorted(members))))
+            is not None
+        )
         market_sources = {
             (dataset, identity)
             for dataset, identity in snapshots.items()

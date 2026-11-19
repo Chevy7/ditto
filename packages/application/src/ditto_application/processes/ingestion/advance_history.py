@@ -1,0 +1,148 @@
+"""Advance the workstation's full-market A-share release after a closed session."""
+
+from datetime import UTC, date, datetime, time, timedelta
+from itertools import groupby
+from zoneinfo import ZoneInfo
+
+from ditto_data.models.ingestion import IngestionResult
+from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.services.metadata_service import MetadataService
+from ditto_kernel.identity import InstrumentId
+from ditto_kernel.instrument import InstrumentIngestParams
+
+from ditto_application.exceptions import AppProcessError
+from ditto_application.processes.ingestion.historical_members import (
+    FULL_A_SHARE_HISTORY,
+)
+from ditto_application.processes.ingestion.prepare_history import (
+    HistoryPreparationRequest,
+    PrepareCanonicalHistory,
+)
+from ditto_application.processes.ingestion.source_selection import (
+    IngestionCoordinatorLike,
+)
+from ditto_application.published_history import PublishedHistoryScope
+
+
+class AdvanceAShareHistory:
+    """Collect missing close facts and extend the existing reviewed history."""
+
+    def __init__(
+        self,
+        metadata: MetadataService,
+        canonical: CanonicalDataService,
+        prepare: PrepareCanonicalHistory,
+    ) -> None:
+        self._metadata = metadata
+        self._canonical = canonical
+        self._prepare = prepare
+
+    def run(self, trade_date: str, coordinator: IngestionCoordinatorLike) -> str:
+        """Return an exact version only after the requested session is published."""
+        day = date.fromisoformat(trade_date)
+        close = datetime.combine(day, time(15), ZoneInfo("Asia/Shanghai"))
+        if datetime.now(UTC) < close:
+            raise AppProcessError(f"A-share session has not closed: {trade_date}")
+
+        previous = self._canonical.bind(scope_key=FULL_A_SHARE_HISTORY)
+        scope = PublishedHistoryScope.model_validate(previous.manifest.inputs.context)
+        if scope.asset_class != "stock" or scope.source != "tushare":
+            raise AppProcessError(
+                "the current A-share release is not a Tushare stock history"
+            )
+        if not self._metadata.is_trading_day(trade_date):
+            raise AppProcessError(f"not a recorded A-share session: {trade_date}")
+        if day <= scope.end:
+            if day < scope.execution_start:
+                raise AppProcessError(
+                    f"session outside published execution history: {trade_date}"
+                )
+            return previous.version_id
+
+        start = (scope.end + timedelta(days=1)).isoformat()
+        sessions = tuple(self._metadata.list_trading_days(start, trade_date))
+        calendar_end = day + timedelta(days=31)
+        if calendar_end.year != day.year:
+            _require(coordinator.ingest_date("calendar", f"{calendar_end.year}-01-01"))
+        _require(coordinator.ingest_date("stock_basic", trade_date), nonempty=True)
+        fundamentals = {
+            "income_statement",
+            "balance_sheet",
+        } <= previous.manifest.datasets.keys()
+        for session in sessions:
+            for dataset in ("stock_daily", "stock_status", "adj_factor", "stock_limit"):
+                _require(coordinator.ingest_date(dataset, session), nonempty=True)
+        self._collect_announcements(
+            coordinator, scope.end, day, fundamentals=fundamentals
+        )
+        for ticker in scope.benchmark_ids:
+            _require(
+                coordinator.ingest_by_instrument(
+                    "index_daily",
+                    InstrumentIngestParams(
+                        standard_ticker=ticker, start_date=start, end_date=trade_date
+                    ),
+                ),
+                nonempty=True,
+            )
+
+        return self._prepare.run(
+            HistoryPreparationRequest(
+                universe=FULL_A_SHARE_HISTORY,
+                asset_class="stock",
+                start=scope.start.isoformat(),
+                end=trade_date,
+                trading_from=scope.execution_start.isoformat(),
+                include_fundamentals=fundamentals,
+                include_classification="industry_mapping" in previous.manifest.datasets,
+                benchmark={
+                    code: InstrumentId(iid) for code, iid in scope.benchmark_ids.items()
+                },
+            ),
+            advance_from=previous.version_id,
+            required_sessions=sessions,
+        )
+
+    @staticmethod
+    def _collect_announcements(
+        coordinator: IngestionCoordinatorLike,
+        after: date,
+        end: date,
+        *,
+        fundamentals: bool,
+    ) -> None:
+        natural_days = (
+            after + timedelta(days=offset)
+            for offset in range(1, (end - after).days + 1)
+        )
+        datasets = (
+            ("dividend", "income_statement", "balance_sheet")
+            if fundamentals
+            else ("dividend",)
+        )
+        for _, dates in groupby(natural_days, key=lambda day: (day.year, day.month)):
+            window = tuple(day.isoformat() for day in dates)
+            start, stop = window[0], window[-1]
+            for dataset in datasets:
+                _require(
+                    coordinator.ingest_chunk(
+                        dataset,
+                        chunk_id=f"chunk:tushare:{dataset}:ann-date-v2:closed-session:{start}:{stop}",
+                        request_start=start,
+                        request_end=stop,
+                        partition_dates=window,
+                    )
+                )
+
+
+def _require(result: IngestionResult, *, nonempty: bool = False) -> None:
+    """Successful empty sparse receipts differ from missing market observations."""
+    if (
+        result.status not in {"success", "skipped"}
+        or result.row_count is None
+        or (nonempty and result.row_count <= 0)
+    ):
+        raise AppProcessError(
+            f"closed history awaits {result.dataset} {result.trade_date}: "
+            + str(result.error or result.message or result.status)
+        )

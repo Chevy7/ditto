@@ -135,7 +135,10 @@ def run_eod(
     strategy_id: str = typer.Option(..., "--strategy-id", help="显式选择活动执行策略"),
     account_id: str = typer.Option(..., "--account-id", help="显式选择人工交易账户"),
     factor_data_version_id: str | None = typer.Option(
-        None, "--factor-data-version-id", help="因子物化使用的规范数据版本"
+        None,
+        "--data-version-id",
+        "--factor-data-version-id",
+        help="策略与因子共同使用的规范发布",
     ),
     allow_experimental_data: bool = typer.Option(
         False,

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
-from datetime import UTC, datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, time
+from zoneinfo import ZoneInfo
 
 from ditto_backtest.data_feed import (
     FeedInputRequirements,
@@ -14,13 +15,14 @@ from ditto_backtest.data_feed import (
 )
 from ditto_backtest.participation import apply_market_participation, daily_participation
 from ditto_data.provider import BarQuery
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.services.canonical_data import BoundPublication, CanonicalDataService
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
+from ditto_application.catalog_freshness import aggregate_source_snapshot_ids
 from ditto_application.catalog_maturity import assert_strategy_runtime_data_allowed
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.strategy_runtime import (
@@ -30,8 +32,21 @@ from ditto_application.processes.ingestion.frozen_history import (
     FrozenHistoryProvider,
     HistoryFreezeRequest,
 )
+from ditto_application.published_history import (
+    PublishedHistoryScope,
+    publication_dataset_sources,
+)
 
 __all__ = ["PrepareStrategyInputs"]
+
+
+@dataclass(frozen=True)
+class EodPublishedInputs:
+    """One complete release and its fixed source sets for the requested day."""
+
+    version_id: str
+    scope_key: str
+    dataset_sources: dict[str, str]
 
 
 class PrepareStrategyInputs:
@@ -66,38 +81,10 @@ class PrepareStrategyInputs:
             allow_experimental_data=allow_experimental_data,
             context="catalog-backed strategy slice",
         )
-        request_identity = {
-            "trade_date": trade_date,
-            "strategy_version": runtime.record.version,
-            "scope_key": runtime.spec.universe,
-            "source": source,
-        }
-        existing = None
-        if run_id:
-            if self._artifacts is None:
-                raise AppBuilderError("daily run requires durable input evidence")
-            existing = self._artifacts.get_artifact(f"{run_id}:published_inputs")
-            if existing is not None:
-                original = existing.metadata.get("data_version_id")
-                if (
-                    existing.strategy_id != strategy_id
-                    or any(
-                        existing.metadata.get(key) != value
-                        for key, value in request_identity.items()
-                    )
-                    or not isinstance(original, str)
-                    or (data_version_id is not None and original != data_version_id)
-                ):
-                    raise AppBuilderError(
-                        "daily run input identity conflicts with original"
-                    )
-                data_version_id = original
-        try:
-            bound = self._canonical_data.bind(
-                data_version_id, scope_key=runtime.spec.universe
-            )
-        except ValueError as exc:
-            raise AppBuilderError(str(exc)) from exc
+        request_identity = self._request_identity(runtime, trade_date, source)
+        bound, existing = self._bind(
+            strategy_id, request_identity, run_id, data_version_id
+        )
         provider = FrozenHistoryProvider.from_publication(self._canonical_data, bound)
         if provider.source != source:
             raise AppBuilderError("requested source differs from canonical publication")
@@ -198,3 +185,90 @@ class PrepareStrategyInputs:
                 )
             )
         return replace(slice_, data_version_id=bound.version_id)
+
+    def publication_for_eod(
+        self,
+        strategy_id: str,
+        *,
+        version: int,
+        trade_date: str,
+        run_id: str,
+        source: str,
+        data_version_id: str | None = None,
+    ) -> EodPublishedInputs:
+        """Select once for EOD stages and reuse any already bound batch input."""
+        runtime = self._resolve_runtime(strategy_id, version)
+        bound, _ = self._bind(
+            strategy_id,
+            self._request_identity(runtime, trade_date, source),
+            run_id,
+            data_version_id,
+        )
+        inputs = bound.manifest.inputs
+        scope = PublishedHistoryScope.model_validate(inputs.context)
+        day = date.fromisoformat(trade_date)
+        shanghai = ZoneInfo("Asia/Shanghai")
+        deadline = datetime.combine(day, time.max, shanghai)
+        now = datetime.now(UTC)
+        if now < datetime.combine(day, time(15), shanghai):
+            raise AppBuilderError(f"A-share session has not closed: {trade_date}")
+        if scope.source != source or not scope.execution_start <= day <= scope.end:
+            raise AppBuilderError(f"no canonical execution coverage for {trade_date}")
+        if inputs.source_cutoff > min(now, deadline):
+            raise AppBuilderError(
+                f"canonical data was unavailable by close of {trade_date}"
+            )
+        datasets = {
+            name: identity
+            for name, ids in publication_dataset_sources(scope.sources).items()
+            if name in bound.manifest.datasets
+            and (identity := aggregate_source_snapshot_ids(tuple(sorted(ids))))
+            is not None
+        }
+        return EodPublishedInputs(bound.version_id, inputs.scope_key, datasets)
+
+    @staticmethod
+    def _request_identity(
+        runtime: PublishedStrategyRuntime, trade_date: str, source: str
+    ) -> dict[str, int | str]:
+        return {
+            "trade_date": trade_date,
+            "strategy_version": runtime.record.version,
+            "scope_key": runtime.spec.universe,
+            "source": source,
+        }
+
+    def _bind(
+        self,
+        strategy_id: str,
+        request_identity: dict[str, int | str],
+        run_id: str,
+        data_version_id: str | None,
+    ) -> tuple[BoundPublication, StrategyArtifactRecord | None]:
+        existing = None
+        if run_id:
+            if self._artifacts is None:
+                raise AppBuilderError("daily run requires durable input evidence")
+            existing = self._artifacts.get_artifact(f"{run_id}:published_inputs")
+            if existing is not None:
+                original = existing.metadata.get("data_version_id")
+                if (
+                    existing.strategy_id != strategy_id
+                    or any(
+                        existing.metadata.get(key) != value
+                        for key, value in request_identity.items()
+                    )
+                    or not isinstance(original, str)
+                    or (data_version_id is not None and original != data_version_id)
+                ):
+                    raise AppBuilderError(
+                        "daily run input identity conflicts with original"
+                    )
+                data_version_id = original
+        try:
+            bound = self._canonical_data.bind(
+                data_version_id, scope_key=str(request_identity["scope_key"])
+            )
+        except ValueError as exc:
+            raise AppBuilderError(str(exc)) from exc
+        return bound, existing

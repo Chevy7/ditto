@@ -4,7 +4,7 @@ EOD (End-of-Day) 编排 Flow。
 将每日数据摄取 -> 因子物化 -> 策略运行串联为完整的运营 pipeline。
 
 执行流程:
-    eod_flow (Cron: 45 19 * * 1-5)
+    eod_flow (Cron: 45 22 * * 1-5)
     |
     +-- check_trading_day(date)
     |   +-- 非交易日 -> return {skipped: true}
@@ -29,7 +29,7 @@ EOD (End-of-Day) 编排 Flow。
 """
 
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, time
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -38,7 +38,7 @@ from ditto_application.config import resolve_ingestion_scope
 from ditto_application.eod_request import (
     eod_request_from_strategy_spec as _eod_request,
 )
-from ditto_application.exceptions import AppConfigurationError
+from ditto_application.exceptions import AppConfigurationError, AppError
 from ditto_application.processes.execution.eod_coordinator import (
     DatasetReadiness,
     EodCoordinator,
@@ -52,6 +52,10 @@ from ditto_application.processes.execution.manual_sizing import (
 )
 from ditto_application.processes.execution.manual_sizing_context import (
     ManualSizingQuery,
+)
+from ditto_application.processes.execution.prepare_strategy_inputs import (
+    EodPublishedInputs,
+    PrepareStrategyInputs,
 )
 from ditto_application.processes.execution.signal_package import (
     SignalPackage,
@@ -97,6 +101,7 @@ class EodPipelineDependencies:
     check_trading_day: Callable[..., bool]
     daily_ingestion: Callable[..., dict[str, object]]
     daily_materialization: Callable[..., dict[str, object]]
+    select_publication: Callable[..., EodPublishedInputs] | None = None
     portfolio_constructor: (
         Callable[
             [object, EodStrategyRequest, str, Mapping[str, str]],
@@ -110,9 +115,10 @@ class EodPipelineDependencies:
 
 
 @dataclass(frozen=True)
-class _EodR4RuntimeOptions:
-    """Explicit opt-in R4 callbacks passed to one EOD strategy run."""
+class _EodStrategyRuntimeOptions:
+    """Fixed data version and optional R4 callbacks for one strategy run."""
 
+    data_version_id: str | None = None
     construct_portfolio: (
         Callable[
             [object, EodStrategyRequest, str, Mapping[str, str]],
@@ -153,6 +159,7 @@ def _default_eod_pipeline_dependencies() -> EodPipelineDependencies:
         check_trading_day=run_check_trading_day,
         daily_ingestion=run_daily_ingestion,
         daily_materialization=run_daily_materialization,
+        select_publication=_select_eod_publication,
     )
 
 
@@ -277,21 +284,9 @@ def _run_selected_strategies(
     account_id: str,
     source: str,
     allow_experimental_data: bool,
-    runners: EodPipelineDependencies,
+    options: _EodStrategyRuntimeOptions,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Preserve the legacy call contract unless R4 callbacks are explicit."""
-    if (
-        runners.portfolio_constructor is None
-        and runners.suggestion_block_reason is None
-    ):
-        return _run_strategies(
-            trade_date,
-            dataset_states=dataset_states,
-            strategy=strategy,
-            account_id=account_id,
-            source=source,
-            allow_experimental_data=allow_experimental_data,
-        )
+    """Pass explicit data and R4 inputs through the strategy adapter."""
     return _run_strategies(
         trade_date,
         dataset_states=dataset_states,
@@ -299,10 +294,7 @@ def _run_selected_strategies(
         account_id=account_id,
         source=source,
         allow_experimental_data=allow_experimental_data,
-        r4_options=_EodR4RuntimeOptions(
-            construct_portfolio=runners.portfolio_constructor,
-            suggestion_block_reason=runners.suggestion_block_reason,
-        ),
+        **({"r4_options": options} if options != _EodStrategyRuntimeOptions() else {}),
     )
 
 
@@ -314,7 +306,7 @@ def _run_strategies(
     account_id: str,
     source: str,
     allow_experimental_data: bool,
-    r4_options: _EodR4RuntimeOptions = _EodR4RuntimeOptions(),
+    r4_options: _EodStrategyRuntimeOptions = _EodStrategyRuntimeOptions(),
 ) -> tuple[list[dict[str, Any]], bool]:
     """
     运行显式选择的单个已发布策略。
@@ -366,6 +358,7 @@ def _run_strategies(
                     run_id=batch_key,
                     mode=StrategyRunMode.RECOMMENDATION,
                     manage_run_lifecycle=False,
+                    data_version_id=r4_options.data_version_id,
                 ),
                 trade_date=signal_date,
                 version=int(request.strategy_version),
@@ -558,7 +551,10 @@ def run_eod_pipeline(
             account_id=account_id,
             source=source,
             allow_experimental_data=allow_experimental_data,
-            runners=runners,
+            options=_EodStrategyRuntimeOptions(
+                construct_portfolio=runners.portfolio_constructor,
+                suggestion_block_reason=runners.suggestion_block_reason,
+            ),
         )
         return _pre_ingestion_blocked_result(
             trade_date=trade_date,
@@ -609,15 +605,142 @@ def run_eod_pipeline(
         finally:
             container.close()
 
-    # 5. 执行物化
-    mat_success = failed_count == 0
+    publication, publication_status = _bind_eod_publication(
+        runners, strategy, trade_date, source, materialization_data_version_id
+    )
+    if publication is not None:
+        dataset_states = _use_published_sources(dataset_states, publication)
+    elif publication_status is not None:
+        runners = replace(
+            runners,
+            suggestion_block_reason=lambda *_: "CANONICAL_PUBLICATION_UNAVAILABLE",
+        )
+    version_id = (
+        publication.version_id if publication else materialization_data_version_id
+    )
+    mat_result, mat_success = _materialize_eod(
+        runners,
+        trade_date=trade_date,
+        data_version_id=version_id,
+        scope_key=publication.scope_key if publication else None,
+        can_materialize=failed_count == 0
+        and (publication_status is None or publication is not None),
+    )
+
+    # 6. 运行策略（策略依赖摄取数据，不依赖物化结果）
+    strategy_results, strategy_all_success = _run_selected_strategies(
+        trade_date,
+        dataset_states=dataset_states,
+        strategy=strategy,
+        account_id=account_id,
+        source=source,
+        allow_experimental_data=allow_experimental_data,
+        options=_EodStrategyRuntimeOptions(
+            data_version_id=publication.version_id if publication else None,
+            construct_portfolio=runners.portfolio_constructor,
+            suggestion_block_reason=runners.suggestion_block_reason,
+        ),
+    )
+
+    # 7. 计算整体状态
+    overall_status = "success" if mat_success and strategy_all_success else "partial"
+
+    return {
+        "date": trade_date,
+        "skipped": False,
+        "overall_status": overall_status,
+        "ingestion": ingestion_result,
+        "materialization": mat_result,
+        **({"publication": publication_status} if publication_status else {}),
+        "strategies": strategy_results,
+    }
+
+
+def _select_eod_publication(
+    strategy_id: str,
+    *,
+    version: int,
+    trade_date: str,
+    run_id: str,
+    source: str,
+    data_version_id: str | None,
+) -> EodPublishedInputs:
+    container = make_app_container()
+    try:
+        return container.get(PrepareStrategyInputs).publication_for_eod(
+            strategy_id,
+            version=version,
+            trade_date=trade_date,
+            run_id=run_id,
+            source=source,
+            data_version_id=data_version_id,
+        )
+    finally:
+        container.close()
+
+
+def _bind_eod_publication(
+    runners: EodPipelineDependencies,
+    strategy: EodStrategyRequest,
+    trade_date: str,
+    source: str,
+    version_id: str | None,
+) -> tuple[EodPublishedInputs | None, dict[str, str] | None]:
+    if runners.select_publication is None:
+        return None, None
+    try:
+        inputs = runners.select_publication(
+            strategy_id=strategy.strategy_id,
+            version=int(strategy.strategy_version),
+            trade_date=trade_date,
+            run_id=f"eod-{trade_date}-{strategy.strategy_id}-{strategy.strategy_version}",
+            source=source,
+            data_version_id=version_id,
+        )
+    except (AppError, ValueError) as exc:
+        logger.warning("EOD canonical publication unavailable", trade_date=trade_date)
+        return None, {"status": "blocked", "reason": str(exc)}
+    return inputs, {"status": "completed", "data_version_id": inputs.version_id}
+
+
+def _use_published_sources(
+    states: dict[str, DatasetReadiness], inputs: EodPublishedInputs
+) -> dict[str, DatasetReadiness]:
+    qualified = states.copy()
+    for name, state in states.items():
+        if state.status != "ready":
+            continue
+        identity = inputs.dataset_sources.get(name)
+        qualified[name] = (
+            replace(state, snapshot_id=identity)
+            if identity
+            else replace(
+                state,
+                snapshot_id=None,
+                status="missing",
+                reason="CANONICAL_DATASET_MISSING",
+            )
+        )
+    return qualified
+
+
+def _materialize_eod(
+    runners: EodPipelineDependencies,
+    *,
+    trade_date: str,
+    data_version_id: str | None,
+    scope_key: str | None,
+    can_materialize: bool,
+) -> tuple[dict[str, object] | None, bool]:
+    mat_success = can_materialize
     mat_result: dict[str, object] | None = None
 
-    if failed_count == 0:
+    if can_materialize:
         try:
-            mat_result = runners.daily_materialization(
-                trade_date=trade_date, data_version_id=materialization_data_version_id
-            )
+            arguments = {"trade_date": trade_date, "data_version_id": data_version_id}
+            if scope_key is not None:
+                arguments["scope_key"] = scope_key
+            mat_result = runners.daily_materialization(**arguments)
         except Exception as exc:
             logger.exception("物化流程执行失败", trade_date=trade_date)
             mat_success = False
@@ -642,29 +765,7 @@ def run_eod_pipeline(
                 )
             finally:
                 container.close()
-
-    # 6. 运行策略（策略依赖摄取数据，不依赖物化结果）
-    strategy_results, strategy_all_success = _run_selected_strategies(
-        trade_date,
-        dataset_states=dataset_states,
-        strategy=strategy,
-        account_id=account_id,
-        source=source,
-        allow_experimental_data=allow_experimental_data,
-        runners=runners,
-    )
-
-    # 7. 计算整体状态
-    overall_status = "success" if mat_success and strategy_all_success else "partial"
-
-    return {
-        "date": trade_date,
-        "skipped": False,
-        "overall_status": overall_status,
-        "ingestion": ingestion_result,
-        "materialization": mat_result,
-        "strategies": strategy_results,
-    }
+    return mat_result, mat_success
 
 
 @flow(
@@ -697,6 +798,7 @@ def eod_flow(
             # 逐策略 blocked outcome），摄取 flow 不重复以异常终止本编排。
             daily_ingestion=_eod_daily_ingestion,
             daily_materialization=daily_materialization_flow,
+            select_publication=_select_eod_publication,
         ),
     )
 

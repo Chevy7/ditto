@@ -46,6 +46,7 @@ from ditto_application.processes.execution.prepare_strategy_inputs import (
     PrepareStrategyInputs,
 )
 from ditto_application.processes.execution.strategy_run_process import StrategyFacade
+from ditto_application.processes.ingestion.advance_history import AdvanceAShareHistory
 from ditto_application.processes.ingestion.data_provider import (
     ServiceBackedDataProvider,
 )
@@ -194,6 +195,8 @@ class AppBuilderFactory(Provider):
         return PrepareCanonicalHistory(
             metadata, snapshots, canonical, settings, scratch, implementation
         )
+
+    advance_a_share_history = provide(AdvanceAShareHistory)
 
     @provide
     def prepare_strategy_inputs(

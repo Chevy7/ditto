@@ -80,9 +80,13 @@ def test_alert_failure_log_does_not_serialize_sensitive_exception(
 
 
 @pytest.fixture(autouse=True)
-def _import_eod_flow():
+def _import_eod_flow(mocker: MockerFixture) -> None:
     """确保 eod_flow 模块在 mock 之前被导入。"""
-    import ditto_apps.jobs.flows.eod  # noqa: F401
+    from ditto_apps.jobs.flows import eod
+
+    # These cases exercise orchestration with ingestion and strategy fakes.
+    # Publication binding through real storage is covered in the integration test.
+    mocker.patch.object(eod, "_select_eod_publication", None)
 
 
 # ---------------------------------------------------------------------------

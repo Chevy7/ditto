@@ -40,6 +40,8 @@ from ditto_application.processes.ingestion.frozen_history import (
     HistoryFreezeRequest,
 )
 from ditto_application.processes.ingestion.historical_members import (
+    FULL_A_SHARE_HISTORY,
+    advance_registry_membership,
     freeze_membership_intervals,
     freeze_roster,
 )
@@ -87,7 +89,13 @@ class PrepareCanonicalHistory:
         self._scratch = scratch
         self._implementation = implementation
 
-    def run(self, request: HistoryPreparationRequest) -> str:
+    def run(
+        self,
+        request: HistoryPreparationRequest,
+        *,
+        advance_from: str | None = None,
+        required_sessions: tuple[str, ...] = (),
+    ) -> str:
         """Publish only after the actual prepared inputs pass execution checks."""
         start, end, trading = map(
             date.fromisoformat, (request.start, request.end, request.trading_from)
@@ -98,21 +106,18 @@ class PrepareCanonicalHistory:
             raise AppBuilderError(
                 "canonical publication requires a fixed code/environment identity"
             )
-        if request.universe.startswith(RESTRICTED_VALUATION_PREFIX):
-            raise AppBuilderError("reserved restricted valuation scope")
-        scope_key = request.universe
-        if request.restricted_suspension_valuation:
-            if request.asset_class != "stock":
-                raise AppBuilderError(
-                    "restricted suspension valuation requires stock history"
-                )
-            scope_key = RESTRICTED_VALUATION_PREFIX + scope_key
+        scope_key = _publication_scope(request)
         provider: FrozenHistoryProvider | None = None
 
         def build() -> (
             tuple[dict[str, CanonicalDataset], PublicationInputs] | BoundPublication
         ):
             nonlocal provider
+            previous_end = (
+                self._prepare_advance(request, scope_key, advance_from)
+                if advance_from is not None
+                else None
+            )
             settings = self._settings.model_copy(deep=True)
             scratch = self._scratch.run_dir(f"publication-{uuid4().hex}")
             provider = FrozenHistoryProvider(
@@ -187,15 +192,34 @@ class PrepareCanonicalHistory:
                 ),
                 preparation_hash=preparation_hash,
             )
-            return provider.publication(
+            datasets, inputs = provider.publication(
                 inputs, start=request.start, end=request.end, execution=execution
             )
+            if previous_end is not None:
+                _check_closed_sessions(
+                    datasets, request, previous_end, required_sessions
+                )
+            return datasets, inputs
 
         try:
             return self._canonical.publish_from(build)
         finally:
             if provider is not None:
                 provider.release()
+
+    def _prepare_advance(
+        self, request: HistoryPreparationRequest, scope_key: str, advance_from: str
+    ) -> date:
+        previous = self._canonical.current_for_preparation(scope_key)
+        if previous is None or previous.version_id != advance_from:
+            raise AppBuilderError(
+                "canonical predecessor changed; retry close publication"
+            )
+        after = str(previous.manifest.inputs.context["end"])
+        if scope_key != FULL_A_SHARE_HISTORY or not after < request.end:
+            raise AppBuilderError("A-share publication must extend the current window")
+        advance_registry_membership(self._metadata, after=after, through=request.end)
+        return date.fromisoformat(after)
 
     def _select_identity(
         self,
@@ -288,7 +312,7 @@ class PrepareCanonicalHistory:
         tickers: dict[str, InstrumentId],
     ) -> dict[str, InstrumentId]:
         """Keep the CDR in source tables and disclose its original membership."""
-        if universe != "csi_a_share":
+        if universe != FULL_A_SHARE_HISTORY:
             return tickers
         exclusions = [
             row
@@ -562,3 +586,73 @@ class PrepareCanonicalHistory:
             source_cutoff=provider.frozen_at,
         )(execution)
         return provider.isolate_execution_conflicts(validated, rules)
+
+
+def _publication_scope(request: HistoryPreparationRequest) -> str:
+    if request.universe.startswith(RESTRICTED_VALUATION_PREFIX):
+        raise AppBuilderError("reserved restricted valuation scope")
+    scope_key = request.universe
+    if request.restricted_suspension_valuation:
+        if request.asset_class != "stock":
+            raise AppBuilderError(
+                "restricted suspension valuation requires stock history"
+            )
+        scope_key = RESTRICTED_VALUATION_PREFIX + scope_key
+    return scope_key
+
+
+def _check_closed_sessions(
+    datasets: dict[str, CanonicalDataset],
+    request: HistoryPreparationRequest,
+    previous_end: date,
+    sessions: tuple[str, ...],
+) -> None:
+    """A fully empty or missing session cannot advance the completed pointer."""
+    if not sessions or sessions[-1] != request.end:
+        raise AppBuilderError("requested close missing from the trading calendar")
+    end = date.fromisoformat(request.end)
+    expected = {date.fromisoformat(day) for day in sessions}
+    opens = (
+        datasets["calendar"]
+        .frame.lazy()
+        .filter((pl.col("is_open") == 1) & (pl.col("trade_date") > previous_end))
+        .select("trade_date")
+        .collect()["trade_date"]
+        .to_list()
+    )
+    if {day for day in opens if day <= end} != expected:
+        raise AppBuilderError(
+            "retained and live calendars disagree on new trading sessions"
+        )
+    if not any(day > end for day in opens):
+        raise AppBuilderError("closed history is missing the next open trading session")
+    for dataset in ("stock_daily", "stock_status", "adj_factor", "stock_limit"):
+        observed = datasets[dataset].frame.lazy()
+        days = set(
+            observed.filter(pl.col("trade_date").is_in(expected))
+            .select("trade_date")
+            .unique()
+            .collect()["trade_date"]
+            .to_list()
+        )
+        if missing := sorted(expected - days):
+            raise AppBuilderError(
+                f"closed history missing {dataset} sessions: {missing}"
+            )
+    if not request.benchmark:
+        return
+    rows = (
+        datasets["index_daily"]
+        .frame.lazy()
+        .filter(pl.col("trade_date").is_in(expected) & (pl.col("close") > 0))
+        .select("instrument_id", "trade_date")
+        .unique()
+        .collect()
+    )
+    missing_benchmarks = {
+        (iid, day) for iid in request.benchmark.values() for day in expected
+    } - set(rows.iter_rows())
+    if missing_benchmarks:
+        raise AppBuilderError(
+            f"closed history missing benchmark sessions: {sorted(missing_benchmarks)}"
+        )

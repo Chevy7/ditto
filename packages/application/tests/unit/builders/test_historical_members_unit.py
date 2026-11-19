@@ -140,3 +140,52 @@ def test_pure_a_share_execution_discloses_cdr_and_preserves_its_source_identity(
         }
     ]
     assert set(facts) == {"689009.SH", "920001.BJ"}
+
+
+def test_a_share_roll_forward_preserves_reviewed_history_and_excludes_future_listings():
+    import polars as pl
+    from ditto_application.processes.ingestion.historical_members import (
+        advance_registry_membership,
+    )
+
+    metadata = MagicMock()
+    metadata.universe.get_constituent_history.return_value = [
+        {
+            "instrument_id": 1,
+            "effective_from": "2014-01-01",
+            "effective_to": None,
+            "source": "instrument_registry",
+        },
+        {
+            "instrument_id": 2,
+            "effective_from": "2014-01-01",
+            "effective_to": None,
+            "source": "issuer_notice",
+        },
+    ]
+    metadata.find_securities.return_value = pl.DataFrame(
+        {
+            "instrument_id": [1, 2, 3, 4],
+            "list_date": ["2014-01-01", "2014-01-01", "2026-11-19", "2026-11-20"],
+            "delist_date": ["2026-11-13", "2026-11-19", None, None],
+            "source": ["tushare"] * 4,
+            "exchange": ["SZSE", "SZSE", "BSE", "SSE"],
+            "source_ticker": ["000001.SZ", "000002.SZ", "920309.BJ", "688827.SH"],
+        }
+    )
+    advance_registry_membership(metadata, after="2026-11-18", through="2026-11-19")
+    metadata.universe.remove_constituent.assert_called_once_with(
+        "csi_a_share", 1, "2026-11-13"
+    )
+    metadata.universe.add_constituents.assert_called_once_with(
+        "csi_a_share",
+        [
+            {
+                "instrument_id": 3,
+                "effective_from": "2026-11-19",
+                "effective_to": None,
+                "source": "instrument_registry",
+                "source_ticker": "920309.BJ",
+            }
+        ],
+    )

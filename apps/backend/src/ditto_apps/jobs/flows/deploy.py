@@ -28,6 +28,7 @@ from ditto_apps.jobs.flows import (
     retry_failed_flow,
 )
 from ditto_apps.jobs.flows.backtest import run_backtest_flow
+from ditto_apps.jobs.flows.history_publication import closed_a_share_history_flow
 from ditto_apps.jobs.flows.repair import (
     fred_published_refresh_flow,
     margin_published_refresh_flow,
@@ -40,14 +41,17 @@ from ditto_apps.jobs.flows.repair import (
 # Cron 表达式遵循标准 5 字段格式: 分 时 日 月 周。
 # ---------------------------------------------------------------------------
 
-# EOD: 交易日 19:45 — EOD 编排流程 (摄取 → 物化 → 策略)。
+# EOD: 交易日 22:45 — 在晚间源数据和规范发布之后运行策略。
 # #613 数据-only 先行：仅 scope=all 部署（EOD sleeve 环境门槛只在此时生效）。
-SCHEDULE_EOD: Schedule = Cron("45 19 * * 1-5", timezone="Asia/Shanghai")
+SCHEDULE_EOD: Schedule = Cron("45 22 * * 1-5", timezone="Asia/Shanghai")
 
 # T1 摄取: 交易日 21:55 — 全量日频数据集一次跑完。
 # #583 实测（issue 评论）：stock_status 支配端点 bak_basic 当日终值 ~21:50 才可用。
 # EOD 编排后续接管摄取时需重新裁决此独立调度去留（#613 切片 6）。
 SCHEDULE_DAILY_INGESTION: Schedule = Cron("55 21 * * 1-5", timezone="Asia/Shanghai")
+
+# 同源主流程开始后留出取数窗口，收盘发布按自己的必需输入补缺。
+SCHEDULE_A_SHARE_HISTORY: Schedule = Cron("10 22 * * 1-5", timezone="Asia/Shanghai")
 
 # T2: 每日 02:00 — 空洞扫描 + 回补（非交易日亦可运行，无副作用）
 SCHEDULE_DAILY_REPAIR: Schedule = Cron("0 2 * * *", timezone="Asia/Shanghai")
@@ -285,6 +289,17 @@ def _get_flow_configs(
             schedule=Cron("30 7 * * *", timezone="Asia/Shanghai"),
         )
     )
+    if _parse_boolean_env("DITTO_PUBLISH_A_SHARE_HISTORY", default=False):
+        configs.append(
+            FlowDeploymentConfig(
+                flow=closed_a_share_history_flow,
+                deployment_name="closed-a-share-history-prod",
+                description="纯 A 股收盘数据采集、规范发布与因子物化",
+                parameters={},
+                tags=["production", "daily", "canonical-publication"],
+                schedule=SCHEDULE_A_SHARE_HISTORY,
+            )
+        )
     if scope == "all":
         configs.insert(
             0,
@@ -329,7 +344,7 @@ def deploy_all_flows(
         include_backtest: ingestion 范围下追加 backtest 部署
 
     该函数会：
-    1. scope=all 时部署 EOD 编排流程（定时: 交易日 19:45，需 EOD sleeve 环境变量）
+    1. scope=all 时部署 EOD 编排流程（定时: 交易日 22:45，需 EOD sleeve 环境变量）
     2. 部署每日增量摄取流程（定时: 交易日 21:55，日期由 flow 运行时自取）
     3. 部署每日修补流程（定时: 每日 02:00）
     4. 部署重试失败流程（手动触发）

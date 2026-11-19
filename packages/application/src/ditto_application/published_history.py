@@ -54,6 +54,18 @@ class PublishedHistoryScope(BaseModel):
     share_conversions: tuple[ShareConversion, ...]
 
 
+def publication_dataset_sources(
+    sources: list[dict[str, JsonValue]],
+) -> dict[str, set[str]]:
+    """Group the publication's retained source identities by dataset."""
+    result: dict[str, set[str]] = {}
+    for row in sources:
+        dataset, sid = row.get("dataset"), row.get("snapshot_id")
+        if isinstance(dataset, str) and isinstance(sid, str):
+            result.setdefault(dataset, set()).add(sid)
+    return result
+
+
 def open_trading_schedule(
     frame: pl.DataFrame | pl.LazyFrame, start: str, end: str
 ) -> pl.DataFrame:

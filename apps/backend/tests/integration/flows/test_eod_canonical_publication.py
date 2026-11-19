@@ -1,11 +1,13 @@
 """Real EOD publication/recovery must keep one data version through activation."""
 
 from contextlib import nullcontext
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from ditto_application.builders.service_factory import StrategyServiceFactory
+from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.eod_coordinator import (
     DatasetReadiness,
     EodStrategyRequest,
@@ -206,3 +208,64 @@ def _assert_eod_recovery_uses_original(canonical, bound, run_eod, publisher, pac
     canonical.revoke(bound.version_id, "original revoked")
     _, success = run_eod()
     assert success is False
+
+
+@pytest.mark.pit
+def test_eod_resolves_one_version_and_rejects_a_late_publication(tmp_path):
+    _, canonical, runtime = daily_support._published(tmp_path)
+    original = canonical.bind(scope_key="cn_etf")
+    datasets = {
+        name: CanonicalDataset(
+            canonical.read(original, name),
+            definition.date_column,
+            definition.key_columns,
+            definition.time_semantics,
+        )
+        for name, definition in original.manifest.datasets.items()
+    }
+    inputs = original.manifest.inputs
+    on_time = canonical.publish(
+        datasets,
+        inputs.model_copy(
+            update={
+                "source_cutoff": datetime(2026, 1, 13, 14, tzinfo=UTC),
+                "code_hash": "e" * 64,
+            }
+        ),
+    )
+    pool, _, artifacts = _stores(tmp_path)
+    try:
+        builder = PrepareStrategyInputs(
+            resolve_runtime=runtime.build_published_runtime,
+            canonical_data=canonical,
+            artifact_service=artifacts,
+        )
+        request = {
+            "strategy_id": "strategy",
+            "trade_date": "2026-01-13",
+            "run_id": "eod-pin",
+            "source": "tushare",
+            "version": 2,
+        }
+        selected = builder.publication_for_eod(**request)
+        assert selected.version_id == on_time
+        assert "etf_daily" in selected.dataset_sources
+        canonical.publish(
+            datasets,
+            inputs.model_copy(
+                update={
+                    "source_cutoff": datetime(2026, 1, 14, 0, tzinfo=UTC),
+                    "code_hash": "f" * 64,
+                }
+            ),
+        )
+        with pytest.raises(AppBuilderError, match="unavailable by close"):
+            builder.publication_for_eod(**request)
+        slice_ = builder.prepare(
+            **request,
+            data_version_id=selected.version_id,
+        )
+        assert slice_.data_version_id == on_time
+        assert builder.publication_for_eod(**request).version_id == on_time
+    finally:
+        pool.close()

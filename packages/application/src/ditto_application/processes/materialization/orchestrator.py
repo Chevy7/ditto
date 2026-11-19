@@ -532,6 +532,7 @@ class DerivedMaterializationOrchestrator:
         mode: str = "incremental",
         derived_ids: Sequence[str] | None = None,
         data_version_id: str | None = None,
+        scope_key: str | None = None,
     ) -> tuple[DerivedMaterializationResult, ...]:
         """Materialize durable profiles scheduled for one trade date."""
         specs = self._catalog_service.list_specs(
@@ -554,6 +555,7 @@ class DerivedMaterializationOrchestrator:
                 )
             )
             for spec_record in specs
+            if scope_key is None or hydrate_spec(spec_record).universe_id == scope_key
         )
 
     # ------------------------------------------------------------------

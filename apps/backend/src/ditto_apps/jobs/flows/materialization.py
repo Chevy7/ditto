@@ -29,14 +29,17 @@ def run_daily_materialization(
     mode: str = "incremental",
     derived_ids: list[str] | None = None,
     data_version_id: str | None = None,
+    scope_key: str | None = None,
 ) -> dict[str, object]:
     """执行单日 durable 物化业务，供 Prefect flow 与同步 CLI 共用。"""
+    selection = {"scope_key": scope_key} if scope_key is not None else {}
     with create_materialization_bundle() as bundle:
         results = bundle.materialization_service.materialize_daily(
             trade_date=trade_date,
             mode=mode,
             derived_ids=derived_ids,
             data_version_id=data_version_id,
+            **selection,
         )
     return {
         "trade_date": trade_date,
@@ -54,6 +57,7 @@ def daily_materialization_flow(
     mode: str = "incremental",
     derived_ids: list[str] | None = None,
     data_version_id: str | None = None,
+    scope_key: str | None = None,
 ) -> dict[str, object]:
     """Schedule durable derived materialization for one trade date."""
     return run_daily_materialization(
@@ -61,4 +65,5 @@ def daily_materialization_flow(
         mode=mode,
         derived_ids=derived_ids,
         data_version_id=data_version_id,
+        scope_key=scope_key,
     )

@@ -12,7 +12,12 @@ from ditto_application.commands.data_product_operations import (
     confirm_data_product_operation,
     preview_data_product_operation,
 )
-from ditto_application.exceptions import AppCommandError, AppProcessError, AppQueryError
+from ditto_application.exceptions import (
+    AppBuilderError,
+    AppCommandError,
+    AppProcessError,
+    AppQueryError,
+)
 from ditto_application.processes.ingestion.prepare_history import (
     HistoryPreparationRequest,
     PrepareCanonicalHistory,
@@ -24,6 +29,7 @@ from ditto_application.queries.provider_snapshot import (
 from pydantic import TypeAdapter, ValidationError
 
 from ditto_apps.cli.utils.output import output_json_dict
+from ditto_apps.jobs.flows.history_publication import run_closed_history_publication
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.canonical_recovery import prune_canonical_orphans
 from ditto_apps.registry.contexts.ingestion import create_ingestion_bundle
@@ -45,6 +51,17 @@ def prepare_history(
         output_json_dict({"data_version_id": version_id, "status": "completed"})
     finally:
         container.close()
+
+
+@app.command("publish-closed-history")
+def publish_closed_history(trade_date: str = typer.Option(..., "--date")) -> None:
+    """Extend the existing full-market A-share release through a closed session."""
+    try:
+        result = run_closed_history_publication(trade_date)
+    except (AppBuilderError, AppProcessError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    output_json_dict(result)
 
 
 @app.command("canonical-orphans")

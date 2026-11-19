@@ -19,6 +19,7 @@ from ditto_application.processes.execution.factor_bridge import FactorBridge
 from ditto_application.processes.execution.prepare_strategy_inputs import (
     PrepareStrategyInputs,
 )
+from ditto_application.processes.ingestion.advance_history import AdvanceAShareHistory
 from ditto_application.processes.ingestion.frozen_history import (
     FreezeScratchLayout,
     FrozenHistoryProvider,
@@ -46,6 +47,7 @@ from ditto_data.ingestion.partition_state import (
     PartitionLifecycleStatus,
 )
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
+from ditto_data.models.ingestion import IngestionResult
 from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
 from ditto_kernel.identity import InstrumentId
@@ -1720,6 +1722,102 @@ def test_sharded_publication_preserves_every_security_and_precision_observation(
         assert (
             eager.manifest.inputs.source_observations
             == sharded.manifest.inputs.source_observations
+        )
+    finally:
+        pool.close()
+
+
+@pytest.mark.integration
+def test_daily_close_keeps_the_previous_release_until_missing_benchmark_is_repaired(
+    tmp_path,
+):
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    client = SQLiteClient(pool)
+    day = "2014-10-20"
+    try:
+        frames = _frames()
+        benchmark = frames["index_daily"]
+        frames["index_daily"] = benchmark.filter(
+            pl.col("trade_date") < date.fromisoformat(day)
+        )
+        reader = _retain(client, tmp_path, frames)
+        metadata = make_metadata("stock")
+        metadata.is_trading_day.return_value = True
+        metadata.list_trading_days.return_value = [day]
+        metadata.universe.get_constituent_history.return_value = [
+            {
+                "instrument_id": 1000001,
+                "effective_from": "2010-01-01",
+                "effective_to": None,
+                "source": "instrument_registry",
+            }
+        ]
+        metadata.find_securities.return_value = pl.DataFrame(
+            {
+                "instrument_id": [1000001],
+                "exchange": ["SZSE"],
+                "list_date": ["2010-01-01"],
+                "delist_date": [None],
+                "source": ["tushare"],
+                "source_ticker": ["000001.SZ"],
+            }
+        )
+        metadata.instrument.get_ticker_aliases.return_value = [
+            ("000001.SZ", 1000001, True)
+        ]
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        prepare = PrepareCanonicalHistory(
+            metadata,
+            reader,
+            canonical,
+            DataSourceSettings(),
+            FreezeScratchLayout(tmp_path / "scratch"),
+            ResearchExecutionSettings(
+                code_version="a" * 40, environment_lock_hash="b" * 64
+            ),
+        )
+        original = prepare.run(
+            HistoryPreparationRequest(
+                "csi_a_share",
+                "stock",
+                "2014-09-01",
+                "2014-10-17",
+                "2014-10-13",
+                benchmark={"000300.SH": InstrumentId(9000001)},
+            )
+        )
+        coordinator = MagicMock()
+        coordinator.ingest_date.side_effect = lambda ds, on: IngestionResult(
+            ds, on, "success", row_count=1
+        )
+        coordinator.ingest_chunk.return_value = IngestionResult(
+            "dividend", "2014-10-18", "success", row_count=0
+        )
+        coordinator.ingest_by_instrument.return_value = IngestionResult(
+            "index_daily", day, "success", row_count=1
+        )
+        advance = AdvanceAShareHistory(metadata, canonical, prepare)
+        with pytest.raises(AppBuilderError, match="missing benchmark sessions"):
+            advance.run(day, coordinator)
+        assert canonical.bind(scope_key="csi_a_share").version_id == original
+        end = date.fromisoformat(day)
+        _retain(
+            client,
+            tmp_path,
+            {"index_daily": benchmark.filter(pl.col("trade_date") == end)},
+            receipt=_RECEIPT + timedelta(hours=1),
+            window=(day, day),
+        )
+        version_id = advance.run(day, coordinator)
+        bound = canonical.bind(scope_key="csi_a_share")
+        assert bound.version_id == version_id != original
+        assert bound.manifest.inputs.context["end"] == day
+        assert advance.run(day, coordinator) == version_id
+        assert canonical.bind(original).manifest.inputs.context["end"] == "2014-10-17"
+        assert coordinator.ingest_chunk.call_args.kwargs["partition_dates"] == (
+            "2014-10-18",
+            "2014-10-19",
+            day,
         )
     finally:
         pool.close()

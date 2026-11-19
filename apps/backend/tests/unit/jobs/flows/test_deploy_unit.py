@@ -264,9 +264,9 @@ class TestScheduleDefinitions:
     """测试 Cron 调度定义."""
 
     def test_schedule_eod_cron_and_timezone(self):
-        """测试 EOD 编排调度: 交易日 19:45, Asia/Shanghai。"""
+        """测试 EOD 编排调度: 交易日 22:45, Asia/Shanghai。"""
         assert SCHEDULE_EOD is not None
-        assert SCHEDULE_EOD.cron == "45 19 * * 1-5"
+        assert SCHEDULE_EOD.cron == "45 22 * * 1-5"
         assert SCHEDULE_EOD.timezone == "Asia/Shanghai"
 
     def test_schedule_daily_ingestion_cron_and_timezone(self):
@@ -564,6 +564,20 @@ class TestFlowDeploymentContracts:
         assert ingestion_config is not None
         assert ingestion_config.parameters == {}
 
+    def test_local_release_is_opt_in_for_the_configured_runtime(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("DITTO_PUBLISH_A_SHARE_HISTORY", "true")
+        config = next(
+            item
+            for item in _get_flow_configs("ingestion")
+            if item.deployment_name == "closed-a-share-history-prod"
+        )
+        assert config.parameters == {}
+        assert config.schedule is not None
+        assert config.schedule.timezone == "Asia/Shanghai"
+        assert config.schedule.cron == "10 22 * * 1-5"
+
 
 @pytest.mark.unit
 class TestBackfillDateRange:
@@ -601,3 +615,34 @@ class TestBackfillDateRange:
         assert backfill_config is not None
         assert backfill_config.parameters["config"]["start_date"] == "2021-01-01"
         assert backfill_config.parameters["config"]["end_date"] == "2023-06-30"
+
+
+@pytest.mark.parametrize("trading", [False, True])
+def test_closed_history_deployment_materializes_the_exact_release(monkeypatch, trading):
+    from ditto_apps.jobs.flows import history_publication
+
+    monkeypatch.setattr(history_publication, "check_trading_day", lambda **_: trading)
+    monkeypatch.setattr(
+        history_publication,
+        "publish_closed_history",
+        lambda day: {
+            "status": "completed",
+            "data_version_id": "a" * 64,
+            "trade_date": day,
+        },
+    )
+    monkeypatch.setattr(
+        history_publication,
+        "daily_materialization_flow",
+        lambda **request: request,
+    )
+    result = history_publication.closed_a_share_history_flow.fn("2026-11-18")
+    if trading:
+        assert result["materialization"] == {
+            "trade_date": "2026-11-18",
+            "data_version_id": "a" * 64,
+            "scope_key": "csi_a_share",
+        }
+    else:
+        assert result["status"] == "skipped"
+        assert "materialization" not in result

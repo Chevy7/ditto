@@ -88,6 +88,7 @@ class StrategyRunServiceConfig:
     mode: StrategyRunMode = StrategyRunMode.RESEARCH
     spec: StrategySpec | None = None
     manage_run_lifecycle: bool = True
+    data_version_id: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -387,6 +388,7 @@ class _StrategyInputsProto(Protocol):
         source: str = "tushare",
         allow_experimental_data: bool = False,
         run_id: str = "",
+        data_version_id: str | None = None,
     ) -> Slice: ...
 
 
@@ -438,6 +440,7 @@ class StrategyFacade:
             source=source,
             allow_experimental_data=allow_experimental_data,
             run_id=config.run_id,
+            data_version_id=config.data_version_id,
         )
         return self.run_strategy_from_catalog(
             config=config,
