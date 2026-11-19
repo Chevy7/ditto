@@ -242,7 +242,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 								结束日期不能晚于 {coverageEnd}。
 							</p>
 						) : null}
-						{coverage.isError ? <p>暂无法核对规范数据覆盖范围。</p> : null}
+						{!coveragePending && coverage.isError ? <p>暂无法核对规范数据覆盖范围。</p> : null}
 						<button
 							type="button"
 							className="underline disabled:opacity-50"
