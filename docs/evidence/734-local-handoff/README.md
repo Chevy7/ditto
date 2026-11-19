@@ -22,9 +22,9 @@
 | 记录 | 当前状态与下一步 |
 | --- | --- |
 | [local-050](local-tickets/local-050.md) | 代码已合入本地 main；全市场普通回放、Parquet 对读和指定版本恢复有证据。当前发布覆盖 11 月 18 日；待首次真实定时发布与当前候选页面读回。次日建议、跨用途和 ETF 验收继续开放 |
-| [local-045](local-tickets/local-045.md) | 退市历史单票摄取已实现，隔离服务入口验证通过；待固定修复复审与公开 CLI 入口验收 |
+| [local-045](local-tickets/local-045.md) | 两只退市股的公开单票 CLI 隔离验收及固定修复复审通过，后续修订待合入 |
 | [local-035](local-tickets/local-035.md) | 摘要、分页及真实公告与空回执的读回修复已合入本地 main。11 月 18 日发布的页面预验通过，待合格定时发布后的复核与首批本人签收 |
-| [local-037](local-tickets/local-037.md) | 独立待实施；前端短标识统一，默认不新增 DTO 摘要字段 |
+| [local-037](local-tickets/local-037.md) | 前端短标识、完整值展开及复制已实施，固定样例与浏览器已复核，待合入 |
 | [local-020](local-tickets/local-020.md) | 晚拍已部署；11 月 16–18 日没有夜间业务验收达标证据，待定位并复验两融覆盖与晨窗留证 |
 | [local-039](local-tickets/local-039.md) | 条件票；#779/#780 后仍须逐项核查真实消费者与独有保障才可退役 |
 | [#709/#710 现有证据](../current-acceptance-20261107/README.md) | 严格研究未认证、当前 Paper 资格待验；保留各自的来源、时点和当前交易日门槛 |
@@ -161,9 +161,9 @@ GitHub 账号封禁期间的本地交付模式交接：所有合并走本地 mai
    - [local-043](local-tickets/local-043.md) 2013 段 status/limit 零快照（**✅ 代码线收官·终验真跑待续**：七层全修+对抗轴五修+三轴终扫归零+全窗回补落齐，2026-11-17 用户授权合并 main×2；八提真跑接力死于四类工程事故（孤儿快照×2/审计-回补竞态/服务器 env 陈旧）各留纪律，第八提被用户暂停——下次按票内交接指南重提（短窗冒烟→全窗真跑），回放段从未到达）
    - [local-042](local-tickets/local-042.md) 活体车道停牌估值无现金调整不对称（留档观察·低，local-040 对抗轴 F2：ServiceBacked 无 valuation_history 锚+无 cash_adjusted_suspension_marks（冻结车道两者都有）；既有不对称非新引入，触发=活体停牌跨除息日估值）
    - [local-044](local-tickets/local-044.md) 冻结窗三轴 pre-flight 探针固化 · **✅ 已收官**（2026-11-16：`query market preflight -s -e [--trading-from]`（unknown_status/invalid_limits 交易窗-lookback 分轴/no_anchor+第七层 synthesized 单列；输入帧空=响亮失败防空洞绿）+testing.md 常查点；全窗首扫即一次揭穿第六/七层并揪出自身 first_bars 行窗 bug（2e01f5a3）——探针判别力实证>逐层真跑）
-   - [local-045](local-tickets/local-045.md) 单票 ingest 通道不可达退市标的（待实施·低，2026-11-16 工具缺口立票：CLI 解析默认滤 is_active，600247/000760 退市股锚回补被迫走日历分片+按日全市场+单日二分绕行 ~15 分钟；放开读路径解析、写路径不变）
+   - [local-045](local-tickets/local-045.md) 单票 ingest 通道不可达退市标的（公开 CLI 隔离验收和复审通过，后续修订待合入）
    - [local-036](local-tickets/local-036.md) manifest_hash 留而未用裁决 · **✅ 已裁决关闭**（2026-11-15：专项追查推翻零读者前提——写时/读时/CLI/r3-live 校验全在位；停写否决，零代码，ADR 修订 Accepted+勘误，ROI 记录三处更正）
-   - [local-037](local-tickets/local-037.md) UI 证据标识收敛（待实施·中，ROI 裁决 Q8/Q9b/Q9e：A 类 12 处全长 sha256 迁 shortIdentity/HashRow+四截断工具合一+契约摘要字段评估；清单=裁决记录 §7）
+   - [local-037](local-tickets/local-037.md) UI 证据标识收敛（§7 点位已实施、复审及截图验收，待合入）
    - [local-038](local-tickets/local-038.md) 哈希家族盘点调研 · **✅ 已收官**（2026-11-15：报告 docs/research/2026-11-15-hash-family-inventory.md——六条独立身份轴，重叠仅别名级 5 组+工具层平行 3 处；裁定别名不施工、canonical 编解码三套记技术债带触发条件，不另立收敛票）
    - [local-039](local-tickets/local-039.md) R3/R5 一次性验收脚手架退役（条件票·低，待 #779/#780 收官触发，ROI 裁决 Q9d：一次性驱动退役存档/r5.x 常驻回归保留）
 4. 旁支开放票照旧：#808/#810 Trivy 深门、#819 instrument-chart 本机失败、#814 noConsole、#797 净值图、#806 金样漂移、#799/#800/#805 裁决（**GitHub 封禁中无法翻票面，恢复后处理**）、spec v2 #707/#709/#710/#711（#711 阻塞 #780）、#821 体验对齐线（#822-#835 子票+KovaView 落地五步待裁决，调研报告在主仓未跟踪文件待提交决策）。

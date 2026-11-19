@@ -75,11 +75,10 @@ test.describe.serial("post-period account review journey（票 778）", () => {
 		await page.getByLabel("规范数据版本").fill(identity.data_version_id);
 		await page.getByRole("button", { name: "查询历史" }).click();
 		await expect(page.getByTestId("account-history-risk-panel")).toBeVisible();
-		// 身份行是「result_id · method · policy」：证据只取 result_id 本身。
-		const identityLine =
-			(await page.locator('[aria-label="历史收益"] p.font-data button[title]').first().getAttribute("title")) ?? "";
-		const resultId = (identityLine.match(/paper-history:sha256:[0-9a-f]+/u) ?? [""])[0] ?? "";
-		expect(resultId).not.toBe("");
+		const resultId =
+			(await page.getByLabel("历史收益").getByRole("button", { name: /^paper-history:sha256:/ }).getAttribute("title")) ??
+			"";
+		expect(resultId).toMatch(/^paper-history:sha256:[0-9a-f]{64}$/u);
 
 		// 2) 复盘本期间：入口携带账户+期间+result_id 预填。
 		const entry = page.getByTestId("account-review-entry-paper");
@@ -100,8 +99,9 @@ test.describe.serial("post-period account review journey（票 778）", () => {
 		await page.getByTestId("review-deviation").fill("510300 缺价日造成估值缺口，期间少一个可估值点");
 		await page.getByTestId("review-improvement").fill("次日先核对快照覆盖再下结论");
 		await page.getByTestId("review-save").click();
-		await expect(page.getByText(/account-review:sha256:/).first()).toBeVisible();
-		reviewId = (await page.getByRole("button", { name: /account-review:sha256:/ }).first().getAttribute("title")) ?? "";
+		const savedIdentity = page.getByLabel("新建复盘").getByRole("button", { name: /^account-review:sha256:/ });
+		await expect(savedIdentity).toBeVisible();
+		reviewId = (await savedIdentity.getAttribute("title")) ?? "";
 		expect(reviewId).toMatch(/^account-review:sha256:[0-9a-f]{64}$/u);
 		const reopenLink = page.getByRole("link", { name: "重开本复盘" }).first();
 		await expect(reopenLink).toHaveAttribute(
@@ -230,8 +230,8 @@ test.describe.serial("post-period account review journey（票 778）", () => {
 		await page.getByLabel("新建复盘").getByRole("link", { name: "重开本复盘" }).click();
 		const judgmentReviewId = (await page
 			.getByTestId("account-review-reopened")
-			.getByText(/account-review:sha256:/)
-			.textContent()) ?? "";
+			.getByRole("button", { name: /^account-review:sha256:/ })
+			.getAttribute("title")) ?? "";
 		expect(judgmentReviewId).toMatch(/^account-review:sha256:[0-9a-f]{64}$/u);
 		const planHref = await page.getByTestId("review-create-plan").getAttribute("href");
 		expect(planHref ?? "").toContain(`judgment=${encodeURIComponent(judgmentId)}`);
