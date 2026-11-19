@@ -621,22 +621,23 @@ class TestBackfillDateRange:
 def test_closed_history_deployment_materializes_the_exact_release(monkeypatch, trading):
     from ditto_apps.jobs.flows import history_publication
 
-    monkeypatch.setattr(history_publication, "check_trading_day", lambda **_: trading)
     monkeypatch.setattr(
         history_publication,
         "publish_closed_history",
-        lambda day: {
-            "status": "completed",
-            "data_version_id": "a" * 64,
-            "trade_date": day,
-        },
+        lambda day: (
+            {"status": "completed", "data_version_id": "a" * 64, "trade_date": day}
+            if trading
+            else {"status": "skipped", "trade_date": day}
+        ),
     )
     monkeypatch.setattr(
         history_publication,
         "daily_materialization_flow",
         lambda **request: request,
     )
-    result = history_publication.closed_a_share_history_flow.fn("2026-11-18")
+    flow = history_publication.closed_a_share_history_flow
+    runner = getattr(flow, "fn", flow)
+    result = runner("2026-11-18")
     if trading:
         assert result["materialization"] == {
             "trade_date": "2026-11-18",

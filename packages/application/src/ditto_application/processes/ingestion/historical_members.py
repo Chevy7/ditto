@@ -164,14 +164,17 @@ def _validated_roster(rows: list[dict[str, object]]) -> list[dict[str, object]]:
     return rows
 
 
-def advance_registry_membership(
-    metadata: MetadataService, *, after: str, through: str
-) -> None:
-    """Apply newly effective listing and delisting dates, keeping reviewed intervals."""
-    history = metadata.universe.get_constituent_history(FULL_A_SHARE_HISTORY)
+def registry_membership_intervals(
+    metadata: MetadataService, *, through: str
+) -> list[dict[str, object]]:
+    """Overlay registry lifecycle facts for a candidate without changing the pool."""
+    history = [
+        row.copy()
+        for row in metadata.universe.get_constituent_history(FULL_A_SHARE_HISTORY)
+    ]
     existing = {row["instrument_id"] for row in history}
     active = {
-        row["instrument_id"]: str(row["effective_from"])
+        row["instrument_id"]: row
         for row in history
         if row["effective_to"] is None and row.get("source") == "instrument_registry"
     }
@@ -180,31 +183,35 @@ def advance_registry_membership(
         raise AppBuilderError("missing stock registry for A-share publication")
     relevant = stocks.filter(
         (pl.col("source") == "tushare")
+        & pl.col("source_ticker").is_not_null()
         & pl.col("exchange").is_in(["SSE", "SZSE", "BSE"])
-        & (
-            pl.col("list_date")
-            .cast(pl.String)
-            .is_between(pl.lit(after), pl.lit(through), closed="right")
-            | (pl.col("delist_date").cast(pl.String) <= through)
-        )
+        & pl.col("list_date")
+        .cast(pl.String)
+        .is_between(pl.lit("1990-12-01"), pl.lit(through))
     )
-    additions: list[dict[str, object]] = []
     for item in relevant.iter_rows(named=True):
         iid = int(item["instrument_id"])
         listed = str(item["list_date"])
         delisted = str(item["delist_date"]) if item["delist_date"] is not None else None
-        if iid not in existing and after < listed <= through:
-            additions.append(
+        if delisted is not None and not listed < delisted <= through:
+            delisted = None
+        if iid not in existing:
+            history.append(
                 {
                     "instrument_id": iid,
                     "effective_from": listed,
-                    "effective_to": delisted
-                    if delisted is not None and delisted <= through
-                    else None,
+                    "effective_to": delisted,
                     "source": "instrument_registry",
                     "source_ticker": item["source_ticker"],
                 }
             )
-        if iid in active and delisted is not None and active[iid] < delisted <= through:
-            metadata.universe.remove_constituent(FULL_A_SHARE_HISTORY, iid, delisted)
-    metadata.universe.add_constituents(FULL_A_SHARE_HISTORY, additions)
+        elif (
+            (interval := active.get(iid)) is not None
+            and delisted is not None
+            and str(interval["effective_from"]) < delisted
+        ):
+            interval["effective_to"] = delisted
+    return sorted(
+        history,
+        key=lambda row: (int(str(row["instrument_id"])), str(row["effective_from"])),
+    )

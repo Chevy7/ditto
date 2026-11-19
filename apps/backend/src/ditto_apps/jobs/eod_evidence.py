@@ -1,10 +1,14 @@
 """Translate ingestion and DQ results into EOD dataset readiness evidence."""
 
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import Any, cast
 
 from ditto_application.processes.execution.eod_coordinator import DatasetReadiness
+from ditto_application.processes.execution.prepare_strategy_inputs import (
+    EodPublishedInputs,
+)
 from ditto_application.processes.ingestion.eod_readiness import (
     DEFAULT_EOD_VERIFICATION_DATASETS,
     EodReadinessVerifier,
@@ -114,6 +118,61 @@ def dataset_states_from_ingestion(  # noqa: C901, PLR0912, PLR0915 - evidence pr
             reason=str(reason_value),
         )
     return states
+
+
+def bind_readiness_to_publication(
+    states: dict[str, DatasetReadiness],
+    inputs: EodPublishedInputs,
+    ingestion: dict[str, object],
+    *,
+    signal_date: str,
+) -> dict[str, DatasetReadiness]:
+    """Keep raw DQ and published provenance linked to the same session facts."""
+    qualified = states.copy()
+    for name, state in states.items():
+        if state.status != "ready":
+            continue
+        published_id = inputs.dataset_sources.get(name)
+        snapshots = inputs.session_snapshot_ids.get(name, frozenset())
+        writes = inputs.session_write_checksums.get(name, frozenset())
+        components = _asof_components(ingestion, name, signal_date)
+        matches = (
+            state.snapshot_id in snapshots
+            or state.snapshot_id in writes
+            or (bool(snapshots) and snapshots <= components)
+        )
+        if published_id is not None and matches:
+            qualified[name] = replace(state, snapshot_id=published_id)
+        else:
+            qualified[name] = replace(
+                state,
+                snapshot_id=None,
+                status="missing",
+                reason="CANONICAL_SOURCE_MISMATCH",
+            )
+    return qualified
+
+
+def _asof_components(
+    ingestion: dict[str, object], dataset: str, signal_date: str
+) -> frozenset[str]:
+    for section in ("t0_results", "t1_results"):
+        rows = ingestion.get(section)
+        row = (
+            cast(Mapping[str, object], rows).get(dataset)
+            if isinstance(rows, dict)
+            else None
+        )
+        if not isinstance(row, dict):
+            continue
+        evidence = cast(Mapping[str, object], row).get("snapshot_evidence")
+        if isinstance(evidence, dict):
+            valid = validated_asof_snapshot_evidence(
+                cast(Mapping[object, object], evidence), trade_date=signal_date
+            )
+            if valid:
+                return frozenset(cast(tuple[str, ...], valid["source_snapshot_ids"]))
+    return frozenset()
 
 
 def _dq_snapshot_mismatch_reason(

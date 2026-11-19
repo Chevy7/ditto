@@ -35,6 +35,9 @@ from ditto_application.processes.execution.backtest_process import (
     BacktestService,
     BacktestServiceOptions,
 )
+from ditto_application.processes.execution.prepare_strategy_inputs import (
+    PreparedStrategyDay,
+)
 from ditto_application.processes.execution.strategy_input import StrategyInputAssembler
 from ditto_application.processes.execution.strategy_types import (
     RunLifecycleService,
@@ -206,13 +209,20 @@ class StrategyRunService:
         """当前运行模式。"""
         return self._config.mode
 
-    def run(self, trade_date: str, slice_: Slice) -> StrategyRunResult:
+    def run(
+        self,
+        trade_date: str,
+        slice_: Slice,
+        *,
+        factor_inputs: StrategyInputBundle | None = None,
+    ) -> StrategyRunResult:
         """
         执行单日策略运行.
 
         Args:
             trade_date: 交易日期
             slice_: 市场数据切片
+            factor_inputs: 从同版本行情及披露构建的策略因子输入。
 
         Returns:
             StrategyRunResult 包含 TargetPortfolio。
@@ -239,7 +249,9 @@ class StrategyRunService:
             run_svc.mark_running(run_id)
 
         try:
-            return self._execute_run(trade_date, slice_, run_id=run_id)
+            return self._execute_run(
+                trade_date, slice_, run_id=run_id, factor_inputs=factor_inputs
+            )
         except Exception as exc:
             mark_run_failed(run_svc, run_id, exc)
             raise
@@ -250,13 +262,16 @@ class StrategyRunService:
         slice_: Slice,
         *,
         run_id: str,
+        factor_inputs: StrategyInputBundle | None,
     ) -> StrategyRunResult:
         """执行策略核心运行逻辑。"""
         if self._config.spec is not None:
             self._validate_params(self._config.spec)
 
         self._validate_publication(slice_)
-        input_bundle = self._assembler.assemble(trade_date, slice_, run_id=run_id)
+        input_bundle = factor_inputs or self._assembler.assemble(
+            trade_date, slice_, run_id=run_id
+        )
 
         context = StrategyContext()
         target = self._pipeline.run(context, input_bundle)
@@ -301,6 +316,9 @@ class StrategyRunService:
         return result
 
     def _validate_publication(self, slice_: Slice) -> None:
+        expected = self._config.data_version_id
+        if expected is not None and slice_.data_version_id != expected:
+            raise AppProcessError("strategy slice differs from its fixed publication")
         if slice_.data_version_id is None:
             return
         if self._canonical_data is None:
@@ -379,7 +397,7 @@ class _StrategyServiceFactoryProto(Protocol):
 class _StrategyInputsProto(Protocol):
     """StrategyFacade 所需的 Slice 构建协议。"""
 
-    def prepare(
+    def prepare_run(
         self,
         strategy_id: str,
         *,
@@ -389,7 +407,7 @@ class _StrategyInputsProto(Protocol):
         allow_experimental_data: bool = False,
         run_id: str = "",
         data_version_id: str | None = None,
-    ) -> Slice: ...
+    ) -> PreparedStrategyDay: ...
 
 
 class StrategyFacade:
@@ -433,7 +451,7 @@ class StrategyFacade:
             msg = "PrepareStrategyInputs 未配置, 无法自动组装单日 Slice"
             raise AppProcessError(msg)
         config = replace(config, run_id=config.run_id or uuid.uuid4().hex[:8])
-        slice_ = self._slice_builder.prepare(
+        inputs = self._slice_builder.prepare_run(
             config.strategy_id,
             trade_date=trade_date,
             version=version,
@@ -442,11 +460,11 @@ class StrategyFacade:
             run_id=config.run_id,
             data_version_id=config.data_version_id,
         )
-        return self.run_strategy_from_catalog(
-            config=config,
-            trade_date=trade_date,
-            slice_=slice_,
-            version=version,
+        service = self._factory.build_strategy_run_service_from_catalog(
+            config=config, version=version
+        )
+        return service.run(
+            trade_date, inputs.slice_, factor_inputs=inputs.factor_inputs
         )
 
     def run_backtest_from_catalog(

@@ -1742,7 +1742,10 @@ def test_daily_close_keeps_the_previous_release_until_missing_benchmark_is_repai
         )
         reader = _retain(client, tmp_path, frames)
         metadata = make_metadata("stock")
-        metadata.is_trading_day.return_value = True
+        metadata.calendar.is_trading_day.return_value = True
+        metadata.calendar.list_calendar_range.return_value = pl.DataFrame(
+            {"trade_date": [day]}
+        )
         metadata.list_trading_days.return_value = [day]
         metadata.universe.get_constituent_history.return_value = [
             {
@@ -1814,10 +1817,10 @@ def test_daily_close_keeps_the_previous_release_until_missing_benchmark_is_repai
         assert bound.manifest.inputs.context["end"] == day
         assert advance.run(day, coordinator) == version_id
         assert canonical.bind(original).manifest.inputs.context["end"] == "2014-10-17"
-        assert coordinator.ingest_chunk.call_args.kwargs["partition_dates"] == (
-            "2014-10-18",
-            "2014-10-19",
-            day,
-        )
+        assert {"2014-10-18", "2014-10-19", day} <= {
+            call.args[1]
+            for call in coordinator.ingest_date.call_args_list
+            if call.args[0] == "dividend"
+        }
     finally:
         pool.close()

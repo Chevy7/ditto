@@ -24,7 +24,10 @@ from ditto_data.catalog.issuer_notice import (
     issuer_notice_ids,
 )
 from ditto_data.catalog.provider_payload import schema_fingerprint
-from ditto_data.catalog.snapshot_completion import attests_empty_ticker_response
+from ditto_data.catalog.snapshot_completion import (
+    attests_empty_ticker_response,
+    canonical_write_identity,
+)
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.config.data_source import (
@@ -2504,6 +2507,8 @@ class FrozenHistoryProvider:
             "rows": snapshot.row_count,
             "verified": False,
         }
+        if write := canonical_write_identity(snapshot):
+            evidence["canonical_checksum"] = write[0]
         previous = next(
             (
                 item

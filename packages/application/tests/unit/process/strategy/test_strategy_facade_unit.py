@@ -9,6 +9,7 @@ from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
 )
 from ditto_application.processes.execution.prepare_strategy_inputs import (
+    PreparedStrategyDay,
     PrepareStrategyInputs,
 )
 from ditto_application.processes.execution.strategy_run_process import (
@@ -92,7 +93,7 @@ class TestStrategyFacade:
         factory.build_strategy_run_service_from_catalog.return_value = run_service
         slice_builder = MagicMock(spec=PrepareStrategyInputs)
         slice_ = MagicMock(spec=Slice)
-        slice_builder.prepare.return_value = slice_
+        slice_builder.prepare_run.return_value = PreparedStrategyDay(slice_, None)
         facade = StrategyFacade(factory=factory, slice_builder=slice_builder)
 
         result = facade.run_strategy_for_date_from_catalog(
@@ -106,15 +107,18 @@ class TestStrategyFacade:
         )
 
         assert result is run_service.run.return_value
-        slice_builder.prepare.assert_called_once_with(
+        slice_builder.prepare_run.assert_called_once_with(
             "momentum-etf",
             trade_date="2026-03-24",
             version=3,
             source="tushare",
             allow_experimental_data=False,
             run_id="daily-run",
+            data_version_id=None,
         )
-        run_service.run.assert_called_once_with("2026-03-24", slice_)
+        run_service.run.assert_called_once_with(
+            "2026-03-24", slice_, factor_inputs=None
+        )
 
     def test_run_strategy_for_date_from_catalog_forwards_experimental_opt_in(
         self,
@@ -125,7 +129,9 @@ class TestStrategyFacade:
         factory = MagicMock(spec=StrategyServiceFactory)
         factory.build_strategy_run_service_from_catalog.return_value = run_service
         slice_builder = MagicMock(spec=PrepareStrategyInputs)
-        slice_builder.prepare.return_value = MagicMock(spec=Slice)
+        slice_builder.prepare_run.return_value = PreparedStrategyDay(
+            MagicMock(spec=Slice), None
+        )
         facade = StrategyFacade(factory=factory, slice_builder=slice_builder)
 
         facade.run_strategy_for_date_from_catalog(
@@ -138,4 +144,7 @@ class TestStrategyFacade:
             allow_experimental_data=True,
         )
 
-        assert slice_builder.prepare.call_args.kwargs["allow_experimental_data"] is True
+        assert (
+            slice_builder.prepare_run.call_args.kwargs["allow_experimental_data"]
+            is True
+        )

@@ -41,15 +41,16 @@ from ditto_application.processes.ingestion.frozen_history import (
 )
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
-    advance_registry_membership,
     freeze_membership_intervals,
     freeze_roster,
+    registry_membership_intervals,
 )
 from ditto_application.processes.ingestion.ordinary_market import (
     HistoricalRuleInputs,
     build_ordinary_rules,
     ordinary_market_transform,
 )
+from ditto_application.published_history import open_trading_schedule
 from ditto_application.settings import ResearchExecutionSettings
 
 _EXECUTION_BATCH_CELLS = 400_000
@@ -218,7 +219,6 @@ class PrepareCanonicalHistory:
         after = str(previous.manifest.inputs.context["end"])
         if scope_key != FULL_A_SHARE_HISTORY or not after < request.end:
             raise AppBuilderError("A-share publication must extend the current window")
-        advance_registry_membership(self._metadata, after=after, through=request.end)
         return date.fromisoformat(after)
 
     def _select_identity(
@@ -230,8 +230,22 @@ class PrepareCanonicalHistory:
         if detail is None:
             raise AppBuilderError(f"missing universe metadata: {request.universe}")
         provider.sample_pool = cast(dict[str, JsonValue], detail.copy())
+        original: dict[str, object] | None = (
+            {
+                "membership_intervals": registry_membership_intervals(
+                    self._metadata, through=request.end
+                )
+            }
+            if request.universe == FULL_A_SHARE_HISTORY
+            and detail.get("source_ref") == "instrument_registry"
+            else None
+        )
         provider.membership_intervals = freeze_membership_intervals(
-            self._metadata, request.universe, start=request.start, end=request.end
+            self._metadata,
+            request.universe,
+            start=request.start,
+            end=request.end,
+            original=original,
         )
         provider.roster = list(
             freeze_roster(
@@ -612,20 +626,21 @@ def _check_closed_sessions(
         raise AppBuilderError("requested close missing from the trading calendar")
     end = date.fromisoformat(request.end)
     expected = {date.fromisoformat(day) for day in sessions}
-    opens = (
-        datasets["calendar"]
-        .frame.lazy()
-        .filter((pl.col("is_open") == 1) & (pl.col("trade_date") > previous_end))
-        .select("trade_date")
-        .collect()["trade_date"]
-        .to_list()
+    calendar = datasets["calendar"].frame.lazy()
+    next_open = (
+        calendar.filter((pl.col("is_open") == 1) & (pl.col("trade_date") > end))
+        .select(pl.col("trade_date").min())
+        .collect()
+        .item()
     )
-    if {day for day in opens if day <= end} != expected:
+    if not isinstance(next_open, date):
+        raise AppBuilderError("closed history is missing the next open trading session")
+    first = previous_end + timedelta(days=1)
+    opens = open_trading_schedule(calendar, first.isoformat(), next_open.isoformat())
+    if {date.fromisoformat(day) for day in opens["trade_date"][:-1]} != expected:
         raise AppBuilderError(
             "retained and live calendars disagree on new trading sessions"
         )
-    if not any(day > end for day in opens):
-        raise AppBuilderError("closed history is missing the next open trading session")
     for dataset in ("stock_daily", "stock_status", "adj_factor", "stock_limit"):
         observed = datasets[dataset].frame.lazy()
         days = set(

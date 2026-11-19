@@ -1931,3 +1931,26 @@ class TestEodFlowReturnValueStructure:
 
         assert result["overall_status"] == "partial"
         assert result["strategies"][0]["reason"] == "NO_ACTIVE_STRATEGY"
+
+
+def test_new_ingestion_evidence_cannot_qualify_old_publication():
+    from ditto_application.processes.execution.eod_coordinator import DatasetReadiness
+    from ditto_application.processes.execution.prepare_strategy_inputs import (
+        EodPublishedInputs,
+    )
+    from ditto_apps.jobs.eod_evidence import bind_readiness_to_publication
+
+    inputs = EodPublishedInputs(
+        "a" * 64,
+        "csi_a_share",
+        {"stock_daily": "snapshot-set:fixed"},
+        {"stock_daily": frozenset({"source-original"})},
+        {"stock_daily": frozenset({"old-write"})},
+    )
+    states = {"stock_daily": DatasetReadiness("stock_daily", "ready", "new-write")}
+    result = bind_readiness_to_publication(states, inputs, {}, signal_date="2026-11-18")
+    assert result["stock_daily"].status == "missing"
+    assert result["stock_daily"].reason == "CANONICAL_SOURCE_MISMATCH"
+    states = {"stock_daily": DatasetReadiness("stock_daily", "ready", "old-write")}
+    result = bind_readiness_to_publication(states, inputs, {}, signal_date="2026-11-18")
+    assert result["stock_daily"].snapshot_id == "snapshot-set:fixed"

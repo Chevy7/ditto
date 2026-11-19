@@ -26,7 +26,7 @@ def test_workstation_schedule_uses_the_deployed_shanghai_trigger() -> None:
     data_stage = WORKSTATION_SCHEDULE[0]
 
     assert data_stage.trigger == "cron"
-    assert data_stage.cron == SCHEDULE_EOD.cron == "45 19 * * 1-5"
+    assert data_stage.cron == SCHEDULE_EOD.cron == "45 22 * * 1-5"
     assert data_stage.timezone == SCHEDULE_EOD.timezone == "Asia/Shanghai"
     assert all(item.timezone == "Asia/Shanghai" for item in WORKSTATION_SCHEDULE)
 

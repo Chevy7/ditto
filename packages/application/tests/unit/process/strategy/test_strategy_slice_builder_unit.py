@@ -199,3 +199,25 @@ def test_suspended_marks_remain_visible_but_do_not_become_new_signals(tmp_path):
     assert bundle.market_data.is_empty()
     assert bundle.signal_values is not None
     assert bundle.signal_values.is_empty()
+
+
+@pytest.mark.pit
+def test_daily_strategy_prepares_the_compiled_factor_columns(tmp_path):
+    from ditto_application.factor_signal_spec import factor_value_column
+    from ditto_application.processes.execution.factor_bridge import FactorBridge
+
+    builder, canonical, runtime = _published(tmp_path)
+    runtime.build_published_runtime.return_value = replace(
+        runtime.build_published_runtime.return_value,
+        compiled_expressions=FactorBridge().compile_and_validate(
+            expressions=("close",), weights=(1.0,)
+        ),
+    )
+    prepared = builder.prepare_run("strategy", trade_date="2026-01-13", version=2)
+    assert (
+        prepared.slice_.data_version_id == canonical.bind(scope_key="cn_etf").version_id
+    )
+    assert prepared.factor_inputs is not None
+    signals = prepared.factor_inputs.signal_values
+    assert signals is not None
+    assert signals[factor_value_column(0)].to_list() == [10.0, 10.0]

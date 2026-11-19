@@ -145,7 +145,7 @@ def test_pure_a_share_execution_discloses_cdr_and_preserves_its_source_identity(
 def test_a_share_roll_forward_preserves_reviewed_history_and_excludes_future_listings():
     import polars as pl
     from ditto_application.processes.ingestion.historical_members import (
-        advance_registry_membership,
+        registry_membership_intervals,
     )
 
     metadata = MagicMock()
@@ -173,19 +173,14 @@ def test_a_share_roll_forward_preserves_reviewed_history_and_excludes_future_lis
             "source_ticker": ["000001.SZ", "000002.SZ", "920309.BJ", "688827.SH"],
         }
     )
-    advance_registry_membership(metadata, after="2026-11-18", through="2026-11-19")
-    metadata.universe.remove_constituent.assert_called_once_with(
-        "csi_a_share", 1, "2026-11-13"
-    )
-    metadata.universe.add_constituents.assert_called_once_with(
-        "csi_a_share",
-        [
-            {
-                "instrument_id": 3,
-                "effective_from": "2026-11-19",
-                "effective_to": None,
-                "source": "instrument_registry",
-                "source_ticker": "920309.BJ",
-            }
-        ],
+    history = registry_membership_intervals(metadata, through="2026-11-19")
+    assert [(row["instrument_id"], row["effective_to"]) for row in history] == [
+        (1, "2026-11-13"),
+        (2, None),
+        (3, None),
+    ]
+    assert history[-1]["effective_from"] == "2026-11-19"
+    assert (
+        metadata.universe.get_constituent_history.return_value[0]["effective_to"]
+        is None
     )

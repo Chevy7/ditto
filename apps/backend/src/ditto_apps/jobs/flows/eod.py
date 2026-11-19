@@ -74,6 +74,9 @@ from ditto_platform.services import AlertManager, NotificationLevel
 from prefect import flow
 
 from ditto_apps.jobs.eod_evidence import (
+    bind_readiness_to_publication,
+)
+from ditto_apps.jobs.eod_evidence import (
     dataset_states_from_ingestion as _dataset_states_from_ingestion,
 )
 from ditto_apps.jobs.eod_evidence import (
@@ -609,7 +612,9 @@ def run_eod_pipeline(
         runners, strategy, trade_date, source, materialization_data_version_id
     )
     if publication is not None:
-        dataset_states = _use_published_sources(dataset_states, publication)
+        dataset_states = bind_readiness_to_publication(
+            dataset_states, publication, ingestion_result, signal_date=trade_date
+        )
     elif publication_status is not None:
         runners = replace(
             runners,
@@ -701,27 +706,6 @@ def _bind_eod_publication(
         logger.warning("EOD canonical publication unavailable", trade_date=trade_date)
         return None, {"status": "blocked", "reason": str(exc)}
     return inputs, {"status": "completed", "data_version_id": inputs.version_id}
-
-
-def _use_published_sources(
-    states: dict[str, DatasetReadiness], inputs: EodPublishedInputs
-) -> dict[str, DatasetReadiness]:
-    qualified = states.copy()
-    for name, state in states.items():
-        if state.status != "ready":
-            continue
-        identity = inputs.dataset_sources.get(name)
-        qualified[name] = (
-            replace(state, snapshot_id=identity)
-            if identity
-            else replace(
-                state,
-                snapshot_id=None,
-                status="missing",
-                reason="CANONICAL_DATASET_MISSING",
-            )
-        )
-    return qualified
 
 
 def _materialize_eod(

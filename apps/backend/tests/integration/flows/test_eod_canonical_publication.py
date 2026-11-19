@@ -211,7 +211,17 @@ def _assert_eod_recovery_uses_original(canonical, bound, run_eod, publisher, pac
 
 
 @pytest.mark.pit
-def test_eod_resolves_one_version_and_rejects_a_late_publication(tmp_path):
+def test_eod_resolves_one_version_and_rejects_a_late_publication(tmp_path, monkeypatch):
+    from ditto_application.processes.execution import prepare_strategy_inputs
+
+    now = datetime(2026, 1, 13, 15, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now if tz is None else now.astimezone(tz)
+
+    monkeypatch.setattr(prepare_strategy_inputs, "datetime", Clock)
     _, canonical, runtime = daily_support._published(tmp_path)
     original = canonical.bind(scope_key="cn_etf")
     datasets = {
@@ -259,8 +269,10 @@ def test_eod_resolves_one_version_and_rejects_a_late_publication(tmp_path):
                 }
             ),
         )
+        now = datetime(2026, 1, 14, 1, tzinfo=UTC)
         with pytest.raises(AppBuilderError, match="unavailable by close"):
-            builder.publication_for_eod(**request)
+            builder.publication_for_eod(**{**request, "run_id": "unbound-late-day"})
+        assert builder.publication_for_eod(**request).version_id == on_time
         slice_ = builder.prepare(
             **request,
             data_version_id=selected.version_id,

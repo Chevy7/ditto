@@ -4,8 +4,10 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from typing import cast
 
+from dishka import Container
 from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifier
 from ditto_application.commands.quality_check import CheckDataQualityHandler
+from ditto_application.processes.ingestion.advance_history import AdvanceAShareHistory
 from ditto_application.processes.ingestion.backfill_manager import BackfillManager
 from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
 from ditto_application.processes.ingestion.coordinator_factory import (
@@ -87,6 +89,7 @@ def create_ingestion_bundle(
     source: str = "tushare",
     *,
     market_fetcher_override: MarketFetcher | FuyaoDailyKDumpFetcher | None = None,
+    _container: Container | None = None,
 ) -> Generator[IngestionBundle]:
     """
     创建摄入上下文组合包（单容器）.
@@ -111,7 +114,7 @@ def create_ingestion_bundle(
         ...     bundle.metadata_facade.is_trading_day(...)
 
     """
-    container = make_app_container()
+    container = _container if _container is not None else make_app_container()
     try:
         # 获取所有服务
         metadata_service = container.get(MetadataService)
@@ -217,6 +220,21 @@ def create_ingestion_bundle(
                 exchange_transformers=exchange_transformers,
                 snapshot_reader=snapshot_reader,
                 lifecycle_reader=lifecycle_reader,
+            )
+    finally:
+        if _container is None:
+            container.close()
+
+
+def advance_closed_a_share_history(trade_date: str) -> str | None:
+    """Run the canonical publisher and source coordinator in one DI scope."""
+    container = make_app_container()
+    try:
+        with create_ingestion_bundle(
+            source="tushare", _container=container
+        ) as ingestion:
+            return container.get(AdvanceAShareHistory).run(
+                trade_date, ingestion.coordinator
             )
     finally:
         container.close()

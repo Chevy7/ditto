@@ -262,15 +262,6 @@ class UniverseService:
         """批量添加成分股行（含 PIT effective_from/effective_to 区间）."""
         return self._universe_writer.add_constituents(universe_id, records)
 
-    @traced("metadata.universe.remove_constituent")
-    def remove_constituent(
-        self, universe_id: str, instrument_id: int, effective_date: str
-    ) -> None:
-        """Close the current constituent interval at its exclusive exit date."""
-        self._universe_writer.remove_constituent(
-            universe_id, instrument_id, effective_date
-        )
-
     @traced("metadata.universe.create_universe")
     def create_universe(
         self,

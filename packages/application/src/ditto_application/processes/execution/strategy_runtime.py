@@ -24,3 +24,32 @@ class PublishedStrategyRuntime:
     parameter_hash: str
     effective_parameters: tuple[EffectiveParameter, ...]
     compiled_expressions: CompiledExpressions | None = None
+
+
+def financial_dependencies(compiled: CompiledExpressions | None) -> tuple[str, ...]:
+    """Price-only expressions do not acquire unrelated financial datasets."""
+    columns: set[str] = (
+        {
+            field
+            for expression in compiled.expressions
+            for field in expression.analysis.dependencies
+        }
+        if compiled
+        else set()
+    )
+    if "roe" in columns:
+        return ("income_statement", "balance_sheet")
+    return (
+        ("income_statement",)
+        if columns.intersection({"eps", "net_margin", "pe_ratio"})
+        else ()
+    )
+
+
+def requires_classification(runtime: PublishedStrategyRuntime) -> bool:
+    """Only actual industry consumers require a published classification input."""
+    return "industry_mapping" in runtime.spec.required_datasets or any(
+        getattr(stage, "neutralize_by", None) == "sector_id"
+        or getattr(stage, "sector_column", None) == "sector_id"
+        for stage in runtime.pipeline.stages
+    )

@@ -1,7 +1,6 @@
 """Advance the workstation's full-market A-share release after a closed session."""
 
 from datetime import UTC, date, datetime, time, timedelta
-from itertools import groupby
 from zoneinfo import ZoneInfo
 
 from ditto_data.models.ingestion import IngestionResult
@@ -37,21 +36,21 @@ class AdvanceAShareHistory:
         self._canonical = canonical
         self._prepare = prepare
 
-    def run(self, trade_date: str, coordinator: IngestionCoordinatorLike) -> str:
+    def run(self, trade_date: str, coordinator: IngestionCoordinatorLike) -> str | None:
         """Return an exact version only after the requested session is published."""
         day = date.fromisoformat(trade_date)
         close = datetime.combine(day, time(15), ZoneInfo("Asia/Shanghai"))
         if datetime.now(UTC) < close:
             raise AppProcessError(f"A-share session has not closed: {trade_date}")
 
+        if not self._is_trading_session(coordinator, trade_date):
+            return None
         previous = self._canonical.bind(scope_key=FULL_A_SHARE_HISTORY)
         scope = PublishedHistoryScope.model_validate(previous.manifest.inputs.context)
         if scope.asset_class != "stock" or scope.source != "tushare":
             raise AppProcessError(
                 "the current A-share release is not a Tushare stock history"
             )
-        if not self._metadata.is_trading_day(trade_date):
-            raise AppProcessError(f"not a recorded A-share session: {trade_date}")
         if day <= scope.end:
             if day < scope.execution_start:
                 raise AppProcessError(
@@ -103,6 +102,25 @@ class AdvanceAShareHistory:
             required_sessions=sessions,
         )
 
+    def _is_trading_session(
+        self, coordinator: IngestionCoordinatorLike, trade_date: str
+    ) -> bool:
+        calendar = self._metadata.calendar
+        observed = calendar.list_calendar_range(
+            start=trade_date, end=trade_date, only_open=False
+        )
+        if observed.is_empty():
+            _require(
+                coordinator.ingest_date("calendar", trade_date, force=True),
+                nonempty=True,
+            )
+            observed = calendar.list_calendar_range(
+                start=trade_date, end=trade_date, only_open=False
+            )
+        if observed.is_empty():
+            raise AppProcessError(f"missing trading calendar evidence: {trade_date}")
+        return calendar.is_trading_day(trade_date)
+
     @staticmethod
     def _collect_announcements(
         coordinator: IngestionCoordinatorLike,
@@ -111,28 +129,15 @@ class AdvanceAShareHistory:
         *,
         fundamentals: bool,
     ) -> None:
-        natural_days = (
-            after + timedelta(days=offset)
-            for offset in range(1, (end - after).days + 1)
-        )
         datasets = (
             ("dividend", "income_statement", "balance_sheet")
             if fundamentals
             else ("dividend",)
         )
-        for _, dates in groupby(natural_days, key=lambda day: (day.year, day.month)):
-            window = tuple(day.isoformat() for day in dates)
-            start, stop = window[0], window[-1]
+        for offset in range(1, (end - after).days + 1):
+            announced = (after + timedelta(days=offset)).isoformat()
             for dataset in datasets:
-                _require(
-                    coordinator.ingest_chunk(
-                        dataset,
-                        chunk_id=f"chunk:tushare:{dataset}:ann-date-v2:closed-session:{start}:{stop}",
-                        request_start=start,
-                        request_end=stop,
-                        partition_dates=window,
-                    )
-                )
+                _require(coordinator.ingest_date(dataset, announced))
 
 
 def _require(result: IngestionResult, *, nonempty: bool = False) -> None:

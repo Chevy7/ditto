@@ -111,6 +111,8 @@ from ditto_application.processes.execution.strategy_run_process import (
 )
 from ditto_application.processes.execution.strategy_runtime import (
     PublishedStrategyRuntime,
+    financial_dependencies,
+    requires_classification,
 )
 from ditto_application.processes.experiments._prediction_pipeline import (
     build_frozen_prediction_pipeline,
@@ -322,35 +324,6 @@ def _compute_max_lookback(
             (expr.analysis.lookback for expr in compiled.expressions),
             default=REGIME_DEFAULT_LOOKBACK,
         ),
-    )
-
-
-def _financial_dependencies(compiled: CompiledExpressions | None) -> tuple[str, ...]:
-    """Price-only expressions do not acquire unrelated financial datasets."""
-    columns: set[str] = (
-        {
-            field
-            for expression in compiled.expressions
-            for field in expression.analysis.dependencies
-        }
-        if compiled
-        else set()
-    )
-    if "roe" in columns:
-        return ("income_statement", "balance_sheet")
-    return (
-        ("income_statement",)
-        if columns.intersection({"eps", "net_margin", "pe_ratio"})
-        else ()
-    )
-
-
-def _requires_classification(runtime: PublishedStrategyRuntime) -> bool:
-    """Only actual industry consumers require a published classification input."""
-    return "industry_mapping" in runtime.spec.required_datasets or any(
-        getattr(stage, "neutralize_by", None) == "sector_id"
-        or getattr(stage, "sector_column", None) == "sector_id"
-        for stage in runtime.pipeline.stages
     )
 
 
@@ -1078,10 +1051,8 @@ class BacktestRuntimeBuilder:
                 calendar_end=(
                     date.fromisoformat(config.end_date) + timedelta(days=31)
                 ).isoformat(),
-                financial_datasets=_financial_dependencies(
-                    runtime.compiled_expressions
-                ),
-                include_classification=_requires_classification(runtime),
+                financial_datasets=financial_dependencies(runtime.compiled_expressions),
+                include_classification=requires_classification(runtime),
                 ordinary_replay=True,
             )
         )
@@ -1177,12 +1148,12 @@ class BacktestRuntimeBuilder:
         # maturity gate 经 facade 的 allow_experimental_data 生效。
         fundamental_snapshot_fn = (
             historical_provider.financial_snapshot
-            if _financial_dependencies(runtime.compiled_expressions)
+            if financial_dependencies(runtime.compiled_expressions)
             else None
         )
         classification_snapshot_fn = (
             historical_provider.classification_snapshot
-            if _requires_classification(runtime)
+            if requires_classification(runtime)
             else None
         )
         disputed_cash: dict[str, set[tuple[InstrumentId, str]]] = {}
@@ -1319,7 +1290,7 @@ class BacktestRuntimeBuilder:
             execution_facts,
             asset_class=runtime.spec.asset_class,
         )
-        if _requires_classification(runtime):
+        if requires_classification(runtime):
             historical_provider.participation = participation.filter(
                 pl.col("trade_date") >= config.start_date
             ).select(*_PARTICIPATION_EVIDENCE_COLUMNS, "execution_rule")
