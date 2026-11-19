@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ditto · 工作台视觉对照</title>
+<style>
+html { color-scheme: light dark; } body { margin: 0; padding: 16px; }
+
+    #ditto-visual-directions .demo-window h2,
+    #ditto-visual-directions .demo-window h3,
+    #ditto-visual-directions .demo-window p { margin: 0; }
+    #ditto-visual-directions .demo-window h2 { font-size: 22px; line-height: 1.2; }
+    #ditto-visual-directions .demo-window h3 { font-size: 16px; }
+    #ditto-visual-directions .demo-window .journey-picker { margin-bottom: 10px; }
+    #ditto-visual-directions .demo-window .journey-picker p { margin-bottom: 6px; }
+    #ditto-visual-directions .demo-window .journey-window {
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      background: var(--surface);
+      overflow: clip;
+    }
+    #ditto-visual-directions .demo-window .journey-path {
+      border-bottom: 1px solid var(--rule);
+      background: var(--subtle);
+      padding: 8px 16px;
+      color: var(--quiet);
+    }
+    #ditto-visual-directions .demo-window .journey-layout { display: grid; gap: 12px; padding: 16px; }
+    #ditto-visual-directions .demo-window .journey-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    #ditto-visual-directions .demo-window .journey-muted { color: var(--quiet); }
+    #ditto-visual-directions .demo-window .journey-notice {
+      border-left: 3px solid var(--warning);
+      padding: 6px 10px;
+      background: var(--subtle);
+    }
+    #ditto-visual-directions .demo-window .journey-detail {
+      border-left: 2px solid var(--rule);
+      padding-left: 10px;
+      display: grid;
+      gap: 6px;
+    }
+    #ditto-visual-directions .demo-window button,
+    #ditto-visual-directions .demo-window select {
+      font: inherit;
+      padding: 6px 10px;
+      border: 1px solid var(--rule);
+      border-radius: 5px;
+      color: var(--ink);
+      background: var(--surface);
+      min-height: 34px;
+    }
+    #ditto-visual-directions .demo-window select { max-inline-size: 100%; }
+    #ditto-visual-directions .demo-window button[aria-pressed="true"] { background: var(--subtle); border-color: var(--action); }
+    #ditto-visual-directions .demo-window button.journey-main { background: var(--action); color: var(--on-action); border-color: transparent; }
+    #ditto-visual-directions .demo-window table { width: 100%; border-collapse: collapse; }
+    #ditto-visual-directions .demo-window th,
+    #ditto-visual-directions .demo-window td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--rule); }
+    #ditto-visual-directions .demo-window tr[data-current] { background: var(--subtle); }
+    #ditto-visual-directions .demo-window .journey-numeric { white-space: nowrap; text-align: right; }
+    #ditto-visual-directions .demo-window .journey-thumb { width: clamp(42px, 12vw, 92px); }
+    #ditto-visual-directions .demo-window .journey-spark { display: block; width: 100%; height: 22px; }
+    #ditto-visual-directions .demo-window .journey-plot { margin: 0; min-width: 0; max-width: 640px; }
+    #ditto-visual-directions .demo-window .journey-plot svg { display: block; width: 100%; height: clamp(82px, 17vw, 126px); }
+    #ditto-visual-directions .demo-window .journey-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+    #ditto-visual-directions .demo-window .journey-legend span::before {
+      content: "";
+      display: inline-block;
+      width: 16px;
+      margin-inline-end: 5px;
+      border-top: 2px solid var(--action);
+      vertical-align: 0.25em;
+    }
+    #ditto-visual-directions .demo-window .journey-legend span + span::before {
+      border-top: 2px dashed var(--variant-line);
+    }
+    #ditto-visual-directions .demo-window .journey-facts {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 20px;
+      margin: 0;
+    }
+    #ditto-visual-directions .demo-window .journey-facts dt { color: var(--quiet); }
+    #ditto-visual-directions .demo-window .journey-facts dd { margin: 0; font-weight: 600; }
+    #ditto-visual-directions .demo-window [data-readout] { min-height: 1.55em; margin-top: 6px; color: var(--quiet); }
+    @media (pointer: coarse) {
+      #ditto-visual-directions .demo-window button,
+      #ditto-visual-directions .demo-window select { min-height: 44px; }
+      #ditto-visual-directions .demo-window select { font-size: 16px; }
+    }
+
+
+    #ditto-visual-directions {
+      --review-ink: light-dark(#1e2630, #e8eaf0);
+      --review-rule: light-dark(#d4d7dd, #424854);
+      --review-fill: light-dark(#f0f2f5, #292d36);
+      color: var(--review-ink);
+      font: 14px/1.5 "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    #ditto-visual-directions *, #ditto-visual-directions *::before, #ditto-visual-directions *::after { box-sizing: border-box; }
+    #ditto-visual-directions [hidden] { display: none !important; }
+    #ditto-visual-directions .review-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 18px; margin-block-end: 12px; }
+    #ditto-visual-directions .review-head p { margin: 0; }
+    #ditto-visual-directions .review-tools { display: flex; flex-wrap: wrap; gap: 4px; }
+    #ditto-visual-directions .review-tools button { background: transparent; color: inherit; font: inherit; border: 1px solid transparent; border-radius: 5px; min-block-size: 33px; padding: 4px 10px; }
+    #ditto-visual-directions .review-tools button[aria-pressed="true"] { border-color: var(--review-rule); background: var(--review-fill); font-weight: 650; }
+    #ditto-visual-directions .review-pair { display: grid; align-items: start; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #ditto-visual-directions[data-view="graphite"] .review-pair,
+    #ditto-visual-directions[data-view="linen"] .review-pair { grid-template-columns: minmax(0, 1fr); }
+    #ditto-visual-directions .demo-frame { container-type: inline-size; min-width: 0; }
+    #ditto-visual-directions .demo-window { background: var(--surface); color: var(--ink); outline: 1px solid var(--rule); outline-offset: -1px; border-radius: 9px; min-height: 515px; overflow: clip; }
+    #ditto-visual-directions .direction-name { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; margin-block: 5px 8px; padding-inline: 2px; }
+    #ditto-visual-directions .direction-name h2 { font-size: 14px; margin: 0; font-weight: 650; }
+    #ditto-visual-directions .direction-name span { font-size: 12px; }
+    #ditto-visual-directions .graphite {
+      color-scheme: dark;
+      --surface: oklch(0.184 0.011 253);
+      --subtle: oklch(0.232 0.014 253);
+      --chrome: oklch(0.166 0.010 253);
+      --ink: oklch(0.940 0.004 253);
+      --quiet: oklch(0.741 0.011 253);
+      --rule: oklch(0.325 0.008 253);
+      --action: oklch(0.760 0.090 235);
+      --on-action: oklch(0.190 0.020 253);
+      --warning: oklch(0.810 0.110 79);
+      --variant-line: oklch(0.775 0.090 304);
+    }
+    #ditto-visual-directions .linen {
+      color-scheme: light;
+      --surface: oklch(0.985 0.010 86);
+      --subtle: oklch(0.952 0.016 84);
+      --chrome: oklch(0.975 0.013 86);
+      --ink: oklch(0.237 0.019 238);
+      --quiet: oklch(0.453 0.030 237);
+      --rule: oklch(0.842 0.019 83);
+      --action: oklch(0.422 0.098 239);
+      --on-action: oklch(0.995 0.003 90);
+      --warning: oklch(0.460 0.104 50);
+      --variant-line: oklch(0.487 0.102 315);
+    }
+    #ditto-visual-directions .app-top {
+      display: flex; align-items: center; gap: 12px; min-height: 51px; padding-inline: 16px;
+      border-bottom: 1px solid var(--rule); background: var(--chrome);
+    }
+    #ditto-visual-directions .workspace-name { flex: none; font-size: 16px; font-weight: 700; letter-spacing: 0.01em; }
+    #ditto-visual-directions .graphite .workspace-name { color: oklch(0.797 0.055 74); }
+    #ditto-visual-directions .app-context { margin: 0 0 0 auto; color: var(--quiet); font-size: 12px; white-space: nowrap; }
+    #ditto-visual-directions .app-nav { display: flex; gap: 2px; align-items: center; flex: none; white-space: nowrap; }
+    #ditto-visual-directions .app-nav button { background: transparent; color: var(--quiet); border: 0; font: inherit; font-size: 13px; padding: 7px 9px; text-align: start; min-height: 33px; }
+    #ditto-visual-directions .app-nav button:hover { background: var(--subtle); color: var(--ink); }
+    #ditto-visual-directions .graphite .app-nav button { border-radius: 4px; }
+    #ditto-visual-directions .graphite .app-nav button[aria-current="page"] { color: var(--action); background: var(--subtle); box-shadow: inset 0 -2px var(--action); }
+    #ditto-visual-directions .linen .app-nav button[aria-current="page"] { color: var(--action); box-shadow: inset 0 -2px var(--action); font-weight: 700; }
+    #ditto-visual-directions .app-work { min-width: 0; }
+    #ditto-visual-directions .demo-window [data-path] { font-size: 12px; margin: 0; padding: 8px 17px; color: var(--quiet); }
+    #ditto-visual-directions .graphite [data-path] { background: var(--chrome); border-bottom: 1px solid var(--rule); }
+    #ditto-visual-directions .linen [data-path] { padding: 12px 21px 0; }
+    #ditto-visual-directions .demo-window [data-readout] { padding-inline: 17px; margin-block-end: 8px; }
+    #ditto-visual-directions .demo-window h2 { letter-spacing: -0.025em; }
+    #ditto-visual-directions .graphite .journey-layout { padding: 16px; gap: 13px; }
+    #ditto-visual-directions .linen .journey-layout { padding: 15px 21px 20px; gap: 15px; }
+    #ditto-visual-directions .linen .journey-layout > div:first-child h2 { font-size: clamp(21px, 3.1cqi, 32px); margin-block-end: 3px; }
+    #ditto-visual-directions .journey-layout .journey-facts { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+    #ditto-visual-directions .graphite .journey-layout > .journey-facts { background: var(--subtle); padding: 11px 12px; border-radius: 4px; }
+    #ditto-visual-directions .linen .journey-layout > .journey-facts { border-block: 1px solid var(--rule); padding-block: 9px; }
+    #ditto-visual-directions .journey-layout .journey-facts dt { font-size: 12px; }
+    #ditto-visual-directions .journey-layout .journey-facts dd { font-size: 15px; }
+    #ditto-visual-directions .graphite .journey-layout thead { background: var(--subtle); }
+    #ditto-visual-directions .linen .journey-layout thead { color: var(--quiet); }
+    #ditto-visual-directions .demo-window .journey-layout :is(button, select) { min-height: 32px; padding: 4px 8px; font-size: 13px; }
+    #ditto-visual-directions .demo-window .journey-layout :is(button, select):focus-visible,
+    #ditto-visual-directions .app-nav button:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+    #ditto-visual-directions .graphite .journey-notice { border-radius: 3px; }
+    #ditto-visual-directions .linen .journey-notice { background: transparent; border-block: 1px solid var(--rule); border-inline-start: 3px solid var(--warning); }
+    #ditto-visual-directions .demo-window .journey-plot { max-width: none; }
+    #ditto-visual-directions .demo-window .journey-plot figcaption { margin-block-end: 5px; }
+    #ditto-visual-directions .demo-window .journey-plot svg { height: clamp(85px, 19cqi, 156px); }
+    #ditto-visual-directions .plot-window { display: flex; justify-content: space-between; color: var(--quiet); font-size: 12px; padding: 0 2% 5px; }
+    #ditto-visual-directions .review-task-list { display: grid; }
+    #ditto-visual-directions .graphite .review-task-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    #ditto-visual-directions .review-task-list button { display: grid; gap: 2px; text-align: start; }
+    #ditto-visual-directions .review-task-list strong { font-weight: 650; }
+    #ditto-visual-directions .review-task-list span { color: var(--quiet); font-size: 12px; }
+    #ditto-visual-directions .review-task-list button[data-value="system"] span { color: var(--warning); }
+    #ditto-visual-directions .graphite .review-task-list button { padding: 10px; background: var(--subtle); }
+    #ditto-visual-directions .linen .review-task-list button { grid-template-columns: minmax(86px, 0.65fr) 1fr; align-items: baseline; padding: 9px 2px; border: none; border-bottom: 1px solid var(--rule); border-radius: 0; }
+    @container (min-width: 704px) {
+      #ditto-visual-directions .linen [data-page="comparison"] { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; }
+      #ditto-visual-directions .linen [data-page="comparison"] > :not(figure, table) { grid-column: 1 / -1; }
+      #ditto-visual-directions .linen [data-page="comparison"] > table { margin-top: 22px; }
+    }
+    @container (max-width: 510px) {
+      #ditto-visual-directions .app-context { display: none; }
+    }
+    @container (max-width: 410px) {
+      #ditto-visual-directions .app-top { padding-inline: 8px; gap: 5px; }
+      #ditto-visual-directions .workspace-name { font-size: 13px; }
+      #ditto-visual-directions .app-nav { gap: 0; }
+      #ditto-visual-directions .app-nav button { font-size: 11px; padding-inline: 4px; }
+    }
+    @container (max-width: 345px) {
+      #ditto-visual-directions .graphite .review-task-list { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 690px) { #ditto-visual-directions .review-pair { grid-template-columns: minmax(0, 1fr); } }
+    @media (pointer: coarse) {
+      #ditto-visual-directions .demo-window .journey-layout :is(button, select),
+      #ditto-visual-directions .app-nav button,
+      #ditto-visual-directions .review-tools button { min-height: 44px; }
+    }
+
+</style>
+</head>
+<body>
+<div id="ditto-visual-directions">
+  <header class="review-head">
+    <p><strong>工作台视觉对照</strong>　<span>同一任务 · 样例数据</span></p>
+    <div class="review-tools" role="group" aria-label="预览方式">
+      <button type="button" data-action="view" data-value="split" aria-pressed="true">并排</button>
+      <button type="button" data-action="view" data-value="graphite" aria-pressed="false">Graphite</button>
+      <button type="button" data-action="view" data-value="linen" aria-pressed="false">浅色</button>
+    </div>
+  </header>
+  <div class="review-pair">
+    <article class="demo-frame graphite" data-direction="graphite" aria-label="Graphite Studio 演进">
+      <header class="direction-name"><h2>Graphite Studio 演进</h2><span>石墨分区 · 全宽图表</span></header>
+      <div class="demo-window">
+        <header class="app-top">
+          <strong class="workspace-name">Ditto</strong>
+          <nav class="app-nav" data-workspace-nav aria-label="Graphite 主导航"></nav>
+          <p class="app-context">沪深股票 · 日线</p>
+        </header>
+        <section class="app-work" aria-label="当前工作面">
+          <p data-path></p>
+          <div class="journey-layout" data-screen></div>
+          <p data-readout role="status" aria-live="polite"></p>
+        </section>
+      </div>
+    </article>
+    <article class="demo-frame linen" data-direction="linen" aria-label="浅色分析工作台">
+      <header class="direction-name"><h2>浅色分析工作台</h2><span>暖白纸面 · 图表与差值同屏</span></header>
+      <div class="demo-window">
+        <header class="app-top">
+          <strong class="workspace-name">Ditto</strong>
+          <nav class="app-nav" data-workspace-nav aria-label="浅色主导航"></nav>
+          <p class="app-context">沪深股票 · 日线</p>
+        </header>
+        <section class="app-work" aria-label="当前工作面">
+          <p data-path></p>
+          <div class="journey-layout" data-screen></div>
+          <p data-readout role="status" aria-live="polite"></p>
+        </section>
+      </div>
+    </article>
+  </div>
+  <script>
+    (() => {
+      const root = document.getElementById("ditto-visual-directions");
+      const frames = [...root.querySelectorAll("[data-direction]")];
+      const date = "2026-11-18";
+      const run = "收盘质量筛选 · 11-18";
+      const candidates = [
+        { id: "600519", name: "贵州茅台", sector: "食品饮料", score: "0.84", status: "新入选",
+          trend: [100, 99.2, 99.8, 100.4, 101, 100.6, 101.8, 101.6, 102.2, 102.4],
+          reason: "质量分位 93%，成交额通过下限。" },
+        { id: "600036", name: "招商银行", sector: "银行", score: "0.77", status: "连续入选",
+          trend: [100, 100.7, 101.1, 100.4, 99.8, 99.1, 99.6, 98.8, 99.3, 99.2],
+          reason: "质量分位 81%，估值因子通过阈值。" },
+        { id: "601318", name: "中国平安", sector: "非银金融", score: "0.62", status: "连续入选",
+          trend: [100, 99.6, 99.2, 98.8, 99.5, 100.3, 101, 101.6, 101.1, 101.4],
+          reason: "连续观察两天，成交额刚达到筛选下限。" },
+      ];
+      const accounts = {
+        manual: ["Manual", "我的 A 股记录", "实际账本中含一笔外部入金。",
+          [["期初估值", "¥100,000"], ["期末估值", "¥112,450"], ["外部入金", "+¥10,000"], ["账本费用", "¥36"]]],
+        paper: ["Paper", "A 股模拟账户", "11-18 缺少有效估值。",
+          [["模拟成交", "3 笔"], ["模拟费用", "¥28"], ["期末估值", "缺失"]]],
+        model: ["Model", "价值轮动目标", "11-16 尚无目标记录。",
+          [["目标持仓", "12 只"], ["最大单标的目标权重", "18.0%"]]],
+      };
+      const backtests = [
+        [100, 102, 100.5, 94.554, 96.8, 101.5, 105.6, 106.1],
+        [100, 103, 100.2, 94.657, 99.1, 103.6, 107.9, 106.8],
+      ];
+      const workspaces = {
+        today: ["Today", "discovery", "today"],
+        markets: ["Markets", "discovery", "selection", "查看固定筛选结果", "3 只候选 · 1 只新入选"],
+        research: ["Research", "research", "comparison", "继续价值轮动研究", "v3／v4 · 回测比较"],
+        portfolio: ["Portfolio", "portfolio", "review", "打开账户复盘", "11-16—11-18 · 原账户"],
+        system: ["System", "system", "publication", "核查收盘发布", "11-19 发布失败"],
+      };
+
+      const domains = {
+        today: "today", selection: "markets", instrument: "markets", plan: "markets",
+        case: "research", comparison: "research", baseline: "research",
+        review: "portfolio", "account-comparison": "portfolio", publication: "system",
+      };
+
+      function initial(journey) {
+        return {
+          journey, screen: "today", selected: "600036", ascending: false,
+          preview: false, comparison: "matching", evidence: "ready", fromSelection: false,
+          account: "manual", savedPlans: {}, checked: false, message: "",
+        };
+      }
+
+      function transition(state, action, value) {
+        switch (action) {
+          case "workspace": {
+            const [, journey, screen] = workspaces[value];
+            return { ...state, journey, screen, message: "" };
+          }
+          case "navigate": return { ...state, screen: value, message: "" };
+          case "sort": return { ...state, ascending: !state.ascending, message: "已切换分数排序" };
+          case "preview":
+            return {
+              ...state, selected: value, preview: state.selected !== value || !state.preview,
+              message: candidates.find(candidate => candidate.id === value).name + " · " + run,
+            };
+          case "instrument": return { ...state, screen: "instrument", selected: value, message: "沿用筛选观察日 " + date };
+          case "selection-return": return { ...state, screen: "selection", message: "已回到原候选行，沿用原排序" };
+          case "handoff": return { ...state, screen: "case", fromSelection: true, message: "研究用例已带入固定筛选结果" };
+          case "basis": return { ...state, comparison: value, message: value === "matching" ? "两次运行可比" : "费用口径不同，暂停显示差值" };
+          case "read-evidence":
+            return { ...state, evidence: value, message: value === "ready" ? "已读回原比较集合" : "读取中断，已保留所选运行" };
+          case "account": return { ...state, account: value, message: "已切换至 " + accounts[value][1] };
+          case "save-plan":
+            return {
+              ...state, savedPlans: { ...state.savedPlans, [state.account]: true },
+              message: "试走中已保存计划，可返回原复盘",
+            };
+          case "check-publication": return { ...state, checked: true, message: "证据已重读。11-19 发布仍失败。" };
+          default: return state;
+        }
+      }
+
+      const button = (label, action, value = "", main = false) =>
+        `<button type="button" data-action="${action}" data-value="${value}"${main ? ' class="journey-main"' : ""}>${label}</button>`;
+      const actions = (...buttons) => `<div class="journey-row">${buttons.join("")}</div>`;
+      const note = text => `<p class="journey-muted">${text}</p>`;
+      const notice = text => `<p class="journey-notice">${text}</p>`;
+      const title = (label, context) => `<div><h2>${label}</h2>${note(context)}</div>`;
+      const summary = items => `<dl class="journey-facts">${items.map(([label, value]) =>
+        `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
+      const normalizeChange = values => (values.at(-1) / values[0] - 1) * 100;
+      const drawdown = values => Math.min(...values.map((value, index) =>
+        (value / Math.max(...values.slice(0, index + 1)) - 1) * 100));
+      const signed = value => (value > 0 ? "+" : value < 0 ? "−" : "") + Math.abs(value).toFixed(1);
+
+      function plot(series, label, min, max, compact = false) {
+        const y = value => 3 + 38 * (max - value) / (max - min);
+        const guide = `<line x1="2" y1="${y(100)}" x2="98" y2="${y(100)}" stroke="var(--rule)" vector-effect="non-scaling-stroke" />`;
+        const lines = series.map((values, index) => {
+          const points = values.map((value, i) => `${2 + 96 * i / (values.length - 1)},${y(value)}`).join(" ");
+          return `<polyline points="${points}" fill="none" vector-effect="non-scaling-stroke"
+            stroke-width="${compact ? 1.5 : 2}" stroke="${index ? "var(--variant-line)" : "var(--action)"}"
+            ${index ? 'stroke-dasharray="5 3"' : ""} stroke-linejoin="round" />`;
+        });
+        return `<svg class="${compact ? "journey-spark" : ""}" viewBox="0 0 100 44" preserveAspectRatio="none"
+          role="img" aria-label="${label}">${guide}${lines.join("")}</svg>`;
+      }
+
+      function comparisonResults() {
+        const metrics = [
+          ["净收益", ...backtests.map(normalizeChange), true],
+          ["最大回撤", ...backtests.map(drawdown), true],
+          ["换手率", 41, 48, false],
+        ];
+        return `<figure class="journey-plot">
+          <figcaption><strong>累计净值</strong> <span class="journey-muted">· 期初 = 100 · 同尺度 90–110</span></figcaption>
+          ${plot(backtests, "累计净值对比，基线从 100 到 106.1，变体从 100 到 106.8", 90, 110)}
+          <div class="plot-window"><span>01-05</span><span>11-18</span></div>
+          <div class="journey-legend"><span>v3 基线</span><span>v4 变体</span></div>
+        </figure>
+        <table><thead><tr><th scope="col">指标</th><th scope="col" class="journey-numeric">v3</th>
+          <th scope="col" class="journey-numeric">v4</th><th scope="col" class="journey-numeric">差值</th></tr></thead>
+          <tbody>${metrics.map(([label, base, variant, showSign]) => `<tr><th scope="row">${label}</th>
+            <td class="journey-numeric">${showSign ? signed(base) : base}%</td>
+            <td class="journey-numeric">${showSign ? signed(variant) : variant}%</td>
+            <td class="journey-numeric">${signed(variant - base)} pp</td></tr>`).join("")}</tbody></table>`;
+      }
+      let state = initial("discovery");
+
+      function render(focus) {
+        const current = candidates.find(candidate => candidate.id === state.selected);
+        const [kind, account, facts, accountSummary] = accounts[state.account];
+        const saved = state.savedPlans[state.account];
+        const matching = state.comparison === "matching";
+        const loaded = state.evidence === "ready";
+        const order = state.ascending ? [...candidates].reverse() : candidates;
+        const screens = {
+          today: ["Today", () => title("收盘工作台", "最近完整交易日 " + date)
+            + summary([["固定结果", "11-18 收盘"], ["待复核研究", "价值轮动 v3／v4"], ["11-19 数据发布", "未完成"]])
+            + `<div class="review-task-list" aria-label="继续工作">${Object.entries(workspaces).slice(1).map(([key, [, , , label, detail]]) =>
+              button(`<strong>${label}</strong><span>${detail}</span>`, "workspace", key)).join("")}</div>`],
+          selection: ["Today → Markets · 筛选结果", () => title("固定筛选结果", run + " · 观察日 " + date)
+            + (state.journey === "system"
+              ? notice("正在查看 11-18 历史结果。11-19 发布尚未就绪。")
+                + actions(button("返回当前发布状态", "navigate", "publication"))
+              : "")
+            + note("缩略图为近 10 日前复权价格，首日 = 100。")
+            + actions(button(state.ascending ? "综合分 ↑" : "综合分 ↓", "sort"))
+            + `<table><thead><tr><th scope="col">标的</th><th scope="col">综合分／近 10 日</th><th scope="col">快查</th></tr></thead><tbody>
+              ${order.map(candidate => `<tr${state.selected === candidate.id ? ' data-current=""' : ""}>
+                <td>${button(candidate.name + " " + candidate.id, "instrument", candidate.id)}
+                  ${note(candidate.sector + " · " + candidate.status)}</td>
+                <td>${candidate.score}
+                  <div class="journey-thumb">${plot([candidate.trend], candidate.name + "近 10 日前复权走势", 97.5, 103, true)}</div>
+                  <span>${signed(normalizeChange(candidate.trend))}%</span></td>
+                <td>${button(candidate.name + " · 理由", "preview", candidate.id)}</td></tr>`
+                + (state.preview && state.selected === candidate.id ? `<tr><td colspan="3"><div class="journey-detail">
+                  <p>${candidate.reason}</p>${actions(button("打开标的详情", "instrument", candidate.id), button("带入研究", "handoff", "", true))}
+                </div></td></tr>` : "")).join("")}
+              </tbody></table>`
+            + (state.journey === "system" ? "" : actions(button("返回 Today", "navigate", "today")))],
+          instrument: ["Markets · 标的详情", () => title(current.name + " " + current.id, "日线详情 · 观察日 " + date)
+            + note("来自 " + run + " · 前复权")
+            + `<figure class="journey-plot"><figcaption><strong>近 10 日前复权走势</strong>
+                <span class="journey-muted"> · 期初 = 100 · ${signed(normalizeChange(current.trend))}%</span></figcaption>
+                ${plot([current.trend], current.name + "近 10 日前复权走势", 97.5, 103)}</figure>`
+            + `<p>候选理由　${current.reason}</p>`
+            + actions(button("返回原列表行", "selection-return"), button("带入研究", "handoff", "", true))],
+          case: ["Markets → Research · 研究用例", () => title("价值轮动研究", current.name + " " + current.id + " · " + date)
+            + `<p>固定输入　${run} · 沪深 A 股筛选结果</p>`
+            + actions(button("回到原筛选", "selection-return"), button("比较 v3 与 v4", "navigate", "comparison", true))],
+          comparison: ["Research · 回测比较", () => title("价值轮动 · 基线与变体", "样本 2026-01-05 至 2026-11-18 · 基准沪深 300")
+            + (state.fromSelection ? note("研究入口　" + run + " · " + current.name + " · " + date) : "")
+            + `<p>基线 v3（含费用）　/　变体 ${matching ? "v4（含费用）" : "v4-G（未计费用）"}</p>`
+            + (loaded
+              ? matching ? comparisonResults()
+                : notice("不可比 · 两次运行的费用口径不同。独立报告仍可打开，共同比较先暂停。")
+              : notice("本次证据读取失败。已保留当前基线、变体与样本区间。"))
+            + actions(
+              button("查看基线原报告", "navigate", "baseline"),
+              button(matching ? "换成未计费用的变体" : "换回同口径变体", "basis", matching ? "different" : "matching"),
+              loaded ? button("模拟证据读取失败", "read-evidence", "failed") : button("重读同一对结果", "read-evidence", "ready", true),
+            )
+            + actions(state.fromSelection ? button("返回研究用例", "navigate", "case") : button("返回 Today", "navigate", "today"))],
+          baseline: ["Research · 原回测报告", () => title("价值轮动 v3 · 基线报告", "原样读回 · 样本截止 " + date)
+            + `<p>沪深 A 股 · 沪深 300 基准 · 含费用 · 净收益 +6.1%</p>`
+            + actions(button("返回原比较集合", "navigate", "comparison", true))],
+          review: ["Portfolio", () => title("账户复盘", "11-16 至 11-18")
+            + `<div class="journey-row">
+              <select aria-label="切换复盘对象" data-action="account">
+                ${Object.entries(accounts).map(([key, [type, name]]) =>
+                  `<option value="${key}"${state.account === key ? " selected" : ""}>${type} · ${name}</option>`).join("")}
+              </select>
+              ${button("三组合比较", "navigate", "account-comparison")}
+            </div>`
+            + summary(accountSummary)
+            + `<p>${facts}</p>`
+            + (saved ? note("关联次日计划已在试走中保存") : "")
+            + actions(button("带着复盘进入次日计划", "navigate", "plan", true), button("返回 Today", "navigate", "today"))],
+          plan: ["Portfolio → Markets · 次日计划", () => title("次日观察计划", "来自 " + kind + " · " + account + " · 11-18 复盘")
+            + `<p>观察日期 11-19 · 重新核对候选状态与资金流影响。</p>`
+            + (saved ? note("计划已在当前试走中记录") : actions(button("保存样例计划", "save-plan", "", true)))
+            + actions(button("返回同一账户复盘", "navigate", "review"))],
+          "account-comparison": ["Portfolio · 三组合历史比较", () => title("三组合历史比较", "请求区间 11-16 至 11-18")
+            + notice("三方仅 11-17 有共同有效估值，无法计算共同区间收益。各对象的历史仍可单独查阅。")
+            + `<table><thead><tr><th scope="col">对象</th><th scope="col">区间边界</th></tr></thead>
+              <tbody><tr><th scope="row">Model</th><td>11-16 尚无目标</td></tr>
+                <tr><th scope="row">Paper</th><td>11-18 估值缺失</td></tr>
+                <tr><th scope="row">Manual</th><td>估值可读 · 期间含入金</td></tr></tbody></table>`
+            + actions(button("返回账户复盘", "navigate", "review", true))],
+          publication: ["Today → System · 收盘发布", () => title("11-19 股票收盘发布", "最新核查 · 样例回执")
+            + notice("发布失败 · 缺少当日证券状态凭据。受影响的当日研究与建议保持阻断。")
+            + summary([["API 连接", "最近检查通过"], ["11-19 摄取", "证券状态缺回执"],
+              ["11-19 发布", "失败"], ["最后可用发布", "11-18"]])
+            + (state.checked ? note("已重新读取发布证据，当前回执仍为失败。") : "")
+            + actions(button("重新读取发布证据", "check-publication", "", true), button("查看旧筛选结果", "navigate", "selection"))
+            + actions(button("返回受影响任务", "navigate", "today"))],
+        };
+        const [location, content] = screens[state.screen];
+        const html = content();
+        for (const frame of frames) {
+          const panel = frame.querySelector("[data-screen]");
+          frame.querySelector("[data-path]").textContent = location;
+          frame.querySelector("[data-readout]").textContent = state.message;
+          panel.dataset.page = state.screen;
+          panel.innerHTML = html;
+          for (const item of frame.querySelectorAll("[data-workspace-nav] button")) {
+            item.setAttribute("aria-current", item.dataset.value === domains[state.screen] ? "page" : "false");
+          }
+          if (!focus || focus.inNav || frame.dataset.direction !== focus.direction) continue;
+          const same = [...panel.querySelectorAll("button")].find(
+            target => target.dataset.action === focus.action && target.dataset.value === focus.value);
+          const selectedRow = panel.querySelector(`[data-action="preview"][data-value="${state.selected}"]`);
+          const destination = focus.action === "selection-return"
+            ? selectedRow : same || panel.querySelector("select") || panel.querySelector(".journey-main") || panel.querySelector("button");
+          destination?.focus({ preventScroll: true });
+        }
+      }
+
+      function setView(value) {
+        root.dataset.view = value;
+        for (const frame of frames) frame.hidden = value !== "split" && frame.dataset.direction !== value;
+        for (const control of root.querySelectorAll('[data-action="view"]')) {
+          control.setAttribute("aria-pressed", String(control.dataset.value === value));
+        }
+      }
+
+      for (const nav of root.querySelectorAll("[data-workspace-nav]")) {
+        nav.innerHTML = Object.entries(workspaces).map(([key, [label]]) =>
+          button(label, "workspace", key)).join("");
+      }
+
+      root.addEventListener("click", event => {
+        const trigger = event.target.closest("button[data-action]");
+        if (!trigger) return;
+        const { action, value } = trigger.dataset;
+        if (action === "view") {
+          setView(value);
+          return;
+        }
+        state = transition(state, action, value);
+        const frame = trigger.closest("[data-direction]");
+        render({ action, value, direction: frame?.dataset.direction, inNav: Boolean(trigger.closest("[data-workspace-nav]")) });
+      });
+      root.addEventListener("change", event => {
+        const control = event.target.closest('select[data-action="account"]');
+        if (!control) return;
+        state = transition(state, "account", control.value);
+        render({ action: "account", value: control.value, direction: control.closest("[data-direction]").dataset.direction });
+      });
+      setView("split");
+      render();
+    })();
+  </script>
+</div>
+</body>
+</html>
