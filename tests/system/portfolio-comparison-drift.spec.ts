@@ -40,7 +40,10 @@ test.describe.serial("portfolio comparison drift matrix over the live fixture", 
 
 		// PIT 语义在图上可见：单一 as_of、同 valuation snapshot
 		await expect(page.getByTestId("drift-as-of")).toContainText(`AS OF ${comparison.as_of} · 同快照对比`);
-		await expect(chart).toContainText(comparison.valuation_snapshot_id);
+		const snapshot = chart.getByRole("button", { name: /^portfolio-valuation:sha256:[a-f0-9]{12}…[a-f0-9]{8}$/ });
+		await snapshot.click();
+		await expect(chart.getByText(comparison.valuation_snapshot_id, { exact: true })).toBeVisible();
+		await snapshot.click();
 
 		// 行 = 三组合标的并集（600519/510300）+ 现金；列 = 三组两两对比
 		for (const rowKey of ["instrument-600519", "instrument-510300", "cash"]) {
