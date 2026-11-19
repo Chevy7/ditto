@@ -84,6 +84,7 @@ it("reopens 2014 scope with real 2026 receipt and recovers once after a lost res
 	expect(screen.queryByText(/实际入库 2026-10-12/)).not.toBeInTheDocument();
 	await user.click(screen.getByText("供应商回执 1 条"));
 	expect(await screen.findByText(/实际入库 2026-10-12/)).toBeVisible();
+	await user.click(screen.getByText("冻结证券 1 只"));
 	expect(screen.getByText(/510300.SH/)).toBeVisible();
 	await user.click(screen.getByRole("button", { name: "补证后沿原配置新建运行" }));
 	await screen.findByText(/再次点击将核对同一次恢复/);
@@ -232,7 +233,8 @@ it("shows an old request without optional scope evidence as unrecorded", async (
 	render(<BacktestRequestPanel run={run} />, { wrapper });
 	await screen.findByText(/旧请求未记录用途.*未记录冻结预检/);
 	expect(screen.getByText(/请求区间 未记录 → 未记录.*初始资金 未记录/)).toBeVisible();
-	expect(screen.getByText(/证券池 未记录.*冻结证券 尚未解析/)).toBeVisible();
+	expect(screen.getByText("证券池 未记录")).toBeVisible();
+	expect(screen.getByText("冻结证券尚未解析。")).toBeVisible();
 	expect(screen.getByText("尚无已保存的冻结来源。")).toBeVisible();
 	expect(screen.queryByText(/载荷校验通过/)).not.toBeInTheDocument();
 });

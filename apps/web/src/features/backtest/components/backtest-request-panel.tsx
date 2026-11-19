@@ -108,17 +108,22 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 							请求区间 {request.startDate ?? "未记录"} → {request.endDate ?? "未记录"} · 初始资金{" "}
 							{request.initialCash?.toLocaleString("zh-CN") ?? "未记录"} 元（CNY）
 						</p>
-						<p>
-							证券池 {request.universe || "未记录"} · 冻结证券 {request.members.join("、") || "尚未解析"}
-						</p>
+						<p>证券池 {request.universe || "未记录"}</p>
+						{request.members.length ? (
+							<details>
+								<summary className="cursor-pointer">
+									冻结证券 {request.members.length.toLocaleString("zh-CN")} 只
+								</summary>
+								<p className="mt-1">{request.members.join("、")}</p>
+							</details>
+						) : (
+							<p>冻结证券尚未解析。</p>
+						)}
 						{request.dataVersionId ? (
 							<p title={request.dataVersionId}>数据版本 {request.dataVersionId.slice(0, 12)}</p>
 						) : null}
 						{request.frozenAt ? <p>本次冻结时刻 {request.frozenAt}（含时区）</p> : null}
 						{request.reason || run.errorMessage ? <p role="alert">{request.reason || run.errorMessage}</p> : null}
-						{request.limitations.map((text) => (
-							<p key={text}>{text}</p>
-						))}
 						{summary?.rows ? (
 							<div className="space-y-2">
 								<p>
@@ -235,6 +240,9 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 						) : (
 							<p>尚无已保存的逐日参与记录。</p>
 						)}
+						{request.limitations.map((text) => (
+							<p key={text}>{text}</p>
+						))}
 
 						{request.issuerNotices.length ? (
 							<ul className="space-y-2">
