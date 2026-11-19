@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status";
+import { IdentityText } from "@/components/ui/identity-text";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import type { TechnicalAnalysisDirection, TechnicalAnalysisIndicator } from "../api/technical-analysis";
@@ -18,11 +19,6 @@ const DIRECTION_LABEL: Record<Direction, string> = {
 	neutral: "中性",
 	unknown: "未知",
 };
-
-function shortIdentity(value: string): string {
-	const digest = value.split(":sha256:").at(-1);
-	return digest ? `${value.split(":sha256:")[0]} · ${digest.slice(0, 12)}` : value;
-}
 
 function DirectionMark({ value }: { readonly value: Direction }) {
 	const glyph = value === "bullish" ? "↗" : value === "bearish" ? "↘" : "→";
@@ -131,7 +127,7 @@ export function InstrumentTechnicalView({
 									<StatusBadge label={snapshot.status.toUpperCase()} size="sm" variant={statusVariant} />
 								</div>
 								<p className="mt-1 font-mono text-[11px] text-(--color-foreground-tertiary)">
-									{shortIdentity(snapshot.snapshot_id)}
+									<IdentityText value={snapshot.snapshot_id} />
 								</p>
 							</div>
 							<p className="max-w-md text-right text-[11px] leading-5 text-(--color-foreground-tertiary)">
@@ -265,7 +261,7 @@ export function InstrumentTechnicalView({
 
 				<aside className="min-w-0 space-y-3" data-info-level="l2" data-info-unit="technical-inspector">
 					<Panel>
-						<PanelHeader title="Selection Inspector" subtitle={shortIdentity(selection.data.run_id)} />
+						<PanelHeader title="Selection Inspector" actions={<IdentityText value={selection.data.run_id} />} />
 						<PanelBody className="space-y-4 p-4">
 							{candidate ? (
 								<>

@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { IdentityText } from "@/components/ui/identity-text";
 import {
 	type ComparisonLegKind,
 	type HistoryComparison,
@@ -830,7 +831,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 				>
 					{pinnedPaper !== null && (
 						<span className="flex items-center gap-1 rounded-full bg-(--color-surface-strip) px-2 py-0.5">
-							Paper 钉住 {pinnedPaper.event_count}@{pinnedPaper.ledger_hash}
+							Paper 钉住 {pinnedPaper.event_count}@<IdentityText value={pinnedPaper.ledger_hash} />
 							<button
 								type="button"
 								aria-label="解除 Paper 账本钉住"
@@ -844,7 +845,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 					)}
 					{pinnedManual !== null && (
 						<span className="flex items-center gap-1 rounded-full bg-(--color-surface-strip) px-2 py-0.5">
-							Manual 钉住 {pinnedManual.event_count}@{pinnedManual.ledger_hash}
+							Manual 钉住 {pinnedManual.event_count}@<IdentityText value={pinnedManual.ledger_hash} />
 							<button
 								type="button"
 								aria-label="解除 Manual 账本钉住"
@@ -886,8 +887,8 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 						</span>
 					</div>
 					<p className="break-all font-data text-xs text-(--color-foreground-tertiary)">
-						{comparison.data_limitations.join("；")} · {comparison.result_id} · {comparison.method} ·{" "}
-						{comparison.valuation_policy_version} · {comparison.comparison_policy_version}
+						{comparison.data_limitations.join("；")} · <IdentityText value={comparison.result_id} /> ·{" "}
+						{comparison.method} · {comparison.valuation_policy_version} · {comparison.comparison_policy_version}
 					</p>
 					{comparison.status === "incomparable" && (
 						<p className="text-xs text-(--color-foreground-secondary)">
@@ -1094,13 +1095,19 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 								>
 									<p className={`text-[11px] font-semibold ${LEG_TEXT_CLASSES[leg.kind]}`}>{LEG_LABELS[leg.kind]}</p>
 									<p className="mt-1 break-all font-data text-[11px] text-(--color-foreground-tertiary)">
-										{leg.result_id}
+										<IdentityText value={leg.result_id} />
 									</p>
 									<p className="mt-1 break-all text-[11px] text-(--color-foreground-secondary)">
 										{leg.point_count} 点 · 缺口 {leg.gap_count} · 分段 {leg.segment_count}
-										{leg.ledger_revision !== null
-											? ` · 账本 ${leg.ledger_revision.event_count}@${leg.ledger_revision.ledger_hash}`
-											: ""}
+										{leg.ledger_revision !== null ? (
+											<>
+												{" "}
+												· 账本 {leg.ledger_revision.event_count}@
+												<IdentityText value={leg.ledger_revision.ledger_hash} />
+											</>
+										) : (
+											""
+										)}
 										{leg.target_count !== null ? ` · 目标 ${leg.target_count}` : ""}
 									</p>
 									<p className="text-[11px] text-(--color-foreground-tertiary)">

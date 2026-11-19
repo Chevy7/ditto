@@ -1,4 +1,5 @@
 import { StatusBadge } from "@/components/status";
+import { IdentityText } from "@/components/ui/identity-text";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
 import type {
 	DailyDecisionAction,
@@ -185,7 +186,7 @@ function EvidencePanel({ report }: { readonly report: DailyDecisionV2Response })
 											<code className="font-data text-(--color-foreground-secondary)">{dataset.status}</code>
 										</div>
 										<p className="break-all font-data text-(--color-foreground-tertiary)">
-											{valueOrDash(dataset.snapshot_id)}
+											<IdentityText value={valueOrDash(dataset.snapshot_id)} />
 										</p>
 										{dataset.reason && <p className="text-(--color-risk-warning-fg)">{dataset.reason}</p>}
 									</li>
@@ -199,11 +200,17 @@ function EvidencePanel({ report }: { readonly report: DailyDecisionV2Response })
 							<dt>outcome</dt>
 							<dd className="font-data">{report.run_package.outcome}</dd>
 							<dt>batch</dt>
-							<dd className="break-all font-data">{valueOrDash(report.run_package.batch_key)}</dd>
+							<dd className="break-all font-data">
+								<IdentityText value={valueOrDash(report.run_package.batch_key)} />
+							</dd>
 							<dt>artifact</dt>
-							<dd className="break-all font-data">{valueOrDash(report.run_package.artifact_id)}</dd>
+							<dd className="break-all font-data">
+								<IdentityText value={valueOrDash(report.run_package.artifact_id)} />
+							</dd>
 							<dt>checksum</dt>
-							<dd className="break-all font-data">{valueOrDash(report.run_package.checksum)}</dd>
+							<dd className="break-all font-data">
+								<IdentityText value={valueOrDash(report.run_package.checksum)} />
+							</dd>
 							<dt>校验</dt>
 							<dd>{report.run_package.checksum_valid ? "通过" : "失败"}</dd>
 							<dt>风险证据</dt>
@@ -363,7 +370,7 @@ function ExecutionReview({ report }: { readonly report: DailyDecisionV2Response 
 						<div>
 							<p className="text-(--color-foreground-tertiary)">Package checksum</p>
 							<code className="mt-1 block break-all font-data text-(--color-foreground)">
-								{valueOrDash(report.run_package.checksum)}
+								<IdentityText value={valueOrDash(report.run_package.checksum)} />
 							</code>
 						</div>
 						<div>

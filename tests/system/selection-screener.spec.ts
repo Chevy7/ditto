@@ -76,7 +76,7 @@ test.describe.serial("visual conditions and factor weights produce saved fixed r
 		// 保存反馈区分可重跑条件（spec）与固定结果（run）两种身份。
 		const feedback = page.getByRole("status").filter({ hasText: "已保存固定 SelectionRun" });
 		await expect(feedback).toContainText(`可重跑条件 ${SPEC_ID}:1`);
-		const runHash = (await feedback.textContent())?.match(/SelectionRun ([0-9a-f]{12})/)?.[1];
+		const runHash = (await feedback.textContent())?.match(/SelectionRun selection-run:sha256:([0-9a-f]{12})…/)?.[1];
 		expect(runHash).toBeTruthy();
 
 		// 候选与贡献：A 第一、B 第二（截面秩即贡献值）。

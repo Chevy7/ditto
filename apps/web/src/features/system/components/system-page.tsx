@@ -3,6 +3,7 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import { OpsConsoleLayout, Panel, PanelBody, PanelHeader, StatusBar } from "@/features/shell";
 import type { SystemSourceHealthSummary } from "../api/system-overview";
 import { useSystemOverview } from "../hooks/use-system-overview";
@@ -12,10 +13,6 @@ const ASSET_VISIBLE_LIMIT = 8;
 
 function today(): string {
 	return new Date().toISOString().slice(0, 10);
-}
-
-function compactHash(value: string): string {
-	return value.length > 14 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value;
 }
 
 function formatTimestamp(value: string): string {
@@ -280,11 +277,8 @@ export function SystemPage() {
 															<td className="px-3 py-2 font-data tabular-nums text-(--color-foreground-secondary)">
 																{asset.rowCount?.toLocaleString() ?? "—"}
 															</td>
-															<td
-																className="px-3 py-2 font-data text-(--color-foreground-tertiary)"
-																title={asset.schemaHash}
-															>
-																{compactHash(asset.schemaHash)}
+															<td className="px-3 py-2 font-data text-(--color-foreground-tertiary)">
+																<IdentityText value={asset.schemaHash} />
 															</td>
 														</tr>
 													))}

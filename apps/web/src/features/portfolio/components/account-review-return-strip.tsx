@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { IdentityText } from "@/components/ui/identity-text";
 import { fetchAccountReview } from "../api/account-reviews";
 
 /**
@@ -61,7 +62,14 @@ export function AccountReviewReturnStrip({ reviewId }: { readonly reviewId: stri
 				</a>
 			</div>
 			{data && (
-				<p className="mt-1 break-all font-mono text-(--color-foreground-tertiary)">{data.evidenceIds.join(" · ")}</p>
+				<p className="mt-1 break-all font-mono text-(--color-foreground-tertiary)">
+					{data.evidenceIds.map((id, index) => (
+						<span key={id}>
+							{index > 0 && " · "}
+							<IdentityText value={id} />
+						</span>
+					))}
+				</p>
 			)}
 		</div>
 	);

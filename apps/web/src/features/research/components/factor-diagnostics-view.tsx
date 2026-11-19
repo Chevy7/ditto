@@ -1,6 +1,7 @@
 import { ApiError } from "@/api/errors";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ContextSection } from "@/components/domain/context-section";
+import { IdentityText } from "@/components/ui/identity-text";
 import type { FactorDiagnosticsScope } from "../api/factor-diagnostics";
 import { useFactorDiagnostics } from "../hooks/use-factor-detail";
 import { FactorEvaluationWorkbench } from "./factor-evaluation-workbench";
@@ -19,7 +20,9 @@ function EvidenceRow({ label, value }: { readonly label: string; readonly value:
 	return (
 		<div className="grid gap-1 py-1 text-xs sm:grid-cols-[9rem_1fr]">
 			<dt className="text-(--color-foreground-tertiary)">{label}</dt>
-			<dd className="font-data break-all text-(--color-foreground-secondary)">{value}</dd>
+			<dd className="font-data break-all text-(--color-foreground-secondary)">
+				<IdentityText value={value} />
+			</dd>
 		</div>
 	);
 }

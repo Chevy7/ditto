@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { IdentityText } from "@/components/ui/identity-text";
 import {
 	type AccountPeriodReviewSummary,
 	fetchAccountReview,
@@ -94,7 +95,7 @@ function EvidenceIdentityList({ evidenceIds }: { readonly evidenceIds: readonly 
 		<ul data-testid="review-evidence-list" className="grid gap-1">
 			{evidenceIds.map((evidenceId) => (
 				<li key={evidenceId} className="break-all font-mono text-xs text-(--color-foreground-secondary)">
-					{evidenceId}
+					<IdentityText value={evidenceId} />
 				</li>
 			))}
 		</ul>

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { LineChart } from "@/components/chart/line-chart";
+import { IdentityText } from "@/components/ui/identity-text";
 import type { SparklinePoint } from "@/types";
 import type { ManualAccountHistory, ManualHistoryQueryIdentity, ManualLedgerRevision } from "../api/manual-accounts";
 import { AccountComparisonEntry, type ComparisonFocusKind } from "./account-comparison-entry";
@@ -292,9 +293,10 @@ export function AccountHistoryResult({
 	return (
 		<div className="grid gap-4 border-t border-(--color-border-subtle) px-4 py-4">
 			<p className="break-all font-data text-xs text-(--color-foreground-tertiary)">
-				{history.result_id} · {history.method} · {history.valuation_policy_version}
+				<IdentityText value={history.result_id} /> · {history.method} · {history.valuation_policy_version}
 				<br />
-				规范数据版本：{history.data_version_ids.join("、")}
+				规范数据版本：
+				<IdentityText value={history.data_version_ids.join("、")} />
 				{history.data_limitations.length > 0 && <span> · {history.data_limitations.join("；")}</span>}
 			</p>
 			{reviewHref && (

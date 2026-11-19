@@ -3,6 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ShellHeaderExtension } from "@/features/shell";
+import { shortIdentity } from "@/lib/short-identity";
 import { cn } from "@/lib/utils";
 import {
 	useAgentApproval,
@@ -511,7 +512,7 @@ function EvidenceSpine({
 								variant="link"
 								onClick={() => onInspect({ kind: "evidence", value: ref })}
 							>
-								{ref}
+								{shortIdentity(ref)}
 							</Button>
 						))}
 					</SpineNode>
@@ -519,7 +520,7 @@ function EvidenceSpine({
 				{run.evidenceRefs.map((ref) => (
 					<SpineNode key={ref} label="Evidence citation">
 						<Button type="button" variant="link" size="xs" onClick={() => onInspect({ kind: "evidence", value: ref })}>
-							{ref}
+							{shortIdentity(ref)}
 						</Button>
 						<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 							cutoff / snapshot 仅在 projection 提供时显示；当前不推断。
@@ -541,7 +542,7 @@ function EvidenceSpine({
 				{run.artifactRefs.map((ref) => (
 					<SpineNode key={ref} label="Artifact">
 						<Button type="button" variant="link" size="xs" onClick={() => onInspect({ kind: "artifact", value: ref })}>
-							{ref}
+							{shortIdentity(ref)}
 						</Button>
 					</SpineNode>
 				))}
@@ -760,7 +761,7 @@ function CampaignDetail({
 							size="sm"
 							onClick={() => onInspect({ kind: "evidence", value: ref })}
 						>
-							Evidence · {ref}
+							Evidence · {shortIdentity(ref)}
 						</Button>
 					))}
 					{campaign.artifactRefs.map((ref) => (
@@ -771,7 +772,7 @@ function CampaignDetail({
 							size="sm"
 							onClick={() => onInspect({ kind: "artifact", value: ref })}
 						>
-							Artifact · {ref}
+							Artifact · {shortIdentity(ref)}
 						</Button>
 					))}
 					{campaign.guardrail && (

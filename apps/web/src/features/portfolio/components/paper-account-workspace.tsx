@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import {
 	createPaperAccount,
 	createPaperSession,
@@ -93,10 +95,6 @@ function formatMoney(value: string | number): string {
 	const parsed = Number(value);
 	if (!Number.isFinite(parsed)) return String(value);
 	return new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(parsed);
-}
-
-function compactHash(value: string): string {
-	return value.length > 30 ? `${value.slice(0, 18)}…${value.slice(-10)}` : value;
 }
 
 type OnboardingProps = {
@@ -687,7 +685,7 @@ function Metric({
 }: {
 	readonly label: string;
 	readonly value: string;
-	readonly detail?: string;
+	readonly detail?: ReactNode;
 }) {
 	return (
 		<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-panel-base) px-3 py-2.5">
@@ -716,7 +714,7 @@ function SessionHealth({
 			<Metric
 				label="日终对账"
 				value={reconciliation ? (reconciliation.balanced ? "日终已平衡" : "日终不平衡") : "尚未执行"}
-				detail={reconciliation?.checksum ? compactHash(reconciliation.checksum) : "需要显式运行"}
+				detail={reconciliation?.checksum ? <IdentityText value={reconciliation.checksum} /> : "需要显式运行"}
 			/>
 			<Metric label="策略" value={data.session.strategy_id} detail={data.session.session_id} />
 			{/* 会话健康只呈现如实的策略身份与运行状态，不声称任何未验证的资格（票 774）。
@@ -1136,11 +1134,18 @@ function SignalSuggestionPanel({
 						<div className="grid min-w-0 gap-2">
 							<p className="break-words text-xs text-(--color-foreground-secondary)">
 								{data.strategy_id} v{data.version} · 信号日 {data.signal_date}
-								{data.package_checksum ? ` · 包 ${compactHash(data.package_checksum)}` : ""}
+								{data.package_checksum ? (
+									<>
+										{" "}
+										· 包 <IdentityText value={data.package_checksum} />
+									</>
+								) : (
+									""
+								)}
 							</p>
 							{data.package_artifact_id ? (
 								<p className="break-all font-data text-xs leading-4 text-(--color-foreground-tertiary)">
-									{data.package_artifact_id}
+									<IdentityText value={data.package_artifact_id} />
 								</p>
 							) : null}
 							{data.reason === "ok" ? (
@@ -1185,7 +1190,7 @@ function SignalSuggestionPanel({
 														title={row.intent_id}
 														className="min-w-0 max-w-full truncate font-data text-xs text-(--color-foreground-tertiary)"
 													>
-														{row.intent_id}
+														<IdentityText value={row.intent_id} />
 													</span>
 													<Button
 														type="button"
@@ -1710,7 +1715,7 @@ export function PaperAccountWorkspace({
 								<Metric label="累计成本" value={formatMoney(ledger.snapshot.total_fees)} />
 							</div>
 							<p className="mt-3 break-all font-data text-[9px] text-(--color-foreground-tertiary)">
-								{ledger.snapshot.ledger_hash}
+								<IdentityText value={ledger.snapshot.ledger_hash} />
 							</p>
 						</section>
 					</div>

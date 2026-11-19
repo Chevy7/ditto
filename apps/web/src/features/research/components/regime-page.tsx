@@ -4,6 +4,7 @@ import { ApiError } from "@/api/errors";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { AnalyticalLayout } from "@/features/shell";
 import type { RegimeDiagnostics, RegimeDiagnosticsScope } from "../api/regime-diagnostics";
@@ -17,10 +18,6 @@ function typedError(error: Error): string {
 	return error instanceof ApiError
 		? `${error.status} ${error.errorCode ?? "REGIME_DIAGNOSTICS_ERROR"}: ${error.message}`
 		: error.message;
-}
-
-function compactIdentity(value: string): string {
-	return value.length > 24 ? `${value.slice(0, 12)}…${value.slice(-8)}` : value;
 }
 
 function ScopeField({
@@ -279,7 +276,7 @@ function EvidenceRow({
 				title={value}
 				className={`mt-1 break-all text-xs text-(--color-foreground-secondary) ${mono ? "font-data" : ""}`}
 			>
-				{value}
+				<IdentityText value={value} />
 			</dd>
 		</div>
 	);
@@ -310,11 +307,7 @@ function RegimeEvidenceRail({
 				</p>
 				<dl className="mt-3">
 					<EvidenceRow label="Snapshot" value={scope?.snapshotId ?? "未绑定"} mono />
-					<EvidenceRow
-						label="Manifest SHA-256"
-						value={scope ? compactIdentity(scope.snapshotManifestHash) : "未绑定"}
-						mono
-					/>
+					<EvidenceRow label="Manifest SHA-256" value={scope?.snapshotManifestHash ?? "未绑定"} mono />
 					<EvidenceRow label="Date scope" value={scope ? `${scope.startDate} → ${scope.endDate}` : "未绑定"} mono />
 					<EvidenceRow label="Knowledge cutoff" value={scope?.knowledgeCutoff ?? "未绑定"} mono />
 					<EvidenceRow label="Bars input" value={diagnostics?.barsInputId ?? "未核验"} mono />

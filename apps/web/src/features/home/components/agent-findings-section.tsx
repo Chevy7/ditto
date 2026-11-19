@@ -1,5 +1,6 @@
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import { useAgentCapability, useAgentRuns, useCreateAgentRun } from "@/features/agent";
 import { DittoErrorBoundary } from "@/lib/error-boundary";
 import { type LoadMarketContext, useAgentFindings, useMarketPulseMetrics } from "../hooks";
@@ -120,7 +121,7 @@ export function AgentFindingsSection({
 									</div>
 									{agentRun.evidenceRefs.map((reference) => (
 										<p key={reference} className="break-all font-mono text-xs text-(--color-foreground-tertiary)">
-											{reference}
+											<IdentityText value={reference} />
 										</p>
 									))}
 								</div>

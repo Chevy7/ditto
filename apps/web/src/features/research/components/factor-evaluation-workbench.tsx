@@ -3,6 +3,8 @@ import { type FormEvent, useMemo, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { ChartCockpit, type CockpitSeriesSpec } from "@/components/chart";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
+import { IdentityText } from "@/components/ui/identity-text";
+import { shortIdentity } from "@/lib/short-identity";
 import type { FactorDiagnosticsScope } from "../api/factor-diagnostics";
 import {
 	type FactorEvaluationRunCreateRequest,
@@ -34,10 +36,6 @@ const FORM_INPUT_CLASS =
 	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1.5 font-data text-(--color-foreground)";
 
 const RUN_SOURCE_NOTE = "已保存评价运行工件（读取不重算前向收益）";
-
-function shortRunId(runId: string): string {
-	return runId.slice(-12);
-}
 
 function formatApiError(error: Error): string {
 	return error instanceof ApiError
@@ -309,8 +307,8 @@ function FactorRunCompareSection({
 										data-run-id={row.runId}
 										className="border-b border-(--color-border-subtle) last:border-b-0"
 									>
-										<td className="max-w-40 truncate px-2 py-2 font-data text-(--color-foreground)">
-											{shortRunId(row.runId)}
+										<td className="max-w-40 px-2 py-2 font-data text-(--color-foreground)">
+											<IdentityText value={row.runId} />
 										</td>
 										<td className="px-2 py-2 font-data text-(--color-foreground-secondary)">{row.period}</td>
 										<td className="px-2 py-2 font-data text-(--color-foreground-secondary)">
@@ -387,8 +385,8 @@ function CaliberTable({ partition }: { readonly partition: RunComparabilityParti
 								data-run-id={fact.runId}
 								className="border-b border-(--color-border-subtle) last:border-b-0"
 							>
-								<td className="max-w-40 truncate px-2 py-1.5 font-data text-(--color-foreground)">
-									{shortRunId(fact.runId)}
+								<td className="max-w-40 px-2 py-1.5 font-data text-(--color-foreground)">
+									<IdentityText value={fact.runId} />
 								</td>
 								{RUN_CALIBER_AXES.map((axis) => (
 									<td
@@ -414,7 +412,10 @@ function CaliberTable({ partition }: { readonly partition: RunComparabilityParti
 				>
 					{partition.excluded.map((item) => (
 						<li key={item.runId} data-run-id={item.runId}>
-							<span className="font-data">{shortRunId(item.runId)}</span> 不并入比较：
+							<span className="font-data">
+								<IdentityText value={item.runId} />
+							</span>{" "}
+							不并入比较：
 							{item.reasons.join("；")}
 						</li>
 					))}
@@ -440,8 +441,8 @@ function IcOverlay({
 		const dates = detail?.series.dates ?? [];
 		const ic = detail?.series.ic ?? [];
 		return {
-			id: `ic-${shortRunId(runId)}`,
-			label: `IC ${shortRunId(runId)}`,
+			id: `ic-${runId}`,
+			label: `IC ${shortIdentity(runId)}`,
 			bars: dates.map((tradeDate, position) => ({
 				time: Date.parse(`${tradeDate}T00:00:00Z`) / 1000,
 				close: ic[position] ?? null,
@@ -587,14 +588,14 @@ export function FactorEvaluationWorkbench({
 										<td className="px-2 py-1.5">
 											<input
 												type="checkbox"
-												aria-label={`选择运行 ${shortRunId(run.runId)} 进入比较`}
+												aria-label={`选择运行 ${shortIdentity(run.runId)} 进入比较`}
 												checked={compareIds.includes(run.runId)}
 												onChange={() => toggleCompare(run.runId)}
 												onClick={(event) => event.stopPropagation()}
 											/>
 										</td>
-										<td className="max-w-44 truncate px-2 py-1.5 font-data text-(--color-foreground)">
-											{shortRunId(run.runId)}
+										<td className="max-w-44 px-2 py-1.5 font-data text-(--color-foreground)">
+											<IdentityText value={run.runId} />
 										</td>
 										<td className="px-2 py-1.5 font-data text-(--color-foreground-secondary)">
 											{run.periodStart} → {run.periodEnd}
@@ -603,9 +604,9 @@ export function FactorEvaluationWorkbench({
 											{run.holdingPeriod}日/{run.nQuantiles}组
 										</td>
 										<td className="px-2 py-1.5 font-data text-(--color-foreground-tertiary)">
-											{run.universe} · {run.catalogSnapshotId}
-											<span className="block font-data" title={run.inputIdentity.dataVersionId}>
-												数据版本 {run.inputIdentity.dataVersionId.slice(0, 12)}
+											{run.universe} · <IdentityText value={run.catalogSnapshotId} />
+											<span className="block font-data">
+												数据版本 <IdentityText value={run.inputIdentity.dataVersionId} />
 											</span>
 											<span className="block">{run.inputIdentity.dataLimitations.join("；") || "无额外数据限制"}</span>
 										</td>

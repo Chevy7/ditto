@@ -14,6 +14,7 @@ const CURRENT_MARKET_CONTEXT_SCOPE = {
 	publicationCutoff: "2026-08-31T09:00:00Z",
 	sourceSnapshotIds: ["snapshot-stock", "snapshot-index"],
 } as const;
+const EVIDENCE_REF = `snapshot-set:sha256:${"a".repeat(56)}12345678`;
 
 function loadMarketContext() {
 	return fetchMarketContext(CURRENT_MARKET_CONTEXT_SCOPE);
@@ -36,7 +37,7 @@ function run(status: "queued" | "completed") {
 		},
 		created_at: "2026-08-31T09:00:00Z",
 		event_cursor: status === "completed" ? 4 : 1,
-		evidence_refs: status === "completed" ? ["evidence://market-context/exact"] : [],
+		evidence_refs: status === "completed" ? [EVIDENCE_REF] : [],
 		execution_plan: null,
 		failure_code: null,
 		finished_at: status === "completed" ? "2026-08-31T09:00:03Z" : null,
@@ -64,7 +65,7 @@ function run(status: "queued" | "completed") {
 							arguments_hash: "d".repeat(64),
 							artifact_refs: ["certification://stock_daily/report-1"],
 							call_id: "call-market-1",
-							evidence_refs: ["evidence://market-context/exact"],
+							evidence_refs: [EVIDENCE_REF],
 							result_hash: "e".repeat(64),
 							tool_name: "market_context_evidence",
 						},
@@ -106,7 +107,18 @@ describe("Today MarketContext Agent Brief", () => {
 
 		await user.click(await screen.findByRole("button", { name: "生成 MarketContext Agent Brief" }));
 		await expect(screen.findByText(/风险偏好偏强/)).resolves.toBeInTheDocument();
-		expect(screen.getByText("evidence://market-context/exact")).toBeInTheDocument();
+		const identity = screen.getByRole("button", { name: "snapshot-set:sha256:aaaaaaaaaaaa…12345678" });
+		expect(screen.queryByText(EVIDENCE_REF)).not.toBeInTheDocument();
+		identity.focus();
+		await user.keyboard("{Enter}");
+		expect(screen.getByText(EVIDENCE_REF)).toBeVisible();
+		await user.tab();
+		expect(screen.getByRole("button", { name: "复制完整标识" })).toHaveFocus();
+		await user.keyboard("{Enter}");
+		expect(await navigator.clipboard.readText()).toBe(EVIDENCE_REF);
+		identity.focus();
+		await user.keyboard("{Enter}");
+		expect(screen.queryByText(EVIDENCE_REF)).not.toBeInTheDocument();
 		expect(screen.getByText("market_context_evidence")).toBeInTheDocument();
 		await waitFor(() => {
 			expect(createBody).toMatchObject({

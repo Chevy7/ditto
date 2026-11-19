@@ -1,4 +1,5 @@
 import { ApiError } from "@/api/errors";
+import { IdentityText } from "@/components/ui/identity-text";
 import { ContextActions } from "@/providers";
 import type { CandidateEvidenceResourceKind } from "../api/candidate-evidence";
 import { useCandidateEvidence } from "../hooks";
@@ -32,7 +33,7 @@ function Resource({
 			<h4 className="text-xs font-semibold">{kind}</h4>
 			{pages[0] && (
 				<p className="font-data text-xs break-all">
-					{pages[0].candidateBundleArtifactId} · {pages[0].contentHash}
+					<IdentityText value={pages[0].candidateBundleArtifactId} /> · <IdentityText value={pages[0].contentHash} />
 				</p>
 			)}
 			{query.error && (
@@ -42,9 +43,9 @@ function Resource({
 			)}
 			{!stale &&
 				items.map((item) => (
-					<code key={`${kind}-${JSON.stringify(item)}`} className="block break-all text-xs">
-						{JSON.stringify(item)}
-					</code>
+					<div key={`${kind}-${JSON.stringify(item)}`} className="block break-all font-mono text-xs">
+						<IdentityText value={JSON.stringify(item)} />
+					</div>
 				))}
 			{query.hasNextPage && !query.error && (
 				<button
@@ -64,7 +65,9 @@ export function CandidateEvidenceDrilldown({ experimentId, candidateId }: Candid
 	return (
 		<div className="flex flex-col">
 			<div className="flex flex-wrap items-center justify-between gap-2">
-				<h3 className="text-sm font-semibold">Candidate evidence · {candidateId}</h3>
+				<h3 className="text-sm font-semibold">
+					Candidate evidence · <IdentityText value={candidateId} />
+				</h3>
 				<ContextActions
 					contextType="experiment-candidate"
 					contextId={`${experimentId}:${candidateId}`}

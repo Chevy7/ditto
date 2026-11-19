@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
 import { ContextActions } from "@/providers";
 import {
@@ -11,12 +12,6 @@ import {
 	selectionKeys,
 } from "../api";
 import { toResearchCaseView } from "../research-case";
-
-function compactIdentity(value: string): string {
-	// 与工作面 shortRunId 同长（12 位）：同一 run 身份跨面板必须一致。
-	const [, digest] = value.split(":sha256:");
-	return digest ? `${value.slice(0, value.indexOf(":sha256:"))} · ${digest.slice(0, 12)}` : value;
-}
 
 function truthLabel(value: boolean, yes: string, no: string): string {
 	return value ? yes : no;
@@ -150,7 +145,9 @@ function ResearchCaseCreation({ run }: { readonly run: SelectionRun }) {
 						role="status"
 						className="break-all rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2"
 					>
-						<span className="font-mono">{view.caseId}</span>
+						<span className="font-mono">
+							<IdentityText value={view.caseId} />
+						</span>
 						<span className="ml-2 text-(--color-foreground-tertiary)">
 							{view.degraded ? `降级 · 缺输入：${view.missingInputs || "未声明"}` : "就绪"}
 						</span>
@@ -187,7 +184,7 @@ export function SelectionRunDetail({
 				<div data-info-unit="selection-identity" className="shrink-0 border-b border-(--color-border-subtle) px-4 py-3">
 					<section aria-label="运行身份" className="space-y-2">
 						<p className="break-all font-mono text-xs leading-5 text-(--color-foreground-secondary)">
-							{compactIdentity(run.run_id)}
+							<IdentityText value={run.run_id} />
 						</p>
 						<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
 							<dt className="text-(--color-foreground-tertiary)">as of</dt>
@@ -199,7 +196,9 @@ export function SelectionRunDetail({
 							<dt className="text-(--color-foreground-tertiary)">seed</dt>
 							<dd className="font-mono">{run.seed}</dd>
 							<dt className="text-(--color-foreground-tertiary)">universe</dt>
-							<dd className="break-all font-mono">{run.universe_snapshot_id}</dd>
+							<dd className="break-all font-mono">
+								<IdentityText value={run.universe_snapshot_id} />
+							</dd>
 						</dl>
 					</section>
 				</div>
@@ -217,7 +216,7 @@ export function SelectionRunDetail({
 							<ul className="mt-2 space-y-1 font-mono text-[11px] text-(--color-foreground-tertiary)">
 								{run.source_snapshot_ids.map((snapshotId) => (
 									<li key={snapshotId} className="break-all">
-										{snapshotId}
+										<IdentityText value={snapshotId} />
 									</li>
 								))}
 							</ul>

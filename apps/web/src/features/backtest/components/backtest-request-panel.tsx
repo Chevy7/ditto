@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import { fetchBacktestParticipation, fetchBacktestRequest, retryBacktestRun } from "../api/backtests";
 import { backtestKeys } from "../hooks/use-backtest-resources";
 import type { BacktestRun } from "../types";
@@ -120,7 +121,9 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 							<p>冻结证券尚未解析。</p>
 						)}
 						{request.dataVersionId ? (
-							<p title={request.dataVersionId}>数据版本 {request.dataVersionId.slice(0, 12)}</p>
+							<p>
+								数据版本 <IdentityText value={request.dataVersionId} />
+							</p>
 						) : null}
 						{request.frozenAt ? <p>本次冻结时刻 {request.frozenAt}（含时区）</p> : null}
 						{request.reason || run.errorMessage ? <p role="alert">{request.reason || run.errorMessage}</p> : null}

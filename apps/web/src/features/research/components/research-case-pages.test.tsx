@@ -98,7 +98,7 @@ describe("ResearchCaseDetailPage", () => {
 
 		await expect(screen.findByText(researchCaseFixture.objective)).resolves.toBeInTheDocument();
 		const identity = screen.getByLabelText("用例身份");
-		expect(within(identity).getByText(researchCaseFixture.case_id)).toBeInTheDocument();
+		expect(within(identity).getByTitle(researchCaseFixture.case_id)).toBeInTheDocument();
 
 		// 时间身份三要素可见（对象、日期、来源随交接保留）。
 		const temporal = screen.getByLabelText("时间身份");

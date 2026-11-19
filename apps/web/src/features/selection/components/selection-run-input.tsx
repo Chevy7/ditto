@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import {
 	type AssembleSelectionRunBody,
 	assembleSelectionRun,
@@ -723,7 +724,10 @@ export function SelectionRunInput({
 					>
 						<p role="status">已按策略组装服务端事实（重新组装前不会反映新的字段修改）。</p>
 						<p className="break-all">
-							universe 快照：<span className="font-mono">{assembled.request.universe_snapshot_id}</span>
+							universe 快照：
+							<span className="font-mono">
+								<IdentityText value={assembled.request.universe_snapshot_id} />
+							</span>
 						</p>
 						<p>
 							数据区间：{assembled.request.data_from ?? "未知"} → {assembled.request.data_to ?? "未知"}

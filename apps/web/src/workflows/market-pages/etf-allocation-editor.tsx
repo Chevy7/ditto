@@ -13,6 +13,7 @@ import {
 	saveETFAllocationVersion,
 	tradingKeys,
 } from "@/features/portfolio";
+import { shortIdentity } from "@/lib/short-identity";
 
 type Props = {
 	readonly items: readonly ETFCandidate[];
@@ -482,7 +483,7 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 						<option value="">新配置</option>
 						{versions.data.map((item) => (
 							<option key={item.versionId} value={item.versionId}>
-								{item.createdAt} · {item.versionId.slice(-8)}
+								{item.createdAt} · {shortIdentity(item.versionId)}
 							</option>
 						))}
 					</select>

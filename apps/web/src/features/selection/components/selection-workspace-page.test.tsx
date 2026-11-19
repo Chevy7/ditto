@@ -72,15 +72,15 @@ describe("SelectionWorkspacePage", () => {
 			"/instruments/600001?tab=chart&selectionRunId=selection-run%3Asha256%3A1111111111111111111111111111111111111111111111111111111111111111&observeDate=2026-08-31",
 		);
 
-		// 证据面板的运行身份与状态行/RUN HISTORY 同长（12 位摘要）：
+		// 证据面板与 RUN HISTORY 使用同一种短标识。
 		// 同一 run 身份跨面板必须一致（#740 V3）。
-		const identity = within(screen.getByLabelText("运行身份")).getAllByText(/selection-run · /)[0] as HTMLElement;
-		expect(identity).toHaveTextContent(`selection-run · ${"1".repeat(12)}`);
+		const identity = within(screen.getByLabelText("运行身份")).getByRole("button", { name: /selection-run:sha256:/ });
+		expect(identity).toHaveTextContent(`selection-run:sha256:111111111111…11111111`);
 		// 身份行防裁切（视觉门 V1'）：可换行 + 显式行高；身份块固定在面板
 		// header 下的非滚动区（滚动容器首块在无等待截图下有 paint 丢失前科，
 		// 两次重判均为滚动流首块整体/半截消失）。
 		expect(identity.className).toContain("break-all");
-		expect(identity.className).toContain("leading-5");
+		expect(identity.closest("p")?.className).toContain("leading-5");
 		const identityBlock = document.querySelector('[data-info-unit="selection-identity"]');
 		expect(identityBlock).not.toBeNull();
 		const scrollBody = document.querySelector('[data-info-unit="selection-detail"] .overflow-y-auto');
@@ -123,7 +123,9 @@ describe("SelectionWorkspacePage", () => {
 		await user.click(createButton);
 
 		await expect(
-			screen.findByText("已保存固定 SelectionRun 111111111111 · 可重跑条件 a-share-stock-discovery:1"),
+			screen.findByText(
+				"已保存固定 SelectionRun selection-run:sha256:111111111111…11111111 · 可重跑条件 a-share-stock-discovery:1",
+			),
 		).resolves.toBeInTheDocument();
 		const created = createdBody as AssembleSelectionRunBody;
 		expect(created.spec_id).toBe("stock-momentum-manual");
@@ -152,7 +154,7 @@ describe("SelectionWorkspacePage", () => {
 		await user.click(screen.getByRole("checkbox", { name: "纳入 600519 贵州茅台" }));
 		await user.click(screen.getByRole("button", { name: "创建研究用例" }));
 
-		await expect(screen.findByText(researchCaseFixture.case_id)).resolves.toBeInTheDocument();
+		await expect(screen.findByTitle(researchCaseFixture.case_id)).resolves.toBeInTheDocument();
 		expect(received?.candidate_instrument_ids).toEqual([600519]);
 		expect(received?.objective).toBe("验证动量因子在食品饮料的持续性");
 
@@ -182,14 +184,18 @@ describe("SelectionWorkspacePage", () => {
 		await user.click(assembleButton);
 
 		const summary = await screen.findByRole("region", { name: "组装摘要" });
-		expect(summary).toHaveTextContent(ASSEMBLED_UNIVERSE_SNAPSHOT_ID);
+		expect(within(summary).getByTitle(ASSEMBLED_UNIVERSE_SNAPSHOT_ID)).toHaveTextContent(
+			"universe:sha256:666666666666…66666666",
+		);
 		expect(summary).toHaveTextContent("输入证券：2 只");
 		expect(summary).toHaveTextContent("无缺失输入");
 
 		await user.click(screen.getByRole("button", { name: "创建运行" }));
 
 		await expect(
-			screen.findByText("已保存固定 SelectionRun 111111111111 · 可重跑条件 a-share-stock-discovery:1"),
+			screen.findByText(
+				"已保存固定 SelectionRun selection-run:sha256:111111111111…11111111 · 可重跑条件 a-share-stock-discovery:1",
+			),
 		).resolves.toBeInTheDocument();
 		const created = createdBody as AssembleSelectionRunBody;
 		expect(created).toEqual(assembledBody);
@@ -398,14 +404,18 @@ describe("reopen and return context (#741)", () => {
 		);
 
 		// 固定重开：选中历史里较旧的那条运行（非最新），证据面板显示其身份。
-		const identity = await screen.findByText("selection-run · run-previous");
+		const identity = await within(await screen.findByLabelText("运行身份")).findByText(
+			"selection-run:sha256:run-previous",
+		);
 		expect(identity).toBeInTheDocument();
 
 		// tab 从 URL 恢复为排除视图。
 		expect(screen.getByRole("tab", { name: /排除 0/ })).toHaveAttribute("aria-selected", "true");
 
 		// 点击最新那条历史运行与切换 tab 都回报宿主（URL 跟随）。
-		const latestCard = screen.getByRole("button", { name: new RegExp(`${"1".repeat(12)}`) });
+		const latestCard = within(screen.getByRole("region", { name: "RUN HISTORY" })).getByRole("button", {
+			name: /111111111111/,
+		});
 		await user.click(latestCard);
 		expect(onRunIdChange).toHaveBeenLastCalledWith(runIds[0]);
 		await user.click(screen.getByRole("tab", { name: /入选 2/ }));

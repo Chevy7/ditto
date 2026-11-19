@@ -1,3 +1,4 @@
+import { IdentityText } from "@/components/ui/identity-text";
 import type { ExperimentArtifactResponse, ExperimentSelectionEvidenceResponse } from "../api/experiments";
 
 interface ExperimentEvidenceViewProps {
@@ -14,9 +15,13 @@ export function ExperimentEvidenceView({ artifacts, selectionEvidence }: Experim
 						key={artifact.artifact_id}
 						className="grid gap-2 border-b border-(--color-border-subtle) px-3 py-2 text-xs last:border-b-0 sm:grid-cols-[12rem_12rem_1fr]"
 					>
-						<strong className="font-data">{artifact.artifact_id}</strong>
+						<strong className="font-data">
+							<IdentityText value={artifact.artifact_id} />
+						</strong>
 						<span>{artifact.artifact_kind}</span>
-						<code className="break-all text-(--color-foreground-secondary)">{artifact.content_hash}</code>
+						<code className="break-all text-(--color-foreground-secondary)">
+							<IdentityText value={artifact.content_hash} />
+						</code>
 					</div>
 				))}
 				{artifacts.length === 0 && (
@@ -26,7 +31,8 @@ export function ExperimentEvidenceView({ artifacts, selectionEvidence }: Experim
 			{selectionEvidence ? (
 				<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-3 py-2">
 					<p className="font-data text-xs break-all">
-						{selectionEvidence.artifact_id} · {selectionEvidence.content_hash}
+						<IdentityText value={selectionEvidence.artifact_id} /> ·{" "}
+						<IdentityText value={selectionEvidence.content_hash} />
 					</p>
 					<details className="mt-2 text-xs">
 						<summary className="cursor-pointer text-(--color-foreground-secondary)">查看 selection payload</summary>

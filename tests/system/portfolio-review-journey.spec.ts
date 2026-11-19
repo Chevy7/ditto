@@ -77,7 +77,7 @@ test.describe.serial("post-period account review journey（票 778）", () => {
 		await expect(page.getByTestId("account-history-risk-panel")).toBeVisible();
 		// 身份行是「result_id · method · policy」：证据只取 result_id 本身。
 		const identityLine =
-			(await page.locator('[aria-label="历史收益"] p.font-data').first().textContent()) ?? "";
+			(await page.locator('[aria-label="历史收益"] p.font-data button[title]').first().getAttribute("title")) ?? "";
 		const resultId = (identityLine.match(/paper-history:sha256:[0-9a-f]+/u) ?? [""])[0] ?? "";
 		expect(resultId).not.toBe("");
 
@@ -115,7 +115,7 @@ test.describe.serial("post-period account review journey（票 778）", () => {
 		await expect(reopened).toBeVisible();
 		await expect(reopened).toContainText(`${identity.start_date} ~ ${identity.end_date}`);
 		await expect(reopened).toContainText(identity.paper_session_id);
-		await expect(reopened).toContainText(resultId ?? "");
+		await expect(reopened.getByRole("button").filter({ hasText: /paper-history:sha256:/ })).toHaveAttribute("title", resultId);
 		await expect(reopened).toContainText("区间 600519 提价推动两连阳，与信号假设一致");
 		await expect(reopened).toContainText("510300 缺价日造成估值缺口，期间少一个可估值点");
 		await expect(reopened).toContainText("次日先核对快照覆盖再下结论");
@@ -128,7 +128,7 @@ test.describe.serial("post-period account review journey（票 778）", () => {
 		const strip = page.getByTestId("review-return-strip");
 		await expect(strip).toContainText("复盘验证入口");
 		await expect(strip).toContainText(`paper/${identity.paper_account_id}`);
-		await expect(strip).toContainText(resultId ?? "");
+		await expect(strip.getByRole("button").filter({ hasText: /paper-history:sha256:/ })).toHaveAttribute("title", resultId);
 
 		// 在既有比较入口保存带明确策略版本的研究判断（真实双 run）。
 		await page.getByRole("checkbox", { name: `加入对比 ${RUN_A}` }).check();
@@ -159,7 +159,7 @@ test.describe.serial("post-period account review journey（票 778）", () => {
 		await expect(page).toHaveURL(
 			new RegExp(`/portfolio/reviews\\?id=${encodeURIComponent(reviewId)}`),
 		);
-		await expect(page.getByTestId("account-review-reopened")).toContainText(resultId ?? "");
+		await expect(page.getByTestId("account-review-reopened").getByRole("button").filter({ hasText: /paper-history:sha256:/ })).toHaveAttribute("title", resultId);
 
 		// 6) 创建次日计划：复用 #743 同一对象与入口，回程返回原复盘。
 		await page.getByTestId("review-create-plan").click();

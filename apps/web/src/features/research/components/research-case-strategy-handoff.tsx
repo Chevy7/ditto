@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { type FormEvent, type ReactElement, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import type { ResearchCaseDetail } from "../api/research-cases";
 import {
 	type HandoffConversion,
@@ -51,10 +52,6 @@ export type ResearchCaseStrategyHandoffProps = {
 
 const FIELD_CLASS =
 	"h-8 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2.5 text-sm text-(--color-foreground)";
-
-function shortIdentity(value: string): string {
-	return value.split(":sha256:").at(-1)?.slice(0, 12) ?? value;
-}
 
 function errorMessage(error: unknown): string {
 	if (error instanceof ApiError) {
@@ -123,7 +120,7 @@ function ProposalPanel({
 				</div>
 			) : null}
 			<p className="font-mono text-[11px] text-(--color-foreground-tertiary)" data-info-unit="strategy-handoff-lineage">
-				来源运行 {shortIdentity(runId)} · 决策日 {asOf}
+				来源运行 <IdentityText value={runId} /> · 决策日 {asOf}
 			</p>
 		</div>
 	);

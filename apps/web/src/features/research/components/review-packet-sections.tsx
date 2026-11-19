@@ -7,6 +7,7 @@
 import type { ReactElement } from "react";
 import { ContextSection } from "@/components/domain/context-section";
 import { type BadgeVariant, StatusBadge } from "@/components/status/status-badge";
+import { IdentityText } from "@/components/ui/identity-text";
 import type { ReviewPacket } from "@/types/review";
 import type { SpecChange } from "@/types/strategy";
 
@@ -22,14 +23,12 @@ function gateVariant(outcome: string): BadgeVariant {
 
 /** 单行内容寻址 hash（mono + 截断展示，可复制）。 */
 function HashRow({ label, hash }: { readonly label: string; readonly hash: string }): ReactElement {
-	const head = hash.slice(0, 12);
-	const tail = hash.slice(-8);
 	return (
 		<div className="flex items-center justify-between gap-2 text-xs">
 			<span className="text-(--color-foreground-tertiary)">{label}</span>
-			<code className="font-mono text-(--color-foreground-secondary)" title={hash}>
-				{head}…{tail}
-			</code>
+			<span className="min-w-0 font-mono text-(--color-foreground-secondary)">
+				<IdentityText value={hash} />
+			</span>
 		</div>
 	);
 }

@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
 import { ContextActions } from "@/providers";
 import { fetchManualAccounts } from "../api/manual-accounts";
@@ -488,11 +489,11 @@ export function PortfolioComparisonWorkspace({ identity }: PortfolioComparisonWo
 						evidenceObjective={agentContext.objective}
 					/>
 					<p className="font-data">AS OF {comparison.data.as_of}</p>
-					<p className="mt-1 max-w-[34rem] truncate font-data" title={comparison.data.valuation_snapshot_id}>
-						{comparison.data.valuation_snapshot_id}
+					<p className="mt-1 max-w-[34rem] font-data">
+						<IdentityText value={comparison.data.valuation_snapshot_id} />
 					</p>
-					<p className="mt-1 max-w-[34rem] truncate font-data" title={comparison.data.data_version_ids.join(" + ")}>
-						{comparison.data.data_version_ids.join(" + ")}
+					<p className="mt-1 max-w-[34rem] font-data">
+						<IdentityText value={comparison.data.data_version_ids.join(" + ")} />
 						{comparison.data.data_limitations.join("；")}
 					</p>
 				</div>

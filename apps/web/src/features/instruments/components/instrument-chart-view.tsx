@@ -3,8 +3,10 @@ import { ChartCockpit, type CockpitMarker, type CockpitOverlay } from "@/compone
 import type { BarPeriod, CockpitBar } from "@/components/chart/cockpit/chart-data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ContextSection } from "@/components/domain";
+import { IdentityText } from "@/components/ui/identity-text";
 import { ErrorState } from "@/lib/error-boundary";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
+import { shortIdentity } from "@/lib/short-identity";
 import { StaleIndicator } from "@/lib/stale-indicator";
 import type { OverlayKind } from "../api/indicator-overlays";
 import type { BarAdjustment } from "../api/instrument-workspace";
@@ -245,7 +247,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							id: `drill-${drill.runId}-${drill.date}-${drill.direction}`,
 							time: drillTime,
 							direction: drill.direction,
-							label: `${drill.direction === "buy" ? "买入" : "卖出"} · ${drill.runId}`,
+							label: `${drill.direction === "buy" ? "买入" : "卖出"} · ${shortIdentity(drill.runId)}`,
 						},
 					]
 				: [],
@@ -253,10 +255,10 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 	);
 	const drillAsOf = useMemo(
 		() =>
-			drill && drill.asOf
+			drill?.asOf
 				? {
 						time: tradeDateToUnix(drill.asOf.slice(0, 10)),
-						label: `as_of ${drill.asOf.slice(0, 10)} · 回测下钻 ${drill.runId}`,
+						label: `as_of ${drill.asOf.slice(0, 10)} · 回测下钻 ${shortIdentity(drill.runId)}`,
 					}
 				: null,
 		[drill],
@@ -322,9 +324,15 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							"读取图表来源中"
 						)}
 						<br />
-						{query.data
-							? `来源 ${query.data.sources.join(", ")} · 快照 ${query.data.source_snapshot_ids.join(", ")} · 日历 ${query.data.calendar_snapshot_ids.join(", ")}`
-							: ""}
+						{query.data ? (
+							<>
+								来源 {query.data.sources.join(", ")} · 快照{" "}
+								<IdentityText value={query.data.source_snapshot_ids.join(", ")} /> · 日历{" "}
+								<IdentityText value={query.data.calendar_snapshot_ids.join(", ")} />
+							</>
+						) : (
+							""
+						)}
 					</div>
 				</div>
 
@@ -342,7 +350,9 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 						<span className="font-data text-(--color-foreground-secondary)">
 							{drill.direction === "buy" ? "买入" : "卖出"} · {drill.date}
 						</span>
-						<span className="font-data text-(--color-foreground-tertiary)">run {drill.runId}</span>
+						<span className="font-data text-(--color-foreground-tertiary)">
+							run <IdentityText value={drill.runId} />
+						</span>
 						<span className="font-data text-(--color-foreground-tertiary)">as_of {drill.asOf || "—"}</span>
 						<span className="text-(--color-foreground-muted)">决策线为源 run as_of；K 线按当前图表来源截止</span>
 						{/* 定位标的与日期后可返回源运行：跨域跳转合同的回程入口。
@@ -352,7 +362,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 								href={`/research/backtests/${encodeURIComponent(drill.runId)}`}
 								className="font-medium text-(--color-accent) underline underline-offset-2 hover:text-(--brand-accent-hover) focus-visible:outline-2 focus-visible:outline-offset-2"
 							>
-								返回回测 {drill.runId}
+								返回回测 {shortIdentity(drill.runId)}
 							</a>
 						) : null}
 					</div>

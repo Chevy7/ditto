@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
+import { shortIdentity } from "@/lib/short-identity";
 import type { PortfolioComparison } from "../api/portfolio-comparison";
 import {
 	DRIFT_PAIRS,
@@ -143,7 +144,7 @@ export function PortfolioDriftChart({ comparison }: { readonly comparison: Portf
 				<p className="mt-3 border-t border-(--color-border-subtle) pt-2 text-[11px] text-(--color-foreground-tertiary)">
 					发散条按可见列最大 |bps| 归一；右 = 观察侧超配，左 = 观察侧低配。三列共享 valuation snapshot
 					{/* 不加 title：页头已提供完整快照 id 的悬停入口，重复 title 会破坏 getByTitle 严格定位 */}
-					<span className="ml-1 max-w-56 truncate font-data">{comparison.valuation_snapshot_id}</span>
+					<span className="ml-1 max-w-56 truncate font-data">{shortIdentity(comparison.valuation_snapshot_id)}</span>
 					，as_of 不一致时页面整体 fail closed，不会出现混合水位图。
 				</p>
 			</PanelBody>

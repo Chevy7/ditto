@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { CatalogLayout } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { sessionCalendarDate } from "@/lib/iso-calendar-date";
+import { shortIdentity } from "@/lib/short-identity";
 import { StaleIndicator } from "@/lib/stale-indicator";
 import { compareSelectionRuns, createSelectionRun, getSelectionRun, listSelectionRuns, selectionKeys } from "../api";
 import { SelectionRunDetail } from "./selection-run-detail";
@@ -13,10 +14,6 @@ import { SelectionRunInput } from "./selection-run-input";
 type ResultsTab = "candidates" | "exclusions";
 
 const DEFAULT_SELECTION_SPEC_ID = "a-share-stock-discovery";
-
-function shortRunId(value: string): string {
-	return value.split(":sha256:").at(-1)?.slice(0, 12) ?? value;
-}
 
 export function SelectionWorkspacePage({
 	initialSpecId = DEFAULT_SELECTION_SPEC_ID,
@@ -101,7 +98,7 @@ export function SelectionWorkspacePage({
 			// （SelectionRun，内容寻址身份）分别展示；live 车道的知识截止
 			// 按发起时刻签发，重复提交各得一个固定身份。
 			setFeedback(
-				`已保存固定 SelectionRun ${shortRunId(receipt.selection_run.run_id)} · 可重跑条件 ${receipt.selection_run.spec_id}:${receipt.selection_run.spec_version}`,
+				`已保存固定 SelectionRun ${shortIdentity(receipt.selection_run.run_id)} · 可重跑条件 ${receipt.selection_run.spec_id}:${receipt.selection_run.spec_version}`,
 			);
 			queryClient.setQueryData(selectionKeys.run(receipt.selection_run.run_id), receipt.selection_run);
 			await queryClient.invalidateQueries({ queryKey: selectionKeys.runs(receipt.selection_run.spec_id) });
@@ -245,12 +242,17 @@ export function SelectionWorkspacePage({
 									<div className="flex items-start gap-2">
 										<input
 											type="checkbox"
-											aria-label={`加入运行对比 ${shortRunId(item.run_id)}`}
+											aria-label={`加入运行对比 ${shortIdentity(item.run_id)}`}
 											checked={compareIds.includes(item.run_id)}
 											onChange={() => toggleCompare(item.run_id)}
 										/>
-										<button type="button" className="min-w-0 flex-1 text-left" onClick={() => commitRunId(item.run_id)}>
-											<span className="block font-mono text-xs font-medium">{shortRunId(item.run_id)}</span>
+										<button
+											type="button"
+											className="min-w-0 flex-1 text-left"
+											title={item.run_id}
+											onClick={() => commitRunId(item.run_id)}
+										>
+											<span className="block font-mono text-xs font-medium">{shortIdentity(item.run_id)}</span>
 											<span className="mt-1 block text-[11px] text-(--color-foreground-tertiary)">
 												{new Date(item.as_of).toLocaleString("zh-CN")} · {item.candidates.length} in /{" "}
 												{item.exclusions.length} out

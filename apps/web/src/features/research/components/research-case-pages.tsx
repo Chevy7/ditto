@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status";
+import { IdentityText } from "@/components/ui/identity-text";
 import { CatalogLayout, Panel, PanelBody, PanelHeader } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { sessionCalendarDate } from "@/lib/iso-calendar-date";
@@ -12,14 +13,6 @@ import {
 	type ResearchCaseDetail,
 	researchCaseKeys,
 } from "../api/research-cases";
-
-function shortCaseId(value: string): string {
-	return value.split(":sha256:").at(-1)?.slice(0, 12) ?? value;
-}
-
-function shortRunId(value: string): string {
-	return value.split(":sha256:").at(-1)?.slice(0, 12) ?? value;
-}
 
 function formatInstant(value: string): string {
 	return new Date(value).toLocaleString("zh-CN", { hour12: false });
@@ -83,7 +76,9 @@ export function ResearchCaseListPage() {
 								<tbody className="divide-y divide-(--color-border-subtle)">
 									{cases.data.map((item) => (
 										<tr key={item.case_id} data-info-level="l3" data-info-unit="research-case-row">
-											<td className="px-3 py-3 font-mono">{shortCaseId(item.case_id)}</td>
+											<td className="px-3 py-3 font-mono">
+												<IdentityText value={item.case_id} />
+											</td>
 											<td className="max-w-96 px-3 py-3">
 												<a
 													className="font-medium hover:text-(--color-accent)"
@@ -91,12 +86,9 @@ export function ResearchCaseListPage() {
 												>
 													{item.objective}
 												</a>
-												<span className="mt-1 block break-all font-mono text-[11px] text-(--color-foreground-tertiary)">
-													{item.case_id}
-												</span>
 											</td>
 											<td className="px-3 py-3 font-mono text-[11px] text-(--color-foreground-tertiary)">
-												{shortRunId(item.selection_run_id)}
+												<IdentityText value={item.selection_run_id} />
 											</td>
 											<td className="px-3 py-3 font-mono">{formatInstant(item.as_of)}</td>
 											<td className="px-3 py-3">{item.candidate_count} 只候选</td>
@@ -230,8 +222,12 @@ export function ResearchCaseDetailPage({
 							aria-label="用例身份"
 							className="mt-2 space-y-1 font-mono text-[11px] text-(--color-foreground-tertiary)"
 						>
-							<p className="break-all">{value.case_id}</p>
-							<p className="break-all">{value.selection_run_id}</p>
+							<p className="break-all">
+								<IdentityText value={value.case_id} />
+							</p>
+							<p className="break-all">
+								<IdentityText value={value.selection_run_id} />
+							</p>
 						</section>
 					</section>
 
@@ -310,11 +306,13 @@ export function ResearchCaseDetailPage({
 					<Panel>
 						<PanelHeader title="来源" subtitle="exact lineage" />
 						<PanelBody className="space-y-2 p-4 text-[11px]">
-							<p className="break-all font-mono text-(--color-foreground-tertiary)">{value.universe_snapshot_id}</p>
+							<p className="break-all font-mono text-(--color-foreground-tertiary)">
+								<IdentityText value={value.universe_snapshot_id} />
+							</p>
 							<ul className="space-y-1 font-mono text-(--color-foreground-tertiary)">
 								{value.source_snapshot_ids.map((snapshotId) => (
 									<li key={snapshotId} className="break-all">
-										{snapshotId}
+										<IdentityText value={snapshotId} />
 									</li>
 								))}
 							</ul>

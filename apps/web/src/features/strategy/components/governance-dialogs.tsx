@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { useEffect, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { PublishVariables, ReactivateVariables } from "../hooks/use-strategy-governance";
 import { INPUT_CLASS, TextField } from "./spec-fields";
@@ -241,8 +242,8 @@ export function PublishDialog({
 				<div className="flex flex-col gap-3">
 					<div className="flex items-center justify-between gap-2 text-xs">
 						<span className="text-(--color-foreground-tertiary)">bundle_hash（证据）</span>
-						<code className="font-mono text-(--color-foreground-secondary)" title={bundleHash}>
-							{bundleHash.slice(0, 12)}…{bundleHash.slice(-8)}
+						<code className="font-mono text-(--color-foreground-secondary)">
+							<IdentityText value={bundleHash} />
 						</code>
 					</div>
 					<TextField label="执行者" value={actor} onChange={setActor} />

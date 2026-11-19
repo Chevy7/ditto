@@ -1,4 +1,5 @@
 import { StatusBadge } from "@/components/status";
+import { IdentityText } from "@/components/ui/identity-text";
 import type { AgentApprovalView } from "../types";
 
 type Change = {
@@ -113,12 +114,14 @@ export function AgentAuthorPreview({ approval }: { readonly approval: AgentAppro
 				</div>
 				<div className="rounded-(--radius-sm) bg-(--color-surface-strip) p-3">
 					<p className="text-xs text-(--color-foreground-tertiary)">artifact / evidence</p>
-					<p className="mt-1 break-all font-data text-xs">{artifactHash ?? "not provided"}</p>
+					<p className="mt-1 break-all font-data text-xs">
+						<IdentityText value={artifactHash ?? "not provided"} />
+					</p>
 					{evidenceRefs.length > 0 ? (
 						<ul className="mt-1 space-y-1">
 							{evidenceRefs.map((ref) => (
 								<li key={ref} className="break-all font-data text-xs text-(--color-accent)">
-									{ref}
+									<IdentityText value={ref} />
 								</li>
 							))}
 						</ul>

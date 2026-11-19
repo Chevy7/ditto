@@ -1,5 +1,6 @@
 import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
 import type { DailyDecisionV3ViewModel } from "../types/daily-decision-v3";
 
@@ -190,7 +191,9 @@ export function DailyDecisionV3Workspace({ decision }: { readonly decision: Dail
 					{Object.entries(decision.data.snapshotIds).map(([dataset, snapshotId]) => (
 						<div key={dataset}>
 							<p className="text-(--color-foreground-tertiary)">{dataset} snapshot</p>
-							<p className="mt-1 break-all font-data text-(--color-foreground)">{snapshotId}</p>
+							<p className="mt-1 break-all font-data text-(--color-foreground)">
+								<IdentityText value={snapshotId} />
+							</p>
 						</div>
 					))}
 				</PanelBody>
