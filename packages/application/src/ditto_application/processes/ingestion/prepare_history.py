@@ -546,6 +546,12 @@ class PrepareCanonicalHistory:
                 distributions[key] = ExecutionDistribution(
                     event.gross_per_share, event.share_ratio, references.get(key)
                 )
+        distributions.update(
+            (key, ExecutionDistribution(0.0, exchange_reference=reference))
+            for key, reference in provider.restructuring_opening_references(
+                ticker_ids, execution
+            ).items()
+        )
         validated = ordinary_market_transform(
             rules,
             start_date=request.trading_from,

@@ -2213,3 +2213,55 @@ def test_differential_reference_requires_an_exact_event_and_visible_receipt():
     )
     assert not conflict
     assert not conflict_sources
+
+
+def test_restructuring_opening_reference_requires_received_notice_and_native_anchor():
+    from ditto_data.services.cash_dividends import reviewed_nonholder_distributions
+
+    ruling = next(
+        r for r in reviewed_nonholder_distributions() if r.source_ticker == "300159.SZ"
+    )
+    terms = ruling.nonholder_distribution
+    assert terms is not None
+    proof = terms.opening_reference
+    assert proof is not None
+    iid = InstrumentId(1001906)
+    scope = {ruling.source_ticker: iid}
+    reader = MagicMock(spec=SnapshotReadService)
+    reader.list_snapshots.return_value = ()
+    reader.completed_ids.return_value = frozenset()
+    bars = pl.DataFrame(
+        {
+            "instrument_id": [iid, iid],
+            "trade_date": [terms.record_date, ruling.ex_date],
+            "valuation_date": [proof.anchor_date, ruling.ex_date],
+            "close": [proof.anchor_close, 3.38],
+            "source_snapshot_id": ["snapshot:tushare:stock_daily:sha256:quote"] * 2,
+            "adjustment_source_snapshot_id": ["snapshot:tushare:adj_factor:sha256:adj"]
+            * 2,
+        }
+    )
+
+    def prepare(cutoff, rows):
+        provider = FrozenHistoryProvider(reader, frozen_at=cutoff, source="tushare")
+        provider.roster = [
+            {"source_ticker": ruling.source_ticker, "instrument_id": iid}
+        ]
+        key = provider.pin_preparation_sources("same identity", MagicMock(), None)
+        reference = provider.restructuring_opening_references(scope, rows)
+        return key, reference, provider.sources
+
+    before = proof.observed_at - timedelta(microseconds=1)
+    old, unseen, old_sources = prepare(before, bars)
+    new, verified, new_sources = prepare(proof.observed_at, bars)
+    assert old != new
+    assert unseen == {}
+    assert old_sources == []
+    assert verified == {(iid, str(ruling.ex_date)): 2.88}
+    assert [source["snapshot_id"] for source in new_sources] == [
+        proof.source_snapshot_id
+    ]
+    wrong_anchor = bars.with_columns(pl.col("trade_date").alias("valuation_date"))
+    _, inaccessible, sources = prepare(proof.observed_at, wrong_anchor)
+    assert inaccessible == {}
+    assert sources == []

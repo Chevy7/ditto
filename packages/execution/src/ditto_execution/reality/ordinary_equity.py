@@ -693,7 +693,56 @@ class ExecutionDistribution:
 
     cash_per_share: float
     shares_per_share: float = 0.0
-    exchange_reference: tuple[float, float] | None = None
+    exchange_reference: tuple[float, float] | float | None = None
+
+
+def _distribution_factor_matches(
+    row: Mapping[str, object],
+    distribution: ExecutionDistribution,
+    definition: _InstrumentDefinition,
+    factor_quantum: float,
+) -> bool:
+    quote_reference = distribution.exchange_reference
+    if quote_reference is None:
+        return _cash_factor_matches(
+            row,
+            distribution.cash_per_share,
+            distribution.shares_per_share,
+            definition.tick_size,
+            factor_quantum,
+        )
+    if not (
+        definition.asset_class == "stock"
+        and row.get("is_suspended") is False
+        and row.get("is_valuation_only") is False
+        and all(
+            isinstance(value, (float, int)) and isfinite(value) and value > 0
+            for value in (row.get("volume"), row.get("amount"))
+        )
+    ):
+        return False
+    if isinstance(quote_reference, (float, int)):
+        previous_close = row.get("_previous_close")
+        return (
+            distribution.cash_per_share == 0
+            and distribution.shares_per_share == 0
+            and isinstance(previous_close, (int, float))
+            and isfinite(quote_reference)
+            and quote_reference > 0
+            and row.get("pre_close") == quote_reference
+            and _conversion_factor_matches(
+                row, previous_close / quote_reference, factor_quantum
+            )
+        )
+    cash, shares = quote_reference
+    return _cash_factor_matches(
+        row,
+        cash,
+        shares,
+        definition.tick_size,
+        factor_quantum,
+        require_observed_reference=True,
+    )
 
 
 def ordinary_execution_fields(
@@ -740,24 +789,6 @@ def ordinary_execution_fields(
             row, previous_close / issuer_reference, factor_quantum
         )
     )
-    reference_cash, reference_ratio = (
-        stock_reference_terms
-        if stock_reference_terms is not None
-        else (cash_dividend, share_ratio)
-    )
-    volume, amount = row.get("volume"), row.get("amount")
-    can_use_cash_reference = stock_reference_terms is None or (
-        definition.asset_class == "stock"
-        and cash_dividend is not None
-        and row.get("is_suspended") is False
-        and row.get("is_valuation_only") is False
-        and isinstance(volume, (int, float))
-        and isfinite(volume)
-        and volume > 0
-        and isinstance(amount, (int, float))
-        and isfinite(amount)
-        and amount > 0
-    )
     if (
         day >= start_date
         and (row.get("_previous_adj") is not None or stock_reference_terms is not None)
@@ -771,14 +802,9 @@ def ordinary_execution_fields(
             (definition.asset_class == "stock" or share_ratio == 0)
             and (
                 (
-                    can_use_cash_reference
-                    and _cash_factor_matches(
-                        row,
-                        reference_cash,
-                        reference_ratio,
-                        definition.tick_size,
-                        factor_quantum,
-                        require_observed_reference=(stock_reference_terms is not None),
+                    distribution is not None
+                    and _distribution_factor_matches(
+                        row, distribution, definition, factor_quantum
                     )
                 )
                 or conversion_explains

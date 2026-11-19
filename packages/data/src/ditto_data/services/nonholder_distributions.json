@@ -420,6 +420,29 @@
     }
   },
   {
+    "source_ticker": "300159.SZ",
+    "ex_date": "2025-12-24",
+    "basis": "关于重整计划资本公积金转增股本事项实施的公告",
+    "nonholder_distribution": {
+      "notice_date": "2025-12-18",
+      "observed_at": "2026-11-19T01:27:57.051158+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-18/1224885894.PDF",
+      "notice_sha256": "7e9db0920d01dfb4f00589f1c69614241f90b8775f5017b5f45220c2dbf33ad7",
+      "record_date": "2025-12-23",
+      "provider_listing_date": "2025-12-24",
+      "provider_share_ratio": 1.2,
+      "opening_reference": {
+        "notice_date": "2025-12-23",
+        "observed_at": "2026-11-19T01:28:10.048917+00:00",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-23/1224893286.PDF",
+        "notice_sha256": "0e7e865ecf7b83e2161a0be2878b9a475cda8b5b574ab1d8111c8d2208f1d4bf",
+        "anchor_date": "2025-12-22",
+        "anchor_close": 3.39,
+        "reference_close": 2.88
+      }
+    }
+  },
+  {
     "source_ticker": "300256.SZ",
     "ex_date": "2022-08-31",
     "basis": "关于重整计划资本公积金转增股本实施的公告",

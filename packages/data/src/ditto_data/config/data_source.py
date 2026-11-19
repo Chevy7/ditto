@@ -134,6 +134,14 @@ class DifferentialDistributionReference(IssuerNotice):
         return self
 
 
+class RestructuringOpeningReference(IssuerNotice):
+    """Published opening reference and its prior traded close."""
+
+    anchor_date: date
+    anchor_close: float = Field(gt=0, allow_inf_nan=False)
+    reference_close: float = Field(gt=0, allow_inf_nan=False)
+
+
 class NonholderDistribution(IssuerNotice):
     """A capital increase distributed entirely to creditors or plan investors."""
 
@@ -141,6 +149,7 @@ class NonholderDistribution(IssuerNotice):
     # Raw provider row identity; restricted shares may only reach the administrator.
     provider_listing_date: date
     provider_share_ratio: float = Field(gt=0, allow_inf_nan=False)
+    opening_reference: RestructuringOpeningReference | None = None
 
 
 class DividendAmountRuling(BaseModel):
@@ -197,6 +206,18 @@ class DividendAmountRuling(BaseModel):
             raise ValueError(
                 "nonholder notice, record, ex and listing dates must be ordered"
             )
+        proof = exclusion.opening_reference if exclusion else None
+        if (
+            proof
+            and exclusion
+            and not (
+                proof.anchor_date
+                < exclusion.record_date
+                <= proof.notice_date
+                < self.ex_date
+            )
+        ):
+            raise ValueError("opening reference must precede the ex session")
         reference = self.suspension_reference
         if reference and (
             self.keep

@@ -423,6 +423,14 @@ class FrozenHistoryProvider:
             if ref.observed_at <= self.frozen_at
             and (not scope_tickers or ref.source_ticker in scope_tickers)
         )
+        visible_references.extend(
+            proof.model_dump_json()
+            for ruling in self._dividend_amount_rulings
+            if (terms := ruling.nonholder_distribution)
+            and (proof := terms.opening_reference)
+            and proof.observed_at <= self.frozen_at
+            and (not scope_tickers or ruling.source_ticker in scope_tickers)
+        )
         self._preparation_identity = hashlib.sha256(
             orjson.dumps(
                 [
@@ -2762,6 +2770,79 @@ class FrozenHistoryProvider:
                     "knowledge_date": str(ref.notice_date),
                     "observed_at": ref.observed_at.isoformat(),
                     "received_at": ref.observed_at.isoformat(),
+                    "verified": True,
+                }
+            )
+        return references
+
+    def restructuring_opening_references(
+        self, ticker_ids: dict[str, InstrumentId], execution: pl.DataFrame
+    ) -> dict[tuple[InstrumentId, str], float]:
+        """Keep the exchange opening reference tied to a real predecessor quote."""
+        if not {"source_snapshot_id", "adjustment_source_snapshot_id"}.issubset(
+            execution.columns
+        ):
+            return {}
+        sessions_needed = 2
+        references: dict[tuple[InstrumentId, str], float] = {}
+        for ruling in self._dividend_amount_rulings:
+            terms = ruling.nonholder_distribution
+            proof = terms.opening_reference if terms else None
+            iid = ticker_ids.get(ruling.source_ticker)
+            if proof is None or iid is None or proof.observed_at > self.frozen_at:
+                continue
+            if any(
+                event.instrument_id == iid and event.ex_date == ruling.ex_date
+                for event in self.cash_dividends
+            ):
+                continue
+            pair = (
+                execution.filter(
+                    pl.col("instrument_id") == iid,
+                    pl.col("trade_date") <= ruling.ex_date,
+                )
+                .sort("trade_date")
+                .tail(sessions_needed)
+            )
+            if (
+                pair.height != sessions_needed
+                or pair["trade_date"][-1] != ruling.ex_date
+            ):
+                continue
+            prior = pair.row(0, named=True)
+            native_source = f"snapshot:{self._source}:"
+            if (
+                prior.get("valuation_date") != proof.anchor_date
+                or prior.get("close") != proof.anchor_close
+                or not all(
+                    str(source).startswith(f"{native_source}{dataset}:sha256:")
+                    for column, dataset in (
+                        ("source_snapshot_id", "stock_daily"),
+                        ("adjustment_source_snapshot_id", "adj_factor"),
+                    )
+                    for source in pair[column]
+                )
+            ):
+                continue
+            proof.verify_notice()
+            ex_date = str(ruling.ex_date)
+            references[iid, ex_date] = proof.reference_close
+            self.sources.append(
+                {
+                    "snapshot_id": proof.source_snapshot_id,
+                    "source": "cninfo:issuer-disclosure",
+                    "dataset": "dividend",
+                    "source_ticker": ruling.source_ticker,
+                    "treatment": "restructuring_opening_reference",
+                    "ex_date": ex_date,
+                    "anchor_date": str(proof.anchor_date),
+                    "anchor_close": proof.anchor_close,
+                    "reference_close": proof.reference_close,
+                    "checksum": proof.notice_sha256,
+                    "notice_url": str(proof.notice_url),
+                    "knowledge_date": str(proof.notice_date),
+                    "observed_at": proof.observed_at.isoformat(),
+                    "received_at": proof.observed_at.isoformat(),
                     "verified": True,
                 }
             )

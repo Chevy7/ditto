@@ -205,3 +205,41 @@ def test_differential_dividend_checks_reference_and_native_factors() -> None:
                 start_date=day,
                 distribution=ExecutionDistribution(0.55, 0.4, (0.5472, 0.397966)),
             )
+
+
+@pytest.mark.pit
+def test_issuer_opening_reference_explains_trading_without_a_distribution() -> None:
+    day = "2020-08-25"
+    rules = _provider().get_rules(day, [InstrumentId(1)])[InstrumentId(1)]
+    row = {
+        "trade_date": day,
+        "_previous_close": 3.39,
+        "_previous_adj": 18.378,
+        "adj_factor": 21.6324,
+        "pre_close": 2.88,
+        "volume": 1056479.0,
+        "amount": 3323412.0,
+        "is_suspended": False,
+        "is_valuation_only": False,
+        "is_st": False,
+        "status_source_snapshot_id": "native-status",
+        "limit_up": 3.46,
+        "limit_down": 2.30,
+    }
+    with pytest.raises(ValueError, match="corporate action"):
+        ordinary_execution_fields(row, rules, start_date=day)
+    assert (
+        ordinary_execution_fields(
+            row,
+            rules,
+            start_date=day,
+            distribution=ExecutionDistribution(0, exchange_reference=2.88),
+        )
+        == {}
+    )
+    for terms in (
+        ExecutionDistribution(0, exchange_reference=2.87),
+        ExecutionDistribution(0.3, exchange_reference=2.88),
+    ):
+        with pytest.raises(ValueError, match="corporate action"):
+            ordinary_execution_fields(row, rules, start_date=day, distribution=terms)
