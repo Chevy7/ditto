@@ -602,6 +602,8 @@ def _cash_factor_matches(
     shares: float,
     tick: float,
     factor_quantum: float,
+    *,
+    require_observed_reference: bool = False,
 ) -> bool:
     """Reconcile independently declared cash against the rounded ex reference."""
     close, previous, current = (
@@ -628,7 +630,9 @@ def _cash_factor_matches(
     reference = round_to_tick(
         (Decimal(str(close)) - Decimal(str(cash))) / (1 + Decimal(str(shares))), tick
     )
-    if reference <= 0:
+    if reference <= 0 or (
+        require_observed_reference and row.get("pre_close") != reference
+    ):
         return False
     ratio = close / reference
     # Bound both input roundings at the source precision: adj_factor has
@@ -683,7 +687,8 @@ class StockExecutionConflict(ValueError):
         self.reason = reason
 
 
-def ordinary_execution_fields(
+# Each argument retains its own dated source and validation scope.
+def ordinary_execution_fields(  # noqa: PLR0913
     row: Mapping[str, object],
     rules: _InstrumentRules,
     *,
@@ -692,6 +697,7 @@ def ordinary_execution_fields(
     share_ratio: float = 0.0,
     conversion_ratio: float = 0.0,
     factor_drift_quanta: int = 0,
+    stock_reference_terms: tuple[float, float] | None = None,
 ) -> dict[str, float | bool | None]:
     """Validate daily execution state and derive verified ETF price bands."""
     definition, rule, _ = rules
@@ -725,23 +731,43 @@ def ordinary_execution_fields(
             row, previous_close / issuer_reference, factor_quantum
         )
     )
+    reference_cash, reference_ratio = (
+        stock_reference_terms
+        if stock_reference_terms is not None
+        else (cash_dividend, share_ratio)
+    )
+    volume = row.get("volume")
+    can_use_cash_reference = stock_reference_terms is None or (
+        definition.asset_class == "stock"
+        and cash_dividend is not None
+        and row.get("is_suspended") is False
+        and row.get("is_valuation_only") is False
+        and isinstance(volume, (int, float))
+        and isfinite(volume)
+        and volume > 0
+    )
     if (
         day >= start_date
-        and row.get("_previous_adj") is not None
+        and (row.get("_previous_adj") is not None or stock_reference_terms is not None)
         and (
             cash_dividend is not None
+            or stock_reference_terms is not None
             or conversion_ratio != 0
             or row.get("adj_factor") != row["_previous_adj"]
         )
         and not (
             (definition.asset_class == "stock" or share_ratio == 0)
             and (
-                _cash_factor_matches(
-                    row,
-                    cash_dividend,
-                    share_ratio,
-                    definition.tick_size,
-                    factor_quantum,
+                (
+                    can_use_cash_reference
+                    and _cash_factor_matches(
+                        row,
+                        reference_cash,
+                        reference_ratio,
+                        definition.tick_size,
+                        factor_quantum,
+                        require_observed_reference=(stock_reference_terms is not None),
+                    )
                 )
                 or conversion_explains
                 or reference_explains

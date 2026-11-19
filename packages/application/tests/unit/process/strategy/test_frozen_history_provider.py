@@ -2151,3 +2151,52 @@ def test_unverified_dividend_is_visible_on_affected_sessions_only():
     ] == [
         (2, days[1], days[3], "cash:B"),
     ]
+
+
+def test_differential_reference_requires_an_exact_event_and_visible_receipt():
+    from ditto_data.services.cash_dividends import DIFFERENTIAL_DISTRIBUTION_REFERENCES
+    from ditto_portfolio.accounting.dividends import Distribution
+
+    (ref,) = DIFFERENTIAL_DISTRIBUTION_REFERENCES
+    iid = InstrumentId(1000954)
+    scope = {ref.source_ticker: iid}
+    event = Distribution(
+        instrument_id=iid,
+        record_date=ref.record_date,
+        ex_date=ref.ex_date,
+        pay_date=ref.pay_date,
+        gross_per_share=ref.cash_per_share,
+        announcement_date=ref.notice_date,
+        source_snapshot_id="provider:dividend",
+        source_ticker=ref.source_ticker,
+        share_ratio=ref.share_ratio,
+        listing_date=ref.listing_date,
+    )
+    reader = MagicMock(spec=SnapshotReadService)
+    reader.list_snapshots.return_value = ()
+    reader.completed_ids.return_value = frozenset()
+
+    def prepare(cutoff, distribution):
+        provider = FrozenHistoryProvider(reader, frozen_at=cutoff)
+        provider.roster = [{"source_ticker": ref.source_ticker, "instrument_id": iid}]
+        key = provider.pin_preparation_sources("same identity", MagicMock(), None)
+        provider.cash_dividends = (distribution,)
+        result = provider.stock_distribution_references(
+            scope, start=str(ref.record_date), end=str(ref.ex_date)
+        )
+        assert provider.cash_dividends == (distribution,)
+        return key, result, provider.sources
+
+    before = ref.observed_at - timedelta(microseconds=1)
+    old, absent, old_sources = prepare(before, event)
+    new, reference, sources = prepare(ref.observed_at, event)
+    assert old != new
+    assert not absent
+    assert not old_sources
+    assert reference == {(iid, str(ref.ex_date)): (0.5472, 0.397966)}
+    assert [item["snapshot_id"] for item in sources] == [ref.source_snapshot_id]
+    _, conflict, conflict_sources = prepare(
+        ref.observed_at, replace(event, gross_per_share=0.56)
+    )
+    assert not conflict
+    assert not conflict_sources

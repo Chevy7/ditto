@@ -10,6 +10,7 @@ from ditto_platform.foundation import logger
 from pydantic import TypeAdapter
 
 from ditto_data.config.data_source import (
+    DifferentialDistributionReference,
     DividendAmountRuling,
     DividendDistributionRuling,
 )
@@ -36,6 +37,32 @@ _FACT_CLAIM_COLUMNS = (
     "taxable_share_income",
     "share_tax_basis",
     "dividend_yield",
+)
+
+
+# Love Aiko Solar's implementation notice excludes only the issuer's treasury
+# account. The pricing formula uses diluted rates, while each eligible
+# shareholder receives the full declared cash and shares.
+DIFFERENTIAL_DISTRIBUTION_REFERENCES = (
+    DifferentialDistributionReference.model_validate(
+        {
+            "source_ticker": "600732.SH",
+            "notice_date": "2023-06-12",
+            "record_date": "2023-06-15",
+            "ex_date": "2023-06-16",
+            "listing_date": "2023-06-16",
+            "pay_date": "2023-06-16",
+            "cash_per_share": 0.55,
+            "share_ratio": 0.4,
+            "reference_cash": 0.5472,
+            "reference_share_ratio": 0.397966,
+            "notice_url": "https://static.cninfo.com.cn/finalpage/2023-06-12/1217034921.PDF",
+            "notice_sha256": (
+                "d15c58b400930cb3ac75d241a55ec67f545a8e96e980ac96241d503de3176726"
+            ),
+            "observed_at": "2026-11-18T23:59:22.879856+00:00",
+        }
+    ),
 )
 
 

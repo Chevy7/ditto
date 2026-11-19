@@ -539,6 +539,9 @@ class PrepareCanonicalHistory:
             participation=participation,
             cash_dividends=provider.cash_dividends,
             share_conversions=provider.share_conversions,
+            stock_distribution_references=provider.stock_distribution_references(
+                ticker_ids, start=request.trading_from, end=request.end
+            ),
             retain_stock_conflicts=provider.isolate_active_gaps,
             source_cutoff=provider.frozen_at,
         )(execution)

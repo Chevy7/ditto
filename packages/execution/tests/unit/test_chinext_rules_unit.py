@@ -159,3 +159,50 @@ def test_pre_reform_ipo_has_one_initial_session_even_across_reform() -> None:
     )
     assert second[1].price_limit_pct == 0.1
     assert third[1].price_limit_pct == 0.2
+
+
+@pytest.mark.pit
+def test_differential_dividend_checks_reference_and_native_factors() -> None:
+    day = "2020-08-25"
+    rules = _provider().get_rules(day, [InstrumentId(1)])[InstrumentId(1)]
+    row = {
+        "trade_date": day,
+        "_previous_close": 40.39,
+        "_previous_adj": 4.893,
+        "adj_factor": 6.935,
+        "pre_close": 28.50,
+        "volume": 621311.5,
+        "is_suspended": False,
+        "is_valuation_only": False,
+        "is_st": False,
+        "status_source_snapshot_id": "native-status",
+        "limit_up": 34.20,
+        "limit_down": 22.80,
+    }
+    with pytest.raises(ValueError, match="corporate action"):
+        ordinary_execution_fields(
+            row, rules, start_date=day, cash_dividend=0.55, share_ratio=0.4
+        )
+    result = ordinary_execution_fields(
+        row,
+        rules,
+        start_date=day,
+        cash_dividend=0.55,
+        share_ratio=0.4,
+        stock_reference_terms=(0.5472, 0.397966),
+    )
+    assert result == {}
+    for invalid in (
+        {"pre_close": 28.49},
+        {"adj_factor": 6.925},
+        {"is_suspended": True},
+    ):
+        with pytest.raises(ValueError, match="corporate action"):
+            ordinary_execution_fields(
+                {**row, **invalid},
+                rules,
+                start_date=day,
+                cash_dividend=0.55,
+                share_ratio=0.4,
+                stock_reference_terms=(0.5472, 0.397966),
+            )

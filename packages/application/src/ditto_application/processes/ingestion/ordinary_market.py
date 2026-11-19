@@ -309,13 +309,16 @@ def _dated_rule_lookup(
     return lookup
 
 
-def ordinary_market_transform(
+# Calendar, distributions and exchange hints are independent validation inputs.
+def ordinary_market_transform(  # noqa: PLR0913
     provider: InMemoryRuleProvider,
     *,
     start_date: str,
     participation: pl.DataFrame | None = None,
     cash_dividends: tuple[Distribution, ...] = (),
     share_conversions: tuple[ShareConversion, ...] = (),
+    stock_distribution_references: dict[tuple[InstrumentId, str], tuple[float, float]]
+    | None = None,
     retain_stock_conflicts: bool = False,
     source_cutoff: datetime | None = None,
 ) -> Callable[[pl.DataFrame], pl.DataFrame]:
@@ -327,6 +330,8 @@ def ordinary_market_transform(
         (int(e.instrument_id), e.effective_date.isoformat()): e
         for e in share_conversions
     }
+
+    references = stock_distribution_references or {}
 
     def transform(frame: pl.DataFrame) -> pl.DataFrame:
         if frame.is_empty():
@@ -423,6 +428,7 @@ def ordinary_market_transform(
                                 cash_dividend=dividend.gross_per_share
                                 if dividend
                                 else None,
+                                stock_reference_terms=references.get((iid, day)),
                                 conversion_ratio=conversion.ratio
                                 if conversion
                                 else 0.0,

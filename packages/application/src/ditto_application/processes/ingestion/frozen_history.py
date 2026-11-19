@@ -42,6 +42,7 @@ from ditto_data.services.canonical_data import (
     PublicationInputs,
 )
 from ditto_data.services.cash_dividends import (
+    DIFFERENTIAL_DISTRIBUTION_REFERENCES,
     apply_dividend_amount_rulings,
     apply_dividend_distribution_rulings,
     cash_adjusted_suspension_marks,
@@ -416,6 +417,12 @@ class FrozenHistoryProvider:
             if ruling.issuer_notice is not None
             and (not scope_tickers or ruling.source_ticker in scope_tickers)
         )
+        visible_references.extend(
+            ref.model_dump_json()
+            for ref in DIFFERENTIAL_DISTRIBUTION_REFERENCES
+            if ref.observed_at <= self.frozen_at
+            and (not scope_tickers or ref.source_ticker in scope_tickers)
+        )
         self._preparation_identity = hashlib.sha256(
             orjson.dumps(
                 [
@@ -636,16 +643,7 @@ class FrozenHistoryProvider:
                 + "2020-10-29 上市。原始行情及成员依据保留。"
                 + "来源为上交所 2020 年第 189 号存托凭证公告。详见 scope_exclusions。",
             )
-        if any(
-            row.get("source") == "cninfo:issuer-disclosure"
-            and row.get("dataset") == "dividend"
-            for row in self.sources
-        ):
-            limitations += (
-                "部分重整转增只分配给管理人。普通股东按公告持股不变。"
-                + "停牌参考价、原始报价锚及因子来源见 stock_execution。"
-                + "公告原件摘要见 sources。",
-            )
+        limitations += self._dividend_reference_limitations()
         if "issuer_quote_conflicts" in frames:
             limitations += (
                 "与连续暂停上市公告冲突的报价已隔离。来源见 issuer_quote_conflicts。",
@@ -682,6 +680,29 @@ class FrozenHistoryProvider:
                 "limitations": limitations,
             }
         )
+
+    def _dividend_reference_limitations(self) -> tuple[str, ...]:
+        limitations: tuple[str, ...] = ()
+        if any(
+            row.get("source") == "cninfo:issuer-disclosure"
+            and row.get("dataset") == "dividend"
+            and row.get("treatment") != "differential_exchange_reference"
+            for row in self.sources
+        ):
+            limitations += (
+                "部分重整转增只分配给管理人。普通股东按公告持股不变。"
+                + "停牌参考价、原始报价锚及因子来源见 stock_execution。"
+                + "公告原件摘要见 sources。",
+            )
+        if any(
+            row.get("treatment") == "differential_exchange_reference"
+            for row in self.sources
+        ):
+            limitations += (
+                "差异化分派按发行人公告核对交易所摊薄参考价。"
+                + "账户按实际持有人比例登记现金与股份。两套比例及来源见 sources。",
+            )
+        return limitations
 
     def _load_publication(
         self, dataset: str, query: CanonicalRead = CanonicalRead()
@@ -2687,6 +2708,59 @@ class FrozenHistoryProvider:
         resolved = historical_precision_bounds(matched, rules)
         if resolved.height:
             self._append_evidence("factor_precision_differences", resolved)
+
+    def stock_distribution_references(
+        self, ticker_ids: dict[str, InstrumentId], *, start: str, end: str
+    ) -> dict[tuple[InstrumentId, str], tuple[float, float]]:
+        """Use the issuer's exchange formula only for the matching ledger event."""
+        references: dict[tuple[InstrumentId, str], tuple[float, float]] = {}
+        for ref in DIFFERENTIAL_DISTRIBUTION_REFERENCES:
+            iid = ticker_ids.get(ref.source_ticker)
+            ex_date = ref.ex_date.isoformat()
+            if (
+                iid is None
+                or not start <= ex_date <= end
+                or ref.observed_at > self.frozen_at
+            ):
+                continue
+            if not any(
+                event.instrument_id == iid
+                and event.asset_class == "stock"
+                and event.source_ticker == ref.source_ticker
+                and event.announcement_date == ref.notice_date
+                and event.record_date == ref.record_date
+                and event.ex_date == ref.ex_date
+                and event.listing_date == ref.listing_date
+                and event.pay_date == ref.pay_date
+                and event.gross_per_share == ref.cash_per_share
+                and event.share_ratio == ref.share_ratio
+                for event in self.cash_dividends
+            ):
+                continue
+            ref.verify_notice()
+            references[iid, ex_date] = (ref.reference_cash, ref.reference_share_ratio)
+            self.sources.append(
+                {
+                    "snapshot_id": ref.source_snapshot_id,
+                    "source": "cninfo:issuer-disclosure",
+                    "dataset": "dividend",
+                    "source_ticker": ref.source_ticker,
+                    "treatment": "differential_exchange_reference",
+                    "ex_date": ex_date,
+                    "record_date": str(ref.record_date),
+                    "reference_cash": ref.reference_cash,
+                    "reference_share_ratio": ref.reference_share_ratio,
+                    "ordinary_holder_cash": ref.cash_per_share,
+                    "ordinary_holder_share_ratio": ref.share_ratio,
+                    "checksum": ref.notice_sha256,
+                    "notice_url": str(ref.notice_url),
+                    "knowledge_date": str(ref.notice_date),
+                    "observed_at": ref.observed_at.isoformat(),
+                    "received_at": ref.observed_at.isoformat(),
+                    "verified": True,
+                }
+            )
+        return references
 
     def _record_reference_notices(
         self, scope: dict[str, InstrumentId], end: date
