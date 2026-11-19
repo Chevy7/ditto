@@ -188,6 +188,7 @@ class IngestionCoordinator:
         self._lifecycle_reader = cfg.lifecycle_reader
         self._evidence_committer = cfg.evidence_committer
         self._provider_payload_writer = cfg.provider_payload_writer
+        self._provider_payload_reader = cfg.provider_payload_reader
 
         self._metadata_manager = MetadataManager(
             cfg.ingestion_log_store,
@@ -477,6 +478,7 @@ class IngestionCoordinator:
                 source_name=self._source_name,
                 evidence_committer=self._evidence_committer,
                 provider_payload_writer=self._provider_payload_writer,
+                provider_payload_reader=self._provider_payload_reader,
                 snapshot_reader=self._snapshot_reader,
                 lifecycle_reader=self._lifecycle_reader,
             ),
@@ -645,6 +647,7 @@ class IngestionCoordinator:
                 source_name=self._source_name,
                 evidence_committer=self._evidence_committer,
                 provider_payload_writer=self._provider_payload_writer,
+                provider_payload_reader=self._provider_payload_reader,
                 snapshot_reader=self._snapshot_reader,
                 lifecycle_reader=self._lifecycle_reader,
             ),

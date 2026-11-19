@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import polars as pl
+from ditto_data.catalog.snapshot_completion import canonical_write_identity
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
@@ -216,6 +217,7 @@ class MetadataManager:
             and verifier is not None
             and is_sparse_pit_dataset(dataset)
             and dataset != "dividend"
+            and not self._has_known_gap_receipt(existing)
         ):
             snapshot = self._asof_snapshot(
                 dataset=dataset,
@@ -256,6 +258,19 @@ class MetadataManager:
             reason=reason,
             checksum=checksum,
             row_count=row_count,
+        )
+
+    def _has_known_gap_receipt(self, log: IngestionLog) -> bool:
+        """An older as-of snapshot cannot validate success for a known bad pull."""
+        if self._snapshot_reader is None or log.dataset != "income_statement":
+            return False
+        return any(
+            snapshot.known_report_period_gaps
+            and snapshot.request_start == snapshot.request_end == log.trade_date
+            and canonical_write_identity(snapshot) == (log.checksum, log.rows)
+            for snapshot in self._snapshot_reader.list_snapshots(
+                dataset_id=log.dataset, source=log.source
+            )
         )
 
     def _skip_decision_without_history(

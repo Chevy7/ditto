@@ -607,7 +607,9 @@ class IngestionResultHandler:
             message="获取的数据为空",
         )
 
-    def handle_unexpected_empty(self, dataset: str, trade_date: str) -> IngestionResult:
+    def handle_unexpected_empty(
+        self, dataset: str, trade_date: str, *, message: str | None = None
+    ) -> IngestionResult:
         """
         全市场交易日快照返回空：供应商未发布或供给缺口（#583）。
 
@@ -620,7 +622,8 @@ class IngestionResultHandler:
                 trade_date=trade_date,
                 status=IngestionStatus.FAIL,
                 error_code="EMPTY_DATA_UNEXPECTED",
-                error_message="全市场交易日快照空响应: 供应商未发布或供给缺口",
+                error_message=message
+                or "全市场交易日快照空响应: 供应商未发布或供给缺口",
             )
         )
         return IngestionResult(
@@ -628,7 +631,7 @@ class IngestionResultHandler:
             trade_date=trade_date,
             status="failed",
             error="EMPTY_DATA_UNEXPECTED",
-            message="全市场交易日快照空响应: 供应商未发布或供给缺口 (#583)",
+            message=message or "全市场交易日快照空响应: 供应商未发布或供给缺口 (#583)",
         )
 
     def handle_empty_success(

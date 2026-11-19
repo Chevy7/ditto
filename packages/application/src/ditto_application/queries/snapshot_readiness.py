@@ -204,6 +204,8 @@ class SnapshotReadinessQuery:
             reasons.append("SNAPSHOT_INCOMPLETE")
         if not snapshot.payload_retained:
             reasons.append("SNAPSHOT_PAYLOAD_MISSING")
+        if snapshot.known_report_period_gaps:
+            reasons.append("SNAPSHOT_COVERAGE_MISSING")
         return tuple(reasons)
 
     def _date_partitioned(self, dataset_id: str) -> bool:

@@ -20,8 +20,10 @@ from ditto_data.catalog import (
 from ditto_data.catalog.dataset_spec import expects_rows_per_trading_day
 from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
+    ProviderPayloadReader,
     ProviderPayloadWriter,
 )
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
@@ -68,6 +70,10 @@ from ditto_application.processes.ingestion.sparse_pit import (
     is_sparse_pit_dataset,
     resolve_sparse_asof_snapshot,
     validate_sparse_pit_cutoff,
+)
+from ditto_application.processes.ingestion.statement_coverage import (
+    STATEMENT_DATASETS,
+    missing_statement_periods,
 )
 
 __all__ = [
@@ -124,6 +130,7 @@ class PostIngestContext:
     catalog_writer: DataCatalogWriter | None = None
     evidence_committer: IngestionEvidenceCommitter | None = None
     provider_payload_writer: ProviderPayloadWriter | None = None
+    provider_payload_reader: ProviderPayloadReader | None = None
     snapshot_reader: ProviderSnapshotReader | None = None
     lifecycle_reader: PartitionLifecycleReader | None = None
 
@@ -243,6 +250,37 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         and request_end is not None
         else trade_date
     )
+    if (
+        dataset in STATEMENT_DATASETS
+        and ctx.source_name == "tushare"
+        and df.schema.get("report_date") == pl.Date
+        and ctx.provider_payload_reader is not None
+        and ctx.snapshot_reader is not None
+        and ctx.lifecycle_reader is not None
+    ):
+        try:
+            gap = missing_statement_periods(
+                df,
+                dataset=dataset,
+                source=ctx.source_name,
+                end=processing_date,
+                start=(
+                    trade_date
+                    if request_window and request_window.advance_cursor
+                    else None
+                ),
+                reader=SnapshotReadService(
+                    ctx.snapshot_reader,
+                    ctx.provider_payload_reader,
+                    ctx.lifecycle_reader,
+                ),
+            )
+        except (OSError, ValueError, pl.exceptions.PolarsError) as error:
+            return ctx.result_handler.handle_unknown_error(dataset, trade_date, error)
+        if gap is not None:
+            return ctx.result_handler.handle_unexpected_empty(
+                dataset, trade_date, message=gap
+            )
     # Cash-account reconstruction must verify empty announcement payloads too.
     if df.is_empty() and dataset not in ANNOUNCEMENT_PAYLOAD_DATASETS:
         if expects_rows_per_trading_day(dataset):

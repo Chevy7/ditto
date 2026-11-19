@@ -2063,6 +2063,7 @@ class FrozenHistoryProvider:
             )
             for s in self._list_sources(dataset_id=dataset, source=self._source)
             if not s.ambiguous_dividend_day
+            and not s.known_report_period_gaps
             and s.created_at <= self.frozen_at
             and s.request_start <= end
             and (start is None or s.request_end >= start)

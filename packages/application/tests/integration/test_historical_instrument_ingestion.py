@@ -6,11 +6,21 @@ from unittest.mock import Mock
 
 import polars as pl
 import pytest
+import yaml
+from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.data_writer import IngestionDataWriter
+from ditto_application.processes.ingestion.retry_manager import RetryManager
 from ditto_data.errors import SourceRateLimitError
+from ditto_data.quality import QualityEngine
+from ditto_data.quality.spec import DatasetRules, DQSpec
 from ditto_data.services.deps import FundamentalWriters
 from ditto_data.services.fundamental_store import FundamentalStore
+from ditto_data.sources.protocols import FundamentalFetcher, MarketFetcher
+from ditto_data.sources.tushare.adapters.etf import ETFTushareAdapter
+from ditto_data.storage.fundamental.corporate.corporate_actions_writer import (
+    CorporateActionsWriter,
+)
 from ditto_data.storage.fundamental.corporate.dividend_writer import DividendWriter
 from ditto_data.storage.fundamental.financial.balance_sheet_writer import (
     BalanceSheetWriter,
@@ -22,6 +32,7 @@ from ditto_data.storage.fundamental.financial.income_statement_writer import (
 from ditto_data.storage.fundamental.specs import (
     BALANCE_SHEET_SPEC,
     CASH_FLOW_SPEC,
+    CORPORATE_ACTIONS_SPEC,
     DIVIDEND_SPEC,
     INCOME_STATEMENT_SPEC,
 )
@@ -38,16 +49,288 @@ from packages.data.tests.integration.test_historical_identifier import (
 
 
 @pytest.fixture
-def service(tmp_path):
+def metadata_db(tmp_path):
     schema = (
         Path(__file__).parents[4] / "packages/data/src/ditto_data/scripts/schema.sql"
     )
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"), schema_path=schema)
     pool.init_schema()
     try:
-        yield make_historical_metadata(SQLiteClient(pool))
+        yield SQLiteClient(pool)
     finally:
         pool.close()
+
+
+@pytest.fixture
+def service(metadata_db):
+    return make_historical_metadata(metadata_db)
+
+
+@pytest.fixture
+def fundamental_store(metadata_db):
+    return FundamentalStore(
+        Mock(),
+        FundamentalWriters(
+            balance_sheet=BalanceSheetWriter(BALANCE_SHEET_SPEC, metadata_db),
+            income_statement=IncomeStatementWriter(INCOME_STATEMENT_SPEC, metadata_db),
+            cash_flow=CashFlowWriter(CASH_FLOW_SPEC, metadata_db),
+            dividend=DividendWriter(DIVIDEND_SPEC, metadata_db),
+            corporate_actions=CorporateActionsWriter(
+                CORPORATE_ACTIONS_SPEC, metadata_db
+            ),
+        ),
+    )
+
+
+def _quality_checker(dataset: str) -> CheckDataQualityHandler:
+    path = Path(__file__).parents[4] / "config/default/dq_rules" / f"{dataset}.yml"
+    rules = DatasetRules.model_validate(yaml.safe_load(path.read_text()))
+    return CheckDataQualityHandler(QualityEngine(DQSpec(datasets={dataset: rules})))
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize("baseline_observed", ["2026-11-18", "2026-11-20"])
+def test_market_statement_rejects_missing_previously_completed_periods(
+    tmp_path,
+    service,
+    metadata_db,
+    fundamental_store,
+    time_machine,
+    baseline_observed,
+):
+    dataset = "income_statement"
+    periods = [date(2025, 12, 31), date(2026, 6, 30), date(2026, 9, 30)]
+    disclosures = [date(2026, 4, 20), date(2026, 8, 28), date(2026, 10, 27)]
+    complete = pl.DataFrame(
+        {
+            "source_ticker": ["600247.SH"] * 3,
+            "report_date": periods,
+            "knowledge_date": disclosures,
+            "effective_from": disclosures,
+            "effective_to": pl.Series([None] * 3, dtype=pl.Date),
+            "revenue": [100.0, 200.0, 300.0],
+            "operating_revenue": [90.0, 180.0, 270.0],
+            "operating_profit": [20.0, 40.0, 60.0],
+            "net_profit": [10.0, 20.0, 30.0],
+            "eps": [1.0, 2.0, 3.0],
+        }
+    )
+    source = Mock(spec=FundamentalFetcher)
+    source.fetch_income_statement.side_effect = [
+        complete,
+        complete.tail(1),
+        complete,
+    ]
+    with _pipeline(
+        tmp_path, dataset, quality_checker=_quality_checker(dataset)
+    ) as runtime:
+        coordinator, _ = _coordinator(
+            runtime,
+            _MarketSource(),
+            service,
+            fundamental_store=fundamental_store,
+            fundamental_fetcher=source,
+        )
+        time_machine.move_to(f"{baseline_observed} 22:00:00+08:00", tick=False)
+        first = coordinator.ingest_date(dataset, "2026-11-18")
+        assert first.status == "success", first
+        before = runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset)
+        assert len(before) == 1
+
+        time_machine.move_to("2026-11-19 22:00:00+08:00", tick=False)
+        blocked = coordinator.ingest_date(dataset, "2026-11-19")
+        if baseline_observed == "2026-11-20":
+            # Only the future run observed those older quarters. It cannot
+            # obligate their coverage at the earlier 11/19 cutoff.
+            assert blocked.status == "success", blocked
+            return
+        assert blocked.error == "EMPTY_DATA_UNEXPECTED", blocked
+        assert "2025-12-31" in (blocked.message or "")
+        assert "2026-06-30" in (blocked.message or "")
+        baseline_id = before[0].complete_evidence_id
+        assert baseline_id is not None
+        assert baseline_id in blocked.message
+        assert (
+            runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset) == before
+        )
+        assert metadata_db.fetchone("SELECT COUNT(*) AS n FROM income_statement") == {
+            "n": 3
+        }
+
+        recovered = coordinator.ingest_date(dataset, "2026-11-19")
+        assert recovered.status == "success", recovered
+        assert (
+            len(runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset)) == 2
+        )
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_statement_repair_inserts_versions_without_overwriting_disclosure(
+    tmp_path,
+    service,
+    metadata_db,
+    fundamental_store,
+    time_machine,
+):
+    dataset = "cash_flow"
+    first_disclosure = date(2026, 10, 31)
+    original = pl.DataFrame(
+        {
+            "source_ticker": ["600247.SH"],
+            "report_date": [date(2026, 9, 30)],
+            "knowledge_date": [first_disclosure],
+            "effective_from": [first_disclosure],
+            "effective_to": pl.Series([None], dtype=pl.Date),
+            "operating_cash_flow": [40.0],
+            "investing_cash_flow": [-10.0],
+            "financing_cash_flow": [10.0],
+            "net_cash_flow": [40.0],
+        }
+    )
+    disclosed_later = original.with_columns(
+        knowledge_date=pl.lit(date(2026, 11, 19)),
+        effective_from=pl.lit(date(2026, 11, 19)),
+        operating_cash_flow=pl.lit(60.0),
+        net_cash_flow=pl.lit(60.0),
+    )
+    complete = pl.concat([original, disclosed_later])
+    conflict = original.with_columns(
+        operating_cash_flow=pl.lit(999.0), net_cash_flow=pl.lit(999.0)
+    )
+    new_at_conflict = disclosed_later.with_columns(
+        knowledge_date=pl.lit(date(2026, 11, 20)),
+        effective_from=pl.lit(date(2026, 11, 20)),
+    )
+    source = Mock(spec=FundamentalFetcher)
+    source.fetch_cash_flow.side_effect = [
+        original,
+        SourceRateLimitError(message="recorded rate limit", source="tushare"),
+        complete,
+        complete,
+        pl.concat([new_at_conflict, conflict]),
+    ]
+    with _pipeline(
+        tmp_path, dataset, quality_checker=_quality_checker(dataset)
+    ) as runtime:
+        coordinator, _ = _coordinator(
+            runtime,
+            _MarketSource(),
+            service,
+            fundamental_store=fundamental_store,
+            fundamental_fetcher=source,
+        )
+        time_machine.move_to("2026-11-18 22:00:00+08:00", tick=False)
+        assert coordinator.ingest_date(dataset, "2026-11-18").status == "success"
+        time_machine.move_to("2026-11-19 22:00:00+08:00", tick=False)
+        assert coordinator.ingest_date(dataset, "2026-11-19").error == "RATE_LIMIT"
+        retry = RetryManager(coordinator=coordinator, ingestion_log_store=runtime.logs)
+        assert retry.retry_failed(dataset).success_count == 1
+        assert (
+            coordinator.ingest_date(dataset, "2026-11-19", force=True).status
+            == "success"
+        )
+
+        before = runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset)
+        assert len(before) == 2
+        time_machine.move_to("2026-11-20 22:00:00+08:00", tick=False)
+        blocked = coordinator.ingest_date(dataset, "2026-11-20")
+        assert blocked.status == "failed", blocked
+        assert "different values" in blocked.message
+        assert (
+            runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset) == before
+        )
+        assert metadata_db.fetchall(
+            "SELECT net_cash_flow FROM cash_flow ORDER BY effective_from"
+        ) == [{"net_cash_flow": 40.0}, {"net_cash_flow": 60.0}]
+
+
+@pytest.mark.integration
+def test_corporate_action_retry_recognizes_both_event_types(
+    tmp_path,
+    service,
+    metadata_db,
+    fundamental_store,
+):
+    dataset = "corporate_actions"
+    day = "2026-11-19"
+    source = Mock(spec=FundamentalFetcher)
+    source.fetch_corporate_actions.return_value = pl.DataFrame(
+        {
+            "source_ticker": ["600247.SH", "600247.SH"],
+            "knowledge_date": [date(2026, 11, 19)] * 2,
+            "effective_from": [date(2026, 11, 19)] * 2,
+            "effective_to": pl.Series([None, None], dtype=pl.Date),
+            "action_date": [date(2026, 11, 30)] * 2,
+            "action_type": ["buyback", "share_unlock"],
+            "description": ["a", "b"],
+        }
+    )
+    with _pipeline(
+        tmp_path, dataset, quality_checker=_quality_checker(dataset)
+    ) as runtime:
+        coordinator, _ = _coordinator(
+            runtime,
+            _MarketSource(),
+            service,
+            fundamental_store=fundamental_store,
+            fundamental_fetcher=source,
+        )
+        for force in (False, True):
+            result = coordinator.ingest_date(dataset, day, force=force)
+            assert result.status == "success", result
+        rows = metadata_db.fetchall(
+            "SELECT action_type FROM corporate_actions ORDER BY action_type"
+        )
+        assert rows == [{"action_type": "buyback"}, {"action_type": "share_unlock"}]
+
+
+@pytest.mark.integration
+def test_fund_share_repair_waits_for_etf_coverage(tmp_path, service, metadata_db):
+    metadata_db.execute("""INSERT INTO instrument
+        (instrument_id, ticker, exchange, asset_class, list_date, is_active)
+        VALUES (5, '159915', 'XSHE', 'etf', '2012-01-01', 1)""")
+    metadata_db.execute("""INSERT INTO instrument_mapping
+        (instrument_id, source, source_ticker, effective_from, is_primary)
+        VALUES (5, 'tushare', '159915.SZ', '2012-01-01', 1)""")
+    metadata_db.commit()
+    dataset = "fund_share"
+    day = "2026-11-19"
+    rows = pl.DataFrame(
+        {
+            "ts_code": ["180101.SZ", "159915.SZ", "159999.SZ"],
+            "trade_date": ["20261119"] * 3,
+            "fd_share": [2.0, 4.0, 6.0],
+            "fund_type": [None, "ETF", "ETF"],
+            "market": ["SZ"] * 3,
+        }
+    )
+    client = Mock()
+    client.query.side_effect = [rows.head(1), rows.head(2), rows.tail(1)]
+    market = Mock(
+        spec=MarketFetcher,
+        fetch_fund_share=ETFTushareAdapter(_client=client).fetch_fund_share,
+    )
+    with _pipeline(
+        tmp_path, dataset, quality_checker=_quality_checker(dataset)
+    ) as runtime:
+        coordinator, _ = _coordinator(
+            runtime, _MarketSource(), service, market_fetcher=market
+        )
+        pending = coordinator.ingest_date(dataset, day)
+        assert pending.error == "FETCH_ERROR"
+        assert "ETF coverage pending" in pending.message
+        assert runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset) == ()
+        retry = RetryManager(coordinator=coordinator, ingestion_log_store=runtime.logs)
+        assert retry.retry_failed(dataset).success_count == 1
+        frame = runtime.store.read("market/etf/fund_share")
+        assert frame["instrument_id"].to_list() == [5]
+        assert frame["fd_share"].to_list() == [4.0]
+        bad_identity = coordinator.ingest_date(dataset, day, force=True)
+        assert bad_identity.error == "UNKNOWN_ERROR"
+        assert "filtered with null instrument_id" in bad_identity.message
+        assert runtime.store.read("market/etf/fund_share").equals(frame)
 
 
 @pytest.mark.parametrize(("ticker", "instrument_id"), [("600247", 1), ("000760", 2)])
@@ -126,26 +409,18 @@ def test_retired_ingestion_repeats_without_duplicate_or_reassigned_rows(
 @pytest.mark.parametrize(
     "dataset", ["income_statement", "balance_sheet", "cash_flow", "dividend"]
 )
-def test_historical_disclosures_use_announcement_identity(tmp_path, service, dataset):
-    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
-    client = SQLiteClient(pool)
+def test_historical_disclosures_use_announcement_identity(
+    service, dataset, metadata_db, fundamental_store
+):
     specs = {
         "income_statement": INCOME_STATEMENT_SPEC,
         "balance_sheet": BALANCE_SHEET_SPEC,
         "cash_flow": CASH_FLOW_SPEC,
         "dividend": DIVIDEND_SPEC,
     }
-    store = FundamentalStore(
-        Mock(),
-        FundamentalWriters(
-            balance_sheet=BalanceSheetWriter(BALANCE_SHEET_SPEC, client),
-            income_statement=IncomeStatementWriter(INCOME_STATEMENT_SPEC, client),
-            cash_flow=CashFlowWriter(CASH_FLOW_SPEC, client),
-            dividend=DividendWriter(DIVIDEND_SPEC, client),
-            corporate_actions=Mock(),
-        ),
+    writer = IngestionDataWriter(
+        service, Mock(), fundamental_store, Mock(), Mock(), "tushare"
     )
-    writer = IngestionDataWriter(service, Mock(), store, Mock(), Mock(), "tushare")
     row: dict[str, object] = dict.fromkeys(specs[dataset].columns, 1.0)
     row.update(
         source_ticker="600247.SH",
@@ -156,46 +431,43 @@ def test_historical_disclosures_use_announcement_identity(tmp_path, service, dat
     )
     if dataset == "dividend":
         row.update(ex_dividend_date=date(2012, 12, 5), div_proc="实施")
-    try:
-        frame = pl.DataFrame([row])
-        result = writer.write_data(dataset, frame, "2012-11-15", OnDuplicate.KEEP_FIRST)
-        assert result.rows_written == 1
-        # Dataset names are the fixed test parameter set above.
-        records = client.fetchall(f"SELECT instrument_id FROM {dataset}")
-        assert [record["instrument_id"] for record in records] == [1]
-        with pytest.raises(AppProcessError, match="identity date"):
-            writer.write_data(dataset, frame.drop("knowledge_date"), "2012-11-15")
-        with pytest.raises(AppProcessError, match="identity date"):
-            writer.write_data(
-                dataset,
-                frame.with_columns(pl.lit(None).alias("knowledge_date")),
-                "2012-11-15",
-            )
-        with pytest.raises(AppProcessError, match="invalid identity date"):
-            writer.write_data(
-                dataset,
-                frame.with_columns(pl.lit("").alias("knowledge_date")),
-                "2012-11-15",
-            )
-        assert [
-            record["instrument_id"]
-            for record in client.fetchall(f"SELECT instrument_id FROM {dataset}")
-        ] == [1]
+    frame = pl.DataFrame([row])
+    result = writer.write_data(dataset, frame, "2012-11-15", OnDuplicate.KEEP_FIRST)
+    assert result.rows_written == 1
+    # Dataset names are the fixed test parameter set above.
+    records = metadata_db.fetchall(f"SELECT instrument_id FROM {dataset}")
+    assert [record["instrument_id"] for record in records] == [1]
+    with pytest.raises(AppProcessError, match="identity date"):
+        writer.write_data(dataset, frame.drop("knowledge_date"), "2012-11-15")
+    with pytest.raises(AppProcessError, match="identity date"):
+        writer.write_data(
+            dataset,
+            frame.with_columns(pl.lit(None).alias("knowledge_date")),
+            "2012-11-15",
+        )
+    with pytest.raises(AppProcessError, match="invalid identity date"):
+        writer.write_data(
+            dataset,
+            frame.with_columns(pl.lit("").alias("knowledge_date")),
+            "2012-11-15",
+        )
+    assert [
+        record["instrument_id"]
+        for record in metadata_db.fetchall(f"SELECT instrument_id FROM {dataset}")
+    ] == [1]
 
-        # The reused code's later announcement maps to the new issuer even when
-        # its report period or ex-dividend date still points back to 2012.
-        announced = date(2025, 1, 15)
-        later = frame.with_columns(
-            pl.lit(announced).alias("knowledge_date"),
-            pl.lit(announced).alias("effective_from"),
-        )
-        later_result = writer.write_data(
-            dataset, later, announced.isoformat(), OnDuplicate.KEEP_FIRST
-        )
-        assert later_result.rows_written == 1
-        assert sorted(
-            record["instrument_id"]
-            for record in client.fetchall(f"SELECT instrument_id FROM {dataset}")
-        ) == [1, 4]
-    finally:
-        pool.close()
+    # The reused code's later announcement maps to the new issuer even when
+    # its report period or ex-dividend date still points back to 2012.
+    announced = date(2025, 1, 15)
+    later = frame.with_columns(
+        pl.lit(announced).alias("knowledge_date"),
+        pl.lit(announced).alias("effective_from"),
+    )
+    later_result = writer.write_data(
+        dataset, later, announced.isoformat(), OnDuplicate.KEEP_FIRST
+    )
+    assert later_result.rows_written == 1
+    assert sorted(
+        record["instrument_id"]
+        for record in metadata_db.fetchall(f"SELECT instrument_id FROM {dataset}")
+    ) == [1, 4]

@@ -9,6 +9,11 @@ from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
+from ditto_data.ingestion.disclosure_windows import (
+    DISCLOSURE_PERIOD_WINDOW,
+    max_quarters_in_range,
+    recent_quarter_ends,
+)
 from ditto_data.sources.tushare import _fundamental
 
 
@@ -309,10 +314,10 @@ class TestRecentQuarterEnds:
     def test_trailing_quarter_ends(
         self, trade_date: str, expected_head: list[str]
     ) -> None:
-        assert _fundamental._recent_quarter_ends(trade_date)[:2] == expected_head
+        assert recent_quarter_ends(trade_date)[:2] == expected_head
 
     def test_window_crosses_year_boundary(self) -> None:
-        assert _fundamental._recent_quarter_ends("2024-02-01")[-2:] == [
+        assert recent_quarter_ends("2024-02-01")[-2:] == [
             "20220630",
             "20220331",
         ]
@@ -334,8 +339,8 @@ class TestDisclosureRange:
         assert set(result["source_ticker"].to_list()) == {"past", "edge"}
         # 窗口 = 8 季基准 + 区间覆盖季度数（correctness review #196：
         # 纯 end 锚对区间前段发布的老期更正不可见）
-        expected_window = _fundamental._DISCLOSURE_PERIOD_WINDOW + (
-            _fundamental.max_quarters_in_range("2024-05-05", "2024-05-06")
+        expected_window = DISCLOSURE_PERIOD_WINDOW + (
+            max_quarters_in_range("2024-05-05", "2024-05-06")
         )
         assert vip_fetch.call_count == expected_window
 

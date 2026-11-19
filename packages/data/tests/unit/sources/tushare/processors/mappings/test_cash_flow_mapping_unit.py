@@ -52,3 +52,11 @@ def test_decorative_dead_fields_dropped_from_output() -> None:
     for column in ("depreciation", "interest_paid", "tax_paid"):
         assert column not in output_columns
         assert column not in CASH_FLOW_MAPPING.float_columns
+
+
+def test_empty_cash_flow_period_keeps_numeric_net_cash_flow() -> None:
+    empty = TushareDataTransformer.transform(
+        pl.DataFrame(), "cash_flow", CASH_FLOW_MAPPING
+    )
+    assert empty.height == 0
+    assert empty.schema["net_cash_flow"] == pl.Float64

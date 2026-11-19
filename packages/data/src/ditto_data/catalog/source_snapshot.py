@@ -103,6 +103,16 @@ class ProviderSnapshot:
         return metadata_scope
 
     @property
+    def known_report_period_gaps(self) -> tuple[str, ...]:
+        """Coverage adjudication for the exact 2026-11-19 income receipt."""
+        if self.snapshot_id == (
+            "snapshot:tushare:income_statement:sha256:"
+            "cb34781756abe79a542fb5083799b8162255568739ac7f1d8dde8e74ba647b6b"
+        ):
+            return ("2025-12-31", "2026-06-30")
+        return ()
+
+    @property
     def ambiguous_dividend_day(self) -> bool:
         """Old single-day market receipts do not identify the dividend date axis."""
         return (

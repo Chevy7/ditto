@@ -382,15 +382,24 @@ def fx_commodity_request_bounds(trade_date: str) -> tuple[str, str]:
 # permanent 不入夜修重试。KEEP_LAST 与 force 通道（B2 现场处置）同语义。
 # etf_nav 有 kd 列且窗口翻页损坏未根治（#661 票），保持 fail-closed 不入集。
 NIGHTLY_KEEP_LAST_DATASETS: frozenset[str] = frozenset({"fx_daily", "commodity_daily"})
+_VERIFIED_SQLITE_DISCLOSURES = frozenset(
+    {
+        "balance_sheet",
+        "income_statement",
+        "cash_flow",
+        "corporate_actions",
+    }
+)
 
 
 def nightly_on_duplicate(dataset: str, *, force: bool) -> OnDuplicate:
     """
     写入策略选择.
 
-    force 恒 KEEP_LAST；非 force 默认 VERIFY_IDENTICAL，
-    窗口修订容忍数据集（:data:`NIGHTLY_KEEP_LAST_DATASETS`）例外。
+    财务三表和公司行动的重取也校验同键内容。其他表按 force 或数据集策略写入。
     """
+    if dataset in _VERIFIED_SQLITE_DISCLOSURES:
+        return OnDuplicate.VERIFY_IDENTICAL
     if force or dataset in NIGHTLY_KEEP_LAST_DATASETS:
         return OnDuplicate.KEEP_LAST
     return OnDuplicate.VERIFY_IDENTICAL

@@ -94,7 +94,11 @@ def _snapshot_window(snapshot: ProviderSnapshot) -> _CatalogSnapshotWindow | Non
     数据集级 canonical 资产后回退到 snapshot.request_start/end;排序时钟
     采用 #393 观察事件,内容首次可见时间兜底。
     """
-    if snapshot.ambiguous_dividend_day or not snapshot.snapshot_id.strip():
+    if (
+        snapshot.ambiguous_dividend_day
+        or snapshot.known_report_period_gaps
+        or not snapshot.snapshot_id.strip()
+    ):
         return None
     values = _partition_values(snapshot.canonical_asset.partition_keys)
     exact_date = values.get("trade_date")

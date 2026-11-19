@@ -31,7 +31,10 @@ from ditto_data.catalog import (
     DataCatalogReader,
     DataCatalogWriter,
 )
-from ditto_data.catalog.provider_payload import ProviderPayloadWriter
+from ditto_data.catalog.provider_payload import (
+    ProviderPayloadReader,
+    ProviderPayloadWriter,
+)
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.ingestion.ingestion_cursor_store import IngestionCursorStore
@@ -172,6 +175,7 @@ def create_ingestion_bundle(
                 catalog_writer=catalog_writer,
                 evidence_committer=evidence_committer,
                 provider_payload_writer=provider_payload_writer,
+                provider_payload_reader=container.get(ProviderPayloadReader),
                 snapshot_reader=snapshot_reader,
                 lifecycle_reader=lifecycle_reader,
             ),

@@ -31,6 +31,7 @@ from ditto_application.processes.ingestion.evidence_commit import (
 from ditto_application.processes.ingestion.list_date_inference import (
     ListDateInferenceService,
 )
+from ditto_application.processes.ingestion.ports import QualityCheckerProtocol
 from ditto_application.processes.ingestion.post_ingest import (
     PostIngestContext,
     RequestWindow,
@@ -66,6 +67,7 @@ from ditto_data.sources.protocols import (
     MetadataFetcher,
 )
 from ditto_data.storage.market.etf.bars import EtfBarsWriter
+from ditto_data.storage.market.etf.fund_share.writer import FundShareWriter
 from ditto_data.storage.market.etf.status import EtfStatusWriter
 from ditto_data.storage.market.stock.adj import StockAdjFactorWriter
 from ditto_data.storage.market.stock.bars import StockBarsWriter
@@ -357,6 +359,7 @@ def _pipeline(
     *,
     display: Literal["allowed", "restricted"] = "restricted",
     snapshot_now: Callable[[], datetime] | None = None,
+    quality_checker: QualityCheckerProtocol | None = None,
 ) -> Iterator[_Pipeline]:
     class QualityChecker:
         def handle(self, cmd: CheckDataQualityCommand) -> tuple[pl.DataFrame, bool]:
@@ -393,6 +396,7 @@ def _pipeline(
             stock_adj=StockAdjFactorWriter(store),
             etf_bars=EtfBarsWriter(store),
             etf_status=EtfStatusWriter(store),
+            fund_share=FundShareWriter(store) if dataset == "fund_share" else None,
         ),
     )
     writer = IngestionDataWriter(
@@ -410,9 +414,10 @@ def _pipeline(
         list_date_inference=cast(ListDateInferenceService, None),
         source_name="tushare",
         catalog_reader=catalog,
-        quality_checker=QualityChecker(),
+        quality_checker=quality_checker or QualityChecker(),
         evidence_committer=committer,
         provider_payload_writer=payloads,
+        provider_payload_reader=payloads,
     )
     try:
         yield _Pipeline(ctx, writer, store, market, ports, logs)
@@ -510,7 +515,13 @@ class _MarketSource:
 
 
 def _coordinator(
-    runtime: _Pipeline, source: _MarketSource, metadata: MetadataService | None = None
+    runtime: _Pipeline,
+    source: _MarketSource,
+    metadata: MetadataService | None = None,
+    *,
+    fundamental_store: FundamentalStore | None = None,
+    fundamental_fetcher: FundamentalFetcher | None = None,
+    market_fetcher: MarketFetcher | None = None,
 ):
     metadata = metadata or cast(
         MetadataService,
@@ -527,14 +538,15 @@ def _coordinator(
             market=MarketServices(
                 query=cast(MarketService, None), write=runtime.market
             ),
-            fundamental=cast(FundamentalStore, None),
+            fundamental=fundamental_store or cast(FundamentalStore, None),
             capital=cast(CapitalStore, None),
             macro=cast(MacroService, None),
         ),
         fetchers=SourceFetchers(
             metadata=Mock(spec=MetadataFetcher),
-            market=Mock(spec=MarketFetcher, fetch_stock_daily=source.fetch_stock_daily),
-            fundamental=Mock(spec=FundamentalFetcher),
+            market=market_fetcher
+            or Mock(spec=MarketFetcher, fetch_stock_daily=source.fetch_stock_daily),
+            fundamental=fundamental_fetcher or Mock(spec=FundamentalFetcher),
             capital=Mock(spec=CapitalFetcher),
             macro=Mock(spec=MacroFetcher),
         ),
@@ -546,6 +558,7 @@ def _coordinator(
             quality_checker=runtime.context.quality_checker,
             evidence_committer=runtime.context.evidence_committer,
             provider_payload_writer=runtime.context.provider_payload_writer,
+            provider_payload_reader=runtime.context.provider_payload_reader,
             snapshot_reader=runtime.ports.snapshot_reader,
             lifecycle_reader=runtime.ports.lifecycle_reader,
         ),

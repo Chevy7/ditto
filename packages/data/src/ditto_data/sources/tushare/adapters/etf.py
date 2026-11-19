@@ -7,6 +7,7 @@ from datetime import date, timedelta
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
 
+from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import SourceFetchError
 from ditto_data.sources.tushare.adapters._guards import assert_single_trade_date
@@ -597,6 +598,9 @@ class ETFTushareAdapter(BaseTushareAdapter):
             trade_date=trade_date,
             source_ticker=source_ticker,
         )
+        market_day = (
+            trade_date if not (source_ticker or start_date or end_date) else None
+        )
         with tushare_fetch_error_handler("fund_share", "fund_share"):
             params: dict[str, str] = {
                 "api_name": "fund_share",
@@ -621,8 +625,34 @@ class ETFTushareAdapter(BaseTushareAdapter):
             result = TushareDataTransformer.transform(
                 response, "fund_share", FUND_SHARE_MAPPING
             )
-            Metrics.data_records.add(
-                len(result),
-                {"source": "tushare", "dataset": "fund_share", "status": "success"},
+        if market_day is not None and not result.is_empty():
+            # SZSE code intervals for listed public infrastructure and commercial
+            # REITs (2026-03-06 notice; first commercial listing 2026-09-03).
+            # Preserve unknown codes for the existing instrument identity check.
+            ticker = pl.col("source_ticker")
+            compact_day = market_day.replace("-", "")
+            infrastructure = (compact_day >= "20210621") & ticker.is_between(
+                pl.lit("180101.SZ"), pl.lit("180999.SZ")
             )
-            return result
+            commercial = (compact_day >= "20260903") & ticker.is_between(
+                pl.lit("181001.SZ"), pl.lit("181999.SZ")
+            )
+            known_reit = ticker.str.contains(r"^\d{6}\.SZ$") & (
+                infrastructure | commercial
+            )
+            count = result.height
+            result = result.filter(~known_reit.fill_null(False))
+            if result.is_empty():
+                observations = ", ".join(source_observation_ids()) or "none"
+                raise SourceFetchError(
+                    message=(
+                        f"ETF coverage pending: received only {count} SZSE REIT rows. "
+                        f"Source observations: {observations}"
+                    ),
+                    source="tushare",
+                )
+        Metrics.data_records.add(
+            len(result),
+            {"source": "tushare", "dataset": "fund_share", "status": "success"},
+        )
+        return result

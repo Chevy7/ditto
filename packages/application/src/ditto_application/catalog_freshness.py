@@ -191,6 +191,7 @@ def covering_snapshots(
         scope = dict(snapshot.response_metadata)
         if (
             snapshot.ambiguous_dividend_day
+            or snapshot.known_report_period_gaps
             or snapshot.source_ticker_scope
             or scope.get("exchange")
             or any(
@@ -328,7 +329,11 @@ def visible_completed_snapshots(
         request_end = _parse_iso_date(snapshot.request_end)
         if request_end is None or request_end > cutoff:
             continue
-        if snapshot.ambiguous_dividend_day or not snapshot.observations:
+        if (
+            snapshot.ambiguous_dividend_day
+            or snapshot.known_report_period_gaps
+            or not snapshot.observations
+        ):
             continue
         visible.append(snapshot)
     active: dict[tuple[str, str, str], ProviderSnapshot] = {}
@@ -402,7 +407,11 @@ def observed_snapshot_ids(
         for snapshot in completed_snapshots(
             snapshots.list_snapshots(dataset_id=dataset_id), lifecycle
         ):
-            if snapshot.created_at <= knowledge_cutoff and snapshot.payload_retained:
+            if (
+                snapshot.created_at <= knowledge_cutoff
+                and snapshot.payload_retained
+                and not snapshot.known_report_period_gaps
+            ):
                 identities.add(snapshot.snapshot_id)
     return tuple(sorted(identities))
 

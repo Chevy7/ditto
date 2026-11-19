@@ -14,6 +14,7 @@ BALANCE_SHEET_SPEC = SqliteTableSpec(
     id_column="instrument_id",
     date_column="report_date",
     nullable_columns=frozenset({"effective_to"}),
+    verification_columns=("instrument_id", "report_date", "effective_from"),
 )
 
 INCOME_STATEMENT_SPEC = SqliteTableSpec(
@@ -24,6 +25,7 @@ INCOME_STATEMENT_SPEC = SqliteTableSpec(
     id_column="instrument_id",
     date_column="report_date",
     nullable_columns=frozenset({"effective_to"}),
+    verification_columns=("instrument_id", "report_date", "effective_from"),
 )
 
 CASH_FLOW_SPEC = SqliteTableSpec(
@@ -37,6 +39,7 @@ CASH_FLOW_SPEC = SqliteTableSpec(
     id_column="instrument_id",
     date_column="report_date",
     nullable_columns=frozenset({"effective_to"}),
+    verification_columns=("instrument_id", "report_date", "effective_from"),
 )
 
 DIVIDEND_SPEC = SqliteTableSpec(
@@ -108,4 +111,10 @@ CORPORATE_ACTIONS_SPEC = SqliteTableSpec(
     # 同一 action_date 可承载多种行动类型：类型属于事实键，
     # 只有同类型行动的多披露版本才互为修订（#628）。
     fact_key_columns=("instrument_id", "action_date", "action_type"),
+    verification_columns=(
+        "instrument_id",
+        "action_type",
+        "action_date",
+        "effective_from",
+    ),
 )

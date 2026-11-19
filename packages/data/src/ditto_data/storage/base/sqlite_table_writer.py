@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from itertools import batched
 from typing import cast
 
 import polars as pl
@@ -25,17 +27,14 @@ class SqliteTableWriter:
         写入数据，失败时自动回滚。
 
         KEEP_FIRST（默认）= 冲突行忽略；KEEP_LAST = 同主键后写覆盖
-        （#625：force 重取的值修正在 SQLite 通路同样收敛，与 parquet
-        族写入语义一致）。其余策略（ERROR/VERIFY_IDENTICAL/FLAGGED）
-        在 SQLite 通路未实现，响亮失败而非静默降级。
+        （#625）。声明验证键的表在 VERIFY_IDENTICAL 下检查同键异值；
+        其余表保留原有冲突忽略行为。ERROR 和 FLAGGED 不支持。
         """
         all_cols = self._spec.all_columns
         col_names = ", ".join(all_cols)
         placeholders = ", ".join("?" for _ in all_cols)
         if on_duplicate in (OnDuplicate.KEEP_FIRST, OnDuplicate.VERIFY_IDENTICAL):
-            # VERIFY_IDENTICAL 在 SQLite 通路退化为冲突忽略（#625 留档）：
-            # 同内容重写为天然幂等；值变更重写仅经 force→KEEP_LAST 通道
-            # 覆盖，非 force 重写在 skip 决策层已被拦截。
+            # With a verification key the insert and comparison are one transaction.
             conflict_clause = "ON CONFLICT DO NOTHING"
         elif on_duplicate is OnDuplicate.KEEP_LAST:
             if not self._spec.conflict_columns:
@@ -91,6 +90,11 @@ class SqliteTableWriter:
             self._client.executemany(
                 sql, cast(list[list[object] | tuple[object, ...]], rows)
             )
+            if (
+                on_duplicate is OnDuplicate.VERIFY_IDENTICAL
+                and self._spec.verification_columns
+            ):
+                self._verify_same_rows(rows, self._spec.verification_columns)
             self._client.commit()
 
             logger.info(
@@ -112,3 +116,38 @@ class SqliteTableWriter:
                 len(df), {"dataset": self._spec.table, "status": "failed"}
             )
             raise
+
+    def _verify_same_rows(
+        self, rows: Sequence[tuple[object, ...]], keys: tuple[str, ...]
+    ) -> None:
+        """Use the write transaction to compare incoming values atomically."""
+        columns = self._spec.all_columns
+        placeholders = "(" + ", ".join("?" for _ in columns) + ")"
+        join = " AND ".join(f"stored.{key} = incoming.{key}" for key in keys)
+        mismatch = " OR ".join(
+            (
+                f"stored.{keys[0]} IS NULL",
+                *(
+                    f"stored.{col} IS NOT incoming.{col}"
+                    for col in columns
+                    if col not in keys
+                ),
+            )
+        )
+        key_projection = ", ".join(f"incoming.{key}" for key in keys)
+        for batch in batched(rows, 999 // len(columns), strict=False):
+            values = ", ".join(placeholders for _ in batch)
+            sql = f"""
+                WITH incoming ({", ".join(columns)}) AS (VALUES {values})
+                SELECT {key_projection}
+                FROM incoming LEFT JOIN {self._spec.table} AS stored ON {join}
+                WHERE {mismatch}
+                LIMIT 1
+            """  # noqa: S608 - identifiers come from the table specification; values are bound
+            params = tuple(value for row in batch for value in row)
+            conflict = self._client.fetchone(sql, params)
+            if conflict is not None:
+                table = self._spec.table
+                raise ValueError(
+                    f"Disclosure key has different values in {table}: {conflict}"
+                )

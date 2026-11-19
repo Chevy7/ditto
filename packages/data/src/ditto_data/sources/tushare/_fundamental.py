@@ -23,34 +23,12 @@ from datetime import date
 import polars as pl
 from ditto_platform.foundation import logger
 
+from ditto_data.ingestion.disclosure_windows import (
+    DISCLOSURE_PERIOD_WINDOW,
+    max_quarters_in_range,
+    recent_quarter_ends,
+)
 from ditto_data.sources.tushare.adapters.fundamental import FundamentalTushareAdapter
-
-# ponytail: 8 季度窗口覆盖正常披露滞后与常见更正；实测极端更正可滞后
-# 9 年（2016 年报 2025 年更正），超出窗口的老期更正不在增量可见范围，
-# 需扩大窗口或按 period 全量重建。
-_DISCLOSURE_PERIOD_WINDOW = 8
-_QUARTER_END_DAY = {3: 31, 6: 30, 9: 30, 12: 31}
-
-
-def _recent_quarter_ends(
-    trade_date: str,
-    count: int = _DISCLOSURE_PERIOD_WINDOW,
-) -> list[str]:
-    """Trailing quarter-end periods (compact dates) at or before trade_date."""
-    d = date.fromisoformat(trade_date)
-    year, quarter_idx = d.year, (d.month - 1) // 3 - 1  # 最近已完结季度
-    if quarter_idx < 0:  # 当季首月仍处上一年 Q4 之后
-        year, quarter_idx = d.year - 1, 3
-    ends: list[str] = []
-    for _ in range(count):
-        end_month = quarter_idx * 3 + 3  # 季度末月 3/6/9/12
-        quarter_end = date(year, end_month, _QUARTER_END_DAY[end_month])
-        ends.append(quarter_end.strftime("%Y%m%d"))
-        quarter_idx -= 1
-        if quarter_idx < 0:
-            year -= 1
-            quarter_idx = 3
-    return ends
 
 
 def fetch_disclosure_delta(
@@ -58,7 +36,7 @@ def fetch_disclosure_delta(
     *,
     asof_date: date,
     start_date: date | None = None,
-    window: int = _DISCLOSURE_PERIOD_WINDOW,
+    window: int = DISCLOSURE_PERIOD_WINDOW,
 ) -> pl.DataFrame:
     """
     Pull trailing report periods and keep only rows knowable by the cutoff.
@@ -69,7 +47,7 @@ def fetch_disclosure_delta(
     """
     frames = [
         vip_fetch(period=period)
-        for period in _recent_quarter_ends(asof_date.isoformat(), count=window)
+        for period in recent_quarter_ends(asof_date.isoformat(), count=window)
     ]
     merged = pl.concat(frames, how="diagonal_relaxed")
     knowledge = pl.col("knowledge_date")
@@ -116,7 +94,7 @@ def fetch_disclosure_range(
     区间内每天各回看 8Q，区间起点附近的老期更正（发布于区间前段、
     报告期早于 end-8Q）对纯 end 锚不可见（correctness review #196）。
     """
-    window = _DISCLOSURE_PERIOD_WINDOW + max_quarters_in_range(start_date, end_date)
+    window = DISCLOSURE_PERIOD_WINDOW + max_quarters_in_range(start_date, end_date)
     return fetch_disclosure_delta(
         vip_fetch,
         asof_date=parse_iso(end_date),
@@ -389,7 +367,7 @@ def fetch_fund_portfolio(
         raise ValueError(
             "fund_portfolio instrument fetch requires start_date and end_date"
         )
-    periods = _recent_quarter_ends(
+    periods = recent_quarter_ends(
         end_date, count=max_quarters_in_range(start_date, end_date)
     )
     frame = fundamental.fetch_fund_portfolio(
@@ -400,17 +378,3 @@ def fetch_fund_portfolio(
         end_date=to_compact_date(end_date),
     )
     return _knowable_by_end(frame, end_date)
-
-
-def max_quarters_in_range(start_date: str, end_date: str) -> int:
-    """
-    报告期窗口大小：区间覆盖的季度数 + 2（两端边界季度）.
-
-    区间起点前的季末报告期可能仍在区间内晚披露（correctness review
-    #9：-s 2025-12-01 -e 2026-01-31 需覆盖 20250930 期的区间内更正），
-    两端各留一个边界季度。
-    """
-    start = date.fromisoformat(start_date)
-    end = date.fromisoformat(end_date)
-    quarters = (end.year - start.year) * 4 + (end.month - start.month) // 3
-    return max(quarters + 2, 2)

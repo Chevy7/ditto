@@ -375,6 +375,24 @@ class TestFundShareAdapter:
         assert rows["510300.SH"]["exchange"] == "SH"
         assert rows["510300.SH"]["knowledge_date"] == date(2026, 10, 1)
 
+    def test_market_share_retries_reit_only_and_preserves_unknown_codes(self) -> None:
+        client = MagicMock()
+        adapter = ETFTushareAdapter(_client=client)
+        rows = pl.DataFrame(
+            {
+                "ts_code": ["180101.SZ", "181001.SZ", "159915.SZ", "199999.SZ"],
+                "trade_date": ["20261119"] * 4,
+                "fd_share": [1.0, 2.0, 3.0, 4.0],
+                "fund_type": [None, None, "ETF", None],
+                "market": ["SZ"] * 4,
+            }
+        )
+        client.query.side_effect = [rows.head(2), rows]
+        with pytest.raises(SourceFetchError, match="ETF coverage pending"):
+            adapter.fetch_fund_share(trade_date="2026-11-19")
+        next_observation = adapter.fetch_fund_share(trade_date="2026-11-19")
+        assert next_observation["source_ticker"].to_list() == ["159915.SZ", "199999.SZ"]
+
 
 @pytest.mark.parametrize("bad", ["ticker", "announcement", "implementation", "daily"])
 def test_fund_dividend_refuses_ambiguous_identity_publication_and_daily_coverage(
