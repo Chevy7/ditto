@@ -825,6 +825,7 @@ class BacktestRuntimeBuilder:
             allow_experimental_data=allow_experimental_data,
             context="catalog-backed backtest",
         )
+        historical_provider.assert_published_through(config.end_date)
         resolved_fee_model = fee_model or AShareFeeModel()
         resolved_slippage = slippage_model or build_slippage_model(
             CostConfig(
@@ -1026,14 +1027,12 @@ class BacktestRuntimeBuilder:
         # 计算数据加载起点:考虑因子表达式 lookback + Regime 默认 lookback
         max_lookback = _compute_max_lookback(runtime.compiled_expressions)
         provider: DataProvider = historical_provider
-        calendar_end = (
-            date.fromisoformat(config.end_date) + timedelta(days=31)
-        ).isoformat()
         data_start_date = _data_window_start(
             historical_provider.prepare_calendar(
                 start=history_start,
-                end=config.end_date,
-                calendar_end=calendar_end,
+                end=(
+                    date.fromisoformat(config.end_date) + timedelta(days=31)
+                ).isoformat(),
                 warmup=max(max_lookback, 5),
                 lag=config.knowledge_lag_days,
             )
@@ -1050,7 +1049,9 @@ class BacktestRuntimeBuilder:
                 benchmark={benchmark_ticker: InstrumentId(int(benchmark_id))}
                 if benchmark_ticker is not None and benchmark_id is not None
                 else None,
-                calendar_end=calendar_end,
+                calendar_end=(
+                    date.fromisoformat(config.end_date) + timedelta(days=31)
+                ).isoformat(),
                 financial_datasets=financial_dependencies(runtime.compiled_expressions),
                 include_classification=requires_classification(runtime),
                 ordinary_replay=True,

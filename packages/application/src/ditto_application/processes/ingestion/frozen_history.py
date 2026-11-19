@@ -541,6 +541,17 @@ class FrozenHistoryProvider:
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc
 
+    def assert_published_through(self, end: str) -> None:
+        """Require the bound release to cover the requested execution end."""
+        if self._published_scope is None:
+            raise AppBuilderError("canonical scope is not bound")
+        through = self._published_scope.end
+        if date.fromisoformat(end) > through:
+            raise AppBuilderError(
+                f"本次规范数据覆盖至 {through}。请求结束日为 {end}。"
+                + "请调整日期范围或使用覆盖请求日期的新发布。"
+            )
+
     def resolve_benchmark(
         self, ticker: str | None, explicit_id: InstrumentId | None
     ) -> tuple[InstrumentId | None, str | None]:
@@ -1169,6 +1180,7 @@ class FrozenHistoryProvider:
         if self._published_scope is None or self._publication is None:
             raise AppBuilderError("canonical scope is not bound")
         scope = self._published_scope
+        self.assert_published_through(request.end)
         if (
             self.execution_required_from is not None
             and date.fromisoformat(self.execution_required_from) < scope.execution_start
@@ -1196,7 +1208,6 @@ class FrozenHistoryProvider:
         if (
             request.asset_class != scope.asset_class
             or date.fromisoformat(request.start) < scope.start
-            or date.fromisoformat(request.end) > scope.end
         ):
             raise AppBuilderError(
                 "published data misses requested asset/window; prepare data first"
@@ -1915,17 +1926,8 @@ class FrozenHistoryProvider:
         else:
             self._frames["stock_daily"] = _concat_retained([current, anchors])
 
-    def prepare_calendar(
-        self,
-        *,
-        start: str,
-        end: str,
-        warmup: int,
-        lag: int,
-        calendar_end: str | None = None,
-    ) -> str:
-        """Check request coverage before loading the calendar needed for settlement."""
-        calendar_end = calendar_end or end
+    def prepare_calendar(self, *, start: str, end: str, warmup: int, lag: int) -> str:
+        """Expand verified calendar coverage until the required sessions exist."""
 
         def prior_sessions(days: list[str]) -> list[str]:
             opening = next((day for day in days if day >= start), None)
@@ -1937,16 +1939,10 @@ class FrozenHistoryProvider:
             return [day for day in days if day < cutoff]
 
         if self._published_scope is not None:
-            through = self._published_scope.end
-            if date.fromisoformat(end) > through:
-                raise AppBuilderError(
-                    f"本次规范数据覆盖至 {through}。请求结束日为 {end}。"
-                    + "请调整日期范围或使用覆盖请求日期的新发布。"
-                )
             self._frames["calendar"] = self._load_publication("calendar")
             frame = self._frames["calendar"]
             earliest = cast(date, frame["trade_date"].min()).isoformat()
-            days = self.get_schedule(earliest, calendar_end)["trade_date"].to_list()
+            days = self.get_schedule(earliest, end)["trade_date"].to_list()
             prior = prior_sessions(days)
             if len(prior) < warmup:
                 raise AppBuilderError(
@@ -1970,9 +1966,9 @@ class FrozenHistoryProvider:
                 "calendar",
                 {"": InstrumentId(0)},
                 start=first,
-                end=calendar_end,
+                end=end,
             )
-            days = self.get_schedule(first, calendar_end)["trade_date"].to_list()
+            days = self.get_schedule(first, end)["trade_date"].to_list()
             prior = prior_sessions(days)
             if len(prior) >= warmup:
                 return prior[-warmup] if warmup else start
