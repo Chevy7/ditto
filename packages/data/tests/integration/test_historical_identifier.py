@@ -105,6 +105,36 @@ def test_mapping_gap_and_invalid_dates_are_not_unknown_identity(service, sqlite_
     assert service.resolve_source_ticker(ticker="600247") == "600247.SH"
 
 
+def test_current_primary_wins_over_same_owner_legacy_alias(service, sqlite_client):
+    sqlite_client.execute(
+        "UPDATE instrument_mapping SET effective_to=NULL, is_primary=0 "
+        "WHERE source_ticker='830001.BJ'"
+    )
+    window = ("2026-01-01", "2026-01-31")
+    assert (
+        service.resolve_source_ticker(ticker="920001", date_range=window) == "920001.BJ"
+    )
+    assert (
+        service.resolve_source_ticker(instrument_id=3, date_range=window) == "920001.BJ"
+    )
+    assert (
+        service.resolve_source_ticker(ticker="830001.BJ", date_range=window)
+        == "830001.BJ"
+    )
+
+
+def test_explicit_identity_refuses_reuse_in_another_asset_class(service, sqlite_client):
+    sqlite_client.execute(
+        "UPDATE instrument SET asset_class='etf' WHERE instrument_id=4"
+    )
+    with pytest.raises(AmbiguousTickerError):
+        service.resolve_source_ticker(
+            instrument_id=1,
+            asset_class="stock",
+            date_range=("2012-01-01", "2026-01-01"),
+        )
+
+
 def test_explicit_identity_cannot_fetch_another_owner_and_overlaps_fail_closed(
     service, sqlite_client
 ):

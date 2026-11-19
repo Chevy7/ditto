@@ -1438,6 +1438,18 @@ class IngestionDataWriter:
                 )
                 if identity_date is None or df[identity_date].null_count():
                     raise AppProcessError(f"missing identity date for {dataset}")
+                try:
+                    dated_parts = [
+                        (
+                            date.fromisoformat(str(part[identity_date][0])).isoformat(),
+                            part,
+                        )
+                        for part in df.partition_by(identity_date, maintain_order=True)
+                    ]
+                except ValueError as exc:
+                    raise AppProcessError(
+                        f"invalid identity date for {dataset}"
+                    ) from exc
                 enriched_df = pl.concat(
                     [
                         _enrich_with_instrument_id(
@@ -1445,12 +1457,12 @@ class IngestionDataWriter:
                             self._metadata_service.instrument.resolve_instrument_ids_batch(
                                 identifiers=part[source_ticker_col].unique().to_list(),
                                 source=self._source_name,
-                                asof=str(part[identity_date][0]),
+                                asof=asof,
                             ),
                             source_ticker_col,
                             self._source_name,
                         )
-                        for part in df.partition_by(identity_date, maintain_order=True)
+                        for asof, part in dated_parts
                     ]
                 )
         else:

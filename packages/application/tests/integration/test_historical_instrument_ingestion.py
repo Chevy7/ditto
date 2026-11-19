@@ -170,5 +170,15 @@ def test_historical_disclosures_use_announcement_identity(tmp_path, service, dat
                 frame.with_columns(pl.lit(None).alias("knowledge_date")),
                 "2012-11-15",
             )
+        with pytest.raises(AppProcessError, match="invalid identity date"):
+            writer.write_data(
+                dataset,
+                frame.with_columns(pl.lit("").alias("knowledge_date")),
+                "2012-11-15",
+            )
+        assert [
+            record["instrument_id"]
+            for record in client.fetchall(f"SELECT instrument_id FROM {dataset}")
+        ] == [1]
     finally:
         pool.close()

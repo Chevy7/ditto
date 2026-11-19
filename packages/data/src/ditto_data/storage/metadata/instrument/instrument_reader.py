@@ -455,7 +455,7 @@ class InstrumentReader:
         return cast(str, row["source_ticker"]) if row else None
 
     def find_mapping_history(
-        self, identifier: int | str, *, source: str, asset_class: str
+        self, identifier: int | str, *, source: str, asset_class: str | None = None
     ) -> list[dict[str, Any]]:
         """Read dated mappings for ingestion, including retired identities."""
         if isinstance(identifier, int):
@@ -471,9 +471,9 @@ class InstrumentReader:
         rows = self._client.fetchall(
             f"""SELECT m.*, s.list_date, s.delist_date FROM instrument_mapping m
             JOIN instrument s ON s.instrument_id = m.instrument_id
-            WHERE m.source = ? AND s.asset_class = ? AND {condition}
+            WHERE m.source = ? AND (? IS NULL OR s.asset_class = ?) AND {condition}
             ORDER BY m.effective_from""",  # noqa: S608 - controlled predicates; bound identifiers
-            [source, asset_class, *values],
+            [source, asset_class, asset_class, *values],
         )
         return [dict(row) for row in rows]
 

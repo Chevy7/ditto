@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import date
 
 import polars as pl
 from ditto_data.catalog import DataCatalogWriter
@@ -12,6 +13,7 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadWriter,
 )
 from ditto_data.catalog.source_observation import source_observation_scope
+from ditto_data.errors import SourceTransformationError
 from ditto_data.models import Dataset
 from ditto_data.models.ingestion import IngestionQualityEvidence, IngestionResult
 from ditto_data.services.fundamental_store import FundamentalStore
@@ -249,7 +251,21 @@ def _try_fetch_data_by_instrument(
 ) -> pl.DataFrame | IngestionResult:
     """按标的尝试获取数据，失败时返回 IngestionResult。"""
     try:
-        return _fetch_by_dataset(fetchers, dataset_enum, source_ticker, params)
+        frame = _fetch_by_dataset(fetchers, dataset_enum, source_ticker, params)
+        if dataset_enum is Dataset.STOCK_DAILY and not frame.is_empty():
+            in_scope = (pl.col("source_ticker") == source_ticker) & pl.col(
+                "trade_date"
+            ).cast(pl.Date).is_between(
+                date.fromisoformat(params.start_date),
+                date.fromisoformat(params.end_date),
+            )
+            if not frame.select(in_scope.fill_null(False).all()).item():
+                raise SourceTransformationError(
+                    "stock daily response is outside the requested instrument or dates",
+                    source=source_name,
+                    dataset=dataset,
+                )
+        return frame
     except Exception as e:
         return handle_fetch_error(
             e,

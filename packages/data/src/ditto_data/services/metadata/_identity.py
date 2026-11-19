@@ -196,6 +196,14 @@ def _resolve_ingestion_period(
             row["effective_to"] is None or str(row["effective_to"]) > start.isoformat()
         )
     ]
+    # Bare and numeric lookups prefer the owner's primary code over concurrent
+    # legacy aliases. An explicit source ticker still resolves its own history.
+    if (
+        (isinstance(identifier, int) or "." not in identifier)
+        and len({row["instrument_id"] for row in matches}) == 1
+        and (primary := [row for row in matches if row["is_primary"]])
+    ):
+        matches = primary
     identities = {
         (int(row["instrument_id"]), str(row["source_ticker"])) for row in matches
     }
@@ -207,9 +215,7 @@ def _resolve_ingestion_period(
         )
     instrument_id, symbol = next(iter(identities))
     # An explicit ID must not fetch the next owner's records under a reused code.
-    owners = ctx.instrument_reader.find_mapping_history(
-        symbol, source=request.source, asset_class=request.asset_class or "stock"
-    )
+    owners = ctx.instrument_reader.find_mapping_history(symbol, source=request.source)
     if any(
         int(row["instrument_id"]) != instrument_id
         and str(row["effective_from"]) < stop.isoformat()

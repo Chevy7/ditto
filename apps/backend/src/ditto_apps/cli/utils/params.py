@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import typer
+from ditto_kernel import AmbiguousTickerError
+
 from ditto_apps.cli.context import create_executor
 from ditto_apps.cli.utils.output import print_ingestion_result
 
@@ -33,13 +36,19 @@ def run_instrument_ingest(
 ) -> None:
     """执行按标的摄取."""
     with create_executor() as executor:
-        result = executor.ingest_by_instrument(
-            dataset=dataset,
-            ticker=params.ticker,
-            standard_ticker=params.standard_ticker,
-            instrument_id=params.instrument_id,
-            start_date=params.start or "",
-            end_date=params.end or "",
-            force=params.force,
-        )
+        try:
+            result = executor.ingest_by_instrument(
+                dataset=dataset,
+                ticker=params.ticker,
+                standard_ticker=params.standard_ticker,
+                instrument_id=params.instrument_id,
+                start_date=params.start or "",
+                end_date=params.end or "",
+                force=params.force,
+            )
+        except AmbiguousTickerError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1) from exc
         print_ingestion_result(result, verbose)
+        if result["status"] == "failed":
+            raise typer.Exit(1)
