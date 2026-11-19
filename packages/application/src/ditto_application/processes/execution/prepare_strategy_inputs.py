@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo
 
+import polars as pl
 from ditto_backtest.data_feed import (
     FeedInputRequirements,
     ProviderBackedDataFeed,
@@ -195,7 +196,12 @@ class PrepareStrategyInputs:
                 BarQuery(instruments=tuple(id_map), start=start, end=trade_date)
             ),
             knowledge_lag_days=0,
+            announced_halts=provider.announced_halts(),
         )
+        if (gaps := provider.execution_gaps()) is not None:
+            participation = _exclude_unavailable_at_close(
+                participation, gaps, trade_date
+            )
         feed = ProviderBackedDataFeed(
             provider,
             tickers=tuple(id_map),
@@ -395,3 +401,23 @@ class PrepareStrategyInputs:
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc
         return bound, existing
+
+
+def _exclude_unavailable_at_close(
+    participation: pl.DataFrame, gaps: pl.DataFrame, trade_date: str
+) -> pl.DataFrame:
+    """Exclude evidence-backed close gaps already known to the after-close decision."""
+    joined = participation.join(
+        gaps.select(
+            "instrument_id", pl.col("trade_date").cast(pl.String), "execution_gap"
+        ),
+        on=["instrument_id", "trade_date"],
+        how="left",
+        validate="1:1",
+    )
+    usable = (pl.col("trade_date") != trade_date) | pl.col("execution_gap").is_null()
+    return joined.with_columns(
+        (pl.col("factor_candidate") & usable).alias("factor_candidate"),
+        (pl.col("execution_available") & usable).alias("execution_available"),
+        (pl.col("requires_quote") & usable).alias("requires_quote"),
+    )
