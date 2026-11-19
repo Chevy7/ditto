@@ -1,9 +1,11 @@
 # 本地票 local-042：活体车道停牌估值无现金调整不对称（自 local-040 对抗轴 F2 留档）
 
-状态：并入关闭（superseded；验收转 local-050 阶段 2，缺陷未修复）｜来源：local-040 对抗轴
+状态：并入关闭（superseded；专项验收由 local-050 阶段 2 跟踪）｜来源：local-040 对抗轴
 （2026-11-15）｜优先级：低
 
 2026-11-17 归整：责任转 [local-050](local-050.md) 同版本估值一致性验收。关闭的是重复任务入口，当前风险仍存在；跨除息停牌、历史锚、无锚拒绝和不重复调整须实际通过。如新架构前先触发真实故障，可重开为独立修复。
+
+2026-11-19 核对：已有 [Manual 停牌估值及已付分红现金接缝](../../../../packages/application/tests/integration/test_published_valuation.py)和 [Paper 固定执行表接缝](../../../../packages/application/tests/integration/test_published_paper_inputs.py)。同一版本上的日常、Paper、回测跨除息估值、现金不重复与无锚拒绝仍需一起验收。
 
 ## 事实
 

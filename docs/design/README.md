@@ -7,7 +7,7 @@
 
 | 文档 | 用途 |
 |------|------|
-| [2026-11-17-personal-quant-data-architecture.md](2026-11-17-personal-quant-data-architecture.md) | 当前数据目标架构与理由，尚未实施；执行/验收以 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md) 为准 |
+| [2026-11-17-personal-quant-data-architecture.md](2026-11-17-personal-quant-data-architecture.md) | 数据架构设计依据；纯 A 股普通研究已实施，当前范围和验收进度见 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md) |
 | [2026-08-31-ditto-personal-quant-workstation-system-design.md](2026-08-31-ditto-personal-quant-workstation-system-design.md) | 历史产品/系统设计来源；旧绿地重建和 Agent 排期不覆盖后续已确认边界 |
 | [unified-feature-factor-engine/](../../packages/features/docs/design/unified-feature-factor-engine/README.md) | 统一因子/特征引擎设计（表达式编译、物化、IC、PIT 一致性） |
 | [2026-09-17-design-queue-decisions.md](2026-09-17-design-queue-decisions.md) | 2026-09 全景评审设计队列裁决（图表/交互/Screener/D17 会话/ML/文本因子，跟踪 epic #192） |

@@ -1,6 +1,6 @@
 # 个人量化数据架构：定案建议、性能标准与迭代计划
 
-日期：2026-11-17。状态：**已按用户 to-spec 指示固化为[本地实施规格](../evidence/734-local-handoff/local-tickets/local-050.md)（ready-for-agent），尚未实施。** 本文保留设计依据；任务范围、验收预算与实施状态以本地规格为权威，正式 ADR 与现行规则在实施批同步更新。性能数字仍待验证。
+日期：2026-11-17。本文保留设计依据。纯 A 股普通研究的实施、性能实测及待验收范围以[本地规格 local-050](../evidence/734-local-handoff/local-tickets/local-050.md)为准。
 
 起点：[架构裁决简报](../research/2026-11-17-architecture-verdict-brief.md)。证据补充：[存储与物化一手核查](../research/2026-11-17-personal-data-storage-evidence.md)、[PIT 与重放一手核查](../research/2026-11-17-pit-release-semantics-evidence.md)。代码核查基线 `8af699542`；原简报的 70 分钟、5.8 GB 等为历史报告，本轮未重新实测。全文性能数字均为建议验收目标，不是已取得的结果。
 

@@ -2,7 +2,7 @@
 
 当前新任务的规格、进度、验收和交接统一记录在[本地任务入口](../evidence/734-local-handoff/README.md)，
 遵循[任务记录约定](../agents/issue-tracker.md)；GitHub 恢复并明确切回后再去重转录。
-数据架构当前执行规格为 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md)，尚未实施。
+数据架构当前执行规格为 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md)；本机纯 A 股普通研究已实施，候选验收按[本地任务入口](../evidence/734-local-handoff/README.md)的顺序推进。
 执行约定见[任务交付指南](../engineering/development-workflow.md)。本目录只保留设计来源，
 不再复制一套进度；阅读时核对当前票面与源码。
 

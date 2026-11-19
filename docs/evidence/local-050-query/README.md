@@ -16,7 +16,7 @@
 - 摘要 JSON 271 字节；单页 JSON 14,919 字节（不含 HTTP envelope）。五个进程的最大 RSS 为 491,618,304 字节（0.458 GiB），包括 Python/Polars 启动和两轮查询，不作净增量解释。
 - 前一轮探索性测量曾出现 1,284,538,368 字节（1.196 GiB）的峰值，完整记录保留为 `exploratory-measure-*.json`；该轮后脚本仅将样本行数阈值抽为命名常量。不得把正式五轮的较低峰值解释为硬内存上界。
 - 查询日共有 5,846 行，分页仅转出 100 个 dict；完整行集没有转为 Python 字典或 JSON。新 Web 默认只读取摘要，用户展开后读取所选日期的 100 行页面。
-- 真实 SQLite/Parquet → FastAPI/Dishka → HTTP 响应集成已覆盖稳定分页无漏重、过滤、超限拒绝、错误文件身份和篡改拒绝；当前测试产物在临时目录。浏览器生产构建验证仍待完成。
+- 真实 SQLite/Parquet → FastAPI/Dishka → HTTP 响应集成已覆盖稳定分页无漏重、过滤、超限拒绝、错误文件身份和篡改拒绝；测试产物在临时目录。[后续隔离生产构建 Chromium 验收](../734-local-handoff/local-tickets/local-050.md#2026-11-17-浏览器显式准备与分页验收)已通过；首批候选页面读回仍在 [local-035](../734-local-handoff/local-tickets/local-035.md) 跟踪。
 
 ## 复跑
 

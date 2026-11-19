@@ -1,6 +1,6 @@
 # Ditto 后续发展规划与分阶段开发设计
 
-> 2026-11-17 当前执行入口：[本地任务记录](../evidence/734-local-handoff/README.md)及 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md)。新架构尚未实施；下列早期入口、能力评分和阶段顺序按历史阅读。
+> 2026-11-19 当前执行入口：[本地任务记录与执行顺序](../evidence/734-local-handoff/README.md)及 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md)。纯 A 股普通研究主链已实施；下列早期入口、能力评分和阶段顺序按历史阅读。
 
 > **首次创建**：2026-07-10<br>
 > **最近复核**：2026-11-17（入口与适用性，非重验历史能力）<br>
