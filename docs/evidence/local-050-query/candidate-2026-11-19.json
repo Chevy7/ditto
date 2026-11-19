@@ -1,0 +1,79 @@
+{
+  "sha": "58345a36f5f55bc6b98459095fa51575df5e23c1",
+  "browser": "151.0.7922.34",
+  "contract": "147355126178711d0b68663fec102cf9822b70f2630c128d76bd278237cc5125",
+  "dataVersion": "9bbd262745385b93cf326f81e8ce2896a74a094642b61e6338434ea27262d2fa",
+  "summaryOpenMs": 590,
+  "summaryBytes": 3644748,
+  "run": "68a4ec1f2876dba2b452c49a2fc11336d1afce116365316cc0abeabbaa668195",
+  "submit": {
+    "acceptedTwiceSameId": true,
+    "status": 202,
+    "request": {
+      "strategy_version": 1,
+      "strategy_id": "seed_stock_selection_rotation",
+      "start_date": "2026-11-09",
+      "end_date": "2026-11-18",
+      "initial_cash": 1000000,
+      "allow_experimental_data": false,
+      "historical_reconstruction": true
+    }
+  },
+  "sources": {
+    "provider": 7655,
+    "empty": 9,
+    "notices": 132
+  },
+  "summary": {
+    "identity": "f2aec021c25f0248b0004ca74bc9c517ae1433b1dc6d6142cf169951764d7fc0",
+    "rows": 44640,
+    "start": "2026-11-09",
+    "end": "2026-11-18",
+    "statuses": {
+      "eligible": 44407,
+      "warmup": 167,
+      "suspended": 55,
+      "not_listed": 7,
+      "delisted": 4
+    }
+  },
+  "pages": [
+    {
+      "bytes": 37370,
+      "rows": 100,
+      "total": 5580,
+      "offset": 0,
+      "day": "2026-11-09",
+      "factorCandidates": 5542,
+      "factorAvailable": 5304
+    },
+    {
+      "bytes": 37578,
+      "rows": 100,
+      "total": 5580,
+      "offset": 100,
+      "day": "2026-11-09",
+      "factorCandidates": 5542,
+      "factorAvailable": 5304
+    },
+    {
+      "bytes": 37370,
+      "rows": 100,
+      "total": 5580,
+      "offset": 0,
+      "day": "2026-11-18",
+      "factorCandidates": 5562,
+      "factorAvailable": 5390
+    }
+  ],
+  "anomaly": "unverified_corporate_action",
+  "report": {
+    "navDays": 8,
+    "fills": 150,
+    "closedTrades": 90,
+    "benchmarkDays": 8,
+    "rendered": true
+  },
+  "accessibilityFindings": [],
+  "reopen": true
+}
