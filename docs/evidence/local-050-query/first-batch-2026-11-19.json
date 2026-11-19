@@ -377,5 +377,105 @@
       "run": "837d9b62519d4f8f817d26f4d85f8a1a26be7cdec6ab73ba49eed2ba1105f26c",
       "recovered": true
     }
+  },
+  "submissionCoverageFollowup": {
+    "operatorOriginalFailedRun": "729a555232e1c2d7ee00568b52e504d230feffb78b1e147b2f56f2ee409e4da6",
+    "inlineValidation": {
+      "sha": "cbb23d77064c663fe4eee48efc8f6d66920e83ca",
+      "contract": "8f1e25256860bc723bf5f7fb1a11e1425eb825049144011fcdc8fbb582cf27b6",
+      "chromium": "151.0.7922.34",
+      "version": "2bc150235fac55245d959e6208a3bd83719643d24069a7db9bc1dbfb6882e53f",
+      "strategy": "/research/strategies/seed_stock_selection_rotation",
+      "originalStart": "2026-11-15",
+      "rejectedEnd": "2026-11-20",
+      "inlineRefusal": true,
+      "rejectedPosts": 0,
+      "explicitVersion": "9bbd262745385b93cf326f81e8ce2896a74a094642b61e6338434ea27262d2fa",
+      "explicitEnd": "2026-11-18",
+      "acceptedEnd": "2026-11-19",
+      "resultPath": "/research/backtests/8fcea9388aaa30f4472a95a2eecc5218de81b440068ce6319e43780f111226b1",
+      "completed": true,
+      "navDays": 4,
+      "fills": 93
+    },
+    "browserSubmissionAndReadback": {
+      "sha": "cbb23d77064c663fe4eee48efc8f6d66920e83ca",
+      "browser": "151.0.7922.34",
+      "contract": "8f1e25256860bc723bf5f7fb1a11e1425eb825049144011fcdc8fbb582cf27b6",
+      "dataVersion": "2bc150235fac55245d959e6208a3bd83719643d24069a7db9bc1dbfb6882e53f",
+      "summaryOpenMs": 676,
+      "summaryBytes": 3878719,
+      "run": "983426d3ac0f52d078924b698d916184413d74ce71649f6934bff8f48e7e37ef",
+      "submit": {
+        "acceptedTwiceSameId": true,
+        "status": 202,
+        "request": {
+          "strategy_version": 1,
+          "strategy_id": "seed_stock_selection_rotation",
+          "start_date": "2026-11-09",
+          "end_date": "2026-11-19",
+          "initial_cash": 1000000,
+          "allow_experimental_data": false,
+          "historical_reconstruction": true
+        }
+      },
+      "sources": {
+        "provider": 7663,
+        "empty": 9,
+        "notices": 132
+      },
+      "summary": {
+        "identity": "ca1adf13835045f60f1b5bda52abede01b3d77faea082fce0be0b26405cb49bf",
+        "rows": 50220,
+        "start": "2026-11-09",
+        "end": "2026-11-19",
+        "statuses": {
+          "eligible": 49966,
+          "suspended": 62,
+          "not_listed": 7,
+          "warmup": 180,
+          "delisted": 5
+        }
+      },
+      "pages": [
+        {
+          "bytes": 37370,
+          "rows": 100,
+          "total": 5580,
+          "offset": 0,
+          "day": "2026-11-09",
+          "factorCandidates": 5542,
+          "factorAvailable": 5304
+        },
+        {
+          "bytes": 37578,
+          "rows": 100,
+          "total": 5580,
+          "offset": 100,
+          "day": "2026-11-09",
+          "factorCandidates": 5542,
+          "factorAvailable": 5304
+        },
+        {
+          "bytes": 37370,
+          "rows": 100,
+          "total": 5580,
+          "offset": 0,
+          "day": "2026-11-19",
+          "factorCandidates": 5563,
+          "factorAvailable": 5403
+        }
+      ],
+      "anomaly": "unverified_corporate_action",
+      "report": {
+        "navDays": 9,
+        "benchmarkDays": 9,
+        "fills": 176,
+        "closedTrades": 117,
+        "rendered": true
+      },
+      "accessibilityFindings": [],
+      "reopen": true
+    }
   }
 }
