@@ -21,7 +21,7 @@
 
 | 记录 | 当前状态与下一步 |
 | --- | --- |
-| [local-050](local-tickets/local-050.md) | 主线待实施，从迭代 0 的合同与直接 Parquet 性能基线开始 |
+| [local-050票 11](local-tickets/local-050.md) | 主线待实施，从迭代 0 的合同与直接 Parquet 性能基线开始 |
 | [local-045](local-tickets/local-045.md) | 独立待实施；退市历史单票摄取，与阶段 1 历史补数入口共同验收 |
 | [local-035](local-tickets/local-035.md) | 独立待实施；请求摘要/分页，作为阶段 2 结果可读性验收依赖 |
 | [local-037](local-tickets/local-037.md) | 独立待实施；前端短标识统一，默认不新增 DTO 摘要字段 |
