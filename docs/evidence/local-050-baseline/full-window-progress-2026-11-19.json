@@ -1784,6 +1784,88 @@
           }
         }
       }
-    }
+    },
+    "identical_prefix_checkpoints": {
+      "count": 64,
+      "first": 20,
+      "last": 2300,
+      "fields": [
+        "completed_trade_date",
+        "nav",
+        "fill_count",
+        "account_state_hash"
+      ]
+    },
+    "actual_full_market_ledger": {
+      "code": "e7f31449158374302ab2d8c99e37d5677be55c2c",
+      "version": "8f63bd40ac11dc074956a946bd0ce0ccd1b16ce7bd693cef961470c45cd98538",
+      "run": "full-market-050-1a42a9c6cd3b",
+      "checkpoint_days": 2320,
+      "registration_day": {
+        "available_quantity": 100,
+        "average_cost": 37.92,
+        "instrument_id": 1000954,
+        "market_value": 4039.0,
+        "quantity": 100,
+        "realized_pnl": 0.0,
+        "total_fees": 5.03792,
+        "unrealized_pnl": 246.9999999999999
+      },
+      "ex_day": {
+        "available_quantity": 140,
+        "average_cost": 27.085714285714285,
+        "instrument_id": 1000954,
+        "market_value": 4117.4,
+        "quantity": 140,
+        "realized_pnl": 0.0,
+        "total_fees": 5.03792,
+        "unrealized_pnl": 325.4000000000001
+      },
+      "fills": [],
+      "entries": [
+        {
+          "acquired": "2023-06-09",
+          "amount": 55.00000000000001,
+          "day": "2023-06-16",
+          "event_id": "1000954:2023-06-15",
+          "kind": "receivable",
+          "quantity": 100
+        },
+        {
+          "acquired": "2023-06-09",
+          "amount": 55.00000000000001,
+          "day": "2023-06-16",
+          "event_id": "1000954:2023-06-15",
+          "kind": "cash_payment",
+          "quantity": 100
+        },
+        {
+          "acquired": "",
+          "amount": 0.0,
+          "day": "2023-06-16",
+          "event_id": "1000954:2023-06-15",
+          "kind": "share_credit",
+          "quantity": 40
+        },
+        {
+          "acquired": "",
+          "amount": 0.0,
+          "day": "2023-06-16",
+          "event_id": "1000954:2023-06-15",
+          "kind": "share_release",
+          "quantity": 40
+        },
+        {
+          "acquired": "2023-06-09",
+          "amount": -11.000000000000002,
+          "day": "2023-06-26",
+          "event_id": "1000954:2023-06-15",
+          "kind": "tax_reserved",
+          "quantity": 100
+        }
+      ]
+    },
+    "deployment_code": "10370a225c373e7fd9566ed587dd2738e6bab582",
+    "grouped_terms_tests": 169
   }
 }
