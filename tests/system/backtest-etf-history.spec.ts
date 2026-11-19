@@ -16,8 +16,9 @@ async function submit(page: Page, kind = "market", cash = "1000000") {
 	await form.getByLabel("开始日期").fill("2020-08-21");
 	await form.getByLabel("结束日期").fill("2020-08-26");
 	await form.getByLabel("初始资金（元）").fill(cash);
-	await form.getByRole("button", { name: "提交回测", exact: true }).focus();
-	await page.keyboard.press("Enter");
+	const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
+	await expect(submitButton).toBeEnabled();
+	await submitButton.press("Enter");
 	const link = form.getByRole("link", { name: "查看本次回测" });
 	await expect(link).toBeVisible();
 	const id = (await link.getAttribute("href"))?.split("/").at(-1);
