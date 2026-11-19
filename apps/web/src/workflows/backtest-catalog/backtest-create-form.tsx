@@ -1,7 +1,7 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { createBacktestRun } from "@/features/backtest";
+import { createBacktestRun, fetchBacktestHistoricalCoverage } from "@/features/backtest";
 import { useStrategies, useStrategyVersions } from "@/features/strategy";
 
 interface BacktestCreateFormProps {
@@ -59,6 +59,23 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 		}
 	}
 	const runId = submit.data?.runId ?? saved.get("runId");
+	const checkCoverage =
+		historicalReconstruction &&
+		!runId &&
+		Boolean(strategyId) &&
+		Number.isSafeInteger(strategyVersion) &&
+		strategyVersion > 0 &&
+		(!dataVersionId || /^[a-f0-9]{64}$/u.test(dataVersionId));
+	const coverage = useQuery({
+		queryKey: ["backtests", "historical-coverage", strategyId, strategyVersion, dataVersionId],
+		queryFn: () => fetchBacktestHistoricalCoverage(strategyId, strategyVersion, dataVersionId),
+		enabled: checkCoverage,
+		retry: false,
+		staleTime: 0,
+	});
+	const coverageEnd = checkCoverage ? coverage.data?.endDate : undefined;
+	const coveragePending = checkCoverage && coverage.isPending;
+	const endOutsideCoverage = Boolean(coverageEnd && endDate > coverageEnd);
 	const published = (strategies.data ?? []).filter((entry) => entry.lifecycleState === "published");
 	const fieldClass = "mt-1 w-full rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-app) p-2";
 	return (
@@ -70,6 +87,8 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 					submit.isPending ||
 					runId ||
 					startDate > endDate ||
+					coveragePending ||
+					endOutsideCoverage ||
 					!Number.isSafeInteger(strategyVersion) ||
 					strategyVersion <= 0
 				)
@@ -201,10 +220,29 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 						className={fieldClass}
 						value={endDate}
 						min={startDate || undefined}
+						max={coverageEnd}
+						aria-describedby={checkCoverage ? "backtest-end-date-coverage" : undefined}
+						aria-invalid={endOutsideCoverage || undefined}
 						onChange={(event) => setEndDate(event.currentTarget.value)}
 						required
 					/>
 				</label>
+				{checkCoverage ? (
+					<div id="backtest-end-date-coverage" className="text-xs text-(--color-foreground-secondary)">
+						{coveragePending ? <p role="status">正在核对规范数据覆盖范围…</p> : null}
+						{coverageEnd ? (
+							<p>
+								{dataVersionId ? "所选" : "当前"}规范数据覆盖至 {coverageEnd}。
+							</p>
+						) : null}
+						{endOutsideCoverage ? (
+							<p role="alert" className="text-(--color-led-danger)">
+								结束日期不能晚于 {coverageEnd}。
+							</p>
+						) : null}
+						{coverage.isError ? <p>暂无法核对规范数据覆盖范围。</p> : null}
+					</div>
+				) : null}
 				<label className="block">
 					规范数据版本（选填）
 					<input
@@ -247,7 +285,11 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 				<Button
 					type="submit"
 					disabled={
-						!strategyId || strategyVersion <= 0 || (!initialStrategyId && (strategies.isError || strategies.isLoading))
+						!strategyId ||
+						strategyVersion <= 0 ||
+						coveragePending ||
+						endOutsideCoverage ||
+						(!initialStrategyId && (strategies.isError || strategies.isLoading))
 					}
 				>
 					{submit.isPending ? "正在提交…" : "提交回测"}

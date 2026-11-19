@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 147355126178711d0b68663fec102cf9822b70f2630c128d76bd278237cc5125
+ * Schema SHA-256: 8f1e25256860bc723bf5f7fb1a11e1425eb825049144011fcdc8fbb582cf27b6
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -128,6 +128,16 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/agent/sessions": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/backtests/historical-coverage": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -2205,6 +2215,12 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "query": ["limit", "offset"],
+    },
+  },
+  "get /api/v1/backtests/historical-coverage": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["data_version_id", "strategy_id", "strategy_version"],
     },
   },
   "get /api/v1/backtests/lineage/events": {

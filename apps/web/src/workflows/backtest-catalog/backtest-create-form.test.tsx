@@ -17,6 +17,54 @@ function wrapper({ children }: { readonly children: ReactNode }) {
 
 describe("ordinary versioned backtest submission", () => {
 	beforeEach(() => sessionStorage.clear());
+
+	it("shows the selected publication's last date and blocks a later end date before creating a run", async () => {
+		const user = userEvent.setup();
+		const submissions: unknown[] = [];
+		const pin = "b".repeat(64);
+		server.use(
+			http.get("/api/v1/backtests/historical-coverage", ({ request }) => {
+				const query = new URL(request.url).searchParams;
+				expect(query.get("strategy_id")).toBe("seed_stock_selection_rotation");
+				expect(query.get("strategy_version")).toBe("1");
+				return HttpResponse.json({
+					data:
+						query.get("data_version_id") === pin
+							? { end_date: "2026-11-18", data_version_id: pin }
+							: { end_date: "2026-11-19", data_version_id: "a".repeat(64) },
+				});
+			}),
+			http.post("/api/v1/backtests/runs", async ({ request }) => {
+				submissions.push(await request.json());
+				return HttpResponse.json(
+					{ data: { run_id: "covered-run", strategy_id: "seed_stock_selection_rotation", status: "running" } },
+					{ status: 202 },
+				);
+			}),
+		);
+		render(<BacktestCreateForm strategyId="seed_stock_selection_rotation" version={1} />, { wrapper });
+		await user.selectOptions(screen.getByLabelText("历史请求用途"), "reconstruction");
+		await screen.findByText("当前规范数据覆盖至 2026-11-19。");
+		await user.type(screen.getByLabelText("开始日期"), "2026-11-15");
+		const end = screen.getByLabelText("结束日期");
+		const submit = screen.getByRole("button", { name: "提交回测" });
+		await user.type(end, "2026-11-20");
+		expect(screen.getByRole("alert")).toHaveTextContent("结束日期不能晚于 2026-11-19");
+		expect(submit).toBeDisabled();
+		expect(submissions).toHaveLength(0);
+
+		await user.clear(end);
+		await user.type(end, "2026-11-19");
+		await user.type(screen.getByLabelText("规范数据版本（选填）"), pin);
+		await screen.findByText("所选规范数据覆盖至 2026-11-18。");
+		expect(submit).toBeDisabled();
+		await user.clear(end);
+		await user.type(end, "2026-11-18");
+		await user.click(submit);
+		await screen.findByRole("link", { name: "查看本次回测" });
+		expect(submissions).toEqual([expect.objectContaining({ end_date: "2026-11-18", data_version_id: pin })]);
+	});
+
 	it("keeps exact version and business inputs after an unknown response and remount, then restores its receipt", async () => {
 		const user = userEvent.setup();
 		const requests: { key: string | null; body: unknown }[] = [];

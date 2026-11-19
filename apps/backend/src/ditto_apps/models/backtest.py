@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from math import isfinite, nan
 from typing import Any, Literal, cast
 
@@ -23,6 +24,13 @@ _DEFAULT_SLIPPAGE_BPS: float = 1.0
 
 # Compile-time guard: values must stay in sync with ditto_kernel.trading constants.
 assert _DEFAULT_COMMISSION_RATE == 0.0003  # noqa: S101, PLR2004
+
+
+class BacktestHistoricalCoverageResponse(BaseModel):
+    """Date limit of the publication selected for historical reconstruction."""
+
+    data_version_id: str
+    end_date: date
 
 
 class RunResponse(BaseModel):

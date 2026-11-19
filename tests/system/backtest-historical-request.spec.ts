@@ -46,7 +46,9 @@ test("ordinary request requires explicit preparation and recovers into a real en
 	await form.getByLabel("开始日期").fill("2014-10-13");
 	await form.getByLabel("结束日期").fill("2014-11-07");
 	await form.getByLabel("初始资金（元）").fill("250000");
-	await form.getByRole("button", { name: "提交回测", exact: true }).focus();
+	const firstSubmit = form.getByRole("button", { name: "提交回测", exact: true });
+	await expect(firstSubmit).toBeEnabled();
+	await firstSubmit.focus();
 	await page.keyboard.press("Enter");
 	const originalLink = form.getByRole("link", { name: "查看本次回测" });
 	await expect(originalLink).toBeVisible();
@@ -200,7 +202,7 @@ test("main-board IPO replay isolates disputed limits and trades after source rep
 	const firstVersion = (await initial.json()).data_version_id;
 	const errors: string[] = [];
 	page.on("pageerror", (error) => errors.push(error.message));
-	async function submit(another: boolean, end = stockPreparation.end) {
+	async function submit(another: boolean) {
 		await page.goto(`${webOrigin}/research/strategies/mainboard_ipo_fixture`);
 		await page.getByRole("button", { name: "提交回测", exact: true }).click();
 		const form = page.getByRole("dialog", { name: "提交回测" });
@@ -209,9 +211,19 @@ test("main-board IPO replay isolates disputed limits and trades after source rep
 		await form.getByLabel("历史请求用途").selectOption("reconstruction");
 		await form.getByLabel("策略版本").selectOption("1");
 		await form.getByLabel("开始日期").fill("2026-10-08");
-		await form.getByLabel("结束日期").fill(end);
+		const end = form.getByLabel("结束日期");
+		const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
+		if (!another) {
+			await expect(form.getByText("当前规范数据覆盖至 2026-10-16。")).toBeVisible();
+			await end.fill("2026-10-19");
+			await expect(form.getByRole("alert")).toContainText("结束日期不能晚于 2026-10-16");
+			await expect(submitButton).toBeDisabled();
+			await expect(form.getByRole("link", { name: "查看本次回测" })).toHaveCount(0);
+		}
+		await end.fill(stockPreparation.end);
 		await form.getByLabel("初始资金（元）").fill("250000");
-		await form.getByRole("button", { name: "提交回测", exact: true }).focus();
+		await expect(submitButton).toBeEnabled();
+		await submitButton.focus();
 		await page.keyboard.press("Enter");
 		const link = form.getByRole("link", { name: "查看本次回测" });
 		await expect(link).toBeVisible();
@@ -220,7 +232,18 @@ test("main-board IPO replay isolates disputed limits and trades after source rep
 		if (!id) throw new Error("missing persisted main-board run");
 		return id;
 	}
-	const uncoveredId = await submit(false, "2026-10-19");
+	const uncovered = await page.request.post(`${apiOrigin}/api/v1/backtests/runs`, {
+		data: {
+			strategy_id: "mainboard_ipo_fixture",
+			strategy_version: 1,
+			start_date: "2026-10-08",
+			end_date: "2026-10-19",
+			historical_reconstruction: true,
+		},
+	});
+	expect(uncovered.status(), await uncovered.text()).toBe(202);
+	const uncoveredId = (await uncovered.json()).data.run_id;
+	await page.goto(`${webOrigin}/research/backtests/${uncoveredId}`);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", {
 		timeout: 60000,
 	});
@@ -236,7 +259,7 @@ test("main-board IPO replay isolates disputed limits and trades after source rep
 		input_status: "blocked",
 		end_date: "2026-10-19",
 	});
-	const originalId = await submit(true);
+	const originalId = await submit(false);
 	expect(originalId).not.toBe(uncoveredId);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText(
 		"completed",
