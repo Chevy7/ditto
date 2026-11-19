@@ -2708,5 +2708,57 @@
         }
       ]
     }
+  },
+  "verified_opening_full_rebuilds": {
+    "code": "3b06d54b5899c14bf628b90504a8eebd42d22024",
+    "independent": [
+      {
+        "version": "7077fb7e99df852ff6b4299e6168451bc1a4c1f1daa2a53e14f6b84d63287394",
+        "seconds": 443.9704702079762,
+        "sampled_peak_bytes": 4016386816,
+        "source_cutoff": "2026-11-19T01:44:02.901815Z"
+      },
+      {
+        "version": "9b2b8f95c8281939f3313380ddf8d0e91abca871df1b8cce53ba93bb69f9fb27",
+        "seconds": 449.61152079189196,
+        "sampled_peak_bytes": 3721294016,
+        "source_cutoff": "2026-11-19T03:08:47.948926Z"
+      },
+      {
+        "version": "c3c7b7cbf4980f54adb7cd78c68753a9453d5e468017c3120938333d1d010380",
+        "seconds": 417.7340589580126,
+        "sampled_peak_bytes": 3831329664,
+        "source_cutoff": "2026-11-19T03:16:20.984610Z"
+      }
+    ],
+    "fingerprint": "ad393fa79367a8eee8dc0af2e107405647289efe92c3ebd1ec23b3cf21c50725",
+    "datasets": 14,
+    "median_seconds": 443.9704702079762,
+    "range_seconds": [
+      417.7340589580126,
+      449.61152079189196
+    ],
+    "base": {
+      "version": "8b7c55b4edf9ae5e959a6b60817b019e1c6f88dfa68d9c763e9c3f1cd544677f",
+      "seconds": 434.52484279102646,
+      "sampled_peak_bytes": 3787617344,
+      "source_cutoff": "2026-11-19T03:23:22.124871Z"
+    },
+    "one_day_update": {
+      "version": "309a21cdb82edf39c4e9f64b9e7fd7e71f6a5346118d8c6744d0cb87e72a6b17",
+      "seconds": 432.86203391710296,
+      "sampled_peak_bytes": 4283168640,
+      "source_cutoff": "2026-11-19T03:30:41.166327Z",
+      "reused_partition_refs": 150,
+      "new_partition_refs": 12,
+      "target_seconds": 300,
+      "seconds_over_target": 132.86203391710296
+    },
+    "publication_code_hash": "d4c7139a55aabd39f626f8940d1c45e81e3fa836794f65376355445e5642891e",
+    "all_dataset_manifests_equal": true,
+    "independent_input_difference_fields": [
+      "source_cutoff"
+    ],
+    "input_cache": "OS cache uncontrolled"
   }
 }

@@ -105,3 +105,5 @@ Tushare #1929 由 chen1pengvincent 于 2026-09-27 提交。截至 2026-11-18，G
 | 002713.SZ 东易日盛 | 2025-12-26，11.00 元 | 8.14 | 2025-12-29 22:19:15。[发行人 2025-102](https://static.cninfo.com.cn/finalpage/2025-12-30/1224906746.PDF) · [同编号全文](https://stock.stockstar.com/notice/SN2025122900037730.shtml) |
 | 002822.SZ 中装建设 | 2025-12-26，4.07 元 | 3.84 | 2025-12-29 23:05:26。[发行人 2025-158](https://static.cninfo.com.cn/finalpage/2025-12-30/1224906790.PDF) · [同编号全文](https://4g.stockstar.com/detail/SN2025122900038586) |
 | 300091.SZ 金通灵 | 2026-02-10，3.16 元 | 2.79 | 2026-02-11 20:11:00。[发行人 2026-016](https://disc.static.szse.cn/download/disc/disk03/finalpage/2026-02-12/ecbb91a2-dbf3-4081-a231-623d3a2ed33c.PDF) · [同编号全文](https://wap.stockstar.com/detail/SN2026021100034811) |
+
+完成的全市场回放按发布 `7077fb7e` 保留这三格的隔离。逐日读回账本，三只证券在各自复牌日前一交易日与复牌日的持仓均为零，复牌日无模拟成交。三份追加核对属于后续发布可用的来源资料。[全窗回放身份](full-window-progress-2026-11-19.json)
