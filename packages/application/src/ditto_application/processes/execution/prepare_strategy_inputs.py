@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo
 
@@ -16,6 +16,7 @@ from ditto_backtest.data_feed import (
 )
 from ditto_backtest.participation import apply_market_participation, daily_participation
 from ditto_backtest.steps.types import StepContext
+from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import BoundPublication, CanonicalDataService
 from ditto_kernel.identity import InstrumentId
@@ -26,7 +27,10 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
-from ditto_application.catalog_freshness import aggregate_source_snapshot_ids
+from ditto_application.catalog_freshness import (
+    aggregate_source_snapshot_ids,
+    snapshot_request_scope,
+)
 from ditto_application.catalog_maturity import assert_strategy_runtime_data_allowed
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.factor_bridge import (
@@ -42,6 +46,7 @@ from ditto_application.processes.ingestion.frozen_history import (
     FrozenHistoryProvider,
     HistoryFreezeRequest,
 )
+from ditto_application.processes.ingestion.sparse_pit import is_sparse_pit_dataset
 from ditto_application.published_history import (
     PublishedHistoryScope,
     publication_dataset_sources,
@@ -59,6 +64,9 @@ class EodPublishedInputs:
     dataset_sources: dict[str, str]
     session_snapshot_ids: dict[str, frozenset[str]]
     session_write_checksums: dict[str, frozenset[str]]
+    observed_relevant_snapshot_ids: dict[str, frozenset[str]] = field(
+        default_factory=dict
+    )
 
 
 @dataclass(frozen=True)
@@ -78,10 +86,12 @@ class PrepareStrategyInputs:
         resolve_runtime: Callable[[str, int | None], PublishedStrategyRuntime],
         canonical_data: CanonicalDataService,
         artifact_service: StrategyArtifactService | None = None,
+        snapshots: ProviderSnapshotReader | None = None,
     ) -> None:
         self._resolve_runtime = resolve_runtime
         self._canonical_data = canonical_data
         self._artifacts = artifact_service
+        self._snapshots = snapshots
 
     def prepare(
         self,
@@ -271,8 +281,9 @@ class PrepareStrategyInputs:
         run_id: str,
         source: str,
         data_version_id: str | None = None,
+        admit: Callable[[EodPublishedInputs], bool] | None = None,
     ) -> EodPublishedInputs:
-        """Select once for EOD stages and reuse any already bound batch input."""
+        """Select an EOD version and bind it after the caller qualifies its sources."""
         runtime = self._resolve_runtime(strategy_id, version)
         request_identity = self._request_identity(runtime, trade_date, source)
         bound, existing = self._bind(
@@ -307,17 +318,24 @@ class PrepareStrategyInputs:
             for row in scope.sources
             if row.get("source") == source
             and row.get("verified") is True
-            and str(row.get("request_start"))
-            <= trade_date
-            <= str(row.get("request_end"))
+            and str(row.get("request_end")) == trade_date
         ]
         snapshots = publication_dataset_sources(session_facts)
+        observed_sources = self._check_sparse_sources(scope, trade_date, snapshots)
         writes: dict[str, set[str]] = {}
         for row in session_facts:
             name, checksum = row.get("dataset"), row.get("canonical_checksum")
             if isinstance(name, str) and isinstance(checksum, str):
                 writes.setdefault(name, set()).add(checksum)
-        if existing is None:
+        publication = EodPublishedInputs(
+            bound.version_id,
+            inputs.scope_key,
+            datasets,
+            {name: frozenset(ids) for name, ids in snapshots.items()},
+            {name: frozenset(ids) for name, ids in writes.items()},
+            observed_sources,
+        )
+        if admit is not None and admit(publication) and existing is None:
             self._save_binding(
                 strategy_id,
                 request_identity,
@@ -325,13 +343,48 @@ class PrepareStrategyInputs:
                 bound.version_id,
                 observed=observed,
             )
-        return EodPublishedInputs(
-            bound.version_id,
-            inputs.scope_key,
-            datasets,
-            {name: frozenset(ids) for name, ids in snapshots.items()},
-            {name: frozenset(ids) for name, ids in writes.items()},
-        )
+        return publication
+
+    def _check_sparse_sources(
+        self,
+        scope: PublishedHistoryScope,
+        trade_date: str,
+        expected: dict[str, set[str]],
+    ) -> dict[str, frozenset[str]]:
+        """Compare DQ's revisions of the cumulative requests used by this release."""
+        if self._snapshots is None:
+            return {}
+        groups = publication_dataset_sources(scope.sources)
+        moments = {
+            str(row["snapshot_id"]): str(row.get("observed_at", ""))
+            for row in scope.sources
+            if "snapshot_id" in row
+        }
+        observed: dict[str, frozenset[str]] = {}
+        for name, released in groups.items():
+            if not is_sparse_pit_dataset(name):
+                continue
+            current_day = expected.get(name)
+            inventory = self._snapshots.list_snapshots(
+                dataset_id=name, source=scope.source
+            )
+            by_request: dict[tuple[str, str, str], str] = {}
+            for item in inventory:
+                if item.snapshot_id not in released or item.request_end > trade_date:
+                    continue
+                key = snapshot_request_scope(item)
+                previous = by_request.get(key)
+                if previous is None or moments[item.snapshot_id] >= moments[previous]:
+                    by_request[key] = item.snapshot_id
+            observed[name] = frozenset(
+                item.snapshot_id
+                for item in inventory
+                if item.request_end == trade_date
+                or snapshot_request_scope(item) in by_request
+            )
+            if current_day:
+                expected[name] = set(by_request.values())
+        return observed
 
     def _save_binding(
         self,
@@ -415,7 +468,11 @@ def _exclude_unavailable_at_close(
         how="left",
         validate="1:1",
     )
-    usable = (pl.col("trade_date") != trade_date) | pl.col("execution_gap").is_null()
+    usable = (
+        (pl.col("trade_date") != trade_date)
+        | pl.col("execution_gap").is_null()
+        | (pl.col("execution_gap") == "unverified_price_limit")
+    )
     return joined.with_columns(
         (pl.col("factor_candidate") & usable).alias("factor_candidate"),
         (pl.col("execution_available") & usable).alias("execution_available"),

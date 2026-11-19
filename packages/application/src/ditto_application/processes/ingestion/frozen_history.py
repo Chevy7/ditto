@@ -25,6 +25,7 @@ from ditto_data.catalog.issuer_notice import (
 )
 from ditto_data.catalog.provider_payload import schema_fingerprint
 from ditto_data.catalog.snapshot_completion import (
+    attests_empty_provider_response,
     attests_empty_ticker_response,
     canonical_write_identity,
 )
@@ -2377,6 +2378,12 @@ class FrozenHistoryProvider:
         for snapshot in sorted(
             candidates, key=lambda item: (observed_at(item), item.snapshot_id)
         ):
+            if attests_empty_provider_response(snapshot):
+                # Candidate selection already proved COMPLETE at frozen_at.
+                self._source_evidence(snapshot)["verified"] = True
+                if self._record_part is not None:
+                    self._record_part.add(snapshot.snapshot_id)
+                continue
             frame = self._read_verified_snapshot(snapshot)
             missing = {"source_ticker", "knowledge_date", "report_date"} - set(
                 frame.columns

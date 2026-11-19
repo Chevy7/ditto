@@ -257,8 +257,13 @@ def test_eod_resolves_one_version_and_rejects_a_late_publication(tmp_path, monke
             "source": "tushare",
             "version": 2,
         }
-        selected = builder.publication_for_eod(**request)
+        selected = builder.publication_for_eod(**request, admit=lambda _: False)
         assert selected.version_id == on_time
+        assert artifacts.get_artifact("eod-pin:published_inputs") is None
+        assert (
+            builder.publication_for_eod(**request, admit=lambda _: True).version_id
+            == on_time
+        )
         assert "etf_daily" in selected.dataset_sources
         canonical.publish(
             datasets,

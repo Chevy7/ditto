@@ -297,6 +297,15 @@ def source_coverage_evidence(
     )
 
 
+def snapshot_request_scope(snapshot: ProviderSnapshot) -> tuple[str, str, str]:
+    """Identity shared by successive responses to the same provider request."""
+    return (
+        snapshot.request_start,
+        snapshot.request_end,
+        snapshot.request_parameters_hash,
+    )
+
+
 def visible_completed_snapshots(
     snapshots: ProviderSnapshotReader,
     lifecycle: PartitionLifecycleReader,
@@ -324,11 +333,7 @@ def visible_completed_snapshots(
         visible.append(snapshot)
     active: dict[tuple[str, str, str], ProviderSnapshot] = {}
     for snapshot in visible:
-        scope = (
-            snapshot.request_start,
-            snapshot.request_end,
-            snapshot.request_parameters_hash,
-        )
+        scope = snapshot_request_scope(snapshot)
         previous = active.get(scope)
         if previous is None or observed_at(snapshot) > observed_at(previous):
             active[scope] = snapshot

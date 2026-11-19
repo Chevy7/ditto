@@ -283,10 +283,8 @@ def stock_trading_history(
     """Dated domestic stock trading rules; fee coverage is a separate requirement."""
     if cash_stock_board(listing.asset_class, listing.exchange, listing.ticker) is None:
         raise ValueError(f"not a covered domestic A share: {listing.instrument_id}")
-    if not "2014-01-01" <= start <= end <= STOCK_HISTORY_RULES_OBSERVED_AT[:10]:
-        raise ValueError(
-            "stock trading rules cover 2014-01-01 through the observed date"
-        )
+    if not "2014-01-01" <= start <= end:
+        raise ValueError("stock trading rules start on 2014-01-01")
     _validate_stock_calendar(listing, start, trading_days)
     board = cash_stock_board(listing.asset_class, listing.exchange, listing.ticker)
     if board == "beijing":
@@ -524,13 +522,12 @@ def ordinary_equity_rules(
     if historical_reconstruction and listing.asset_class == "etf":
         raise ValueError("ETF history requires retained dated declarations")
     effective_from = "2014-01-01" if historical_stock else RULES_EFFECTIVE_FROM
-    observed = (
-        STOCK_HISTORY_RULES_OBSERVED_AT if historical_stock else RULES_OBSERVED_AT
-    )
-    if not effective_from <= start <= end <= observed[:10]:
-        raise ValueError(
-            "ordinary rule coverage is " + f"{effective_from}..{observed[:10]}"
-        )
+    # The dated historical rules remain effective until superseded by an exchange
+    # notice. Callers supply the frozen calendar, status and actual price limits.
+    if not effective_from <= start <= end or (
+        not historical_stock and end > RULES_OBSERVED_AT[:10]
+    ):
+        raise ValueError(f"ordinary rule coverage begins {effective_from}")
     if not historical_stock and (
         (date.fromisoformat(start) - date.fromisoformat(listing.list_date)).days
         < MIN_ORDINARY_LISTED_DAYS

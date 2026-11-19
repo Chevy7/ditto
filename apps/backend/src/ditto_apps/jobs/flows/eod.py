@@ -608,14 +608,16 @@ def run_eod_pipeline(
         finally:
             container.close()
 
-    publication, publication_status = _bind_eod_publication(
-        runners, strategy, trade_date, source, materialization_data_version_id
+    publication, publication_status, dataset_states = _bind_eod_publication(
+        runners,
+        strategy,
+        trade_date,
+        source,
+        materialization_data_version_id,
+        dataset_states,
+        ingestion_result,
     )
-    if publication is not None:
-        dataset_states = bind_readiness_to_publication(
-            dataset_states, publication, ingestion_result, signal_date=trade_date
-        )
-    elif publication_status is not None:
+    if publication is None and publication_status is not None:
         runners = replace(
             runners,
             suggestion_block_reason=lambda *_: "CANONICAL_PUBLICATION_UNAVAILABLE",
@@ -669,6 +671,7 @@ def _select_eod_publication(
     run_id: str,
     source: str,
     data_version_id: str | None,
+    admit: Callable[[EodPublishedInputs], bool],
 ) -> EodPublishedInputs:
     container = make_app_container()
     try:
@@ -679,6 +682,7 @@ def _select_eod_publication(
             run_id=run_id,
             source=source,
             data_version_id=data_version_id,
+            admit=admit,
         )
     finally:
         container.close()
@@ -690,9 +694,26 @@ def _bind_eod_publication(
     trade_date: str,
     source: str,
     version_id: str | None,
-) -> tuple[EodPublishedInputs | None, dict[str, str] | None]:
+    dataset_states: dict[str, DatasetReadiness],
+    ingestion: dict[str, object],
+) -> tuple[
+    EodPublishedInputs | None, dict[str, str] | None, dict[str, DatasetReadiness]
+]:
     if runners.select_publication is None:
-        return None, None
+        return None, None, dataset_states
+    ready = False
+
+    def admit(inputs: EodPublishedInputs) -> bool:
+        nonlocal dataset_states, ready
+        dataset_states = bind_readiness_to_publication(
+            dataset_states, inputs, ingestion, signal_date=trade_date
+        )
+        ready = all(
+            dataset in dataset_states and dataset_states[dataset].status == "ready"
+            for dataset in strategy.required_datasets
+        )
+        return ready
+
     try:
         inputs = runners.select_publication(
             strategy_id=strategy.strategy_id,
@@ -701,11 +722,29 @@ def _bind_eod_publication(
             run_id=f"eod-{trade_date}-{strategy.strategy_id}-{strategy.strategy_version}",
             source=source,
             data_version_id=version_id,
+            admit=admit,
         )
-    except (AppError, ValueError) as exc:
+    except (AppError, OSError, ValueError) as exc:
         logger.warning("EOD canonical publication unavailable", trade_date=trade_date)
-        return None, {"status": "blocked", "reason": str(exc)}
-    return inputs, {"status": "completed", "data_version_id": inputs.version_id}
+        return None, {"status": "blocked", "reason": str(exc)}, dataset_states
+    if not ready:
+        return (
+            None,
+            {
+                "status": "blocked",
+                "data_version_id": inputs.version_id,
+                "reason": "REQUIRED_DATA_NOT_READY",
+            },
+            dataset_states,
+        )
+    return (
+        inputs,
+        {
+            "status": "completed",
+            "data_version_id": inputs.version_id,
+        },
+        dataset_states,
+    )
 
 
 def _materialize_eod(

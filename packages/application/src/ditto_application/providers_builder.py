@@ -204,12 +204,14 @@ class AppBuilderFactory(Provider):
         runtime_builder: StrategyRuntimeBuilder,
         canonical_data: CanonicalDataService,
         artifacts: StrategyArtifactService,
+        snapshots: ProviderSnapshotReader,
     ) -> PrepareStrategyInputs:
         """策略切片构建器."""
         return PrepareStrategyInputs(
             resolve_runtime=runtime_builder.build_published_runtime,
             canonical_data=canonical_data,
             artifact_service=artifacts,
+            snapshots=snapshots,
         )
 
     @provide

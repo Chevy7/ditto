@@ -136,11 +136,11 @@ def bind_readiness_to_publication(
         snapshots = inputs.session_snapshot_ids.get(name, frozenset())
         writes = inputs.session_write_checksums.get(name, frozenset())
         components = _asof_components(ingestion, name, signal_date)
-        matches = (
-            state.snapshot_id in snapshots
-            or state.snapshot_id in writes
-            or (bool(snapshots) and snapshots <= components)
-        )
+        matches = state.snapshot_id in snapshots or state.snapshot_id in writes
+        if components:
+            observed = inputs.observed_relevant_snapshot_ids.get(name)
+            current = components if observed is None else components & observed
+            matches = bool(snapshots) and current == snapshots
         if published_id is not None and matches:
             qualified[name] = replace(state, snapshot_id=published_id)
         else:

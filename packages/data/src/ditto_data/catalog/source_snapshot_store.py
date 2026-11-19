@@ -19,6 +19,7 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadReader,
 )
 from ditto_data.catalog.snapshot_completion import (
+    attests_empty_provider_response,
     attests_empty_ticker_response,
     is_completed_checkpoint,
 )
@@ -105,7 +106,10 @@ def verify_recovery_payloads(
                 for record in checkpoints
             ):
                 raise ValueError(f"provider snapshot has no COMPLETE checkpoint: {sid}")
-            if attests_empty_ticker_response(snapshot):
+            if attests_empty_ticker_response(snapshot) or (
+                snapshot.dataset_id in {"income_statement", "balance_sheet"}
+                and attests_empty_provider_response(snapshot)
+            ):
                 continue
             if not snapshot.payload_retained or snapshot.payload_uri is None:
                 raise ValueError(f"missing retained provider payload: {sid}")

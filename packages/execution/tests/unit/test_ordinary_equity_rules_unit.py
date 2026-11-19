@@ -78,15 +78,23 @@ def test_latest_verified_stock_session_applies_only_to_historical_stock_rules():
         )
         == expected
     )
-    for end, historical in [("2026-11-19", True), ("2026-11-18", False)]:
-        with pytest.raises(ValueError, match="ordinary rule coverage"):
-            ordinary_equity_rules(
-                listing,
-                commission_rate=0.001,
-                start="2026-11-09",
-                end=end,
-                historical_reconstruction=historical,
-            )
+    assert (
+        ordinary_equity_rules(
+            listing,
+            commission_rate=0.001,
+            start="2026-11-19",
+            end="2026-11-20",
+            historical_reconstruction=True,
+        )
+        == expected
+    )
+    with pytest.raises(ValueError, match="ordinary rule coverage"):
+        ordinary_equity_rules(
+            listing,
+            commission_rate=0.001,
+            start="2026-11-19",
+            end="2026-11-20",
+        )
 
 
 def test_pre_2014_ipo_calendar_keeps_supported_rules_without_extending_coverage() -> (

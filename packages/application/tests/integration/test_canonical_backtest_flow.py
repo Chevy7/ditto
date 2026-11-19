@@ -86,8 +86,13 @@ def _retain(client, root, frames, *, receipt=_RECEIPT, window=None):
     lifecycle = SQLitePartitionLifecycleStore(client)
     payloads = FilesystemProviderPayloadStore(root)
     for dataset, frame in frames.items():
-        artifact = payloads.retain_payload(
-            dataset_id=dataset, source="tushare", payload=frame
+        artifact = (
+            payloads.retain_payload(dataset_id=dataset, source="tushare", payload=frame)
+            if frame is not None
+            else None
+        )
+        checksum = (
+            artifact.checksum if artifact is not None else "empty:sha256:" + "0" * 64
         )
         first, last = window or (
             "1991-04-03" if dataset == "dividend" else "2014-09-01",
@@ -100,15 +105,25 @@ def _retain(client, root, frames, *, receipt=_RECEIPT, window=None):
                 request_start=first,
                 request_end=last,
                 schema_version="test.v1",
-                checksum=artifact.checksum,
+                checksum=checksum,
                 canonical_asset=DataAssetRef(dataset_id=dataset, namespace="market"),
                 request_parameters_hash="a" * 32,
-                response_metadata=(),
-                row_count=frame.height,
-                payload_uri=artifact.uri,
-                payload_retained=True,
+                response_metadata=(
+                    (
+                        ("snapshot_layer", "verified_empty_provider_observation"),
+                        ("canonical_checksum", checksum),
+                        ("canonical_row_count", "0"),
+                    )
+                    if artifact is None
+                    else ()
+                ),
+                row_count=frame.height if frame is not None else 0,
+                payload_uri=artifact.uri if artifact is not None else None,
+                payload_retained=artifact is not None,
                 created_at=receipt,
-                schema_fingerprint=artifact.schema_fingerprint,
+                schema_fingerprint=artifact.schema_fingerprint
+                if artifact is not None
+                else None,
             )
         )
         snapshots.append_snapshot(snapshot)
@@ -130,7 +145,7 @@ def _retain(client, root, frames, *, receipt=_RECEIPT, window=None):
             snapshot.snapshot_id,
             PartitionLifecycleStatus.PAYLOAD_COMMITTED,
             occurred_at=receipt,
-            evidence_id=f"payload:{artifact.checksum}:fixture:{snapshot.snapshot_id}",
+            evidence_id=f"payload:{checksum}:fixture:{snapshot.snapshot_id}",
         )
         lifecycle.advance_partition(
             snapshot.snapshot_id,
@@ -1603,6 +1618,14 @@ def test_disclosures_follow_dated_code_through_rename(tmp_path, missing_mapping)
                 for d in asofs
             }
         )
+        if missing_mapping is None:
+            _retain(
+                SQLiteClient(pool),
+                tmp_path,
+                {"income_statement": None},
+                receipt=_RECEIPT + timedelta(hours=1),
+                window=("2014-10-17", "2014-10-17"),
+            )
         canonical = CanonicalDataService(tmp_path / "canonical")
         prepare = PrepareCanonicalHistory(
             metadata,
@@ -1647,6 +1670,17 @@ def test_disclosures_follow_dated_code_through_rename(tmp_path, missing_mapping)
                 }
             ]
             return
+        if missing_mapping is None:
+            sources = bound.manifest.inputs.context["sources"]
+            assert isinstance(sources, list)
+            assert any(
+                isinstance(row, dict)
+                and row.get("dataset") == "income_statement"
+                and row.get("request_end") == "2014-10-17"
+                and row.get("rows") == 0
+                and row.get("verified") is True
+                for row in sources
+            )
         assert canonical.read(bound, "income_statement").sort("knowledge_date").select(
             "source_ticker", "net_profit"
         ).rows() == [(old, 1.0), (new, 2.0)]
