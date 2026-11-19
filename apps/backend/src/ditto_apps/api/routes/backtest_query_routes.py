@@ -405,7 +405,7 @@ async def get_request(
     request = await run_blocking(facade.get_request, run_id)
     if request is None:
         raise NotFoundError(f"Run not found: {run_id}")
-    return APIResponse(data=BacktestRequestResponse.model_validate(request))
+    return APIResponse(data=BacktestRequestResponse.from_saved_request(request))
 
 
 @router.get(

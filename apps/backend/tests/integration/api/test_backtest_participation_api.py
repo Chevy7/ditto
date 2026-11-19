@@ -42,6 +42,36 @@ from ditto_strategy.storage.sqlite.strategy_run_store import (
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+_PROVIDER_RECEIPT = {
+    "dataset": "stock_daily",
+    "source": "tushare",
+    "snapshot_id": "source:empty-stock-daily",
+    "checksum": "e" * 64,
+    "request_start": "2026-11-16",
+    "request_end": "2026-11-16",
+    "received_at": "2026-11-17T00:00:00+00:00",
+    "observed_at": "2026-11-17T00:00:00+00:00",
+    "rows": 0,
+    "verified": True,
+    "snapshot_layer": "verified_empty_provider_observation",
+    "source_ticker": "601083.SH",
+    "canonical_checksum": "d" * 64,
+}
+_ISSUER_NOTICE = {
+    "dataset": "dividend",
+    "source": "cninfo:issuer-disclosure",
+    "snapshot_id": "source:issuer-notice",
+    "checksum": "f" * 64,
+    "received_at": "2026-11-17T00:00:00+00:00",
+    "observed_at": "2026-11-17T00:00:00+00:00",
+    "verified": True,
+    "notice_url": "https://example.test/notice.pdf",
+    "knowledge_date": "2026-11-13",
+    "source_ticker": "601083.SH",
+    "treatment": "nonholder_capital_increase",
+    "ordinary_holder_share_ratio": 0.0,
+}
+
 
 def _assert_revocation_visible(client, canonical, version_id, artifacts, saved):
     assert saved["data_version_id"] == version_id
@@ -54,6 +84,18 @@ def _assert_revocation_visible(client, canonical, version_id, artifacts, saved):
     original = artifacts.get_artifact("bounded:historical_inputs")
     assert original is not None
     assert original.metadata["input_status"] == "ready"
+
+
+def _assert_source_evidence(saved):
+    assert len(saved["sources"]) == 1
+    assert {
+        key: saved["sources"][0][key] for key in _PROVIDER_RECEIPT
+    } == _PROVIDER_RECEIPT
+    assert len(saved["issuer_notices"]) == 1
+    assert {
+        key: saved["issuer_notices"][0][key] for key in _ISSUER_NOTICE
+    } == _ISSUER_NOTICE
+    assert "rows" not in saved["issuer_notices"][0]
 
 
 def test_saved_request_summary_and_verified_pages(tmp_path):
@@ -124,6 +166,7 @@ def test_saved_request_summary_and_verified_pages(tmp_path):
                 "data_version_id": version_id,
                 "input_status": "ready",
                 "limitations": ["synthetic"],
+                "sources": [_ISSUER_NOTICE, _PROVIDER_RECEIPT],
             },
         )
     )
@@ -155,7 +198,8 @@ def test_saved_request_summary_and_verified_pages(tmp_path):
             saved = summary_response.json()["data"]
             assert "participation" not in saved
             assert saved["participation_summary"]["rows"] == 203
-            assert len(summary_response.content) < 1500
+            assert len(summary_response.content) < 2000
+            _assert_source_evidence(saved)
             identity = saved["participation_summary"]["identity"]
             _assert_revocation_visible(client, canonical, version_id, artifacts, saved)
             rows = []

@@ -10511,6 +10511,13 @@
             "title": "Input Status",
             "type": "string"
           },
+          "issuer_notices": {
+            "items": {
+              "$ref": "#/components/schemas/IssuerNoticeResponse"
+            },
+            "title": "Issuer Notices",
+            "type": "array"
+          },
           "limitations": {
             "items": {
               "type": "string"
@@ -20383,8 +20390,19 @@
       },
       "HistoricalSourceResponse": {
         "additionalProperties": false,
-        "description": "Verified retained identity and its actual local receipt.",
+        "description": "Provider request window and retained payload evidence.",
         "properties": {
+          "canonical_checksum": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Checksum"
+          },
           "checksum": {
             "title": "Checksum",
             "type": "string"
@@ -20417,9 +20435,32 @@
             "title": "Snapshot Id",
             "type": "string"
           },
+          "snapshot_layer": {
+            "anyOf": [
+              {
+                "const": "verified_empty_provider_observation",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Layer"
+          },
           "source": {
             "title": "Source",
             "type": "string"
+          },
+          "source_ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ticker"
           },
           "verified": {
             "title": "Verified",
@@ -20428,15 +20469,15 @@
         },
         "required": [
           "dataset",
-          "source",
           "snapshot_id",
           "checksum",
-          "request_start",
-          "request_end",
           "received_at",
           "observed_at",
-          "rows",
-          "verified"
+          "verified",
+          "source",
+          "request_start",
+          "request_end",
+          "rows"
         ],
         "title": "HistoricalSourceResponse",
         "type": "object"
@@ -22383,6 +22424,205 @@
       "IsoCalendarDateStr": {
         "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
         "type": "string"
+      },
+      "IssuerNoticeResponse": {
+        "additionalProperties": false,
+        "description": "Issuer disclosure with its own knowledge date and applicable terms.",
+        "properties": {
+          "anchor_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Close"
+          },
+          "anchor_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Date"
+          },
+          "checksum": {
+            "title": "Checksum",
+            "type": "string"
+          },
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "ex_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ex Date"
+          },
+          "knowledge_date": {
+            "title": "Knowledge Date",
+            "type": "string"
+          },
+          "notice_url": {
+            "title": "Notice Url",
+            "type": "string"
+          },
+          "observed_at": {
+            "title": "Observed At",
+            "type": "string"
+          },
+          "ordinary_holder_cash": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ordinary Holder Cash"
+          },
+          "ordinary_holder_share_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ordinary Holder Share Ratio"
+          },
+          "provider_listing_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Listing Date"
+          },
+          "provider_share_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Share Ratio"
+          },
+          "received_at": {
+            "title": "Received At",
+            "type": "string"
+          },
+          "record_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Date"
+          },
+          "reference_cash": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Cash"
+          },
+          "reference_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Close"
+          },
+          "reference_share_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Share Ratio"
+          },
+          "snapshot_id": {
+            "title": "Snapshot Id",
+            "type": "string"
+          },
+          "source": {
+            "const": "cninfo:issuer-disclosure",
+            "title": "Source",
+            "type": "string"
+          },
+          "source_ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ticker"
+          },
+          "treatment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Treatment"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dataset",
+          "snapshot_id",
+          "checksum",
+          "received_at",
+          "observed_at",
+          "verified",
+          "source",
+          "notice_url",
+          "knowledge_date"
+        ],
+        "title": "IssuerNoticeResponse",
+        "type": "object"
       },
       "JsonPrimitive": {
         "anyOf": [

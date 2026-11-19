@@ -45,6 +45,7 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 	const [participationDate, setParticipationDate] = useState("");
 	const [showParticipation, setShowParticipation] = useState(false);
 	const [participationOffset, setParticipationOffset] = useState(0);
+	const [showReceipts, setShowReceipts] = useState(false);
 	const storageKey = `ditto:backtest-recovery:${run.runId}`;
 	const [savedRun, setSavedRun] = useState(() => {
 		try {
@@ -107,17 +108,22 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 							请求区间 {request.startDate ?? "未记录"} → {request.endDate ?? "未记录"} · 初始资金{" "}
 							{request.initialCash?.toLocaleString("zh-CN") ?? "未记录"} 元（CNY）
 						</p>
-						<p>
-							证券池 {request.universe || "未记录"} · 冻结证券 {request.members.join("、") || "尚未解析"}
-						</p>
+						<p>证券池 {request.universe || "未记录"}</p>
+						{request.members.length ? (
+							<details>
+								<summary className="cursor-pointer">
+									冻结证券 {request.members.length.toLocaleString("zh-CN")} 只
+								</summary>
+								<p className="mt-1">{request.members.join("、")}</p>
+							</details>
+						) : (
+							<p>冻结证券尚未解析。</p>
+						)}
 						{request.dataVersionId ? (
 							<p title={request.dataVersionId}>数据版本 {request.dataVersionId.slice(0, 12)}</p>
 						) : null}
 						{request.frozenAt ? <p>本次冻结时刻 {request.frozenAt}（含时区）</p> : null}
 						{request.reason || run.errorMessage ? <p role="alert">{request.reason || run.errorMessage}</p> : null}
-						{request.limitations.map((text) => (
-							<p key={text}>{text}</p>
-						))}
 						{summary?.rows ? (
 							<div className="space-y-2">
 								<p>
@@ -234,24 +240,67 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 						) : (
 							<p>尚无已保存的逐日参与记录。</p>
 						)}
+						{request.limitations.map((text) => (
+							<p key={text}>{text}</p>
+						))}
 
-						{request.sources.length ? (
+						{request.issuerNotices.length ? (
 							<ul className="space-y-2">
-								{request.sources.map((source) => (
-									<li key={source.snapshotId} className="break-all">
-										{source.source} / {source.dataset} · 业务请求区间 {source.startDate} → {source.endDate} ·
-										{source.rows.toLocaleString("zh-CN")} 行 · {source.verified ? "载荷校验通过" : "载荷未通过校验"}
+								{request.issuerNotices.map((notice) => (
+									<li key={`${notice.dataset}:${notice.snapshotId}`} className="break-all">
+										发行人公告 / {notice.dataset}
+										{notice.ticker ? ` · ${notice.ticker}` : ""} · 公告可知日 {notice.knowledgeDate} ·{" "}
+										{notice.verified ? "原件校验通过" : "原件未通过校验"}
+										<p>{notice.url}</p>
+										{notice.referenceCash != null &&
+										notice.referenceShareRatio != null &&
+										notice.ordinaryHolderCash != null &&
+										notice.ordinaryHolderShareRatio != null ? (
+											<p>
+												每股分派 · 交易所参考 {notice.referenceCash} 元 / {notice.referenceShareRatio} 股 · 实际持有人{" "}
+												{notice.ordinaryHolderCash} 元 / {notice.ordinaryHolderShareRatio} 股
+											</p>
+										) : null}
 										<p>
-											实际入库 {source.receivedAt} · 最近观察 {source.observedAt}（含时区）
+											本地接收 {notice.receivedAt} · 最近观察 {notice.observedAt}（含时区）
 										</p>
 										<p>
-											来源身份 {source.snapshotId} · 校验值 {source.checksum}
+											来源身份 {notice.snapshotId} · 校验值 {notice.checksum}
 										</p>
 									</li>
 								))}
 							</ul>
+						) : null}
+						{request.sources.length ? (
+							<details onToggle={(event) => setShowReceipts(event.currentTarget.open)}>
+								<summary className="cursor-pointer">
+									供应商回执 {request.sources.length.toLocaleString("zh-CN")} 条
+								</summary>
+								{showReceipts ? (
+									<ul className="mt-2 space-y-2">
+										{request.sources.map((source) => (
+											<li key={source.snapshotId} className="break-all">
+												{source.source} / {source.dataset}
+												{source.ticker ? ` · ${source.ticker}` : ""} · 业务请求区间 {source.startDate} →{" "}
+												{source.endDate} · {source.rows.toLocaleString("zh-CN")} 行 ·{" "}
+												{source.isVerifiedEmpty
+													? "已核验的空回执"
+													: source.verified
+														? "载荷校验通过"
+														: "载荷未通过校验"}
+												<p>
+													实际入库 {source.receivedAt} · 最近观察 {source.observedAt}（含时区）
+												</p>
+												<p>
+													来源身份 {source.snapshotId} · 校验值 {source.checksum}
+												</p>
+											</li>
+										))}
+									</ul>
+								) : null}
+							</details>
 						) : (
-							<p>尚无已保存的冻结来源。</p>
+							request.issuerNotices.length === 0 && <p>尚无已保存的冻结来源。</p>
 						)}
 						{recoverable ? (
 							<div className="space-y-2">

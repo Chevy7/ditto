@@ -81,7 +81,10 @@ it("reopens 2014 scope with real 2026 receipt and recovers once after a lost res
 	);
 	const first = render(<BacktestRequestPanel run={run} />, { wrapper });
 	await screen.findByText(/请求区间 2014-10-13/);
-	expect(screen.getByText(/实际入库 2026-10-12/)).toBeVisible();
+	expect(screen.queryByText(/实际入库 2026-10-12/)).not.toBeInTheDocument();
+	await user.click(screen.getByText("供应商回执 1 条"));
+	expect(await screen.findByText(/实际入库 2026-10-12/)).toBeVisible();
+	await user.click(screen.getByText("冻结证券 1 只"));
 	expect(screen.getByText(/510300.SH/)).toBeVisible();
 	await user.click(screen.getByRole("button", { name: "补证后沿原配置新建运行" }));
 	await screen.findByText(/再次点击将核对同一次恢复/);
@@ -112,6 +115,50 @@ it("keeps an unreadable request explicit and lets the user retry reading", async
 	render(<BacktestRequestPanel run={run} />, { wrapper });
 	await user.click(await screen.findByRole("button", { name: "重试请求读取" }));
 	expect(await screen.findByText(/请求区间 2014-10-13/)).toBeVisible();
+});
+
+it("shows issuer notices and verified empty receipts with their own dates and identifiers", async () => {
+	const [provider] = request.sources;
+	const notice = {
+		source: "cninfo:issuer-disclosure",
+		dataset: "dividend",
+		snapshot_id: "notice:issuer",
+		checksum: "notice-sha",
+		notice_url: "https://example.test/notice.pdf",
+		knowledge_date: "2014-10-10",
+		received_at: "2026-10-12T00:00:00+00:00",
+		observed_at: "2026-10-12T00:00:00+00:00",
+		verified: true,
+	};
+	server.use(
+		http.get("/api/v1/backtests/runs/:id/request", () =>
+			HttpResponse.json({
+				data: {
+					...request,
+					sources: [
+						{ ...provider, rows: 0, source_ticker: "601083.SH", snapshot_layer: "verified_empty_provider_observation" },
+					],
+					issuer_notices: [
+						{
+							...notice,
+							reference_cash: 0.5472,
+							reference_share_ratio: 0.397966,
+							ordinary_holder_cash: 0.55,
+							ordinary_holder_share_ratio: 0.4,
+						},
+						{ ...notice, dataset: "warmup_suspensions" },
+					],
+				},
+			}),
+		),
+	);
+	render(<BacktestRequestPanel run={run} />, { wrapper });
+	expect(await screen.findByText(/dividend.*公告可知日 2014-10-10/)).toBeVisible();
+	expect(screen.getByText(/warmup_suspensions.*公告可知日 2014-10-10/)).toBeVisible();
+	expect(screen.getAllByText(/来源身份 notice:issuer/)).toHaveLength(2);
+	expect(screen.getByText(/参考 0.5472 元 \/ 0.397966 股.*持有人 0.55 元 \/ 0.4 股/)).toBeVisible();
+	await userEvent.setup().click(screen.getByText("供应商回执 1 条"));
+	expect(await screen.findByText(/601083.SH.*已核验的空回执/)).toBeVisible();
 });
 
 it.each([
@@ -186,7 +233,8 @@ it("shows an old request without optional scope evidence as unrecorded", async (
 	render(<BacktestRequestPanel run={run} />, { wrapper });
 	await screen.findByText(/旧请求未记录用途.*未记录冻结预检/);
 	expect(screen.getByText(/请求区间 未记录 → 未记录.*初始资金 未记录/)).toBeVisible();
-	expect(screen.getByText(/证券池 未记录.*冻结证券 尚未解析/)).toBeVisible();
+	expect(screen.getByText("证券池 未记录")).toBeVisible();
+	expect(screen.getByText("冻结证券尚未解析。")).toBeVisible();
 	expect(screen.getByText("尚无已保存的冻结来源。")).toBeVisible();
 	expect(screen.queryByText(/载荷校验通过/)).not.toBeInTheDocument();
 });
