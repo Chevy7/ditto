@@ -2245,6 +2245,16 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
 
     def prepare(cutoff, rows, *, anchor_amount=4.0, reference=2.88):
         provider = FrozenHistoryProvider(reader, frozen_at=cutoff, source="tushare")
+        changed = terms.model_copy(
+            update={
+                "opening_reference": proof.model_copy(
+                    update={"reference_close": reference}
+                )
+            }
+        )
+        provider._dividend_amount_rulings = (
+            ruling.model_copy(update={"nonholder_distribution": changed}),
+        )
         provider._frames["stock_daily"] = bars.head(1).with_columns(
             pl.lit(proof.anchor_date).alias("trade_date"),
             pl.lit(10.0).alias("volume"),
@@ -2261,16 +2271,18 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
             {"source_ticker": ruling.source_ticker, "instrument_id": iid}
         ]
         key = provider.pin_preparation_sources("same identity", MagicMock(), None)
-        reference = provider.restructuring_opening_references(
+        references = provider.restructuring_opening_references(
             scope, rows, [str(terms.record_date), str(ruling.ex_date)]
         )
-        return key, reference, provider.sources
+        return key, references, provider.sources
 
     before = proof.observed_at - timedelta(microseconds=1)
     old, unseen, old_sources = prepare(before, bars)
     new, verified, new_sources = prepare(proof.observed_at, bars)
     assert old != new
     assert prepare(before, bars, reference=2.87) == (old, unseen, old_sources)
+    changed, _, _ = prepare(proof.observed_at, bars, reference=2.87)
+    assert changed != new
     assert unseen == {}
     assert old_sources == []
     assert verified == {(iid, str(ruling.ex_date)): 2.88}
