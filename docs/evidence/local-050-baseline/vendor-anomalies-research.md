@@ -2,6 +2,16 @@
 
 2026-11-18 核对。一个交易日可以继续计算其他证券的因子。账户能否继续取决于当天有无实际持仓、能否可靠估值，以及后续策略是否使用这笔净值。历史全池既有缺口已经按证券和日期复扫，可以用同一份记录服务多次回测。[活动期实测清单](active-quote-coverage-2026-11-18.json)
 
+## 数据准备与回放各自检查什么
+
+2026-11-19 更新。Tushare 建议按交易日拉取全市场日线，本地再核对缺失的证券及日期。日线 `pre_close` 是当日涨跌幅使用的除权参考价，上一笔真实成交的收盘价应从日线历史另取。分红送股接口给出转增比例和日期，字段没有受让方。`pro_bar` 的复权根据查询截止日动态计算，含分红再投资假设。普通分派、差异化分派和司法重整各按实际权益条件记账。原生复权因子用于价格序列与交叉核对，现金和份额由权益事件决定。[Tushare 日线](https://tushare.pro/document/2?doc_id=27) · [分红送股](https://tushare.pro/document/2?doc_id=103) · [复权因子](https://tushare.pro/document/2?doc_id=28) · [通用行情](https://tushare.pro/document/2?doc_id=109)
+
+固定发布时批量核对成员有效区间、价格、成交量、停牌、涨跌停、复权与公司行为，附上逐证券日的缺口和处置。平常按同一发布复用这些数据。回放读取所需分区并核验文件完整性及信息截止，只在当日决策、订单和持仓上运用已发布的处置。单股信号缺失时用可算证券排名并披露分母；既有订单缺少合格行情时记未成交；一个账户的持仓或已登记权益缺少可靠估值时保留最后可信净值。人工查公告优先处理确实影响账户的事件和可批量解决的同源问题。[版本准备](../../../packages/application/src/ditto_application/processes/ingestion/prepare_history.py) · [持仓估值处理](../../../packages/backtest/src/ditto_backtest/engine.py)
+
+当前 5,846 只纯 A 股发布 `7077fb7e` 的隔离表有 8,028 条原因记录。普通回放按用户确认的口径接受其中 5,060 条有成交、无冻结分派且差值满足精度条件的记录。其余 2,968 条原因记录包括 2,144 条公司行为未核实、510 条价格带未核实、312 条缺停牌估值原生因子，以及 2 条无效报价。同一证券日可对应多项原因，持仓实际受影响数量由运行账本确定。[全市场实测](full-window-progress-2026-11-19.json)
+
+Qlib 提供行情完整性和跳变检查，并把停牌日的交易行情置空。LEAN 的美股原始价格模式把拆股及分红作为独立事件处理。两者支持将研究行情、可交易状态和账户权益分别处理；A 股的具体价格、股份和公告时点仍取自适用的交易规则与发行人原件。[Qlib 数据约定](https://github.com/microsoft/qlib/blob/main/docs/component/data.rst) · [LEAN 公司行为](https://www.quantconnect.com/docs/v2/writing-algorithms/securities/asset-classes/us-equity/corporate-actions)
+
 ## 社区与供应商证据
 
 | 已核对的记录 | 对 Ditto 的启示 |
@@ -16,7 +26,7 @@ Qlib 的中国市场数据约定用空行情表示停牌，撮合按单只证券
 
 ## 可复用的实现与最小降级方案
 
-Ditto 已有按证券与日期记录的参与状态，能区分上市前、预热不足、停牌和零量。订单找不到行情时，撮合会留下未成交订单。现有发布覆盖检查和回测启动检查仍会因个别必需报价缺失而失败。直接跳过这两项检查还有一个具体风险，账本遇持仓缺价时会沿用旧市值，报告可能错误显示零收益。[参与状态](../../../packages/backtest/src/ditto_backtest/participation.py) · [回测校验](../../../packages/backtest/src/ditto_backtest/data_feed.py) · [撮合](../../../packages/backtest/src/ditto_backtest/brokerage.py) · [账户估值](../../../packages/portfolio/src/ditto_portfolio/accounting/account.py)
+Ditto 按证券与日期记录参与状态，区分上市前、预热不足、停牌和零量。订单找不到行情时，撮合会留下未成交订单。原来的发布覆盖检查和回测启动检查曾因个别必需报价缺失而失败。若回放直接沿用持仓旧市值，报告可能错误显示零收益。普通历史回放现将局部缺口随固定输入发布，并检查实际受影响的决策、订单和持仓。下表记录原先用于实现的处置和验收要求。[参与状态](../../../packages/backtest/src/ditto_backtest/participation.py) · [回测校验](../../../packages/backtest/src/ditto_backtest/data_feed.py) · [撮合](../../../packages/backtest/src/ditto_backtest/brokerage.py) · [账户估值](../../../packages/portfolio/src/ditto_portfolio/accounting/account.py)
 
 | 受到影响的输入 | 建议行为与验收 |
 | --- | --- |
@@ -83,3 +93,13 @@ Tushare #1929 由 chen1pengvincent 于 2026-09-27 提交。截至 2026-11-18，G
 上交所 2023 年交易规则的除权除息条款规定交易所可按申请调整除权参考价公式。爱旭股份 2023-06-12 的实施公告给出了两组实际口径。参配账户每股现金 0.55 元、转增 0.4 股。排除回购专户后，交易所参考价使用总股本摊薄的每股现金 0.5472 元、转增 0.397966 股。2023-06-16 的 28.50 元前收、真实成交以及 4.893 和 6.935 两个原生因子支持公告公式。另一家上交所发行人 688090 的同类差异化分派在同一周公开，可复核这是实际交易规则场景。[上交所 2023 年规则存档](https://www.sse.com.cn/lawandrules/sselawsrules2025/repeal/rules/c/c_20250612_10824490.shtml) · [爱旭股份实施公告](https://static.cninfo.com.cn/finalpage/2023-06-12/1217034921.PDF) · [688090 差异化分派核查](https://star.sse.com.cn/disclosure/listedinfo/announcement/c/new/2023-06-14/688090_20230614_KYAY.pdf)
 
 校验要同时拿到完整分派事件、公告观察截止、真实正成交量和成交额、市场原始参考价，以及前后两日的原生调整因子。实派比例用于账户，摊薄比例只用于市场校验。对该案例按供应商复权因子的差值反推持有人所获，会改变记账。
+
+### 公告归档日期与公开时点
+
+深交所公告列表将下列原件归档在复牌当天，时间字段均为当天零时。证券之星在前一晚已刊登同编号、同参考价的全文，交易所或巨潮的原件 HTTP `Last-Modified` 也落在北京时间前一晚。索引日期适合找公告，核对开盘前是否可知时还要看当时公开的同一份内容。下列资料属于追加核对，运行中的全市场发布仍使用自己的固定输入。
+
+| 证券 | 真实成交锚 | 复牌参考价 | 前晚公开记录 |
+| --- | --- | ---: | --- |
+| 002713.SZ 东易日盛 | 2025-12-26，11.00 元 | 8.14 | 2025-12-29 22:19:15。[发行人 2025-102](https://static.cninfo.com.cn/finalpage/2025-12-30/1224906746.PDF) · [同编号全文](https://stock.stockstar.com/notice/SN2025122900037730.shtml) |
+| 002822.SZ 中装建设 | 2025-12-26，4.07 元 | 3.84 | 2025-12-29 23:05:26。[发行人 2025-158](https://static.cninfo.com.cn/finalpage/2025-12-30/1224906790.PDF) · [同编号全文](https://4g.stockstar.com/detail/SN2025122900038586) |
+| 300091.SZ 金通灵 | 2026-02-10，3.16 元 | 2.79 | 2026-02-11 20:11:00。[发行人 2026-016](https://disc.static.szse.cn/download/disc/disk03/finalpage/2026-02-12/ecbb91a2-dbf3-4081-a231-623d3a2ed33c.PDF) · [同编号全文](https://wap.stockstar.com/detail/SN2026021100034811) |
