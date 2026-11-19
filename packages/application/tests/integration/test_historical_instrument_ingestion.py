@@ -1,6 +1,6 @@
 """Historical identity -> normal DQ/write -> durable provider evidence."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -9,9 +9,19 @@ import pytest
 import yaml
 from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.exceptions import AppProcessError
+from ditto_application.processes.ingestion.backfill_manager import BackfillManager
 from ditto_application.processes.ingestion.data_writer import IngestionDataWriter
 from ditto_application.processes.ingestion.retry_manager import RetryManager
+from ditto_application.queries.snapshot_readiness import (
+    FieldRequirement,
+    SnapshotReadinessQuery,
+    SnapshotReadinessRequest,
+)
+from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
+from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.errors import SourceRateLimitError
+from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.quality import QualityEngine
 from ditto_data.quality.spec import DatasetRules, DQSpec
 from ditto_data.services.deps import FundamentalWriters
@@ -90,14 +100,19 @@ def _quality_checker(dataset: str) -> CheckDataQualityHandler:
 
 @pytest.mark.integration
 @pytest.mark.pit
-@pytest.mark.parametrize("baseline_observed", ["2026-11-18", "2026-11-20"])
+@pytest.mark.parametrize(
+    ("created_day", "late_observation"),
+    [("2026-11-18", False), ("2026-11-20", False), ("2026-11-18", True)],
+)
 def test_market_statement_rejects_missing_previously_completed_periods(
     tmp_path,
     service,
     metadata_db,
     fundamental_store,
     time_machine,
-    baseline_observed,
+    created_day,
+    late_observation,
+    monkeypatch,
 ):
     dataset = "income_statement"
     periods = [date(2025, 12, 31), date(2026, 6, 30), date(2026, 9, 30)]
@@ -122,8 +137,15 @@ def test_market_statement_rejects_missing_previously_completed_periods(
         complete.tail(1),
         complete,
     ]
+
+    def later_observation_time():
+        return datetime(2026, 11, 20, 14, tzinfo=UTC)
+
     with _pipeline(
-        tmp_path, dataset, quality_checker=_quality_checker(dataset)
+        tmp_path,
+        dataset,
+        quality_checker=_quality_checker(dataset),
+        snapshot_now=later_observation_time if late_observation else None,
     ) as runtime:
         coordinator, _ = _coordinator(
             runtime,
@@ -132,7 +154,7 @@ def test_market_statement_rejects_missing_previously_completed_periods(
             fundamental_store=fundamental_store,
             fundamental_fetcher=source,
         )
-        time_machine.move_to(f"{baseline_observed} 22:00:00+08:00", tick=False)
+        time_machine.move_to(f"{created_day} 22:00:00+08:00", tick=False)
         first = coordinator.ingest_date(dataset, "2026-11-18")
         assert first.status == "success", first
         before = runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset)
@@ -140,7 +162,7 @@ def test_market_statement_rejects_missing_previously_completed_periods(
 
         time_machine.move_to("2026-11-19 22:00:00+08:00", tick=False)
         blocked = coordinator.ingest_date(dataset, "2026-11-19")
-        if baseline_observed == "2026-11-20":
+        if created_day == "2026-11-20" or late_observation:
             # Only the future run observed those older quarters. It cannot
             # obligate their coverage at the earlier 11/19 cutoff.
             assert blocked.status == "success", blocked
@@ -163,6 +185,41 @@ def test_market_statement_rejects_missing_previously_completed_periods(
         assert (
             len(runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset)) == 2
         )
+
+        # Simulate an adjudicated legacy receipt without altering its stored bytes.
+        ports = runtime.ports
+        receipt = next(
+            snap
+            for snap in ports.snapshot_reader.list_snapshots(dataset_id=dataset)
+            if snap.request_end == "2026-11-19"
+        )
+        monkeypatch.setattr(
+            ProviderSnapshot,
+            "known_report_period_gaps",
+            property(lambda snap: ("2025-12-31",) if snap == receipt else ()),
+        )
+        audit = SnapshotReadService(
+            ports.snapshot_reader,
+            FilesystemProviderPayloadStore(tmp_path),
+            ports.lifecycle_reader,
+        )
+        assert audit.read(receipt.snapshot_id).frame.equals(complete)
+        readiness = SnapshotReadinessQuery(
+            ports.snapshot_reader, ports.lifecycle_reader
+        )
+        day = date(2026, 11, 19)
+        result = readiness.assess(
+            SnapshotReadinessRequest(
+                (FieldRequirement(dataset, "revenue", receipt.snapshot_id),),
+                day,
+                day,
+            )
+        )
+        assert result.fields[0].reason_codes == ("SNAPSHOT_COVERAGE_MISSING",)
+        source.fetch_income_statement.side_effect = SourceRateLimitError(
+            message="re-ingestion attempted", source="tushare"
+        )
+        assert coordinator.ingest_date(dataset, "2026-11-19").error == "RATE_LIMIT"
 
 
 @pytest.mark.integration
@@ -245,6 +302,19 @@ def test_statement_repair_inserts_versions_without_overwriting_disclosure(
             "SELECT net_cash_flow FROM cash_flow ORDER BY effective_from"
         ) == [{"net_cash_flow": 40.0}, {"net_cash_flow": 60.0}]
 
+    # Inspect committed evidence and versions through fresh connections.
+    data_pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    evidence_pool = SQLitePool(str(tmp_path / "runtime.sqlite"))
+    try:
+        restarted = SQLitePartitionLifecycleStore(SQLiteClient(evidence_pool))
+        assert restarted.list_complete(dataset_id=dataset) == before
+        assert SQLiteClient(data_pool).fetchall(
+            "SELECT net_cash_flow FROM cash_flow ORDER BY effective_from"
+        ) == [{"net_cash_flow": 40.0}, {"net_cash_flow": 60.0}]
+    finally:
+        data_pool.close()
+        evidence_pool.close()
+
 
 @pytest.mark.integration
 def test_corporate_action_retry_recognizes_both_event_types(
@@ -287,7 +357,13 @@ def test_corporate_action_retry_recognizes_both_event_types(
 
 
 @pytest.mark.integration
-def test_fund_share_repair_waits_for_etf_coverage(tmp_path, service, metadata_db):
+def test_fund_share_repair_waits_for_etf_coverage(
+    tmp_path,
+    service,
+    metadata_db,
+    monkeypatch,
+    time_machine,
+):
     metadata_db.execute("""INSERT INTO instrument
         (instrument_id, ticker, exchange, asset_class, list_date, is_active)
         VALUES (5, '159915', 'XSHE', 'etf', '2012-01-01', 1)""")
@@ -297,6 +373,11 @@ def test_fund_share_repair_waits_for_etf_coverage(tmp_path, service, metadata_db
     metadata_db.commit()
     dataset = "fund_share"
     day = "2026-11-19"
+    time_machine.move_to("2026-11-20 02:00:00+08:00", tick=False)
+    monkeypatch.setattr(service.calendar, "get_first_trading_day", lambda: day)
+    monkeypatch.setattr(service, "get_last_trading_day", lambda: day)
+    monkeypatch.setattr(service, "list_trading_days", lambda start, end: [day])
+    monkeypatch.setattr(service, "is_trading_day", lambda target: target == day)
     rows = pl.DataFrame(
         {
             "ts_code": ["180101.SZ", "159915.SZ", "159999.SZ"],
@@ -307,7 +388,7 @@ def test_fund_share_repair_waits_for_etf_coverage(tmp_path, service, metadata_db
         }
     )
     client = Mock()
-    client.query.side_effect = [rows.head(1), rows.head(2), rows.tail(1)]
+    client.query.side_effect = [rows.head(1), rows.head(0), rows.head(2), rows.tail(1)]
     market = Mock(
         spec=MarketFetcher,
         fetch_fund_share=ETFTushareAdapter(_client=client).fetch_fund_share,
@@ -322,8 +403,17 @@ def test_fund_share_repair_waits_for_etf_coverage(tmp_path, service, metadata_db
         assert pending.error == "FETCH_ERROR"
         assert "ETF coverage pending" in pending.message
         assert runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset) == ()
-        retry = RetryManager(coordinator=coordinator, ingestion_log_store=runtime.logs)
-        assert retry.retry_failed(dataset).success_count == 1
+        refresh = BackfillManager(
+            coordinator,
+            service,
+            snapshot_reader=runtime.ports.snapshot_reader,
+            lifecycle_reader=runtime.ports.lifecycle_reader,
+        )
+        empty_retry = refresh.backfill_missing(dataset, force_refresh_days=5)
+        assert empty_retry.results[0].error == "EMPTY_DATA_UNEXPECTED"
+        assert runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset) == ()
+        healed = refresh.backfill_missing(dataset, force_refresh_days=5)
+        assert healed.success_count == 1
         frame = runtime.store.read("market/etf/fund_share")
         assert frame["instrument_id"].to_list() == [5]
         assert frame["fd_share"].to_list() == [4.0]

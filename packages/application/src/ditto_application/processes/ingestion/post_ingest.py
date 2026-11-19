@@ -29,6 +29,10 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshotReader,
     snapshot_identity,
 )
+from ditto_data.catalog.statement_coverage import (
+    STATEMENT_DATASETS,
+    missing_statement_periods,
+)
 from ditto_data.errors import (
     DataSourceError,
     NetworkError,
@@ -70,10 +74,6 @@ from ditto_application.processes.ingestion.sparse_pit import (
     is_sparse_pit_dataset,
     resolve_sparse_asof_snapshot,
     validate_sparse_pit_cutoff,
-)
-from ditto_application.processes.ingestion.statement_coverage import (
-    STATEMENT_DATASETS,
-    missing_statement_periods,
 )
 
 __all__ = [
@@ -283,7 +283,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
             )
     # Cash-account reconstruction must verify empty announcement payloads too.
     if df.is_empty() and dataset not in ANNOUNCEMENT_PAYLOAD_DATASETS:
-        if expects_rows_per_trading_day(dataset):
+        if expects_rows_per_trading_day(dataset, processing_date):
             # A full-market trading-day snapshot answering "no rows" means
             # the provider has not published yet (or an outage): fail
             # closed instead of committing a verified-empty observation

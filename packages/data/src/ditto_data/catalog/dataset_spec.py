@@ -31,9 +31,17 @@ _FULL_MARKET_DAILY_DATASETS = frozenset(
 )
 
 
-def expects_rows_per_trading_day(dataset_id: str) -> bool:
+def expects_rows_per_trading_day(
+    dataset_id: str, trade_date: str | None = None
+) -> bool:
     """True when a trading-day fetch must return rows; zero rows is a supply gap."""
-    return dataset_id in _FULL_MARKET_DAILY_DATASETS
+    # The declared fund_share scope starts in 2014 (coverage-contract.yaml).
+    # Earlier archival observations may still legitimately be empty.
+    return dataset_id in _FULL_MARKET_DAILY_DATASETS or (
+        dataset_id == "fund_share"
+        and trade_date is not None
+        and trade_date >= "2014-01-01"
+    )
 
 
 type R2Scope = Literal["hard", "deferred"]

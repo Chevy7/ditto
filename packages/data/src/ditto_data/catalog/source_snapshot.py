@@ -103,6 +103,18 @@ class ProviderSnapshot:
         return metadata_scope
 
     @property
+    def market_wide(self) -> bool:
+        """Only an unrestricted source request can attest market coverage."""
+        return not (
+            self.source_ticker_scope
+            or dict(self.response_metadata).get("exchange")
+            or any(
+                key.startswith("exchange=")
+                for key in self.canonical_asset.partition_keys
+            )
+        )
+
+    @property
     def known_report_period_gaps(self) -> tuple[str, ...]:
         """Coverage adjudication for the exact 2026-11-19 income receipt."""
         if self.snapshot_id == (

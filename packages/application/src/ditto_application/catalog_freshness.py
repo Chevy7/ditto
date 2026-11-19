@@ -188,16 +188,10 @@ def covering_snapshots(
         return ()
     covering: list[ProviderSnapshot] = []
     for snapshot in snapshots.list_snapshots(dataset_id=dataset, source=source):
-        scope = dict(snapshot.response_metadata)
         if (
             snapshot.ambiguous_dividend_day
             or snapshot.known_report_period_gaps
-            or snapshot.source_ticker_scope
-            or scope.get("exchange")
-            or any(
-                key.startswith("exchange=")
-                for key in snapshot.canonical_asset.partition_keys
-            )
+            or not snapshot.market_wide
         ):
             continue
         start = _parse_iso_date(snapshot.request_start)

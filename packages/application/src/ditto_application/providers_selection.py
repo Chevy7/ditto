@@ -192,12 +192,6 @@ def _metadata_identities(metadata: MetadataService) -> InstrumentIdentityReader:
     return _MetadataIdentities()
 
 
-def _market_wide(snapshot: ProviderSnapshot) -> bool:
-    """A restricted request never attests market-wide evidence (F2, #583)."""
-    scope = dict(snapshot.response_metadata)
-    return not (scope.get("source_ticker") or scope.get("exchange"))
-
-
 def completed_snapshot_index(
     lifecycle: PartitionLifecycleReader, snapshots: ProviderSnapshotReader
 ) -> SnapshotCoverageIndex:
@@ -214,7 +208,7 @@ def completed_snapshot_index(
                 # Same restricted-scope rule as covering_snapshots: a
                 # per-ticker/per-exchange request cannot prove the whole
                 # market, so it must not advance the live session (#583).
-                and _market_wide(snapshot)
+                and snapshot.market_wide
             )
 
         def snapshot_ids(self, dataset_id: str) -> tuple[str, ...]:

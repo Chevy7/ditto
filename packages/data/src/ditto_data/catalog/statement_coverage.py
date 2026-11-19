@@ -4,6 +4,7 @@ from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 import polars as pl
+
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.ingestion.disclosure_windows import (
@@ -46,30 +47,32 @@ def missing_statement_periods(
         for snapshot in reader.list_snapshots(dataset_id=dataset, source=source)
         if earliest <= snapshot.request_end <= end
         and snapshot.created_at <= cutoff
+        and any(observed <= cutoff for observed in snapshot.observations)
         and snapshot.payload_retained
         and snapshot.row_count > 0
-        and not snapshot.source_ticker_scope
-        and not dict(snapshot.response_metadata).get("exchange")
-        and not any(
-            key.startswith("exchange=")
-            for key in snapshot.canonical_asset.partition_keys
-        )
+        and snapshot.market_wide
     ]
     completed = reader.completed_ids(candidates, cutoff)
     evidence: dict[date, str] = {}
+    checked_payloads: set[tuple[str, str | None]] = set()
+    knowledge = pl.col("knowledge_date").cast(pl.Date)
+    visible = knowledge <= end_day
+    if start is not None:
+        visible &= knowledge >= date.fromisoformat(start)
     for baseline in sorted(
         candidates,
         key=lambda item: (item.request_end, item.created_at, item.snapshot_id),
         reverse=True,
     ):
-        if baseline.snapshot_id not in completed:
+        if baseline.request_end < min(missing).isoformat():
+            break
+        payload = (baseline.checksum, baseline.schema_fingerprint)
+        if baseline.snapshot_id not in completed or payload in checked_payloads:
             continue
+        # Compare each immutable payload once even when daily observations
+        # repeat it across distinct request dates.
         prior = reader.read(baseline.snapshot_id, completed_before=cutoff).frame
-        visible = pl.col("knowledge_date").cast(pl.Date) <= end_day
-        if start is not None:
-            visible &= pl.col("knowledge_date").cast(pl.Date) >= date.fromisoformat(
-                start
-            )
+        checked_payloads.add(payload)
         periods = set(
             prior.filter(visible).get_column("report_date").cast(pl.Date).to_list()
         )

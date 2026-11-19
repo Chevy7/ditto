@@ -431,6 +431,7 @@ class IngestionCoordinator:
             Dataset.FUND_ADJ,
             Dataset.VALUATION_METRICS,
             Dataset.MARGIN_TRADING,
+            Dataset.FUND_SHARE,
         ):
             return self._metadata_service.is_trading_day(trade_date)
         return True
@@ -763,11 +764,19 @@ class IngestionCoordinator:
                 # #640：取数错误日单列——chunk 不得 COMPLETE 的依据。
                 fetch_error_dates.append(partition_date)
                 continue
-            if fetched.is_empty() and expects_rows_per_trading_day(dataset):
+            if fetched.is_empty() and expects_rows_per_trading_day(
+                dataset, partition_date
+            ):
                 # 全市场交易日快照的空应答=供应商未发布（#583 切片 B 的
                 # 日粒度形态）：记类型化失败日，chunk 的声明区间与重试
                 # 通道都能看见该日——否则滚动日/verify-eod 会越过无行日。
-                if first_failure is None:
+                if dataset == "fund_share":
+                    failure = self._result_handler.handle_unexpected_empty(
+                        dataset, partition_date
+                    )
+                    first_failure = first_failure or failure
+                    fetch_error_dates.append(partition_date)
+                elif first_failure is None:
                     first_failure = IngestionResult(
                         dataset=dataset,
                         trade_date=partition_date,
