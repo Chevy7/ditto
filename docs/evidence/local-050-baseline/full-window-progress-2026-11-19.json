@@ -2760,5 +2760,198 @@
       "source_cutoff"
     ],
     "input_cache": "OS cache uncontrolled"
+  },
+  "verified_opening_full_recovery": {
+    "version": "7077fb7e99df852ff6b4299e6168451bc1a4c1f1daa2a53e14f6b84d63287394",
+    "code": "3b06d54b5899c14bf628b90504a8eebd42d22024",
+    "donor_fallback_after_staging": false,
+    "staged": {
+      "parquets": 7506,
+      "isolated_originals": 7506,
+      "parquet_bytes": 638829935,
+      "zero_row_receipts": 9,
+      "registered_raw": 1694,
+      "notice_pairs": 51,
+      "packaged_filing_hashes": 175
+    },
+    "complete_stage_bytes_before_scope_selection": 7739065183,
+    "metadata_scope": {
+      "omitted_unrelated_rows": {
+        "valuation_metrics": 12350538,
+        "margin_trading": 8416612,
+        "etf_reference_observation": 1871214
+      },
+      "staged_sqlite_bytes": 1540665344
+    },
+    "staged_bytes": 3771077471,
+    "free_bytes_at_backup": 14480629760,
+    "expected": {
+      "datasets": {
+        "adj_factor": 13634916,
+        "balance_sheet": 249245,
+        "calendar": 5089,
+        "execution_gaps": 8028,
+        "factor_precision_differences": 5060,
+        "income_statement": 254563,
+        "index_daily": 3122,
+        "issuer_suspensions": 12608,
+        "quarantined_quotes": 2,
+        "stock_daily": 13045310,
+        "stock_execution": 13369932,
+        "stock_limit": 13307449,
+        "stock_status": 13358026,
+        "warmup_suspensions": 1527
+      },
+      "samples": {
+        "stock_execution": [
+          3642,
+          "fdd8f2554cb3ef5a1921fedb6814d8c2e6881ff7c32ed8f52b78896d9d36a13d"
+        ],
+        "stock_daily": [
+          5573,
+          "b0affa58ba3fa9762fd08e0b55fda5e96ee75ee7801cb9dae3a7d0e789e6ae0e"
+        ],
+        "index_daily": [
+          1,
+          "1ceb819dc6545014fd0c082bf44c48e1105be61d9536c02ba9e95f1e58812ee0"
+        ],
+        "strategy_run": {
+          "run_id": "full-market-050-3912cf3a46f9",
+          "sqlite_status": [
+            "completed",
+            3122,
+            3122
+          ],
+          "fills": 32242,
+          "final_nav": 45391.22656468632,
+          "artifact_sha256": {
+            "backtest_report.json": "f47b481b9f44e5a9b9fba3a6eba4ed48f82c46f9de6382f088afba326789ceec",
+            "fill_log.parquet": "80d726293560ba8469e2fe86d86bb0e0b7b46cec1c73b0bdfc76e03aa05066b6",
+            "manifest.json": "9c3813df0feb5b5fd2f6556375a78696c0cc8df13f4b452dff7cce70e44aa12d",
+            "nav.parquet": "b92229ef0cb260f8d9b9f0cdbf669f2f6e7c1c97ace0079df83e667234f9dd9f",
+            "portfolio_stats.parquet": "19bb3337b79efa6a6a091665e7fc32fe45f83f55e8579ed8bd9e7aa280421041",
+            "pre_trade_log.json": "994a871c1b5032fc5087a9ce251c5a3d9760cf64d493d96f554bd613fbf5cfab",
+            "trade_log.parquet": "d2c82cab308cc1723c0a744c6ba2e386a4050e96595879395d6b7987504bc382"
+          }
+        }
+      },
+      "dependencies": 7723
+    },
+    "backup_seconds": 114.71832333318889,
+    "restore_seconds": 172.60908812494017,
+    "verify_seconds": 84.9264751248993,
+    "verification_checks": {
+      "PASS": 20,
+      "WARN": 7,
+      "FAIL": 0
+    },
+    "verification_warnings": [
+      {
+        "path": "research/research.sqlite",
+        "check": "file_present",
+        "status": "WARN",
+        "note": "该域未初始化"
+      },
+      {
+        "path": "agent/agent.sqlite",
+        "check": "file_present",
+        "status": "WARN",
+        "note": "该域未初始化"
+      },
+      {
+        "path": "agent/agent-presentation.sqlite3",
+        "check": "file_present",
+        "status": "WARN",
+        "note": "该域未初始化"
+      },
+      {
+        "path": "agent/agent-shadow/decision-opinion.sqlite",
+        "check": "file_present",
+        "status": "WARN",
+        "note": "该域未初始化"
+      },
+      {
+        "path": "trading/trading.sqlite",
+        "check": "fact:paper/manual 账本会话",
+        "status": "WARN",
+        "rows": 0,
+        "note": "该域当前无记录"
+      },
+      {
+        "path": "trading/trading.sqlite",
+        "check": "fact:账户事件日志",
+        "status": "WARN",
+        "rows": 0,
+        "note": "该域当前无记录"
+      },
+      {
+        "path": "research/artifacts",
+        "check": "tree_present",
+        "status": "WARN",
+        "note": "旧实验 artifact 缺失: 当前状态可恢复, 旧实验不可重放"
+      }
+    ],
+    "restored": {
+      "datasets": {
+        "adj_factor": 13634916,
+        "balance_sheet": 249245,
+        "calendar": 5089,
+        "execution_gaps": 8028,
+        "factor_precision_differences": 5060,
+        "income_statement": 254563,
+        "index_daily": 3122,
+        "issuer_suspensions": 12608,
+        "quarantined_quotes": 2,
+        "stock_daily": 13045310,
+        "stock_execution": 13369932,
+        "stock_limit": 13307449,
+        "stock_status": 13358026,
+        "warmup_suspensions": 1527
+      },
+      "samples": {
+        "stock_execution": [
+          3642,
+          "fdd8f2554cb3ef5a1921fedb6814d8c2e6881ff7c32ed8f52b78896d9d36a13d"
+        ],
+        "stock_daily": [
+          5573,
+          "b0affa58ba3fa9762fd08e0b55fda5e96ee75ee7801cb9dae3a7d0e789e6ae0e"
+        ],
+        "index_daily": [
+          1,
+          "1ceb819dc6545014fd0c082bf44c48e1105be61d9536c02ba9e95f1e58812ee0"
+        ],
+        "strategy_run": {
+          "run_id": "full-market-050-3912cf3a46f9",
+          "sqlite_status": [
+            "completed",
+            3122,
+            3122
+          ],
+          "fills": 32242,
+          "final_nav": 45391.22656468632,
+          "artifact_sha256": {
+            "backtest_report.json": "f47b481b9f44e5a9b9fba3a6eba4ed48f82c46f9de6382f088afba326789ceec",
+            "fill_log.parquet": "80d726293560ba8469e2fe86d86bb0e0b7b46cec1c73b0bdfc76e03aa05066b6",
+            "manifest.json": "9c3813df0feb5b5fd2f6556375a78696c0cc8df13f4b452dff7cce70e44aa12d",
+            "nav.parquet": "b92229ef0cb260f8d9b9f0cdbf669f2f6e7c1c97ace0079df83e667234f9dd9f",
+            "portfolio_stats.parquet": "19bb3337b79efa6a6a091665e7fc32fe45f83f55e8579ed8bd9e7aa280421041",
+            "pre_trade_log.json": "994a871c1b5032fc5087a9ce251c5a3d9760cf64d493d96f554bd613fbf5cfab",
+            "trade_log.parquet": "d2c82cab308cc1723c0a744c6ba2e386a4050e96595879395d6b7987504bc382"
+          }
+        }
+      },
+      "dependencies": 7723
+    },
+    "passed": true,
+    "sampled_restore_verify_peak_bytes": 4221332416,
+    "restore_verify_watchdog_bytes": 4563402752,
+    "backup_recipe": "ditto.workstation-backup-recipe.v3",
+    "isolated_backup_relative_path": ".cache/local-050/current-full-recovery-b_9ixk3a/backup",
+    "staging_and_retry": [
+      "Checkpointed the completed isolated run SQLite WAL before cloning.",
+      "Closed all stage connections and used rollback journaling before compacting the isolated metadata; three unrelated tables were emptied in the copy.",
+      "Reused the completed v3 backup in a fresh process after the 3 GiB restore watchdog stopped the first attempt; the new 4.25 GiB guard completed."
+    ]
   }
 }
