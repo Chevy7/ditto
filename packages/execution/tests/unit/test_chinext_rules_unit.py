@@ -172,6 +172,7 @@ def test_differential_dividend_checks_reference_and_native_factors() -> None:
         "adj_factor": 6.935,
         "pre_close": 28.50,
         "volume": 621311.5,
+        "amount": 1819930.254,
         "is_suspended": False,
         "is_valuation_only": False,
         "is_st": False,
@@ -196,6 +197,7 @@ def test_differential_dividend_checks_reference_and_native_factors() -> None:
         {"pre_close": 28.49},
         {"adj_factor": 6.925},
         {"is_suspended": True},
+        {"amount": 0},
     ):
         with pytest.raises(ValueError, match="corporate action"):
             ordinary_execution_fields(

@@ -2723,18 +2723,23 @@ class FrozenHistoryProvider:
                 or ref.observed_at > self.frozen_at
             ):
                 continue
-            if not any(
-                event.instrument_id == iid
-                and event.asset_class == "stock"
+            events = [
+                event
+                for event in self.cash_dividends
+                if event.instrument_id == iid and event.ex_date == ref.ex_date
+            ]
+            if len(events) != 1:
+                continue
+            (event,) = events
+            if not (
+                event.asset_class == "stock"
                 and event.source_ticker == ref.source_ticker
                 and event.announcement_date == ref.notice_date
                 and event.record_date == ref.record_date
-                and event.ex_date == ref.ex_date
                 and event.listing_date == ref.listing_date
                 and event.pay_date == ref.pay_date
                 and event.gross_per_share == ref.cash_per_share
                 and event.share_ratio == ref.share_ratio
-                for event in self.cash_dividends
             ):
                 continue
             ref.verify_notice()

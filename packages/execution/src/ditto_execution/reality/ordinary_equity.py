@@ -736,7 +736,7 @@ def ordinary_execution_fields(  # noqa: PLR0913
         if stock_reference_terms is not None
         else (cash_dividend, share_ratio)
     )
-    volume = row.get("volume")
+    volume, amount = row.get("volume"), row.get("amount")
     can_use_cash_reference = stock_reference_terms is None or (
         definition.asset_class == "stock"
         and cash_dividend is not None
@@ -745,6 +745,9 @@ def ordinary_execution_fields(  # noqa: PLR0913
         and isinstance(volume, (int, float))
         and isfinite(volume)
         and volume > 0
+        and isinstance(amount, (int, float))
+        and isfinite(amount)
+        and amount > 0
     )
     if (
         day >= start_date

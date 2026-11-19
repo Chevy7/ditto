@@ -2176,15 +2176,15 @@ def test_differential_reference_requires_an_exact_event_and_visible_receipt():
     reader.list_snapshots.return_value = ()
     reader.completed_ids.return_value = frozenset()
 
-    def prepare(cutoff, distribution):
+    def prepare(cutoff, *events):
         provider = FrozenHistoryProvider(reader, frozen_at=cutoff)
         provider.roster = [{"source_ticker": ref.source_ticker, "instrument_id": iid}]
         key = provider.pin_preparation_sources("same identity", MagicMock(), None)
-        provider.cash_dividends = (distribution,)
+        provider.cash_dividends = events
         result = provider.stock_distribution_references(
             scope, start=str(ref.record_date), end=str(ref.ex_date)
         )
-        assert provider.cash_dividends == (distribution,)
+        assert provider.cash_dividends == events
         return key, result, provider.sources
 
     before = ref.observed_at - timedelta(microseconds=1)
@@ -2197,6 +2197,19 @@ def test_differential_reference_requires_an_exact_event_and_visible_receipt():
     assert [item["snapshot_id"] for item in sources] == [ref.source_snapshot_id]
     _, conflict, conflict_sources = prepare(
         ref.observed_at, replace(event, gross_per_share=0.56)
+    )
+    assert not conflict
+    assert not conflict_sources
+    _, conflict, conflict_sources = prepare(
+        ref.observed_at,
+        event,
+        replace(
+            event,
+            record_date=ref.record_date - timedelta(days=1),
+            gross_per_share=0.3,
+            share_ratio=0,
+            listing_date=None,
+        ),
     )
     assert not conflict
     assert not conflict_sources
