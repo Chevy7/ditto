@@ -12,7 +12,10 @@ from ditto_data.catalog import (
     DataCatalogWriter,
     InMemoryDataCatalog,
 )
-from ditto_data.catalog.provider_payload import ProviderPayloadWriter
+from ditto_data.catalog.provider_payload import (
+    ProviderPayloadReader,
+    ProviderPayloadWriter,
+)
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.sources.registry import SourceRegistry
@@ -54,7 +57,8 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker) -> None:
         SourceRegistry: source_registry,
         DataCatalogReader: catalog,
         DataCatalogWriter: catalog,
-        ProviderPayloadWriter: MagicMock(),
+        ProviderPayloadReader: MagicMock(spec=ProviderPayloadReader),
+        ProviderPayloadWriter: MagicMock(spec=ProviderPayloadWriter),
         ProviderSnapshotReader: snapshots,
         PartitionLifecycleReader: lifecycle,
         BootstrapPlanner: MagicMock(),
@@ -116,6 +120,8 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker) -> None:
         runtime.evidence_committer
         is services[ingestion_context.IngestionEvidenceCommitter]
     )
+    assert runtime.provider_payload_reader is services[ProviderPayloadReader]
+    assert runtime.provider_payload_writer is services[ProviderPayloadWriter]
     assert runtime.snapshot_reader is snapshots
     assert runtime.lifecycle_reader is lifecycle
     assert "data_catalog_reader" not in retry_manager_cls.call_args.kwargs
