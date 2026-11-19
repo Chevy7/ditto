@@ -1026,12 +1026,14 @@ class BacktestRuntimeBuilder:
         # 计算数据加载起点:考虑因子表达式 lookback + Regime 默认 lookback
         max_lookback = _compute_max_lookback(runtime.compiled_expressions)
         provider: DataProvider = historical_provider
+        calendar_end = (
+            date.fromisoformat(config.end_date) + timedelta(days=31)
+        ).isoformat()
         data_start_date = _data_window_start(
             historical_provider.prepare_calendar(
                 start=history_start,
-                end=(
-                    date.fromisoformat(config.end_date) + timedelta(days=31)
-                ).isoformat(),
+                end=config.end_date,
+                calendar_end=calendar_end,
                 warmup=max(max_lookback, 5),
                 lag=config.knowledge_lag_days,
             )
@@ -1048,9 +1050,7 @@ class BacktestRuntimeBuilder:
                 benchmark={benchmark_ticker: InstrumentId(int(benchmark_id))}
                 if benchmark_ticker is not None and benchmark_id is not None
                 else None,
-                calendar_end=(
-                    date.fromisoformat(config.end_date) + timedelta(days=31)
-                ).isoformat(),
+                calendar_end=calendar_end,
                 financial_datasets=financial_dependencies(runtime.compiled_expressions),
                 include_classification=requires_classification(runtime),
                 ordinary_replay=True,

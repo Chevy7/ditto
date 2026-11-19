@@ -200,7 +200,7 @@ test("main-board IPO replay isolates disputed limits and trades after source rep
 	const firstVersion = (await initial.json()).data_version_id;
 	const errors: string[] = [];
 	page.on("pageerror", (error) => errors.push(error.message));
-	async function submit(another: boolean) {
+	async function submit(another: boolean, end = stockPreparation.end) {
 		await page.goto(`${webOrigin}/research/strategies/mainboard_ipo_fixture`);
 		await page.getByRole("button", { name: "提交回测", exact: true }).click();
 		const form = page.getByRole("dialog", { name: "提交回测" });
@@ -209,7 +209,7 @@ test("main-board IPO replay isolates disputed limits and trades after source rep
 		await form.getByLabel("历史请求用途").selectOption("reconstruction");
 		await form.getByLabel("策略版本").selectOption("1");
 		await form.getByLabel("开始日期").fill("2026-10-08");
-		await form.getByLabel("结束日期").fill("2026-10-16");
+		await form.getByLabel("结束日期").fill(end);
 		await form.getByLabel("初始资金（元）").fill("250000");
 		await form.getByRole("button", { name: "提交回测", exact: true }).focus();
 		await page.keyboard.press("Enter");
@@ -220,7 +220,24 @@ test("main-board IPO replay isolates disputed limits and trades after source rep
 		if (!id) throw new Error("missing persisted main-board run");
 		return id;
 	}
-	const originalId = await submit(false);
+	const uncoveredId = await submit(false, "2026-10-19");
+	await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", {
+		timeout: 60000,
+	});
+	await expect(
+		page.getByText(/本次规范数据覆盖至 2026-10-16/).first(),
+	).toBeVisible();
+	const coverageResponse = await page.request.get(
+		`${apiOrigin}/api/v1/backtests/runs/${uncoveredId}/request`,
+	);
+	expect(coverageResponse.ok()).toBe(true);
+	expect((await coverageResponse.json()).data).toMatchObject({
+		data_version_id: firstVersion,
+		input_status: "blocked",
+		end_date: "2026-10-19",
+	});
+	const originalId = await submit(true);
+	expect(originalId).not.toBe(uncoveredId);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText(
 		"completed",
 		{ timeout: 60000 },
