@@ -1637,7 +1637,7 @@
       "cash": 55,
       "additional_shares": 40
     },
-    "revised_code_for_full_market": "dd26db1a05a7dbecdee4f88e1be04c8b7699e28c",
+    "revised_code_for_full_market": "e7f31449158374302ab2d8c99e37d5677be55c2c",
     "earlier_jingui_actual_ledger": {
       "code": "9a5e02014828d2f046bef11d81a8e5ca9f8626ea",
       "version": "85a3f75096f3792c715003dc60113fdc497f7e2baeacbe76d4110871942baf11",
@@ -1666,6 +1666,124 @@
       "fills": [],
       "registered_rights": [],
       "settled_entitlements": []
+    },
+    "published": {
+      "version": "8f63bd40ac11dc074956a946bd0ce0ccd1b16ce7bd693cef961470c45cd98538",
+      "code": "e7f31449158374302ab2d8c99e37d5677be55c2c",
+      "seconds": 498.6927257908974,
+      "physical_peak": 3919509056,
+      "duckdb": "v1.5.4 (Variegata) 08e34c447b",
+      "polars": "1.43.2",
+      "edge_rows": 564427,
+      "full_market_witness": {
+        "version": "8f63bd40ac11dc074956a946bd0ce0ccd1b16ce7bd693cef961470c45cd98538",
+        "marks": [
+          {
+            "instrument_id": 1000954,
+            "trade_date": "2023-06-16",
+            "source_snapshot_id": "snapshot:tushare:stock_daily:sha256:ed284ee6613221e27273257fc2c98e57f4825ee2d35ce0d5fea39f273e20d8a6",
+            "close": 29.41,
+            "volume": 62131150.0,
+            "adj_factor": 6.935
+          }
+        ],
+        "event": {
+          "announcement_date": "2023-06-12",
+          "asset_class": "stock",
+          "ex_date": "2023-06-16",
+          "gross_per_share": 0.55,
+          "instrument_id": 1000954,
+          "listing_date": "2023-06-16",
+          "pay_date": "2023-06-16",
+          "record_date": "2023-06-15",
+          "share_ratio": 0.4,
+          "share_tax_basis": "",
+          "source_snapshot_id": "snapshot:tushare:dividend:sha256:263244d883c73c65cf3ae99d11bad40f6392bc60b3545d7c4a0b97216f845df8",
+          "source_ticker": "600732.SH",
+          "taxable_share_income": 0.0
+        },
+        "issuer": {
+          "checksum": "d15c58b400930cb3ac75d241a55ec67f545a8e96e980ac96241d503de3176726",
+          "dataset": "dividend",
+          "ex_date": "2023-06-16",
+          "knowledge_date": "2023-06-12",
+          "notice_url": "https://static.cninfo.com.cn/finalpage/2023-06-12/1217034921.PDF",
+          "observed_at": "2026-11-18T23:59:22.879856+00:00",
+          "ordinary_holder_cash": 0.55,
+          "ordinary_holder_share_ratio": 0.4,
+          "received_at": "2026-11-18T23:59:22.879856+00:00",
+          "record_date": "2023-06-15",
+          "reference_cash": 0.5472,
+          "reference_share_ratio": 0.397966,
+          "snapshot_id": "cninfo:issuer-disclosure:sha256:d15c58b400930cb3ac75d241a55ec67f545a8e96e980ac96241d503de3176726",
+          "source": "cninfo:issuer-disclosure",
+          "source_ticker": "600732.SH",
+          "treatment": "differential_exchange_reference",
+          "verified": true
+        }
+      },
+      "delta": {
+        "old": "85a3f75096f3792c715003dc60113fdc497f7e2baeacbe76d4110871942baf11",
+        "new": "8f63bd40ac11dc074956a946bd0ce0ccd1b16ce7bd693cef961470c45cd98538",
+        "identical_table_manifests": 12,
+        "changes": {
+          "execution_gaps": {
+            "other_rows_identical": 1126,
+            "old_exact_event": [
+              {
+                "instrument_id": 1000954,
+                "trade_date": "2023-06-16",
+                "source_ticker": "600732.SH",
+                "source": "tushare",
+                "execution_gap": "unverified_corporate_action",
+                "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:a5980548c06939953a27e45cbfa3514b0436dae03d5545126bcc50aac213adbe"
+              }
+            ],
+            "new_exact_event": []
+          },
+          "stock_execution": {
+            "other_rows_identical": 1259637,
+            "old_exact_event": [],
+            "new_exact_event": [
+              {
+                "source_ticker": "600732.SH",
+                "trade_date": "2023-06-16",
+                "knowledge_date": "2023-06-17",
+                "open": 28.96,
+                "high": 29.9,
+                "low": 28.63,
+                "close": 29.41,
+                "pre_close": 28.5,
+                "volume": 62131150.0,
+                "amount": 1819930254.0,
+                "pct_change": 3.193,
+                "source_snapshot_id": "snapshot:tushare:stock_daily:sha256:ed284ee6613221e27273257fc2c98e57f4825ee2d35ce0d5fea39f273e20d8a6",
+                "source": "tushare",
+                "instrument_id": 1000954,
+                "adj_factor": 6.935,
+                "adjustment_source_snapshot_id": "snapshot:tushare:adj_factor:sha256:a5980548c06939953a27e45cbfa3514b0436dae03d5545126bcc50aac213adbe",
+                "valuation_date": "2023-06-16",
+                "is_valuation_only": false,
+                "is_suspended": false,
+                "is_st": false,
+                "list_status": "L",
+                "status_source_snapshot_id": "snapshot:tushare:stock_status:sha256:a4657b2c41b08efe51dfcd7d12320a909451388f9e768659217b4d1dbaf5c07e",
+                "vendor_status_snapshot_id": null,
+                "suspension_alias_ticker": null,
+                "risk_warning_alias_ticker": null,
+                "suspend_timing": "",
+                "limit_up": 31.35,
+                "limit_down": 25.65,
+                "limit_source_snapshot_id": "snapshot:tushare:stock_limit:sha256:6bdb73800e72c9a02d090ac9841d3538865116fce4783803239468f64181a7dd",
+                "issuer_reference_source_snapshot_id": null,
+                "reference_prior_factor_source_snapshot_id": null,
+                "reference_ex_factor_source_snapshot_id": null,
+                "execution_gap": null
+              }
+            ]
+          }
+        }
+      }
     }
   }
 }
