@@ -8,7 +8,7 @@ from typing import Any, Literal, cast
 import orjson
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_kernel.strategy import ImpactModel
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from ditto_apps.models._date_helpers import DateField
 
@@ -528,20 +528,52 @@ __all__ = [
 ]
 
 
-class HistoricalSourceResponse(BaseModel):
-    """Verified retained identity and its actual local receipt."""
+class _HistoricalSourceIdentity(BaseModel):
+    """Retained identity and its actual local receipt."""
 
     dataset: str
-    source: str
     snapshot_id: str
     checksum: str
-    request_start: str
-    request_end: str
     received_at: str
     observed_at: str
-    rows: int
     verified: bool
     model_config = ConfigDict(strict=True, extra="forbid")
+
+
+class HistoricalSourceResponse(_HistoricalSourceIdentity):
+    """Provider request window and retained payload evidence."""
+
+    source: str
+    request_start: str
+    request_end: str
+    rows: int
+    canonical_checksum: str | None = None
+    snapshot_layer: Literal["verified_empty_provider_observation"] | None = None
+    source_ticker: str | None = None
+
+
+class IssuerNoticeResponse(_HistoricalSourceIdentity):
+    """Issuer disclosure with its own knowledge date and applicable terms."""
+
+    source: Literal["cninfo:issuer-disclosure"]
+    notice_url: str
+    knowledge_date: str
+    source_ticker: str | None = None
+    treatment: str | None = None
+    ex_date: str | None = None
+    record_date: str | None = None
+    provider_listing_date: str | None = None
+    provider_share_ratio: float | None = None
+    ordinary_holder_cash: float | None = None
+    ordinary_holder_share_ratio: float | None = None
+    reference_cash: float | None = None
+    reference_share_ratio: float | None = None
+    anchor_date: str | None = None
+    anchor_close: float | None = None
+    reference_close: float | None = None
+
+
+_HISTORICAL_SOURCES = TypeAdapter(list[HistoricalSourceResponse | IssuerNoticeResponse])
 
 
 class DailyParticipationResponse(BaseModel):
@@ -612,6 +644,22 @@ class BacktestRequestResponse(BaseModel):
     reason: str = ""
     members: list[str] = Field(default_factory=list)
     sources: list[HistoricalSourceResponse] = Field(default_factory=list)
+    issuer_notices: list[IssuerNoticeResponse] = Field(default_factory=list)
     participation_summary: ParticipationSummaryResponse | None = None
     limitations: list[str] = Field(default_factory=list)
     model_config = ConfigDict(strict=True, extra="forbid")
+
+    @classmethod
+    def from_saved_request(cls, request: dict[str, object]) -> BacktestRequestResponse:
+        sources = _HISTORICAL_SOURCES.validate_python(request["sources"])
+        return cls.model_validate(
+            {
+                **request,
+                "sources": [
+                    row for row in sources if isinstance(row, HistoricalSourceResponse)
+                ],
+                "issuer_notices": [
+                    row for row in sources if isinstance(row, IssuerNoticeResponse)
+                ],
+            }
+        )

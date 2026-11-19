@@ -258,6 +258,33 @@ export interface BacktestRequest {
 		readonly observedAt: string;
 		readonly rows: number;
 		readonly verified: boolean;
+		readonly canonicalChecksum: string | null;
+		readonly isVerifiedEmpty: boolean;
+		readonly ticker: string | null;
+	}[];
+	readonly issuerNotices: readonly {
+		readonly dataset: string;
+		readonly source: string;
+		readonly snapshotId: string;
+		readonly checksum: string;
+		readonly receivedAt: string;
+		readonly observedAt: string;
+		readonly verified: boolean;
+		readonly url: string;
+		readonly knowledgeDate: string;
+		readonly ticker: string | null;
+		readonly treatment: string | null;
+		readonly exDate: string | null;
+		readonly recordDate: string | null;
+		readonly providerListingDate: string | null;
+		readonly providerShareRatio: number | null;
+		readonly ordinaryHolderCash: number | null;
+		readonly ordinaryHolderShareRatio: number | null;
+		readonly referenceCash: number | null;
+		readonly referenceShareRatio: number | null;
+		readonly anchorDate: string | null;
+		readonly anchorClose: number | null;
+		readonly referenceClose: number | null;
 	}[];
 }
 

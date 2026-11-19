@@ -235,12 +235,28 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 							<p>尚无已保存的逐日参与记录。</p>
 						)}
 
-						{request.sources.length ? (
+						{request.sources.length || request.issuerNotices.length ? (
 							<ul className="space-y-2">
+								{request.issuerNotices.map((notice) => (
+									<li key={notice.snapshotId} className="break-all">
+										发行人公告 / {notice.dataset}
+										{notice.ticker ? ` · ${notice.ticker}` : ""} · 公告可知日 {notice.knowledgeDate} ·{" "}
+										{notice.verified ? "原件校验通过" : "原件未通过校验"}
+										<p>{notice.url}</p>
+										<p>
+											本地接收 {notice.receivedAt} · 最近观察 {notice.observedAt}（含时区）
+										</p>
+										<p>
+											来源身份 {notice.snapshotId} · 校验值 {notice.checksum}
+										</p>
+									</li>
+								))}
 								{request.sources.map((source) => (
 									<li key={source.snapshotId} className="break-all">
-										{source.source} / {source.dataset} · 业务请求区间 {source.startDate} → {source.endDate} ·
-										{source.rows.toLocaleString("zh-CN")} 行 · {source.verified ? "载荷校验通过" : "载荷未通过校验"}
+										{source.source} / {source.dataset}
+										{source.ticker ? ` · ${source.ticker}` : ""} · 业务请求区间 {source.startDate} → {source.endDate} ·{" "}
+										{source.rows.toLocaleString("zh-CN")} 行 ·{" "}
+										{source.isVerifiedEmpty ? "已核验的空回执" : source.verified ? "载荷校验通过" : "载荷未通过校验"}
 										<p>
 											实际入库 {source.receivedAt} · 最近观察 {source.observedAt}（含时区）
 										</p>

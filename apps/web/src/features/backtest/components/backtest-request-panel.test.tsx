@@ -114,6 +114,39 @@ it("keeps an unreadable request explicit and lets the user retry reading", async
 	expect(await screen.findByText(/请求区间 2014-10-13/)).toBeVisible();
 });
 
+it("shows issuer notices and verified empty receipts with their own dates and identifiers", async () => {
+	const [provider] = request.sources;
+	server.use(
+		http.get("/api/v1/backtests/runs/:id/request", () =>
+			HttpResponse.json({
+				data: {
+					...request,
+					sources: [
+						{ ...provider, rows: 0, source_ticker: "601083.SH", snapshot_layer: "verified_empty_provider_observation" },
+					],
+					issuer_notices: [
+						{
+							source: "cninfo:issuer-disclosure",
+							dataset: "dividend",
+							snapshot_id: "notice:issuer",
+							checksum: "notice-sha",
+							notice_url: "https://example.test/notice.pdf",
+							knowledge_date: "2014-10-10",
+							received_at: "2026-10-12T00:00:00+00:00",
+							observed_at: "2026-10-12T00:00:00+00:00",
+							verified: true,
+						},
+					],
+				},
+			}),
+		),
+	);
+	render(<BacktestRequestPanel run={run} />, { wrapper });
+	expect(await screen.findByText(/公告可知日 2014-10-10/)).toBeVisible();
+	expect(screen.getByText(/来源身份 notice:issuer/)).toBeVisible();
+	expect(screen.getByText(/601083.SH.*已核验的空回执/)).toBeVisible();
+});
+
 it.each([
 	{ parent_run_id: run.runId, status: "pending" },
 	{ run_id: 123, parent_run_id: run.runId, status: "pending" },

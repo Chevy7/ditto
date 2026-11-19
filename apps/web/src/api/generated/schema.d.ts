@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 2fc4de1feb94530546e9f5e0684d5b0a5d96649ca3e7cab102540573a0829019
+ * Schema SHA-256: 147355126178711d0b68663fec102cf9822b70f2630c128d76bd278237cc5125
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -8250,6 +8250,8 @@ export interface components {
              * @enum {string}
              */
             input_status: "pending" | "ready" | "blocked" | "restricted" | "unrecorded";
+            /** Issuer Notices */
+            issuer_notices?: components["schemas"]["IssuerNoticeResponse"][];
             /** Limitations */
             limitations?: string[];
             /** Members */
@@ -13048,9 +13050,11 @@ export interface components {
         };
         /**
          * HistoricalSourceResponse
-         * @description Verified retained identity and its actual local receipt.
+         * @description Provider request window and retained payload evidence.
          */
         HistoricalSourceResponse: {
+            /** Canonical Checksum */
+            canonical_checksum?: string | null;
             /** Checksum */
             checksum: string;
             /** Dataset */
@@ -13067,8 +13071,12 @@ export interface components {
             rows: number;
             /** Snapshot Id */
             snapshot_id: string;
+            /** Snapshot Layer */
+            snapshot_layer?: "verified_empty_provider_observation" | null;
             /** Source */
             source: string;
+            /** Source Ticker */
+            source_ticker?: string | null;
             /** Verified */
             verified: boolean;
         };
@@ -13957,6 +13965,59 @@ export interface components {
             ticker: string;
         };
         IsoCalendarDateStr: string;
+        /**
+         * IssuerNoticeResponse
+         * @description Issuer disclosure with its own knowledge date and applicable terms.
+         */
+        IssuerNoticeResponse: {
+            /** Anchor Close */
+            anchor_close?: number | null;
+            /** Anchor Date */
+            anchor_date?: string | null;
+            /** Checksum */
+            checksum: string;
+            /** Dataset */
+            dataset: string;
+            /** Ex Date */
+            ex_date?: string | null;
+            /** Knowledge Date */
+            knowledge_date: string;
+            /** Notice Url */
+            notice_url: string;
+            /** Observed At */
+            observed_at: string;
+            /** Ordinary Holder Cash */
+            ordinary_holder_cash?: number | null;
+            /** Ordinary Holder Share Ratio */
+            ordinary_holder_share_ratio?: number | null;
+            /** Provider Listing Date */
+            provider_listing_date?: string | null;
+            /** Provider Share Ratio */
+            provider_share_ratio?: number | null;
+            /** Received At */
+            received_at: string;
+            /** Record Date */
+            record_date?: string | null;
+            /** Reference Cash */
+            reference_cash?: number | null;
+            /** Reference Close */
+            reference_close?: number | null;
+            /** Reference Share Ratio */
+            reference_share_ratio?: number | null;
+            /** Snapshot Id */
+            snapshot_id: string;
+            /**
+             * Source
+             * @constant
+             */
+            source: "cninfo:issuer-disclosure";
+            /** Source Ticker */
+            source_ticker?: string | null;
+            /** Treatment */
+            treatment?: string | null;
+            /** Verified */
+            verified: boolean;
+        };
         JsonPrimitive: boolean | number | string | null;
         "JsonValue-Input": components["schemas"]["JsonPrimitive"] | components["schemas"]["JsonValue-Input"][] | {
             [key: string]: components["schemas"]["JsonValue-Input"];
