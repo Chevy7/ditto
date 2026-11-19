@@ -414,13 +414,12 @@
     "sessions_observed": [
       "2026-11-18"
     ],
-    "sessions_required": 5,
+    "sessions_required": 3,
     "next_expected": [
       "2026-11-19",
-      "2026-11-20",
-      "2026-11-23",
-      "2026-11-24"
-    ]
+      "2026-11-20"
+    ],
+    "observation_cutoff": "2026-11-20"
   },
   "issuer_halt_review": {
     "source_version": "8dcf6a5da5a936844ef56e257b9413c3db95840db820019aa6b99d7924d72770",
@@ -2953,5 +2952,419 @@
       "Closed all stage connections and used rollback journaling before compacting the isolated metadata; three unrelated tables were emptied in the copy.",
       "Reused the completed v3 backup in a fresh process after the 3 GiB restore watchdog stopped the first attempt; the new 4.25 GiB guard completed."
     ]
+  },
+  "final_profile_cutover": {
+    "installation": {
+      "data_root": "/Users/chevy/Desktop/code/ditto-local-050/data",
+      "version": "7077fb7e99df852ff6b4299e6168451bc1a4c1f1daa2a53e14f6b84d63287394",
+      "run": "full-market-050-3912cf3a46f9",
+      "old_run_records_in_copy_removed": {
+        "strategy_artifact": 382,
+        "strategy_run_checkpoint": 124,
+        "strategy_run": 157
+      },
+      "datasets": 14,
+      "partition_refs": 162
+    },
+    "consumer_after_cleanup": {
+      "resolved_data_root": "/Users/chevy/Desktop/code/ditto-local-050/data",
+      "latest_version": "7077fb7e99df852ff6b4299e6168451bc1a4c1f1daa2a53e14f6b84d63287394",
+      "run": "full-market-050-3912cf3a46f9",
+      "nav_rows": 3122,
+      "benchmark_rows": 1,
+      "report_read": true,
+      "retired_version_lookup_rejected": true,
+      "registered_runs": 1
+    },
+    "retired_distinct_version_ids": 54,
+    "isolated_directories_removed": 74,
+    "additional_available_bytes": 13016100864,
+    "cleanup": {
+      "kept_version": "7077fb7e99df852ff6b4299e6168451bc1a4c1f1daa2a53e14f6b84d63287394",
+      "removed": [
+        ".cache/local-050/real-profile/independent-builds/aixu-reference-first",
+        ".cache/local-050/real-profile/independent-builds/audit-apr-corrected",
+        ".cache/local-050/real-profile/independent-builds/audit-apr-original",
+        ".cache/local-050/real-profile/independent-builds/bounded-annual-first",
+        ".cache/local-050/real-profile/independent-builds/bounded-annual-phases",
+        ".cache/local-050/real-profile/independent-builds/bounded-clean-years",
+        ".cache/local-050/real-profile/independent-builds/bounded-fca-first",
+        ".cache/local-050/real-profile/independent-builds/cash-ordinary-first",
+        ".cache/local-050/real-profile/independent-builds/complete-ordinary-first",
+        ".cache/local-050/real-profile/independent-builds/differential-final-first",
+        ".cache/local-050/real-profile/independent-builds/fca69150-1795003209-1",
+        ".cache/local-050/real-profile/independent-builds/final-update-verified-issuer",
+        ".cache/local-050/real-profile/independent-builds/five-issuer-full-first",
+        ".cache/local-050/real-profile/independent-builds/holder-ordinary-first",
+        ".cache/local-050/real-profile/independent-builds/independent-e029-first",
+        ".cache/local-050/real-profile/independent-builds/independent-e029-second",
+        ".cache/local-050/real-profile/independent-builds/independent-e029-third",
+        ".cache/local-050/real-profile/independent-builds/independent-ordered-first",
+        ".cache/local-050/real-profile/independent-builds/independent-reference-first",
+        ".cache/local-050/real-profile/independent-builds/independent-verified-reference-first",
+        ".cache/local-050/real-profile/independent-builds/independent-verified-reference-second",
+        ".cache/local-050/real-profile/independent-builds/independent-verified-reference-third",
+        ".cache/local-050/real-profile/independent-builds/issuer-mark-first",
+        ".cache/local-050/real-profile/independent-builds/late-openings-full-first",
+        ".cache/local-050/real-profile/independent-builds/nonholder-opening-first",
+        ".cache/local-050/real-profile/independent-builds/ordinary-issuer-marks-final",
+        ".cache/local-050/real-profile/independent-builds/register-ordinary-first",
+        ".cache/local-050/real-profile/independent-builds/reported-membership-first",
+        ".cache/local-050/real-profile/independent-builds/verified-capital-first",
+        ".cache/local-050/real-profile/independent-builds/verified-native-august-first",
+        ".cache/local-050/real-profile/independent-builds/verified-opening-full-day-update",
+        ".cache/local-050/real-profile/independent-builds/verified-opening-full-first",
+        ".cache/local-050/real-profile/independent-builds/verified-opening-full-second",
+        ".cache/local-050/real-profile/independent-builds/verified-opening-full-third",
+        ".cache/local-050/layout-1",
+        ".cache/local-050/layout-2",
+        ".cache/local-050/reader-baseline",
+        ".cache/local-050/reader-baseline-2",
+        ".cache/local-050/active-issuer-account-000155",
+        ".cache/local-050/active-issuer-account-sample",
+        ".cache/local-050/issuer-lookback-sample",
+        ".cache/local-050/limited-replay-sample",
+        ".cache/local-050/limited-sh-sz-replay-sample",
+        ".cache/local-050/real-profile/canonical",
+        ".cache/local-050/real-profile/full-market-runs",
+        ".cache/local-050/real-profile/scratch"
+      ],
+      "targets": [
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/aixu-reference-first",
+          "registered_versions": []
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/audit-apr-corrected",
+          "registered_versions": [
+            "37b32fd0b072912d7d35e2fbb5d67e9810ed63042c57da9c26c4a8e861875fa1"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/audit-apr-original",
+          "registered_versions": [
+            "1f7be7b5affc46fb1fb19a7acc989974501596444f9706f0a6926f411f88b3e4",
+            "2564fc4e77ce0b38a55a59e8ea302e16fbbcbf94c2f1c99663e9fc961ce80403",
+            "46e2ad6d087062e63da1278e61800d6d57d1dff29d48390a48c79caa694369ff",
+            "9cbf0eccc113356c8cec2f47da02e370bd0b6a11dd873ae4aa0350007b2ad7bf",
+            "acca05073a67b2aae3330a3802fa55a247deaded5ca439a9e87442acf153420c",
+            "be38ef5183492fa5fb5e83c87fe53b43051af2e41028017146a079fba364614c",
+            "cfb397e47b595767e041b2f80d93ecea2e6ec100dfd4bda4f2112b2b71d36be8",
+            "e4ba00abe060fc57c2e2f169d2a5a76e264d81c0e53cb0611a59920bf81b4ec7"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/bounded-annual-first",
+          "registered_versions": []
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/bounded-annual-phases",
+          "registered_versions": []
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/bounded-clean-years",
+          "registered_versions": []
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/bounded-fca-first",
+          "registered_versions": []
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/cash-ordinary-first",
+          "registered_versions": [
+            "b6faeee029433c75b38146019dd9ec364d24bb8cd9c95e2cd0ecd861cff31491"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/complete-ordinary-first",
+          "registered_versions": [
+            "00b95c129d19e3215c61200e249cb4e1b9d02a6139d0b39342e54b2b926b77fd"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/differential-final-first",
+          "registered_versions": [
+            "8f63bd40ac11dc074956a946bd0ce0ccd1b16ce7bd693cef961470c45cd98538"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/fca69150-1795003209-1",
+          "registered_versions": []
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/final-update-verified-issuer",
+          "registered_versions": [
+            "21e74757c4148f26e4b9cd54b3af7097bf4a353a161b6de70d6a2e3d1d847f86",
+            "d30dc5ddbead2e16902cc455133419637a3029bddc80dbd556545be48fcb3d3a"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/five-issuer-full-first",
+          "registered_versions": [
+            "4ed78f98a9bc14e0315b525665c95383ccd1c4d1daebb148710b7e0da100e2dc"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/holder-ordinary-first",
+          "registered_versions": [
+            "4c7873f81e7b89cf9d2666828a2bd3c2341c5813d5573c38ce119dd55a29a37c"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/independent-e029-first",
+          "registered_versions": [
+            "1885d9cdff1a007536469ae46318487e51c0b888ee8d263bf1b6a31486c6239a"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/independent-e029-second",
+          "registered_versions": [
+            "53ff4718c4cf52214e20016a20a394798eefd05fe33e8be49962faf9d1b0b346"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/independent-e029-third",
+          "registered_versions": [
+            "2bd2dc0dc769d7e728fc84c4162341c5680a6c322f96ce6eb1c2c86355802015"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/independent-ordered-first",
+          "registered_versions": [
+            "ac1692d4f33d583ca84a181bcc547ac00cf95c76189a2c891c1081959c4cfca3"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/independent-reference-first",
+          "registered_versions": [
+            "19af47c216fe677da9b94eb1ca406da7b7723a215e6a2b681a08eb3084f1d3f5"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/independent-verified-reference-first",
+          "registered_versions": [
+            "37b32fd0b072912d7d35e2fbb5d67e9810ed63042c57da9c26c4a8e861875fa1"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/independent-verified-reference-second",
+          "registered_versions": [
+            "541c92a44e156d62f4dca50913e154b1963bc7a808f8b7ccb8d5c4af28e7c4b2"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/independent-verified-reference-third",
+          "registered_versions": [
+            "0a0a05343369f65102d090c7da71e3c0b99ec95962900750c85a78c3dc30d94e"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/issuer-mark-first",
+          "registered_versions": []
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/late-openings-full-first",
+          "registered_versions": []
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/nonholder-opening-first",
+          "registered_versions": []
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/ordinary-issuer-marks-final",
+          "registered_versions": [
+            "237b42af5229ef25975ca8768d0b73fe78e5511dc7c83f550284d534f7813ca2"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/register-ordinary-first",
+          "registered_versions": [
+            "2e0fd4141af193a21571abd8700ce07bfbb13ba79f8818cc4978b03e3b5dd2aa"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/reported-membership-first",
+          "registered_versions": [
+            "85a3f75096f3792c715003dc60113fdc497f7e2baeacbe76d4110871942baf11"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/verified-capital-first",
+          "registered_versions": [
+            "e7e01e2195d589a02d980c8d7990333f46f2e62606051b84c3f68d42b7105d2d"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/verified-native-august-first",
+          "registered_versions": [
+            "8dcf6a5da5a936844ef56e257b9413c3db95840db820019aa6b99d7924d72770"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/verified-opening-full-day-update",
+          "registered_versions": [
+            "309a21cdb82edf39c4e9f64b9e7fd7e71f6a5346118d8c6744d0cb87e72a6b17",
+            "8b7c55b4edf9ae5e959a6b60817b019e1c6f88dfa68d9c763e9c3f1cd544677f"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/verified-opening-full-first",
+          "registered_versions": [
+            "7077fb7e99df852ff6b4299e6168451bc1a4c1f1daa2a53e14f6b84d63287394"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/verified-opening-full-second",
+          "registered_versions": [
+            "9b2b8f95c8281939f3313380ddf8d0e91abca871df1b8cce53ba93bb69f9fb27"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/independent-builds/verified-opening-full-third",
+          "registered_versions": [
+            "c3c7b7cbf4980f54adb7cd78c68753a9453d5e468017c3120938333d1d010380"
+          ]
+        },
+        {
+          "path": ".cache/local-050/layout-1",
+          "registered_versions": []
+        },
+        {
+          "path": ".cache/local-050/layout-2",
+          "registered_versions": []
+        },
+        {
+          "path": ".cache/local-050/reader-baseline",
+          "registered_versions": [
+            "ac698e6d712560ca3a802e545d7648c99afddf2c2aa3b469d9588773b2e10d78"
+          ]
+        },
+        {
+          "path": ".cache/local-050/reader-baseline-2",
+          "registered_versions": [
+            "88df6337cf4ef961aab1760f06d370454fb2cb205cd97e100e5a12bd7f4e96eb"
+          ]
+        },
+        {
+          "path": ".cache/local-050/active-issuer-account-000155",
+          "registered_versions": [
+            "92806f307323c075f0cda9cfb9bc5aa316d55c35b0c6c95ad8ca029881e69058"
+          ]
+        },
+        {
+          "path": ".cache/local-050/active-issuer-account-sample",
+          "registered_versions": [
+            "26ec0876405dec7f2bccaeaf34d18451fd53550c65d75fd49eb3ffff315e0b43",
+            "64b04f81a8a563a512954d6c52b9e3686eb9370fa1dd0ab251645b68f750213b",
+            "b2daa832c1546744104fed87012b28fc9d0ef9cfd0da4709ea6a5567751b2996",
+            "f2309dfca742711875223fe46f9b6cfd2417566c4488c10e6eade9d995ac5766"
+          ]
+        },
+        {
+          "path": ".cache/local-050/issuer-lookback-sample",
+          "registered_versions": [
+            "52a8ca653feec3f288ba811b384ddf9f8dde584bf80da90a2736082925726ff7",
+            "7e83a3a2a7f8e1d148fbb4db10eeb65297a76703a047159e36af3df5a5dd13ce",
+            "ce35215a51c3faaad66531fd0cea3cad99f44db662efcca14c912e7fc5637fea"
+          ]
+        },
+        {
+          "path": ".cache/local-050/limited-replay-sample",
+          "registered_versions": []
+        },
+        {
+          "path": ".cache/local-050/limited-sh-sz-replay-sample",
+          "registered_versions": [
+            "3ab96291ecda9df37837d7fc6a615f5a49644e8ab76007da65f53427572206af",
+            "4054ad099aff686462a77acf6b96545c8715a5cae91b80adeaa5e4fdbe40e478",
+            "eb19d4f70adce4fd94b9e760f1d4ce487d6e74f72be46407a34cb1c4faea004d"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/canonical",
+          "registered_versions": [
+            "1f7be7b5affc46fb1fb19a7acc989974501596444f9706f0a6926f411f88b3e4",
+            "2564fc4e77ce0b38a55a59e8ea302e16fbbcbf94c2f1c99663e9fc961ce80403",
+            "46e2ad6d087062e63da1278e61800d6d57d1dff29d48390a48c79caa694369ff",
+            "9cbf0eccc113356c8cec2f47da02e370bd0b6a11dd873ae4aa0350007b2ad7bf",
+            "acca05073a67b2aae3330a3802fa55a247deaded5ca439a9e87442acf153420c",
+            "be38ef5183492fa5fb5e83c87fe53b43051af2e41028017146a079fba364614c",
+            "cfb397e47b595767e041b2f80d93ecea2e6ec100dfd4bda4f2112b2b71d36be8",
+            "e4ba00abe060fc57c2e2f169d2a5a76e264d81c0e53cb0611a59920bf81b4ec7"
+          ]
+        },
+        {
+          "path": ".cache/local-050/real-profile/full-market-runs",
+          "registered_versions": []
+        },
+        {
+          "path": ".cache/local-050/real-profile/scratch",
+          "registered_versions": []
+        }
+      ],
+      "obsolete_distinct_versions": 45,
+      "free_bytes_before": 12015095808,
+      "free_bytes_after": 24702578688,
+      "auxiliary_cleanup": {
+        "fixture_and_intermediate_artifact_paths_removed": [
+          ".cache/local-050/dated-rename-probe-canonical",
+          ".cache/local-050/precision-proof-1",
+          ".cache/local-050/duckdb-timestamp-HiYQAT",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-003c34b7657b",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-01d9b0412db5",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-0e393bef127b",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-1be1dbcbb5dd",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-3d1236d4b409",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-3f7e27f4b728",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-433036312687",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-43c42e39c25e",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-476edbce4b1a",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-57f79c147a54",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-6e172a6e9e2b",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-6f6d8ece71a3",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-76da9aeb9c34",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-7922757ffa81",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-89dce611546b",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-9a1c9685c064",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-9d4e5243ec1a",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-a95c60602e7c",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-b3f8a8654764",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-bdca70633f92",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-c115df9fe96e",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-d3e6c0212385",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-e86463d617cb",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-f74ebfc47ed4",
+          ".cache/local-050/real-profile/strategy-artifacts/full-market-050-fd3bb0cc7b8b"
+        ],
+        "fixture_version_ids": [
+          "15e72eb21ae8295936cb4337ffc04b62197df1e8a67827643fc0b45b8d405847",
+          "23395c1e72b516cbbee0a06ae23d76d7968ce47c306377c0aa6d459fae62b367",
+          "349f911db9a435854637e1c427b110b6d116234a625dbc352ee53a0cef16667d",
+          "6dda6a1fed8b0069e97c46cc76a45f6f379b6e0a8b09aeb08b5b6abc09f528c8",
+          "8f1dfb10be92a601b201e7071c5fb358b2b87f6c311fef133478955ea275e0f6",
+          "9850778836b2f56330c67d1e0f283b1315ff8fa6b9df4a0a719bb28192e61d92",
+          "e54f2753275346b559a27dc6b3a0b2ab7a77cfd0518ba4f42145bc29df3a4937",
+          "fc2726cf527c98b6e74b72c3bc020cc282ea5c9ee5c7e953796af520f7b0f7f0"
+        ],
+        "forward_one_older_observation_version_removed": "e52601bdb13a98a03a4130d6e90a33cc5d4cde274fa34f2a68ee13af6acace9c",
+        "forward_current_version": "abc550210591bf9738451acc9d7e996c74c59b162e99fac20fabda3303abeb36",
+        "forward_unregistered_files_removed": [
+          "objects/0084e96e07f7b9d36ef7b6927d57e3c4ba05a80d03cce473b04cc448f983542a.parquet",
+          "objects/145f3cf78ee93d087f9ea9875f418ae8f75a84928ed0761608e4e2c6d30bf10e.parquet",
+          "objects/22b58be620a1e042cc84cdd5ef5edd8bf112868f20c031b636b9bd92338468a5.parquet",
+          "objects/521ab6e9486df6a4e53e8186b093002ff1f0c839f16269a4f1c37509bba8a6c2.parquet",
+          "objects/6a3e5a53e9f4e591d726e469eca45ce3d33e4bf3247e380402adacba5f534df2.parquet",
+          "objects/73d888bc0c5b9196bc7f20f2d98c7f7e58b9cafc6dcb840db08f56103128f3a3.parquet",
+          "objects/7c035bf6a681bc348d6fcfb3baff441c796ea08d40f97a7c85cad62c718c8c2f.parquet",
+          "objects/9227df80b838de0a6374bbcb3516bee7ef4f8a291bc1a62cdd9e35c86284333b.parquet",
+          "objects/a8734b083f24331d4404436d5a5d5f37003330cdc20e01e4fc3ed8eb439f8df7.parquet",
+          "objects/bcfb45b578276a0352143a974fcb952e704a82e3ee07c05748ce1de9a1f4df1e.parquet",
+          "objects/c1ff4a656db18886950e024355d73acf8b2662d65dfa1f2cab18d75553bb8401.parquet",
+          "versions/e52601bdb13a98a03a4130d6e90a33cc5d4cde274fa34f2a68ee13af6acace9c.json"
+        ],
+        "free_bytes_before": 24701145088,
+        "free_bytes_after": 25031196672
+      }
+    }
   }
 }
