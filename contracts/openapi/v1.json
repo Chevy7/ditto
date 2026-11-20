@@ -10395,7 +10395,90 @@
         "type": "object"
       },
       "BacktestHistoricalCoverageResponse": {
-        "description": "Date limit of the publication selected for historical reconstruction.",
+        "description": "Qualification and effective interval of the selected research publication.",
+        "properties": {
+          "alternatives": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BacktestPublicationOption"
+            },
+            "title": "Alternatives",
+            "type": "array"
+          },
+          "data_version_id": {
+            "title": "Data Version Id",
+            "type": "string"
+          },
+          "eligible": {
+            "default": false,
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "limitations": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Limitations",
+            "type": "array"
+          },
+          "missing_datasets": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Datasets",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "scope_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Key"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          }
+        },
+        "required": [
+          "data_version_id",
+          "end_date"
+        ],
+        "title": "BacktestHistoricalCoverageResponse",
+        "type": "object"
+      },
+      "BacktestPublicationOption": {
+        "description": "One qualified publication for the selected strategy and window.",
         "properties": {
           "data_version_id": {
             "title": "Data Version Id",
@@ -10405,13 +10488,25 @@
             "format": "date",
             "title": "End Date",
             "type": "string"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
           }
         },
         "required": [
           "data_version_id",
           "end_date"
         ],
-        "title": "BacktestHistoricalCoverageResponse",
+        "title": "BacktestPublicationOption",
         "type": "object"
       },
       "BacktestReportResponse": {
@@ -12275,6 +12370,31 @@
         "title": "CatalogSourceSelectionStatusCountResponse",
         "type": "object"
       },
+      "CloseAdjustmentAnchor": {
+        "description": "Raw Tushare price and session used by the event calculation.",
+        "properties": {
+          "close": {
+            "title": "Close",
+            "type": "number"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          },
+          "trade_date": {
+            "format": "date",
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticker",
+          "trade_date",
+          "close"
+        ],
+        "title": "CloseAdjustmentAnchor",
+        "type": "object"
+      },
       "CloseAdjustmentFinding": {
         "description": "Provider ticker, reason and ratios for one investigation.",
         "properties": {
@@ -12399,6 +12519,14 @@
               }
             ],
             "title": "Paired"
+          },
+          "previous_closes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CloseAdjustmentAnchor"
+            },
+            "title": "Previous Closes",
+            "type": "array"
           },
           "primary_changes": {
             "anyOf": [
@@ -12684,6 +12812,52 @@
         "title": "CloseDeadlineReceipt",
         "type": "object"
       },
+      "CloseFactorReceipt": {
+        "description": "Verified target-day factor output within the enclosing data version.",
+        "properties": {
+          "candidate_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Count"
+          },
+          "derived_id": {
+            "title": "Derived Id",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "valid_value_count": {
+            "title": "Valid Value Count",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "derived_id",
+          "version",
+          "valid_value_count"
+        ],
+        "title": "CloseFactorReceipt",
+        "type": "object"
+      },
       "CloseMailEvent": {
         "enum": [
           "overdue",
@@ -12862,6 +13036,14 @@
               }
             ],
             "title": "Expected Factors"
+          },
+          "factor_outputs": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CloseFactorReceipt"
+            },
+            "title": "Factor Outputs",
+            "type": "array"
           },
           "factor_seconds": {
             "anyOf": [
@@ -20225,6 +20407,17 @@
                 "type": "null"
               }
             ]
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
           },
           "universe": {
             "title": "Universe",
@@ -36104,7 +36297,7 @@
     },
     "/api/v1/backtests/historical-coverage": {
       "get": {
-        "description": "Read the chosen backtest publication's last covered date.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Qualify an exact publication against the strategy's runtime inputs.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "backtests_get_historical_coverage",
         "parameters": [
           {
@@ -36142,6 +36335,60 @@
                 }
               ],
               "title": "Data Version Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "historical_reconstruction",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Historical Reconstruction",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "allow_experimental_data",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Allow Experimental Data",
+              "type": "boolean"
             }
           },
           {

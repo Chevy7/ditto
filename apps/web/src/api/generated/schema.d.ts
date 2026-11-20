@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 3693aa3cb48569e8e39cc60c716bee2afe9071cff38e4807bc872ebc135bfa52
+ * Schema SHA-256: c8c8ca3560760477aa6d89d73caf575ba8baa04eb7c021407dd32ec86d093cb2
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -433,7 +433,7 @@ export interface paths {
         };
         /**
          * Get Historical Coverage
-         * @description Read the chosen backtest publication's last covered date.
+         * @description Qualify an exact publication against the strategy's runtime inputs.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -8231,9 +8231,48 @@ export interface components {
         };
         /**
          * BacktestHistoricalCoverageResponse
-         * @description Date limit of the publication selected for historical reconstruction.
+         * @description Qualification and effective interval of the selected research publication.
          */
         BacktestHistoricalCoverageResponse: {
+            /**
+             * Alternatives
+             * @default []
+             */
+            alternatives: components["schemas"]["BacktestPublicationOption"][];
+            /** Data Version Id */
+            data_version_id: string;
+            /**
+             * Eligible
+             * @default false
+             */
+            eligible: boolean;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /**
+             * Limitations
+             * @default []
+             */
+            limitations: string[];
+            /**
+             * Missing Datasets
+             * @default []
+             */
+            missing_datasets: string[];
+            /** Reason */
+            reason?: string | null;
+            /** Scope Key */
+            scope_key?: string | null;
+            /** Start Date */
+            start_date?: string | null;
+        };
+        /**
+         * BacktestPublicationOption
+         * @description One qualified publication for the selected strategy and window.
+         */
+        BacktestPublicationOption: {
             /** Data Version Id */
             data_version_id: string;
             /**
@@ -8241,6 +8280,8 @@ export interface components {
              * Format: date
              */
             end_date: string;
+            /** Start Date */
+            start_date?: string | null;
         };
         /**
          * BacktestReportResponse
@@ -9259,6 +9300,21 @@ export interface components {
             status: string;
         };
         /**
+         * CloseAdjustmentAnchor
+         * @description Raw Tushare price and session used by the event calculation.
+         */
+        CloseAdjustmentAnchor: {
+            /** Close */
+            close: number;
+            /** Ticker */
+            ticker: string;
+            /**
+             * Trade Date
+             * Format: date
+             */
+            trade_date: string;
+        };
+        /**
          * CloseAdjustmentFinding
          * @description Provider ticker, reason and ratios for one investigation.
          */
@@ -9299,6 +9355,11 @@ export interface components {
             fuyao_sha256?: string | null;
             /** Paired */
             paired?: number | null;
+            /**
+             * Previous Closes
+             * @default []
+             */
+            previous_closes: components["schemas"]["CloseAdjustmentAnchor"][];
             /** Primary Changes */
             primary_changes?: number | null;
             /**
@@ -9404,6 +9465,22 @@ export interface components {
              */
             status: "closed" | "ready_by_deadline" | "open_at_check" | "published_after_deadline" | "unknown_at_deadline";
         };
+        /**
+         * CloseFactorReceipt
+         * @description Verified target-day factor output within the enclosing data version.
+         */
+        CloseFactorReceipt: {
+            /** Candidate Count */
+            candidate_count?: number | null;
+            /** Derived Id */
+            derived_id: string;
+            /** Run Id */
+            run_id?: string | null;
+            /** Valid Value Count */
+            valid_value_count: number;
+            /** Version */
+            version: number;
+        };
         /** @enum {string} */
         CloseMailEvent: "overdue" | "recovered";
         /**
@@ -9469,6 +9546,11 @@ export interface components {
             data_version_id?: string | null;
             /** Expected Factors */
             expected_factors?: number | null;
+            /**
+             * Factor Outputs
+             * @default []
+             */
+            factor_outputs: components["schemas"]["CloseFactorReceipt"][];
             /** Factor Seconds */
             factor_seconds?: number | null;
             /**
@@ -12752,6 +12834,8 @@ export interface components {
             /** Run Id */
             run_id: string;
             sample?: components["schemas"]["FactorEvaluationSampleResponse"] | null;
+            /** Unavailable Reason */
+            unavailable_reason?: string | null;
             /** Universe */
             universe: string;
         };
@@ -20844,6 +20928,10 @@ export interface operations {
                 strategy_id: string;
                 strategy_version: number;
                 data_version_id?: string | null;
+                start_date?: string | null;
+                end_date?: string | null;
+                historical_reconstruction?: boolean;
+                allow_experimental_data?: boolean;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */

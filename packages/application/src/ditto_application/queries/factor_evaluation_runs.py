@@ -52,6 +52,7 @@ class FactorEvaluationRunSummaryView:
     n_dates: int
     created_at: datetime
     sample: FactorEvaluationSample | None = None
+    unavailable_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,7 +117,7 @@ class FactorEvaluationRunDetailView:
 
 
 def to_factor_evaluation_run_summary(
-    record: FactorEvaluationRunRecord,
+    record: FactorEvaluationRunRecord, *, unavailable_reason: str | None = None
 ) -> FactorEvaluationRunSummaryView:
     """Project one saved run into its identity/stats summary view."""
     return FactorEvaluationRunSummaryView(
@@ -138,7 +139,8 @@ def to_factor_evaluation_run_summary(
         label_definition=record.label_definition,
         n_dates=record.n_dates,
         created_at=record.created_at,
-        sample=record.sample,
+        sample=record.sample if unavailable_reason is None else None,
+        unavailable_reason=unavailable_reason,
     )
 
 
@@ -219,20 +221,27 @@ class FactorEvaluationRunQueryService:
         *,
         limit: int = 20,
     ) -> tuple[FactorEvaluationRunSummaryView, ...]:
-        """List one factor's saved runs, newest first."""
+        """List saved runs, attaching input refusals only to affected rows."""
         records = self._store.list_for_factor(factor_id, limit=limit)
+        refusals: dict[str, str] = {}
+        versions: set[str] = set()
         for record in records:
-            validate_evaluation_input(self._canonical, record.input_identity)
-        if records:
-            versions = tuple(
-                dict.fromkeys(
-                    record.input_identity.data_version_id for record in records
-                )
-            )
             try:
-                self._canonical.assert_usable(versions[0], *versions[1:])
-            except ValueError as exc:
-                raise AppQueryError(
-                    str(exc), details={"reason": "EVALUATION_INPUT_REFUSED"}
-                ) from exc
-        return tuple(to_factor_evaluation_run_summary(record) for record in records)
+                validate_evaluation_input(self._canonical, record.input_identity)
+            except AppQueryError as exc:
+                if exc.details.get("reason") != "EVALUATION_INPUT_REFUSED":
+                    raise
+                refusals[record.run_id] = str(exc)
+            else:
+                versions.add(record.input_identity.data_version_id)
+
+        # Observe revocations during manifest validation consistently across versions.
+        unusable = self._canonical.unusable_versions(versions)
+        return tuple(
+            to_factor_evaluation_run_summary(
+                record,
+                unavailable_reason=refusals.get(record.run_id)
+                or unusable.get(record.input_identity.data_version_id),
+            )
+            for record in records
+        )

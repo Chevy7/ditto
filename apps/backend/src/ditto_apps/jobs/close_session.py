@@ -30,6 +30,7 @@ from ditto_apps.models.close_session import (
     CloseAdjustmentReceipt,
     CloseDatasetEvidence,
     CloseDeadlineReceipt,
+    CloseFactorReceipt,
     CloseMailEvent,
     CloseMarginEvidence,
     ClosePublicationReceipt,
@@ -428,12 +429,10 @@ def _finish_factors(receipt: ClosePublicationReceipt) -> ClosePublicationReceipt
     started = perf_counter()
     try:
         with create_materialization_bundle() as bundle:
-            expected, completed = (
-                bundle.materialization_service.materialize_close_session(
-                    trade_date=receipt.trade_date.isoformat(),
-                    data_version_id=receipt.data_version_id,
-                    scope_key=FULL_A_SHARE_HISTORY,
-                )
+            outputs = bundle.materialization_service.materialize_close_session(
+                trade_date=receipt.trade_date.isoformat(),
+                data_version_id=receipt.data_version_id,
+                scope_key=FULL_A_SHARE_HISTORY,
             )
     except (AppError, ValueError, OSError) as error:
         return receipt.model_copy(
@@ -443,6 +442,10 @@ def _finish_factors(receipt: ClosePublicationReceipt) -> ClosePublicationReceipt
                 "factor_seconds": perf_counter() - started,
             }
         )
+    expected = len(outputs)
+    completed = sum(
+        output.run_id is not None and output.valid_value_count > 0 for output in outputs
+    )
     status = (
         "not_configured"
         if expected == 0
@@ -453,6 +456,9 @@ def _finish_factors(receipt: ClosePublicationReceipt) -> ClosePublicationReceipt
             "factor_status": status,
             "expected_factors": expected,
             "completed_factors": completed,
+            "factor_outputs": tuple(
+                CloseFactorReceipt(**asdict(output)) for output in outputs
+            ),
             "factors_checked_at": datetime.now(UTC),
             "factor_seconds": perf_counter() - started,
             "reason": "FACTOR_OUTPUT_MISSING" if status == "blocked" else None,

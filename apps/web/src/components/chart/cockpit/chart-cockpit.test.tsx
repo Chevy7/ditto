@@ -736,6 +736,16 @@ describe("ChartCockpit 导出", () => {
 		expect(URL.revokeObjectURL).toHaveBeenCalled();
 	});
 
+	it("checks current permission before exporting CSV or PNG", async () => {
+		const beforeExport = vi.fn(async () => false);
+		renderCockpit({ beforeExport });
+		const user = userEvent.setup();
+		await user.click(screen.getByTestId("chart-export-csv-spec-close"));
+		await user.click(screen.getByTestId("chart-export-png-spec-close"));
+		expect(beforeExport).toHaveBeenCalledTimes(2);
+		expect(URL.createObjectURL).not.toHaveBeenCalled();
+	});
+
 	it("exports PNG composed from the screenshot with a footer band", async () => {
 		const contextStub = {
 			fillStyle: "",

@@ -48,6 +48,7 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
+from ditto_application.builders.service_factory import BacktestRuntimeBuilder
 from ditto_application.commands.account import ImportAccountBaselineHandler
 from ditto_application.commands.backtest import (
     BacktestRunHandler,
@@ -597,12 +598,14 @@ class AppCommandProvider(Provider):
         catalog_service: StrategyCatalogService,
         run_service: StrategyRunLifecycleStore,
         factor_bridge: FactorBridge,
+        runtime_builder: BacktestRuntimeBuilder,
     ) -> BacktestRunHandler:
         """回测运行触发 Handler."""
         return BacktestRunHandler(
             catalog_service=catalog_service,
             run_service=run_service,
             factor_bridge=factor_bridge,
+            qualify_publication=runtime_builder.qualify_publication,
         )
 
     @provide

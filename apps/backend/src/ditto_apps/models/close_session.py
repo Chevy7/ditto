@@ -19,6 +19,16 @@ class CloseMailReceipt(BaseModel):
     gaps: tuple[str, ...] = ()
 
 
+class CloseFactorReceipt(BaseModel):
+    """Verified target-day factor output within the enclosing data version."""
+
+    derived_id: str
+    version: int
+    run_id: str | None = None
+    candidate_count: int | None = None
+    valid_value_count: int
+
+
 class ClosePublicationReceipt(BaseModel):
     """Durable outcome for one trade date, including exact factor input."""
 
@@ -32,6 +42,7 @@ class ClosePublicationReceipt(BaseModel):
     )
     expected_factors: int | None = None
     completed_factors: int | None = None
+    factor_outputs: tuple[CloseFactorReceipt, ...] = ()
     published_at: datetime | None = None
     publication_seconds: float | None = None
     factor_seconds: float | None = None
@@ -91,6 +102,14 @@ class CloseAdjustmentFinding(BaseModel):
     secondary_ratio: float | None = None
 
 
+class CloseAdjustmentAnchor(BaseModel):
+    """Raw Tushare price and session used by the event calculation."""
+
+    ticker: str
+    trade_date: date
+    close: float
+
+
 class CloseAdjustmentReceipt(BaseModel):
     """Tushare and Fuyao adjustment evidence for a single A-share session."""
 
@@ -123,6 +142,7 @@ class CloseAdjustmentReceipt(BaseModel):
     within_tolerance: int | None = None
     conflicts: int | None = None
     findings: tuple[CloseAdjustmentFinding, ...] = ()
+    previous_closes: tuple[CloseAdjustmentAnchor, ...] = ()
 
 
 class CloseDeadlineReceipt(BaseModel):

@@ -1,7 +1,7 @@
 import type { components } from "@/api/generated/schema";
-import { type FactorEvaluationRunSummary, toFactorEvaluationRunDetail } from "../api/factor-evaluation-runs";
+import { type FactorEvaluationRunDetail, type FactorEvaluationRunSummary, toFactorEvaluationRunDetail } from "../api/factor-evaluation-runs";
 import { partitionRunsByComparability } from "./factor-run-comparability";
-import { factorRunMetricsRow, toFactorRunComparisonCsv } from "./factor-run-comparison-csv";
+import { factorRunMetricsRow, toFactorRunComparisonCsv, toFactorRunSeriesCsv } from "./factor-run-comparison-csv";
 
 type RunDetailDTO = components["schemas"]["FactorEvaluationRunDetailResponse"];
 
@@ -148,4 +148,48 @@ describe("factor run comparison csv", () => {
 		expect(headerLines[2]).toBe("# label_identity=factor-evaluation.label.available_cross_section.close_to_close.v3");
 		expect(headerLines[3]).toContain("保存工件的 ICSummary");
 	});
+});
+
+
+it("retains the full source manifest once in a full-window series CSV", () => {
+	const count = 3122;
+	const dates = Array.from({ length: count }, (_, index) =>
+		new Date(Date.UTC(2013, 0, index + 1)).toISOString().slice(0, 10),
+	);
+	const sourceObservations = Array.from({ length: 7620 }, (_, index) =>
+		`snapshot:tushare:stock_daily:sha256:${String(index).padStart(64, "0")}`,
+	);
+	const dto = detail(0.1, count);
+	const run = toFactorEvaluationRunDetail(dto);
+	const sample = summary().sample;
+	if (!sample) throw new Error("missing fixture");
+	const saved: FactorEvaluationRunDetail = {
+		...run,
+		sample: { ...sample, sourceObservations },
+		series: {
+			...run.series,
+			dates,
+			grossForwardReturns: {
+				labelEndDates: dates,
+				quantiles: [{ quantile: 1, returns: dates.map((_, index) => index / count) }],
+				spread: dates.map(() => null),
+				instruments: [],
+			},
+		},
+	};
+	const csv = toFactorRunSeriesCsv(saved);
+	const [header = "", ...rows] = csv.split("\r\n");
+	const columns = header.split(",");
+	const sampleColumn = columns.indexOf("sample_hash");
+	const typeColumn = columns.indexOf("record_type");
+	const sourceColumn = columns.indexOf("source_observation");
+	expect(rows).toHaveLength(count + sourceObservations.length);
+	expect(rows.slice(0, count).map((row) => row.split(",").slice(0, 5))).toEqual(
+		dates.map((date, index) => [date, date, "0.1", "", String(index / count)]),
+	);
+	expect(rows.slice(count).map((row) => row.split(",")[sourceColumn])).toEqual(sourceObservations);
+	expect(rows.every((row) => row.split(",")[sampleColumn] === sample.sampleHash)).toBe(true);
+	expect(rows.slice(0, count).every((row) => row.split(",")[typeColumn] === "observation")).toBe(true);
+	expect(rows.slice(count).every((row) => row.split(",")[typeColumn] === "source_observation")).toBe(true);
+	expect(new Blob([csv]).size).toBeLessThan(4_000_000);
 });

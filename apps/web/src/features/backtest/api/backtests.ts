@@ -2,31 +2,37 @@ import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 
-export async function fetchBacktestHistoricalCoverage(
-	strategyId: string,
-	strategyVersion: number,
-	dataVersionId: string,
-) {
+export async function fetchBacktestHistoricalCoverage(input: {
+	readonly strategyId: string;
+	readonly strategyVersion: number;
+	readonly dataVersionId: string;
+	readonly startDate: string;
+	readonly endDate: string;
+	readonly historicalReconstruction: boolean;
+	readonly allowExperimental: boolean;
+}) {
 	const coverage = await apiClient.get("/api/v1/backtests/historical-coverage", {
 		params: {
 			query: {
-				strategy_id: strategyId,
-				strategy_version: strategyVersion,
-				...(dataVersionId ? { data_version_id: dataVersionId } : {}),
+				strategy_id: input.strategyId,
+				strategy_version: input.strategyVersion,
+				historical_reconstruction: input.historicalReconstruction,
+				allow_experimental_data: input.allowExperimental,
+				...(input.startDate && input.endDate ? { start_date: input.startDate, end_date: input.endDate } : {}),
+				...(input.dataVersionId ? { data_version_id: input.dataVersionId } : {}),
 			},
 		},
 	});
 	if (
 		!coverage ||
-		typeof coverage.end_date !== "string" ||
 		!isValidIsoCalendarDate(coverage.end_date) ||
-		typeof coverage.data_version_id !== "string" ||
 		!/^[a-f0-9]{64}$/u.test(coverage.data_version_id) ||
-		(dataVersionId && coverage.data_version_id !== dataVersionId)
+		(coverage.start_date && !isValidIsoCalendarDate(coverage.start_date)) ||
+		(input.dataVersionId && coverage.data_version_id !== input.dataVersionId)
 	) {
 		throw new Error("规范数据覆盖响应无效。");
 	}
-	return { endDate: coverage.end_date };
+	return coverage;
 }
 
 export async function createBacktestRun(input: {

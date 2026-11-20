@@ -34,6 +34,7 @@
 | [local-071](local-tickets/local-071.md) | 因子评价候选已复核和切换，正式因子物化输入及本人签收待办 |
 | [local-072](local-tickets/local-072.md) | 已验收。旧快照兼容，市场上下文正式 Chromium 同截止读回 1.802 秒 |
 | [local-073](local-tickets/local-073.md) | T1–T6 已验收并切换正式部署。T7 待 11 月 23 日 21:55 自然运行与正式页面读回 |
+| [local-074](local-tickets/local-074.md) | 数据层日用收尾开发候选。自然运行和各用途人工签署开放 |
 | [local-039](local-tickets/local-039.md) | 条件票；#779/#780 后仍须逐项核查真实消费者与独有保障才可退役 |
 | [#709/#710 现有证据](../current-acceptance-20261107/README.md) | 严格研究未认证、当前 Paper 资格待验；保留各自的来源、时点和当前交易日门槛 |
 | [#711 本地验收记录](../../data/readiness-711-2026-11.md) | 整体使用前验收开放；按原声明用途、47 项分母、连续运行与低频披露分别举证 |

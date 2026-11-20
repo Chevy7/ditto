@@ -44,7 +44,7 @@ const REASONS: Record<string, string> = {
 	secondary_duplicate: "辅源键重复",
 	primary_underivable: "缺少有效当日或前值因子",
 	secondary_underivable: "辅源比例不可推导",
-	missing_prev_close: "缺少有效 Tushare 前收",
+	missing_prev_close: "缺少可用于推导的 Tushare 原始前收",
 	missing_allotment_price: "缺少配股价",
 	non_positive_reference_price: "除权参考价无效",
 	empty_event: "事件缺少有效分量",
@@ -79,6 +79,7 @@ function adjustmentView(receipt?: AdjustmentReceipt | null) {
 		fuyaoObservedAt: receipt.fuyao_observed_at,
 		fuyaoPublishedAt: receipt.fuyao_published_at,
 		completedAt: receipt.completed_at,
+		previousCloses: receipt.previous_closes ?? [],
 		findings: (receipt.findings ?? []).map((item) => ({
 			ticker: item.ticker,
 			reason: closeReadinessReason(item.reason),

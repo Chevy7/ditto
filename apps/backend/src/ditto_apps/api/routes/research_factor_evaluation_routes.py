@@ -25,7 +25,7 @@ from ditto_application.queries.factor_evaluation_runs import (
     FactorEvaluationRunSummaryView,
     to_factor_evaluation_run_summary,
 )
-from fastapi import APIRouter, Path, Query, status
+from fastapi import APIRouter, Path, Query, Response, status
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.api.mutation_idempotency import (
@@ -81,6 +81,7 @@ def _to_summary_dto(
         label_definition=view.label_definition,
         n_dates=view.n_dates,
         created_at=view.created_at,
+        unavailable_reason=view.unavailable_reason,
         sample=FactorEvaluationSampleResponse.model_validate(view.sample)
         if view.sample is not None
         else None,
@@ -92,7 +93,7 @@ def _to_detail_dto(
 ) -> FactorEvaluationRunDetailResponse:
     """Project one saved run with its summary and stored series."""
     return FactorEvaluationRunDetailResponse(
-        **_to_summary_dto(view.summary).model_dump(),
+        **_to_summary_dto(view.summary).model_dump(exclude={"unavailable_reason"}),
         ic_summary=ICSummaryResponse(
             mean=view.ic_summary.mean,
             std=view.ic_summary.std,
@@ -201,6 +202,7 @@ async def create_factor_evaluation_run(
 @inject
 async def list_factor_evaluation_runs(
     factor_id: str,
+    response: Response,
     query: Annotated[FactorEvaluationRunQueryService, FromComponent()],
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> APIResponse[tuple[FactorEvaluationRunSummaryResponse, ...]]:
@@ -209,6 +211,7 @@ async def list_factor_evaluation_runs(
         summaries = await asyncio.to_thread(query.list_recent, factor_id, limit=limit)
     except AppQueryError as exc:
         _raise_evaluation_run_error(exc)
+    response.headers["Cache-Control"] = "no-store"
     return APIResponse(data=tuple(_to_summary_dto(view) for view in summaries))
 
 
@@ -220,6 +223,7 @@ async def list_factor_evaluation_runs(
 @inject
 async def get_factor_evaluation_run(
     factor_id: str,
+    response: Response,
     run_id: Annotated[str, Path(min_length=1)],
     query: Annotated[FactorEvaluationRunQueryService, FromComponent()],
 ) -> APIResponse[FactorEvaluationRunDetailResponse]:
@@ -231,6 +235,7 @@ async def get_factor_evaluation_run(
         if reason == "evaluation_run_not_found":
             raise NotFoundError(str(exc)) from exc
         _raise_evaluation_run_error(exc)
+    response.headers["Cache-Control"] = "no-store"
     return APIResponse(data=_to_detail_dto(detail))
 
 

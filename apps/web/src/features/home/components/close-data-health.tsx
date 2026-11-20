@@ -126,6 +126,16 @@ function AdjustmentDetails({ receipt, first }: { receipt: Adjustment; first: Adj
 					{receipt.fuyaoPublishedAt ? formatTime(receipt.fuyaoPublishedAt) : "未知"}
 				</p>
 			)}
+			{receipt.previousCloses.length > 0 && (
+				<details>
+					<summary className="cursor-pointer">对账使用的原始前收（{receipt.previousCloses.length}）</summary>
+					<ul>
+						{receipt.previousCloses.map(({ ticker, trade_date, close }) => (
+							<li key={ticker}>{ticker} · {trade_date} · {close}</li>
+						))}
+					</ul>
+				</details>
+			)}
 			{receipt.findings.length > 0 && (
 				<ul aria-label="待核实证券">
 					{receipt.findings.map(({ ticker, reason, primaryRatio, secondaryRatio }) => (
@@ -227,8 +237,9 @@ export function CloseDataHealth() {
 							</ul>
 							{displayReceipt?.reason && <p>{closeReadinessReason(displayReceipt.reason)}</p>}
 							{releaseId && (
-								<p>
-									{publishedReceipt?.data_version_id || hasCurrentRelease ? "发布版本" : "上次可用版本"}{" "}
+								<div className="space-y-1">
+									<p>
+										{publishedReceipt?.data_version_id || hasCurrentRelease ? "发布版本" : "上次可用版本"}{" "}
 									<IdentityText
 										value={releaseId}
 										label={releaseLabel(
@@ -236,8 +247,15 @@ export function CloseDataHealth() {
 											releaseScope ? `数据截至 ${releaseScope.through}` : `业务日 ${data.day}`,
 											releaseTime,
 										)}
-									/>
-								</p>
+										/>
+									</p>
+									<p>
+										A 股价格与执行 · 普通历史研究{" "}
+										<a className="underline" href="/research/backtests">
+											查看回测资格
+										</a>
+									</p>
+								</div>
 							)}
 							{otherReceiptId && (
 								<p>
@@ -256,6 +274,17 @@ export function CloseDataHealth() {
 									因子 {displayReceipt.completed_factors ?? "未知"}/{displayReceipt.expected_factors}
 								</p>
 							)}
+							{displayReceipt?.factor_outputs?.length ? (
+								<ul aria-label="目标日因子产物">
+									{displayReceipt.factor_outputs.map((output) => (
+										<li key={`${output.derived_id}:${output.version}`}>
+											{output.derived_id} · v{output.version} · 有限值 {output.valid_value_count}/
+											{output.candidate_count ?? "未知"}
+											{output.run_id && <> · <IdentityText value={output.run_id} /></>}
+										</li>
+									))}
+								</ul>
+							) : null}
 							{adjustment && data.calendarStatus !== "closed" && (
 								<AdjustmentDetails receipt={adjustment} first={data.firstAdjustment} />
 							)}

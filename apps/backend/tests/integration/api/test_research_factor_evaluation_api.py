@@ -8,7 +8,7 @@ idempotent replay, and fail-closed missing-input behavior.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -126,7 +126,9 @@ def _seed_empty_factor(catalog: DerivedCatalogService) -> None:
 
 
 @pytest.fixture
-def web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+def evaluation_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[TestClient, Callable[[], str]]]:
     """Seed an isolated real runtime and mount the real routes over it."""
     monkeypatch.setenv("ENVIRONMENT", "testing")
     root = tmp_path / "state"
@@ -171,6 +173,26 @@ def web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]
         start=START_DATE,
         end=END_DATE,
     )
+
+    def republish() -> str:
+        corrected = publish_market_inputs(
+            canonical,
+            {"etf_daily": bars, "calendar": calendar},
+            asset_class="etf",
+            source_observations=("corrected-source",),
+        )
+        materialize_factor(
+            client,
+            root,
+            canonical,
+            corrected,
+            factor_id=FACTOR_ID,
+            expression="etf.close",
+            start=START_DATE,
+            end=END_DATE,
+        )
+        return corrected
+
     facade = FactorEvaluationFacade(artifact_reader=reader, canonical=canonical)
     run_store = SQLiteFactorEvaluationRunStore(client)
     run_store.init_schema()
@@ -197,8 +219,13 @@ def web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]
     setup_dishka(container=make_async_container(TestProvider()), app=app)
     app.include_router(router, prefix="/api/v1")
     with TestClient(app, raise_server_exceptions=False) as test_client:
-        yield test_client
+        yield test_client, republish
     pool.close_all()
+
+
+@pytest.fixture
+def web(evaluation_runtime: tuple[TestClient, Callable[[], str]]) -> TestClient:
+    return evaluation_runtime[0]
 
 
 def _body(**overrides: object) -> dict[str, object]:
@@ -272,19 +299,40 @@ def test_http_evaluation_run_create_readback_and_idempotent_replay(
     ]
 
 
-def test_http_withdrawal_refuses_saved_reads_and_replay(
-    web: TestClient, tmp_path: Path
-):
+def test_http_withdrawal_isolates_one_run_and_refuses_its_detail_and_replay(
+    evaluation_runtime: tuple[TestClient, Callable[[], str]], tmp_path: Path
+) -> None:
+    web, republish = evaluation_runtime
     path = f"/api/v1/research/factors/{FACTOR_ID}/evaluation-runs"
     headers = {"Idempotency-Key": "key-withdraw"}
     created = web.post(path, json=_body(), headers=headers)
-    assert created.status_code == 201
-    data = created.json()["data"]
-    version = data["input_identity"]["data_version_id"]
-    CanonicalDataService(tmp_path / "state" / "canonical").revoke(version, "withdrawn")
+    assert created.status_code == 201, created.text
+    old = created.json()["data"]
+    old_version = old["input_identity"]["data_version_id"]
+    new_version = republish()
+    created = web.post(path, json=_body(), headers={"Idempotency-Key": "key-corrected"})
+    assert created.status_code == 201, created.text
+    current = created.json()["data"]
+    assert current["input_identity"]["data_version_id"] == new_version != old_version
+
+    CanonicalDataService(tmp_path / "state" / "canonical").revoke(
+        old_version, "withdrawn"
+    )
+    listed = web.get(path)
+    assert listed.status_code == 200, listed.text
+    assert listed.headers["Cache-Control"] == "no-store"
+    qualified, withdrawn = listed.json()["data"]
+    assert qualified == current
+    assert withdrawn["run_id"] == old["run_id"]
+    assert withdrawn["unavailable_reason"] == "canonical version revoked: withdrawn"
+    assert withdrawn["sample"] is None
+    detail = web.get(f"{path}/{current['run_id']}")
+    assert detail.status_code == 200, detail.text
+    assert (
+        detail.json()["data"]["series"]["input_identity"] == current["input_identity"]
+    )
     for response in (
-        web.get(path),
-        web.get(f"{path}/{data['run_id']}"),
+        web.get(f"{path}/{old['run_id']}"),
         web.post(path, json=_body(), headers=headers),
     ):
         assert response.status_code == 422, response.text

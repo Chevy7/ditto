@@ -21,7 +21,7 @@ from ditto_data.services.metadata_service import MetadataService
 from ditto_application.exceptions import AppProcessError
 
 LOOKBACK_DAYS = 40
-RULE_VERSION = "adj-factor-tushare-fuyao-v2"
+RULE_VERSION = "adj-factor-tushare-fuyao-v3"
 
 type AdjustmentStatus = Literal["consistent", "partial", "conflict", "pending"]
 
@@ -49,6 +49,15 @@ class AdjustmentFinding:
 
 
 @dataclass(frozen=True)
+class AdjustmentCloseAnchor:
+    """Raw Tushare close used to derive an event ratio."""
+
+    ticker: str
+    trade_date: date
+    close: float
+
+
+@dataclass(frozen=True)
 class AdjustmentComparison:
     """Candidates are counted before mapping, deduplicating or pairing."""
 
@@ -60,6 +69,7 @@ class AdjustmentComparison:
     within_tolerance: int
     conflicts: int
     findings: tuple[AdjustmentFinding, ...]
+    previous_closes: tuple[AdjustmentCloseAnchor, ...]
     reason: str | None = None
 
 
@@ -278,24 +288,46 @@ def _previous_closes(
         .select("ticker", "trade_date", "instrument_id", "close")
     )
 
+    factors = {
+        (ticker, day): factor
+        for ticker, day, factor in primary.factors.filter(
+            pl.col("ticker").is_in(list(candidates["ticker"].unique()))
+            & (pl.col("trade_date") < target)
+            & (pl.len().over("ticker", "trade_date") == 1)
+            & pl.col("adj_factor").is_finite()
+            & (pl.col("adj_factor") > 0)
+        ).iter_rows()
+    }
+
     def known_anchor(ticker: str, day: date) -> bool:
         if calendar.get(day) is not True or (ticker, day) in suspensions:
             return False
+        factor = factors.get((ticker, day))
         day += timedelta(days=1)
         while day < target:
             opened = calendar.get(day)
-            if opened is None or (opened and (ticker, day) not in suspensions):
+            if opened is None:
+                return False
+            if opened and (
+                (ticker, day) not in suspensions
+                or factor is None
+                or factors.get((ticker, day)) != factor
+            ):
                 return False
             day += timedelta(days=1)
         return True
 
     return pl.DataFrame(
         [
-            (sid, close)
+            (sid, day, close)
             for ticker, day, sid, close in candidates.iter_rows()
             if known_anchor(ticker, day)
         ],
-        schema={"instrument_id": pl.Int64, "prev_close": pl.Float64},
+        schema={
+            "instrument_id": pl.Int64,
+            "trade_date": pl.Date,
+            "prev_close": pl.Float64,
+        },
         orient="row",
     )
 
@@ -384,16 +416,28 @@ def compare_adjustment_observations(
         )
     )
     excluded = primary_duplicates | secondary_duplicates
-    secondary = derive_event_adjustment_ratios(
-        mapped_events.filter(~pl.col("instrument_id").is_in(excluded)),
-        _previous_closes(
-            primary,
-            primary_mapping.filter(pl.col("instrument_id").is_in(secondary_ids)),
-            calendar,
-            target,
-        ),
+    anchors = _previous_closes(
+        primary,
+        primary_mapping.filter(pl.col("instrument_id").is_in(secondary_ids - excluded)),
+        calendar,
+        target,
     )
+    secondary = derive_event_adjustment_ratios(
+        mapped_events.filter(~pl.col("instrument_id").is_in(excluded)), anchors
+    )
+    previous_closes: list[AdjustmentCloseAnchor] = []
     if not secondary.is_empty():
+        qualified = (
+            secondary.filter(pl.col("adjustment_ratio").is_finite())
+            .select("instrument_id", "ticker")
+            .join(anchors, on="instrument_id")
+            .select("ticker", "trade_date", "prev_close")
+            .sort("ticker")
+        )
+        previous_closes.extend(
+            AdjustmentCloseAnchor(ticker, day, close)
+            for ticker, day, close in qualified.iter_rows()
+        )
         findings.extend(
             AdjustmentFinding(ticker, reason or "secondary_underivable")
             for ticker, reason in secondary.filter(
@@ -443,6 +487,7 @@ def compare_adjustment_observations(
         within_tolerance=comparison.matched_count - comparison.diff_count,
         conflicts=comparison.diff_count,
         findings=tuple(sorted(set(findings), key=lambda row: (row.ticker, row.reason))),
+        previous_closes=tuple(previous_closes),
         reason=reason,
     )
 

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -37,6 +37,9 @@ describe("BacktestCatalogPage", () => {
 					],
 				}),
 			),
+			http.get("/api/v1/backtests/historical-coverage", () =>
+				HttpResponse.json({ data: { end_date: "2026-11-06", data_version_id: "a".repeat(64), eligible: true } }),
+			),
 			http.post("/api/v1/backtests/runs", async ({ request: incoming }) => {
 				request = await incoming.json();
 				return HttpResponse.json(
@@ -49,11 +52,12 @@ describe("BacktestCatalogPage", () => {
 		await user.click(screen.getByRole("button", { name: "新建回测" }));
 		await screen.findByRole("option", { name: "ETF 趋势追踪 · v1" });
 		await user.selectOptions(screen.getByLabelText("策略"), "seed_etf_trend_swing");
-		await user.type(screen.getByLabelText("开始日期"), "2026-10-08");
-		await user.type(screen.getByLabelText("结束日期"), "2026-11-06");
+		fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-10-08" } });
+		fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-11-06" } });
 		const checkbox = screen.getByRole("checkbox", { name: "允许实验数据" });
 		expect(checkbox).not.toBeChecked();
 		if (experimental) await user.click(checkbox);
+		await screen.findByText("当前规范数据覆盖至 2026-11-06。");
 		await user.click(screen.getByRole("button", { name: "提交回测" }));
 		expect(await screen.findByRole("link", { name: "查看本次回测" })).toHaveAttribute(
 			"href",
@@ -67,6 +71,7 @@ describe("BacktestCatalogPage", () => {
 			initial_cash: 1000000,
 			allow_experimental_data: experimental,
 			historical_reconstruction: false,
+			data_version_id: "a".repeat(64),
 		});
 		expect(screen.getByRole("dialog")).toHaveTextContent("严格历史未认证");
 	});

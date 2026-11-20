@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -31,7 +32,9 @@ from ditto_backtest.simulation.slippage import SlippageModel
 from ditto_data.provider import BarQuery, DataProvider
 from ditto_data.services.canonical_data import (
     RESTRICTED_VALUATION_PREFIX,
+    BoundPublication,
     CanonicalDataService,
+    CanonicalRead,
 )
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.brokerage import Brokerage
@@ -97,6 +100,7 @@ from ditto_application.contracts import (
 from ditto_application.exceptions import AppBuilderError, AppError
 from ditto_application.processes.execution.backtest_audit import resolve_run_id
 from ditto_application.processes.execution.backtest_process import (
+    DEFAULT_KNOWLEDGE_LAG_DAYS,
     BacktestCatalogRequestConfig,
     BacktestService,
     BacktestServiceConfig,
@@ -133,6 +137,12 @@ from ditto_application.processes.ingestion.ordinary_market import (
     HistoricalRuleInputs,
     attach_ordinary_rule_descriptions,
     build_ordinary_rules,
+)
+from ditto_application.published_history import (
+    BacktestPublicationCoverage,
+    BacktestPublicationRequest,
+    PublishedHistoryScope,
+    open_trading_schedule,
 )
 
 __all__ = [
@@ -330,6 +340,39 @@ def _compute_max_lookback(
 def _data_window_start(computed: str) -> str:
     """票 local-043: lookback 回推不得早于数据基线(2013 纯 lookback)。"""
     return max(computed, BACKTEST_DATA_BASELINE)
+
+
+def _historical_freeze_request(
+    runtime: PublishedStrategyRuntime,
+    *,
+    start: str,
+    end: str,
+    ticker_ids: dict[str, InstrumentId],
+    benchmark: dict[str, InstrumentId] | None,
+    calendar_end: str | None = None,
+) -> HistoryFreezeRequest:
+    return HistoryFreezeRequest(
+        ticker_ids=ticker_ids,
+        asset_class=runtime.spec.asset_class,
+        start=start,
+        end=end,
+        benchmark=benchmark,
+        calendar_end=calendar_end,
+        financial_datasets=tuple(
+            dict.fromkeys(
+                (
+                    *financial_dependencies(runtime.compiled_expressions),
+                    *(
+                        name
+                        for name in runtime.spec.required_datasets
+                        if name in {"balance_sheet", "income_statement"}
+                    ),
+                )
+            )
+        ),
+        include_classification=requires_classification(runtime),
+        ordinary_replay=True,
+    )
 
 
 def _load_account_state(
@@ -638,6 +681,222 @@ class BacktestRuntimeBuilder:
         self._artifact_service = artifact_service
         self._evidence_layout = evidence_layout
 
+    def qualify_publication(
+        self, request: BacktestPublicationRequest, *, include_alternatives: bool = False
+    ) -> BacktestPublicationCoverage:
+        """Check the exact publication without creating a run."""
+        runtime = self._strategy_runtime_builder.build_published_runtime(
+            request.strategy_id,
+            request.strategy_version,
+            candidate_parameters=request.candidate_parameters,
+        )
+        try:
+            bound = self._bind_history(
+                runtime, request.data_version_id, request.historical_reconstruction
+            )
+        except AppBuilderError as exc:
+            if not include_alternatives or request.data_version_id is not None:
+                raise
+            alternatives = self._qualified_alternatives(runtime, request, exclude=None)
+            if not alternatives:
+                raise
+            return replace(alternatives[0], reason=str(exc), alternatives=alternatives)
+
+        selected = self._assess_publication(bound, runtime, request)
+        if include_alternatives and not selected.eligible:
+            return replace(
+                selected,
+                alternatives=self._qualified_alternatives(
+                    runtime, request, exclude=bound.version_id
+                ),
+            )
+        return selected
+
+    def _qualified_alternatives(
+        self,
+        runtime: PublishedStrategyRuntime,
+        request: BacktestPublicationRequest,
+        *,
+        exclude: str | None,
+    ) -> tuple[BacktestPublicationCoverage, ...]:
+        try:
+            candidates = self._canonical_service().usable_version_ids(
+                runtime.spec.universe
+            )
+        except ValueError:
+            return ()
+        alternatives: list[BacktestPublicationCoverage] = []
+        for candidate in candidates:
+            if candidate == exclude:
+                continue
+            try:
+                bound = self._bind_history(
+                    runtime, candidate, request.historical_reconstruction
+                )
+                coverage = self._assess_publication(bound, runtime, request)
+            except (AppBuilderError, ValueError):
+                continue
+            if coverage.eligible:
+                alternatives.append(coverage)
+        return tuple(alternatives)
+
+    def _canonical_service(self) -> CanonicalDataService:
+        if self._canonical_data is None:
+            raise AppBuilderError("backtest requires a canonical publication service")
+        return self._canonical_data
+
+    def _bind_history(
+        self,
+        runtime: PublishedStrategyRuntime,
+        data_version_id: str | None,
+        historical_reconstruction: bool,
+    ) -> BoundPublication:
+        try:
+            return self._canonical_service().bind(
+                data_version_id,
+                scope_key=runtime.spec.universe,
+                historical_valuation=(
+                    data_version_id is not None and historical_reconstruction
+                ),
+            )
+        except ValueError as exc:
+            raise AppBuilderError(
+                f"范围 {runtime.spec.universe} 的规范数据不可用: {exc}。"
+                + "请选择可用版本或先准备该范围的数据。"
+            ) from exc
+
+    def _assess_publication(
+        self,
+        bound: BoundPublication,
+        runtime: PublishedStrategyRuntime,
+        request: BacktestPublicationRequest,
+    ) -> BacktestPublicationCoverage:
+        scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
+        history = FrozenHistoryProvider.from_publication(
+            self._canonical_service(), bound
+        )
+        coverage = BacktestPublicationCoverage(
+            data_version_id=bound.version_id,
+            scope_key=bound.manifest.inputs.scope_key,
+            start_date=None,
+            end_date=scope.end,
+            limitations=bound.manifest.inputs.limitations,
+        )
+        sample = _historical_freeze_request(
+            runtime,
+            start=scope.start.isoformat(),
+            end=(request.end_date or scope.end).isoformat(),
+            ticker_ids={},
+            benchmark=(
+                {
+                    runtime.spec.benchmark: InstrumentId(
+                        scope.benchmark_ids[runtime.spec.benchmark]
+                    )
+                }
+                if runtime.spec.benchmark in scope.benchmark_ids
+                else None
+            ),
+        )
+        # Report all absent tables, even when the selected date also needs correction.
+        missing = history.missing_published_datasets(sample)
+        try:
+            if "calendar" not in missing:
+                warmup = max(_compute_max_lookback(runtime.compiled_expressions), 5)
+                first, end = self._effective_history_dates(
+                    bound, scope, warmup=warmup, lag=DEFAULT_KNOWLEDGE_LAG_DAYS
+                )
+                coverage = replace(coverage, start_date=first, end_date=end)
+            if missing:
+                return replace(
+                    coverage,
+                    missing_datasets=missing,
+                    reason="规范数据缺少必需数据表: " + ", ".join(missing),
+                )
+            assert_strategy_runtime_data_allowed(
+                runtime.spec,
+                allow_experimental_data=request.allow_experimental_data,
+                context="catalog-backed backtest",
+            )
+            if scope.source != "tushare":
+                raise AppBuilderError(
+                    "requested source differs from canonical publication"
+                )
+            if coverage.start_date is None:
+                raise AppBuilderError("发布没有同时满足预热和执行证据的交易日。")
+            start = (request.start_date or coverage.start_date).isoformat()
+            end = (request.end_date or coverage.start_date).isoformat()
+            history.assert_published_through(end)
+            self._resolve_historical_members(history, start=start, end=end)
+            benchmark_id, benchmark_ticker = history.resolve_benchmark(
+                runtime.spec.benchmark, None
+            )
+            config = BacktestCatalogRequestConfig(
+                strategy_id=runtime.record.strategy_id,
+                start_date=start,
+                end_date=end,
+            )
+            history_request = self._prepare_history_request(
+                config=config,
+                history_start=start,
+                runtime=runtime,
+                ticker_ids={
+                    str(row["source_ticker"]): InstrumentId(
+                        int(str(row["instrument_id"]))
+                    )
+                    for row in history.roster
+                },
+                benchmark_id=benchmark_id,
+                benchmark_ticker=benchmark_ticker,
+                history=history,
+            )
+            requested = history.validate_published_request(history_request)
+            history.verify_published_readability(history_request, requested)
+        except (AppError, ValueError, OSError, pl.exceptions.PolarsError) as exc:
+            return replace(
+                coverage, reason=str(exc) + " 请调整日期或选择具备所需证据的发布。"
+            )
+        finally:
+            history.release()
+        return coverage
+
+    def _effective_history_dates(
+        self,
+        bound: BoundPublication,
+        scope: PublishedHistoryScope,
+        *,
+        warmup: int,
+        lag: int,
+    ) -> tuple[date | None, date]:
+        calendar = self._canonical_service().read(
+            bound, "calendar", CanonicalRead(columns=("trade_date", "is_open"))
+        )
+        calendar_start = date.fromisoformat(str(calendar["trade_date"].min()))
+        calendar_end = date.fromisoformat(str(calendar["trade_date"].max()))
+        through = min(scope.end, calendar_end - timedelta(days=31))
+        if through < max(scope.start, scope.execution_start, calendar_start):
+            return None, through
+        days = [
+            date.fromisoformat(day)
+            for day in open_trading_schedule(
+                calendar, calendar_start.isoformat(), calendar_end.isoformat()
+            )["trade_date"].to_list()
+        ]
+        for day in days:
+            if day < max(scope.execution_start, scope.start):
+                continue
+            if day > through:
+                break
+            end_of_warmup = bisect_left(days, day - timedelta(days=lag))
+            if (
+                end_of_warmup >= warmup
+                and date.fromisoformat(
+                    _data_window_start(days[end_of_warmup - warmup].isoformat())
+                )
+                >= scope.start
+            ):
+                return day, through
+        return None, through
+
     def build_published_runtime(
         self,
         *,
@@ -699,11 +958,10 @@ class BacktestRuntimeBuilder:
                         "resume requires the original canonical data version"
                     )
                 requested_versions = [original_version]
-            bound = self._canonical_data.bind(
+            bound = self._bind_history(
+                strategy_runtime,
                 requested_versions[0] if requested_versions else None,
-                scope_key=strategy_runtime.spec.universe,
-                historical_valuation=bool(requested_versions)
-                and config.historical_reconstruction,
+                config.historical_reconstruction,
             )
             historical = FrozenHistoryProvider.from_publication(
                 self._canonical_data, bound
@@ -1012,6 +1270,45 @@ class BacktestRuntimeBuilder:
         historical_provider.instrument_ids = tuple(universe_ids)
         return universe_ids
 
+    @staticmethod
+    def _prepare_history_request(
+        *,
+        config: BacktestCatalogRequestConfig,
+        history_start: str,
+        runtime: PublishedStrategyRuntime,
+        ticker_ids: dict[str, InstrumentId],
+        benchmark_id: InstrumentId | None,
+        benchmark_ticker: str | None,
+        history: FrozenHistoryProvider,
+    ) -> HistoryFreezeRequest:
+        calendar_end = (
+            date.fromisoformat(config.end_date) + timedelta(days=31)
+        ).isoformat()
+        data_start = _data_window_start(
+            history.prepare_calendar(
+                start=history_start,
+                end=calendar_end,
+                warmup=max(_compute_max_lookback(runtime.compiled_expressions), 5),
+                lag=config.knowledge_lag_days,
+            )
+        )
+        if history.get_schedule(config.start_date, config.end_date).is_empty():
+            raise AppBuilderError("所选窗口没有开市交易日。")
+        # Execution evidence applies to actual trading days, including resumes.
+        history.execution_required_from = config.start_date
+        return _historical_freeze_request(
+            runtime,
+            start=data_start,
+            end=config.end_date,
+            ticker_ids=ticker_ids,
+            benchmark=(
+                {benchmark_ticker: benchmark_id}
+                if benchmark_ticker is not None and benchmark_id is not None
+                else None
+            ),
+            calendar_end=calendar_end,
+        )
+
     def _build_data_feed(
         self,
         *,
@@ -1027,36 +1324,17 @@ class BacktestRuntimeBuilder:
         # 计算数据加载起点:考虑因子表达式 lookback + Regime 默认 lookback
         max_lookback = _compute_max_lookback(runtime.compiled_expressions)
         provider: DataProvider = historical_provider
-        data_start_date = _data_window_start(
-            historical_provider.prepare_calendar(
-                start=history_start,
-                end=(
-                    date.fromisoformat(config.end_date) + timedelta(days=31)
-                ).isoformat(),
-                warmup=max(max_lookback, 5),
-                lag=config.knowledge_lag_days,
-            )
+        history_request = self._prepare_history_request(
+            config=config,
+            history_start=history_start,
+            runtime=runtime,
+            ticker_ids=resolution.id_map,
+            benchmark_id=benchmark_id,
+            benchmark_ticker=benchmark_ticker,
+            history=historical_provider,
         )
-        # 票 local-043：涨跌停 fail-closed 只约束交易窗；lookback 段源端
-        # （迁码史/NEEQ 史）本就无 limit 行。
-        historical_provider.execution_required_from = config.start_date
-        historical_provider.freeze(
-            HistoryFreezeRequest(
-                ticker_ids=resolution.id_map,
-                asset_class=runtime.spec.asset_class,
-                start=data_start_date,
-                end=config.end_date,
-                benchmark={benchmark_ticker: InstrumentId(int(benchmark_id))}
-                if benchmark_ticker is not None and benchmark_id is not None
-                else None,
-                calendar_end=(
-                    date.fromisoformat(config.end_date) + timedelta(days=31)
-                ).isoformat(),
-                financial_datasets=financial_dependencies(runtime.compiled_expressions),
-                include_classification=requires_classification(runtime),
-                ordinary_replay=True,
-            )
-        )
+        data_start_date = history_request.start
+        historical_provider.freeze(history_request)
         historical_provider.freeze_cash_dividends(
             start=config.start_date, end=config.end_date
         )

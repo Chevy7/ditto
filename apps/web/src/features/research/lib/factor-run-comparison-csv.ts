@@ -146,7 +146,6 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 		"scope_key",
 		"asset_class",
 		"source",
-		"source_observations",
 		"knowledge_cutoff",
 		"period_start",
 		"period_end",
@@ -161,6 +160,8 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 		"nonfinite_value_count",
 		"unaligned_count",
 		"data_limitations",
+		"record_type",
+		"source_observation",
 	];
 	const rows = series.dates.map((date, i) =>
 		[
@@ -178,7 +179,6 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 			sample.scopeKey,
 			detail.assetClass,
 			sample.source,
-			sample.sourceObservations.join("|"),
 			sample.knowledgeCutoff,
 			detail.periodStart,
 			detail.periodEnd,
@@ -193,9 +193,20 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 			sample.nonfiniteValueCount,
 			sample.unalignedCount,
 			detail.inputIdentity.dataLimitations.join("; "),
+			"observation",
+			"",
 		]
 			.map((cell) => csvCell(String(cell ?? "")))
 			.join(","),
 	);
-	return [header.join(","), ...rows].join("\r\n");
+	// The same sample identity connects daily rows to the source manifest.
+	const sourceRows = sample.sourceObservations.map((source) => {
+		const fields: Record<string, string> = {
+			sample_hash: sample.sampleHash,
+			record_type: "source_observation",
+			source_observation: source,
+		};
+		return header.map((column) => csvCell(fields[column] ?? "")).join(",");
+	});
+	return [header.join(","), ...rows, ...sourceRows].join("\r\n");
 }

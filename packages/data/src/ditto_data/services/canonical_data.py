@@ -536,18 +536,41 @@ class CanonicalDataService:
         with self._reader() as connection:
             self._assert_versions(connection, {version_id, *other_versions})
 
+    def unusable_versions(self, version_ids: set[str]) -> dict[str, str]:
+        """Identify each unavailable version in one catalog read snapshot."""
+        if not version_ids:
+            return {}
+        with self._reader() as connection:
+            return self._version_issues(connection, version_ids)
+
+    @classmethod
+    def _assert_versions(cls, connection: sqlite3.Connection, ids: set[str]) -> None:
+        issues = cls._version_issues(connection, ids)
+        if issues:
+            raise ValueError(next(iter(issues.values())))
+
     @staticmethod
-    def _assert_versions(connection: sqlite3.Connection, ids: set[str]) -> None:
-        rows = connection.execute(
-            """SELECT revoked FROM versions
-               WHERE id IN (SELECT value FROM json_each(?))""",
-            (orjson.dumps(sorted(ids)).decode(),),
-        ).fetchall()
-        if len(rows) != len(ids):
-            raise ValueError("canonical version is not completed; prepare data first")
-        for (reason,) in rows:
-            if reason is not None:
-                raise ValueError(f"canonical version revoked: {reason}")
+    def _version_issues(
+        connection: sqlite3.Connection, ids: set[str]
+    ) -> dict[str, str]:
+        rows = dict(
+            connection.execute(
+                """SELECT id, revoked FROM versions
+                   WHERE id IN (SELECT value FROM json_each(?))""",
+                (orjson.dumps(sorted(ids)).decode(),),
+            )
+        )
+        return {
+            **dict.fromkeys(
+                ids - rows.keys(),
+                "canonical version is not completed; prepare data first",
+            ),
+            **{
+                identity: f"canonical version revoked: {reason}"
+                for identity, reason in rows.items()
+                if reason is not None
+            },
+        }
 
     def current_for_preparation(self, scope_key: str) -> BoundPublication | None:
         """Select an eligible current publication while holding the preparation lock."""
@@ -562,6 +585,21 @@ class CanonicalDataService:
             if row
             else None
         )
+
+    def usable_version_ids(self, scope_key: str) -> tuple[str, ...]:
+        """Discover retained, usable publications in one exact scope."""
+        with self._reader() as connection:
+            rows = connection.execute(
+                "SELECT id FROM versions WHERE revoked IS NULL ORDER BY rowid DESC"
+            ).fetchall()
+        result: list[str] = []
+        for (version_id,) in rows:
+            try:
+                self.bind(version_id, scope_key=scope_key, historical_valuation=True)
+            except ValueError:
+                continue
+            result.append(version_id)
+        return tuple(result)
 
     def find_prepared(
         self, scope_key: str, preparation_hash: str
@@ -795,6 +833,20 @@ class CanonicalDataService:
                 )
                 _verify_issuer_status_inputs(dataset, selected, inputs)
             yield _project(scan, definition.date_column, query)
+
+    def verify_readable(
+        self,
+        bound: BoundPublication,
+        dataset: str,
+        query: CanonicalRead = CanonicalRead(),
+    ) -> None:
+        """Verify the required persisted partitions without materializing their rows."""
+        definition = self._read_definition(bound, dataset, query)
+        for _ in self._verified_partitions(
+            bound.manifest.inputs, dataset, definition, query
+        ):
+            pass
+        self.assert_usable(bound.version_id)
 
     def scan_verified(
         self, bound: BoundPublication, dataset: str, query: CanonicalRead

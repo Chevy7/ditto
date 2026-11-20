@@ -39,8 +39,8 @@ def test_empty_catalog_creates_and_publishes_all_seeds() -> None:
     assert {item.status for item in result} == {SeedBootstrapStatus.PUBLISHED}
     assert all(item.created for item in result)
     assert all(item.published for item in result)
-    assert create_port.create.call_count == 3
-    assert publish_port.publish.call_count == 3
+    assert create_port.create.call_count == len(SEED_STRATEGY_SPECS)
+    assert publish_port.publish.call_count == len(SEED_STRATEGY_SPECS)
 
 
 def test_stock_selection_seed_declares_runtime_data_dependencies() -> None:
@@ -161,7 +161,7 @@ def test_create_returning_noncanonical_version_fails_closed_without_publish() ->
     assert {item.differences for item in result} == {("version",)}
     assert all(item.created for item in result)
     assert not any(item.published for item in result)
-    assert create_port.create.call_count == 3
+    assert create_port.create.call_count == len(SEED_STRATEGY_SPECS)
     publish_port.publish.assert_not_called()
 
 

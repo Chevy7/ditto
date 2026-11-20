@@ -224,12 +224,15 @@ def test_saved_evaluation_and_idempotent_replay_recheck_input(
 
     with monkeypatch.context() as patch:
         patch.setattr(canonical, "bind", withdraw_after_binding)
-        with pytest.raises(AppQueryError, match="revoked"):
-            query.list_recent("factor.test")
+        (listed,) = query.list_recent("factor.test")
+        assert (
+            listed.unavailable_reason
+            == "canonical version revoked: withdrawn while listing results"
+        )
+        assert listed.sample is None
     with pytest.raises(AppQueryError, match="revoked"):
         query.get("factor.test", record.run_id)
-    with pytest.raises(AppQueryError, match="revoked"):
-        query.list_recent("factor.test")
+    assert query.list_recent("factor.test") == (listed,)
     with pytest.raises(AppQueryError, match="revoked"):
         process.create(request)
     assert store.get(record.run_id) == record

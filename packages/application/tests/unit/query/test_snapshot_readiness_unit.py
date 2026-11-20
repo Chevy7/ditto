@@ -1,6 +1,7 @@
 """Union coverage semantics of field-level snapshot readiness (assess path)."""
 
-from datetime import UTC, date, datetime
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from ditto_application.exceptions import AppQueryError
@@ -311,3 +312,45 @@ def test_default_session_window_keeps_overlapping_blocks_visible_at_the_cutoff()
     assert old[0].snapshot_id in query.observed_snapshot_ids(
         dataset_ids=("stock_daily",), knowledge_cutoff=_OBSERVED
     )
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("windowed", [False, True])
+def test_observed_snapshots_require_completion_at_the_cutoff(windowed: bool) -> None:
+    snapshot, checkpoint = _block("late-completion", "2026-07-01", "2026-07-01")
+    completed_at = _OBSERVED + timedelta(hours=4)
+    query = _query((snapshot, replace(checkpoint, updated_at=completed_at)))
+    windows = (
+        {"stock_daily": (date(2026, 7, 1), date(2026, 7, 1))} if windowed else None
+    )
+
+    assert (
+        query.observed_snapshot_ids(
+            dataset_ids=("stock_daily",),
+            knowledge_cutoff=_OBSERVED + timedelta(hours=2),
+            request_windows=windows,
+        )
+        == ()
+    )
+    assert query.observed_snapshot_ids(
+        dataset_ids=("stock_daily",),
+        knowledge_cutoff=completed_at,
+        request_windows=windows,
+    ) == (snapshot.snapshot_id,)
+
+
+@pytest.mark.pit
+def test_observed_snapshots_require_local_observation_at_the_cutoff() -> None:
+    snapshot, checkpoint = _block("late-observation", "2026-07-01", "2026-07-01")
+    observed_at = _OBSERVED + timedelta(hours=4)
+    query = _query((replace(snapshot, observations=(observed_at,)), checkpoint))
+
+    assert (
+        query.observed_snapshot_ids(
+            dataset_ids=("stock_daily",), knowledge_cutoff=_OBSERVED
+        )
+        == ()
+    )
+    assert query.observed_snapshot_ids(
+        dataset_ids=("stock_daily",), knowledge_cutoff=observed_at
+    ) == (snapshot.snapshot_id,)

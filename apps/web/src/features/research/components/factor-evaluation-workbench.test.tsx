@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
@@ -191,6 +191,7 @@ describe("FactorEvaluationWorkbench", () => {
 		expect(summaryTable.textContent).toContain("0.1200");
 		expect(screen.getByText(/信息截止 2027-01-01T00:00:00Z/)).toHaveTextContent("标签终点 2026-01-12 → 2026-01-13");
 		await user.click(screen.getByRole("button", { name: "导出评价明细 CSV" }));
+		await waitFor(() => expect(downloadMock).toHaveBeenCalledTimes(1));
 		const [csv] = downloadMock.mock.calls[0]!;
 		expect(csv).toContain("2026-01-05,2026-01-12,0.2,,0.01,0.05,0.04");
 		expect(csv).toContain("2027-01-01T00:00:00Z,2026-01-05,2026-02-13,5");
@@ -264,6 +265,74 @@ describe("FactorEvaluationWorkbench", () => {
 		expect(document.querySelector("[data-state='runs-empty']")).not.toBeNull();
 	});
 
+	it("keeps the qualified detail available when the newest run is withdrawn", async () => {
+		const opened: string[] = [];
+		server.use(
+			http.get(`/api/v1/research/factors/${FACTOR_ID}/evaluation-runs`, () =>
+				HttpResponse.json({
+					data: [
+						summaryDto("a", { unavailable_reason: "canonical version revoked: withdrawn", sample: null }),
+						summaryDto("b"),
+					],
+				}),
+			),
+			http.get(`/api/v1/research/factors/${FACTOR_ID}/evaluation-runs/:runId`, ({ params }) => {
+				const last = String(params["runId"]).slice(-1);
+				opened.push(last);
+				return HttpResponse.json({ data: detailDto(last, 0.8) });
+			}),
+		);
+		renderWorkbench();
+		expect(await screen.findByText(/canonical version revoked: withdrawn/)).toBeInTheDocument();
+		expect(await screen.findByTestId("factor-run-ic-summary")).toHaveTextContent("0.8000");
+		const [withdrawn, qualified] = screen.getAllByRole("checkbox", { name: /选择运行/ });
+		expect(withdrawn).toBeDisabled();
+		expect(qualified).toBeEnabled();
+		expect(opened).toEqual(["b"]);
+	});
+
+	it.each([
+		["导出评价明细 CSV", false],
+		["导出比较 CSV（与表同值）", true],
+	] as const)("verifies download eligibility when cached details exist for %s", async (exportName, compare) => {
+		const user = userEvent.setup();
+		let withdrawn = false;
+		server.use(
+			http.get(`/api/v1/research/factors/${FACTOR_ID}/evaluation-runs`, () =>
+				HttpResponse.json({ data: [summaryDto("a"), summaryDto("b")] }),
+			),
+			http.get(`/api/v1/research/factors/${FACTOR_ID}/evaluation-runs/:runId`, ({ params }) => {
+				const last = String(params["runId"]).slice(-1);
+				if (last === "a" && withdrawn) {
+					return HttpResponse.json(
+						{
+							detail: "canonical version revoked: withdrawn",
+							error_code: "EVALUATION_INPUT_REFUSED",
+						},
+						{ status: 422 },
+					);
+				}
+				return HttpResponse.json({ data: detailDto(last, 0.1) });
+			}),
+		);
+		renderWorkbench();
+		await screen.findByTestId("factor-run-ic-summary");
+		if (compare) {
+			const checkboxes = screen.getAllByRole("checkbox", { name: /选择运行/ });
+			await user.click(checkboxes[0]!);
+			await user.click(checkboxes[1]!);
+			await screen.findByTestId(`factor-run-ic-overlay-${FACTOR_ID}`);
+		}
+		withdrawn = true;
+		await user.click(screen.getByRole("button", { name: exportName }));
+		expect(
+			(await screen.findAllByRole("alert")).some((alert) =>
+				alert.textContent?.includes("canonical version revoked: withdrawn"),
+			),
+		).toBe(true);
+		expect(downloadMock).not.toHaveBeenCalled();
+	});
+
 	it("partitions compatible runs for comparison and explains incompatible ones", async () => {
 		const user = userEvent.setup();
 		const compatible = summaryDto("a");
@@ -319,7 +388,7 @@ describe("FactorEvaluationWorkbench", () => {
 		await screen.findByTestId("factor-run-compare-metrics");
 		await user.click(screen.getByRole("button", { name: /导出比较 CSV/ }));
 
-		expect(downloadMock).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(downloadMock).toHaveBeenCalledTimes(1));
 		const [content, filename] = downloadMock.mock.calls[0]!;
 		expect(filename).toBe(`factor-evaluation-runs-${FACTOR_ID}.csv`);
 		const csv = content as string;

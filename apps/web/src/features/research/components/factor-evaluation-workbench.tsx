@@ -1,5 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { ChartCockpit, type CockpitSeriesSpec } from "@/components/chart";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
@@ -15,6 +15,7 @@ import {
 import { factorEvaluationRunKeys } from "../api/query-keys";
 import {
 	useCreateFactorEvaluationRun,
+	useFactorEvaluationExport,
 	useFactorEvaluationRun,
 	useFactorEvaluationRuns,
 } from "../hooks/use-factor-evaluation-runs";
@@ -193,39 +194,45 @@ function EvaluationRunCreateForm({
 /** 运行比较区（票 750）：口径核对 → 相容叠加 + 汇总表，不相容分开解释；CSV 与表同值。 */
 function FactorRunCompareSection({
 	factorId,
-	runs,
-	selectedIds,
+	selected,
 }: {
 	readonly factorId: string;
-	readonly runs: readonly FactorEvaluationRunSummary[];
-	readonly selectedIds: readonly string[];
+	readonly selected: readonly FactorEvaluationRunSummary[];
 }) {
-	const selected = useMemo(() => runs.filter((run) => selectedIds.includes(run.runId)), [runs, selectedIds]);
-	const partition = useMemo(() => partitionRunsByComparability(selected), [selected]);
 	const details = useQueries({
 		queries: selected.map((run) => ({
 			queryKey: factorEvaluationRunKeys.detail(factorId, run.runId),
 			queryFn: () => fetchFactorEvaluationRun(factorId, run.runId),
+			staleTime: 0,
+			refetchOnMount: "always" as const,
 		})),
 	});
-	const detailByRun = useMemo(() => {
-		const map = new Map<string, FactorEvaluationRunDetail>();
-		selected.forEach((run, index) => {
-			const detail = details[index]?.data;
-			if (detail !== undefined) map.set(run.runId, detail);
-		});
-		return map;
-	}, [selected, details]);
+	const loadingDetails = details.some((detail) => detail.isPending || detail.isFetching);
+	const detailByRun = new Map<string, FactorEvaluationRunDetail>();
+	if (!loadingDetails) {
+		for (const result of details) {
+			if (result.isSuccess) detailByRun.set(result.data.runId, result.data);
+		}
+	}
+	const partition = partitionRunsByComparability(selected.filter((run) => detailByRun.has(run.runId)));
+	const rows: readonly FactorRunMetricsRow[] = [
+		...partition.members,
+		...partition.excluded.map(({ runId }) => runId),
+	].flatMap((runId) => {
+		const detail = detailByRun.get(runId);
+		return detail ? [factorRunMetricsRow(detail)] : [];
+	});
 
-	const rows: readonly FactorRunMetricsRow[] = useMemo(() => {
-		return [...partition.members, ...partition.excluded.map(({ runId }) => runId)].flatMap((runId) => {
-			const detail = detailByRun.get(runId);
-			return detail ? [factorRunMetricsRow(detail)] : [];
-		});
-	}, [partition, detailByRun]);
+	const { recheck, isPending, error } = useFactorEvaluationExport(factorId);
 
-	const loadingDetails = details.some((detail) => detail.isLoading);
-	const memberDetailsLoaded = partition.members.every((runId) => detailByRun.has(runId));
+	async function exportComparison(): Promise<void> {
+		const fresh = await recheck(rows.map(({ runId }) => runId));
+		if (!fresh) return;
+		downloadTextBlob(
+			toFactorRunComparisonCsv(fresh.map(factorRunMetricsRow), partition),
+			`factor-evaluation-runs-${factorId}.csv`,
+		);
+	}
 
 	return (
 		<section
@@ -234,17 +241,26 @@ function FactorRunCompareSection({
 			data-info-unit="factor-run-compare"
 			className="flex flex-col gap-3 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4"
 		>
-			<CaliberTable partition={partition} />
+			{rows.length > 0 ? <CaliberTable partition={partition} /> : null}
+			{selected.map((run, index) => {
+				const issue = details[index]?.error;
+				return issue ? (
+					<p key={run.runId} role="alert" className="text-xs text-(--color-led-danger)">
+						{shortIdentity(run.runId)} · {formatApiError(issue)}
+					</p>
+				) : null;
+			})}
 			{loadingDetails ? (
 				<LoadingSkeleton variant="table" rows={2} />
-			) : partition.members.length > 1 && memberDetailsLoaded ? (
-				<IcOverlay factorId={factorId} partition={partition} detailByRun={detailByRun} />
+			) : partition.members.length > 1 ? (
+				<IcOverlay
+					factorId={factorId}
+					partition={partition}
+					detailByRun={detailByRun}
+					beforeExport={async () => (await recheck(partition.members)) !== null}
+				/>
 			) : (
-				<p className="text-xs text-(--color-foreground-tertiary)">
-					{partition.members.length > 1
-						? "相容运行的序列读取中。"
-						: "相容成员不足两个：仅展示汇总表，不制造跨窗口叠加。"}
-				</p>
+				<p className="text-xs text-(--color-foreground-tertiary)">相容成员不足两个，仅展示可用运行的汇总。</p>
 			)}
 			{rows.length > 0 ? (
 				<div className="min-w-0 overflow-x-auto">
@@ -315,10 +331,8 @@ function FactorRunCompareSection({
 				<button
 					type="button"
 					className="rounded-(--radius-sm) border border-(--color-border-subtle) px-3 py-2 text-xs disabled:opacity-50"
-					disabled={rows.length === 0}
-					onClick={() =>
-						downloadTextBlob(toFactorRunComparisonCsv(rows, partition), `factor-evaluation-runs-${factorId}.csv`)
-					}
+					disabled={rows.length === 0 || isPending}
+					onClick={() => void exportComparison()}
 				>
 					导出比较 CSV（与表同值）
 				</button>
@@ -326,6 +340,11 @@ function FactorRunCompareSection({
 					CSV 携带运行身份、口径结论与保存工件的汇总指标；不合成跨窗口指标。
 				</span>
 			</div>
+			{error ? (
+				<p role="alert" className="text-xs text-(--color-led-danger)">
+					{formatApiError(error)}
+				</p>
+			) : null}
 		</section>
 	);
 }
@@ -400,10 +419,12 @@ function IcOverlay({
 	factorId,
 	partition,
 	detailByRun,
+	beforeExport,
 }: {
 	readonly factorId: string;
 	readonly partition: RunComparabilityPartition;
 	readonly detailByRun: ReadonlyMap<string, FactorEvaluationRunDetail>;
+	readonly beforeExport: () => Promise<boolean>;
 }) {
 	const series: CockpitSeriesSpec[] = partition.members.map((runId, index) => {
 		const detail = detailByRun.get(runId);
@@ -432,6 +453,7 @@ function IcOverlay({
 				rangeId={`factor-run-${factorId}`}
 				ariaLabel="相容评价运行 Rank IC 叠加"
 				hideCsvExport
+				beforeExport={beforeExport}
 				height={240}
 				series={series}
 				identity={{
@@ -462,17 +484,24 @@ export function FactorEvaluationWorkbench({
 	const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 	const [compareIds, setCompareIds] = useState<readonly string[]>([]);
 	const runs = runsQuery.data ?? [];
-	const activeRunId = selectedRunId ?? runs[0]?.runId ?? null;
+	const availableRuns = runs.filter((run) => !run.unavailableReason);
+	const activeRunId =
+		selectedRunId && !runs.some((run) => run.runId === selectedRunId && run.unavailableReason)
+			? selectedRunId
+			: (availableRuns[0]?.runId ?? null);
 	const detailQuery = useFactorEvaluationRun(factorId, activeRunId);
-	const activeMetrics = detailQuery.data ? factorRunMetricsRow(detailQuery.data) : null;
+	const detail = detailQuery.isSuccess && !detailQuery.isFetching ? detailQuery.data : null;
+	const activeMetrics = detail ? factorRunMetricsRow(detail) : null;
+	const selectedRuns = availableRuns.filter((run) => compareIds.includes(run.runId));
+	const selectedCompareIds = selectedRuns.map((run) => run.runId);
 
 	function toggleCompare(runId: string): void {
-		setCompareIds((previous) =>
-			previous.includes(runId)
-				? previous.filter((id) => id !== runId)
-				: previous.length >= 4
-					? previous
-					: [...previous, runId],
+		setCompareIds(
+			selectedCompareIds.includes(runId)
+				? selectedCompareIds.filter((id) => id !== runId)
+				: selectedCompareIds.length >= 4
+					? selectedCompareIds
+					: [...selectedCompareIds, runId],
 		);
 	}
 
@@ -556,22 +585,34 @@ export function FactorEvaluationWorkbench({
 										key={run.runId}
 										data-run-id={run.runId}
 										data-selected={run.runId === activeRunId}
-										className={`cursor-pointer border-b border-(--color-border-subtle) last:border-b-0 ${
+										className={`border-b border-(--color-border-subtle) last:border-b-0 ${
 											run.runId === activeRunId ? "bg-(--color-surface-2)" : ""
 										}`}
-										onClick={() => setSelectedRunId(run.runId)}
 									>
 										<td className="px-2 py-1.5">
 											<input
 												type="checkbox"
 												aria-label={`选择运行 ${shortIdentity(run.runId)} 进入比较`}
-												checked={compareIds.includes(run.runId)}
+												checked={selectedCompareIds.includes(run.runId)}
+												disabled={Boolean(run.unavailableReason)}
 												onChange={() => toggleCompare(run.runId)}
-												onClick={(event) => event.stopPropagation()}
 											/>
 										</td>
 										<td className="max-w-44 px-2 py-1.5 font-data text-(--color-foreground)">
 											<IdentityText value={run.runId} />
+											{!run.unavailableReason && (
+												<button
+													type="button"
+													className="ml-2 underline"
+													aria-label={`读取运行 ${shortIdentity(run.runId)}`}
+													onClick={() => {
+														setSelectedRunId(run.runId);
+														if (run.runId === activeRunId) void detailQuery.refetch();
+													}}
+												>
+													读取
+												</button>
+											)}
 										</td>
 										<td className="px-2 py-1.5 font-data text-(--color-foreground-secondary)">
 											{run.periodStart} → {run.periodEnd}
@@ -580,9 +621,13 @@ export function FactorEvaluationWorkbench({
 											{run.holdingPeriod}日/{run.nQuantiles}组
 										</td>
 										<td className="px-2 py-1.5 font-data text-(--color-foreground-tertiary)">
-											{run.sample
-												? `${run.sample.scopeKey} · ${run.sample.instrumentCount} 只证券`
-												: "历史样本证据不足"}
+											{run.unavailableReason ? (
+												<span className="block text-(--color-led-danger)">输入不可用 · {run.unavailableReason}</span>
+											) : run.sample ? (
+												`${run.sample.scopeKey} · ${run.sample.instrumentCount} 只证券`
+											) : (
+												"历史样本证据不足"
+											)}
 											<span className="block font-data">
 												数据版本 <IdentityText value={run.inputIdentity.dataVersionId} />
 											</span>
@@ -596,15 +641,13 @@ export function FactorEvaluationWorkbench({
 							</tbody>
 						</table>
 					</div>
-					{detailQuery.data && activeMetrics ? (
+					{detail && activeMetrics ? (
 						<>
-							<FactorSeriesCharts factorId={factorId} detail={detailQuery.data} sourceNote={RUN_SOURCE_NOTE} />
+							<FactorSeriesCharts key={activeRunId} factorId={factorId} detail={detail} sourceNote={RUN_SOURCE_NOTE} />
 							<div className="min-w-0 overflow-x-auto" data-info-level="l3" data-info-unit="factor-run-summary">
 								<p className="text-xs text-(--color-foreground-secondary)">
 									Rank IC 有效交易日 {activeMetrics.icDays}
-									{detailQuery.data.sample && detailQuery.data.holdingPeriod > 1
-										? " · 持有期可能重叠，展示描述性统计。"
-										: ""}
+									{detail.sample && detail.holdingPeriod > 1 ? " · 持有期可能重叠，展示描述性统计。" : ""}
 								</p>
 								<table className="w-full min-w-2xl border-collapse text-xs" data-testid="factor-run-ic-summary">
 									<caption className="sr-only">已保存运行的 IC 汇总（保存时计算，读取不重算）</caption>
@@ -640,11 +683,11 @@ export function FactorEvaluationWorkbench({
 								{formatApiError(detailQuery.error)}
 							</p>
 						</div>
-					) : (
+					) : activeRunId ? (
 						<LoadingSkeleton variant="chart" />
-					)}
-					{compareIds.length >= 2 ? (
-						<FactorRunCompareSection factorId={factorId} runs={runs} selectedIds={compareIds} />
+					) : null}
+					{selectedCompareIds.length >= 2 ? (
+						<FactorRunCompareSection key={selectedCompareIds.join("|")} factorId={factorId} selected={selectedRuns} />
 					) : (
 						<p className="text-xs text-(--color-foreground-tertiary)">
 							勾选两个以上运行进入比较（口径核对后叠加或分开解释）。

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { ApiError } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { createBacktestRun, fetchBacktestHistoricalCoverage } from "@/features/backtest";
 import { useStrategies, useStrategyVersions } from "@/features/strategy";
@@ -34,6 +35,20 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 	const [storageError, setStorageError] = useState("");
 	const submit = useMutation({
 		mutationFn: createBacktestRun,
+		onError: (error, input) => {
+			if (!(error instanceof ApiError) || error.errorCode !== "BACKTEST_INPUT_REFUSED") return;
+			try {
+				const receipt = new URLSearchParams(sessionStorage.getItem(storageKey) ?? "");
+				if (receipt.get("key") === input.idempotencyKey) {
+					receipt.delete("key");
+					receipt.delete("pinnedVersion");
+					persist(receipt);
+				}
+			} catch {
+				setStorageError("无法更新本次提交记录，请恢复浏览器存储后重试。");
+			}
+			void queryClient.invalidateQueries({ queryKey: ["backtests", "historical-coverage"] });
+		},
 		onSuccess: (result, input) => {
 			try {
 				const receipt = new URLSearchParams(sessionStorage.getItem(storageKey) ?? "");
@@ -73,23 +88,33 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 	const key = saved.get("fingerprint") === fingerprint ? saved.get("key") : null;
 	// Requests with a lost receipt must be able to replay their original key.
 	const checkCoverage =
-		historicalReconstruction &&
 		!key &&
 		!runId &&
 		Boolean(strategyId) &&
 		Number.isSafeInteger(strategyVersion) &&
 		strategyVersion > 0 &&
 		(!dataVersionId || /^[a-f0-9]{64}$/u.test(dataVersionId));
-	const coverage = useQuery({
-		queryKey: ["backtests", "historical-coverage", strategyId, strategyVersion, dataVersionId],
-		queryFn: () => fetchBacktestHistoricalCoverage(strategyId, strategyVersion, dataVersionId),
+	const coverageInput = {
+		strategyId,
+		strategyVersion,
+		dataVersionId,
+		historicalReconstruction,
+		allowExperimental,
+		...(startDate && endDate && startDate <= endDate ? { startDate, endDate } : { startDate: "", endDate: "" }),
+	};
+	const coverageQuery = useQuery({
+		queryKey: ["backtests", "historical-coverage", coverageInput],
+		queryFn: () => fetchBacktestHistoricalCoverage(coverageInput),
 		enabled: checkCoverage,
 		retry: false,
 		staleTime: 0,
 	});
-	const coveragePending = checkCoverage && (coverage.isPending || coverage.isFetching);
-	const coverageEnd = checkCoverage && !coveragePending && coverage.isSuccess ? coverage.data.endDate : undefined;
+	const coveragePending = checkCoverage && (coverageQuery.isPending || coverageQuery.isFetching);
+	const coverage = checkCoverage && !coveragePending && coverageQuery.isSuccess ? coverageQuery.data : undefined;
+	const coverageEnd = coverage?.end_date;
 	const endOutsideCoverage = Boolean(coverageEnd && endDate > coverageEnd);
+	const candidateOnly = coverage?.alternatives?.some((item) => item.data_version_id === coverage.data_version_id);
+	const coverageBlocked = !key && (!coverage?.eligible || endOutsideCoverage);
 	const published = (strategies.data ?? []).filter((entry) => entry.lifecycleState === "published");
 	const fieldClass = "mt-1 w-full rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-app) p-2";
 	return (
@@ -101,13 +126,13 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 					submit.isPending ||
 					runId ||
 					startDate > endDate ||
-					coveragePending ||
-					endOutsideCoverage ||
+					coverageBlocked ||
 					!Number.isSafeInteger(strategyVersion) ||
 					strategyVersion <= 0
 				)
 					return;
 				const idempotencyKey = key || crypto.randomUUID();
+				const pinnedVersion = key ? (saved.get("pinnedVersion") ?? dataVersionId) : coverage?.data_version_id;
 				const attempt = new URLSearchParams({
 					strategyId,
 					strategyVersion: String(strategyVersion),
@@ -119,8 +144,11 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 					dataVersionId,
 					fingerprint,
 					key: idempotencyKey,
+					...(pinnedVersion ? { pinnedVersion } : {}),
 				});
-				if (persist(attempt)) submit.mutate({ ...input, idempotencyKey });
+				if (persist(attempt)) {
+					submit.mutate({ ...input, ...(pinnedVersion ? { dataVersionId: pinnedVersion } : {}), idempotencyKey });
+				}
 			}}
 		>
 			<p className="text-xs text-(--color-foreground-secondary)">
@@ -142,12 +170,12 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 						value={historicalReconstruction ? "reconstruction" : "limited"}
 						onChange={(event) => setHistoricalReconstruction(event.target.value === "reconstruction")}
 					>
-						<option value="limited">受限历史研究 · 当前存储读取</option>
+						<option value="limited">受限历史研究 · 规范发布</option>
 						<option value="reconstruction">普通历史重建 · 冻结留存事实</option>
 					</select>
 				</label>
 				<p className="text-xs text-(--color-foreground-secondary)">
-					历史重建按业务和公告日期过滤。要回放受限停牌估值，请选择历史重建并填写该次发布的完整版本 ID。
+					受限历史和普通历史重建均固定规范发布。要回放受限停牌估值，请选择历史重建并填写该次发布的完整版本 ID。
 					严格快照重放需要另外的已认证研究快照，本入口不授予该资格。
 				</p>
 				<label className="block">
@@ -234,20 +262,58 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 						{coveragePending ? <p role="status">正在核对规范数据覆盖范围…</p> : null}
 						{coverageEnd ? (
 							<p>
-								{dataVersionId ? "所选" : "当前"}规范数据覆盖至 {coverageEnd}。
+								{dataVersionId ? "所选" : candidateOnly ? "候选" : "当前"}规范数据覆盖至 {coverageEnd}。
 							</p>
+						) : null}
+						{coverage ? (
+							<>
+								<p className="break-all">
+									范围 {coverage.scope_key ?? "未记录"} · 版本 {coverage.data_version_id}
+								</p>
+								{coverage.start_date ? <p>最早可开始交易日 {coverage.start_date}。</p> : null}
+								{coverage.limitations?.map((limitation) => (
+									<p key={limitation}>{limitation}</p>
+								))}
+								{coverage.reason && (!endOutsideCoverage || Boolean(coverage.missing_datasets?.length)) ? (
+									<p role="alert" className="text-(--color-led-danger)">
+										{coverage.reason}
+									</p>
+								) : null}
+								{coverage.alternatives?.map((option) => (
+									<button
+										key={option.data_version_id}
+										type="button"
+										className="block break-all text-left underline"
+										onClick={() => setDataVersionId(option.data_version_id)}
+									>
+										选择版本 {option.data_version_id}（{option.start_date} 至 {option.end_date}）
+									</button>
+								))}
+							</>
 						) : null}
 						{endOutsideCoverage ? (
 							<p role="alert" className="text-(--color-led-danger)">
 								结束日期不能晚于 {coverageEnd}。
 							</p>
 						) : null}
-						{!coveragePending && coverage.isError ? <p>暂无法核对规范数据覆盖范围。</p> : null}
+						{!coveragePending && coverageQuery.isError ? (
+							<>
+								<p>暂无法核对规范数据覆盖范围。</p>
+								<p role="alert" className="text-(--color-led-danger)">
+									{coverageQuery.error.message}
+								</p>
+								{dataVersionId ? (
+									<button type="button" className="underline" onClick={() => setDataVersionId("")}>
+										查看该范围的当前版本
+									</button>
+								) : null}
+							</>
+						) : null}
 						<button
 							type="button"
 							className="underline disabled:opacity-50"
 							disabled={coveragePending}
-							onClick={() => void coverage.refetch()}
+							onClick={() => void coverageQuery.refetch()}
 						>
 							重新核对覆盖范围
 						</button>
@@ -297,8 +363,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 					disabled={
 						!strategyId ||
 						strategyVersion <= 0 ||
-						coveragePending ||
-						endOutsideCoverage ||
+						coverageBlocked ||
 						(!initialStrategyId && (strategies.isError || strategies.isLoading))
 					}
 				>

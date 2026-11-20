@@ -27,7 +27,34 @@ export function useFactorEvaluationRun(factorId: string, runId: string | null) {
 		queryKey: factorEvaluationRunKeys.detail(factorId, runId ?? "missing"),
 		queryFn: () => fetchFactorEvaluationRun(factorId, runId as string),
 		enabled: Boolean(factorId && runId),
+		staleTime: 0,
+		refetchOnMount: "always",
 	});
+}
+
+/** Each export must read the exact saved runs again, including cached charts. */
+export function useFactorEvaluationExport(factorId: string) {
+	const queryClient = useQueryClient();
+	const { mutateAsync, isPending, error } = useMutation({
+		mutationFn: (runIds: readonly string[]) =>
+			Promise.all(runIds.map((runId) => fetchFactorEvaluationRun(factorId, runId))),
+		onError: (_error, runIds) => {
+			void queryClient.invalidateQueries({ queryKey: factorEvaluationRunKeys.list(factorId) });
+			for (const runId of runIds) {
+				void queryClient.invalidateQueries({ queryKey: factorEvaluationRunKeys.detail(factorId, runId) });
+			}
+		},
+	});
+
+	async function recheck(runIds: readonly string[]) {
+		try {
+			return await mutateAsync(runIds);
+		} catch {
+			return null;
+		}
+	}
+
+	return { recheck, isPending, error };
 }
 
 type CreateVariables = {

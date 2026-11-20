@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -33,8 +33,8 @@ describe("ordinary versioned backtest submission", () => {
 				return HttpResponse.json({
 					data:
 						query.get("data_version_id") === pin
-							? { end_date: "2026-11-18", data_version_id: pin }
-							: { end_date: currentEnd, data_version_id: "a".repeat(64) },
+							? { end_date: "2026-11-18", data_version_id: pin, eligible: true }
+							: { end_date: currentEnd, data_version_id: "a".repeat(64), eligible: true },
 				});
 			}),
 			http.post("/api/v1/backtests/runs", async ({ request }) => {
@@ -48,11 +48,11 @@ describe("ordinary versioned backtest submission", () => {
 		render(<BacktestCreateForm strategyId="seed_stock_selection_rotation" version={1} />, { wrapper });
 		await user.selectOptions(screen.getByLabelText("历史请求用途"), "reconstruction");
 		await screen.findByText("当前规范数据覆盖至 2026-11-19。");
-		await user.type(screen.getByLabelText("开始日期"), "2026-11-15");
+		fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-11-15" } });
 		const end = screen.getByLabelText("结束日期");
 		const submit = screen.getByRole("button", { name: "提交回测" });
-		await user.type(end, "2026-11-20");
-		expect(screen.getByRole("alert")).toHaveTextContent("结束日期不能晚于 2026-11-19");
+		fireEvent.change(end, { target: { value: "2026-11-20" } });
+		expect(await screen.findByRole("alert")).toHaveTextContent("结束日期不能晚于 2026-11-19");
 		expect(submit).toBeDisabled();
 		expect(submissions).toHaveLength(0);
 
@@ -68,16 +68,51 @@ describe("ordinary versioned backtest submission", () => {
 		await screen.findByText("当前规范数据覆盖至 2026-11-20。");
 		expect(submit).toBeEnabled();
 
-		await user.clear(end);
-		await user.type(end, "2026-11-19");
-		await user.type(screen.getByLabelText("规范数据版本（选填）"), pin);
+		fireEvent.change(end, { target: { value: "2026-11-19" } });
+		fireEvent.change(screen.getByLabelText("规范数据版本（选填）"), { target: { value: pin } });
 		await screen.findByText("所选规范数据覆盖至 2026-11-18。");
 		expect(submit).toBeDisabled();
-		await user.clear(end);
-		await user.type(end, "2026-11-18");
+
+		fireEvent.change(end, { target: { value: "2026-11-18" } });
+		await screen.findByText("所选规范数据覆盖至 2026-11-18。");
 		await user.click(submit);
 		await screen.findByRole("link", { name: "查看本次回测" });
 		expect(submissions).toEqual([expect.objectContaining({ end_date: "2026-11-18", data_version_id: pin })]);
+	});
+
+	it("shows missing strategy inputs and allows choosing an eligible equivalent scope", async () => {
+		const user = userEvent.setup();
+		const alternative = "b".repeat(64);
+		server.use(
+			http.get("/api/v1/backtests/historical-coverage", ({ request }) => {
+				const explicit = new URL(request.url).searchParams.get("data_version_id") === alternative;
+				return HttpResponse.json({
+					data: {
+						data_version_id: explicit ? alternative : "a".repeat(64),
+						start_date: "2026-10-01",
+						end_date: "2026-11-19",
+						scope_key: "csi_a_share",
+						eligible: explicit,
+						...(explicit
+							? {}
+							: {
+									reason: "规范数据缺少必需数据表: balance_sheet, income_statement",
+									missing_datasets: ["balance_sheet", "income_statement"],
+									alternatives: [{ data_version_id: alternative, start_date: "2026-10-01", end_date: "2026-11-19" }],
+								}),
+					},
+				});
+			}),
+		);
+		render(<BacktestCreateForm strategyId="seed_stock_selection_rotation" version={1} />, { wrapper });
+		fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-11-09" } });
+		fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-11-19" } });
+		expect(await screen.findByRole("alert")).toHaveTextContent("balance_sheet, income_statement");
+		expect(screen.getByRole("button", { name: "提交回测" })).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: /选择版本/ }));
+		await screen.findByText("所选规范数据覆盖至 2026-11-19。");
+		expect(screen.getByLabelText("规范数据版本（选填）")).toHaveValue(alternative);
+		expect(screen.getByRole("button", { name: "提交回测" })).toBeEnabled();
 	});
 
 	it("recovers the original submission receipt after the current coverage retreats", async () => {
@@ -86,7 +121,7 @@ describe("ordinary versioned backtest submission", () => {
 		let currentEnd = "2026-11-20";
 		server.use(
 			http.get("/api/v1/backtests/historical-coverage", () =>
-				HttpResponse.json({ data: { end_date: currentEnd, data_version_id: "a".repeat(64) } }),
+				HttpResponse.json({ data: { end_date: currentEnd, data_version_id: "a".repeat(64), eligible: true } }),
 			),
 			http.post("/api/v1/backtests/runs", async ({ request }) => {
 				requests.push({ key: request.headers.get("Idempotency-Key"), body: await request.json() });
@@ -100,8 +135,9 @@ describe("ordinary versioned backtest submission", () => {
 		const first = render(<BacktestCreateForm strategyId="seed_stock_selection_rotation" version={1} />, { wrapper });
 		await user.selectOptions(screen.getByLabelText("历史请求用途"), "reconstruction");
 		await screen.findByText("当前规范数据覆盖至 2026-11-20。");
-		await user.type(screen.getByLabelText("开始日期"), "2026-11-15");
-		await user.type(screen.getByLabelText("结束日期"), "2026-11-20");
+		fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-11-15" } });
+		fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-11-20" } });
+		await screen.findByText("当前规范数据覆盖至 2026-11-20。");
 		await user.click(screen.getByRole("button", { name: "提交回测" }));
 		await screen.findByRole("alert");
 		first.unmount();
@@ -113,6 +149,7 @@ describe("ordinary versioned backtest submission", () => {
 		await screen.findByRole("link", { name: "查看本次回测" });
 		expect(requests).toHaveLength(2);
 		expect(requests[0]?.key).toBeTruthy();
+		expect(requests[0]?.body).toMatchObject({ data_version_id: "a".repeat(64) });
 		expect(requests[1]).toEqual(requests[0]);
 	});
 
@@ -120,6 +157,9 @@ describe("ordinary versioned backtest submission", () => {
 		const user = userEvent.setup();
 		const requests: { key: string | null; body: unknown }[] = [];
 		server.use(
+			http.get("/api/v1/backtests/historical-coverage", () =>
+				HttpResponse.json({ data: { end_date: "2025-01-31", data_version_id: "a".repeat(64), eligible: true } }),
+			),
 			http.post("/api/v1/backtests/runs", async ({ request }) => {
 				requests.push({ key: request.headers.get("Idempotency-Key"), body: await request.json() });
 				if (requests.length === 1) return HttpResponse.error();
@@ -132,12 +172,13 @@ describe("ordinary versioned backtest submission", () => {
 		const first = render(<BacktestCreateForm strategyId="seed_etf_industry_rotation" version={3} />, { wrapper });
 		await screen.findByRole("option", { name: "v2 · deprecated" });
 		await user.selectOptions(screen.getByLabelText("策略版本"), "2");
-		await user.type(screen.getByLabelText("开始日期"), "2025-01-02");
-		await user.type(screen.getByLabelText("结束日期"), "2025-01-31");
-		await user.clear(screen.getByLabelText("初始资金（元）"));
-		await user.type(screen.getByLabelText("初始资金（元）"), "250000.50");
-		await user.type(screen.getByLabelText("规范数据版本（选填）"), "a".repeat(64));
+		fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2025-01-02" } });
+		fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2025-01-31" } });
+
+		fireEvent.change(screen.getByLabelText("初始资金（元）"), { target: { value: "250000.50" } });
+		fireEvent.change(screen.getByLabelText("规范数据版本（选填）"), { target: { value: "a".repeat(64) } });
 		await user.click(screen.getByLabelText("允许实验数据"));
+		await screen.findByText("所选规范数据覆盖至 2025-01-31。");
 		await user.click(screen.getByRole("button", { name: "提交回测" }));
 		await screen.findByRole("alert");
 		expect(screen.getByLabelText("初始资金（元）")).toHaveValue(250000.5);
@@ -170,6 +211,7 @@ describe("ordinary versioned backtest submission", () => {
 		expect(screen.getByRole("button", { name: "提交回测" })).toBeDisabled();
 		expect(requests).toHaveLength(2);
 		await user.click(screen.getByRole("button", { name: "开始另一回测" }));
+		await screen.findByText("所选规范数据覆盖至 2025-01-31。");
 		expect(screen.getByRole("button", { name: "提交回测" })).toBeEnabled();
 	});
 });

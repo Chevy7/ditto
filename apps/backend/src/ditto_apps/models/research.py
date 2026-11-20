@@ -703,6 +703,7 @@ class FactorEvaluationRunSummaryResponse(BaseModel):
     n_dates: int
     created_at: datetime
     sample: FactorEvaluationSampleResponse | None = None
+    unavailable_reason: str | None = None
 
 
 class FactorEvaluationRunDetailResponse(BaseModel):

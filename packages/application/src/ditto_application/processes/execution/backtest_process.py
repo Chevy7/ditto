@@ -121,6 +121,9 @@ _ALLOWED_FILL_MODES = frozenset({"partial", "all_or_nothing"})
 type FillMode = Literal["partial", "all_or_nothing"]
 
 
+DEFAULT_KNOWLEDGE_LAG_DAYS = 1
+
+
 @dataclass(frozen=True)
 class BacktestCatalogRequestConfig:
     """
@@ -171,7 +174,7 @@ class BacktestCatalogRequestConfig:
     engine_version: str = "0.1.0"
     random_seed: int = 42
     execution_delay: int = 0
-    knowledge_lag_days: int = 1
+    knowledge_lag_days: int = DEFAULT_KNOWLEDGE_LAG_DAYS
     code_version: str = ""
     data_catalog_identities: tuple[str, ...] = ()
     factor_report_refs: tuple[str, ...] = ()

@@ -39,6 +39,7 @@ from loguru import logger
 
 from ditto_apps.api.errors import (
     APIError,
+    UnprocessableEntityError,
     raise_business_error,
 )
 from ditto_apps.api.mutation_idempotency import mutation_idempotency
@@ -96,8 +97,9 @@ def build_flow_params(
         "allow_experimental_data": command.allow_experimental_data,
         "historical_reconstruction": command.historical_reconstruction,
     }
-    if command.data_version_id is not None:
-        params["data_version_id"] = command.data_version_id
+    data_version_id = result.data_version_id or command.data_version_id
+    if data_version_id is not None:
+        params["data_version_id"] = data_version_id
     if result.strategy_version is not None:
         params["strategy_version"] = result.strategy_version
     if result.cost_config is not None:
@@ -242,6 +244,13 @@ async def trigger_backtest(
     try:
         result = await run_blocking(handler.handle, command)
     except (AppError, ValueError) as exc:
+        if (
+            isinstance(exc, AppError)
+            and exc.details.get("code") == "BACKTEST_INPUT_REFUSED"
+        ):
+            raise UnprocessableEntityError(
+                str(exc), error_code="BACKTEST_INPUT_REFUSED"
+            ) from exc
         raise_business_error(exc)
 
     # 后台提交 flow（不阻塞响应）

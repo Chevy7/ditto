@@ -161,6 +161,7 @@ export type ChartCockpitProps = {
 	readonly nowMs?: number;
 	readonly exportName?: string;
 	readonly hideCsvExport?: boolean;
+	readonly beforeExport?: () => Promise<boolean>;
 };
 
 // Pane 高度用 stretch 因子分配（库原生语义），不用像素 setHeight：内容
@@ -305,6 +306,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		nowMs,
 		exportName,
 		hideCsvExport = false,
+		beforeExport,
 	} = props;
 	const theme = useChartTheme();
 	const hostRef = useRef<HTMLDivElement | null>(null);
@@ -801,6 +803,10 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8;" }), `${exportName ?? chartId}.csv`);
 	}, [series, identity, asOf, nowMs, chartId, exportName]);
 
+	async function exportIfAllowed(exportChart: () => void): Promise<void> {
+		if (!beforeExport || (await beforeExport())) exportChart();
+	}
+
 	// 副图读数芯片与 subValues 同序（subPanes.flatMap(series)），供图例逐条展示。
 	const subPaneChips = subPanes.flatMap((pane) =>
 		pane.series.map((paneSeries) => ({ paneSeries, paneLabel: pane.label })),
@@ -882,7 +888,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 						size="xs"
 						type="button"
 						data-testid={`chart-export-png-${chartId}`}
-						onClick={handleExportPng}
+						onClick={() => void exportIfAllowed(handleExportPng)}
 					>
 						PNG
 					</Button>
@@ -892,7 +898,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 							size="xs"
 							type="button"
 							data-testid={`chart-export-csv-${chartId}`}
-							onClick={handleExportCsv}
+							onClick={() => void exportIfAllowed(handleExportCsv)}
 						>
 							CSV
 						</Button>

@@ -29,6 +29,8 @@ from ditto_application.processes.ingestion.prepare_history import (
     HistoryPreparationRequest,
     PrepareCanonicalHistory,
 )
+from ditto_application.published_history import BacktestPublicationRequest
+from ditto_application.queries.backtest import BacktestHistoricalCoverageQuery
 from ditto_application.settings import ResearchExecutionSettings
 from ditto_backtest.data_feed import (
     FeedInputRequirements,
@@ -874,6 +876,37 @@ def _assert_daily_matches_backtest(builder, canonical, spec, version_id, runtime
     assert daily.bars == runtime.data_feed.get_slice("2014-10-17").bars
 
 
+def _assert_publication_preflight(builder, canonical, metadata, strategy, version_id):
+    spec = strategy.spec
+    query = BacktestHistoricalCoverageQuery(
+        BacktestRuntimeBuilder(
+            strategy_runtime_builder=builder,
+            metadata_service=metadata,
+            canonical_data=canonical,
+        ).qualify_publication,
+    )
+    coverage_request = BacktestPublicationRequest(
+        strategy_id=spec.strategy_id,
+        strategy_version=1,
+        start_date=date(2014, 10, 13),
+        end_date=date(2014, 10, 17),
+    )
+    assert query.read(coverage_request).eligible
+    builder.build_published_runtime.return_value = replace(
+        strategy,
+        spec=replace(spec, required_datasets=("balance_sheet", "income_statement")),
+        compiled_expressions=FactorBridge().compile_and_validate(
+            expressions=("quality_roe",), weights=(1.0,)
+        ),
+    )
+    blocked = query.read(coverage_request)
+    assert not blocked.eligible
+    assert blocked.data_version_id == version_id
+    assert blocked.end_date == date(2014, 10, 24)
+    assert blocked.missing_datasets == ("balance_sheet", "income_statement")
+    builder.build_published_runtime.return_value = strategy
+
+
 @pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize(
@@ -968,6 +1001,9 @@ def test_publication_real_trades_and_restart(
         )
         builder = MagicMock()
         builder.build_published_runtime.return_value = strategy
+        _assert_publication_preflight(
+            builder, canonical, metadata, strategy, version_id
+        )
         # Published identities remain sufficient without mutable source lookup.
         metadata.instrument.get_instrument.side_effect = AssertionError(
             "mutable identity read"
@@ -1037,8 +1073,7 @@ def test_publication_real_trades_and_restart(
             )
             assert runtime.brokerage.get_account().positions
             assert runtime.brokerage.get_account().cash.available < 100_000
-        assert reports[0].fill_log
-        assert reports[1].fill_log
+        assert all(report.fill_log for report in reports)
         trades = [
             [
                 (

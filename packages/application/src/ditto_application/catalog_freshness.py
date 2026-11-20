@@ -414,6 +414,10 @@ def observed_snapshot_ids(
             snapshot
             for snapshot in snapshots.list_snapshots(dataset_id=dataset_id)
             if snapshot.created_at <= knowledge_cutoff
+            and (
+                not snapshot.observations
+                or snapshot.observations[0] <= knowledge_cutoff
+            )
             and snapshot.payload_retained
             and not report_period_gaps_for_snapshot(snapshot.snapshot_id)
             and _overlaps_request_window(snapshot, window)
@@ -423,9 +427,7 @@ def observed_snapshot_ids(
             for snapshot in completed_snapshots(
                 candidates,
                 lifecycle,
-                completed_before=knowledge_cutoff
-                if request_windows is not None
-                else None,
+                completed_before=knowledge_cutoff,
             )
         )
     return tuple(sorted(identities))

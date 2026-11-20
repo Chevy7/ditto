@@ -1,14 +1,60 @@
 """Scope, complete sessions and visibility of daily facts in a bound publication."""
 
+from __future__ import annotations
+
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Literal
 
 import polars as pl
 from ditto_portfolio.accounting.conversions import ShareConversion
 from ditto_portfolio.accounting.dividends import Distribution
+from ditto_strategy.alpha.parameters import CandidateParameter
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from ditto_application.exceptions import AppBuilderError
+
+
+@dataclass(frozen=True, slots=True)
+class BacktestPublicationRequest:
+    """Exact strategy and optional window to qualify without running a backtest."""
+
+    strategy_id: str
+    strategy_version: int
+    data_version_id: str | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    historical_reconstruction: bool = True
+    allow_experimental_data: bool = False
+    candidate_parameters: tuple[CandidateParameter, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Accept an interval or an undated publication lookup."""
+        if (self.start_date is None) != (self.end_date is None) or (
+            self.start_date is not None
+            and self.end_date is not None
+            and self.start_date > self.end_date
+        ):
+            raise AppBuilderError("请填写完整且顺序正确的起止日期。")
+
+
+@dataclass(frozen=True, slots=True)
+class BacktestPublicationCoverage:
+    """Readiness of one registered publication for that request."""
+
+    data_version_id: str
+    scope_key: str
+    start_date: date | None
+    end_date: date
+    reason: str | None = None
+    missing_datasets: tuple[str, ...] = ()
+    limitations: tuple[str, ...] = ()
+    alternatives: tuple[BacktestPublicationCoverage, ...] = ()
+
+    @property
+    def eligible(self) -> bool:
+        """A publication is eligible when every shared input check passed."""
+        return self.reason is None
 
 
 class PreparedSourcePart(BaseModel):

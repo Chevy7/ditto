@@ -26,11 +26,23 @@ _DEFAULT_SLIPPAGE_BPS: float = 1.0
 assert _DEFAULT_COMMISSION_RATE == 0.0003  # noqa: S101, PLR2004
 
 
-class BacktestHistoricalCoverageResponse(BaseModel):
-    """Date limit of the publication selected for historical reconstruction."""
+class BacktestPublicationOption(BaseModel):
+    """One qualified publication for the selected strategy and window."""
 
     data_version_id: str
+    start_date: date | None = None
     end_date: date
+
+
+class BacktestHistoricalCoverageResponse(BacktestPublicationOption):
+    """Qualification and effective interval of the selected research publication."""
+
+    scope_key: str | None = None
+    eligible: bool = False
+    reason: str | None = None
+    missing_datasets: tuple[str, ...] = ()
+    limitations: tuple[str, ...] = ()
+    alternatives: tuple[BacktestPublicationOption, ...] = ()
 
 
 class RunResponse(BaseModel):

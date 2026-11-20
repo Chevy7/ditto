@@ -25,7 +25,7 @@ const stockPreparation = {
 	benchmark: { "000300.SH": 3000001 },
 };
 
-test("ordinary request requires explicit preparation and recovers into a real engine run", async ({
+test("ordinary request requires explicit preparation and recovers a real engine run after a lost receipt", async ({
 	page,
 }) => {
 	const incomplete = await page.request.post(
@@ -47,32 +47,9 @@ test("ordinary request requires explicit preparation and recovers into a real en
 	await form.getByLabel("结束日期").fill("2014-11-07");
 	await form.getByLabel("初始资金（元）").fill("250000");
 	const firstSubmit = form.getByRole("button", { name: "提交回测", exact: true });
-	await expect(firstSubmit).toBeEnabled();
-	await firstSubmit.focus();
-	await page.keyboard.press("Enter");
-	const originalLink = form.getByRole("link", { name: "查看本次回测" });
-	await expect(originalLink).toBeVisible();
-	const originalId = (await originalLink.getAttribute("href"))
-		?.split("/")
-		.at(-1);
-	expect(originalId).toBeTruthy();
-	await originalLink.click();
-	await expect(page.getByTestId("backtest-detail-meta")).toContainText(
-		"failed",
-		{ timeout: 60000 },
-	);
-	await page.reload();
-	await expect(page.getByText(/请求区间 2014-10-13/)).toBeVisible();
-	await expect(
-		page.getByText(/no completed canonical data; prepare data first/).first(),
-	).toBeVisible();
-	const oldResponse = await page.request.get(
-		`${apiOrigin}/api/v1/backtests/runs/${originalId}/request`,
-	);
-	expect(oldResponse.ok()).toBeTruthy();
-	const oldRequest = (await oldResponse.json()).data;
-	expect(oldRequest.input_status).toBe("unrecorded");
-	expect(oldRequest.participation_summary).toBeNull();
+	await expect(firstSubmit).toBeDisabled();
+	await expect(form.getByRole("alert")).toContainText("csi_etf_broad");
+	await expect(form.getByRole("link", { name: "查看本次回测" })).toHaveCount(0);
 	const repair = await page.request.post(
 		`${apiOrigin}/system-fixture/history/repair`,
 	);
@@ -82,13 +59,30 @@ test("ordinary request requires explicit preparation and recovers into a real en
 		{ data: etfPreparation },
 	);
 	expect(prepared.ok(), await prepared.text()).toBeTruthy();
-	const recover = page.getByRole("button", { name: "补证后沿原配置新建运行" });
-	await recover.focus();
+	await form.getByRole("button", { name: "重新核对覆盖范围" }).click();
+	await expect(firstSubmit).toBeEnabled();
+	const runsEndpoint = "**/api/v1/backtests/runs";
+	let originalId: string | undefined;
+	await page.route(runsEndpoint, async (route) => {
+		if (route.request().method() !== "POST") return route.continue();
+		const response = await route.fetch();
+		expect(response.status()).toBe(202);
+		originalId = (await response.json()).data.run_id;
+		await route.abort("failed");
+	});
+	await firstSubmit.focus();
 	await page.keyboard.press("Enter");
-	const next = page.getByRole("link", { name: "打开补证后的新运行" });
-	await expect(next).toBeVisible();
-	const newId = (await next.getAttribute("href"))?.split("/").at(-1);
-	expect(newId).not.toBe(originalId);
+	await expect(form.getByRole("alert")).toBeVisible();
+	expect(originalId).toBeTruthy();
+	await page.unroute(runsEndpoint);
+	await page.reload();
+	await page.getByRole("button", { name: "提交回测", exact: true }).click();
+	await expect(form.getByLabel("初始资金（元）")).toHaveValue("250000");
+	await firstSubmit.focus();
+	await page.keyboard.press("Enter");
+	const next = form.getByRole("link", { name: "查看本次回测" });
+	await expect(next).toHaveAttribute("href", `/research/backtests/${originalId}`);
+	const newId = originalId;
 	await next.click();
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText(
 		"completed",
@@ -102,16 +96,11 @@ test("ordinary request requires explicit preparation and recovers into a real en
 	await page.keyboard.press("Enter");
 	await expect(page.getByText(/输入预检通过/)).toBeVisible();
 	await expect(page.getByText(/请求区间 2014-10-13/)).toBeVisible();
-	const [newRun, newRequest, nav, report, oldAgain] = await Promise.all([
-		page.request.get(`${apiOrigin}/api/v1/backtests/runs/${newId}`),
+	const [newRequest, nav, report] = await Promise.all([
 		page.request.get(`${apiOrigin}/api/v1/backtests/runs/${newId}/request`),
 		page.request.get(`${apiOrigin}/api/v1/backtests/runs/${newId}/nav`),
 		page.request.get(`${apiOrigin}/api/v1/backtests/runs/${newId}/report`),
-		page.request.get(
-			`${apiOrigin}/api/v1/backtests/runs/${originalId}/request`,
-		),
 	]);
-	expect((await newRun.json()).data.parent_run_id).toBe(originalId);
 	const saved = (await newRequest.json()).data;
 	expect(saved).toMatchObject({
 		purpose: "historical_reconstruction",
@@ -181,7 +170,6 @@ test("ordinary request requires explicit preparation and recovers into a real en
 		expect(fill.total_fee).toBe(fill.commission);
 	}
 
-	expect((await oldAgain.json()).data).toEqual(oldRequest);
 	const accessibility = await new AxeBuilder({ page }).analyze();
 	expect(
 		accessibility.violations.filter((v) =>
@@ -241,26 +229,12 @@ test("main-board IPO replay isolates disputed limits and trades after source rep
 			historical_reconstruction: true,
 		},
 	});
-	expect(uncovered.status(), await uncovered.text()).toBe(202);
-	const uncoveredId = (await uncovered.json()).data.run_id;
-	await page.goto(`${webOrigin}/research/backtests/${uncoveredId}`);
-	await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", {
-		timeout: 60000,
-	});
-	await expect(
-		page.getByText(/本次规范数据覆盖至 2026-10-16/).first(),
-	).toBeVisible();
-	const coverageResponse = await page.request.get(
-		`${apiOrigin}/api/v1/backtests/runs/${uncoveredId}/request`,
-	);
-	expect(coverageResponse.ok()).toBe(true);
-	expect((await coverageResponse.json()).data).toMatchObject({
-		data_version_id: firstVersion,
-		input_status: "blocked",
-		end_date: "2026-10-19",
+	expect(uncovered.status(), await uncovered.text()).toBe(422);
+	expect(await uncovered.json()).toMatchObject({
+		error_code: "BACKTEST_INPUT_REFUSED",
+		detail: expect.stringContaining("本次规范数据覆盖至 2026-10-16"),
 	});
 	const originalId = await submit(false);
-	expect(originalId).not.toBe(uncoveredId);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText(
 		"completed",
 		{ timeout: 60000 },

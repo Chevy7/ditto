@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { ChartCockpit } from "@/components/chart";
 import { IdentityText } from "@/components/ui/identity-text";
 import type { FactorEvaluationRunDetail } from "../api/factor-evaluation-runs";
+import { useFactorEvaluationExport } from "../hooks/use-factor-evaluation-runs";
 import { downloadTextBlob } from "../lib/download";
 import { toFactorRunSeriesCsv } from "../lib/factor-run-comparison-csv";
 import { heatmapBucket, icSeries, monthlyIcRows, quantileSeries } from "../lib/factor-series-mapping";
@@ -18,6 +19,14 @@ export function FactorSeriesCharts({
 	readonly sourceNote: string;
 }) {
 	const { series, sample } = detail;
+	const { recheck, isPending, error } = useFactorEvaluationExport(factorId);
+	const beforeExport = async () => (await recheck([detail.runId])) !== null;
+
+	async function exportSeries(): Promise<void> {
+		const fresh = (await recheck([detail.runId]))?.[0];
+		if (fresh) downloadTextBlob(toFactorRunSeriesCsv(fresh), `factor-evaluation-series-${factorId}.csv`);
+	}
+
 	const gross = series.grossForwardReturns;
 	const labelEnds = gross ? `${gross.labelEndDates[0]} → ${gross.labelEndDates.at(-1)}` : "未知";
 	const period = `${detail.periodStart} → ${detail.periodEnd}`;
@@ -79,11 +88,7 @@ export function FactorSeriesCharts({
 							<p>{detail.inputIdentity.dataLimitations.join("；")}</p>
 							{detail.universe !== sample.scopeKey && <p>人工备注：{detail.universe}</p>}
 						</details>
-						<button
-							type="button"
-							className="underline"
-							onClick={() => downloadTextBlob(toFactorRunSeriesCsv(detail), `factor-evaluation-series-${factorId}.csv`)}
-						>
+						<button type="button" className="underline" disabled={isPending} onClick={() => void exportSeries()}>
 							导出评价明细 CSV
 						</button>
 					</>
@@ -93,6 +98,11 @@ export function FactorSeriesCharts({
 						{detail.catalogSnapshotId} · {detail.universe} · {detail.costBps} bps。 下方分位图保留历史复利值供审计。
 					</p>
 				)}
+				{error ? (
+					<p role="alert" className="text-(--color-led-danger)">
+						{error.message}
+					</p>
+				) : null}
 			</div>
 			<div data-testid={`factor-ic-chart-${factorId}`}>
 				<ChartCockpit
@@ -103,6 +113,7 @@ export function FactorSeriesCharts({
 					series={icSpecs}
 					identity={identity}
 					hideCsvExport={Boolean(gross)}
+					beforeExport={beforeExport}
 					exportName={`factor-ic-${factorId}`}
 				/>
 			</div>
@@ -118,6 +129,7 @@ export function FactorSeriesCharts({
 					series={quantileSpecs}
 					identity={identity}
 					hideCsvExport={Boolean(gross)}
+					beforeExport={beforeExport}
 					exportName={`factor-quantile-${factorId}`}
 				/>
 			</div>

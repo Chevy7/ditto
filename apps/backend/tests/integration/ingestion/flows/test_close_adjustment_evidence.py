@@ -382,6 +382,8 @@ def test_original_day_retains_first_conflict_and_late_recovery(
         ("latest_close", True),
         ("missing", False),
         ("full_suspension", True),
+        ("adjusted_during_suspension", False),
+        ("unproved_suspension_basis", False),
         ("intraday_suspension", False),
         ("late_suspension", False),
         ("calendar_gap", False),
@@ -405,16 +407,14 @@ def test_previous_close_requires_evidence_for_skipped_sessions(
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     try:
         sources = Sources(tmp_path, SQLiteClient(pool))
-        anchor = (
-            10.0 if prior_session in {"full_suspension", "late_suspension"} else 20.0
-        )
+        anchor = 10.0 if "suspension" in prior_session else 20.0
         factor_day = thursday if prior_session == "factor_gap" else friday
-        sources.snapshot(
-            "adj_factor",
-            "adj_factor",
-            [(ticker, factor_day, anchor - 1), (ticker, target, anchor)],
-            now,
-        )
+        factor_rows = [(ticker, factor_day, anchor - 1), (ticker, target, anchor)]
+        if prior_session == "full_suspension":
+            factor_rows.insert(0, (ticker, thursday, anchor - 1))
+        if prior_session == "adjusted_during_suspension":
+            factor_rows.insert(0, (ticker, thursday, anchor - 2))
+        sources.snapshot("adj_factor", "adj_factor", factor_rows, now)
         price_rows = [(ticker, thursday, 10.0)]
         if prior_session in {"latest_close", "empty_calendar_revision", "factor_gap"}:
             price_rows.append((ticker, friday, 20.0))
@@ -466,6 +466,18 @@ def test_previous_close_requires_evidence_for_skipped_sessions(
         assert result["conflicts"] == 0
         assert result["comparable"] == int(comparable)
         assert result["status"] == ("consistent" if comparable else "partial")
+        if comparable or prior_session == "factor_gap":
+            assert result["previous_closes"] == [
+                {
+                    "ticker": ticker,
+                    "trade_date": (
+                        thursday if prior_session == "full_suspension" else friday
+                    ).isoformat(),
+                    "close": anchor,
+                }
+            ]
+        else:
+            assert not result["previous_closes"]
         if not comparable:
             reasons = {
                 finding["reason"]

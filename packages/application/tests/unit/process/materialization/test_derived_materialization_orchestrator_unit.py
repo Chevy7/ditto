@@ -1864,7 +1864,11 @@ def _canonical_materializer(
             "instrument_id", "trade_date"
         ).with_columns(pl.Series("adj_factor", adjustment))
     identity = publish_market_inputs(canonical, datasets, membership=membership)
-    reader = DerivedArtifactReader(catalog_service=catalog, artifact_root=tmp_path)
+    reader = DerivedArtifactReader(
+        catalog_service=catalog,
+        artifact_root=tmp_path,
+        check_input_version=canonical.bind,
+    )
     writer = ArtifactPersistenceService(tmp_path)
     service = DerivedMaterializationOrchestrator(
         orchestrator_module.MaterializationRuntimePorts(
@@ -2546,22 +2550,36 @@ def test_extending_qfq_window_reprices_retained_factor_values(sqlite_client, tmp
 
 
 @pytest.mark.parametrize(
-    ("retained_day", "completed"), [(date(2026, 3, 10), 0), (date(2026, 3, 11), 1)]
+    ("days", "values", "candidates", "valid"),
+    [
+        ([10], [1.0], 0, 0),
+        ([10, 11], [1.0, None], 1, 0),
+        ([11, 11], [float("inf"), float("nan")], 2, 0),
+        ([11, 11], [None, 1.0], 2, 1),
+    ],
 )
 def test_close_counts_exact_day_and_reuses_fixed_success(
-    tmp_path, sqlite_client, retained_day, completed
+    tmp_path, sqlite_client, days, values, candidates, valid
 ):
     spec = replace(_spec(MaterializationProfile.SERIES), universe_id="csi_a_share")
     catalog = _catalog_service(sqlite_client, tmp_path)
     _seed_spec(catalog, spec)
     records = MagicMock(wraps=catalog)
     run = MagicMock()
+    run.run_id = "retained-run"
     run.source_snapshot_id = "canonical:" + "a" * 64
     run.request_start = "2026-03-10"
     run.request_end = "2026-03-11"
     records.list_successful_runs.return_value = (run,)
-    reader = MagicMock()
-    reader.read_run_frame.return_value = pl.DataFrame({"trade_date": [retained_day]})
+    reader = MagicMock(spec=DerivedArtifactReader)
+    reader.read_run_manifest.return_value = {"data_version_id": "a" * 64}
+    reader.read_run_frame.return_value = pl.DataFrame(
+        {
+            "trade_date": [date(2026, 3, day) for day in days],
+            "instrument_id": range(1, len(days) + 1),
+            "value": values,
+        }
+    )
     materializer = DerivedMaterializationOrchestrator(
         orchestrator_module.MaterializationRuntimePorts(
             catalog_service=records,
@@ -2576,6 +2594,47 @@ def test_close_counts_exact_day_and_reuses_fixed_success(
         "data_version_id": "a" * 64,
         "scope_key": "csi_a_share",
     }
-    assert materializer.materialize_close_session(**arguments) == (1, completed)
-    assert materializer.materialize_close_session(**arguments) == (1, completed)
+    (output,) = materializer.materialize_close_session(**arguments)
+    assert (output.candidate_count, output.valid_value_count) == (candidates, valid)
+    assert output.run_id == "retained-run"
+    assert materializer.materialize_close_session(**arguments) == (output,)
     records.save_run.assert_not_called()
+
+
+def test_close_materializes_and_reopens_the_exact_publication(sqlite_client, tmp_path):
+    service, reader, _, _, _, request, _ = _canonical_materializer(
+        sqlite_client, tmp_path, "market.close"
+    )
+    assert request.source_snapshot_id is not None
+    version_id = request.source_snapshot_id.removeprefix("canonical:")
+    (output,) = service.materialize_close_session(
+        trade_date="2026-01-07", data_version_id=version_id, scope_key="equities"
+    )
+    assert (output.candidate_count, output.valid_value_count) == (1, 1)
+    assert output.run_id is not None
+    published = reader.read_publication(output.derived_id, output.version)
+    assert published.run_id == output.run_id
+    assert published.manifest["data_version_id"] == version_id
+    assert published.frame["value"].to_list() == [20.0]
+
+
+def test_close_counts_candidates_when_target_day_fails_quality(sqlite_client, tmp_path):
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1, 1],
+            "trade_date": [date(2026, 1, 6), date(2026, 1, 7)],
+            "close": [10.0, None],
+        }
+    )
+    service, _, _, catalog, _, request, _ = _canonical_materializer(
+        sqlite_client, tmp_path, "market.close", frame=frame
+    )
+    assert request.source_snapshot_id is not None
+    (output,) = service.materialize_close_session(
+        trade_date="2026-01-07",
+        data_version_id=request.source_snapshot_id.removeprefix("canonical:"),
+        scope_key="equities",
+    )
+    assert (output.candidate_count, output.valid_value_count) == (1, 0)
+    assert output.run_id is None
+    assert not catalog.list_successful_runs(output.derived_id, output.version)

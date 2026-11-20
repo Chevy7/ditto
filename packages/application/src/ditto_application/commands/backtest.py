@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from typing import cast
@@ -34,7 +35,7 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
 
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.contracts import CostConfig
-from ditto_application.exceptions import AppCommandError
+from ditto_application.exceptions import AppBuilderError, AppCommandError
 from ditto_application.mutation_idempotency import (
     MutationIdempotency,
     canonical_request_hash,
@@ -45,6 +46,10 @@ from ditto_application.mutation_idempotency import (
 )
 from ditto_application.processes.execution.factor_bridge import FactorBridge
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
+from ditto_application.published_history import (
+    BacktestPublicationCoverage,
+    BacktestPublicationRequest,
+)
 from ditto_application.strategy_spec_deserialization import deserialize_strategy_spec
 
 __all__ = [
@@ -104,6 +109,7 @@ class BacktestRunResult:
     strategy_version: int | None = None
     candidate_parameters: tuple[CandidateParameter, ...] = ()
     cost_config: CostConfig | None = None
+    data_version_id: str | None = None
 
 
 class BacktestRunHandler:
@@ -124,7 +130,12 @@ class BacktestRunHandler:
         catalog_service: StrategyCatalogReader,
         run_service: RunLifecycleService,
         factor_bridge: FactorBridge,
+        qualify_publication: Callable[
+            [BacktestPublicationRequest], BacktestPublicationCoverage
+        ]
+        | None = None,
     ) -> None:
+        self._qualify_publication = qualify_publication
         self._catalog_service = catalog_service
         self._run_service = run_service
         self._factor_bridge = factor_bridge
@@ -182,6 +193,10 @@ class BacktestRunHandler:
         except StrategySpecError as exc:
             raise AppCommandError(str(exc), details=exc.details) from exc
 
+        data_version_id = self._qualify_new_submission(
+            command, spec_record.version, candidate_parameters
+        )
+
         # 5. Persist only typed candidate/effective values and immutable identities.
         config_data: dict[str, object] = {
             "start_date": command.start_date,
@@ -199,8 +214,8 @@ class BacktestRunHandler:
             "historical_reconstruction": command.historical_reconstruction,
             "universe": legacy_spec.universe,
         }
-        if command.data_version_id is not None:
-            config_data["data_version_id"] = command.data_version_id
+        if data_version_id is not None:
+            config_data["data_version_id"] = data_version_id
         if command.cost_config is not None:
             config_data["cost_config"] = {
                 "commission_rate": command.cost_config.commission_rate,
@@ -244,7 +259,40 @@ class BacktestRunHandler:
             strategy_version=spec_record.version,
             candidate_parameters=candidate_parameters,
             cost_config=command.cost_config,
+            data_version_id=data_version_id,
         )
+
+    def _qualify_new_submission(
+        self,
+        command: BacktestRunCommand,
+        strategy_version: int,
+        candidate_parameters: tuple[CandidateParameter, ...],
+    ) -> str | None:
+        if self._qualify_publication is None:
+            return command.data_version_id
+        try:
+            coverage = self._qualify_publication(
+                BacktestPublicationRequest(
+                    strategy_id=command.strategy_id,
+                    strategy_version=strategy_version,
+                    data_version_id=command.data_version_id,
+                    start_date=date.fromisoformat(command.start_date),
+                    end_date=date.fromisoformat(command.end_date),
+                    historical_reconstruction=command.historical_reconstruction,
+                    allow_experimental_data=command.allow_experimental_data,
+                    candidate_parameters=candidate_parameters,
+                )
+            )
+        except (AppBuilderError, ValueError) as exc:
+            raise AppCommandError(
+                str(exc), details={"code": "BACKTEST_INPUT_REFUSED"}
+            ) from exc
+        if not coverage.eligible:
+            raise AppCommandError(
+                coverage.reason or "规范数据不满足本次回测资格。",
+                details={"code": "BACKTEST_INPUT_REFUSED"},
+            )
+        return coverage.data_version_id
 
     def _existing_submission(
         self, command: BacktestRunCommand, run_id: str
@@ -290,6 +338,7 @@ class BacktestRunHandler:
             status=record.status,
             strategy_version=version,
             cost_config=command.cost_config,
+            data_version_id=requested_data_version(config.get("data_version_id")),
         )
 
     def _resolve_exact_published_record(

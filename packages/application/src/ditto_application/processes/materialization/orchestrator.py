@@ -23,7 +23,6 @@ from ditto_data.lineage.contracts import (
 )
 from ditto_features.compile_cache import SQLiteCompileCache
 from ditto_features.derived_types import DerivedSpec, MaterializationProfile
-from ditto_features.errors import DerivedIntegrityError
 from ditto_features.expression import CompiledDerivedExpression
 from ditto_features.materialization import (
     DerivedExecutionPlan,
@@ -94,6 +93,17 @@ class _RunIdentity(NamedTuple):
 
     run_id: str
     started_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class CloseFactorOutput:
+    """Retained target-session rows and finite values for one registered factor."""
+
+    derived_id: str
+    version: int
+    run_id: str | None = None
+    candidate_count: int | None = None
+    valid_value_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -562,19 +572,14 @@ class DerivedMaterializationOrchestrator:
 
     def materialize_close_session(
         self, *, trade_date: str, data_version_id: str, scope_key: str
-    ) -> tuple[int, int]:
-        """Count retained target-day outputs for registered durable specifications."""
-        specs = tuple(
-            record
-            for record in self._catalog_service.list_specs(durable_only=True)
-            if hydrate_spec(record).universe_id == scope_key
-        )
-        completed = 0
-        for record in specs:
+    ) -> tuple[CloseFactorOutput, ...]:
+        """Qualify registered factors by verified finite target-session values."""
+        outputs: list[CloseFactorOutput] = []
+        for record in self._catalog_service.list_specs(durable_only=True):
+            if hydrate_spec(record).universe_id != scope_key:
+                continue
             try:
-                completed += self._close_spec_has_output(
-                    record, trade_date, data_version_id
-                )
+                output = self._close_spec_output(record, trade_date, data_version_id)
             except Exception as error:
                 logger.error(
                     "Close factor unavailable",
@@ -584,65 +589,85 @@ class DerivedMaterializationOrchestrator:
                     version=record.version,
                     error_type=type(error).__name__,
                 )
-        return len(specs), completed
+                output = CloseFactorOutput(record.derived_id, record.version)
+            outputs.append(output)
+        return tuple(outputs)
 
-    def _close_spec_has_output(
+    def _close_spec_output(
         self, record: DerivedSpecRecord, trade_date: str, data_version_id: str
-    ) -> bool:
+    ) -> CloseFactorOutput:
         reader = self._artifact_reader
         if reader is None:
             raise AppProcessError(
                 "close materialization requires retained artifact readback"
             )
-        source = f"canonical:{data_version_id}"
-        matching = tuple(
-            run
-            for run in self._catalog_service.list_successful_runs(
-                record.derived_id, record.version
-            )
-            if run.source_snapshot_id == source
-            and run.request_start <= trade_date <= run.request_end
+        runs = self._catalog_service.list_successful_runs(
+            record.derived_id, record.version
         )
-        if matching:
-            return any(
-                self._run_has_close_day(reader, record, run.run_id, trade_date)
-                for run in reversed(matching)
+        for run in reversed(runs):
+            if not run.request_start <= trade_date <= run.request_end:
+                continue
+            output = self._read_close_output(
+                reader, record, run.run_id, trade_date, data_version_id
             )
-        result = self.materialize(
-            DerivedMaterializationRequest(
-                derived_id=record.derived_id,
-                version=record.version,
-                mode=DerivedRunMode.INCREMENTAL,
-                request_start=trade_date,
-                request_end=trade_date,
-                trigger=DerivedRunTrigger.SCHEDULED,
-                source_snapshot_id=source,
+            if output is not None:
+                return output
+        try:
+            result = self.materialize(
+                DerivedMaterializationRequest(
+                    derived_id=record.derived_id,
+                    version=record.version,
+                    mode=DerivedRunMode.INCREMENTAL,
+                    request_start=trade_date,
+                    request_end=trade_date,
+                    trigger=DerivedRunTrigger.SCHEDULED,
+                    source_snapshot_id=f"canonical:{data_version_id}",
+                )
             )
-        )
-        exact = self._catalog_service.get_run(
-            record.derived_id, record.version, result.run_id
-        )
-        if exact is None or exact.source_snapshot_id != source:
-            return False
-        return self._run_has_close_day(reader, record, exact.run_id, trade_date)
+        except AppProcessError as exc:
+            if exc.details.get("reason") != "MATERIALIZATION_DQ_FAILED":
+                raise
+            candidates = exc.details.get("row_count")
+            finite = exc.details.get("computable_value_count")
+            if not isinstance(candidates, int) or not isinstance(finite, int):
+                raise
+            return CloseFactorOutput(
+                record.derived_id,
+                record.version,
+                candidate_count=candidates,
+                valid_value_count=finite,
+            )
+        return self._read_close_output(
+            reader, record, result.run_id, trade_date, data_version_id
+        ) or CloseFactorOutput(record.derived_id, record.version)
 
     @staticmethod
-    def _run_has_close_day(
+    def _read_close_output(
         reader: DerivedArtifactReader,
         record: DerivedSpecRecord,
         run_id: str,
         trade_date: str,
-    ) -> bool:
-        try:
-            retained = reader.read_run_frame(record.derived_id, record.version, run_id)
-        except (DerivedIntegrityError, OSError):
-            return False
+        data_version_id: str,
+    ) -> CloseFactorOutput | None:
+        manifest = reader.read_run_manifest(record.derived_id, record.version, run_id)
+        if manifest is None or manifest.get("data_version_id") != data_version_id:
+            return None
+        reader.assert_manifest_usable(manifest)
+        retained = reader.read_run_frame(record.derived_id, record.version, run_id)
+        reader.assert_manifest_usable(manifest)
         if retained.is_empty():
-            return False
+            return CloseFactorOutput(record.derived_id, record.version, run_id, 0)
         time_key = hydrate_spec(record).effective_time_keys[0]
-        return not retained.filter(
+        target = retained.filter(
             pl.col(time_key).cast(pl.String).str.slice(0, 10) == trade_date
-        ).is_empty()
+        )
+        dtype = target.schema["value"]
+        if not dtype.is_numeric() and dtype != pl.Null:
+            raise AppProcessError("close factor output must contain numeric values")
+        count = target.select(pl.col("value").cast(pl.Float64).is_finite().sum()).item()
+        return CloseFactorOutput(
+            record.derived_id, record.version, run_id, target.height, int(count)
+        )
 
     # ------------------------------------------------------------------
     # Private helpers
@@ -741,7 +766,14 @@ class DerivedMaterializationOrchestrator:
             raise AppProcessError(
                 "minimal DQ failed, refusing to publish: "
                 + f"derived_id={spec.id} v={spec.version} "
-                + f"failed_checks={minimal_dq_record.payload.get('failed_checks')}"
+                + f"failed_checks={minimal_dq_record.payload.get('failed_checks')}",
+                details={
+                    "reason": "MATERIALIZATION_DQ_FAILED",
+                    "row_count": minimal_dq_record.payload["row_count"],
+                    "computable_value_count": minimal_dq_record.payload[
+                        "computable_value_count"
+                    ],
+                },
             )
         self._verify_deterministic_retry(
             spec=spec,

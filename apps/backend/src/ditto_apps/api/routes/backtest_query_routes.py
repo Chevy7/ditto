@@ -23,12 +23,15 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date
 from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppError
 from ditto_application.processes.execution.replay_process import ReplayProcess
+from ditto_application.published_history import BacktestPublicationRequest
 from ditto_application.queries.backtest import (
     BacktestHistoricalCoverageQuery,
     BacktestQueryFacade,
@@ -59,6 +62,7 @@ from ditto_apps.api.errors import NotFoundError, raise_business_error
 from ditto_apps.models.backtest import (
     AuditRecordResponse,
     BacktestHistoricalCoverageResponse,
+    BacktestPublicationOption,
     BacktestReportResponse,
     BacktestRequestResponse,
     BenchmarkNavResponse,
@@ -351,6 +355,14 @@ def to_replay_evidence_summary_response(
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _HistoricalCoverageOptions:
+    start_date: date | None = None
+    end_date: date | None = None
+    historical_reconstruction: bool = True
+    allow_experimental_data: bool = False
+
+
 @router.get(
     "/historical-coverage",
     response_model=APIResponse[BacktestHistoricalCoverageResponse],
@@ -361,20 +373,44 @@ async def get_historical_coverage(
     query: Annotated[BacktestHistoricalCoverageQuery, FromComponent()],
     strategy_id: Annotated[str, Query(min_length=1)],
     strategy_version: Annotated[int, Query(gt=0)],
+    options: Annotated[_HistoricalCoverageOptions, Depends()],
     data_version_id: Annotated[str | None, Query(pattern="^[a-f0-9]{64}$")] = None,
 ) -> APIResponse[BacktestHistoricalCoverageResponse]:
-    """Read the chosen backtest publication's last covered date."""
+    """Qualify an exact publication against the strategy's runtime inputs."""
     try:
-        version, end = await run_blocking(
+        coverage = await run_blocking(
             query.read,
-            strategy_id,
-            strategy_version,
-            data_version_id,
+            BacktestPublicationRequest(
+                strategy_id=strategy_id,
+                strategy_version=strategy_version,
+                data_version_id=data_version_id,
+                start_date=options.start_date,
+                end_date=options.end_date,
+                historical_reconstruction=options.historical_reconstruction,
+                allow_experimental_data=options.allow_experimental_data,
+            ),
         )
-    except AppError as exc:
+    except (AppError, ValueError) as exc:
         raise_business_error(exc)
     return APIResponse(
-        data=BacktestHistoricalCoverageResponse(data_version_id=version, end_date=end)
+        data=BacktestHistoricalCoverageResponse(
+            data_version_id=coverage.data_version_id,
+            start_date=coverage.start_date,
+            end_date=coverage.end_date,
+            scope_key=coverage.scope_key,
+            eligible=coverage.eligible,
+            reason=coverage.reason,
+            missing_datasets=coverage.missing_datasets,
+            limitations=coverage.limitations,
+            alternatives=tuple(
+                BacktestPublicationOption(
+                    data_version_id=item.data_version_id,
+                    start_date=item.start_date,
+                    end_date=item.end_date,
+                )
+                for item in coverage.alternatives
+            ),
+        )
     )
 
 

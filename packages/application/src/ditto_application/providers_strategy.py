@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 from dishka import Provider, Scope, provide
 from ditto_analysis.experiments import ExperimentReaderProtocol
 from ditto_data.catalog import DataCatalogReader
@@ -23,6 +25,7 @@ from ditto_strategy.storage.sqlite.strategy_governance_store import (
     SQLiteStrategyGovernanceStore,
 )
 
+from ditto_application.builders.service_factory import BacktestRuntimeBuilder
 from ditto_application.queries.authoring_preview import AuthoringPreviewFacade
 from ditto_application.queries.backtest import (
     BacktestHistoricalCoverageQuery,
@@ -157,11 +160,12 @@ class AppStrategyQueryProvider(Provider):
     @provide
     def backtest_historical_coverage_query(
         self,
-        strategy_catalog: StrategyCatalogReader,
-        canonical_data: CanonicalDataService,
+        runtime_builder: BacktestRuntimeBuilder,
     ) -> BacktestHistoricalCoverageQuery:
-        """Supply date coverage from the selected publication."""
-        return BacktestHistoricalCoverageQuery(strategy_catalog, canonical_data)
+        """Supply the execution qualification over the exact publication."""
+        return BacktestHistoricalCoverageQuery(
+            partial(runtime_builder.qualify_publication, include_alternatives=True)
+        )
 
     @provide
     def lineage_query_facade(

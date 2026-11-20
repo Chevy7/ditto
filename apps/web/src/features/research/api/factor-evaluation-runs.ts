@@ -83,6 +83,7 @@ export type FactorEvaluationRunSummary = {
 	readonly nDates: number;
 	readonly createdAt: string;
 	readonly sample?: FactorEvaluationSample | null;
+	readonly unavailableReason?: string | null;
 };
 
 export type FactorEvaluationRunCreateRequest = {
@@ -170,6 +171,7 @@ function toSummary(value: RunSummaryDTO): FactorEvaluationRunSummary {
 		nDates: value.n_dates,
 		createdAt: value.created_at,
 		sample: toSample(value),
+		unavailableReason: value.unavailable_reason ?? null,
 	};
 }
 

@@ -1254,12 +1254,20 @@ class FrozenHistoryProvider:
         else:
             self._freeze_source_frames(request)
 
-    def _load_published_frames(self, request: HistoryFreezeRequest) -> None:
-        """Materialize only this request's required canonical datasets."""
+    def validate_published_request(
+        self, request: HistoryFreezeRequest
+    ) -> dict[str, InstrumentId]:
+        """Validate the fixed publication window and inputs before loading."""
         if self._published_scope is None or self._publication is None:
             raise AppBuilderError("canonical scope is not bound")
         scope = self._published_scope
         self.assert_published_through(request.end)
+        missing = self.missing_published_datasets(request)
+        if missing:
+            raise AppBuilderError(
+                "规范数据缺少必需数据表: " + ", ".join(missing),
+                details={"missing_datasets": missing},
+            )
         if (
             self.execution_required_from is not None
             and date.fromisoformat(self.execution_required_from) < scope.execution_start
@@ -1299,6 +1307,61 @@ class FrozenHistoryProvider:
             raise AppBuilderError(
                 "published data does not cover requested identities; prepare data first"
             )
+        return requested
+
+    def missing_published_datasets(
+        self, request: HistoryFreezeRequest
+    ) -> tuple[str, ...]:
+        """Names required by the actual canonical history reader."""
+        if self._publication is None:
+            raise AppBuilderError("canonical scope is not bound")
+        required = (
+            "calendar",
+            *self._published_datasets(request),
+            *(("etf_reference",) if request.asset_class == "etf" else ()),
+        )
+        return tuple(
+            sorted(set(required) - self._publication[1].manifest.datasets.keys())
+        )
+
+    def verify_published_readability(
+        self, request: HistoryFreezeRequest, requested: dict[str, InstrumentId]
+    ) -> None:
+        """Read the exact persisted bytes a dated preflight would consume."""
+        if self._publication is None:
+            raise AppBuilderError("canonical scope is not bound")
+        service, bound = self._publication
+        for dataset, query in self._published_reads(request, requested):
+            service.verify_readable(bound, dataset, query)
+        if request.asset_class == "etf":
+            service.verify_readable(bound, "etf_reference")
+
+    def _published_reads(
+        self, request: HistoryFreezeRequest, requested: dict[str, InstrumentId]
+    ) -> tuple[tuple[str, CanonicalRead], ...]:
+        # Disclosures can precede warmup; execution already contains proved anchors.
+        return tuple(
+            (
+                dataset,
+                CanonicalRead(
+                    start=(
+                        None
+                        if dataset in {*_FINANCIAL_DATASETS, "industry_mapping"}
+                        else date.fromisoformat(request.start)
+                    ),
+                    end=date.fromisoformat(request.end),
+                    instrument_ids=tuple(int(iid) for iid in requested.values()),
+                ),
+            )
+            for dataset in self._published_datasets(request)
+        )
+
+    def _load_published_frames(self, request: HistoryFreezeRequest) -> None:
+        """Materialize only this request's required canonical datasets."""
+        if self._published_scope is None or self._publication is None:
+            raise AppBuilderError("canonical scope is not bound")
+        scope = self._published_scope
+        requested = self.validate_published_request(request)
         self.members = tuple(request.ticker_ids)
         self.instrument_ids = tuple(int(iid) for iid in request.ticker_ids.values())
         self.late_cash_claims = [
@@ -1319,18 +1382,7 @@ class FrozenHistoryProvider:
             if market_cells > _SPILL_CELL_THRESHOLD
             else service.read
         )
-        for dataset in self._published_datasets(request):
-            # Disclosures can precede warmup; execution already contains proved anchors.
-            first = (
-                None
-                if dataset in {*_FINANCIAL_DATASETS, "industry_mapping"}
-                else date.fromisoformat(request.start)
-            )
-            query = CanonicalRead(
-                start=first,
-                end=date.fromisoformat(request.end),
-                instrument_ids=tuple(int(iid) for iid in requested.values()),
-            )
+        for dataset, query in self._published_reads(request, requested):
             try:
                 self._frames[dataset] = read(bound, dataset, query)
             except ValueError as exc:

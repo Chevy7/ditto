@@ -1,7 +1,7 @@
 """
 Seed StrategySpecs — 内置策略种子定义.
 
-提供 3 个开箱即用的策略模板实例，覆盖 ETF 轮动、ETF 趋势追踪、个股选股场景。
+内置策略覆盖 ETF 轮动、ETF 趋势、个股选股和 A 股价格动量研究。
 每个 spec 均通过 StrategySpec.__post_init__ 严格校验。
 """
 
@@ -170,6 +170,34 @@ _seed_stock_selection_rotation = StrategySpec(
 )
 
 # ---------------------------------------------------------------------------
+# 4. A 股价格动量研究
+# ---------------------------------------------------------------------------
+_seed_stock_price_momentum = StrategySpec(
+    strategy_id="seed_stock_price_momentum",
+    name="A 股价格动量",
+    template="stock_selection",
+    universe="csi_a_share",
+    asset_class="stock",
+    benchmark="000300.SH",
+    scorer=ScorerSpec(method="rank_then_combine"),
+    selector=SelectorSpec(method="top_k", params={"k": 20}),
+    execution=ExecutionSpec(
+        frequency="W",
+        method="calendar",
+        cost_model=CostModelSpec(commission_rate=0.001, slippage_bps=10.0),
+    ),
+    constraints=(
+        ConstraintSpec(type="max_weight_per_instrument", params={"max_weight": 0.10}),
+        ConstraintSpec(type="max_turnover", params={"max_turnover": 0.30}),
+    ),
+    params={"lookback": 21, "allocation_method": "equal_weight"},
+    tags=("seed", "stock", "price", "momentum", "research"),
+    signal_expressions=("momentum_1m",),
+    signal_weights=(1.0,),
+    required_datasets=("stock_daily", "adj_factor"),
+)
+
+# ---------------------------------------------------------------------------
 # 公开注册表
 # ---------------------------------------------------------------------------
 SEED_STRATEGY_SPECS: dict[str, StrategySpec] = {
@@ -178,5 +206,6 @@ SEED_STRATEGY_SPECS: dict[str, StrategySpec] = {
         _seed_etf_industry_rotation,
         _seed_etf_trend_swing,
         _seed_stock_selection_rotation,
+        _seed_stock_price_momentum,
     )
 }

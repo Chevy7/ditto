@@ -38,6 +38,7 @@ from ditto_features.evaluation.run_records import (
     MonthlyIcObservation,
     QuantileNavPath,
 )
+from fastapi import Response
 
 pytestmark = pytest.mark.asyncio
 
@@ -161,7 +162,7 @@ async def test_list_projects_summaries() -> None:
     query.list_recent.return_value = (to_factor_evaluation_run_summary(_record()),)
     route = cast(_ListRoute, _unwrap(routes.list_factor_evaluation_runs))
 
-    result = await route(FACTOR_ID, query, limit=5)
+    result = await route(FACTOR_ID, Response(), query, limit=5)
 
     query.list_recent.assert_called_once_with(FACTOR_ID, limit=5)
     assert len(result.data) == 1
@@ -175,7 +176,7 @@ async def test_detail_returns_series_and_summary_as_stored() -> None:
     query.get.return_value = to_factor_evaluation_run_detail(record)
     route = cast(_DetailRoute, _unwrap(routes.get_factor_evaluation_run))
 
-    result = await route(FACTOR_ID, record.run_id, query)
+    result = await route(FACTOR_ID, Response(), record.run_id, query)
 
     assert result.data.run_id == record.run_id
     assert result.data.ic_summary.icir == pytest.approx(0.24)
@@ -193,4 +194,6 @@ async def test_detail_maps_not_found() -> None:
     )
     route = cast(_DetailRoute, _unwrap(routes.get_factor_evaluation_run))
     with pytest.raises(NotFoundError):
-        await route(FACTOR_ID, "factor-evaluation:sha256:" + "0" * 64, query)
+        await route(
+            FACTOR_ID, Response(), "factor-evaluation:sha256:" + "0" * 64, query
+        )
