@@ -36,5 +36,6 @@ export async function fetchCloseReadiness(day: string) {
 		lastRelease: report.last_available_release,
 		margin: report.margin,
 		mail: report.mail,
+		deadlines: report.deadlines,
 	};
 }

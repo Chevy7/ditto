@@ -46,7 +46,9 @@ def test_wide_request_only_attests_actual_target_rows(
     payload = payloads.retain_payload(
         dataset_id=dataset,
         source=source,
-        payload=pl.DataFrame({"trade_date": [row_day], "close": [50.0]}),
+        payload=pl.DataFrame(
+            {"trade_date": [row_day], "source_ticker": ["600000.SH"], "close": [50.0]}
+        ),
     )
     snapshot = ProviderSnapshot.create(
         ProviderSnapshotDraft(

@@ -37,7 +37,11 @@ class AdvanceAShareHistory:
         self._prepare = prepare
 
     def run(
-        self, trade_date: str, coordinator: IngestionCoordinatorLike | None = None
+        self,
+        trade_date: str,
+        coordinator: IngestionCoordinatorLike | None = None,
+        *,
+        include_fundamentals: bool | None = None,
     ) -> str | None:
         """Return an exact version only after the requested session is published."""
         day = date.fromisoformat(trade_date)
@@ -62,10 +66,12 @@ class AdvanceAShareHistory:
 
         start = (scope.end + timedelta(days=1)).isoformat()
         sessions = tuple(self._metadata.list_trading_days(start, trade_date))
-        fundamentals = {
-            "income_statement",
-            "balance_sheet",
-        } <= previous.manifest.datasets.keys()
+        fundamentals = include_fundamentals
+        if fundamentals is None:
+            fundamentals = {
+                "income_statement",
+                "balance_sheet",
+            } <= previous.manifest.datasets.keys()
         if coordinator is not None:
             self._collect_inputs(coordinator, trade_date, scope, sessions, fundamentals)
 

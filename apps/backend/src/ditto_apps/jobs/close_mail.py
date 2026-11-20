@@ -67,9 +67,15 @@ def notify_close_session(
         checked_at=now,
         status="pending_confirmation",
         reason="SMTP_HANDOFF_UNCONFIRMED",
+        gaps=gaps,
     )
-    atomic_bytes_write(receipt.model_dump_json().encode(), path)
-    outcome = EmailSender(settings).send_with_receipt(rendered, message_id=message_id)
+    outcome = EmailSender(settings).send_with_receipt(
+        rendered,
+        message_id=message_id,
+        before_submit=lambda: atomic_bytes_write(
+            receipt.model_dump_json().encode(), path
+        ),
+    )
     receipt = receipt.model_copy(
         update={"status": outcome.status, "reason": outcome.reason}
     )

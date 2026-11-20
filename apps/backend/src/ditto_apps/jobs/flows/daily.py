@@ -17,7 +17,7 @@ Flow 功能：
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from itertools import chain
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -37,6 +37,7 @@ from ditto_application.processes.ingestion.result_handler import (
 from ditto_platform.foundation import logger
 from prefect import flow, task
 from prefect.futures import PrefectFuture
+from prefect.runtime import flow_run
 
 from ditto_apps.jobs.close_session import close_publication_enabled, run_close_session
 from ditto_apps.jobs.tasks import (
@@ -213,7 +214,18 @@ def _daily_ingestion_scope(
 def run_check_trading_day(trade_date: str) -> bool:
     """执行交易日判断业务，供 Prefect task 与同步 CLI 共用。"""
     with create_ingestion_bundle() as bundle:
-        return bundle.metadata_facade.is_trading_day(trade_date)
+        if not close_publication_enabled():
+            return bundle.metadata_facade.is_trading_day(trade_date)
+        calendar = bundle.metadata_facade
+        status = calendar.calendar_status(trade_date)
+        if status == "missing":
+            bundle.coordinator.ingest_date("calendar", trade_date, force=True)
+            status = calendar.calendar_status(trade_date)
+        if status == "missing":
+            raise ValueError(
+                f"close ingestion requires calendar evidence for {trade_date}"
+            )
+        return status == "open"
 
 
 @task(name="check_trading_day")
@@ -593,14 +605,36 @@ def _record_close_publication(
     trade_date: str,
     fail_on_business_failure: bool,
 ) -> dict[str, object]:
+    summary = cast(dict[str, object], result["summary"])
+    logger.info(
+        "Daily ingestion business outcome",
+        event="daily_ingestion_outcome",
+        flow_run_id=flow_run.id,
+        trade_date=trade_date,
+        ended_at=datetime.now(UTC).isoformat(),
+        failed_count=summary.get("failed_count"),
+        success_count=summary.get("success_count"),
+        skipped_count=summary.get("skipped_count"),
+    )
     if (
         source == "tushare"
         and required_datasets is None
         and close_publication_enabled()
     ):
-        result["close_publication"] = run_close_session(
-            date.fromisoformat(trade_date)
-        ).model_dump(mode="json")
+        try:
+            receipt = run_close_session(date.fromisoformat(trade_date))
+            result["close_publication"] = receipt.model_dump(mode="json")
+        except Exception as error:
+            logger.error(
+                "Close publication wakeup failed",
+                event="close_publication_wakeup_failed",
+                trade_date=trade_date,
+                error_type=type(error).__name__,
+            )
+            result["close_publication"] = {
+                "status": "blocked",
+                "reason": "WAKEUP_FAILED",
+            }
     _raise_on_business_failure(
         result, fail_on_business_failure=fail_on_business_failure
     )

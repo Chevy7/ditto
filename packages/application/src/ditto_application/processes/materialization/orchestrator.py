@@ -55,6 +55,7 @@ from ditto_features.services.spec_registration import (
     FactorSpecRegistration,
     register_governed_factor,
 )
+from ditto_platform.foundation import logger
 
 from ditto_application.config import now_iso
 from ditto_application.exceptions import AppProcessError
@@ -557,6 +558,79 @@ class DerivedMaterializationOrchestrator:
             for spec_record in specs
             if scope_key is None or hydrate_spec(spec_record).universe_id == scope_key
         )
+
+    def materialize_close_session(
+        self, *, trade_date: str, data_version_id: str, scope_key: str
+    ) -> tuple[int, int]:
+        """Count retained target-day outputs for registered durable specifications."""
+        specs = tuple(
+            record
+            for record in self._catalog_service.list_specs(durable_only=True)
+            if hydrate_spec(record).universe_id == scope_key
+        )
+        completed = 0
+        for record in specs:
+            try:
+                completed += self._close_spec_has_output(
+                    record, trade_date, data_version_id
+                )
+            except Exception as error:
+                logger.error(
+                    "Close factor unavailable",
+                    event="close_factor_unavailable",
+                    trade_date=trade_date,
+                    derived_id=record.derived_id,
+                    version=record.version,
+                    error_type=type(error).__name__,
+                )
+        return len(specs), completed
+
+    def _close_spec_has_output(
+        self, record: DerivedSpecRecord, trade_date: str, data_version_id: str
+    ) -> bool:
+        reader = self._artifact_reader
+        if reader is None:
+            raise AppProcessError(
+                "close materialization requires retained artifact readback"
+            )
+        source = f"canonical:{data_version_id}"
+        exact = next(
+            (
+                run
+                for run in self._catalog_service.list_successful_runs(
+                    record.derived_id, record.version
+                )
+                if run.source_snapshot_id == source
+                and run.request_start <= trade_date <= run.request_end
+            ),
+            None,
+        )
+        if exact is None:
+            result = self.materialize(
+                DerivedMaterializationRequest(
+                    derived_id=record.derived_id,
+                    version=record.version,
+                    mode=DerivedRunMode.INCREMENTAL,
+                    request_start=trade_date,
+                    request_end=trade_date,
+                    trigger=DerivedRunTrigger.SCHEDULED,
+                    source_snapshot_id=source,
+                )
+            )
+            exact = self._catalog_service.get_run(
+                record.derived_id, record.version, result.run_id
+            )
+        if exact is None or exact.source_snapshot_id != source:
+            return False
+        retained = reader.read_run_frame(
+            record.derived_id, record.version, exact.run_id
+        )
+        if retained.is_empty():
+            return False
+        time_key = hydrate_spec(record).effective_time_keys[0]
+        return not retained.filter(
+            pl.col(time_key).cast(pl.String).str.slice(0, 10) == trade_date
+        ).is_empty()
 
     # ------------------------------------------------------------------
     # Private helpers

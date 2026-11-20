@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
+from time import perf_counter
 from typing import Literal, NamedTuple, cast
 from zoneinfo import ZoneInfo
 
@@ -345,13 +347,14 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
     ) and ctx.quality_checker is None:
         return ctx.result_handler.handle_quality_check_required(dataset, trade_date)
 
-    df, quality_failure = run_write_quality_gate(
-        df,
-        dataset=dataset,
-        trade_date=processing_date,
-        quality_checker=ctx.quality_checker,
-        result_handler=ctx.result_handler,
-    )
+    with _ingestion_stage("dq", dataset, trade_date, ctx.source_name):
+        df, quality_failure = run_write_quality_gate(
+            df,
+            dataset=dataset,
+            trade_date=processing_date,
+            quality_checker=ctx.quality_checker,
+            result_handler=ctx.result_handler,
+        )
     if quality_failure is not None:
         return quality_failure
 
@@ -384,16 +387,17 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
     # 其余保持 VERIFY_IDENTICAL fail-closed。
     on_duplicate = nightly_on_duplicate(dataset, force=force)
 
-    write_result = write_data_safe(
-        DataWriteContext(
-            dataset=dataset,
-            df=df,
-            trade_date=processing_date,
-            on_duplicate=on_duplicate,
-        ),
-        result_handler=ctx.result_handler,
-        data_writer=ctx.data_writer,
-    )
+    with _ingestion_stage("write", dataset, trade_date, ctx.source_name):
+        write_result = write_data_safe(
+            DataWriteContext(
+                dataset=dataset,
+                df=df,
+                trade_date=processing_date,
+                on_duplicate=on_duplicate,
+            ),
+            result_handler=ctx.result_handler,
+            data_writer=ctx.data_writer,
+        )
     if isinstance(write_result, IngestionResult):
         return write_result
 
@@ -421,7 +425,8 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
             failure = _write_etf_observations(df, evidence.provider_snapshot, ctx)
             if failure is not None:
                 return failure
-        outcome = ctx.evidence_committer.commit(evidence)
+        with _ingestion_stage("commit", dataset, trade_date, ctx.source_name):
+            outcome = ctx.evidence_committer.commit(evidence)
         if not outcome.completed:
             if (
                 block_complete_error is not None
@@ -993,3 +998,29 @@ def prepare_payload_write(
             message="写入意图持久化失败, 尚未修改数据, 可重试原回补请求",
         )
     return None
+
+
+@contextmanager
+def _ingestion_stage(
+    stage: str, dataset: str, trade_date: str, source: str
+) -> Generator[None]:
+    started_at = datetime.now(UTC).isoformat()
+    clock = perf_counter()
+    context = {
+        "stage": stage,
+        "dataset": dataset,
+        "trade_date": trade_date,
+        "source": source,
+        "started_at": started_at,
+    }
+    logger.info("Ingestion stage started", event="ingestion_stage_start", **context)
+    try:
+        yield
+    finally:
+        logger.info(
+            "Ingestion stage ended",
+            event="ingestion_stage_end",
+            ended_at=datetime.now(UTC).isoformat(),
+            duration_seconds=perf_counter() - clock,
+            **context,
+        )

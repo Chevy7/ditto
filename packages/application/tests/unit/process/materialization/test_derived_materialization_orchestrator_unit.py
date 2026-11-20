@@ -2543,3 +2543,39 @@ def test_extending_qfq_window_reprices_retained_factor_values(sqlite_client, tmp
     assert original["value"][0] == 10.0
     assert current["value"][0] == 5.0
     assert current.equals(reader.read_run_frame(request.derived_id, 1, baseline.run_id))
+
+
+@pytest.mark.parametrize(
+    ("retained_day", "completed"), [(date(2026, 3, 10), 0), (date(2026, 3, 11), 1)]
+)
+def test_close_counts_exact_day_and_reuses_fixed_success(
+    tmp_path, sqlite_client, retained_day, completed
+):
+    spec = replace(_spec(MaterializationProfile.SERIES), universe_id="csi_a_share")
+    catalog = _catalog_service(sqlite_client, tmp_path)
+    _seed_spec(catalog, spec)
+    records = MagicMock(wraps=catalog)
+    run = MagicMock()
+    run.source_snapshot_id = "canonical:" + "a" * 64
+    run.request_start = "2026-03-10"
+    run.request_end = "2026-03-11"
+    records.list_successful_runs.return_value = (run,)
+    reader = MagicMock()
+    reader.read_run_frame.return_value = pl.DataFrame({"trade_date": [retained_day]})
+    materializer = DerivedMaterializationOrchestrator(
+        orchestrator_module.MaterializationRuntimePorts(
+            catalog_service=records,
+            compile_cache_service=MagicMock(),
+            artifact_writer=MagicMock(),
+            input_provider=MagicMock(),
+            artifact_reader=reader,
+        )
+    )
+    arguments = {
+        "trade_date": "2026-03-11",
+        "data_version_id": "a" * 64,
+        "scope_key": "csi_a_share",
+    }
+    assert materializer.materialize_close_session(**arguments) == (1, completed)
+    assert materializer.materialize_close_session(**arguments) == (1, completed)
+    records.save_run.assert_not_called()

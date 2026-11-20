@@ -12319,6 +12319,50 @@
         "title": "CloseDatasetEvidence",
         "type": "object"
       },
+      "CloseDeadlineReceipt": {
+        "description": "First observed facts and publication timing for a scheduled check.",
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "publication": {
+            "$ref": "#/components/schemas/ClosePublicationReceipt"
+          },
+          "scheduled_at": {
+            "format": "date-time",
+            "title": "Scheduled At",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "closed",
+              "ready_by_deadline",
+              "open_at_check",
+              "published_after_deadline"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scheduled_at",
+          "checked_at",
+          "status",
+          "publication",
+          "missing"
+        ],
+        "title": "CloseDeadlineReceipt",
+        "type": "object"
+      },
       "CloseMailEvent": {
         "enum": [
           "overdue",
@@ -12336,6 +12380,14 @@
           },
           "event": {
             "$ref": "#/components/schemas/CloseMailEvent"
+          },
+          "gaps": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Gaps",
+            "type": "array"
           },
           "message_id": {
             "title": "Message Id",
@@ -12490,6 +12542,17 @@
             ],
             "title": "Expected Factors"
           },
+          "factor_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Factor Seconds"
+          },
           "factor_status": {
             "default": "waiting",
             "enum": [
@@ -12500,6 +12563,29 @@
             ],
             "title": "Factor Status",
             "type": "string"
+          },
+          "factors_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Factors Checked At"
+          },
+          "publication_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publication Seconds"
           },
           "reason": {
             "anyOf": [
@@ -12558,6 +12644,13 @@
               "$ref": "#/components/schemas/CloseDatasetEvidence"
             },
             "title": "Datasets",
+            "type": "array"
+          },
+          "deadlines": {
+            "items": {
+              "$ref": "#/components/schemas/CloseDeadlineReceipt"
+            },
+            "title": "Deadlines",
             "type": "array"
           },
           "last_available_release": {
@@ -12622,7 +12715,8 @@
           "source",
           "datasets",
           "margin",
-          "mail"
+          "mail",
+          "deadlines"
         ],
         "title": "CloseReadinessResponse",
         "type": "object"

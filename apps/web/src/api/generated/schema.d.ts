@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: ebbc2ba7108525443b3c575710123674f57e7760aac802a316f40148271202dc
+ * Schema SHA-256: 49140e3744b5a147f8041a873100c0b4c484f88bae8d934e7272d7dcb55a22b4
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9235,6 +9235,30 @@ export interface components {
             /** Valid Rows */
             valid_rows: number | null;
         };
+        /**
+         * CloseDeadlineReceipt
+         * @description First observed facts and publication timing for a scheduled check.
+         */
+        CloseDeadlineReceipt: {
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /** Missing */
+            missing: string[];
+            publication: components["schemas"]["ClosePublicationReceipt"];
+            /**
+             * Scheduled At
+             * Format: date-time
+             */
+            scheduled_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "closed" | "ready_by_deadline" | "open_at_check" | "published_after_deadline";
+        };
         /** @enum {string} */
         CloseMailEvent: "overdue" | "recovered";
         /**
@@ -9248,6 +9272,11 @@ export interface components {
              */
             checked_at: string;
             event: components["schemas"]["CloseMailEvent"];
+            /**
+             * Gaps
+             * @default []
+             */
+            gaps: string[];
             /** Message Id */
             message_id: string;
             /** Reason */
@@ -9295,12 +9324,18 @@ export interface components {
             data_version_id?: string | null;
             /** Expected Factors */
             expected_factors?: number | null;
+            /** Factor Seconds */
+            factor_seconds?: number | null;
             /**
              * Factor Status
              * @default waiting
              * @enum {string}
              */
             factor_status: "waiting" | "not_configured" | "complete" | "blocked";
+            /** Factors Checked At */
+            factors_checked_at?: string | null;
+            /** Publication Seconds */
+            publication_seconds?: number | null;
             /** Reason */
             reason?: string | null;
             /**
@@ -9331,6 +9366,8 @@ export interface components {
             checked_at: string;
             /** Datasets */
             datasets: components["schemas"]["CloseDatasetEvidence"][];
+            /** Deadlines */
+            deadlines: components["schemas"]["CloseDeadlineReceipt"][];
             last_available_release?: components["schemas"]["CloseReleaseReference"] | null;
             /** Mail */
             mail: components["schemas"]["CloseMailReceipt"][];

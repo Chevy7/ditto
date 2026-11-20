@@ -45,3 +45,29 @@ def test_provider_overlap_and_missing_end_remain_separate():
             "unknown_ends": 1,
         }
     }
+
+
+def test_close_log_export_retains_correlation_without_sensitive_extras(tmp_path):
+    from ditto_apps.close_events import install_close_event_log
+    from ditto_apps.jobs.close_run_evidence import load_close_events
+    from ditto_platform.foundation import logger
+
+    install_close_event_log(tmp_path)
+    with logger.contextualize(entrypoint="cli", ingestion_attempt_id="attempt"):
+        logger.info(
+            "Test request",
+            event="provider_request_end",
+            source="tushare",
+            request_id="one",
+            endpoint="daily",
+            authorization="private",
+        )
+    (event,) = load_close_events(tuple(tmp_path.glob("*.jsonl")))
+    assert event == {
+        "event": "provider_request_end",
+        "source": "tushare",
+        "request_id": "one",
+        "endpoint": "daily",
+        "entrypoint": "cli",
+        "ingestion_attempt_id": "attempt",
+    }

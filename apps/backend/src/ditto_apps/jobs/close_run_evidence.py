@@ -24,6 +24,8 @@ from prefect.client.schemas.objects import FlowRun, TaskRun
 from prefect.settings import PREFECT_API_URL
 from prefect.types._datetime import DateTime
 
+from ditto_apps.close_events import CLOSE_EVENT_FIELDS, CLOSE_EVENTS
+
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _FLOWS = [
     "daily-ingestion",
@@ -35,37 +37,6 @@ _FLOWS = [
 ]
 _PAGE_SIZE = 100
 _DAILY_FAIL = re.compile(r"daily-ingestion \d{4}-\d{2}-\d{2}: (\d+) dataset failure")
-_EVENTS = {
-    "provider_request_start",
-    "provider_request_end",
-    "ingestion_start",
-    "ingestion_attempt_end",
-    "daily_ingestion_outcome",
-    "repair_stage_outcome",
-}
-_FIELDS = {
-    "event",
-    "flow_run_id",
-    "task_run_id",
-    "entrypoint",
-    "ingestion_attempt_id",
-    "request_id",
-    "source",
-    "endpoint",
-    "dataset",
-    "trade_date",
-    "stage",
-    "outcome",
-    "status_code",
-    "row_count",
-    "started_at",
-    "ended_at",
-    "duration_seconds",
-    "failed_count",
-    "success_count",
-    "skipped_count",
-    "work_count",
-}
 
 
 def load_close_events(logs: Sequence[Path]) -> Iterator[dict[str, object]]:
@@ -80,8 +51,13 @@ def load_close_events(logs: Sequence[Path]) -> Iterator[dict[str, object]]:
                 if not isinstance(value, dict):
                     continue
                 record = cast(dict[str, object], value)
-                if isinstance((event := record.get("event")), str) and event in _EVENTS:
-                    yield {key: record[key] for key in _FIELDS & record.keys()}
+                if (
+                    isinstance((event := record.get("event")), str)
+                    and event in CLOSE_EVENTS
+                ):
+                    yield {
+                        key: record[key] for key in CLOSE_EVENT_FIELDS & record.keys()
+                    }
 
 
 def summarize_request_intervals(
@@ -178,6 +154,7 @@ def project_flow_run(
     return {
         "flow_run_id": str(run.id),
         "name": run.name,
+        "scheduled": run.auto_scheduled,
         "scheduled_at": run.expected_start_time,
         "started_at": run.start_time,
         "ended_at": run.end_time,
@@ -256,13 +233,23 @@ def close_run_evidence(
         "through": last,
         "as_of": datetime.now(_SHANGHAI),
         "prefect_run_count": len(runs),
-        "unstarted_count": sum(run.start_time is None for run in runs),
+        "recorded_schedule_count": sum(run.auto_scheduled for run in runs),
+        "submitted_request_count": sum(not run.auto_scheduled for run in runs),
+        "missed_recorded_start_count": sum(
+            run.auto_scheduled
+            and run.start_time is None
+            and run.expected_start_time is not None
+            and run.expected_start_time <= datetime.now(_SHANGHAI)
+            for run in runs
+        ),
+        "unrecorded_schedule_count": None,
         "providers": summarize_request_intervals(events, start=start, end=end),
         "runs": entries,
         "event_samples": [
             event
             for event in events
-            if (started := _timestamp(event.get("started_at"))) is not None
+            if (started := _timestamp(event.get("started_at") or event.get("ended_at")))
+            is not None
             and start <= started < end
         ],
     }

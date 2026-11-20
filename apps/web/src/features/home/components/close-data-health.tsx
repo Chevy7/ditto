@@ -31,6 +31,13 @@ const MAIL_LABELS = {
 	pending_confirmation: "待确认",
 };
 
+const DEADLINE_LABELS = {
+	closed: "休市",
+	ready_by_deadline: "按时就绪",
+	open_at_check: "核验时仍有缺口",
+	published_after_deadline: "逾期就绪",
+};
+
 function formatTime(time: string) {
 	return new Intl.DateTimeFormat("zh-CN", {
 		dateStyle: "short",
@@ -156,9 +163,30 @@ export function CloseDataHealth() {
 											</p>
 										),
 								)}
+							{publication?.publication_seconds != null && (
+								<p>
+									发布耗时 {publication.publication_seconds.toFixed(1)} 秒
+									{publication.factor_seconds != null && ` · 因子 ${publication.factor_seconds.toFixed(1)} 秒`}
+								</p>
+							)}
+							{data.deadlines.map((deadline) => (
+								<p key={deadline.scheduled_at}>
+									{formatTime(deadline.scheduled_at)} · {DEADLINE_LABELS[deadline.status]}
+									<span className="block">实际核验 {formatTime(deadline.checked_at)}</span>
+									{deadline.missing.length > 0 && (
+										<span className="block">
+											{deadline.missing.map((name) => DATASET_LABELS[name] ?? name).join("、")}
+										</span>
+									)}
+								</p>
+							))}
 							{data.mail.map((mail) => (
 								<p key={mail.event}>
 									{mail.event === "overdue" ? "逾期邮件" : "恢复邮件"} · {MAIL_LABELS[mail.status]} ·{" "}
+									{mail.gaps?.length ? (
+										<span className="block">{mail.gaps.map((name) => DATASET_LABELS[name] ?? name).join("、")}</span>
+									) : null}
+									{mail.reason && <span className="block break-all">{closeReadinessReason(mail.reason)}</span>}
 									{formatTime(mail.checked_at)}
 								</p>
 							))}

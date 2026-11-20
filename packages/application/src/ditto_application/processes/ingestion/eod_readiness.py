@@ -14,7 +14,16 @@ from ditto_data.catalog.snapshot_completion import (
 )
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
+from ditto_data.catalog.statement_coverage import (
+    STATEMENT_DATASETS,
+    missing_statement_periods,
+)
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.models.ingestion import (
+    IngestionLog,
+    IngestionStatus,
+    is_retryable_ingestion_failure,
+)
 
 from ditto_application.processes.ingestion.sparse_pit import (
     is_sparse_pit_dataset,
@@ -81,6 +90,42 @@ def target_session_rows(frame: pl.DataFrame, target: date) -> pl.DataFrame:
     if "trade_date" not in frame.columns:
         return frame.clear()
     return frame.filter(pl.col("trade_date").cast(pl.Date, strict=False) == target)
+
+
+def repairable_close_inputs(
+    report: EodReadinessReport,
+    *,
+    latest_log: Callable[[str, str, str], IngestionLog | None],
+    max_attempts: int,
+) -> tuple[str, ...]:
+    """Select missing receipts without retrying known permanent failures."""
+    missing = (
+        ("calendar",)
+        if report.calendar_status == "missing"
+        else tuple(
+            item.dataset
+            for item in report.datasets
+            if item.reason
+            in {
+                "SNAPSHOT_MISSING",
+                "OUTSIDE_REQUEST_RANGE",
+                "TARGET_ROWS_MISSING",
+                "COMPLETE_MISSING",
+            }
+        )
+    )
+    candidates: list[str] = []
+    for dataset in missing:
+        log = latest_log(dataset, report.source, report.trade_date.isoformat())
+        if log is None or (
+            log.attempts < max_attempts
+            and (
+                log.status == IngestionStatus.SUCCESS
+                or is_retryable_ingestion_failure(log.error_code)
+            )
+        ):
+            candidates.append(dataset)
+    return tuple(candidates)
 
 
 class EodReadinessVerifier:
@@ -230,25 +275,27 @@ class EodReadinessVerifier:
     def _qualify_payload(
         self, snapshot: ProviderSnapshot, target: date, cutoff: datetime
     ) -> tuple[str | None, int | None]:
-        statements = {"income_statement", "balance_sheet", "cash_flow"}
         if (
             snapshot.ambiguous_dividend_day
             or snapshot.known_report_period_gaps
-            or (snapshot.dataset_id in statements and not snapshot.row_count)
+            or (snapshot.dataset_id in STATEMENT_DATASETS and not snapshot.row_count)
         ):
             return "REPORT_PERIOD_GAP", None
         write = canonical_write_identity(snapshot)
         if write is None:
             return "DQ_EVIDENCE_MISSING", None
         sparse = is_sparse_pit_dataset(snapshot.dataset_id)
-        if sparse and attests_empty_provider_response(snapshot):
-            return None, 0
         if write[1] <= 0:
-            return "TARGET_ROWS_MISSING", 0
+            valid_empty = sparse and attests_empty_provider_response(snapshot)
+            return (None if valid_empty else "TARGET_ROWS_MISSING"), 0
         try:
             contents = self._reader.read(snapshot.snapshot_id, completed_before=cutoff)
         except (OSError, ValueError, pl.exceptions.PolarsError):
             return "PAYLOAD_UNAVAILABLE", None
+        if snapshot.dataset_id in STATEMENT_DATASETS and _statement_gap(
+            self._reader, snapshot, contents.frame
+        ):
+            return "REPORT_PERIOD_GAP", None
         return _qualified_rows(contents.frame, snapshot.dataset_id, target)
 
 
@@ -268,6 +315,25 @@ def _latest_observation(
     )
 
 
+def _statement_gap(
+    reader: SnapshotReadService, snapshot: ProviderSnapshot, frame: pl.DataFrame
+) -> bool:
+    return (
+        "report_date" not in frame.columns
+        or missing_statement_periods(
+            frame,
+            dataset=snapshot.dataset_id,
+            source=snapshot.source,
+            end=snapshot.request_end,
+            start=None
+            if snapshot.request_start == snapshot.request_end
+            else snapshot.request_start,
+            reader=reader,
+        )
+        is not None
+    )
+
+
 def _qualified_rows(
     frame: pl.DataFrame, dataset: str, target: date
 ) -> tuple[str | None, int]:
@@ -278,5 +344,22 @@ def _qualified_rows(
             ),
             frame.height,
         )
-    count = target_session_rows(frame, target).height
+    session = target_session_rows(frame, target)
+    required_numeric = {
+        "stock_daily": ("close",),
+        "index_daily": ("close",),
+        "adj_factor": ("adj_factor",),
+        "stock_limit": ("up_limit", "down_limit"),
+    }.get(dataset, ())
+    if not {"source_ticker", *required_numeric}.issubset(session.columns):
+        return "TARGET_ROWS_MISSING", 0
+    valid = pl.col("source_ticker").str.strip_chars().ne("")
+    for field in required_numeric:
+        value = pl.col(field).cast(pl.Float64, strict=False)
+        valid = valid & value.is_finite() & (value > 0)
+    if dataset == "stock_status":
+        if "is_suspended" not in session.columns:
+            return "TARGET_ROWS_MISSING", 0
+        valid = valid & pl.col("is_suspended").is_not_null()
+    count = session.filter(valid).height
     return (None if count else "TARGET_ROWS_MISSING"), count

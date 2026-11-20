@@ -16,6 +16,7 @@ class CloseMailReceipt(BaseModel):
     checked_at: datetime
     status: Literal["not_configured", "failed", "smtp_accepted", "pending_confirmation"]
     reason: str | None = None
+    gaps: tuple[str, ...] = ()
 
 
 class ClosePublicationReceipt(BaseModel):
@@ -31,6 +32,9 @@ class ClosePublicationReceipt(BaseModel):
     )
     expected_factors: int | None = None
     completed_factors: int | None = None
+    publication_seconds: float | None = None
+    factor_seconds: float | None = None
+    factors_checked_at: datetime | None = None
 
 
 class CloseDatasetEvidence(BaseModel):
@@ -76,6 +80,18 @@ class CloseReleaseReference(BaseModel):
     through: date
 
 
+class CloseDeadlineReceipt(BaseModel):
+    """First observed facts and publication timing for a scheduled check."""
+
+    scheduled_at: datetime
+    checked_at: datetime
+    status: Literal[
+        "closed", "ready_by_deadline", "open_at_check", "published_after_deadline"
+    ]
+    publication: ClosePublicationReceipt
+    missing: tuple[str, ...]
+
+
 class CloseReadinessResponse(BaseModel):
     """Core data arrival, publication, factors and email for one business date."""
 
@@ -90,3 +106,4 @@ class CloseReadinessResponse(BaseModel):
     last_available_release: CloseReleaseReference | None = None
     margin: CloseMarginEvidence
     mail: list[CloseMailReceipt]
+    deadlines: list[CloseDeadlineReceipt]

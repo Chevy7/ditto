@@ -1,6 +1,7 @@
 """邮件通知渠道."""
 
 import smtplib
+from collections.abc import Callable
 from email.message import EmailMessage
 from typing import Literal, NamedTuple
 
@@ -59,7 +60,11 @@ class EmailSender:
         return self.send_with_receipt(rendered_content).status == "smtp_accepted"
 
     def send_with_receipt(
-        self, rendered_content: str, *, message_id: str | None = None
+        self,
+        rendered_content: str,
+        *,
+        message_id: str | None = None,
+        before_submit: Callable[[], None] | None = None,
     ) -> EmailDeliveryReceipt:
         """Distinguish a definite rejection from an uncertain SMTP handoff."""
         if not self._to_addrs:
@@ -91,6 +96,8 @@ class EmailSender:
                         self._settings.email_username,
                         self._settings.email_password,
                     )
+                if before_submit is not None:
+                    before_submit()
                 submitted = True
                 refused = server.send_message(msg)
                 if refused:
@@ -112,7 +119,14 @@ class EmailSender:
             if accepted:
                 return EmailDeliveryReceipt("smtp_accepted")
             definite = isinstance(
-                error, (smtplib.SMTPDataError, smtplib.SMTPRecipientsRefused)
+                error,
+                (
+                    smtplib.SMTPDataError,
+                    smtplib.SMTPRecipientsRefused,
+                    smtplib.SMTPSenderRefused,
+                    smtplib.SMTPHeloError,
+                    smtplib.SMTPNotSupportedError,
+                ),
             )
             return EmailDeliveryReceipt(
                 "pending_confirmation" if submitted and not definite else "failed",
@@ -135,6 +149,7 @@ def _smtp_error_event(error: OSError) -> str:
         (smtplib.SMTPAuthenticationError, "email_auth_error"),
         (smtplib.SMTPConnectError, "email_connect_error"),
         (smtplib.SMTPDataError, "email_data_refused"),
+        (smtplib.SMTPSenderRefused, "email_sender_refused"),
         (smtplib.SMTPRecipientsRefused, "email_recipients_refused"),
         (smtplib.SMTPException, "email_smtp_error"),
     ):

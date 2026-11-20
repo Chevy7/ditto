@@ -296,7 +296,7 @@ def daily_repair_flow(
     """
     scheduled_day = resolve_trade_date("")
     required_start, required_end = _required_window(
-        source, *(required_dates or (None, None))
+        source, *(required_dates or (None, scheduled_day))
     )
     orchestration_errors: set[str] = set()
     excluded_groups: list[dict[str, object]] = []
@@ -387,6 +387,14 @@ def daily_repair_flow(
         cast(int, r.get("repaired_count", 0)) for r in refresh_results.values()
     )
 
+    close_publications = (
+        resume_close_sessions(scheduled_day, max_attempts=max_attempts)
+        if source == "tushare"
+        and datasets is None
+        and required_dates is None
+        and close_publication_enabled()
+        else []
+    )
     # #658 批次1B：终态按账本当前未解决行判定——三个 flow 全部执行后重查
     # (dataset, source, trade_date)，先 retry 失败后 holes/refresh 成功的不算
     # 最终失败；耗尽/非瞬态持续可见，不以本轮尝试次数加总冒充终态。
@@ -400,14 +408,6 @@ def daily_repair_flow(
             end=required_end,
             accepted_gaps=accepted_gaps,
         )
-    close_publications = (
-        resume_close_sessions(scheduled_day)
-        if source == "tushare"
-        and datasets is None
-        and required_dates is None
-        and close_publication_enabled()
-        else []
-    )
     if orchestration_errors:
         raise RuntimeError(
             f"repair orchestration failed: {sorted(orchestration_errors)}"
@@ -451,7 +451,7 @@ def _record_repair_stage(
         "Repair stage outcome",
         event="repair_stage_outcome",
         flow_run_id=flow_run.id,
-        trade_date=scheduled_day,
+        scheduled_date=scheduled_day,
         stage=stage,
         started_at=start.isoformat(),
         ended_at=datetime.now(UTC).isoformat(),

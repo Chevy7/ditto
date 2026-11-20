@@ -18,7 +18,9 @@ from ditto_application.processes.ingestion.coordinator_factory import (
     create_coordinator,
 )
 from ditto_application.processes.ingestion.eod_readiness import (
+    EodReadinessReport,
     EodReadinessVerifier,
+    repairable_close_inputs,
 )
 from ditto_application.processes.ingestion.evidence_commit import (
     IngestionEvidenceCommitter,
@@ -66,6 +68,7 @@ from ditto_data.sources.registry import SourceRegistry
 from ditto_platform.foundation import logger
 from prefect.runtime import flow_run, task_run
 
+from ditto_apps.close_events import install_close_event_log
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.bundle import IngestionBundle
 
@@ -162,6 +165,7 @@ def create_ingestion_bundle(
             ingestion_logs=ingestion_log_store,
         )
 
+        install_close_event_log(container.get(DataStoreSettings).data_root / "logs")
         # 创建协调器
         with (
             _ingestion_origin(),
@@ -249,7 +253,9 @@ def advance_closed_a_share_history(
     container = make_app_container()
     try:
         if not collect_missing:
-            return container.get(AdvanceAShareHistory).run(trade_date)
+            return container.get(AdvanceAShareHistory).run(
+                trade_date, include_fundamentals=False
+            )
         with create_ingestion_bundle(
             source="tushare", _container=container
         ) as ingestion:
@@ -324,3 +330,20 @@ def read_close_margin(container: Container, scheduled: date) -> dict[str, object
             cutoff=datetime.now(SHANGHAI),
         ),
     }
+
+
+def repair_missing_close_inputs(
+    container: Container, report: EodReadinessReport, max_attempts: int
+) -> tuple[str, ...]:
+    """Apply the usual transient retry policy to the exact open session."""
+    logs = container.get(IngestionLogStore)
+    datasets = repairable_close_inputs(
+        report, latest_log=logs.get_log, max_attempts=max_attempts
+    )
+    if datasets:
+        with create_ingestion_bundle(_container=container) as bundle:
+            for dataset in datasets:
+                bundle.coordinator.ingest_date(
+                    dataset, report.trade_date.isoformat(), force=True
+                )
+    return datasets
