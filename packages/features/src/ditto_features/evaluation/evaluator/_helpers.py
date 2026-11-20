@@ -76,10 +76,12 @@ def prepare_data(
     if end is not None and date_col in return_df.columns:
         return_df = return_df.filter(pl.col(date_col) <= _bound(return_df, end))
 
-    factor_df = factor_df.filter(pl.col("value").is_finite()).drop_nulls(date_col)
-    return_df = return_df.filter(pl.col("forward_return").is_finite()).drop_nulls(
-        date_col
-    )
+    factor_df = factor_df.filter(
+        pl.col("value").cast(pl.Float64).is_finite()
+    ).drop_nulls(date_col)
+    return_df = return_df.filter(
+        pl.col("forward_return").cast(pl.Float64).is_finite()
+    ).drop_nulls(date_col)
 
     return factor_df, return_df
 

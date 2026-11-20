@@ -1337,3 +1337,13 @@ class TestEstimateAvgTurnover:
         )
         result = estimate_avg_turnover(empty_df)
         assert result == 0.0
+
+
+def test_evaluation_accepts_decimal_factor_values() -> None:
+    keys = {"trade_date": [date(2026, 1, 5)] * 5, "instrument_id": [1, 2, 3, 4, 5]}
+    factor = pl.DataFrame({**keys, "value": [1, 2, 3, 4, 5]}).with_columns(
+        pl.col("value").cast(pl.Decimal(scale=2))
+    )
+    labels = pl.DataFrame({**keys, "forward_return": [0.01, 0.02, 0.03, 0.04, 0.05]})
+    result = FactorEvaluator(MockForwardReturnProvider(labels)).evaluate_series(factor)
+    assert result.ic["ic"].to_list() == pytest.approx([1.0])
