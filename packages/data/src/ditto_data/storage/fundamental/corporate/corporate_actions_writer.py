@@ -23,6 +23,8 @@ class CorporateActionsWriter(SqliteTableWriter):
             return 0
         if "effective_to" not in df.columns:
             df = df.with_columns(pl.lit(None, dtype=pl.Date).alias("effective_to"))
+        if "source_observation_id" not in df.columns:
+            df = df.with_columns(pl.lit("unattributed").alias("source_observation_id"))
         payload = [
             orjson.dumps(values).decode()
             for values in df.select(

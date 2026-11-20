@@ -50,6 +50,8 @@ def _provider(
     start: str = "2014-10-13",
     prior_quote: bool = True,
     revised_eps: float | None = None,
+    revision_observed_at: datetime | None = None,
+    original_reobserved_at: datetime | None = None,
     etf_reference: pl.DataFrame | None = None,
     etf_share_conversions: pl.DataFrame | None = None,
 ):
@@ -163,11 +165,22 @@ def _provider(
         )
     if revised_eps is not None:
         original = next(s for s in snapshots if s.dataset_id == "income_statement")
+        if original_reobserved_at is not None:
+            seen_again = replace(
+                original, observations=(original.created_at, original_reobserved_at)
+            )
+            snapshots[snapshots.index(original)] = seen_again
+            contents[original.snapshot_id] = replace(
+                contents[original.snapshot_id], snapshot=seen_again
+            )
         revision = replace(
             original,
             row_count=1,
             checksum="7" * 32,
             created_at=datetime(2014, 10, 14, 12, tzinfo=UTC),
+            observations=(revision_observed_at,)
+            if revision_observed_at is not None
+            else (),
         )
         revision = replace(revision, snapshot_id=revision.expected_snapshot_id())
         snapshots.append(revision)
@@ -385,6 +398,22 @@ def test_same_disclosure_revision_respects_the_historical_cutoff():
     assert (
         provider.financial_snapshot([_IID], date(2014, 10, 17))["eps"].item() == 999.0
     )
+
+
+def test_financial_versions_follow_recorded_observations():
+    provider, _, _ = _provider(
+        revised_eps=2.0, revision_observed_at=datetime(2014, 10, 15, 1, tzinfo=UTC)
+    )
+    assert provider.financial_snapshot([_IID], date(2014, 10, 15))["eps"].item() == 1.0
+    assert provider.financial_snapshot([_IID], date(2014, 10, 16))["eps"].item() == 2.0
+
+
+def test_financial_reobservation_restores_previous_values_at_its_own_cutoff():
+    provider, _, _ = _provider(
+        revised_eps=2.0, original_reobserved_at=datetime(2014, 10, 15, 13, tzinfo=UTC)
+    )
+    assert provider.financial_snapshot([_IID], date(2014, 10, 15))["eps"].item() == 2.0
+    assert provider.financial_snapshot([_IID], date(2014, 10, 16))["eps"].item() == 1.0
 
 
 def test_sz_fund_same_day_record_ex_row_freezes_as_a_distribution():

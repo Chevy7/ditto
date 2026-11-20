@@ -43,7 +43,8 @@ class CorporateActionsReader(SqliteTableReader):
             "knowledge_date",
             "effective_from",
             "action_type",
+            "source_observation_id",
             "observation_payload",
             "observation_ordinal",
             descending=True,
-        ).drop("observation_payload", "observation_ordinal")
+        ).drop("observation_payload")

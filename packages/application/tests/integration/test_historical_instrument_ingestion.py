@@ -21,6 +21,7 @@ from ditto_application.queries.snapshot_readiness import (
 )
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
+from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.errors import SourceRateLimitError
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
@@ -324,11 +325,13 @@ def test_statement_repair_inserts_versions_without_overwriting_disclosure(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("archive_observations", [False, True])
 def test_corporate_action_retry_preserves_same_day_observations(
     tmp_path,
     service,
     metadata_db,
     fundamental_store,
+    archive_observations,
 ):
     dataset = "corporate_actions"
     day = "2026-11-19"
@@ -344,7 +347,19 @@ def test_corporate_action_retry_preserves_same_day_observations(
             "description": ["holder=A", "holder=B", "holder=A"],
         }
     )
-    source.fetch_corporate_actions.side_effect = [rows, rows.reverse()]
+    archive = SourceObservationArchive(tmp_path / "raw")
+
+    def fetch(_):
+        if archive_observations:
+            archive.retain(
+                api_name="share_float",
+                fields="ts_code",
+                parameters={"ann_date": "20261119"},
+                data={"fields": ["ts_code"], "items": [["600247.SH"]]},
+            )
+        return rows.reverse()
+
+    source.fetch_corporate_actions.side_effect = fetch
     with _pipeline(
         tmp_path, dataset, quality_checker=_quality_checker(dataset)
     ) as runtime:
@@ -362,10 +377,11 @@ def test_corporate_action_retry_preserves_same_day_observations(
         reader = CorporateActionsReader(CORPORATE_ACTIONS_SPEC, metadata_db)
         assert reader.query(4, as_of_date=date(2026, 11, 18)).is_empty()
         visible = reader.query(4, as_of_date=date(2026, 11, 19))
+        count = 2 if archive_observations else 1
+        assert visible["source_observation_id"].n_unique() == count
         assert visible["description"].sort().to_list() == [
-            "holder=A",
-            "holder=A",
-            "holder=B",
+            *(["holder=A"] * (2 * count)),
+            *(["holder=B"] * count),
         ]
 
 

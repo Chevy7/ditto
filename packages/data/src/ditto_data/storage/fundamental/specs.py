@@ -107,6 +107,7 @@ CORPORATE_ACTION_OBSERVATION_KEY = (
     "action_type",
     "action_date",
     "effective_from",
+    "source_observation_id",
     "observation_payload",
     "observation_ordinal",
 )
@@ -116,6 +117,7 @@ CORPORATE_ACTIONS_SPEC = SqliteTableSpec(
     columns=(
         "action_type",
         "description",
+        "source_observation_id",
         "observation_payload",
         "observation_ordinal",
     ),

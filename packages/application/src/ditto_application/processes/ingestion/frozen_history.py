@@ -193,12 +193,12 @@ def _concat_retained[T: (pl.DataFrame, pl.LazyFrame)](frames: list[T]) -> T:
 def _resolve_financial_versions(frame: pl.DataFrame, cutoff: date) -> pl.DataFrame:
     """Bind each changed value to the first receipt that proved those bytes."""
     disclosure_key = ["source_ticker", "report_date", "knowledge_date"]
-    receipt = "_first_observed_at"
+    receipt = "_observed_at"
     payload_columns = [
         name for name in frame.columns if name not in {receipt, "source_snapshot_id"}
     ]
     versions = frame.sort(receipt, "source_snapshot_id").unique(
-        subset=payload_columns, keep="first", maintain_order=True
+        subset=[*payload_columns, receipt], keep="first", maintain_order=True
     )
     if versions.select(
         pl.struct(*disclosure_key, receipt).is_duplicated().any()
@@ -207,6 +207,8 @@ def _resolve_financial_versions(frame: pl.DataFrame, cutoff: date) -> pl.DataFra
             "financial disclosure has conflicting values at one receipt time"
         )
 
+    values = pl.struct(payload_columns)
+    versions = versions.filter(values.ne_missing(values.shift(1).over(disclosure_key)))
     # Daily queries have no intraday decision cutoff. Admit changed bytes from the
     # following Shanghai day and preserve the source disclosure date for ranking.
     first_observation = pl.col(receipt).min().over(disclosure_key)
@@ -465,6 +467,7 @@ class FrozenHistoryProvider:
                     )
                     for s in self._reader.list_snapshots()
                     if s.created_at <= self.frozen_at
+                    and self._financial_snapshot_observed(s)
                 ),
                 key=lambda s: s.snapshot_id,
             )
@@ -2115,6 +2118,13 @@ class FrozenHistoryProvider:
         )
         return frame
 
+    def _financial_snapshot_observed(self, snapshot: ProviderSnapshot) -> bool:
+        return (
+            snapshot.dataset_id not in _FINANCIAL_DATASETS
+            or not snapshot.observations
+            or snapshot.observations[0] <= self.frozen_at
+        )
+
     def _dataset_candidates(
         self,
         dataset: str,
@@ -2132,6 +2142,7 @@ class FrozenHistoryProvider:
             if not s.ambiguous_dividend_day
             and not s.known_report_period_gaps
             and s.created_at <= self.frozen_at
+            and self._financial_snapshot_observed(s)
             and s.request_start <= end
             and (start is None or s.request_end >= start)
             and (not s.source_ticker_scope or s.source_ticker_scope.intersection(scope))
@@ -2445,6 +2456,13 @@ class FrozenHistoryProvider:
                 if self._record_part is not None:
                     self._record_part.add(snapshot.snapshot_id)
                 continue
+            observations = tuple(
+                time
+                for time in (snapshot.observations or (snapshot.created_at,))
+                if time <= self.frozen_at
+            )
+            if not observations:
+                continue
             frame = self._read_verified_snapshot(snapshot)
             missing = {"source_ticker", "knowledge_date", "report_date"} - set(
                 frame.columns
@@ -2459,7 +2477,6 @@ class FrozenHistoryProvider:
                     pl.col("report_date").cast(pl.Date),
                     pl.lit(snapshot.source).alias("source"),
                     pl.lit(snapshot.snapshot_id).alias("source_snapshot_id"),
-                    pl.lit(snapshot.created_at).alias("_first_observed_at"),
                 )
                 .filter(
                     pl.col("source_ticker").is_in(sorted(scope))
@@ -2479,6 +2496,8 @@ class FrozenHistoryProvider:
                 frame.filter(
                     pl.col("source_ticker") == self._disclosure_ticker("knowledge_date")
                 )
+                .with_columns(pl.lit(list(observations)).alias("_observed_at"))
+                .explode("_observed_at")
             )
         if not frames:
             raise AppBuilderError(

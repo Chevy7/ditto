@@ -1,4 +1,5 @@
--- Prepare a backup before running against the exact legacy schema.
+-- On a backed-up database, run with sqlite3 -bail or Python executescript.
+-- Stop and close the connection on the first error.
 PRAGMA foreign_keys = ON;
 BEGIN IMMEDIATE;
 
@@ -22,21 +23,24 @@ CREATE TABLE IF NOT EXISTS corporate_actions (
     effective_from DATE NOT NULL,
     effective_to DATE,
     description TEXT,
+    source_observation_id TEXT NOT NULL DEFAULT 'unattributed',
     observation_payload TEXT NOT NULL DEFAULT '',
     observation_ordinal INTEGER NOT NULL DEFAULT 1 CHECK (observation_ordinal > 0),
     PRIMARY KEY (
         instrument_id, action_type, action_date, effective_from,
-        observation_payload, observation_ordinal
+        source_observation_id, observation_payload, observation_ordinal
     ),
     FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
 );
 
 INSERT INTO corporate_actions (
     instrument_id, action_type, action_date, knowledge_date, effective_from,
-    effective_to, description, observation_payload, observation_ordinal
+    effective_to, description, source_observation_id,
+    observation_payload, observation_ordinal
 )
 SELECT instrument_id, action_type, action_date, knowledge_date, effective_from,
-       effective_to, description, json_array(knowledge_date, effective_to, description), 1
+       effective_to, description, 'unattributed',
+       json_array(knowledge_date, effective_to, description), 1
 FROM corporate_actions_previous;
 
 DROP TABLE corporate_actions_previous;
