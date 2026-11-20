@@ -276,12 +276,14 @@ def _run_locked_close(
     verifier = build_eod_readiness_verifier(container)
     report = verifier.verify(trade_date=day, retry=False)
     prior = store.read(day)
-    if (
-        repair_attempts is not None
-        and (prior is None or prior.data_version_id is None)
-        and repair_missing_close_inputs(container, report, repair_attempts)
-    ):
-        report = verifier.verify(trade_date=day, retry=False)
+    if repair_attempts is not None and (prior is None or prior.data_version_id is None):
+        release = (
+            _read_release_reference(store) if report.calendar_status == "open" else None
+        )
+        if repair_missing_close_inputs(
+            container, report, repair_attempts, release.through if release else None
+        ):
+            report = verifier.verify(trade_date=day, retry=False)
     if repair_attempts is not None:
         _reconcile_after_repair(container, store, day)
     receipt = _advance_session(report.status, day, prior)

@@ -1,9 +1,11 @@
 """Calendar eligibility and bounded close-readiness retries."""
 
-from datetime import date
+from datetime import UTC, date, datetime
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 from ditto_application.processes.ingestion.eod_readiness import EodReadinessVerifier
+from ditto_data.models.ingestion import IngestionStatus
 
 _DAY = date(2026, 11, 20)
 
@@ -43,3 +45,32 @@ def test_snapshot_gaps_refetch_once_only_when_requested():
     report = verifier.verify(("stock_daily",), trade_date=_DAY)
     assert report.missing == report.refetched == ("stock_daily",)
     refetch.assert_called_once_with("stock_daily", _DAY.isoformat())
+
+
+def test_dividend_repair_covers_closed_announcement_days_after_release():
+    snapshots = Mock()
+    snapshots.list_snapshots.return_value = ()
+    calendar = Mock(return_value="closed")
+    logs = Mock(
+        side_effect=lambda dataset, source, day: (
+            SimpleNamespace(
+                attempts=3, status=IngestionStatus.FAIL, error_code="NETWORK_ERROR"
+            )
+            if day == "2026-11-22"
+            else None
+        )
+    )
+    verifier = EodReadinessVerifier(
+        snapshots,
+        Mock(),
+        Mock(),
+        calendar=calendar,
+        now=lambda: datetime(2026, 11, 23, 14, tzinfo=UTC),
+    )
+    saturday = date(2026, 11, 21)
+    monday = date(2026, 11, 23)
+
+    assert verifier.repairable_dividend_days(
+        saturday, monday, latest_log=logs, max_attempts=3
+    ) == (saturday, monday)
+    calendar.assert_not_called()

@@ -2,8 +2,7 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import replace
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import cast
 
@@ -327,23 +326,33 @@ def read_close_margin(container: Container, scheduled: date) -> dict[str, object
 
 
 def repair_missing_close_inputs(
-    container: Container, report: EodReadinessReport, max_attempts: int
+    container: Container,
+    report: EodReadinessReport,
+    max_attempts: int,
+    last_release_day: date | None = None,
 ) -> tuple[str, ...]:
-    """Retry missing core and publication inputs for the exact open session."""
-    if report.calendar_status == "open":
-        # Canonical execution also needs the day's retained dividend observation.
-        dividend = build_eod_readiness_verifier(container).verify(
-            ("dividend",), trade_date=report.trade_date, retry=False
-        )
-        report = replace(report, datasets=(*report.datasets, *dividend.datasets))
+    """Retry missing core and publication inputs for an unpublished close."""
     logs = container.get(IngestionLogStore)
     datasets = repairable_close_inputs(
         report, latest_log=logs.get_log, max_attempts=max_attempts
     )
-    if datasets:
+    target = report.trade_date
+    dividend_days: tuple[date, ...] = ()
+    if report.calendar_status == "open":
+        start = (
+            min(target, last_release_day + timedelta(days=1))
+            if last_release_day is not None
+            else target
+        )
+        dividend_days = build_eod_readiness_verifier(
+            container
+        ).repairable_dividend_days(
+            start, target, latest_log=logs.get_log, max_attempts=max_attempts
+        )
+    if datasets or dividend_days:
         with create_ingestion_bundle(_container=container) as bundle:
             for dataset in datasets:
-                bundle.coordinator.ingest_date(
-                    dataset, report.trade_date.isoformat(), force=True
-                )
-    return datasets
+                bundle.coordinator.ingest_date(dataset, target.isoformat(), force=True)
+            for day in dividend_days:
+                bundle.coordinator.ingest_date("dividend", day.isoformat(), force=True)
+    return (*datasets, "dividend") if dividend_days else datasets

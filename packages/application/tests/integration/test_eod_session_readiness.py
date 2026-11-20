@@ -32,6 +32,7 @@ from ditto_platform.foundation import SQLiteClient, SQLitePool
         ("2026-11-20", "tushare", True, True, True, -1, None),
         (None, "tushare", True, True, True, 0, None),
         (None, "tushare", True, True, False, 0, "PAYLOAD_UNAVAILABLE"),
+        (None, "tushare", True, True, True, 0, "REQUEST_SCOPE_MISMATCH"),
         (None, "tushare", True, False, True, 0, "COMPLETE_MISSING"),
         (None, "tushare", True, True, True, 1, "AFTER_CUTOFF"),
     ],
@@ -63,7 +64,13 @@ def test_session_requires_qualified_retained_provider_evidence(
             request_end="2026-11-20" if row_day is None else "2026-11-21",
             schema_version="fundamental.dividend.v5" if row_day is None else "v1",
             checksum=payload.checksum,
-            canonical_asset=DataAssetRef(dataset, "market"),
+            canonical_asset=DataAssetRef(
+                dataset,
+                "market",
+                ("source_ticker=600000.SH",)
+                if reason == "REQUEST_SCOPE_MISMATCH"
+                else (),
+            ),
             request_parameters_hash="recorded",
             response_metadata=(
                 (
@@ -114,16 +121,26 @@ def test_session_requires_qualified_retained_provider_evidence(
         client = SQLiteClient(reopened)
         snapshots = SQLiteProviderSnapshotStore(client)
         lifecycle = SQLitePartitionLifecycleStore(client)
-        report = EodReadinessVerifier(
+        verifier = EodReadinessVerifier(
             snapshots,
             lifecycle,
             payloads,
             calendar=lambda day: "open",
             now=lambda: cutoff,
-        ).verify(datasets=(dataset,), trade_date=cutoff.date(), retry=False)
+        )
+        day = cutoff.date()
+        report = verifier.verify(datasets=(dataset,), trade_date=day, retry=False)
         (item,) = report.datasets
         assert item.reason == reason
         assert report.missing == (() if reason is None else (dataset,))
+        if dataset == "dividend":
+            expected = () if reason in {None, "AFTER_CUTOFF"} else (day,)
+            assert (
+                verifier.repairable_dividend_days(
+                    day, day, latest_log=lambda *_: None, max_attempts=3
+                )
+                == expected
+            )
         if reason is None:
             assert (item.valid_rows, item.snapshot_id, item.completed_at) == (
                 frame.height,

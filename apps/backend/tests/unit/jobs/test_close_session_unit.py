@@ -3,7 +3,7 @@
 from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import ANY, Mock
+from unittest.mock import ANY, Mock, call
 
 import pytest
 from ditto_application.processes.ingestion.eod_readiness import (
@@ -90,9 +90,14 @@ def test_open_cutoff_remains_after_original_day_is_published(
         completed_at=deadline,
     )
     store.record_adjustment(initial_adjustment)
+    last_release = day - timedelta(days=1)
     monkeypatch.setattr(
-        close_session, "repair_missing_close_inputs", lambda *_: repaired_inline
+        close_session,
+        "latest_close_release",
+        lambda version=None: (version or "b" * 64, last_release),
     )
+    repair = Mock(return_value=repaired_inline)
+    monkeypatch.setattr(close_session, "repair_missing_close_inputs", repair)
     repaired_adjustment = initial_adjustment.model_copy(
         update={
             "status": "consistent",
@@ -104,6 +109,9 @@ def test_open_cutoff_remains_after_original_day_is_published(
     monkeypatch.setattr(close_session, "reconcile_close_adjustment", recheck)
 
     published = run_close_session(day, repair_attempts=1)
+    repair.assert_called_once_with(
+        container, verifier.verify.return_value, 1, last_release
+    )
     recheck.assert_called_once_with(
         container,
         day,
@@ -233,27 +241,23 @@ def test_new_observation_of_same_bytes_recovers_after_failed_refresh(tmp_path):
     ]
 
 
-@pytest.mark.parametrize(
-    "reason", ["OUTSIDE_REQUEST_RANGE", "PAYLOAD_UNAVAILABLE", None]
-)
-def test_close_repair_handles_dividend_when_core_is_ready(monkeypatch, reason):
-    day = date(2026, 11, 20)
-    checked = datetime(2026, 11, 20, 14, tzinfo=UTC)
+@pytest.mark.parametrize("should_repair", [True, False])
+def test_close_repair_handles_dividend_when_core_is_ready(monkeypatch, should_repair):
+    day = date(2026, 11, 23)
+    friday = date(2026, 11, 20)
+    saturday = date(2026, 11, 21)
+    checked = datetime(2026, 11, 23, 14, tzinfo=UTC)
     core = EodReadinessReport(
         day, "open", checked, (EodDatasetReadiness("stock_daily", ready=True),), ()
     )
-    dividend = EodReadinessReport(
-        day,
-        "open",
-        checked,
-        (EodDatasetReadiness("dividend", ready=reason is None, reason=reason),),
-        (),
-    )
     verifier = Mock()
-    verifier.verify.return_value = dividend
+    verifier.repairable_dividend_days.return_value = (
+        (saturday, day) if should_repair else ()
+    )
     monkeypatch.setattr(ingestion, "build_eod_readiness_verifier", lambda _: verifier)
     container = Mock()
-    container.get.return_value.get_log.return_value = None
+    log = container.get.return_value.get_log
+    log.return_value = None
     coordinator = Mock()
     monkeypatch.setattr(
         ingestion,
@@ -262,13 +266,16 @@ def test_close_repair_handles_dividend_when_core_is_ready(monkeypatch, reason):
     )
 
     assert core.status == "ready"
-    repaired = ingestion.repair_missing_close_inputs(container, core, 3)
-    verifier.verify.assert_called_once_with(("dividend",), trade_date=day, retry=False)
-    if reason is None:
-        assert repaired == ()
-        coordinator.ingest_date.assert_not_called()
-    else:
-        assert repaired == ("dividend",)
-        coordinator.ingest_date.assert_called_once_with(
-            "dividend", "2026-11-20", force=True
-        )
+    repaired = ingestion.repair_missing_close_inputs(container, core, 3, friday)
+    verifier.repairable_dividend_days.assert_called_once_with(
+        saturday, day, latest_log=log, max_attempts=3
+    )
+    assert repaired == (("dividend",) if should_repair else ())
+    assert coordinator.ingest_date.call_args_list == (
+        [
+            call("dividend", "2026-11-21", force=True),
+            call("dividend", "2026-11-23", force=True),
+        ]
+        if should_repair
+        else []
+    )

@@ -2,8 +2,9 @@
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
@@ -38,6 +39,22 @@ DEFAULT_EOD_VERIFICATION_DATASETS = (
     "stock_limit",
     "index_daily",
 )
+
+_REPAIRABLE_CLOSE_GAPS = frozenset(
+    {
+        "SNAPSHOT_MISSING",
+        "OUTSIDE_REQUEST_RANGE",
+        "TARGET_ROWS_MISSING",
+        "COMPLETE_MISSING",
+    }
+)
+_REPAIRABLE_DIVIDEND_GAPS = _REPAIRABLE_CLOSE_GAPS | {
+    "DQ_EVIDENCE_MISSING",
+    "PAYLOAD_UNAVAILABLE",
+    "REPORT_PERIOD_GAP",
+    "REQUEST_SCOPE_MISMATCH",
+    "SOURCE_MISMATCH",
+}
 
 type CalendarStatus = Literal["open", "closed", "missing"]
 
@@ -106,31 +123,27 @@ def repairable_close_inputs(
         else tuple(
             item.dataset
             for item in report.datasets
-            if item.reason
-            in {
-                "SNAPSHOT_MISSING",
-                "OUTSIDE_REQUEST_RANGE",
-                "TARGET_ROWS_MISSING",
-                "COMPLETE_MISSING",
-            }
-            or (
-                item.dataset in ANNOUNCEMENT_PAYLOAD_DATASETS
-                and item.reason in {"PAYLOAD_UNAVAILABLE", "REPORT_PERIOD_GAP"}
-            )
+            if item.reason in _REPAIRABLE_CLOSE_GAPS
         )
     )
-    candidates: list[str] = []
-    for dataset in missing:
-        log = latest_log(dataset, report.source, report.trade_date.isoformat())
-        if log is None or (
-            log.attempts < max_attempts
-            and (
-                log.status == IngestionStatus.SUCCESS
-                or is_retryable_ingestion_failure(log.error_code)
-            )
-        ):
-            candidates.append(dataset)
-    return tuple(candidates)
+    return tuple(
+        dataset
+        for dataset in missing
+        if _can_retry(
+            latest_log(dataset, report.source, report.trade_date.isoformat()),
+            max_attempts,
+        )
+    )
+
+
+def _can_retry(log: IngestionLog | None, max_attempts: int) -> bool:
+    return log is None or (
+        log.attempts < max_attempts
+        and (
+            log.status == IngestionStatus.SUCCESS
+            or is_retryable_ingestion_failure(log.error_code)
+        )
+    )
 
 
 class EodReadinessVerifier:
@@ -174,6 +187,28 @@ class EodReadinessVerifier:
         return self._report(
             datasets, trade_date, self._now(), (*report.refetched, *report.missing)
         )
+
+    def repairable_dividend_days(
+        self,
+        start: date,
+        end: date,
+        *,
+        latest_log: Callable[[str, str, str], IngestionLog | None],
+        max_attempts: int,
+    ) -> tuple[date, ...]:
+        """Check every natural announcement day in the unpublished window."""
+        cutoff = self._now()
+        if end > cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date():
+            return ()
+        missing: list[date] = []
+        for offset in range((end - start).days + 1):
+            day = start + timedelta(days=offset)
+            evidence = self._dataset("dividend", day, cutoff)
+            if evidence.reason in _REPAIRABLE_DIVIDEND_GAPS and _can_retry(
+                latest_log("dividend", "tushare", day.isoformat()), max_attempts
+            ):
+                missing.append(day)
+        return tuple(missing)
 
     def _report(
         self,
