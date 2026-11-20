@@ -10,9 +10,9 @@ from threading import Lock
 from typing import TYPE_CHECKING
 
 import orjson
-from ditto_platform.foundation import get_environment, logger
+from ditto_platform.foundation import logger
 
-from ditto_apps.config.runtime import resolve_runtime_paths
+from ditto_apps.config.runtime import configured_state_root
 
 if TYPE_CHECKING:
     from loguru import Record
@@ -83,9 +83,10 @@ def close_event_scope(log_root: Path) -> Generator[None]:
 
 def log_scheduled_outcome(message: str, **fields: object) -> None:
     """Record a flow-level outcome after its ingestion task contexts exited."""
-    with close_event_scope(
-        resolve_runtime_paths(get_environment()).state_root / "logs"
-    ):
+    if (state_root := configured_state_root()) is None:
+        logger.info(message, **fields)
+        return
+    with close_event_scope(state_root / "logs"):
         logger.info(message, **fields)
 
 

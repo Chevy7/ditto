@@ -11,7 +11,6 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import orjson
-from ditto_platform.foundation import get_environment
 from prefect.client.orchestration import SyncPrefectClient, get_client
 from prefect.client.schemas.filters import (
     FlowFilter,
@@ -26,7 +25,7 @@ from prefect.settings import PREFECT_API_URL
 from prefect.types._datetime import DateTime
 
 from ditto_apps.close_events import CLOSE_EVENT_FIELDS, CLOSE_EVENTS
-from ditto_apps.config.runtime import resolve_runtime_paths
+from ditto_apps.config.runtime import configured_state_root
 from ditto_apps.jobs.close_session import CloseSessionEvidence
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -206,8 +205,12 @@ def close_run_evidence(
         )
     start = datetime.combine(first, time.min, _SHANGHAI)
     end = datetime.combine(last + timedelta(days=1), time.min, _SHANGHAI)
-    state_root = resolve_runtime_paths(get_environment()).state_root
-    paths = logs or tuple((state_root / "logs").glob("close-run-*.jsonl"))
+    state_root = configured_state_root()
+    paths = logs or (
+        tuple((state_root / "logs").glob("close-run-*.jsonl"))
+        if state_root is not None
+        else ()
+    )
     events = tuple(load_close_events(paths))
     by_run: dict[str, list[dict[str, object]]] = defaultdict(list)
     for event in events:
@@ -234,22 +237,6 @@ def close_run_evidence(
     entries = [
         project_flow_run(run, tasks[run.id], by_run[str(run.id)]) for run in runs
     ]
-    store = CloseSessionEvidence(state_root / "operations" / "close-session")
-    session_evidence: list[dict[str, object]] = []
-    for offset in range((last - first).days + 1):
-        day = first + timedelta(days=offset)
-        publication = store.read(day)
-        cutoffs = store.read_cutoffs(day)
-        if publication is not None or cutoffs:
-            session_evidence.append(
-                {
-                    "trade_date": day,
-                    "publication": publication.model_dump(mode="json")
-                    if publication
-                    else None,
-                    "deadlines": [cutoff.model_dump(mode="json") for cutoff in cutoffs],
-                }
-            )
     return {
         "from": first,
         "through": last,
@@ -267,7 +254,7 @@ def close_run_evidence(
         "unrecorded_schedule_count": None,
         "providers": summarize_request_intervals(events, start=start, end=end),
         "runs": entries,
-        "close_sessions": session_evidence,
+        "close_sessions": _local_sessions(state_root, first, last),
         "event_samples": [
             event
             for event in events
@@ -276,6 +263,30 @@ def close_run_evidence(
             and start <= started < end
         ],
     }
+
+
+def _local_sessions(
+    state_root: Path | None, first: date, last: date
+) -> list[dict[str, object]]:
+    if state_root is None:
+        return []
+    store = CloseSessionEvidence(state_root / "operations" / "close-session")
+    session_evidence: list[dict[str, object]] = []
+    for offset in range((last - first).days + 1):
+        day = first + timedelta(days=offset)
+        publication = store.read(day)
+        cutoffs = store.read_cutoffs(day)
+        if publication is not None or cutoffs:
+            session_evidence.append(
+                {
+                    "trade_date": day,
+                    "publication": publication.model_dump(mode="json")
+                    if publication
+                    else None,
+                    "deadlines": [cutoff.model_dump(mode="json") for cutoff in cutoffs],
+                }
+            )
+    return session_evidence
 
 
 def _read_tasks(
