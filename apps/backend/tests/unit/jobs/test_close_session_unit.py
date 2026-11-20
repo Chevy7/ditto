@@ -1,7 +1,6 @@
 """Exercise publication wakeups and immutable cutoff evidence in an isolated store."""
 
 from datetime import UTC, date, datetime
-from pathlib import Path
 from unittest.mock import Mock
 
 from ditto_application.processes.ingestion.eod_readiness import (
@@ -56,6 +55,9 @@ def test_open_cutoff_remains_after_original_day_is_published(
     time_machine.move_to(deadline, tick=False)
     assert run_close_session(day, scheduled_cutoff=deadline).status == "waiting"
     advance.assert_not_called()
+    store = CloseSessionEvidence(tmp_path)
+    assert store.read(day) is None
+    assert store.open_days(date(2026, 11, 23)) == (day,)
 
     repaired_at = datetime(2026, 11, 19, 18, tzinfo=UTC)
     time_machine.move_to(repaired_at, tick=False)
@@ -74,7 +76,8 @@ def test_open_cutoff_remains_after_original_day_is_published(
     assert run_close_session(day, scheduled_cutoff=deadline) == published
     advance.assert_called_once_with(day.isoformat(), collect_missing=False)
     finish.assert_called_once()
-    (cutoff,) = CloseSessionEvidence(Path(tmp_path)).read_cutoffs(day)
+    assert store.open_days(date(2026, 11, 23)) == ()
+    (cutoff,) = store.read_cutoffs(day)
     assert cutoff.status == "open_at_check"
     assert cutoff.missing == ("stock_daily",)
 

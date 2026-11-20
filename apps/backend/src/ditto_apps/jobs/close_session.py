@@ -82,17 +82,30 @@ class CloseSessionEvidence:
 
     def open_days(self, through: date) -> tuple[date, ...]:
         """List unresolved targets through the repair window."""
-        receipts = (
-            ClosePublicationReceipt.model_validate_json(path.read_bytes())
-            for path in self.root.glob("????-??-??.json")
-        )
-        return tuple(
-            sorted(
-                item.trade_date
-                for item in receipts
-                if item.trade_date <= through and close_needs_followup(item)
+        receipts = {
+            receipt.trade_date: receipt
+            for receipt in (
+                ClosePublicationReceipt.model_validate_json(path.read_bytes())
+                for path in self.root.glob("????-??-??.json")
             )
-        )
+        }
+        open_days = {
+            day
+            for day, receipt in receipts.items()
+            if day <= through and close_needs_followup(receipt)
+        }
+        for directory in (self.root / "deadlines").glob("????-??-??"):
+            day = date.fromisoformat(directory.name)
+            if (
+                day <= through
+                and day not in receipts
+                and any(
+                    close_needs_followup(cutoff.publication)
+                    for cutoff in self.read_cutoffs(day)
+                )
+            ):
+                open_days.add(day)
+        return tuple(sorted(open_days))
 
     def read_cutoffs(self, day: date) -> list[CloseDeadlineReceipt]:
         """Return the initial outcome of each scheduled checkpoint."""
