@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 147355126178711d0b68663fec102cf9822b70f2630c128d76bd278237cc5125
+ * Schema SHA-256: 16925018f8ff3d705733e6cd9a9a51d83872e6995f1261c07fefe749e8f4970e
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -1181,9 +1181,9 @@ export interface paths {
          * List Corporate Actions
          * @description 查询公司行动列表.
          *
-         *     读取语义由 as_of_date 决定（#628）：给定=pit_asof（同事实键多版本
-         *     收敛到最新可见披露）；缺省=latest_available（版本历史原样返回，
-         *     多版本行可见，行级 knowledge/effective 轴可区分）.
+         *     给定 as_of_date 时返回该截止可见的供应商观察，缺省时返回现有观察。
+         *     同日同类型的多条记录可能来自不同事项、披露或采集。逐笔回购、解禁数量
+         *     和事件总数需要另有公告依据。
          *
          *     标识符三选一（优先级: instrument_id > standard_ticker > ticker）:
          *     - instrument_id: 内部 ID，如 1000001
@@ -9328,10 +9328,10 @@ export interface components {
         };
         /**
          * CorporateAction
-         * @description 公司行动响应模型.
+         * @description 公司行动的供应商观察明细。
          *
-         *     as_of_date 给定时为 pit_asof 语义（同事实键多版本收敛到最新可见披露）；
-         *     缺省时为 latest_available 语义（版本历史原样返回，多版本行可见）.
+         *     给定 as_of_date 时按公告锚和可用的采集证据筛选，缺省时返回现有观察。
+         *     同一标的、类型和行动日可以有多行，记录保留采集或披露原貌。
          *
          *     Attributes:
          *         instrument_id: 标的 ID

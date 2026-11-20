@@ -188,10 +188,10 @@ class CorporateActionsQuery(BaseModel):
 
 class CorporateAction(BaseModel):
     """
-    公司行动响应模型.
+    公司行动的供应商观察明细。
 
-    as_of_date 给定时为 pit_asof 语义（同事实键多版本收敛到最新可见披露）；
-    缺省时为 latest_available 语义（版本历史原样返回，多版本行可见）.
+    给定 as_of_date 时按公告锚和可用的采集证据筛选，缺省时返回现有观察。
+    同一标的、类型和行动日可以有多行，记录保留采集或披露原貌。
 
     Attributes:
         instrument_id: 标的 ID

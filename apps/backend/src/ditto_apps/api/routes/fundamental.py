@@ -232,9 +232,9 @@ async def list_corporate_actions(
     """
     查询公司行动列表.
 
-    读取语义由 as_of_date 决定（#628）：给定=pit_asof（同事实键多版本
-    收敛到最新可见披露）；缺省=latest_available（版本历史原样返回，
-    多版本行可见，行级 knowledge/effective 轴可区分）.
+    给定 as_of_date 时返回该截止可见的供应商观察，缺省时返回现有观察。
+    同日同类型的多条记录可能来自不同事项、披露或采集。逐笔回购、解禁数量
+    和事件总数需要另有公告依据。
 
     标识符三选一（优先级: instrument_id > standard_ticker > ticker）:
     - instrument_id: 内部 ID，如 1000001
