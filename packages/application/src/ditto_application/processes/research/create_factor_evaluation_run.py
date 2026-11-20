@@ -113,12 +113,18 @@ class CreateFactorEvaluationRun:
                 },
             )
         _require_aligned_series_axes(series, factor_id=factor_id, request=request)
+        sample, input_identity = series.sample, series.input_identity
+        identity_error_details = {
+            "code": "EVALUATION_IDENTITY_INVALID",
+            "reason": "evaluation_identity_invalid",
+            "factor_id": factor_id,
+        }
+        if sample is None or input_identity is None:
+            raise AppCommandError(
+                "评价运行缺少已验证的样本证据",
+                details=identity_error_details,
+            )
         try:
-            sample = series.sample
-            if sample is None or series.input_identity is None:
-                raise ValueError(
-                    "saved factor diagnostics require actual sample evidence"
-                )
             asset_class = sample.asset_class
             provenance = R3FactorDiagnosticsProvenance(
                 factor_id=factor_id,
@@ -126,7 +132,7 @@ class CreateFactorEvaluationRun:
                 evaluation_period=series.period,
                 dataset_id=request.dataset_id or f"{asset_class}_daily",
                 catalog_snapshot_id=request.catalog_snapshot_id
-                or series.input_identity.data_version_id,
+                or input_identity.data_version_id,
                 universe=request.universe or sample.scope_key,
                 cost_bps=request.cost_bps,
             )
@@ -142,11 +148,7 @@ class CreateFactorEvaluationRun:
         except ValueError as exc:
             raise AppCommandError(
                 f"评价运行身份不完整: {exc}",
-                details={
-                    "code": "EVALUATION_IDENTITY_INVALID",
-                    "reason": "evaluation_identity_invalid",
-                    "factor_id": factor_id,
-                },
+                details=identity_error_details,
             ) from exc
         try:
             return self._store.save(
