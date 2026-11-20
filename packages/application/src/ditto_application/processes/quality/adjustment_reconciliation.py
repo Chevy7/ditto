@@ -1,7 +1,7 @@
 """Pin and compare the two observed inputs to one A-share close diagnostic."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -14,16 +14,15 @@ from ditto_data.quality.checkers.adjustment_events import (
     factor_ratio_observations,
 )
 from ditto_data.quality.protocols import QualityEngineProtocol
+from ditto_data.services.market_status import is_full_day_suspension
 from ditto_data.services.metadata_service import MetadataService
 
 from ditto_application.exceptions import AppProcessError
 
 LOOKBACK_DAYS = 40
-RULE_VERSION = "adj-factor-tushare-fuyao-v1"
+RULE_VERSION = "adj-factor-tushare-fuyao-v2"
 
-type AdjustmentStatus = Literal[
-    "consistent", "no_events", "partial", "conflict", "pending"
-]
+type AdjustmentStatus = Literal["consistent", "partial", "conflict", "pending"]
 
 
 @dataclass(frozen=True)
@@ -32,6 +31,8 @@ class AdjustmentPrimary:
 
     factors: pl.DataFrame
     closes: pl.DataFrame
+    calendar: pl.DataFrame
+    stock_status: pl.DataFrame
     snapshot_ids: tuple[str, ...]
     target_factor_snapshot_id: str | None
 
@@ -58,6 +59,7 @@ class AdjustmentComparison:
     within_tolerance: int
     conflicts: int
     findings: tuple[AdjustmentFinding, ...]
+    reason: str | None = None
 
 
 def _observation_by(snapshot: ProviderSnapshot, cutoff: datetime) -> datetime | None:
@@ -120,7 +122,7 @@ def _select_primary_days(
 def _load_primary_window(
     reader: SnapshotReadService,
     dataset: str,
-    field: str,
+    schema: pl.Schema,
     start: date,
     target: date,
     cutoff: datetime,
@@ -128,14 +130,25 @@ def _load_primary_window(
     days_by_id, target_identity = _select_primary_days(
         reader, dataset, start, target, cutoff
     )
+    source_columns = {
+        field: "source_ticker" if field == "ticker" else field for field in schema
+    }
+    columns = [
+        pl.col(source_columns[field]).cast(dtype, strict=False).alias(field)
+        for field, dtype in schema.items()
+    ]
     frames: list[pl.DataFrame] = []
     for identity, days in sorted(days_by_id.items()):
         frame = reader.read(identity, completed_before=cutoff).frame
-        columns = (
-            pl.col("source_ticker").alias("ticker"),
-            pl.col("trade_date").cast(pl.Date),
-            pl.col(field).cast(pl.Float64, strict=False),
-        )
+        if any(
+            source_columns[field] not in frame.columns
+            or (
+                dtype == pl.Boolean
+                and frame.schema[source_columns[field]] != pl.Boolean
+            )
+            for field, dtype in schema.items()
+        ):
+            continue
         eligible = pl.col("trade_date").cast(pl.Date).is_in(days)
         # The observation/completion timestamps establish when the payload
         # arrived. An explicit row-level knowledge date can further withhold it.
@@ -145,9 +158,7 @@ def _load_primary_window(
                 <= cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date()
             )
         frames.append(frame.filter(eligible).select(*columns))
-    empty = pl.DataFrame(
-        schema={"ticker": pl.String, "trade_date": pl.Date, field: pl.Float64}
-    )
+    empty = pl.DataFrame(schema=schema)
     return (
         pl.concat(frames) if frames else empty,
         tuple(sorted(days_by_id)),
@@ -162,13 +173,48 @@ def load_adjustment_primary(
     if cutoff.utcoffset() is None:
         raise AppProcessError("adjustment reconciliation requires a zoned cutoff")
     start = target - timedelta(days=LOOKBACK_DAYS)
+    prior_day = target - timedelta(days=1)
+    keys = {"ticker": pl.String, "trade_date": pl.Date}
     factors, factor_ids, target_id = _load_primary_window(
-        reader, "adj_factor", "adj_factor", start, target, cutoff
+        reader,
+        "adj_factor",
+        pl.Schema({**keys, "adj_factor": pl.Float64}),
+        start,
+        target,
+        cutoff,
     )
     closes, price_ids, _ = _load_primary_window(
-        reader, "stock_daily", "close", start, target - timedelta(days=1), cutoff
+        reader,
+        "stock_daily",
+        pl.Schema({**keys, "close": pl.Float64}),
+        start,
+        prior_day,
+        cutoff,
     )
-    return AdjustmentPrimary(factors, closes, (*factor_ids, *price_ids), target_id)
+    calendar, calendar_ids, _ = _load_primary_window(
+        reader,
+        "calendar",
+        pl.Schema({"trade_date": pl.Date, "is_open": pl.Boolean}),
+        start,
+        prior_day,
+        cutoff,
+    )
+    statuses, status_ids, _ = _load_primary_window(
+        reader,
+        "stock_status",
+        pl.Schema({**keys, "is_suspended": pl.Boolean, "suspend_timing": pl.String}),
+        start,
+        prior_day,
+        cutoff,
+    )
+    return AdjustmentPrimary(
+        factors,
+        closes,
+        calendar,
+        statuses,
+        (*factor_ids, *price_ids, *calendar_ids, *status_ids),
+        target_id,
+    )
 
 
 def _mapping(identities: dict[str, int]) -> pl.DataFrame:
@@ -178,10 +224,23 @@ def _mapping(identities: dict[str, int]) -> pl.DataFrame:
     )
 
 
-def _previous_closes(frame: pl.DataFrame, mapping: pl.DataFrame) -> pl.DataFrame:
-    """Keep each latest close only if its key and numeric anchor are unambiguous."""
-    return (
-        frame.join(mapping, on="ticker", how="inner")
+def _previous_closes(
+    primary: AdjustmentPrimary, mapping: pl.DataFrame, target: date
+) -> pl.DataFrame:
+    """Require an actual close and explicit evidence for every skipped date."""
+    calendar = dict(
+        primary.calendar.filter(pl.len().over("trade_date") == 1).iter_rows()
+    )
+    suspensions = {
+        (ticker, day)
+        for ticker, day, suspended, timing in primary.stock_status.filter(
+            (pl.len().over("ticker", "trade_date") == 1) & pl.col("is_suspended")
+        ).iter_rows()
+        if is_full_day_suspension(suspended, timing)
+    }
+    candidates = (
+        primary.closes.filter(pl.col("trade_date") < target)
+        .join(mapping, on="ticker", how="inner")
         .filter(
             pl.col("trade_date") == pl.col("trade_date").max().over("instrument_id")
         )
@@ -190,7 +249,28 @@ def _previous_closes(frame: pl.DataFrame, mapping: pl.DataFrame) -> pl.DataFrame
             & pl.col("close").is_finite()
             & (pl.col("close") > 0)
         )
-        .select("instrument_id", pl.col("close").alias("prev_close"))
+        .select("ticker", "trade_date", "instrument_id", "close")
+    )
+
+    def known_anchor(ticker: str, day: date) -> bool:
+        if calendar.get(day) is not True or (ticker, day) in suspensions:
+            return False
+        day += timedelta(days=1)
+        while day < target:
+            opened = calendar.get(day)
+            if opened is None or (opened and (ticker, day) not in suspensions):
+                return False
+            day += timedelta(days=1)
+        return True
+
+    return pl.DataFrame(
+        [
+            (sid, close)
+            for ticker, day, sid, close in candidates.iter_rows()
+            if known_anchor(ticker, day)
+        ],
+        schema={"instrument_id": pl.Int64, "prev_close": pl.Float64},
+        orient="row",
     )
 
 
@@ -272,7 +352,9 @@ def compare_adjustment_observations(
     secondary = derive_event_adjustment_ratios(
         mapped_events.filter(~pl.col("instrument_id").is_in(excluded)),
         _previous_closes(
-            primary.closes.filter(pl.col("trade_date") < target), primary_mapping
+            primary,
+            primary_mapping.filter(pl.col("instrument_id").is_in(secondary_ids)),
+            target,
         ),
     )
     if not secondary.is_empty():
@@ -301,14 +383,17 @@ def compare_adjustment_observations(
         for row in comparison.diff_rows
     )
     status: AdjustmentStatus
+    reason = None
     if comparison.diff_count:
         status = "conflict"
     elif target_rows.is_empty() or primary.target_factor_snapshot_id is None:
         status = "pending"
+        reason = "PRIMARY_TARGET_MISSING"
     elif findings:
         status = "partial"
     elif changed.is_empty() and events.is_empty():
-        status = "no_events"
+        status = "pending"
+        reason = "FUYAO_COVERAGE_UNVERIFIED"
     elif comparison.matched_count:
         status = "consistent"
     else:
@@ -322,6 +407,7 @@ def compare_adjustment_observations(
         within_tolerance=comparison.matched_count - comparison.diff_count,
         conflicts=comparison.diff_count,
         findings=tuple(sorted(set(findings), key=lambda row: (row.ticker, row.reason))),
+        reason=reason,
     )
 
 
@@ -362,6 +448,7 @@ class AdjustmentReconciler:
                 day,
                 *(value.isoformat() for value in primary.factors["trade_date"]),
                 *(value.isoformat() for value in primary.closes["trade_date"]),
+                *(value.isoformat() for value in primary.stock_status["trade_date"]),
             }
         )
         identities: dict[str, int] = {}
@@ -411,11 +498,11 @@ class AdjustmentReconciler:
 
         target_rows = primary.factors.filter(pl.col("trade_date") == target)
         history_rows = primary.factors.filter(pl.col("trade_date") < target)
-        qualified = AdjustmentPrimary(
-            pl.concat([qualify_history(history_rows), target_rows]),
-            qualify_history(primary.closes),
-            primary.snapshot_ids,
-            primary.target_factor_snapshot_id,
+        qualified = replace(
+            primary,
+            factors=pl.concat([qualify_history(history_rows), target_rows]),
+            closes=qualify_history(primary.closes),
+            stock_status=qualify_history(primary.stock_status),
         )
         return compare_adjustment_observations(
             self.engine,

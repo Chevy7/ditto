@@ -20,6 +20,40 @@ import { PriorityQueueSection } from "./priority-queue-section";
 import { PulseSection } from "./pulse-section";
 import { ResearchProgressSection } from "./research-progress-section";
 
+it.each([
+	["pending", "FUYAO_COVERAGE_UNVERIFIED"],
+	["no_events", null],
+])("renders the quiet Fuyao snapshot conservatively for %s", async (status, reason) => {
+	const at = "2026-11-19T14:10:00Z";
+	server.use(
+		http.get("*/api/v1/ingestion/close-readiness", () =>
+			HttpResponse.json({
+				data: {
+					trade_date: "2026-11-19",
+					checked_at: at,
+					calendar_status: "open",
+					datasets: [],
+					deadlines: [],
+					mail: [],
+					adjustment_reconciliation: {
+						status,
+						reason,
+						primary_window_start: "2026-10-10",
+						primary_cutoff: at,
+						completed_at: at,
+						primary_changes: 0,
+						secondary_events: 0,
+						comparable: 0,
+					},
+				},
+			}),
+		),
+	);
+	render(<CloseDataHealth />, { wrapper: createWrapper() });
+
+	expect(await screen.findByText("复权对账 当前快照未观察到事件 · 0 项可比")).toBeInTheDocument();
+});
+
 const CURRENT_MARKET_CONTEXT_SCOPE = {
 	asOf: "2026-08-31T09:00:00Z",
 	knowledgeCutoff: "2026-08-31T09:00:00Z",

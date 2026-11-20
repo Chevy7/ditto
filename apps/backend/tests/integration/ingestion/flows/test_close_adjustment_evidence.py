@@ -64,6 +64,9 @@ class Sources:
             ],
             orient="row",
         )
+        return self.retain(dataset, frame, at)
+
+    def retain(self, dataset: str, frame: pl.DataFrame, at: datetime) -> str:
         artifact = self.payloads.retain_payload(
             dataset_id=dataset, source="tushare", payload=frame
         )
@@ -232,6 +235,11 @@ def test_original_day_retains_first_conflict_and_late_recovery(
             + [(_CODES[4], _DAY + timedelta(days=1), 10.0)],
             first,
         )
+        calendar = sources.retain(
+            "calendar",
+            pl.DataFrame({"trade_date": [_EARLIER], "is_open": [True]}),
+            first,
+        )
         _wire_close(monkeypatch, tmp_path, sources.reader)
 
         dump = _retain_dump(
@@ -260,7 +268,7 @@ def test_original_day_retains_first_conflict_and_late_recovery(
             result["within_tolerance"],
             result["conflicts"],
         ) == (3, 2, 1, 1)
-        assert set(result["primary_snapshot_ids"]) == {factor, price}
+        assert set(result["primary_snapshot_ids"]) == {factor, price, calendar}
         assert {(row["ticker"], row["reason"]) for row in result["findings"]} == {
             (_CODES[1], "ratio_conflict"),
             (_CODES[2], "primary_only"),
@@ -301,11 +309,16 @@ def test_original_day_retains_first_conflict_and_late_recovery(
         )
         time_machine.move_to(later + timedelta(minutes=1), tick=False)
         empty_target = _retain_dump(
-            tmp_path, [(_CODES[0], _DAY + timedelta(days=1), 3.0)], datetime.now(UTC)
+            tmp_path,
+            [(_CODES[0], _EARLIER, 1.0), (_CODES[0], _DAY + timedelta(days=1), 3.0)],
+            datetime.now(UTC),
         )
         recovered = dq_reconcile.run_close_dq_reconcile(_DAY.isoformat(), empty_target)
-        assert recovered["status"] == "no_events"
-        assert recovered["passed"]
+        assert (recovered["status"], recovered["reason"], recovered["passed"]) == (
+            "pending",
+            "FUYAO_COVERAGE_UNVERIFIED",
+            False,
+        )
         assert (
             recovered["primary_changes"],
             recovered["secondary_events"],
@@ -313,8 +326,108 @@ def test_original_day_retains_first_conflict_and_late_recovery(
         ) == (0, 0, 0)
         report = close_session.read_close_session(_DAY)
         assert report.adjustment_reconciliation is not None
-        assert report.adjustment_reconciliation.status == "no_events"
+        assert (
+            report.adjustment_reconciliation.status,
+            report.adjustment_reconciliation.reason,
+        ) == ("pending", "FUYAO_COVERAGE_UNVERIFIED")
         assert report.deadlines[0].adjustment_reconciliation is not None
         assert report.deadlines[0].adjustment_reconciliation.status == "conflict"
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("prior_session", "comparable"),
+    [
+        ("latest_close", True),
+        ("missing", False),
+        ("full_suspension", True),
+        ("intraday_suspension", False),
+        ("late_suspension", False),
+        ("calendar_gap", False),
+    ],
+)
+def test_previous_close_requires_evidence_for_skipped_sessions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    time_machine,
+    prior_session: str,
+    comparable: bool,
+) -> None:
+    target = date(2026, 11, 23)
+    friday = target - timedelta(days=3)
+    thursday = friday - timedelta(days=1)
+    now = datetime(2026, 11, 23, 14, 10, tzinfo=UTC)
+    time_machine.move_to(now, tick=False)
+    ticker = _CODES[0]
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        sources = Sources(tmp_path, SQLiteClient(pool))
+        anchor = (
+            10.0 if prior_session in {"full_suspension", "late_suspension"} else 20.0
+        )
+        sources.snapshot(
+            "adj_factor",
+            "adj_factor",
+            [(ticker, friday, anchor - 1), (ticker, target, anchor)],
+            now,
+        )
+        price_rows = [(ticker, thursday, 10.0)]
+        if prior_session == "latest_close":
+            price_rows.append((ticker, friday, 20.0))
+        sources.snapshot("stock_daily", "close", price_rows, now)
+        calendar_days = [
+            thursday,
+            friday,
+            friday + timedelta(days=1),
+            target - timedelta(days=1),
+        ]
+        if prior_session == "calendar_gap":
+            calendar_days.remove(friday)
+        sources.retain(
+            "calendar",
+            pl.DataFrame(
+                {
+                    "trade_date": calendar_days,
+                    "is_open": [day <= friday for day in calendar_days],
+                }
+            ),
+            now,
+        )
+        if prior_session.endswith("suspension"):
+            sources.retain(
+                "stock_status",
+                pl.DataFrame(
+                    {
+                        "source_ticker": [ticker],
+                        "trade_date": [friday],
+                        "is_suspended": [True],
+                        "suspend_timing": [
+                            "09:30-10:00"
+                            if prior_session == "intraday_suspension"
+                            else ""
+                        ],
+                    }
+                ),
+                now + timedelta(seconds=int(prior_session == "late_suspension")),
+            )
+        _wire_close(monkeypatch, tmp_path, sources.reader)
+        dump = _retain_dump(tmp_path, [(ticker, target, 1.0)], now)
+
+        result = dq_reconcile.run_close_dq_reconcile(target.isoformat(), dump)
+
+        assert result["conflicts"] == 0
+        assert result["comparable"] == int(comparable)
+        assert result["status"] == ("consistent" if comparable else "partial")
+        if not comparable:
+            assert result["findings"] == [
+                {
+                    "ticker": ticker,
+                    "reason": "missing_prev_close",
+                    "primary_ratio": None,
+                    "secondary_ratio": None,
+                }
+            ]
     finally:
         pool.close_all()

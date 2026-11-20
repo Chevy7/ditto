@@ -19,6 +19,7 @@ from ditto_data.catalog.source_snapshot import (
 )
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
 from ditto_data.query.service import PITDatasetReader, PITQueryService
+from ditto_data.services.market_status import is_full_day_suspension
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_kernel.identity import InstrumentId
 
@@ -46,11 +47,7 @@ class SuspensionEvidence(NamedTuple):
 
 
 def _is_full_day_suspension_row(row: dict[str, object]) -> bool:
-    return row["is_suspended"] is True and row.get("suspend_timing") in (
-        None,
-        "",
-        "09:30-15:00",
-    )
+    return is_full_day_suspension(row["is_suspended"], row.get("suspend_timing"))
 
 
 def _source_error(code: str, reason: str, **details: object) -> AppQueryError:

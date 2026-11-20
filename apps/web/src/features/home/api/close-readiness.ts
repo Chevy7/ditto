@@ -1,8 +1,10 @@
 import { apiClient } from "@/api/transport";
 
+const NO_OBSERVED_EVENTS = "当前快照未观察到事件";
+
 const ADJUSTMENT_STATES = {
 	consistent: "已核对一致",
-	no_events: "确认无事件",
+	no_events: NO_OBSERVED_EVENTS,
 	partial: "部分覆盖",
 	conflict: "存在冲突",
 	pending: "待核验",
@@ -30,6 +32,7 @@ const REASONS: Record<string, string> = {
 	FUYAO_OBSERVATION_INVALID: "Fuyao 观察时间无效",
 	FUYAO_STALE: "Fuyao 原件早于目标日收盘",
 	FUYAO_ARTIFACT_UNVERIFIED: "Fuyao 原件不可读或摘要失配",
+	FUYAO_COVERAGE_UNVERIFIED: "缺少 Fuyao 目标日事件覆盖截止证据",
 	PRIMARY_EVIDENCE_UNVERIFIED: "主源留存证据无法验证",
 	COMPARISON_UNAVAILABLE: "本次对账未能完成",
 	PRIMARY_TARGET_MISSING: "缺少目标日主源因子",
@@ -57,7 +60,10 @@ type AdjustmentReceipt = NonNullable<Awaited<ReturnType<typeof getCloseReadiness
 function adjustmentView(receipt?: AdjustmentReceipt | null) {
 	if (!receipt) return null;
 	return {
-		status: ADJUSTMENT_STATES[receipt.status],
+		status:
+			receipt.status === "pending" && receipt.reason === "FUYAO_COVERAGE_UNVERIFIED"
+				? NO_OBSERVED_EVENTS
+				: ADJUSTMENT_STATES[receipt.status],
 		reason: receipt.reason && closeReadinessReason(receipt.reason),
 		primaryChanges: receipt.primary_changes,
 		secondaryEvents: receipt.secondary_events,

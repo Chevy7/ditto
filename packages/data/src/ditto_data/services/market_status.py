@@ -10,6 +10,11 @@ BSE_EXCHANGE_OPEN_DATE = "2021-11-15"
 """北交所开市日: 此前精选层/新三板行不是交易所挂牌事实(票 local-043 第六层)."""
 
 
+def is_full_day_suspension(suspended: object, timing: object) -> bool:
+    """Interpret explicit full-day suspension in normalized provider status."""
+    return suspended is True and timing in (None, "", "09:30-15:00")
+
+
 def effective_list_bound(list_date: str, exchange: str) -> str:
     """交易所挂牌事实下界: BJ 标的钳到北交所开市日(精选层史不要求)."""
     if exchange == "BSE":

@@ -81,12 +81,7 @@ def reconcile_close_adjustment(
             }
         )
     return CloseAdjustmentReceipt.model_validate(
-        receipt.model_dump()
-        | asdict(result)
-        | {
-            "reason": "PRIMARY_TARGET_MISSING" if result.status == "pending" else None,
-            "completed_at": datetime.now(UTC),
-        }
+        receipt.model_dump() | asdict(result) | {"completed_at": datetime.now(UTC)}
     )
 
 
