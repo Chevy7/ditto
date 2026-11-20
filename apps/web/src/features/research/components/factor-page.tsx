@@ -1,10 +1,12 @@
 import { useParams } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
+import { ContextSection } from "@/components/domain/context-section";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
 import { ObjectHubLayout, ShellHeaderExtension } from "@/features/shell";
 import type { FactorDiagnosticsScope } from "../api/factor-diagnostics";
 import { FactorDiagnosticsView } from "./factor-diagnostics-view";
+import { FactorEvaluationWorkbench } from "./factor-evaluation-workbench";
 import { type FactorPageOverlay, FactorPageOverlays } from "./factor-page-overlays";
 
 const SCOPE_INPUT_CLASS =
@@ -55,7 +57,14 @@ function DiagnosticsWorkspace({
 }) {
 	return (
 		<div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_21.25rem] gap-(--section-gap) p-(--density-panel-padding) max-[899px]:grid-cols-1">
-			<section aria-label="诊断工作区" data-testid="factor-analysis-main" className="min-h-0 overflow-y-auto">
+			<section
+				aria-label="诊断工作区"
+				data-testid="factor-analysis-main"
+				className="min-h-0 space-y-(--section-gap) overflow-y-auto"
+			>
+				<ContextSection title="评价运行">
+					<FactorEvaluationWorkbench factorId={factorId} scope={scope} />
+				</ContextSection>
 				{scope ? (
 					<FactorDiagnosticsView factorId={factorId} scope={scope} />
 				) : (
@@ -114,7 +123,7 @@ function DiagnosticsWorkspace({
 	);
 }
 
-/** Full-scope factor diagnostics task page. Scope must be explicit before any read. */
+/** The immutable diagnostic query requires a complete scope. */
 export function FactorPage({ initialScope = null }: FactorPageProps) {
 	const { id } = useParams({ strict: false }) as { id: string };
 	const factorId = id ?? "";

@@ -4,7 +4,6 @@ import { ContextSection } from "@/components/domain/context-section";
 import { IdentityText } from "@/components/ui/identity-text";
 import type { FactorDiagnosticsScope } from "../api/factor-diagnostics";
 import { useFactorDiagnostics } from "../hooks/use-factor-detail";
-import { FactorEvaluationWorkbench } from "./factor-evaluation-workbench";
 
 interface FactorDiagnosticsViewProps {
 	readonly factorId: string;
@@ -27,7 +26,6 @@ function EvidenceRow({ label, value }: { readonly label: string; readonly value:
 	);
 }
 
-/** 图表走已保存评价运行工件（票 749）；不可变诊断制品独立加载（404 = 无实验证据的诚实空态）。 */
 export function FactorDiagnosticsView({ factorId, scope }: FactorDiagnosticsViewProps) {
 	const query = useFactorDiagnostics(factorId, scope);
 
@@ -44,7 +42,7 @@ export function FactorDiagnosticsView({ factorId, scope }: FactorDiagnosticsView
 					: query.error.message}
 			</p>
 			<p className="mt-1 text-(--color-foreground-tertiary)">
-				该 scope 没有不可变诊断制品（无实验证据）；上方评价运行图表读取已保存工件，不受影响。
+				该 scope 没有不可变诊断制品（无实验证据）；评价运行图表读取独立的已保存工件。
 			</p>
 			<button type="button" className="mt-2 underline" onClick={() => void query.refetch()}>
 				重试诊断
@@ -82,12 +80,5 @@ export function FactorDiagnosticsView({ factorId, scope }: FactorDiagnosticsView
 		</>
 	) : null;
 
-	return (
-		<div className="flex flex-col gap-(--section-gap) p-(--density-panel-padding)">
-			<ContextSection title="评价运行" count={3}>
-				<FactorEvaluationWorkbench factorId={factorId} scope={scope} />
-			</ContextSection>
-			{artifactSection}
-		</div>
-	);
+	return <div className="flex flex-col gap-(--section-gap) p-(--density-panel-padding)">{artifactSection}</div>;
 }

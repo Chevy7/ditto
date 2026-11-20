@@ -68,7 +68,7 @@ describe("FactorPage governed workspace", () => {
 		renderContextActions.mockClear();
 	});
 
-	it("fails closed before the complete immutable diagnostics scope is bound", () => {
+	it("opens evaluation while the immutable diagnostics query requires a complete scope", async () => {
 		let requests = 0;
 		server.use(
 			http.get("/api/v1/research/factors/:factorId/diagnostics", () => {
@@ -84,6 +84,8 @@ describe("FactorPage governed workspace", () => {
 		expect(screen.getByRole("region", { name: "诊断工作区" })).toHaveTextContent("等待不可变诊断");
 		expect(screen.getByRole("complementary", { name: "证据要求" })).toHaveTextContent("Snapshot ID");
 		expect(screen.queryByText("0.000")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "新建评价运行" }));
+		expect(screen.getByRole("form", { name: "生成评价运行" })).toBeVisible();
 		expect(requests).toBe(0);
 	});
 
