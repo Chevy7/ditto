@@ -698,8 +698,9 @@ class TushareClient:
         """
         短页之后的续探：offset 处再取一行，区分三种形态。
 
-        - 空页 / 首行回显（#431 实测的越界回显首页形态）：取尽，返回
-          False。回显判定的独立完整性依据＝此前各页跨页无重复已证明
+        - 空页返回 False。普通数据集首行回显按 #431 判为取尽。
+          观察明细允许同值独立行，首行回显也由完整后续页验证。
+          普通数据的回显判定依据＝此前各页跨页无重复已证明
           服务端在已走区间尊重 offset，而越界回显恰好从首页首行开始；
           真截断的续探行不可能与已取回行重叠（一致 offset 分页无重叠）。
         - 未见行：仍有后续数据（服务端截断），返回 True 交由调用方
@@ -718,7 +719,11 @@ class TushareClient:
             return False
         probe_rows = {hash(row) for row in probe.iter_rows()}
         if probe_rows <= seen_rows:
-            if first_row_hash is not None and first_row_hash in probe_rows:
+            if (
+                not _retain_row_identity.get()
+                and first_row_hash is not None
+                and first_row_hash in probe_rows
+            ):
                 return False
             raise PaginationCorruptionError(
                 message=(

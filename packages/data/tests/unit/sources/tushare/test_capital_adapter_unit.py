@@ -942,24 +942,26 @@ def test_corporate_actions_range_preserves_actual_page_and_row(
     }
 
 
+@pytest.mark.parametrize("provider_cap", [500, 501])
 def test_observation_grain_pagination_rejects_ambiguous_equal_rows(
-    respx_mock, monkeypatch
+    respx_mock, monkeypatch, provider_cap
 ):
     monkeypatch.setattr(
         "ditto_data.sources.tushare.client.resolve_page_size", lambda _: 501
     )
-    items = [[f"{index:06d}.SH"] for index in range(501)] + [["000000.SH"]]
+    items = [[f"{index:06d}.SH"] for index in range(provider_cap)] + [["000000.SH"]]
 
     def respond(request: httpx.Request) -> httpx.Response:
         params = json.loads(request.content)["params"]
         start = params["offset"]
+        end = start + min(provider_cap, params["limit"])
         return httpx.Response(
             200,
             json={
                 "code": 0,
                 "data": {
                     "fields": ["ts_code"],
-                    "items": items[start : start + params["limit"]],
+                    "items": items[start:end],
                 },
             },
         )
