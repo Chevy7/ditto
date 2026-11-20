@@ -31,7 +31,12 @@ def in_memory_db(tmp_path: Path) -> SQLitePool:
         effective_from DATE NOT NULL,
         effective_to DATE,
         description TEXT,
-        PRIMARY KEY (instrument_id, action_type, action_date, effective_from)
+        observation_payload TEXT NOT NULL DEFAULT '',
+        observation_ordinal INTEGER NOT NULL DEFAULT 1,
+        PRIMARY KEY (
+            instrument_id, action_type, action_date, effective_from,
+            observation_payload, observation_ordinal
+        )
     )"""
     )
     return pool

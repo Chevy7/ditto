@@ -1,11 +1,16 @@
 """Unit tests for CorporateActionsWriter."""
 
 from datetime import date
+from importlib.resources import files
 from pathlib import Path
+from sqlite3 import IntegrityError, connect
 
 import polars as pl
 import pytest
 import pytest_mock
+from ditto_data.storage.fundamental.corporate.corporate_actions_reader import (
+    CorporateActionsReader,
+)
 from ditto_data.storage.fundamental.corporate.corporate_actions_writer import (
     CorporateActionsWriter,
 )
@@ -30,7 +35,12 @@ def in_memory_db(tmp_path: Path) -> SQLitePool:
         effective_from DATE NOT NULL,
         effective_to DATE,
         description TEXT,
-        PRIMARY KEY (instrument_id, action_type, action_date, effective_from)
+        observation_payload TEXT NOT NULL DEFAULT '',
+        observation_ordinal INTEGER NOT NULL DEFAULT 1,
+        PRIMARY KEY (
+            instrument_id, action_type, action_date, effective_from,
+            observation_payload, observation_ordinal
+        )
     )"""
     )
     return pool
@@ -320,3 +330,55 @@ class TestCorporateActionsWriter:
         client = SQLiteClient(in_memory_db)
         rows = client.fetchall("SELECT * FROM corporate_actions")
         assert len(rows) == 1
+
+
+@pytest.mark.pit
+def test_legacy_corporate_action_migration_preserves_and_replays(tmp_path):
+    scripts = files("ditto_data.scripts")
+    schema = Path(str(scripts / "schema.sql"))
+    db_path = tmp_path / "legacy.sqlite"
+    conn = connect(db_path)
+    conn.executescript("""
+        CREATE TABLE corporate_actions (
+            instrument_id INTEGER NOT NULL,
+            action_type TEXT NOT NULL,
+            action_date DATE NOT NULL,
+            knowledge_date DATE NOT NULL,
+            effective_from DATE NOT NULL,
+            effective_to DATE,
+            description TEXT,
+            PRIMARY KEY (instrument_id, action_type, action_date, effective_from)
+        );
+    """)
+    conn.executescript(schema.read_text())
+    conn.execute("""
+        INSERT INTO instrument
+        (instrument_id, ticker, exchange, asset_class, list_date, is_active)
+        VALUES (1, '600000', 'XSHG', 'stock', '2000-01-01', 1)
+    """)
+    conn.execute("""
+        INSERT INTO corporate_actions
+        VALUES (1, 'restricted_share_release', '2026-11-23', '2026-11-19',
+                '2026-11-19', NULL, 'holder=甲')
+    """)
+    conn.commit()
+
+    migration = (scripts / "migration_corporate_actions_observations.sql").read_text()
+    conn.executescript(migration)
+    with pytest.raises(IntegrityError, match="CHECK constraint failed"):
+        conn.executescript(migration)
+    conn.rollback()
+    conn.close()
+
+    pool = SQLitePool(str(db_path), schema_path=schema, validate_schema_shape=True)
+    try:
+        pool.init_schema()
+        client = SQLiteClient(pool)
+        writer = CorporateActionsWriter(SPEC, client)
+        reader = CorporateActionsReader(SPEC, client)
+        prior = reader.query(1, as_of_date=date(2026, 11, 19))
+        assert prior["description"].to_list() == ["holder=甲"]
+        writer.write(prior)
+        assert reader.query(1, as_of_date=date(2026, 11, 19)).equals(prior)
+    finally:
+        pool.close()

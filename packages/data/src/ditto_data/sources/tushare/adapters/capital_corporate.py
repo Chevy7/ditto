@@ -153,9 +153,15 @@ def _normalized_corporate_actions(
     )
     if normalized.is_empty():
         return _empty_corporate_actions()
-    return normalized.sort("action_date", "source_ticker").select(
-        _CORPORATE_ACTION_COLUMNS
-    )
+    return normalized.sort(
+        "action_date",
+        "source_ticker",
+        "action_type",
+        "knowledge_date",
+        "effective_from",
+        "effective_to",
+        "description",
+    ).select(_CORPORATE_ACTION_COLUMNS)
 
 
 class CapitalCorporateTushareAdapter(BaseTushareAdapter):

@@ -128,9 +128,12 @@ market_context 请求校验三序 `publication <= knowledge <= as_of`
   逐一声明所属语义；`/market/etf-nav` 响应内联 `read_semantics`。
 - **SQLite PIT 修订收敛**（`sqlite_table_reader.py _finalize`）：PIT 查询下
   同事实键多版本（修订公告双开区间行）收敛到 knowledge 最新可见版本
-  （并列取 effective_from 更晚），输出确定性排序；非 PIT 读不收敛
-  （corporate_actions 版本史契约）。corporate_actions 事实键含
-  action_type（同日异类型≠修订）。回测/CLI/API 全消费端经此一层收敛。
+  （并列取 effective_from 更晚），输出确定性排序。公司行动只有供应商观察，
+  缺少稳定的事件或修订身份。PIT 查询按知识时间和有效期过滤后保留可见观察，
+  同一日期和类型下的记录不能充当同一事件的修订链。CLI 和 API 返回观察明细，
+  回购累计量、实际解禁量和事件计数仍需公告依据。存量 SQLite 使用
+  [公司行动观察迁移](../../packages/data/src/ditto_data/scripts/migration_corporate_actions_observations.sql)
+  携原行重建，迁移前需将库备份并核对目标。
 - **覆盖限制传播**：`ditto_data/coverage/limits.py` 是 #622 覆盖合同的
   运行时蒸馏（守卫测试同步），`GET /datasets/coverage` 暴露全量；
   etf-nav 响应携带 `data_coverage` 直达图表降级文案与导出链
@@ -205,7 +208,7 @@ market_context 请求校验三序 `publication <= knowledge <= as_of`
 
 ### 财务因子按披露锚参与选股（#765）
 
-股票多因子普通历史运行逐会话消费冻结的 `income_statement`/`balance_sheet` 披露行：会话 knowledge_date 早于披露锚（`f_ann_date`→载荷 `knowledge_date`）时因子缺失、不参与该因子排序，公告日起取当时可见版本；报告期（`report_date`）早于会话不构成可知性；同一报告期多次披露按当时可见最新披露版本收敛，披露锚晚于运行终点的行不进入冻结帧（未来哨兵）。披露锚与快照拉取日是两个时间轴：财务冻结按（证券, 报告期, 披露锚）直接归并全部可见快照 payload（同键晚观察快照胜出，对齐活车道 #628 收敛），不按拉取日窗解析逐格 lineage——跨周末公告等只出现在后续拉取 payload 的披露行不会被静默剔除（#765 F1）。运行保存的 `historical_inputs` 含两表快照身份与真实 receipt，作为公布、修订及来源边界。
+股票多因子历史运行逐会话消费冻结的 `income_statement` 与 `balance_sheet`。报告期、来源披露锚和该内容的可见日分别保存。同一披露锚下，初次观测到的内容沿用既有公告日语义。载荷中后来首次证实的异值在上海时间下一自然日可见。两个可见版本按报告期、来源披露日、内容可见日排序，旧披露的迟到更正不能覆盖较新的可见公告。冻结仍直接归并可见快照中的披露行，跨周末公告不依赖拉取窗覆盖。普通历史运行所用的不可变制品继续由原身份读取，新的生成规则使用新的准备身份。
 
 股票历史冻结在运行范围内一份披露都冻不到时显式拒绝（`missing retained income_statement/balance_sheet`），不再静默空帧成全现金运行；补证走 #751 恢复入口，重跑产生新身份，旧运行报告不变。行业分类尚未进入历史冻结输入（`sector_id` 仅活车道注入），按当时生效版本参与历史选股留档于 #801。固定样例旅程、真实库代表案例与已知边界见 [验收记录](../evidence/financial-factors-765.md)。
 

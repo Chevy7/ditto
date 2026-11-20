@@ -7,7 +7,7 @@ import resource
 import shutil
 import sys
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -103,6 +103,7 @@ from ditto_application.published_history import (
 # 财务披露数据集：披露锚（公告日）与快照拉取窗是两个时间轴，冻结按披露键
 # 直接归并全部可见 payload（票 765 F1），不随其余数据集走拉取窗格子 lineage。
 _FINANCIAL_DATASETS = frozenset({"income_statement", "balance_sheet"})
+_FINANCIAL_DISCLOSURE_COLUMN = "source_disclosure_date"
 
 # 票 local-002：cross-grid lineage 按标的分块解析。块预算是「日历日 × 标的」
 # 格点数；lineage 逐行独立（exact 走 join、ranged 批量取每行覆盖窗最新者，
@@ -187,6 +188,68 @@ def _concat_retained[T: (pl.DataFrame, pl.LazyFrame)](frames: list[T]) -> T:
         for frame in frames:
             _check_numeric_precision(frame.lazy(), target)
     return merged
+
+
+def _resolve_financial_versions(frame: pl.DataFrame, cutoff: date) -> pl.DataFrame:
+    """Bind each changed value to the first receipt that proved those bytes."""
+    disclosure_key = ["source_ticker", "report_date", "knowledge_date"]
+    receipt = "_first_observed_at"
+    payload_columns = [
+        name for name in frame.columns if name not in {receipt, "source_snapshot_id"}
+    ]
+    versions = frame.sort(receipt, "source_snapshot_id").unique(
+        subset=payload_columns, keep="first", maintain_order=True
+    )
+    if versions.select(
+        pl.struct(*disclosure_key, receipt).is_duplicated().any()
+    ).item():
+        raise AppBuilderError(
+            "financial disclosure has conflicting values at one receipt time"
+        )
+
+    # Daily queries have no intraday decision cutoff. Admit changed bytes from the
+    # following Shanghai day and preserve the source disclosure date for ranking.
+    first_observation = pl.col(receipt).min().over(disclosure_key)
+    observed_next_day = (
+        pl.col(receipt)
+        .dt.convert_time_zone("Asia/Shanghai")
+        .dt.date()
+        .dt.offset_by("1d")
+    )
+    return (
+        versions.with_columns(
+            pl.col("knowledge_date").alias(_FINANCIAL_DISCLOSURE_COLUMN),
+            pl.when(pl.col(receipt) == first_observation)
+            .then(pl.col("knowledge_date"))
+            .otherwise(pl.max_horizontal("knowledge_date", observed_next_day))
+            .alias("knowledge_date"),
+        )
+        .filter(pl.col("knowledge_date") <= cutoff)
+        .unique(
+            subset=[
+                "source_ticker",
+                "report_date",
+                _FINANCIAL_DISCLOSURE_COLUMN,
+                "knowledge_date",
+            ],
+            keep="last",
+            maintain_order=True,
+        )
+        .drop(receipt)
+        .sort(
+            "source_ticker",
+            "report_date",
+            _FINANCIAL_DISCLOSURE_COLUMN,
+            "knowledge_date",
+        )
+    )
+
+
+def _financial_order(columns: Collection[str]) -> list[str]:
+    order = ["report_date"]
+    if _FINANCIAL_DISCLOSURE_COLUMN in columns:
+        order.append(_FINANCIAL_DISCLOSURE_COLUMN)
+    return [*order, "knowledge_date"]
 
 
 def _conform_frame_schema(
@@ -441,6 +504,7 @@ class FrozenHistoryProvider:
             orjson.dumps(
                 [
                     identity,
+                    "financial-observation-versions-v2",
                     visible_references,
                     visible_suspension_records(
                         [int(str(row["instrument_id"])) for row in self.roster],
@@ -620,7 +684,10 @@ class FrozenHistoryProvider:
                     "knowledge_date",
                 )
                 if name == "industry_mapping"
-                else ("instrument_id", "report_date", "knowledge_date")
+                else (
+                    "instrument_id",
+                    *_financial_order(frame.collect_schema().names()),
+                )
                 if name in _FINANCIAL_DATASETS
                 else ("instrument_id", "field", "effective_from")
                 if name == "etf_reference"
@@ -2360,25 +2427,10 @@ class FrozenHistoryProvider:
         scope: dict[str, InstrumentId],
         end: str,
     ) -> pl.DataFrame:
-        """
-        Merge every visible financial payload by its disclosure key (#765 F1).
-
-        Financial snapshots mix window shapes: quarter backfills carry wide
-        announcement-date windows while daily pulls carry single pull-day
-        windows whose payloads still hold disclosures announced on other days
-        (weekend earnings included). Row lineage therefore cannot resolve
-        through "a window contains the announcement day" — cells outside every
-        window would silently drop those disclosures. Instead each visible
-        payload contributes its in-scope rows directly; the same disclosure
-        key re-observed by a later snapshot wins (aligning with the live
-        lane's #628 convergence, where the freshest visible version decides).
-        Rows announced after the run end never enter (future sentinel).
-        """
+        """Read report versions without backdating changed values."""
         disclosed = date.fromisoformat(end)
         frames: list[pl.DataFrame] = []
-        for snapshot in sorted(
-            candidates, key=lambda item: (observed_at(item), item.snapshot_id)
-        ):
+        for snapshot in candidates:
             if attests_empty_provider_response(snapshot):
                 completed = (
                     self._completed_ids
@@ -2407,6 +2459,7 @@ class FrozenHistoryProvider:
                     pl.col("report_date").cast(pl.Date),
                     pl.lit(snapshot.source).alias("source"),
                     pl.lit(snapshot.snapshot_id).alias("source_snapshot_id"),
+                    pl.lit(snapshot.created_at).alias("_first_observed_at"),
                 )
                 .filter(
                     pl.col("source_ticker").is_in(sorted(scope))
@@ -2431,12 +2484,7 @@ class FrozenHistoryProvider:
             raise AppBuilderError(
                 f"missing retained {dataset}: {sorted(scope)} ..{end}"
             )
-        merged = _concat_retained(frames).unique(
-            subset=["source_ticker", "report_date", "knowledge_date"],
-            keep="last",
-            maintain_order=True,
-        )
-        return merged.sort(["source_ticker", "report_date", "knowledge_date"])
+        return _resolve_financial_versions(_concat_retained(frames), disclosed)
 
     def _read_selected_snapshot(
         self,
@@ -3802,7 +3850,7 @@ class FrozenHistoryProvider:
                 & (pl.col("knowledge_date") <= asof)
                 & (pl.col("report_date").cast(pl.Date) <= asof)
             )
-            .sort(["report_date", "knowledge_date"], descending=True)
+            .sort(_financial_order(columns), descending=True)
             .head(1)
             .collect()
         )
@@ -3884,7 +3932,7 @@ class FrozenHistoryProvider:
                     | (pl.col("effective_to").cast(pl.Date) > asof)
                 )
             visible = (
-                view.sort("instrument_id", "report_date", "knowledge_date")
+                view.sort("instrument_id", *_financial_order(names))
                 .unique("instrument_id", keep="last")
                 .select(
                     "instrument_id",

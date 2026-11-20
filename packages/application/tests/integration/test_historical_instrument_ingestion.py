@@ -30,6 +30,9 @@ from ditto_data.services.deps import FundamentalWriters
 from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.sources.protocols import FundamentalFetcher, MarketFetcher
 from ditto_data.sources.tushare.adapters.etf import ETFTushareAdapter
+from ditto_data.storage.fundamental.corporate.corporate_actions_reader import (
+    CorporateActionsReader,
+)
 from ditto_data.storage.fundamental.corporate.corporate_actions_writer import (
     CorporateActionsWriter,
 )
@@ -321,7 +324,7 @@ def test_statement_repair_inserts_versions_without_overwriting_disclosure(
 
 
 @pytest.mark.integration
-def test_corporate_action_retry_recognizes_both_event_types(
+def test_corporate_action_retry_preserves_same_day_observations(
     tmp_path,
     service,
     metadata_db,
@@ -330,17 +333,18 @@ def test_corporate_action_retry_recognizes_both_event_types(
     dataset = "corporate_actions"
     day = "2026-11-19"
     source = Mock(spec=FundamentalFetcher)
-    source.fetch_corporate_actions.return_value = pl.DataFrame(
+    rows = pl.DataFrame(
         {
-            "source_ticker": ["600247.SH", "600247.SH"],
-            "knowledge_date": [date(2026, 11, 19)] * 2,
-            "effective_from": [date(2026, 11, 19)] * 2,
-            "effective_to": pl.Series([None, None], dtype=pl.Date),
-            "action_date": [date(2026, 11, 30)] * 2,
-            "action_type": ["buyback", "share_unlock"],
-            "description": ["a", "b"],
+            "source_ticker": ["600247.SH"] * 3,
+            "knowledge_date": [date(2026, 11, 19)] * 3,
+            "effective_from": [date(2026, 11, 19)] * 3,
+            "effective_to": pl.Series([None] * 3, dtype=pl.Date),
+            "action_date": [date(2026, 11, 30)] * 3,
+            "action_type": ["restricted_share_release"] * 3,
+            "description": ["holder=A", "holder=B", "holder=A"],
         }
     )
+    source.fetch_corporate_actions.side_effect = [rows, rows.reverse()]
     with _pipeline(
         tmp_path, dataset, quality_checker=_quality_checker(dataset)
     ) as runtime:
@@ -354,10 +358,15 @@ def test_corporate_action_retry_recognizes_both_event_types(
         for force in (False, True):
             result = coordinator.ingest_date(dataset, day, force=force)
             assert result.status == "success", result
-        rows = metadata_db.fetchall(
-            "SELECT action_type FROM corporate_actions ORDER BY action_type"
-        )
-        assert rows == [{"action_type": "buyback"}, {"action_type": "share_unlock"}]
+
+        reader = CorporateActionsReader(CORPORATE_ACTIONS_SPEC, metadata_db)
+        assert reader.query(4, as_of_date=date(2026, 11, 18)).is_empty()
+        visible = reader.query(4, as_of_date=date(2026, 11, 19))
+        assert visible["description"].sort().to_list() == [
+            "holder=A",
+            "holder=A",
+            "holder=B",
+        ]
 
 
 @pytest.mark.integration

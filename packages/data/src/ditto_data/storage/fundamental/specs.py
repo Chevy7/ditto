@@ -102,19 +102,25 @@ DIVIDEND_SPEC = SqliteTableSpec(
     conflict_columns=("instrument_id", "effective_from", "ex_dividend_date"),
 )
 
+CORPORATE_ACTION_OBSERVATION_KEY = (
+    "instrument_id",
+    "action_type",
+    "action_date",
+    "effective_from",
+    "observation_payload",
+    "observation_ordinal",
+)
+
 CORPORATE_ACTIONS_SPEC = SqliteTableSpec(
     table="corporate_actions",
-    columns=("action_type", "action_date", "description"),
+    columns=(
+        "action_type",
+        "description",
+        "observation_payload",
+        "observation_ordinal",
+    ),
     id_column="instrument_id",
     date_column="action_date",
     nullable_columns=frozenset({"effective_to"}),
-    # 同一 action_date 可承载多种行动类型：类型属于事实键，
-    # 只有同类型行动的多披露版本才互为修订（#628）。
-    fact_key_columns=("instrument_id", "action_date", "action_type"),
-    verification_columns=(
-        "instrument_id",
-        "action_type",
-        "action_date",
-        "effective_from",
-    ),
+    verification_columns=CORPORATE_ACTION_OBSERVATION_KEY,
 )

@@ -508,7 +508,12 @@ CREATE TABLE IF NOT EXISTS corporate_actions (
     effective_from DATE NOT NULL,
     effective_to DATE,
     description TEXT,
-    PRIMARY KEY (instrument_id, action_type, action_date, effective_from),
+    observation_payload TEXT NOT NULL DEFAULT '',
+    observation_ordinal INTEGER NOT NULL DEFAULT 1 CHECK (observation_ordinal > 0),
+    PRIMARY KEY (
+        instrument_id, action_type, action_date, effective_from,
+        observation_payload, observation_ordinal
+    ),
     FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
 );
 CREATE INDEX IF NOT EXISTS idx_corporate_actions_pit

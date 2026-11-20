@@ -32,3 +32,18 @@ class CorporateActionsReader(SqliteTableReader):
             as_of_date=as_of_date,
         )
         return self.get_range(id_value, start_date, end_date, as_of_date)
+
+    def _finalize(self, df: pl.DataFrame, *, pit: bool) -> pl.DataFrame:
+        # The source has no stable event ID for revision selection. The SQL
+        # cutoff filters observations, and the read retains all visible lines.
+        if df.is_empty():
+            return df
+        return df.sort(
+            "action_date",
+            "knowledge_date",
+            "effective_from",
+            "action_type",
+            "observation_payload",
+            "observation_ordinal",
+            descending=True,
+        ).drop("observation_payload", "observation_ordinal")

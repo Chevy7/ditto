@@ -49,6 +49,7 @@ def _provider(
     halted: bool = False,
     start: str = "2014-10-13",
     prior_quote: bool = True,
+    revised_eps: float | None = None,
     etf_reference: pl.DataFrame | None = None,
     etf_share_conversions: pl.DataFrame | None = None,
 ):
@@ -149,12 +150,34 @@ def _provider(
                 row_count=frame.height,
                 payload_uri=f"{dataset}.parquet",
                 payload_retained=True,
-                created_at=_RECEIPT,
+                created_at=(
+                    datetime(2014, 10, 13, 12, tzinfo=UTC)
+                    if revised_eps is not None and dataset == "income_statement"
+                    else _RECEIPT
+                ),
             )
         )
         snapshots.append(snapshot)
         contents[snapshot.snapshot_id] = SnapshotContents(
-            snapshot, None, _RECEIPT, frame
+            snapshot, None, snapshot.created_at, frame
+        )
+    if revised_eps is not None:
+        original = next(s for s in snapshots if s.dataset_id == "income_statement")
+        revision = replace(
+            original,
+            row_count=1,
+            checksum="7" * 32,
+            created_at=datetime(2014, 10, 14, 12, tzinfo=UTC),
+        )
+        revision = replace(revision, snapshot_id=revision.expected_snapshot_id())
+        snapshots.append(revision)
+        contents[revision.snapshot_id] = SnapshotContents(
+            revision,
+            original.snapshot_id,
+            revision.created_at,
+            frames["income_statement"]
+            .head(1)
+            .with_columns(pl.lit(revised_eps).alias("eps")),
         )
     if newer:
         original = snapshots[0]
@@ -346,6 +369,22 @@ def test_financial_snapshot_executes_one_plan_without_exposing_future_rows(monke
     result = provider.financial_snapshot([_IID], date(2014, 10, 16))
     assert result["eps"].to_list() == [1.0]
     assert len(calls) == 1
+
+
+def test_same_disclosure_revision_respects_the_historical_cutoff():
+    provider, _, _ = _provider(revised_eps=2.0)
+
+    assert provider.financial_snapshot([_IID], date(2014, 10, 14))["eps"].item() == 1.0
+    assert provider.financial_snapshot([_IID], date(2014, 10, 15))["eps"].item() == 2.0
+    before = provider.get_income_statement(int(_IID), date(2014, 10, 14))
+    assert before is not None
+    assert before["eps"].item() == 1.0
+    after = provider.get_income_statement(int(_IID), date(2014, 10, 15))
+    assert after is not None
+    assert after["eps"].item() == 2.0
+    assert (
+        provider.financial_snapshot([_IID], date(2014, 10, 17))["eps"].item() == 999.0
+    )
 
 
 def test_sz_fund_same_day_record_ex_row_freezes_as_a_distribution():
@@ -1443,7 +1482,6 @@ def _financial_matrix_provider(
                     payload_uri=f"{dataset}-{offset}-window.parquet",
                     payload_retained=True,
                     # 观察时刻随 offset 递增但都落在冻结时点之前：
-                    # 晚观察快照在同披露键上胜出（frozen_at=_RECEIPT）。
                     created_at=_RECEIPT
                     - timedelta(minutes=len(financial_snapshots or []) - offset),
                 )
@@ -1615,7 +1653,7 @@ def test_cross_weekend_disclosure_in_pull_only_snapshots_enters_freeze():
             schema=balance_schema,
         )
 
-    # 晚到拉取快照同键重发 H1（修正值 101.0）——最新观察快照胜出。
+    # 晚到拉取快照同键重发 H1，修正值不得进入早于观察的会话。
     h1_reissued = {**h1, "net_profit": 101.0}
     provider = _financial_matrix_provider(
         [],
@@ -1641,15 +1679,13 @@ def test_cross_weekend_disclosure_in_pull_only_snapshots_enters_freeze():
     q3_rows = frozen.filter(pl.col("report_date") == date(2026, 9, 30))
     assert q3_rows.height == 1
     assert q3_rows["knowledge_date"].to_list() == [date(2026, 10, 31)]
-    # 同披露键跨快照去重：晚观察快照的修正值胜出。
     h1_rows = frozen.filter(pl.col("report_date") == date(2026, 6, 30))
-    assert h1_rows.height == 1
-    assert h1_rows["net_profit"].to_list() == [101.0]
-    # 公告前 as-of 仍只看见 H1（修正后版本）。
+    assert h1_rows["net_profit"].to_list() == [100.0, 101.0]
+    # Q3 公告前只看见当时已经公开的 H1。
     before = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 30))
     assert before is not None
     assert before["report_date"].to_list() == [date(2026, 6, 30)]
-    assert before["net_profit"].to_list() == [101.0]
+    assert before["net_profit"].to_list() == [100.0]
     # 公告日 as-of 起消费 Q3（报告期更新即最新可见版本）。
     after = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 31))
     assert after is not None
