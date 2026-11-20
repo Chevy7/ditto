@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 import polars as pl
@@ -60,6 +65,32 @@ class _PageDuplicateContext:
     offset: int
     in_page_duplicates: int
     cross_page_duplicates: int
+
+
+_retain_row_identity = ContextVar("tushare_retain_row_identity", default=False)
+
+
+@contextmanager
+def retain_tushare_row_identity() -> Generator[None]:
+    """Attach archived response coordinates for observation-grain adapters."""
+    token = _retain_row_identity.set(True)
+    try:
+        yield
+    finally:
+        _retain_row_identity.reset(token)
+
+
+def _with_page_identity(
+    page: pl.DataFrame, response: dict[str, object]
+) -> pl.DataFrame:
+    return page.with_row_index("observation_ordinal", offset=1).with_columns(
+        pl.lit(response.get("_source_observation_id"), dtype=pl.String).alias(
+            "source_observation_id"
+        ),
+        pl.lit(response.get("_source_available_on"), dtype=pl.Date).alias(
+            "source_available_on"
+        ),
+    )
 
 
 def _append_empty_first_page(pages: list[pl.DataFrame], page: pl.DataFrame) -> None:
@@ -304,9 +335,18 @@ class TushareClient:
             # 验证响应并返回 data 字段
             data = validate_tushare_response(response_json)
             if self._observation_archive is not None:
-                self._observation_archive.retain(
+                observation_id = self._observation_archive.retain(
                     api_name=api_name, fields=fields, parameters=params, data=data
                 )
+                if _retain_row_identity.get():
+                    data = {
+                        **data,
+                        "_source_observation_id": observation_id,
+                        "_source_available_on": (
+                            datetime.now(ZoneInfo("Asia/Shanghai")).date()
+                            + timedelta(days=1)
+                        ),
+                    }
 
             logger.debug(
                 "Tushare HTTP request success",
@@ -363,7 +403,10 @@ class TushareClient:
         if "limit" in params or "offset" in params:
             # 调用方自管分页时保持单页语义
             data = self._query(api_name, fields, **params)
-            return response_to_dataframe(data)
+            page = response_to_dataframe(data)
+            return (
+                _with_page_identity(page, data) if _retain_row_identity.get() else page
+            )
 
         # 跨页重复是 offset 损坏的指纹，fail-closed 硬拦；但排序不稳定在
         # 特定边界位置可确定性复发（#196 实测 balancesheet_vip 2020Q4 期
@@ -445,12 +488,16 @@ class TushareClient:
             # 降级去重合并（#672：etf_nav fund_nav / forecast 端点的边界
             # 重叠换档后仍确定性复发，force 通道被完全阻断）。
             cross_page_duplicates = len(page_rows & seen_rows)
-            page = raw_page
+            page = (
+                _with_page_identity(raw_page, data)
+                if _retain_row_identity.get()
+                else raw_page
+            )
             if cross_page_duplicates:
                 if dedup_merge:
                     dedup_merge_events += 1
                 page, echo_probes = self._merge_cross_duplicate_page(
-                    raw_page,
+                    page,
                     page_hash_list,
                     seen_rows,
                     _PageDuplicateContext(

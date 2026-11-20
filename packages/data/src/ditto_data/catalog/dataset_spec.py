@@ -412,7 +412,7 @@ _SCHEMA_VERSION_OVERRIDES: dict[str, str] = {
     "adj_factor": "market.adj_factor.v1",
     "stock_status": "market.stock_status.v1",
     "etf_daily": "etf.daily.v1",
-    "corporate_actions": "fundamental.corporate_actions.v2",
+    "corporate_actions": "fundamental.corporate_actions.v3",
     "dividend": "fundamental.dividend.v5",
 }
 

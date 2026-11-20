@@ -425,4 +425,7 @@ class TestFundamentalAdapterDividendAndActions:
             "effective_from",
             "effective_to",
             "description",
+            "source_observation_id",
+            "source_available_on",
+            "observation_ordinal",
         ]

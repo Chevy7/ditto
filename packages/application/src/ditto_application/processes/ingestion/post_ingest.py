@@ -24,7 +24,6 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadWriter,
 )
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
@@ -850,15 +849,11 @@ def write_data_safe(
 ) -> WriteResult | IngestionResult:
     """安全写入数据，统一异常处理。"""
     try:
-        frame = ctx.df
-        if ctx.dataset == "corporate_actions" and (
-            observations := source_observation_ids()
-        ):
-            frame = frame.with_columns(
-                pl.lit(observations[0]).alias("source_observation_id")
-            )
         return data_writer.write_data(
-            ctx.dataset, frame, ctx.trade_date, ctx.on_duplicate
+            ctx.dataset,
+            ctx.df,
+            ctx.trade_date,
+            ctx.on_duplicate,
         )
     except (
         pl.exceptions.ComputeError,

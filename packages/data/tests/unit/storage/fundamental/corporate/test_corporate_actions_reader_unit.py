@@ -32,6 +32,7 @@ def in_memory_db(tmp_path: Path) -> SQLitePool:
         effective_to DATE,
         description TEXT,
         source_observation_id TEXT NOT NULL DEFAULT 'unattributed',
+        source_available_on DATE,
         observation_payload TEXT NOT NULL DEFAULT '',
         observation_ordinal INTEGER NOT NULL DEFAULT 1,
         PRIMARY KEY (

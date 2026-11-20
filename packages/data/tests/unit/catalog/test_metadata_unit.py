@@ -225,7 +225,7 @@ class TestDefaultMetadataScheduleAssignments:
 
         assert (
             registry["corporate_actions"].schema_version
-            == "fundamental.corporate_actions.v2"
+            == "fundamental.corporate_actions.v3"
         )
 
 

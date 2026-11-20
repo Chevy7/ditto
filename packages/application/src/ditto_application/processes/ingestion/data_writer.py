@@ -1590,10 +1590,6 @@ class IngestionDataWriter:
             # force 的 KEEP_LAST 退化为冲突忽略，存量行的新列/值修永不落地
             # （无 conflict_columns 的表按写入器契约响亮失败，不再静默）。
             records_written = save_method(enriched_df, on_duplicate=on_duplicate)
-            if dataset_enum is Dataset.CORPORATE_ACTIONS:
-                # Acquisition identity is metadata for the retained observation,
-                # independent of the unchanged normalized payload checksum.
-                enriched_df = enriched_df.drop("source_observation_id", strict=False)
         return _to_write_result(
             dataset,
             year,

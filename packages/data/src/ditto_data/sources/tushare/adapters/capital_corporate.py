@@ -7,6 +7,7 @@ from ditto_kernel.exceptions import DittoError
 from ditto_platform.foundation import Metrics, logger, traced
 
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
+from ditto_data.sources.tushare.client import retain_tushare_row_identity
 from ditto_data.sources.tushare.processors.error_handler import (
     tushare_fetch_error_handler,
 )
@@ -24,6 +25,9 @@ _CORPORATE_ACTION_COLUMNS = (
     "effective_from",
     "effective_to",
     "description",
+    "source_observation_id",
+    "source_available_on",
+    "observation_ordinal",
 )
 
 
@@ -37,6 +41,9 @@ def _empty_corporate_actions() -> pl.DataFrame:
             "effective_from": pl.Date,
             "effective_to": pl.Date,
             "description": pl.String,
+            "source_observation_id": pl.String,
+            "source_available_on": pl.Date,
+            "observation_ordinal": pl.UInt32,
         }
     )
 
@@ -56,6 +63,17 @@ def _exception_chain(error: BaseException) -> list[BaseException]:
 
 def _date(name: str) -> pl.Expr:
     return pl.col(name).cast(pl.String).str.to_date("%Y%m%d", strict=False)
+
+
+def _source_row_identity(value: pl.DataFrame) -> tuple[pl.Expr, ...]:
+    return tuple(
+        pl.col(name) if name in value.columns else pl.lit(None, dtype=dtype).alias(name)
+        for name, dtype in (
+            ("source_observation_id", pl.String),
+            ("source_available_on", pl.Date),
+            ("observation_ordinal", pl.UInt32),
+        )
+    )
 
 
 def _normalized_repurchase(value: pl.DataFrame) -> pl.DataFrame:
@@ -86,6 +104,7 @@ def _normalized_repurchase(value: pl.DataFrame) -> pl.DataFrame:
             pl.lit(";amount="),
             pl.col("amount").cast(pl.String).fill_null("unknown"),
         ).alias("description"),
+        *_source_row_identity(value),
     )
 
 
@@ -111,6 +130,7 @@ def _normalized_share_float(value: pl.DataFrame) -> pl.DataFrame:
             pl.lit(";ratio="),
             pl.col("float_ratio").cast(pl.String).fill_null("unknown"),
         ).alias("description"),
+        *_source_row_identity(value),
     )
 
 
@@ -136,6 +156,7 @@ def _normalized_rights_issue(value: pl.DataFrame) -> pl.DataFrame:
             pl.lit(";rights_ratio="),
             pl.col("rights_ratio").cast(pl.String).fill_null("unknown"),
         ).alias("description"),
+        *_source_row_identity(value),
     )
 
 
@@ -161,6 +182,8 @@ def _normalized_corporate_actions(
         "effective_from",
         "effective_to",
         "description",
+        "source_observation_id",
+        "observation_ordinal",
     ).select(_CORPORATE_ACTION_COLUMNS)
 
 
@@ -214,9 +237,11 @@ class CapitalCorporateTushareAdapter(BaseTushareAdapter):
             end_date=end_date,
         )
 
-        with tushare_fetch_error_handler(
-            "corporate_actions",
-            "repurchase+share_float+rights",
+        with (
+            tushare_fetch_error_handler(
+                "corporate_actions", "repurchase+share_float+rights"
+            ),
+            retain_tushare_row_identity(),
         ):
             common = {
                 key: value

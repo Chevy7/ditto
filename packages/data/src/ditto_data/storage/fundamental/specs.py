@@ -118,11 +118,12 @@ CORPORATE_ACTIONS_SPEC = SqliteTableSpec(
         "action_type",
         "description",
         "source_observation_id",
+        "source_available_on",
         "observation_payload",
         "observation_ordinal",
     ),
     id_column="instrument_id",
     date_column="action_date",
-    nullable_columns=frozenset({"effective_to"}),
+    nullable_columns=frozenset({"effective_to", "source_available_on"}),
     verification_columns=CORPORATE_ACTION_OBSERVATION_KEY,
 )

@@ -33,11 +33,14 @@ class CorporateActionsReader(SqliteTableReader):
         )
         return self.get_range(id_value, start_date, end_date, as_of_date)
 
-    def _finalize(self, df: pl.DataFrame, *, pit: bool) -> pl.DataFrame:
+    def _finalize(self, df: pl.DataFrame, *, as_of_date: date | None) -> pl.DataFrame:
         # The source has no stable event ID for revision selection. The SQL
         # cutoff filters observations, and the read retains all visible lines.
         if df.is_empty():
             return df
+        if as_of_date is not None:
+            observed = pl.col("source_available_on").cast(pl.Date)
+            df = df.filter(observed.is_null() | (observed <= as_of_date))
         return df.sort(
             "action_date",
             "knowledge_date",

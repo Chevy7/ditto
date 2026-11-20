@@ -24,17 +24,38 @@ class CorporateActionsWriter(SqliteTableWriter):
         if "effective_to" not in df.columns:
             df = df.with_columns(pl.lit(None, dtype=pl.Date).alias("effective_to"))
         if "source_observation_id" not in df.columns:
-            df = df.with_columns(pl.lit("unattributed").alias("source_observation_id"))
+            df = df.with_columns(
+                pl.lit(None, dtype=pl.String).alias("source_observation_id")
+            )
+        if "observation_ordinal" not in df.columns:
+            df = df.with_columns(
+                pl.lit(None, dtype=pl.UInt32).alias("observation_ordinal")
+            )
         payload = [
             orjson.dumps(values).decode()
             for values in df.select(
                 "knowledge_date", "effective_to", "description"
             ).iter_rows()
         ]
-        observations = df.with_columns(pl.Series("observation_payload", payload))
+        ordinal = pl.col("observation_ordinal")
+        captured = (
+            pl.col("source_observation_id").fill_null("unattributed") != "unattributed"
+        )
+        observations = df.with_columns(
+            pl.when(captured)
+            .then(pl.lit(""))
+            .otherwise(pl.Series(payload))
+            .alias("observation_payload")
+        )
         observations = observations.with_columns(
-            pl.int_range(1, pl.len() + 1)
-            .over(CORPORATE_ACTION_OBSERVATION_KEY[:-1])
-            .alias("observation_ordinal")
+            pl.when(captured)
+            .then(ordinal)
+            .otherwise(
+                pl.int_range(1, pl.len() + 1).over(
+                    CORPORATE_ACTION_OBSERVATION_KEY[:-1]
+                )
+            )
+            .alias("observation_ordinal"),
+            pl.col("source_observation_id").fill_null("unattributed"),
         )
         return super().write(observations, on_duplicate=on_duplicate)

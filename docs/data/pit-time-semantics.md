@@ -135,9 +135,9 @@ market_context 请求校验三序 `publication <= knowledge <= as_of`
   [公司行动观察迁移](../../packages/data/src/ditto_data/scripts/migration_corporate_actions_observations.sql)
   携原行重建。核对目标库、停写并备份后，从仓库根执行
   `sqlite3 -bail "$db" < packages/data/src/ditto_data/scripts/migration_corporate_actions_observations.sql`，
-  检查退出码、迁移前后行数与外键完整性。用同批首个原始采集 ID 定位采集上下文，
-  以完整归一化行与等值行序号区分同一批内的观察。内部读路径提供采集 ID 与行序号，
-  无原始采集 ID 的历史和测试行标记为未归因。
+  检查退出码、迁移前后行数与外键完整性。新版公司行动载荷保留每条观察的原始响应
+  ID、页内行号与可靠观察后的首个可见日。PIT 读端同时执行公告和观察截止。
+  无原始采集 ID 的存量保留原字段和可审计读取，沿用其旧日期口径。
 - **覆盖限制传播**：`ditto_data/coverage/limits.py` 是 #622 覆盖合同的
   运行时蒸馏（守卫测试同步），`GET /datasets/coverage` 暴露全量；
   etf-nav 响应携带 `data_coverage` 直达图表降级文案与导出链

@@ -38,6 +38,7 @@ def _fetch_announcement_range(
     dataset: str,
     start_date: str,
     end_date: str,
+    deduplicate: bool,
 ) -> pl.DataFrame:
     start = date.fromisoformat(start_date)
     end = date.fromisoformat(end_date)
@@ -50,7 +51,8 @@ def _fetch_announcement_range(
         current += timedelta(days=1)
     non_empty = [frame for frame in frames if not frame.is_empty()]
     if non_empty:
-        return pl.concat(non_empty, how="diagonal_relaxed").unique(maintain_order=True)
+        combined = pl.concat(non_empty, how="diagonal_relaxed")
+        return combined.unique(maintain_order=True) if deduplicate else combined
     return frames[0]
 
 
@@ -63,6 +65,7 @@ def fetch_dividend_range(
     return _fetch_announcement_range(
         adapter.fetch_dividend,
         dataset="dividend",
+        deduplicate=True,
         start_date=start_date,
         end_date=end_date,
     )
@@ -77,6 +80,7 @@ def fetch_corporate_actions_range(
     return _fetch_announcement_range(
         adapter.fetch_corporate_actions,
         dataset="corporate-action",
+        deduplicate=False,
         start_date=start_date,
         end_date=end_date,
     )

@@ -21,7 +21,6 @@ from ditto_application.queries.snapshot_readiness import (
 )
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.errors import SourceRateLimitError
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
@@ -347,19 +346,20 @@ def test_corporate_action_retry_preserves_same_day_observations(
             "description": ["holder=A", "holder=B", "holder=A"],
         }
     )
-    archive = SourceObservationArchive(tmp_path / "raw")
-
-    def fetch(_):
-        if archive_observations:
-            archive.retain(
-                api_name="share_float",
-                fields="ts_code",
-                parameters={"ann_date": "20261119"},
-                data={"fields": ["ts_code"], "items": [["600247.SH"]]},
+    if archive_observations:
+        receipts = [
+            rows.with_row_index("observation_ordinal", offset=1).with_columns(
+                pl.lit(identity).alias("source_observation_id"),
+                pl.lit(available).alias("source_available_on"),
             )
-        return rows.reverse()
-
-    source.fetch_corporate_actions.side_effect = fetch
+            for identity, available in (
+                ("a" * 64, date(2026, 11, 20)),
+                ("b" * 64, date(2026, 11, 22)),
+            )
+        ]
+    else:
+        receipts = [rows, rows.reverse()]
+    source.fetch_corporate_actions.side_effect = receipts
     with _pipeline(
         tmp_path, dataset, quality_checker=_quality_checker(dataset)
     ) as runtime:
@@ -376,7 +376,13 @@ def test_corporate_action_retry_preserves_same_day_observations(
 
         reader = CorporateActionsReader(CORPORATE_ACTIONS_SPEC, metadata_db)
         assert reader.query(4, as_of_date=date(2026, 11, 18)).is_empty()
-        visible = reader.query(4, as_of_date=date(2026, 11, 19))
+        if archive_observations:
+            assert reader.query(4, as_of_date=date(2026, 11, 19)).is_empty()
+            assert (
+                reader.get(4, date(2026, 11, 21))["source_observation_id"].to_list()
+                == ["a" * 64] * 3
+            )
+        visible = reader.query(4, as_of_date=date(2026, 11, 22))
         count = 2 if archive_observations else 1
         assert visible["source_observation_id"].n_unique() == count
         assert visible["description"].sort().to_list() == [

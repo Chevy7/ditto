@@ -2122,7 +2122,7 @@ class FrozenHistoryProvider:
         return (
             snapshot.dataset_id not in _FINANCIAL_DATASETS
             or not snapshot.observations
-            or snapshot.observations[0] <= self.frozen_at
+            or any(time <= self.frozen_at for time in snapshot.observations)
         )
 
     def _dataset_candidates(

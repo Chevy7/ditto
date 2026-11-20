@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS corporate_actions (
     effective_to DATE,
     description TEXT,
     source_observation_id TEXT NOT NULL DEFAULT 'unattributed',
+    source_available_on DATE,
     observation_payload TEXT NOT NULL DEFAULT '',
     observation_ordinal INTEGER NOT NULL DEFAULT 1 CHECK (observation_ordinal > 0),
     PRIMARY KEY (
