@@ -23,7 +23,11 @@ from ditto_apps.models.close_session import (
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
+from ditto_data.catalog.source_snapshot import (
+    ProviderSnapshot,
+    ProviderSnapshotDraft,
+    request_parameters_hash,
+)
 from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
 from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
@@ -91,30 +95,65 @@ class Sources:
                 created_at=at,
             )
         )
+        return self.complete(item)
+
+    def observe_empty_calendar(self, day: date, at: datetime) -> str:
+        date_key = day.isoformat()
+        checksum = "empty:sha256:" + sha256(date_key.encode()).hexdigest()
+        return self.complete(
+            ProviderSnapshot.create(
+                ProviderSnapshotDraft(
+                    dataset_id="calendar",
+                    source="tushare",
+                    request_start=date_key,
+                    request_end=date_key,
+                    schema_version="v1",
+                    checksum=checksum,
+                    canonical_asset=DataAssetRef("calendar", "market"),
+                    request_parameters_hash=request_parameters_hash(
+                        "calendar", "tushare", date_key, date_key, None
+                    ),
+                    response_metadata=(
+                        ("snapshot_layer", "verified_empty_provider_observation"),
+                        ("canonical_checksum", checksum),
+                        ("canonical_row_count", "0"),
+                    ),
+                    row_count=0,
+                    payload_uri=None,
+                    payload_retained=False,
+                    created_at=at,
+                )
+            )
+        )
+
+    def complete(self, item: ProviderSnapshot) -> str:
         self.snapshots.append_snapshot(item)
         key = item.snapshot_id
         self.lifecycle.plan_partition(
             PartitionCheckpoint(
                 key,
-                dataset,
+                item.dataset_id,
                 "tushare",
-                start,
-                end,
+                item.request_start,
+                item.request_end,
                 PartitionLifecycleStatus.PLANNED,
                 None,
                 None,
                 None,
-                at,
+                item.created_at,
             )
         )
         self.lifecycle.advance_partition(
             key,
             PartitionLifecycleStatus.PAYLOAD_COMMITTED,
-            occurred_at=at,
-            evidence_id=f"payload:{artifact.checksum}:fixture:{key}",
+            occurred_at=item.created_at,
+            evidence_id=f"payload:{item.checksum}:fixture:{key}",
         )
         self.lifecycle.advance_partition(
-            key, PartitionLifecycleStatus.COMPLETE, occurred_at=at, evidence_id=key
+            key,
+            PartitionLifecycleStatus.COMPLETE,
+            occurred_at=item.created_at,
+            evidence_id=key,
         )
         return key
 
@@ -346,6 +385,8 @@ def test_original_day_retains_first_conflict_and_late_recovery(
         ("intraday_suspension", False),
         ("late_suspension", False),
         ("calendar_gap", False),
+        ("empty_calendar_revision", False),
+        ("factor_gap", False),
     ],
 )
 def test_previous_close_requires_evidence_for_skipped_sessions(
@@ -367,14 +408,15 @@ def test_previous_close_requires_evidence_for_skipped_sessions(
         anchor = (
             10.0 if prior_session in {"full_suspension", "late_suspension"} else 20.0
         )
+        factor_day = thursday if prior_session == "factor_gap" else friday
         sources.snapshot(
             "adj_factor",
             "adj_factor",
-            [(ticker, friday, anchor - 1), (ticker, target, anchor)],
+            [(ticker, factor_day, anchor - 1), (ticker, target, anchor)],
             now,
         )
         price_rows = [(ticker, thursday, 10.0)]
-        if prior_session == "latest_close":
+        if prior_session in {"latest_close", "empty_calendar_revision", "factor_gap"}:
             price_rows.append((ticker, friday, 20.0))
         sources.snapshot("stock_daily", "close", price_rows, now)
         calendar_days = [
@@ -385,6 +427,7 @@ def test_previous_close_requires_evidence_for_skipped_sessions(
         ]
         if prior_session == "calendar_gap":
             calendar_days.remove(friday)
+        time_machine.move_to(now - timedelta(seconds=1), tick=False)
         sources.retain(
             "calendar",
             pl.DataFrame(
@@ -393,8 +436,11 @@ def test_previous_close_requires_evidence_for_skipped_sessions(
                     "is_open": [day <= friday for day in calendar_days],
                 }
             ),
-            now,
+            datetime.now(UTC),
         )
+        time_machine.move_to(now, tick=False)
+        if prior_session == "empty_calendar_revision":
+            sources.observe_empty_calendar(friday, now)
         if prior_session.endswith("suspension"):
             sources.retain(
                 "stock_status",
@@ -421,13 +467,16 @@ def test_previous_close_requires_evidence_for_skipped_sessions(
         assert result["comparable"] == int(comparable)
         assert result["status"] == ("consistent" if comparable else "partial")
         if not comparable:
-            assert result["findings"] == [
-                {
-                    "ticker": ticker,
-                    "reason": "missing_prev_close",
-                    "primary_ratio": None,
-                    "secondary_ratio": None,
-                }
-            ]
+            reasons = {
+                finding["reason"]
+                for finding in result["findings"]
+                if finding["ticker"] == ticker
+            }
+            expected = (
+                "primary_underivable"
+                if prior_session == "factor_gap"
+                else "missing_prev_close"
+            )
+            assert expected in reasons
     finally:
         pool.close_all()

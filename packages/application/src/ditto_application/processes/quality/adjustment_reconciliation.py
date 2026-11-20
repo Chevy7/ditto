@@ -7,6 +7,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_data.catalog.snapshot_completion import attests_empty_provider_response
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.quality.checkers.adjustment_events import (
@@ -77,13 +78,15 @@ def _select_primary_days(
     start: date,
     target: date,
     cutoff: datetime,
-) -> tuple[dict[str, list[date]], str | None]:
+) -> tuple[dict[ProviderSnapshot, list[date]], str | None]:
     first, last = start.isoformat(), target.isoformat()
     candidates: dict[str, tuple[datetime, ProviderSnapshot]] = {}
     for snapshot in reader.list_snapshots(dataset_id=dataset, source="tushare"):
         if (
             not snapshot.market_wide
-            or not snapshot.payload_retained
+            or not (
+                snapshot.payload_retained or attests_empty_provider_response(snapshot)
+            )
             or snapshot.request_end < first
             or snapshot.request_start > last
         ):
@@ -112,11 +115,20 @@ def _select_primary_days(
             f"conflicting {dataset} observations for {sorted(ambiguous)}"
         )
 
-    days_by_id: dict[str, list[date]] = {}
+    days_by_snapshot: dict[ProviderSnapshot, list[date]] = {}
     for day, (_, identity) in by_day.items():
-        days_by_id.setdefault(identity, []).append(date.fromisoformat(day))
-    target_identity = by_day.get(last)
-    return days_by_id, target_identity[1] if target_identity else None
+        snapshot = candidates[identity][1]
+        days_by_snapshot.setdefault(snapshot, []).append(date.fromisoformat(day))
+    target_observation = by_day.get(last)
+    target_snapshot = (
+        candidates[target_observation[1]][1] if target_observation else None
+    )
+    return (
+        days_by_snapshot,
+        target_snapshot.snapshot_id
+        if target_snapshot and target_snapshot.payload_retained
+        else None,
+    )
 
 
 def _load_primary_window(
@@ -127,7 +139,7 @@ def _load_primary_window(
     target: date,
     cutoff: datetime,
 ) -> tuple[pl.DataFrame, tuple[str, ...], str | None]:
-    days_by_id, target_identity = _select_primary_days(
+    days_by_snapshot, target_identity = _select_primary_days(
         reader, dataset, start, target, cutoff
     )
     source_columns = {
@@ -138,8 +150,13 @@ def _load_primary_window(
         for field, dtype in schema.items()
     ]
     frames: list[pl.DataFrame] = []
-    for identity, days in sorted(days_by_id.items()):
-        frame = reader.read(identity, completed_before=cutoff).frame
+    for snapshot, days in sorted(
+        days_by_snapshot.items(), key=lambda item: item[0].snapshot_id
+    ):
+        # An attested empty revision leaves its selected dates without rows.
+        if not snapshot.payload_retained:
+            continue
+        frame = reader.read(snapshot.snapshot_id, completed_before=cutoff).frame
         if any(
             source_columns[field] not in frame.columns
             or (
@@ -161,7 +178,7 @@ def _load_primary_window(
     empty = pl.DataFrame(schema=schema)
     return (
         pl.concat(frames) if frames else empty,
-        tuple(sorted(days_by_id)),
+        tuple(sorted(snapshot.snapshot_id for snapshot in days_by_snapshot)),
         target_identity,
     )
 
@@ -224,13 +241,22 @@ def _mapping(identities: dict[str, int]) -> pl.DataFrame:
     )
 
 
+def _previous_open_session(
+    calendar: dict[date, bool | None], target: date
+) -> date | None:
+    day = target - timedelta(days=1)
+    while calendar.get(day) is False:
+        day -= timedelta(days=1)
+    return day if calendar.get(day) is True else None
+
+
 def _previous_closes(
-    primary: AdjustmentPrimary, mapping: pl.DataFrame, target: date
+    primary: AdjustmentPrimary,
+    mapping: pl.DataFrame,
+    calendar: dict[date, bool | None],
+    target: date,
 ) -> pl.DataFrame:
     """Require an actual close and explicit evidence for every skipped date."""
-    calendar = dict(
-        primary.calendar.filter(pl.len().over("trade_date") == 1).iter_rows()
-    )
     suspensions = {
         (ticker, day)
         for ticker, day, suspended, timing in primary.stock_status.filter(
@@ -290,7 +316,16 @@ def compare_adjustment_observations(
     secondary_ids_by_ticker = resolve(sorted(set(events["ticker"])), "fuyao")
     primary_mapping = _mapping(primary_ids_by_ticker)
     secondary_mapping = _mapping(secondary_ids_by_ticker)
-    observations = factor_ratio_observations(primary.factors, target, key="ticker")
+    calendar: dict[date, bool | None] = dict(
+        primary.calendar.filter(pl.len().over("trade_date") == 1).iter_rows()
+    )
+    previous_session = _previous_open_session(calendar, target)
+    factor_window = (
+        primary.factors.filter(pl.col("trade_date").is_in([previous_session, target]))
+        if previous_session is not None
+        else target_rows
+    )
+    observations = factor_ratio_observations(factor_window, target, key="ticker")
     factors = observations.join(primary_mapping, on="ticker", how="inner")
     changed = factors.filter(pl.col("changed"))
     missing = observations.filter(pl.col("adjustment_ratio").is_null())
@@ -354,6 +389,7 @@ def compare_adjustment_observations(
         _previous_closes(
             primary,
             primary_mapping.filter(pl.col("instrument_id").is_in(secondary_ids)),
+            calendar,
             target,
         ),
     )
