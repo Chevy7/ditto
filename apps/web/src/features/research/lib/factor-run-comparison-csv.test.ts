@@ -1,5 +1,5 @@
 import type { components } from "@/api/generated/schema";
-import type { FactorEvaluationRunSummary } from "../api/factor-evaluation-runs";
+import { type FactorEvaluationRunSummary, toFactorEvaluationRunDetail } from "../api/factor-evaluation-runs";
 import { partitionRunsByComparability } from "./factor-run-comparability";
 import { factorRunMetricsRow, toFactorRunComparisonCsv } from "./factor-run-comparison-csv";
 
@@ -31,19 +31,18 @@ function summary(overrides: Partial<FactorEvaluationRunSummary> = {}): FactorEva
 		nDates: 30,
 		createdAt: "2026-11-12T09:30:00Z",
 		sample: {
-			asset_class: "etf",
-			scope_key: "equities",
+			scopeKey: "equities",
 			source: "test",
-			source_observations: ["test-source"],
-			knowledge_cutoff: "2027-01-01T00:00:00Z",
-			sample_hash: "e".repeat(64),
-			instrument_count: 2,
-			candidate_count: 60,
-			valid_value_count: 59,
-			labeled_count: 49,
-			null_value_count: 0,
-			nonfinite_value_count: 1,
-			unaligned_count: 2,
+			sourceObservations: ["test-source"],
+			knowledgeCutoff: "2027-01-01T00:00:00Z",
+			sampleHash: "e".repeat(64),
+			instrumentCount: 2,
+			candidateCount: 60,
+			validValueCount: 59,
+			labeledCount: 49,
+			nullValueCount: 0,
+			nonfiniteValueCount: 1,
+			unalignedCount: 2,
 		},
 		...overrides,
 	};
@@ -116,7 +115,11 @@ describe("factor run comparison csv", () => {
 			[second.runId, detail(-0.05, 20)],
 		]);
 		const partition = partitionRunsByComparability([first, second]);
-		const rows = [first, second].map((run) => factorRunMetricsRow(run, details.get(run.runId) as RunDetailDTO));
+		const rows = [first, second].map((run) =>
+			factorRunMetricsRow(
+				toFactorEvaluationRunDetail({ ...(details.get(run.runId) as RunDetailDTO), run_id: run.runId }),
+			),
+		);
 
 		const csv = toFactorRunComparisonCsv(rows, partition);
 		const lines = csv.split("\r\n");
@@ -136,7 +139,10 @@ describe("factor run comparison csv", () => {
 	it("carries identity, caliber conclusion, and honest metric provenance in the footer", () => {
 		const first = summary();
 		const partition = partitionRunsByComparability([first]);
-		const csv = toFactorRunComparisonCsv([factorRunMetricsRow(first, detail(0.1, 25))], partition);
+		const csv = toFactorRunComparisonCsv(
+			[factorRunMetricsRow(toFactorEvaluationRunDetail({ ...detail(0.1, 25), run_id: first.runId }))],
+			partition,
+		);
 		const headerLines = csv.split("\r\n").slice(0, 4);
 		expect(headerLines[1]).toContain("实际证券池/时间样本/收益定义（持有期/分位/复权）/标签版本/信息截止");
 		expect(headerLines[2]).toBe("# label_identity=factor-evaluation.label.available_cross_section.close_to_close.v3");

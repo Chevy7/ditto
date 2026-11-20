@@ -3,32 +3,21 @@ import type { FactorEvaluationSeries } from "../api/factor-evaluation-runs";
 import { heatmapBucket, icSeries, monthlyIcRows, quantileSeries } from "./factor-series-mapping";
 
 const RESPONSE: FactorEvaluationSeries = {
-	factor_id: "momentum_20",
-	factor_version: 1,
-	input_identity: {
-		data_version_id: "1".repeat(64),
-		factor_run_id: "factor-run",
-		factor_manifest_hash: "2".repeat(64),
-		data_limitations: ["historical reconstruction"],
-	},
-	holding_period: 5,
-	n_quantiles: 5,
-	rolling_ir_window: 20,
-	period_start: "2026-01-05",
-	period_end: "2026-02-02",
-	n_dates: 3,
+	nQuantiles: 5,
+	rollingIrWindow: 20,
+	grossForwardReturns: null,
 	dates: ["2026-01-05", "2026-01-06", "2026-01-07"],
 	ic: [0.1, null, -0.2],
-	rolling_ir: [null, null, 1.5],
-	quantile_nav: [
+	rollingIr: [null, null, 1.5],
+	quantileNav: [
 		{ quantile: 1, nav: [0.99, 0.98, 0.97] },
 		{ quantile: 5, nav: [1.01, 1.02, 1.03] },
 	],
-	ls_nav: [1.0, 1.01, 1.02],
-	monthly_ic: [
-		{ year: 2026, month: 1, mean_ic: 0.05, days: 20 },
-		{ year: 2026, month: 3, mean_ic: -0.02, days: 22 },
-		{ year: 2025, month: 12, mean_ic: 0.0, days: 10 },
+	lsNav: [1.0, 1.01, 1.02],
+	monthlyIc: [
+		{ year: 2026, month: 1, meanIc: 0.05, days: 20 },
+		{ year: 2026, month: 3, meanIc: -0.02, days: 22 },
+		{ year: 2025, month: 12, meanIc: 0.0, days: 10 },
 	],
 };
 

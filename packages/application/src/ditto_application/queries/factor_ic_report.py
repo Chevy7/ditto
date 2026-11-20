@@ -245,6 +245,9 @@ def render_factor_ic_markdown(report: FactorEvaluationReport) -> str:
     lines: list[str] = [
         f"# Factor IC Report: {report.factor_id} v{report.factor_version}",
         "",
+        "> 离线 IC 报告。Dataset、Catalog Snapshot、Universe 为人工标签。",
+        "> 收益和成本为统计估计。实际成交、费用与净值见策略回测。",
+        "",
         f"- 生成时间: `{report.computed_at}`",
         f"- 评估区间: `{start}` ~ `{end}`",
         "",

@@ -33,12 +33,12 @@ export function runCaliberFacts(run: FactorEvaluationRunSummary): RunCaliberFact
 		values: {
 			dataVersion: run.inputIdentity.dataVersionId,
 			assetPool: run.sample
-				? `${run.assetClass} · ${run.sample.scope_key} · ${run.sample.sample_hash}`
+				? `${run.assetClass} · ${run.sample.scopeKey} · ${run.sample.sampleHash}`
 				: "未知（历史人工标签）",
 			timeSample: `${run.periodStart} → ${run.periodEnd}`,
 			returnDefinition: `${run.sample ? "收盘到收盘毛收益 · " : ""}持有${run.holdingPeriod}日 · ${run.nQuantiles}分位 · ${run.adj}`,
 			labelVersion: run.labelDefinition,
-			knowledgeCutoff: run.sample?.knowledge_cutoff ?? "未知",
+			knowledgeCutoff: run.sample?.knowledgeCutoff ?? "未知",
 		},
 	};
 }

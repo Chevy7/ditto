@@ -82,14 +82,18 @@ def rolling_ir_series(
     )
 
 
+def _wide_quantile_means(returns: pl.DataFrame) -> pl.DataFrame:
+    wide = returns.pivot(on="quantile", index="trade_date", values="mean_return")
+    return wide.rename(
+        {column: f"q_{column}" for column in wide.columns if column != "trade_date"}
+    )
+
+
 def gross_quantile_series(
     returns: pl.DataFrame, *, dates: pl.DataFrame, n_quantiles: int
 ) -> pl.DataFrame:
     """Align raw quantile means and QN − Q1 to every labeled session."""
-    wide = returns.pivot(on="quantile", index="trade_date", values="mean_return")
-    wide = wide.rename(
-        {column: f"q_{column}" for column in wide.columns if column != "trade_date"}
-    )
+    wide = _wide_quantile_means(returns)
     missing = [
         pl.lit(None, dtype=pl.Float64).alias(f"q_{quantile}")
         for quantile in range(1, n_quantiles + 1)
@@ -106,11 +110,7 @@ def quantile_nav_series(
     n_quantiles: int,
 ) -> pl.DataFrame:
     """Cumulative NAV (base 1.0) per quantile from per-date mean returns."""
-    wide = q_ret_df.pivot(on="quantile", index="trade_date", values="mean_return")
-    # 整数分位值经 pivot 后列名为其字符串形式；统一重命名为 q_{n}。
-    wide = wide.rename(
-        {column: f"q_{column}" for column in wide.columns if column != "trade_date"},
-    )
+    wide = _wide_quantile_means(q_ret_df)
     columns = [f"q_{q}" for q in range(1, n_quantiles + 1)]
     exprs: list[pl.Expr] = []
     for q in range(1, n_quantiles + 1):
@@ -164,6 +164,6 @@ def monthly_ic(ic_df: pl.DataFrame) -> pl.DataFrame:
             month=pl.col("trade_date").cast(pl.String).str.slice(5, 2).cast(pl.Int32),
         )
         .group_by("year", "month")
-        .agg(mean_ic=pl.col("ic").mean(), days=pl.len())
+        .agg(mean_ic=pl.col("ic").mean(), days=pl.col("ic").count())
         .sort("year", "month")
     )

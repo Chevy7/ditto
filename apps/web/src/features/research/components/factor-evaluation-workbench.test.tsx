@@ -217,6 +217,23 @@ describe("FactorEvaluationWorkbench", () => {
 		expect(screen.getByText(/评估窗口.*信息截止 未知/)).toBeInTheDocument();
 	});
 
+	it("reports zero observed IC dates separately from an IC of zero", async () => {
+		const stored = detailDto("a", 0);
+		server.use(
+			http.get(`/api/v1/research/factors/${FACTOR_ID}/evaluation-runs`, () =>
+				HttpResponse.json({ data: [summaryDto("a")] }),
+			),
+			http.get(`/api/v1/research/factors/${FACTOR_ID}/evaluation-runs/:runId`, () =>
+				HttpResponse.json({ data: { ...stored, series: { ...stored.series, ic: [null, null] } } }),
+			),
+		);
+		renderWorkbench();
+		expect(await screen.findByText(/Rank IC 有效交易日 0/)).toBeInTheDocument();
+		const summary = screen.getByTestId("factor-run-ic-summary");
+		expect(summary).toHaveTextContent("—");
+		expect(summary).not.toHaveTextContent("0.0000");
+	});
+
 	it("keeps the failure reason honest and leaves no fake completed artifact", async () => {
 		const user = userEvent.setup();
 		server.use(

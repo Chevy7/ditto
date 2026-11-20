@@ -563,7 +563,7 @@ class QuantileForwardReturnsResponse(BaseModel):
 
 
 class GrossForwardReturnsResponse(BaseModel):
-    """Independent H-session observations, aligned to the Rank IC dates."""
+    """H-session observations on the Rank IC dates. Holding windows may overlap."""
 
     model_config = ConfigDict(frozen=True, from_attributes=True)
 

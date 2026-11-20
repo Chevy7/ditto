@@ -52,6 +52,7 @@ from packages.application.tests.published_materialization_support import (
 
 FACTOR_ID = "fx-momentum-20"
 EMPTY_FACTOR_ID = "fx-empty-window"
+WARMUP_FACTOR_ID = "fx-rolling-window"
 START_DATE = "2026-01-05"
 END_DATE = "2026-02-13"
 N_INSTRUMENTS = 6
@@ -157,6 +158,16 @@ def web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]
         version_id,
         factor_id=FACTOR_ID,
         expression="etf.close",
+        start=START_DATE,
+        end=END_DATE,
+    )
+    materialize_factor(
+        client,
+        root,
+        canonical,
+        version_id,
+        factor_id=WARMUP_FACTOR_ID,
+        expression="ts_mean(etf.close, 2)",
         start=START_DATE,
         end=END_DATE,
     )
@@ -380,3 +391,19 @@ def test_http_saved_diagnostics_are_gross_and_bound_to_the_actual_sample(
         - (_close_path(0)[6] / _close_path(0)[1]) / 2
         - (_close_path(1)[6] / _close_path(1)[1]) / 2
     )
+
+
+def test_default_window_keeps_all_null_warmup_sessions_in_coverage(
+    web: TestClient,
+) -> None:
+    path = f"/api/v1/research/factors/{WARMUP_FACTOR_ID}/evaluation-runs"
+    response = web.post(path, json={}, headers={"Idempotency-Key": "warmup-coverage"})
+    assert response.status_code == 201, response.text
+    data = response.json()["data"]
+    assert data["period_start"] == _TRADING_DAYS[1].isoformat()
+    assert data["period_end"] == END_DATE
+    assert data["sample"]["candidate_count"] == 29 * N_INSTRUMENTS
+    # The left-closed two-session mean needs two complete prior observations.
+    assert data["sample"]["null_value_count"] == 2 * N_INSTRUMENTS
+    assert data["sample"]["valid_value_count"] == 27 * N_INSTRUMENTS
+    assert data["sample"]["labeled_count"] == 22 * N_INSTRUMENTS

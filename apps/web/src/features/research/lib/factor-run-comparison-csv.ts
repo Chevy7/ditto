@@ -1,4 +1,4 @@
-import type { FactorEvaluationRunDetail, FactorEvaluationRunSummary } from "../api/factor-evaluation-runs";
+import type { FactorEvaluationRunDetail } from "../api/factor-evaluation-runs";
 import { RUN_CALIBER_AXES, RUN_CALIBER_AXIS_LABELS, type RunComparabilityPartition } from "./factor-run-comparability";
 
 export type FactorRunMetricsRow = {
@@ -15,36 +15,38 @@ export type FactorRunMetricsRow = {
 	readonly winRate: string;
 	readonly nDates: number;
 	readonly nSeriesDates: number;
+	readonly icDays: number;
 	readonly labelEnd: string;
 	readonly coverage: string;
 	readonly factorRunId: string;
 };
 
 /** 表格与 CSV 同一格式化函数——导出与表图同值的单一事实源。 */
-export function factorRunMetricsRow(
-	summary: FactorEvaluationRunSummary,
-	detail: FactorEvaluationRunDetail,
-): FactorRunMetricsRow {
-	const ends = detail.series.gross_forward_returns?.label_end_dates;
-	const sample = detail.sample;
-	const decimals = (value: number): string => value.toFixed(4);
+export function factorRunMetricsRow(detail: FactorEvaluationRunDetail): FactorRunMetricsRow {
+	const ends = detail.series.grossForwardReturns?.labelEndDates;
+	const { sample, icSummary } = detail;
+	const icDays = detail.series.ic.filter((value) => value !== null).length;
+	const decimals = (value: number, available: boolean): string => (available ? value.toFixed(4) : "—");
+	const hasIc = !sample || icDays > 0;
+	const hasVariation = !sample || (icDays > 1 && icSummary.std > 0);
 	return {
-		runId: summary.runId,
-		dataLimitations: summary.inputIdentity.dataLimitations.join("; "),
-		period: `${summary.periodStart} → ${summary.periodEnd}`,
-		holdingPeriod: summary.holdingPeriod,
-		nQuantiles: summary.nQuantiles,
-		icMean: decimals(detail.ic_summary.mean),
-		icStd: decimals(detail.ic_summary.std),
-		icir: decimals(detail.ic_summary.icir),
-		tStat: decimals(detail.ic_summary.t_stat),
-		pValue: decimals(detail.ic_summary.p_value),
-		winRate: decimals(detail.ic_summary.win_rate),
-		nDates: summary.nDates,
+		runId: detail.runId,
+		dataLimitations: detail.inputIdentity.dataLimitations.join("; "),
+		period: `${detail.periodStart} → ${detail.periodEnd}`,
+		holdingPeriod: detail.holdingPeriod,
+		nQuantiles: detail.nQuantiles,
+		icMean: decimals(icSummary.mean, hasIc),
+		icStd: decimals(icSummary.std, !sample || icDays > 1),
+		icir: decimals(icSummary.icir, hasVariation),
+		tStat: decimals(icSummary.tStat, hasVariation && (!sample || detail.holdingPeriod === 1)),
+		pValue: decimals(icSummary.pValue, hasVariation && (!sample || detail.holdingPeriod === 1)),
+		winRate: decimals(icSummary.winRate, hasIc),
+		nDates: detail.nDates,
 		nSeriesDates: detail.series.dates.length,
+		icDays,
 		labelEnd: ends?.length ? `${ends[0]} → ${ends.at(-1)}` : "未知",
-		coverage: sample ? `${sample.labeled_count}/${sample.valid_value_count}/${sample.candidate_count}` : "未知",
-		factorRunId: detail.input_identity.factor_run_id,
+		coverage: sample ? `${sample.labeledCount}/${sample.validValueCount}/${sample.candidateCount}` : "未知",
+		factorRunId: detail.inputIdentity.factorRunId,
 	};
 }
 
@@ -78,6 +80,7 @@ export function toFactorRunComparisonCsv(
 		"win_rate",
 		"factor_dates",
 		"series_dates",
+		"valid_rank_ic_dates",
 		"data_limitations",
 		"label_end_dates",
 		"labeled_finite_candidate",
@@ -102,6 +105,7 @@ export function toFactorRunComparisonCsv(
 			row.winRate,
 			String(row.nDates),
 			String(row.nSeriesDates),
+			String(row.icDays),
 			row.dataLimitations,
 			row.labelEnd,
 			row.coverage,
@@ -125,7 +129,7 @@ export function toFactorRunComparisonCsv(
 /** Export exact paired dates, returns and source identity from the saved detail. */
 export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string {
 	const { series, sample } = detail;
-	const gross = series.gross_forward_returns;
+	const gross = series.grossForwardReturns;
 	if (!gross || !sample) return "";
 	const header = [
 		"trade_date",
@@ -161,34 +165,34 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 	const rows = series.dates.map((date, i) =>
 		[
 			date,
-			gross.label_end_dates[i],
+			gross.labelEndDates[i],
 			series.ic[i],
-			series.rolling_ir[i],
+			series.rollingIr[i],
 			...gross.quantiles.map(({ returns }) => returns[i]),
 			gross.spread[i],
-			detail.run_id,
-			detail.input_identity.factor_run_id,
-			detail.input_identity.factor_manifest_hash,
-			detail.input_identity.data_version_id,
-			sample.sample_hash,
-			sample.scope_key,
-			sample.asset_class,
+			detail.runId,
+			detail.inputIdentity.factorRunId,
+			detail.inputIdentity.factorManifestHash,
+			detail.inputIdentity.dataVersionId,
+			sample.sampleHash,
+			sample.scopeKey,
+			detail.assetClass,
 			sample.source,
-			sample.source_observations.join("|"),
-			sample.knowledge_cutoff,
-			detail.period_start,
-			detail.period_end,
-			detail.holding_period,
+			sample.sourceObservations.join("|"),
+			sample.knowledgeCutoff,
+			detail.periodStart,
+			detail.periodEnd,
+			detail.holdingPeriod,
 			detail.adj,
-			detail.label_definition,
-			sample.candidate_count,
-			sample.valid_value_count,
-			sample.labeled_count,
-			sample.valid_value_count - sample.labeled_count,
-			sample.null_value_count,
-			sample.nonfinite_value_count,
-			sample.unaligned_count,
-			detail.input_identity.data_limitations.join("; "),
+			detail.labelDefinition,
+			sample.candidateCount,
+			sample.validValueCount,
+			sample.labeledCount,
+			sample.validValueCount - sample.labeledCount,
+			sample.nullValueCount,
+			sample.nonfiniteValueCount,
+			sample.unalignedCount,
+			detail.inputIdentity.dataLimitations.join("; "),
 		]
 			.map((cell) => csvCell(String(cell ?? "")))
 			.join(","),

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: d5d658e69f69ce08e3a5f9725d1f999c17fa0567f8c8852583d3e894e5f34f23
+ * Schema SHA-256: db963e005bf8ffdbf8823690fa911e40c4fc603ddad47297f2103ddc7ac5aba3
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -13047,7 +13047,7 @@ export interface components {
         };
         /**
          * GrossForwardReturnsResponse
-         * @description Independent H-session observations, aligned to the Rank IC dates.
+         * @description H-session observations on the Rank IC dates. Holding windows may overlap.
          */
         GrossForwardReturnsResponse: {
             /** Instruments */

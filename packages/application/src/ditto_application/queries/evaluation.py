@@ -305,7 +305,11 @@ class FactorEvaluationFacade:
                 factor_frame=published.frame,
                 saved_diagnostics=saved_diagnostics,
             )
-            factor_df = forward_returns.factor_frame
+            factor_df = (
+                forward_returns.candidate_frame
+                if saved_diagnostics
+                else forward_returns.factor_frame
+            )
             if options.start is not None:
                 factor_df = factor_df.filter(
                     pl.col("trade_date") >= pl.lit(options.start).cast(pl.Date)

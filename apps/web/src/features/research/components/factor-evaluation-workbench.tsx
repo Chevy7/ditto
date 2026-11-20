@@ -100,8 +100,8 @@ function EvaluationRunCreateForm({
 		const key =
 			create.variables && JSON.stringify(create.variables.request) === JSON.stringify(request)
 				? create.variables.idempotencyKey
-				: globalThis.crypto.randomUUID();
-		create.mutate({ request, idempotencyKey: key });
+				: undefined;
+		create.mutate({ request, idempotencyKey: key ?? globalThis.crypto.randomUUID() });
 	}
 
 	return (
@@ -208,7 +208,6 @@ function FactorRunCompareSection({
 			queryFn: () => fetchFactorEvaluationRun(factorId, run.runId),
 		})),
 	});
-	const summaryByRun = useMemo(() => new Map(runs.map((run) => [run.runId, run])), [runs]);
 	const detailByRun = useMemo(() => {
 		const map = new Map<string, FactorEvaluationRunDetail>();
 		selected.forEach((run, index) => {
@@ -219,19 +218,11 @@ function FactorRunCompareSection({
 	}, [selected, details]);
 
 	const rows: readonly FactorRunMetricsRow[] = useMemo(() => {
-		const ordered = partition.members
-			.map((runId) => summaryByRun.get(runId))
-			.filter((run): run is FactorEvaluationRunSummary => run !== undefined);
-		const excludedOrdered = partition.excluded
-			.map((item) => summaryByRun.get(item.runId))
-			.filter((run): run is FactorEvaluationRunSummary => run !== undefined);
-		return [...ordered, ...excludedOrdered]
-			.map((run) => {
-				const detail = detailByRun.get(run.runId);
-				return detail === undefined ? null : factorRunMetricsRow(run, detail);
-			})
-			.filter((row): row is FactorRunMetricsRow => row !== null);
-	}, [partition, summaryByRun, detailByRun]);
+		return [...partition.members, ...partition.excluded.map(({ runId }) => runId)].flatMap((runId) => {
+			const detail = detailByRun.get(runId);
+			return detail ? [factorRunMetricsRow(detail)] : [];
+		});
+	}, [partition, detailByRun]);
 
 	const loadingDetails = details.some((detail) => detail.isLoading);
 	const memberDetailsLoaded = partition.members.every((runId) => detailByRun.has(runId));
@@ -433,18 +424,20 @@ function IcOverlay({
 		};
 	});
 	const anchor = detailByRun.get(partition.anchorRunId ?? "");
+	const endpoints = anchor?.series.grossForwardReturns?.labelEndDates;
 	return (
 		<div data-testid={`factor-run-ic-overlay-${factorId}`}>
 			<ChartCockpit
 				chartId={`factor-run-ic-overlay-${factorId}`}
 				rangeId={`factor-run-${factorId}`}
 				ariaLabel="相容评价运行 Rank IC 叠加"
+				hideCsvExport
 				height={240}
 				series={series}
 				identity={{
-					dataSourceName: `${RUN_SOURCE_NOTE} · ${anchor?.period_start ?? ""} → ${anchor?.period_end ?? ""} · ${anchor?.holding_period ?? ""} 个交易日 · ${anchor?.label_definition ?? ""}`,
-					snapshotId: anchor?.input_identity.data_version_id ?? null,
-					knowledgeCutoff: anchor?.sample?.knowledge_cutoff ?? null,
+					dataSourceName: `${RUN_SOURCE_NOTE} · ${anchor?.periodStart ?? ""} → ${anchor?.periodEnd ?? ""} · ${anchor?.holdingPeriod ?? ""} 个交易日 · ${anchor?.labelDefinition ?? ""} · 标签终点 ${endpoints?.[0] ?? "未知"} → ${endpoints?.at(-1) ?? "未知"}`,
+					snapshotId: anchor?.inputIdentity.dataVersionId ?? null,
+					knowledgeCutoff: anchor?.sample?.knowledgeCutoff ?? null,
 					adjustment: anchor?.adj ?? null,
 				}}
 				exportName={`factor-run-ic-overlay-${factorId}`}
@@ -471,6 +464,7 @@ export function FactorEvaluationWorkbench({
 	const runs = runsQuery.data ?? [];
 	const activeRunId = selectedRunId ?? runs[0]?.runId ?? null;
 	const detailQuery = useFactorEvaluationRun(factorId, activeRunId);
+	const activeMetrics = detailQuery.data ? factorRunMetricsRow(detailQuery.data) : null;
 
 	function toggleCompare(runId: string): void {
 		setCompareIds((previous) =>
@@ -587,7 +581,7 @@ export function FactorEvaluationWorkbench({
 										</td>
 										<td className="px-2 py-1.5 font-data text-(--color-foreground-tertiary)">
 											{run.sample
-												? `${run.sample.scope_key} · ${run.sample.instrument_count} 只证券`
+												? `${run.sample.scopeKey} · ${run.sample.instrumentCount} 只证券`
 												: "历史样本证据不足"}
 											<span className="block font-data">
 												数据版本 <IdentityText value={run.inputIdentity.dataVersionId} />
@@ -602,10 +596,16 @@ export function FactorEvaluationWorkbench({
 							</tbody>
 						</table>
 					</div>
-					{detailQuery.data ? (
+					{detailQuery.data && activeMetrics ? (
 						<>
 							<FactorSeriesCharts factorId={factorId} detail={detailQuery.data} sourceNote={RUN_SOURCE_NOTE} />
 							<div className="min-w-0 overflow-x-auto" data-info-level="l3" data-info-unit="factor-run-summary">
+								<p className="text-xs text-(--color-foreground-secondary)">
+									Rank IC 有效交易日 {activeMetrics.icDays}
+									{detailQuery.data.sample && detailQuery.data.holdingPeriod > 1
+										? " · 持有期可能重叠，展示描述性统计。"
+										: ""}
+								</p>
 								<table className="w-full min-w-2xl border-collapse text-xs" data-testid="factor-run-ic-summary">
 									<caption className="sr-only">已保存运行的 IC 汇总（保存时计算，读取不重算）</caption>
 									<thead>
@@ -620,12 +620,12 @@ export function FactorEvaluationWorkbench({
 									</thead>
 									<tbody>
 										<tr className="font-data tabular-nums text-(--color-foreground-secondary)">
-											<td className="px-2 py-1.5">{detailQuery.data.ic_summary.mean.toFixed(4)}</td>
-											<td className="px-2 py-1.5">{detailQuery.data.ic_summary.std.toFixed(4)}</td>
-											<td className="px-2 py-1.5">{detailQuery.data.ic_summary.icir.toFixed(4)}</td>
-											<td className="px-2 py-1.5">{detailQuery.data.ic_summary.t_stat.toFixed(4)}</td>
-											<td className="px-2 py-1.5">{detailQuery.data.ic_summary.p_value.toFixed(4)}</td>
-											<td className="px-2 py-1.5">{detailQuery.data.ic_summary.win_rate.toFixed(4)}</td>
+											<td className="px-2 py-1.5">{activeMetrics.icMean}</td>
+											<td className="px-2 py-1.5">{activeMetrics.icStd}</td>
+											<td className="px-2 py-1.5">{activeMetrics.icir}</td>
+											<td className="px-2 py-1.5">{activeMetrics.tStat}</td>
+											<td className="px-2 py-1.5">{activeMetrics.pValue}</td>
+											<td className="px-2 py-1.5">{activeMetrics.winRate}</td>
 										</tr>
 									</tbody>
 								</table>

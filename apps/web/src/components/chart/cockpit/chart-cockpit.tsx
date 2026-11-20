@@ -160,6 +160,7 @@ export type ChartCockpitProps = {
 	/** 注入当前时间（测试固定新鲜度）；默认 Date.now()。 */
 	readonly nowMs?: number;
 	readonly exportName?: string;
+	readonly hideCsvExport?: boolean;
 };
 
 // Pane 高度用 stretch 因子分配（库原生语义），不用像素 setHeight：内容
@@ -303,6 +304,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		height = 320,
 		nowMs,
 		exportName,
+		hideCsvExport = false,
 	} = props;
 	const theme = useChartTheme();
 	const hostRef = useRef<HTMLDivElement | null>(null);
@@ -884,15 +886,17 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					>
 						PNG
 					</Button>
-					<Button
-						variant="outline"
-						size="xs"
-						type="button"
-						data-testid={`chart-export-csv-${chartId}`}
-						onClick={handleExportCsv}
-					>
-						CSV
-					</Button>
+					{!hideCsvExport && (
+						<Button
+							variant="outline"
+							size="xs"
+							type="button"
+							data-testid={`chart-export-csv-${chartId}`}
+							onClick={handleExportCsv}
+						>
+							CSV
+						</Button>
+					)}
 				</span>
 			</div>
 			<div

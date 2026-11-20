@@ -2,9 +2,57 @@ import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 
 type RunSummaryDTO = components["schemas"]["FactorEvaluationRunSummaryResponse"];
-export type FactorEvaluationRunDetail = components["schemas"]["FactorEvaluationRunDetailResponse"];
-export type FactorEvaluationSample = components["schemas"]["FactorEvaluationSampleResponse"];
-export type FactorEvaluationSeries = FactorEvaluationRunDetail["series"];
+type RunDetailDTO = components["schemas"]["FactorEvaluationRunDetailResponse"];
+
+export type FactorEvaluationSample = {
+	readonly scopeKey: string;
+	readonly source: string;
+	readonly sourceObservations: readonly string[];
+	readonly knowledgeCutoff: string;
+	readonly sampleHash: string;
+	readonly instrumentCount: number;
+	readonly candidateCount: number;
+	readonly validValueCount: number;
+	readonly labeledCount: number;
+	readonly nullValueCount: number;
+	readonly nonfiniteValueCount: number;
+	readonly unalignedCount: number;
+};
+
+type EvaluationValues = ReadonlyArray<number | null>;
+export type FactorEvaluationSeries = {
+	readonly nQuantiles: number;
+	readonly rollingIrWindow: number;
+	readonly dates: readonly string[];
+	readonly ic: EvaluationValues;
+	readonly rollingIr: EvaluationValues;
+	readonly quantileNav: ReadonlyArray<{ readonly quantile: number; readonly nav: EvaluationValues }>;
+	readonly lsNav: EvaluationValues;
+	readonly monthlyIc: ReadonlyArray<{
+		readonly year: number;
+		readonly month: number;
+		readonly meanIc: number | null;
+		readonly days: number;
+	}>;
+	readonly grossForwardReturns: {
+		readonly labelEndDates: readonly string[];
+		readonly quantiles: ReadonlyArray<{ readonly quantile: number; readonly returns: EvaluationValues }>;
+		readonly spread: EvaluationValues;
+		readonly instruments: readonly string[];
+	} | null;
+};
+
+export type FactorEvaluationRunDetail = FactorEvaluationRunSummary & {
+	readonly icSummary: {
+		readonly mean: number;
+		readonly std: number;
+		readonly icir: number;
+		readonly tStat: number;
+		readonly pValue: number;
+		readonly winRate: number;
+	};
+	readonly series: FactorEvaluationSeries;
+};
 
 type CreateRunBody = components["schemas"]["CreateFactorEvaluationRunBody"];
 
@@ -72,9 +120,9 @@ function toInput(value: components["schemas"]["FactorEvaluationInputResponse"]):
 	};
 }
 
-function validateSample(value: RunSummaryDTO): void {
+function toSample(value: RunSummaryDTO): FactorEvaluationSample | null {
 	const sample = value.sample;
-	if (!sample) return; // v2 records have the original user labels only.
+	if (!sample) return null;
 	if (
 		sample.asset_class !== value.asset_class ||
 		!/^[a-f0-9]{64}$/u.test(sample.sample_hash) ||
@@ -85,10 +133,23 @@ function validateSample(value: RunSummaryDTO): void {
 	) {
 		throw new Error("评价样本证据无效");
 	}
+	return {
+		scopeKey: sample.scope_key,
+		source: sample.source,
+		sourceObservations: sample.source_observations,
+		knowledgeCutoff: sample.knowledge_cutoff,
+		sampleHash: sample.sample_hash,
+		instrumentCount: sample.instrument_count,
+		candidateCount: sample.candidate_count,
+		validValueCount: sample.valid_value_count,
+		labeledCount: sample.labeled_count,
+		nullValueCount: sample.null_value_count,
+		nonfiniteValueCount: sample.nonfinite_value_count,
+		unalignedCount: sample.unaligned_count,
+	};
 }
 
 function toSummary(value: RunSummaryDTO): FactorEvaluationRunSummary {
-	validateSample(value);
 	return {
 		runId: value.run_id,
 		inputIdentity: toInput(value.input_identity),
@@ -108,7 +169,7 @@ function toSummary(value: RunSummaryDTO): FactorEvaluationRunSummary {
 		labelDefinition: value.label_definition,
 		nDates: value.n_dates,
 		createdAt: value.created_at,
-		sample: value.sample ?? null,
+		sample: toSample(value),
 	};
 }
 
@@ -164,16 +225,46 @@ export async function fetchFactorEvaluationRun(factorId: string, runId: string):
 	if (result.run_id !== runId || result.factor_id !== factorId || result.series.factor_id !== factorId) {
 		throw new Error("评价运行响应身份不匹配");
 	}
-	validateSample(result);
 	const input = toInput(result.input_identity);
 	const seriesInput = toInput(result.series.input_identity);
 	if (JSON.stringify(input) !== JSON.stringify(seriesInput)) throw new Error("评价序列输入身份不匹配");
-	const gross = result.series.gross_forward_returns;
-	if (
-		Boolean(gross) !== Boolean(result.sample) ||
-		(gross && gross.label_end_dates.length !== result.series.dates.length)
-	) {
+	return toFactorEvaluationRunDetail(result);
+}
+
+export function toFactorEvaluationRunDetail(value: RunDetailDTO): FactorEvaluationRunDetail {
+	const summary = toSummary(value);
+	const { series } = value;
+	const gross = series.gross_forward_returns;
+	if (Boolean(gross) !== Boolean(summary.sample) || (gross && gross.label_end_dates.length !== series.dates.length)) {
 		throw new Error("评价序列标签证据无效");
 	}
-	return result;
+	return {
+		...summary,
+		icSummary: {
+			mean: value.ic_summary.mean,
+			std: value.ic_summary.std,
+			icir: value.ic_summary.icir,
+			tStat: value.ic_summary.t_stat,
+			pValue: value.ic_summary.p_value,
+			winRate: value.ic_summary.win_rate,
+		},
+		series: {
+			nQuantiles: series.n_quantiles,
+			rollingIrWindow: series.rolling_ir_window,
+			dates: series.dates,
+			ic: series.ic,
+			rollingIr: series.rolling_ir,
+			quantileNav: series.quantile_nav,
+			lsNav: series.ls_nav,
+			monthlyIc: series.monthly_ic.map(({ year, month, mean_ic, days }) => ({ year, month, meanIc: mean_ic, days })),
+			grossForwardReturns: gross
+				? {
+						labelEndDates: gross.label_end_dates,
+						quantiles: gross.quantiles,
+						spread: gross.spread,
+						instruments: gross.instruments,
+					}
+				: null,
+		},
+	};
 }

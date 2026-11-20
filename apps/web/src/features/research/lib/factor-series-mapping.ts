@@ -39,8 +39,8 @@ export function icSeries(response: FactorEvaluationSeries): CockpitSeriesSpec[] 
 		},
 		{
 			id: "rolling_ir",
-			label: `滚动IR(${response.rolling_ir_window}d)`,
-			bars: toBars(dates, response.rolling_ir),
+			label: `滚动IR(${response.rollingIrWindow}d)`,
+			bars: toBars(dates, response.rollingIr),
 			color: "var(--chart-run-6)",
 			lineWidth: 2,
 			format: (value) => `${value > 0 ? "+" : ""}${value.toFixed(2)}`,
@@ -51,8 +51,8 @@ export function icSeries(response: FactorEvaluationSeries): CockpitSeriesSpec[] 
 
 /** New runs keep H-day observations. Historical runs keep their saved values. */
 export function quantileSeries(response: FactorEvaluationSeries): CockpitSeriesSpec[] {
-	const { dates, gross_forward_returns: gross } = response;
-	const columns = gross?.quantiles ?? response.quantile_nav.map(({ quantile, nav }) => ({ quantile, returns: nav }));
+	const { dates, grossForwardReturns: gross } = response;
+	const columns = gross?.quantiles ?? response.quantileNav.map(({ quantile, nav }) => ({ quantile, returns: nav }));
 	const format = (value: number) => (gross ? `${(value * 100).toFixed(3)}%` : value.toFixed(3));
 	return [
 		...columns.map(
@@ -61,14 +61,14 @@ export function quantileSeries(response: FactorEvaluationSeries): CockpitSeriesS
 				label: `Q${quantile}`,
 				bars: toBars(dates, returns),
 				color: `var(--chart-quantile-${quantile})`,
-				lineWidth: quantile === 1 || quantile === response.n_quantiles ? 2 : 1,
+				lineWidth: quantile === 1 || quantile === response.nQuantiles ? 2 : 1,
 				format,
 			}),
 		),
 		{
 			id: "ls_spread",
-			label: gross ? `分位差 Q${response.n_quantiles} − Q1` : "历史多空复利序列",
-			bars: toBars(dates, gross?.spread ?? response.ls_nav),
+			label: gross ? `分位差 Q${response.nQuantiles} − Q1` : "历史多空复利序列",
+			bars: toBars(dates, gross?.spread ?? response.lsNav),
 			color: "var(--chart-ls-spread)",
 			lineWidth: 2,
 			format,
@@ -79,9 +79,9 @@ export function quantileSeries(response: FactorEvaluationSeries): CockpitSeriesS
 /** 月度 IC 热力图模型：按年份分行的 12 月网格（缺月为 null）。 */
 export function monthlyIcRows(response: FactorEvaluationSeries): MonthlyIcRow[] {
 	const byYear = new Map<number, Map<number, { meanIc: number | null; days: number }>>();
-	for (const cell of response.monthly_ic) {
+	for (const cell of response.monthlyIc) {
 		const months = byYear.get(cell.year) ?? new Map();
-		months.set(cell.month, { meanIc: cell.mean_ic ?? null, days: cell.days });
+		months.set(cell.month, { meanIc: cell.meanIc ?? null, days: cell.days });
 		byYear.set(cell.year, months);
 	}
 	return [...byYear.entries()]

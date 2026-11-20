@@ -49,10 +49,10 @@ class ForwardReturnService:
         ).with_columns(pl.col("trade_date").str.to_date())
         self.asset_class: Literal["stock", "etf"] = self._scope.asset_class
         self._factor_frame = factor_frame
-        self._candidates = self._align_candidates(factor_frame)
-        self.factor_frame = self._candidates.filter(pl.col("value").is_finite()).drop(
-            "effective_date"
-        )
+        self.candidate_frame = self._align_candidates(factor_frame)
+        self.factor_frame = self.candidate_frame.filter(
+            pl.col("value").is_finite()
+        ).drop("effective_date")
 
     def align_factor(self, frame: pl.DataFrame) -> pl.DataFrame:
         """Return finite factor values at their first usable decision close."""
@@ -138,7 +138,7 @@ class ForwardReturnService:
         """Describe the exact aligned candidates and the subset used for labels."""
         first, last = date.fromisoformat(start), date.fromisoformat(end)
         candidates = (
-            self._candidates.filter(pl.col("trade_date").is_between(first, last))
+            self.candidate_frame.filter(pl.col("trade_date").is_between(first, last))
             .select(
                 "trade_date",
                 "instrument_id",
@@ -170,7 +170,7 @@ class ForwardReturnService:
             self._factor_frame.with_columns(pl.col("trade_date").cast(pl.Date))
             .filter(pl.col("trade_date").is_between(first, last))
             .join(
-                self._candidates.select(
+                self.candidate_frame.select(
                     pl.col("effective_date").alias("trade_date")
                 ).unique(),
                 on="trade_date",
@@ -276,12 +276,15 @@ class ForwardReturnService:
             raise AppQueryError(
                 "canonical label price missing or invalid at an exact session"
             )
-        self._canonical.assert_usable(self._publication.version_id)
-        return result.select(
+        labels = result.select(
             "instrument_id",
             "trade_date",
             (pl.col("exit_close") / pl.col("close") - 1).alias("forward_return"),
         )
+        if not labels["forward_return"].is_finite().all():
+            raise AppQueryError("canonical forward label is not finite")
+        self._canonical.assert_usable(self._publication.version_id)
+        return labels
 
 
 def _close_time() -> pl.Expr:

@@ -27,19 +27,18 @@ function run(overrides: Partial<FactorEvaluationRunSummary> = {}): FactorEvaluat
 		nDates: 30,
 		createdAt: "2026-11-12T09:30:00Z",
 		sample: {
-			asset_class: "etf",
-			scope_key: "equities",
+			scopeKey: "equities",
 			source: "test",
-			source_observations: ["test-source"],
-			knowledge_cutoff: "2027-01-01T00:00:00Z",
-			sample_hash: "e".repeat(64),
-			instrument_count: 2,
-			candidate_count: 60,
-			valid_value_count: 59,
-			labeled_count: 49,
-			null_value_count: 0,
-			nonfinite_value_count: 1,
-			unaligned_count: 2,
+			sourceObservations: ["test-source"],
+			knowledgeCutoff: "2027-01-01T00:00:00Z",
+			sampleHash: "e".repeat(64),
+			instrumentCount: 2,
+			candidateCount: 60,
+			validValueCount: 59,
+			labeledCount: 49,
+			nullValueCount: 0,
+			nonfiniteValueCount: 1,
+			unalignedCount: 2,
 		},
 		...overrides,
 	};
@@ -69,7 +68,7 @@ describe("factor run comparability", () => {
 	it("splits runs differing on return definition and pool with per-axis reasons", () => {
 		const anchor = run();
 		const otherHolding = run({ runId: "b".repeat(64), holdingPeriod: 10 });
-		const otherUniverse = run({ runId: "c".repeat(64), sample: { ...anchor.sample!, sample_hash: "f".repeat(64) } });
+		const otherUniverse = run({ runId: "c".repeat(64), sample: { ...anchor.sample!, sampleHash: "f".repeat(64) } });
 		const partition = partitionRunsByComparability([anchor, otherHolding, otherUniverse]);
 		expect(partition.members).toEqual([anchor.runId]);
 		expect(partition.excluded).toHaveLength(2);

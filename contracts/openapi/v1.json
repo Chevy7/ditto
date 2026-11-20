@@ -20423,7 +20423,7 @@
         "type": "object"
       },
       "GrossForwardReturnsResponse": {
-        "description": "Independent H-session observations, aligned to the Rank IC dates.",
+        "description": "H-session observations on the Rank IC dates. Holding windows may overlap.",
         "properties": {
           "instruments": {
             "items": {
