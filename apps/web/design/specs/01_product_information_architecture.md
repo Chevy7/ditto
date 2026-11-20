@@ -2,13 +2,15 @@
 
 ### 当前范围校正（2026-11-08）；保留 v4.0 历史结构
 
-> 产品范围由 [PRODUCT.md](../../PRODUCT.md) 承接[日用范围与放行决议](https://github.com/cosmos-arc/ditto/issues/729#issuecomment-6720456379)。[当前 IA 裁定](https://github.com/cosmos-arc/ditto/issues/730)与[交互/视觉原型](https://github.com/cosmos-arc/ditto/issues/731)仍待维护者签收。
+> 产品范围由 [PRODUCT.md](../../PRODUCT.md) 承接[日用范围与放行决议](https://github.com/cosmos-arc/ditto/issues/729#issuecomment-6720456379)。历史任务关联见 [IA 裁定](https://github.com/cosmos-arc/ditto/issues/730)与[交互/视觉原型](https://github.com/cosmos-arc/ditto/issues/731)。
+>
+> **2026-11-19 改版规划**：[全站信息架构与工作入口裁定](../../../../docs/evidence/734-local-handoff/local-tickets/local-053.md#2026-11-19-resolution)记录本轮已确认的一级导航和页面分工。二级结构和交互/视觉原型仍待试评。
 >
 > **历史记录**：v4.0（2026-08-31）曾冻结 D1—D16 与五域目标路由。它解释当前结构的来源，不是本轮重新设计的强制目标；当前实际行为与路由以源码为准。
 >
 > **使用边界**：下文详细导航、布局、团队画像和旧实施计划均需按当前任务筛选。ML/Agent、自由 Python、券商或团队内容不授权本版；旧路径不授权恢复兼容路由。发生冲突时以 PRODUCT 承接的最新决议为准，不能把历史“唯一”“冻结”措辞当作新方案已获批。
 
-## 当前 IA 的待裁定问题
+## 2026-11-08 确定的 IA 验证问题
 
 五域（Today、Markets、Research、Portfolio、System）是现有结构及候选方案，可以保留，也允许为任务完成重新组织；不能以迁移成本作为锁定理由。Graphite、右栏、底部区和现 shell family 也不预先决定新页面构图。当前需要确认的是：
 

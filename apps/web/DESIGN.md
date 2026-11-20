@@ -361,7 +361,9 @@ atmosphere:
 
 ## Overview
 
-**Current scope (2026-11-08)**: [PRODUCT.md](PRODUCT.md) is the current product scope entry. Graphite Studio is the first visual candidate; the [information architecture](https://github.com/cosmos-arc/ditto/issues/730) and [interactive prototype](https://github.com/cosmos-arc/ditto/issues/731) still require task-based validation and maintainer approval. Existing tokens remain the implementation baseline until an approved change; this document does not certify the current live UI or freeze future page layouts.
+See [PRODUCT.md](PRODUCT.md) for current product scope. The [information architecture](https://github.com/cosmos-arc/ditto/issues/730) and [interactive prototype](https://github.com/cosmos-arc/ditto/issues/731) issues document the 2026-11-08 planning baseline. Existing tokens remain the implementation baseline until an approved change. Product validation determines release readiness.
+
+The [2026-11-19 visual decision](../../docs/evidence/734-local-handoff/local-tickets/local-055.md#2026-11-19-resolution) records the selected redesign direction and prototype. The [delivery and acceptance decision](../../docs/evidence/734-local-handoff/local-tickets/local-056.md) covers implementation scope and validation.
 
 **Design Philosophy**: Ditto is a professional quantitative workstation — not a consumer SaaS, not a content product, not a single research tool. Its visual system serves one goal: enabling faster judgment, smoother operation, and stable long-term use.
 
