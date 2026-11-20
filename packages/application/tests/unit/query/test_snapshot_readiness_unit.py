@@ -268,3 +268,23 @@ def test_knowledge_date_dataset_stays_exempt_from_coverage():
     )
     assert report.ready
     assert report.fields[0].reason_codes == ()
+
+
+def test_complete_corporate_action_observations_do_not_qualify_as_facts():
+    dataset = "corporate_actions"
+    observations = _block("corporate", "2026-07-01", "2026-07-01", dataset_id=dataset)
+    snapshot_id = observations[0].snapshot_id
+    query = _query(observations)
+    cutoff = date(2026, 7, 1)
+    report = query.assess(
+        SnapshotReadinessRequest(
+            fields=(FieldRequirement(dataset, "description", snapshot_id),),
+            required_from=cutoff,
+            required_to=cutoff,
+        )
+    )
+    assert not report.ready
+    assert report.fields[0].reason_codes == ("CORPORATE_ACTIONS_OBSERVATIONS_ONLY",)
+    assert query.snapshot_reasons(dataset, snapshot_id, cutoff, cutoff) == (
+        "CORPORATE_ACTIONS_OBSERVATIONS_ONLY",
+    )

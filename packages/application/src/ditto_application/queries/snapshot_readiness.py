@@ -108,7 +108,7 @@ class SnapshotReadinessReport:
 
     ready: bool
     fields: tuple[SnapshotReadiness, ...]
-    rule_version: str = "snapshot-readiness-v1"
+    rule_version: str = "snapshot-readiness-v2"
 
 
 class SnapshotReadinessQuery:
@@ -136,15 +136,15 @@ class SnapshotReadinessQuery:
     def assess(self, request: SnapshotReadinessRequest) -> SnapshotReadinessReport:
         """Assess exact snapshots without ingestion or certification writes."""
         snapshots: dict[str, ProviderSnapshot | None] = {}
-        reasons_by_snapshot: dict[str, tuple[str, ...]] = {}
-        for item in request.fields:
-            if item.snapshot_id not in reasons_by_snapshot:
-                snapshots[item.snapshot_id] = self._snapshots.get_snapshot(
-                    item.snapshot_id
-                )
-                reasons_by_snapshot[item.snapshot_id] = self._base_reasons(
-                    item, snapshots[item.snapshot_id]
-                )
+        for snapshot_id in dict.fromkeys(item.snapshot_id for item in request.fields):
+            snapshots[snapshot_id] = self._snapshots.get_snapshot(snapshot_id)
+        dependencies = {(item.dataset_id, item.snapshot_id) for item in request.fields}
+        reasons = {
+            (dataset_id, snapshot_id): self._base_reasons(
+                dataset_id, snapshots[snapshot_id]
+            )
+            for dataset_id, snapshot_id in dependencies
+        }
         uncovered = self._uncovered_datasets(request, snapshots)
         fields = tuple(
             SnapshotReadiness(
@@ -153,7 +153,7 @@ class SnapshotReadinessQuery:
                 snapshot_id=item.snapshot_id,
                 consumer_field=item.consumer_field,
                 reason_codes=(
-                    *reasons_by_snapshot[item.snapshot_id],
+                    *reasons[item.dataset_id, item.snapshot_id],
                     *(
                         ("SNAPSHOT_COVERAGE_MISSING",)
                         if item.dataset_id in uncovered
@@ -179,8 +179,7 @@ class SnapshotReadinessQuery:
         if required_from > required_to:
             raise AppQueryError("snapshot readiness interval is reversed")
         snapshot = self._snapshots.get_snapshot(snapshot_id)
-        item = FieldRequirement(dataset_id, "", snapshot_id)
-        reasons = self._base_reasons(item, snapshot)
+        reasons = self._base_reasons(dataset_id, snapshot)
         if snapshot is None or snapshot.dataset_id != dataset_id:
             return reasons
         if self._date_partitioned(dataset_id) and (
@@ -193,11 +192,11 @@ class SnapshotReadinessQuery:
         return reasons
 
     def _base_reasons(
-        self, item: FieldRequirement, snapshot: ProviderSnapshot | None
+        self, dataset_id: str, snapshot: ProviderSnapshot | None
     ) -> tuple[str, ...]:
         if snapshot is None:
             return ("SNAPSHOT_MISSING",)
-        if snapshot.dataset_id != item.dataset_id:
+        if snapshot.dataset_id != dataset_id:
             return ("SNAPSHOT_CONFLICT",)
         reasons: list[str] = []
         if not snapshot_completed(snapshot, self._lifecycle):
@@ -206,6 +205,8 @@ class SnapshotReadinessQuery:
             reasons.append("SNAPSHOT_PAYLOAD_MISSING")
         if snapshot.known_report_period_gaps:
             reasons.append("SNAPSHOT_COVERAGE_MISSING")
+        if dataset_id == "corporate_actions":
+            reasons.append("CORPORATE_ACTIONS_OBSERVATIONS_ONLY")
         return tuple(reasons)
 
     def _date_partitioned(self, dataset_id: str) -> bool:

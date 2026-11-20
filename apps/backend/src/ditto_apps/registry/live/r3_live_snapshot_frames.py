@@ -217,13 +217,15 @@ def build_fundamental_frame(
             },
         )
     query = (
-        "SELECT i.instrument_id, i.knowledge_date AS income_known_at, "
+        "SELECT i.instrument_id, i.report_date, i.knowledge_date AS income_disclosed, "
+        "max(i.knowledge_date, i.effective_from) AS income_known_at, "
         "b.knowledge_date AS balance_known_at, i.net_profit, i.revenue, "
         "i.eps, b.net_assets FROM income_statement AS i "
         "LEFT JOIN balance_sheet AS b ON b.instrument_id = i.instrument_id "
         "AND b.report_date = i.report_date WHERE i.instrument_id = ? "
-        "AND i.knowledge_date <= ? "
-        "ORDER BY i.instrument_id, i.knowledge_date, i.report_date"
+        "AND max(i.knowledge_date, i.effective_from) <= ? "
+        "ORDER BY i.instrument_id, i.report_date, i.knowledge_date, "
+        "i.effective_from, i.observed_at, b.knowledge_date"
     )
     rows = tuple(
         row
@@ -261,6 +263,8 @@ def build_fundamental_frame(
             {
                 "instrument_id": instrument_id,
                 "known_at": max(income_known, balance_known),
+                "report_date": date.fromisoformat(str(row["report_date"])),
+                "income_disclosed": date.fromisoformat(str(row["income_disclosed"])),
                 "roe": roe,
                 "net_margin": net_margin,
                 "eps": eps,
@@ -276,6 +280,8 @@ def build_fundamental_frame(
             schema={
                 "instrument_id": pl.Int64,
                 "known_at": pl.Date,
+                "report_date": pl.Date,
+                "income_disclosed": pl.Date,
                 "roe": pl.Float64,
                 "net_margin": pl.Float64,
                 "eps": pl.Float64,
@@ -285,6 +291,21 @@ def build_fundamental_frame(
                 "source_snapshot_id": pl.String,
             },
         )
+        # A later observation of an older report or disclosure cannot replace
+        # a newer one already visible to the probe.
+        .sort(
+            ["instrument_id", "known_at", "report_date", "income_disclosed"],
+            maintain_order=True,
+        )
+        .filter(
+            pl.col("report_date")
+            == pl.col("report_date").cum_max().over("instrument_id")
+        )
+        .filter(
+            pl.col("income_disclosed")
+            == pl.col("income_disclosed").cum_max().over("instrument_id", "report_date")
+        )
+        .drop("report_date", "income_disclosed")
         .unique(subset=("instrument_id", "known_at"), keep="last")
         .sort(["instrument_id", "known_at"])
     )

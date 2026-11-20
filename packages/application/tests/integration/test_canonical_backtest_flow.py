@@ -1634,6 +1634,13 @@ def test_disclosures_follow_dated_code_through_rename(tmp_path, missing_mapping)
                 receipt=_RECEIPT + timedelta(hours=1),
                 window=("2014-10-17", "2014-10-17"),
             )
+        # This fixture tests identity at each disclosure, with pre-existing receipts.
+        _retain(
+            SQLiteClient(pool),
+            tmp_path,
+            {name: frames.pop(name) for name in ("income_statement", "balance_sheet")},
+            receipt=datetime(2014, 10, 12, 12, tzinfo=UTC),
+        )
         canonical = CanonicalDataService(tmp_path / "canonical")
         prepare = PrepareCanonicalHistory(
             metadata,

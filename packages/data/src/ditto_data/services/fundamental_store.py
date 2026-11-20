@@ -268,9 +268,17 @@ class FundamentalStore:
         return self._write_ports.balance_sheet.write(df, on_duplicate=on_duplicate)
 
     def save_income_statement(
-        self, df: pl.DataFrame, *, on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST
+        self,
+        df: pl.DataFrame,
+        *,
+        on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST,
+        observation_ids: tuple[str, ...] = (),
     ) -> int:
-        """Save income statement data."""
+        """Save income statement data and bind captured versions to source receipts."""
+        if on_duplicate is OnDuplicate.VERIFY_IDENTICAL:
+            return self._write_ports.income_statement.write_observation(
+                df, observation_ids=observation_ids
+            )
         return self._write_ports.income_statement.write(df, on_duplicate=on_duplicate)
 
     def save_cash_flow(

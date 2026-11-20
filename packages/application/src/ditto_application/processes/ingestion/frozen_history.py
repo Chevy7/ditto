@@ -53,6 +53,7 @@ from ditto_data.services.cash_dividends import (
     implemented_cash_dividends,
     reviewed_nonholder_distributions,
 )
+from ditto_data.services.income_statement_disclosures import reviewed_income_statements
 from ditto_data.services.issuer_suspensions import (
     issuer_quote_conflicts,
     reviewed_issuer_halts,
@@ -191,7 +192,7 @@ def _concat_retained[T: (pl.DataFrame, pl.LazyFrame)](frames: list[T]) -> T:
 
 
 def _resolve_financial_versions(frame: pl.DataFrame, cutoff: date) -> pl.DataFrame:
-    """Bind each changed value to the first receipt that proved those bytes."""
+    """Bind every version to a receipt, including the first retained value."""
     disclosure_key = ["source_ticker", "report_date", "knowledge_date"]
     receipt = "_observed_at"
     payload_columns = [
@@ -209,9 +210,8 @@ def _resolve_financial_versions(frame: pl.DataFrame, cutoff: date) -> pl.DataFra
 
     values = pl.struct(payload_columns)
     versions = versions.filter(values.ne_missing(values.shift(1).over(disclosure_key)))
-    # Daily queries have no intraday decision cutoff. Admit changed bytes from the
-    # following Shanghai day and preserve the source disclosure date for ranking.
-    first_observation = pl.col(receipt).min().over(disclosure_key)
+    # The disclosure anchor identifies the filing. Receipt evidence bounds
+    # the visibility of each value, including the first retained observation.
     observed_next_day = (
         pl.col(receipt)
         .dt.convert_time_zone("Asia/Shanghai")
@@ -221,10 +221,9 @@ def _resolve_financial_versions(frame: pl.DataFrame, cutoff: date) -> pl.DataFra
     return (
         versions.with_columns(
             pl.col("knowledge_date").alias(_FINANCIAL_DISCLOSURE_COLUMN),
-            pl.when(pl.col(receipt) == first_observation)
-            .then(pl.col("knowledge_date"))
-            .otherwise(pl.max_horizontal("knowledge_date", observed_next_day))
-            .alias("knowledge_date"),
+            pl.max_horizontal("knowledge_date", observed_next_day).alias(
+                "knowledge_date"
+            ),
         )
         .filter(pl.col("knowledge_date") <= cutoff)
         .unique(
@@ -400,6 +399,11 @@ class FrozenHistoryProvider:
             if ruling.issuer_notice is None
             or ruling.issuer_notice.observed_at <= frozen_at
         )
+        self._income_disclosures = tuple(
+            item
+            for item in reviewed_income_statements()
+            if item.observed_at <= frozen_at
+        )
         self.members: tuple[str, ...] = ()
         self.sample_pool: dict[str, JsonValue] = {}
         self.instrument_ids: tuple[int, ...] = ()
@@ -503,11 +507,16 @@ class FrozenHistoryProvider:
             and proof.observed_at <= self.frozen_at
             and (not scope_tickers or ruling.source_ticker in scope_tickers)
         )
+        visible_references.extend(
+            item.model_dump_json()
+            for item in self._income_disclosures
+            if not scope_tickers or item.source_ticker in scope_tickers
+        )
         self._preparation_identity = hashlib.sha256(
             orjson.dumps(
                 [
                     identity,
-                    "financial-observation-versions-v2",
+                    "financial-observation-versions-v4",
                     visible_references,
                     visible_suspension_records(
                         [int(str(row["instrument_id"])) for row in self.roster],
@@ -1582,6 +1591,7 @@ class FrozenHistoryProvider:
             if (
                 prior is not None
                 and prior.recipe == recipe
+                and not (dataset == "income_statement" and self._income_disclosures)
                 and prior.native_schema
                 == bound.manifest.datasets[dataset].schema_fingerprint
             ):
@@ -2058,6 +2068,8 @@ class FrozenHistoryProvider:
         """
         date_column = _dataset_date_column(dataset)
         candidates = self._dataset_candidates(dataset, scope, start=start, end=end)
+        if dataset == "income_statement" and self._income_disclosures:
+            return self._merge_financial_payloads(dataset, candidates, scope, end)
         if not candidates:
             if date_column == "knowledge_date":
                 return pl.DataFrame()
@@ -2499,11 +2511,84 @@ class FrozenHistoryProvider:
                 .with_columns(pl.lit(list(observations)).alias("_observed_at"))
                 .explode("_observed_at")
             )
+        verified = (
+            self._issuer_income_frame(scope, disclosed)
+            if dataset == "income_statement"
+            else pl.DataFrame()
+        )
         if not frames:
+            if not verified.is_empty():
+                return verified
             raise AppBuilderError(
                 f"missing retained {dataset}: {sorted(scope)} ..{end}"
             )
-        return _resolve_financial_versions(_concat_retained(frames), disclosed)
+        provider = _resolve_financial_versions(_concat_retained(frames), disclosed)
+        if verified.is_empty():
+            return provider
+        disclosure_key = ["instrument_id", "report_date", _FINANCIAL_DISCLOSURE_COLUMN]
+        # The issuer's reviewed consolidated statement controls that disclosure.
+        # Tushare observations remain in the source ledger for audit and repair.
+        observed = provider.join(
+            verified.select(disclosure_key), on=disclosure_key, how="anti"
+        )
+        return _concat_retained([observed, verified])
+
+    def _issuer_income_frame(
+        self, scope: dict[str, InstrumentId], cutoff: date
+    ) -> pl.DataFrame:
+        """Apply only reviewed amounts from authenticated public statements."""
+        rows: list[pl.DataFrame] = []
+        recorded = {row["snapshot_id"] for row in self.sources}
+        for item in self._income_disclosures:
+            instrument_id = scope.get(item.source_ticker)
+            available = item.notice_date + timedelta(days=1)
+            if instrument_id is None or available > cutoff:
+                continue
+            identity = item.source_snapshot_id
+            candidate = pl.DataFrame(
+                [
+                    {
+                        "instrument_id": int(instrument_id),
+                        "source_ticker": item.source_ticker,
+                        "report_date": item.report_date,
+                        "effective_from": available,
+                        "effective_to": None,
+                        "knowledge_date": item.notice_date,
+                        _FINANCIAL_DISCLOSURE_COLUMN: item.notice_date,
+                        "source_snapshot_id": identity,
+                        "source": "cninfo:issuer-disclosure",
+                        **item.values,
+                    }
+                ]
+            )
+            self._check_disclosure_identity(candidate, "income_statement")
+            if not candidate.filter(
+                pl.col("source_ticker") == self._disclosure_ticker("knowledge_date")
+            ).height:
+                continue
+            item.verify_notice()
+            rows.append(
+                candidate.with_columns(pl.lit(available).alias("knowledge_date"))
+            )
+            if identity not in recorded:
+                self.sources.append(
+                    {
+                        "snapshot_id": identity,
+                        "dataset": "income_statement",
+                        "source": "cninfo:issuer-disclosure",
+                        "source_ticker": item.source_ticker,
+                        "checksum": item.notice_sha256,
+                        "notice_url": str(item.notice_url),
+                        "knowledge_date": available.isoformat(),
+                        "received_at": item.observed_at.isoformat(),
+                        "observed_at": item.observed_at.isoformat(),
+                        "verified": True,
+                    }
+                )
+                recorded.add(identity)
+            if self._record_part is not None:
+                self._record_part.add(identity)
+        return pl.concat(rows) if rows else pl.DataFrame()
 
     def _read_selected_snapshot(
         self,

@@ -28,6 +28,8 @@ class SqliteTableSpec:
     fact_key_columns: tuple[str, ...] | None = None
     # Primary key for strict VERIFY_IDENTICAL. This does not authorize KEEP_LAST.
     verification_columns: tuple[str, ...] | None = None
+    # Storage-only rank for versions that become visible on the same day.
+    version_tiebreaker: str | None = None
 
     @property
     def all_columns(self) -> tuple[str, ...]:

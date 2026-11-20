@@ -34,6 +34,7 @@ def in_memory_db(tmp_path: Path) -> SQLitePool:
         operating_profit REAL,
         net_profit REAL,
         eps REAL,
+        observed_at TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (instrument_id, report_date, effective_from)
     )"""
     )

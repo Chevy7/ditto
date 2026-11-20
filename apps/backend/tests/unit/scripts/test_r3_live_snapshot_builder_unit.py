@@ -633,6 +633,7 @@ def test_stock_fundamental_projection_keeps_only_complete_pit_rows() -> None:
     connection.execute(
         "CREATE TABLE income_statement "
         "(instrument_id INTEGER, report_date TEXT, knowledge_date TEXT, "
+        "effective_from TEXT, observed_at TEXT, "
         "net_profit REAL, revenue REAL, eps REAL)"
     )
     connection.execute(
@@ -646,10 +647,20 @@ def test_stock_fundamental_projection_keeps_only_complete_pit_rows() -> None:
         "market_cap REAL)"
     )
     connection.executemany(
-        "INSERT INTO income_statement VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO income_statement VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (
-            (1, "2014-12-31", "2015-01-30", 10.0, 100.0, 0.5),
-            (1, "2015-03-31", "2015-04-30", 20.0, 200.0, 0.7),
+            (1, "2014-12-31", "2015-01-30", "2015-01-30", "", 10.0, 100.0, 0.5),
+            (1, "2015-03-31", "2015-04-30", "2015-04-30", "", 20.0, 200.0, 0.7),
+            (
+                1,
+                "2014-12-31",
+                "2015-01-30",
+                "2026-11-21",
+                "2026-11-20",
+                99.0,
+                100.0,
+                9.0,
+            ),
         ),
     )
     connection.executemany(

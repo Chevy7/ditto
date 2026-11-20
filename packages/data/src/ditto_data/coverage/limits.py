@@ -161,11 +161,13 @@ _DATASET_COVERAGE: dict[str, DatasetCoverageLimit] = {
     "corporate_actions": DatasetCoverageLimit(
         dataset="corporate_actions",
         domain="capital",
-        status="ready",
+        status="partial",
         measured_start="2007-05-23",
         measured_end="2034-01-20",
-        gaps=(),
-        notes="冻结用途为回购/解禁,rights 排除;计划日可到 2034 年,不代表已实施,PIT 由可知时间守。",
+        gaps=(
+            "来源记录尚未建立可复核的回购计划、解禁批次与持有人身份，正式事件数及已实施数量缺覆盖。",
+        ),
+        notes="供源端回购、解禁及可用配股记录核对。计划日可到 2034 年。汇总前须核对发行人公告中的事件身份、数量口径和可知时间。",
     ),
     "cyq_perf": DatasetCoverageLimit(
         dataset="cyq_perf",

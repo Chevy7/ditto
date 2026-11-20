@@ -41,6 +41,9 @@ from ditto_data.storage.fundamental.financial.balance_sheet_writer import (
     BalanceSheetWriter,
 )
 from ditto_data.storage.fundamental.financial.cash_flow_writer import CashFlowWriter
+from ditto_data.storage.fundamental.financial.income_statement_reader import (
+    IncomeStatementReader,
+)
 from ditto_data.storage.fundamental.financial.income_statement_writer import (
     IncomeStatementWriter,
 )
@@ -227,6 +230,104 @@ def test_market_statement_rejects_missing_previously_completed_periods(
             message="re-ingestion attempted", source="tushare"
         )
         assert coordinator.ingest_date(dataset, "2026-11-19").error == "RATE_LIMIT"
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_income_repair_appends_observed_values_at_their_own_cutoff(
+    tmp_path, service, metadata_db, fundamental_store, time_machine
+):
+    dataset = "income_statement"
+    disclosure = date(2026, 4, 11)
+    period = date(2025, 6, 30)
+    original = pl.DataFrame(
+        {
+            "source_ticker": ["600247.SH"],
+            "report_date": [period],
+            "knowledge_date": [disclosure],
+            "effective_from": [disclosure],
+            "effective_to": pl.Series([None], dtype=pl.Date),
+            "revenue": [100.0],
+            "operating_revenue": [100.0],
+            "operating_profit": [40.0],
+            "net_profit": [20.0],
+            "eps": [0.032],
+        }
+    )
+    revised = original.with_columns(eps=pl.lit(0.033))
+    source = Mock(spec=FundamentalFetcher)
+    source.fetch_income_statement.side_effect = [
+        original,
+        SourceRateLimitError(message="recorded rate limit", source="tushare"),
+        revised,
+        revised,
+        original,
+    ]
+    with _pipeline(
+        tmp_path, dataset, quality_checker=_quality_checker(dataset)
+    ) as runtime:
+        coordinator, _ = _coordinator(
+            runtime,
+            _MarketSource(),
+            service,
+            fundamental_store=fundamental_store,
+            fundamental_fetcher=source,
+        )
+        time_machine.move_to("2026-11-18 22:00:00+08:00", tick=False)
+        assert coordinator.ingest_date(dataset, "2026-11-18").status == "success"
+        time_machine.move_to("2026-11-19 22:00:00+08:00", tick=False)
+        assert coordinator.ingest_date(dataset, "2026-11-19").error == "RATE_LIMIT"
+        retry = RetryManager(coordinator=coordinator, ingestion_log_store=runtime.logs)
+        assert retry.retry_failed(dataset).success_count == 1
+        assert (
+            coordinator.ingest_date(dataset, "2026-11-19", force=True).status
+            == "success"
+        )
+        assert (
+            len(runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset)) == 2
+        )
+
+        stored = metadata_db.fetchall(
+            "SELECT instrument_id, eps, knowledge_date, effective_from "
+            "FROM income_statement ORDER BY effective_from"
+        )
+        assert [row["eps"] for row in stored] == [0.032, 0.033]
+        assert [row["knowledge_date"] for row in stored] == [disclosure.isoformat()] * 2
+        instrument_id = stored[0]["instrument_id"]
+        reader = IncomeStatementReader(INCOME_STATEMENT_SPEC, metadata_db)
+        assert reader.get(instrument_id, disclosure).is_empty()
+        assert reader.get(instrument_id, date(2026, 11, 19))["eps"].item() == 0.032
+        assert reader.get(instrument_id, date(2026, 11, 20))["eps"].item() == 0.033
+
+        # A same-day observation can restore a prior value and preserve both rows.
+        time_machine.move_to("2026-11-19 23:00:00+08:00", tick=False)
+        result = coordinator.ingest_date(dataset, "2026-11-19", force=True)
+        assert result.status == "success", result
+        assert reader.get(instrument_id, date(2026, 11, 20))["eps"].item() == 0.032
+        assert (
+            reader.get_range(
+                instrument_id, period, period, as_of_date=date(2026, 11, 20)
+            )["eps"].item()
+            == 0.032
+        )
+        assert reader.get_range(instrument_id, period, period).height == 3
+
+        captured = original.drop("source_ticker").with_columns(
+            pl.lit(instrument_id).alias("instrument_id")
+        )
+        writer = IncomeStatementWriter(INCOME_STATEMENT_SPEC, metadata_db)
+        time_machine.move_to("2026-11-20 10:00:00+08:00", tick=False)
+        assert writer.write_observation(captured, observation_ids=("a" * 64,)) == 1
+        time_machine.move_to("2026-11-20 12:00:00+08:00", tick=False)
+        changed = captured.with_columns(eps=pl.lit(0.033))
+        assert writer.write_observation(changed, observation_ids=("b" * 64,)) == 1
+        time_machine.move_to("2026-11-21 10:00:00+08:00", tick=False)
+        assert writer.write_observation(captured, observation_ids=("a" * 64,)) == 1
+        assert reader.get(instrument_id, date(2026, 11, 22))["eps"].item() == 0.033
+        with pytest.raises(ValueError, match="replay has different values"):
+            writer.write_observation(changed, observation_ids=("a" * 64,))
+        assert writer.write_observation(captured, observation_ids=("c" * 64,)) == 1
+        assert reader.get(instrument_id, date(2026, 11, 22))["eps"].item() == 0.032
 
 
 @pytest.mark.integration

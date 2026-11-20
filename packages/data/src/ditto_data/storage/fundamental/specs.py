@@ -26,6 +26,7 @@ INCOME_STATEMENT_SPEC = SqliteTableSpec(
     date_column="report_date",
     nullable_columns=frozenset({"effective_to"}),
     verification_columns=("instrument_id", "report_date", "effective_from"),
+    version_tiebreaker="observed_at",
 )
 
 CASH_FLOW_SPEC = SqliteTableSpec(

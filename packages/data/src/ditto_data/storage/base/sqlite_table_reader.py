@@ -23,7 +23,7 @@ class SqliteTableReader:
         if len(spec.pit_columns) < self._MIN_PIT_COLUMNS:
             n = len(spec.pit_columns)
             raise ValueError(f"pit_columns needs >= {self._MIN_PIT_COLUMNS}, got {n}")
-        cols = ", ".join(spec.all_columns)
+        cols = ", ".join(self._read_columns)
         pit_from = spec.pit_columns[-self._MIN_PIT_COLUMNS]
         pit_to = spec.pit_columns[-1]
         knowledge_clause = (
@@ -42,6 +42,12 @@ class SqliteTableReader:
             f"AND ({pit_to} IS NULL OR {pit_to} > ?) "
             f"{order_clause}"
         ).rstrip()
+
+    @property
+    def _read_columns(self) -> tuple[str, ...]:
+        columns = self._spec.all_columns
+        tiebreaker = self._spec.version_tiebreaker
+        return (*columns, tiebreaker) if tiebreaker else columns
 
     def get(self, id_value: int | str, as_of_date: date) -> pl.DataFrame:
         """PIT 查询：获取指定时间点的有效记录。"""
@@ -84,7 +90,7 @@ class SqliteTableReader:
             params.append(as_of_date)
 
         where_clause = f" WHERE {' AND '.join(conditions)}"
-        cols = ", ".join(self._spec.all_columns)
+        cols = ", ".join(self._read_columns)
         order_col = self._spec.order_by_column or self._spec.date_column
         order_clause = f"ORDER BY {order_col} DESC" if order_col else ""
 
@@ -116,8 +122,10 @@ class SqliteTableReader:
         具体日期行先于未定日期行（correctness W1）。
         """
         spec = self._spec
-        if not pit or df.is_empty():
+        if df.is_empty():
             return df
+        if not pit:
+            return df.drop(spec.version_tiebreaker) if spec.version_tiebreaker else df
         fact_key = spec.fact_key_columns or (
             (spec.id_column, spec.date_column) if spec.date_column is not None else None
         )
@@ -125,7 +133,11 @@ class SqliteTableReader:
             return df
         rank_columns = [
             column
-            for column in (spec.knowledge_column, spec.effective_from_column)
+            for column in (
+                spec.knowledge_column,
+                spec.effective_from_column,
+                spec.version_tiebreaker,
+            )
             if column is not None
         ]
         deduped = df.sort(rank_columns, descending=True, maintain_order=True).unique(
@@ -134,15 +146,14 @@ class SqliteTableReader:
             maintain_order=True,
         )
         order_column = spec.order_by_column or spec.date_column
-        if order_column is None:
-            return deduped.sort(
-                rank_columns, descending=True, nulls_last=True, maintain_order=True
-            )
-        sort_columns = [order_column, *rank_columns]
+        sort_columns = [order_column, *rank_columns] if order_column else rank_columns
         # 去重排序键（order_column 可能已在 rank_columns 中）
         deduped_sort = [
             c for i, c in enumerate(sort_columns) if c not in sort_columns[:i]
         ]
-        return deduped.sort(
+        result = deduped.sort(
             deduped_sort, descending=True, nulls_last=True, maintain_order=True
+        )
+        return (
+            result.drop(spec.version_tiebreaker) if spec.version_tiebreaker else result
         )

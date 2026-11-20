@@ -88,7 +88,7 @@ def test_cli_replay_reads_ready_snapshots_and_fails_closed_without_losing_audit(
         allowed = runner.invoke(app, ["data-products", "replay-snapshots", str(path)])
         assert allowed.exit_code == 0, allowed.output
         payload = orjson.loads(allowed.output)
-        assert payload["readiness"]["rule_version"] == "snapshot-readiness-v1"
+        assert payload["readiness"]["rule_version"] == "snapshot-readiness-v2"
         assert [row["close"] for row in payload["snapshots"][snapshot.snapshot_id]] == [
             10.0,
             20.0,

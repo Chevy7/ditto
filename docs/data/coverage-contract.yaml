@@ -2229,7 +2229,7 @@ datasets:
       currency: CNY
       timezone: Asia/Shanghai
       typical_available_time: '20:00:00'
-      scope: 2014 起可知回购/解禁事件及生效日期；rights 排除，未来计划日合法
+      scope: 2014 起的回购、解禁及可用配股来源记录，保留公告及计划日期
     measured:
       storage: sqlite:corporate_actions
       rows: 93100
@@ -2255,11 +2255,12 @@ datasets:
           created_at: '2026-11-06T18:07:37.378692+00:00'
         source: tushare
         freshness_at: '2026-11-06T18:07:37.378692+00:00'
-    status: ready
-    gaps: []
+    status: partial
+    gaps:
+    - 来源记录尚未建立可复核的回购计划、解禁批次与持有人身份，正式事件数及已实施数量缺覆盖。
     consumers:
-    - 回购和解禁事件核对,计划日不等于已实施；application 实测入口/参数/结果见 readiness-708-2026-11.md
-    notes: 冻结用途为回购/解禁,rights 排除;计划日可到 2034 年,不代表已实施,PIT 由可知时间守。
+    - 逐条核对来源记录及发行人公告
+    notes: 供源端回购、解禁及可用配股记录核对。计划日可到 2034 年。汇总前须核对发行人公告中的事件身份、数量口径和可知时间。
     verification_report: docs/data/readiness-708-2026-11.md
     current_failures: []
   index_weight:

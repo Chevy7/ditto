@@ -442,11 +442,21 @@ CREATE TABLE IF NOT EXISTS income_statement (
     total_profit REAL,
     income_tax REAL,
     diluted_eps REAL,
-    PRIMARY KEY (instrument_id, report_date, effective_from),
+    observed_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (instrument_id, report_date, knowledge_date, observed_at, effective_from),
     FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
 );
 CREATE INDEX IF NOT EXISTS idx_income_statement_pit
     ON income_statement(instrument_id, effective_from, effective_to);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_income_statement_legacy_version
+    ON income_statement(instrument_id, report_date, effective_from)
+    WHERE observed_at = '';
+
+CREATE TABLE IF NOT EXISTS income_statement_receipts (
+    source_observation_ids TEXT PRIMARY KEY NOT NULL,
+    normalized_checksum TEXT NOT NULL,
+    observed_at TEXT NOT NULL UNIQUE
+);
 
 -- 现金流量表
 CREATE TABLE IF NOT EXISTS cash_flow (

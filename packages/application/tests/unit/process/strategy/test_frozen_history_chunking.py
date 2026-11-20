@@ -247,6 +247,7 @@ def _stock_catalog() -> tuple[list[ProviderSnapshot], dict[str, SnapshotContents
         request_end="2014-10-17",
         frame=income,
         sequence=31,
+        created_at=datetime(2014, 10, 12, 12, tzinfo=UTC),
     )
     _snapshot(
         snapshots,
@@ -258,6 +259,7 @@ def _stock_catalog() -> tuple[list[ProviderSnapshot], dict[str, SnapshotContents
             "source_ticker", "report_date", "knowledge_date"
         ).with_columns(pl.lit(100.0).alias("net_assets")),
         sequence=32,
+        created_at=datetime(2014, 10, 12, 12, tzinfo=UTC),
     )
     return snapshots, contents
 

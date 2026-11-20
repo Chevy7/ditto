@@ -132,6 +132,13 @@ def _provider(
     snapshots = []
     contents = {}
     for index, (dataset, frame) in enumerate(frames.items()):
+        receipt = (
+            datetime(2014, 10, 13, 12, tzinfo=UTC)
+            if revised_eps is not None and dataset == "income_statement"
+            else datetime(2014, 10, 12, 12, tzinfo=UTC)
+            if dataset in {"income_statement", "balance_sheet"}
+            else _RECEIPT
+        )
         snapshot = ProviderSnapshot.create(
             ProviderSnapshotDraft(
                 dataset_id=dataset,
@@ -152,11 +159,7 @@ def _provider(
                 row_count=frame.height,
                 payload_uri=f"{dataset}.parquet",
                 payload_retained=True,
-                created_at=(
-                    datetime(2014, 10, 13, 12, tzinfo=UTC)
-                    if revised_eps is not None and dataset == "income_statement"
-                    else _RECEIPT
-                ),
+                created_at=receipt,
             )
         )
         snapshots.append(snapshot)
@@ -472,9 +475,16 @@ def test_ordinary_history_reads_2014_with_2026_receipt_and_excludes_future():
     assert feed.get_fundamental_snapshot([_IID], date(2014, 10, 17))[
         "eps"
     ].to_list() == [999.0]
-    assert all(s.created_at == _RECEIPT for s in snapshots)
+    financial = {"income_statement", "balance_sheet"}
+    assert all(
+        s.created_at == _RECEIPT for s in snapshots if s.dataset_id not in financial
+    )
     assert provider.sources
-    assert all(s["received_at"] == _RECEIPT.isoformat() for s in provider.sources)
+    assert all(
+        s["received_at"] == _RECEIPT.isoformat()
+        for s in provider.sources
+        if s["dataset"] not in financial
+    )
 
 
 def test_frozen_history_does_not_reread_after_source_revision():
@@ -1377,6 +1387,7 @@ def _financial_matrix_provider(
     balance_rows: list[dict[str, object]] | None = None,
     end: str = _RUN_END,
     omit_financial_snapshots: bool = False,
+    financial_received_at: datetime = datetime(2026, 10, 12, 12, tzinfo=UTC),
     financial_snapshots: list[tuple[str, str, pl.DataFrame, pl.DataFrame]]
     | None = None,
 ) -> FrozenHistoryProvider:
@@ -1468,6 +1479,11 @@ def _financial_matrix_provider(
         frames.pop("income_statement")
         frames.pop("balance_sheet")
     for index, (dataset, frame) in enumerate(frames.items()):
+        receipt = (
+            financial_received_at
+            if dataset in {"income_statement", "balance_sheet"}
+            else _RECEIPT
+        )
         snapshot = ProviderSnapshot.create(
             ProviderSnapshotDraft(
                 dataset_id=dataset,
@@ -1482,12 +1498,12 @@ def _financial_matrix_provider(
                 row_count=frame.height,
                 payload_uri=f"{dataset}-financial.parquet",
                 payload_retained=True,
-                created_at=_RECEIPT,
+                created_at=receipt,
             )
         )
         snapshots.append(snapshot)
         contents[snapshot.snapshot_id] = SnapshotContents(
-            snapshot, None, _RECEIPT, frame
+            snapshot, None, receipt, frame
         )
     for offset, (request_start, request_end, income, balance) in enumerate(
         financial_snapshots or []
@@ -1510,9 +1526,9 @@ def _financial_matrix_provider(
                     row_count=frame.height,
                     payload_uri=f"{dataset}-{offset}-window.parquet",
                     payload_retained=True,
-                    # 观察时刻随 offset 递增但都落在冻结时点之前：
-                    created_at=_RECEIPT
-                    - timedelta(minutes=len(financial_snapshots or []) - offset),
+                    created_at=datetime.fromisoformat(request_end).replace(
+                        hour=12, tzinfo=UTC
+                    ),
                 )
             )
             snapshots.append(snapshot)
@@ -1535,6 +1551,98 @@ def _financial_matrix_provider(
         )
     )
     return provider
+
+
+def test_standalone_statement_does_not_backdate_values_before_receipt():
+    provider = _financial_matrix_provider(
+        [
+            {
+                "source_ticker": _FIN_TICKER,
+                "report_date": date(2026, 6, 30),
+                "knowledge_date": date(2026, 10, 13),
+                "net_profit": 20.0,
+                "revenue": 100.0,
+                "eps": 2.0,
+            },
+        ],
+        financial_received_at=_RECEIPT,
+    )
+    before = provider.get_income_statement(int(_FIN_IID), date(2026, 11, 9))
+    assert before is not None
+    assert before.is_empty()
+    after = provider.get_income_statement(int(_FIN_IID), date(2026, 11, 10))
+    assert after is not None
+    assert after["eps"].item() == 2.0
+
+
+def test_haiqin_income_uses_the_values_proven_by_each_issuer_notice():
+    scope = {"600753.SH": _IID}
+    acquired = datetime(2026, 11, 20, 3, tzinfo=UTC)
+    frame_provider = FrozenHistoryProvider(None, frozen_at=acquired)
+    frame = frame_provider._merge_financial_payloads(
+        "income_statement", (), scope, "2026-06-30"
+    )
+    assert frame.select("knowledge_date", "eps", "total_profit").rows() == [
+        (date(2025, 8, 24), 0.032, 10_933_950.20),
+        (date(2026, 4, 12), 0.032, 10_987_925.24),
+        (date(2026, 6, 12), 0.033, 10_987_925.24),
+    ]
+    assert frame["rd_exp"].null_count() == 3
+    assert {source["snapshot_id"] for source in frame_provider.sources} == set(
+        frame["source_snapshot_id"]
+    )
+    earlier_build = FrozenHistoryProvider(None, frozen_at=acquired - timedelta(hours=1))
+    with pytest.raises(AppBuilderError, match="missing retained income_statement"):
+        earlier_build._merge_financial_payloads(
+            "income_statement", (), scope, "2026-06-30"
+        )
+
+
+def test_reviewed_statement_obeys_the_issuer_code_on_the_notice_date():
+    provider = FrozenHistoryProvider(
+        None, frozen_at=datetime(2026, 11, 20, 3, tzinfo=UTC)
+    )
+    provider.disclosure_code_periods = [
+        (int(_IID), "600753.SH", "2000-01-01", "2025-08-23"),
+        (int(_IID), "600754.SH", "2025-08-24", None),
+    ]
+    frame = provider._merge_financial_payloads(
+        "income_statement", (), {"600753.SH": _IID}, "2026-06-30"
+    )
+    assert frame["knowledge_date"].to_list() == [date(2025, 8, 24)]
+    assert len(provider.sources) == 1
+
+
+def test_reviewed_income_statement_wins_over_same_disclosure_vendor_capture(
+    monkeypatch,
+):
+    provider = FrozenHistoryProvider(
+        None, frozen_at=datetime(2026, 11, 20, 3, tzinfo=UTC)
+    )
+    anchor = date(2026, 4, 11)
+    published, _, _ = _provider()
+    template = next(
+        snapshot
+        for snapshot in published._reader.list_snapshots()
+        if snapshot.dataset_id == "income_statement"
+    )
+    snapshot = replace(template, created_at=datetime(2026, 4, 11, 12, tzinfo=UTC))
+    frame = pl.DataFrame(
+        {
+            "source_ticker": ["600753.SH"],
+            "report_date": [date(2025, 6, 30)],
+            "knowledge_date": [anchor],
+            "eps": [999.0],
+        }
+    )
+    monkeypatch.setattr(provider, "_read_verified_snapshot", lambda _: frame)
+    versions = provider._merge_financial_payloads(
+        "income_statement", (snapshot,), {"600753.SH": _IID}, "2026-04-30"
+    )
+    same_disclosure = versions.filter(pl.col("source_disclosure_date") == anchor)
+    assert same_disclosure.select("source", "eps").rows() == [
+        ("cninfo:issuer-disclosure", 0.032)
+    ]
 
 
 def test_report_period_is_not_a_knowledge_date_within_one_run():
@@ -1707,7 +1815,7 @@ def test_cross_weekend_disclosure_in_pull_only_snapshots_enters_freeze():
     # Q3 行必须进入冻结帧（当前窗 lineage 剔除 → 红）。
     q3_rows = frozen.filter(pl.col("report_date") == date(2026, 9, 30))
     assert q3_rows.height == 1
-    assert q3_rows["knowledge_date"].to_list() == [date(2026, 10, 31)]
+    assert q3_rows["knowledge_date"].to_list() == [date(2026, 11, 3)]
     h1_rows = frozen.filter(pl.col("report_date") == date(2026, 6, 30))
     assert h1_rows["net_profit"].to_list() == [100.0, 101.0]
     # Q3 公告前只看见当时已经公开的 H1。
@@ -1715,8 +1823,11 @@ def test_cross_weekend_disclosure_in_pull_only_snapshots_enters_freeze():
     assert before is not None
     assert before["report_date"].to_list() == [date(2026, 6, 30)]
     assert before["net_profit"].to_list() == [100.0]
-    # 公告日 as-of 起消费 Q3（报告期更新即最新可见版本）。
-    after = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 31))
+    received = provider.get_income_statement(int(_FIN_IID), date(2026, 11, 2))
+    assert received is not None
+    assert received["net_profit"].to_list() == [100.0]
+    # 周一采集的值自上海时间周二可见。
+    after = provider.get_income_statement(int(_FIN_IID), date(2026, 11, 3))
     assert after is not None
     assert after["report_date"].to_list() == [date(2026, 9, 30)]
     assert after["net_profit"].to_list() == [199.0]
@@ -1770,12 +1881,13 @@ def test_dirty_future_report_period_pins_lane_gates(tmp_path):
             operating_profit REAL,
             net_profit REAL,
             eps REAL,
+            observed_at TEXT NOT NULL DEFAULT '',
             PRIMARY KEY (instrument_id, report_date, effective_from)
         )"""
         )
         insert = (
             "INSERT INTO income_statement VALUES "
-            "(?, ?, ?, ?, NULL, ?, NULL, NULL, ?, ?)"
+            "(?, ?, ?, ?, NULL, ?, NULL, NULL, ?, ?, '')"
         )
         pool.get_connection().executemany(
             insert,

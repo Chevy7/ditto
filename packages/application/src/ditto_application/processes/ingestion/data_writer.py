@@ -10,6 +10,7 @@ from typing import ClassVar, Literal, cast
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.config.dataset_checksum import dataset_sort_keys
 from ditto_data.models import Dataset, Source
@@ -1546,7 +1547,6 @@ class IngestionDataWriter:
         # Map dataset enum to the appropriate save method
         save_methods = {
             Dataset.BALANCE_SHEET: self._fundamental_store.save_balance_sheet,
-            Dataset.INCOME_STATEMENT: self._fundamental_store.save_income_statement,
             Dataset.CASH_FLOW: self._fundamental_store.save_cash_flow,
             Dataset.DIVIDEND: self._fundamental_store.save_dividend,
             Dataset.ETF_DIVIDEND: self._fundamental_store.save_dividend,
@@ -1584,6 +1584,12 @@ class IngestionDataWriter:
             ):
                 # 证据 checksum 按落库形状计算——瞬态标记列已在合并中消费。
                 enriched_df = enriched_df.drop(CORRECTION_FLAG_COLUMN)
+        elif dataset_enum is Dataset.INCOME_STATEMENT:
+            records_written = self._fundamental_store.save_income_statement(
+                enriched_df,
+                on_duplicate=on_duplicate,
+                observation_ids=source_observation_ids(),
+            )
         else:
             save_method = save_methods[dataset_enum]
             # 票 local-022：on_duplicate 贯通 SQLite 通路——此前静默丢弃使
