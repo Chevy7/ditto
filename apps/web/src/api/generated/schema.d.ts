@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 49140e3744b5a147f8041a873100c0b4c484f88bae8d934e7272d7dcb55a22b4
+ * Schema SHA-256: 15024da8ef6b847c4f28f76974a26dc6631caef70d2767bf15044b3932e6e6a3
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9257,7 +9257,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "closed" | "ready_by_deadline" | "open_at_check" | "published_after_deadline";
+            status: "closed" | "ready_by_deadline" | "open_at_check" | "published_after_deadline" | "unknown_at_deadline";
         };
         /** @enum {string} */
         CloseMailEvent: "overdue" | "recovered";
@@ -9336,6 +9336,8 @@ export interface components {
             factors_checked_at?: string | null;
             /** Publication Seconds */
             publication_seconds?: number | null;
+            /** Published At */
+            published_at?: string | null;
             /** Reason */
             reason?: string | null;
             /**

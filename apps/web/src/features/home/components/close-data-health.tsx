@@ -36,6 +36,7 @@ const DEADLINE_LABELS = {
 	ready_by_deadline: "按时就绪",
 	open_at_check: "核验时仍有缺口",
 	published_after_deadline: "逾期就绪",
+	unknown_at_deadline: "原截止状态未知",
 };
 
 function formatTime(time: string) {

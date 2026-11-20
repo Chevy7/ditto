@@ -32,6 +32,7 @@ class ClosePublicationReceipt(BaseModel):
     )
     expected_factors: int | None = None
     completed_factors: int | None = None
+    published_at: datetime | None = None
     publication_seconds: float | None = None
     factor_seconds: float | None = None
     factors_checked_at: datetime | None = None
@@ -86,7 +87,11 @@ class CloseDeadlineReceipt(BaseModel):
     scheduled_at: datetime
     checked_at: datetime
     status: Literal[
-        "closed", "ready_by_deadline", "open_at_check", "published_after_deadline"
+        "closed",
+        "ready_by_deadline",
+        "open_at_check",
+        "published_after_deadline",
+        "unknown_at_deadline",
     ]
     publication: ClosePublicationReceipt
     missing: tuple[str, ...]

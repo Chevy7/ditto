@@ -38,7 +38,9 @@ def test_open_cutoff_remains_after_original_day_is_published(
     advance = Mock(return_value="a" * 64)
     monkeypatch.setattr(close_session, "advance_closed_a_share_history", advance)
     monkeypatch.setattr(
-        close_session, "latest_close_release", lambda version: (version, day)
+        close_session,
+        "latest_close_release",
+        lambda version=None: (version or "b" * 64, day),
     )
     finish = Mock(
         side_effect=lambda receipt: receipt.model_copy(

@@ -48,12 +48,17 @@ def test_provider_overlap_and_missing_end_remain_separate():
 
 
 def test_close_log_export_retains_correlation_without_sensitive_extras(tmp_path):
-    from ditto_apps.close_events import install_close_event_log
+    from ditto_apps.close_events import close_event_scope
     from ditto_apps.jobs.close_run_evidence import load_close_events
     from ditto_platform.foundation import logger
 
-    install_close_event_log(tmp_path)
-    with logger.contextualize(entrypoint="cli", ingestion_attempt_id="attempt"):
+    other = tmp_path / "other"
+    with close_event_scope(other):
+        pass
+    with (
+        close_event_scope(tmp_path),
+        logger.contextualize(entrypoint="cli", ingestion_attempt_id="attempt"),
+    ):
         logger.info(
             "Test request",
             event="provider_request_end",

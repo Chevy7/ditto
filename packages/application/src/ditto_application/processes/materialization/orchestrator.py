@@ -23,6 +23,7 @@ from ditto_data.lineage.contracts import (
 )
 from ditto_features.compile_cache import SQLiteCompileCache
 from ditto_features.derived_types import DerivedSpec, MaterializationProfile
+from ditto_features.errors import DerivedIntegrityError
 from ditto_features.expression import CompiledDerivedExpression
 from ditto_features.materialization import (
     DerivedExecutionPlan,
@@ -594,37 +595,48 @@ class DerivedMaterializationOrchestrator:
                 "close materialization requires retained artifact readback"
             )
         source = f"canonical:{data_version_id}"
-        exact = next(
-            (
-                run
-                for run in self._catalog_service.list_successful_runs(
-                    record.derived_id, record.version
-                )
-                if run.source_snapshot_id == source
-                and run.request_start <= trade_date <= run.request_end
-            ),
-            None,
+        matching = tuple(
+            run
+            for run in self._catalog_service.list_successful_runs(
+                record.derived_id, record.version
+            )
+            if run.source_snapshot_id == source
+            and run.request_start <= trade_date <= run.request_end
         )
-        if exact is None:
-            result = self.materialize(
-                DerivedMaterializationRequest(
-                    derived_id=record.derived_id,
-                    version=record.version,
-                    mode=DerivedRunMode.INCREMENTAL,
-                    request_start=trade_date,
-                    request_end=trade_date,
-                    trigger=DerivedRunTrigger.SCHEDULED,
-                    source_snapshot_id=source,
-                )
+        if matching:
+            return any(
+                self._run_has_close_day(reader, record, run.run_id, trade_date)
+                for run in reversed(matching)
             )
-            exact = self._catalog_service.get_run(
-                record.derived_id, record.version, result.run_id
+        result = self.materialize(
+            DerivedMaterializationRequest(
+                derived_id=record.derived_id,
+                version=record.version,
+                mode=DerivedRunMode.INCREMENTAL,
+                request_start=trade_date,
+                request_end=trade_date,
+                trigger=DerivedRunTrigger.SCHEDULED,
+                source_snapshot_id=source,
             )
+        )
+        exact = self._catalog_service.get_run(
+            record.derived_id, record.version, result.run_id
+        )
         if exact is None or exact.source_snapshot_id != source:
             return False
-        retained = reader.read_run_frame(
-            record.derived_id, record.version, exact.run_id
-        )
+        return self._run_has_close_day(reader, record, exact.run_id, trade_date)
+
+    @staticmethod
+    def _run_has_close_day(
+        reader: DerivedArtifactReader,
+        record: DerivedSpecRecord,
+        run_id: str,
+        trade_date: str,
+    ) -> bool:
+        try:
+            retained = reader.read_run_frame(record.derived_id, record.version, run_id)
+        except (DerivedIntegrityError, OSError):
+            return False
         if retained.is_empty():
             return False
         time_key = hydrate_spec(record).effective_time_keys[0]

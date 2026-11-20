@@ -68,7 +68,7 @@ from ditto_data.sources.registry import SourceRegistry
 from ditto_platform.foundation import logger
 from prefect.runtime import flow_run, task_run
 
-from ditto_apps.close_events import install_close_event_log
+from ditto_apps.close_events import close_event_scope
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.bundle import IngestionBundle
 
@@ -165,9 +165,9 @@ def create_ingestion_bundle(
             ingestion_logs=ingestion_log_store,
         )
 
-        install_close_event_log(container.get(DataStoreSettings).data_root / "logs")
         # 创建协调器
         with (
+            close_event_scope(container.get(DataStoreSettings).data_root / "logs"),
             _ingestion_origin(),
             create_coordinator(
                 CoordinatorServices(

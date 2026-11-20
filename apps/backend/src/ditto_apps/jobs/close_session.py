@@ -126,11 +126,12 @@ class CloseSessionEvidence:
                 if report.factor_status == "complete"
                 else report.checked_at
             )
-            status = (
-                "ready_by_deadline"
-                if ready_at <= scheduled
-                else "published_after_deadline"
-            )
+            if ready_at <= scheduled:
+                status = "ready_by_deadline"
+            elif report.published_at is not None and report.published_at > scheduled:
+                status = "published_after_deadline"
+            else:
+                status = "unknown_at_deadline"
         observation = CloseDeadlineReceipt(
             scheduled_at=scheduled,
             checked_at=checked,
@@ -283,6 +284,7 @@ def _advance_session(
     else:
         started = perf_counter()
         try:
+            present = _read_release_reference()
             version = advance_closed_a_share_history(
                 day.isoformat(), collect_missing=False
             )
@@ -295,11 +297,14 @@ def _advance_session(
                 publication_seconds=perf_counter() - started,
             )
         if version is not None:
+            checked = datetime.now(UTC)
+            new_publication = present is None or present.data_version_id != version
             return ClosePublicationReceipt(
                 trade_date=day,
-                checked_at=datetime.now(UTC),
+                checked_at=checked,
                 status="published",
                 data_version_id=version,
+                published_at=checked if new_publication else None,
                 publication_seconds=perf_counter() - started,
             )
         state = "skipped"

@@ -12347,7 +12347,8 @@
               "closed",
               "ready_by_deadline",
               "open_at_check",
-              "published_after_deadline"
+              "published_after_deadline",
+              "unknown_at_deadline"
             ],
             "title": "Status",
             "type": "string"
@@ -12586,6 +12587,18 @@
               }
             ],
             "title": "Publication Seconds"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
           },
           "reason": {
             "anyOf": [

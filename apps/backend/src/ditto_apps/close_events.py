@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING
 
 import orjson
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import get_environment, logger
+
+from ditto_apps.config.runtime import resolve_runtime_paths
 
 if TYPE_CHECKING:
     from loguru import Record
@@ -33,6 +37,8 @@ CLOSE_EVENT_FIELDS = frozenset(
         "entrypoint",
         "ingestion_attempt_id",
         "request_id",
+        "request_start",
+        "request_end",
         "source",
         "endpoint",
         "dataset",
@@ -57,20 +63,40 @@ _installed: set[Path] = set()
 _lock = Lock()
 
 
-def install_close_event_log(log_root: Path) -> None:
-    """Use Loguru's file sink without changing existing logging consumers."""
-    path = log_root / f"close-run-{os.getpid()}.jsonl"
+@contextmanager
+def close_event_scope(log_root: Path) -> Generator[None]:
+    """Route attempt events to the runtime root that owns this ingestion."""
+    path = (log_root / f"close-run-{os.getpid()}.jsonl").resolve()
+    identity = str(path)
     with _lock:
         if path not in _installed:
             logger.add(
-                path, format=_close_record, filter=_is_close_event, rotation="20 MB"
+                path,
+                format=_close_record,
+                filter=lambda record: _is_close_event(record, identity),
+                rotation="20 MB",
             )
             _installed.add(path)
+    with logger.contextualize(close_log_identity=identity):
+        yield
 
 
-def _is_close_event(record: Record) -> bool:
-    event = record["extra"].get("event")
-    return isinstance(event, str) and event in CLOSE_EVENTS
+def log_scheduled_outcome(message: str, **fields: object) -> None:
+    """Record a flow-level outcome after its ingestion task contexts exited."""
+    with close_event_scope(
+        resolve_runtime_paths(get_environment()).state_root / "logs"
+    ):
+        logger.info(message, **fields)
+
+
+def _is_close_event(record: Record, identity: str) -> bool:
+    extra = record["extra"]
+    event = extra.get("event")
+    return (
+        isinstance(event, str)
+        and event in CLOSE_EVENTS
+        and extra.get("close_log_identity") == identity
+    )
 
 
 def _close_record(record: Record) -> str:

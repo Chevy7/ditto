@@ -23,6 +23,7 @@ from ditto_platform.foundation import logger
 from prefect import flow
 from prefect.runtime import flow_run
 
+from ditto_apps.close_events import log_scheduled_outcome
 from ditto_apps.jobs.close_session import (
     close_publication_enabled,
     resume_close_sessions,
@@ -447,7 +448,7 @@ def _record_repair_stage(
 ) -> None:
     counter_key = "retried_count" if stage == "retry" else "repaired_count"
     measured = [value.get(counter_key) for value in results.values()]
-    logger.info(
+    log_scheduled_outcome(
         "Repair stage outcome",
         event="repair_stage_outcome",
         flow_run_id=flow_run.id,

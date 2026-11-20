@@ -39,6 +39,7 @@ from prefect import flow, task
 from prefect.futures import PrefectFuture
 from prefect.runtime import flow_run
 
+from ditto_apps.close_events import log_scheduled_outcome
 from ditto_apps.jobs.close_session import close_publication_enabled, run_close_session
 from ditto_apps.jobs.tasks import (
     create_ingest_task_t0,
@@ -456,7 +457,7 @@ def daily_ingestion_flow(
 
     # 如果非交易日，直接返回
     if not is_trading:
-        return _skipped_ingestion_result(trade_date)
+        return _record_skipped_ingestion(trade_date)
 
     scope = _daily_ingestion_scope(required_datasets)
 
@@ -605,17 +606,7 @@ def _record_close_publication(
     trade_date: str,
     fail_on_business_failure: bool,
 ) -> dict[str, object]:
-    summary = cast(dict[str, object], result["summary"])
-    logger.info(
-        "Daily ingestion business outcome",
-        event="daily_ingestion_outcome",
-        flow_run_id=flow_run.id,
-        trade_date=trade_date,
-        ended_at=datetime.now(UTC).isoformat(),
-        failed_count=summary.get("failed_count"),
-        success_count=summary.get("success_count"),
-        skipped_count=summary.get("skipped_count"),
-    )
+    _log_ingestion_outcome(result, trade_date)
     if (
         source == "tushare"
         and required_datasets is None
@@ -638,4 +629,25 @@ def _record_close_publication(
     _raise_on_business_failure(
         result, fail_on_business_failure=fail_on_business_failure
     )
+    return result
+
+
+def _log_ingestion_outcome(result: dict[str, object], trade_date: str) -> None:
+    summary = cast(dict[str, object], result["summary"])
+    log_scheduled_outcome(
+        "Daily ingestion business outcome",
+        event="daily_ingestion_outcome",
+        outcome="closed" if result.get("skipped") is True else "completed",
+        flow_run_id=flow_run.id,
+        trade_date=trade_date,
+        ended_at=datetime.now(UTC).isoformat(),
+        failed_count=summary.get("failed_count"),
+        success_count=summary.get("success_count"),
+        skipped_count=summary.get("skipped_count"),
+    )
+
+
+def _record_skipped_ingestion(trade_date: str) -> dict[str, object]:
+    result = _skipped_ingestion_result(trade_date)
+    _log_ingestion_outcome(result, trade_date)
     return result

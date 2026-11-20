@@ -2,6 +2,7 @@
 
 from datetime import UTC, date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from ditto_platform.foundation.util.io import atomic_bytes_write
 from ditto_platform.services.notification.channels.email import EmailSender
@@ -57,7 +58,7 @@ def notify_close_session(
         level=NotificationLevel.WARNING
         if event == "overdue"
         else NotificationLevel.INFO,
-        timestamp=now,
+        timestamp=now.astimezone(ZoneInfo("Asia/Shanghai")),
     )
     rendered = templates.render(message, "email")
     path = _path(root, day, event)
