@@ -17,7 +17,7 @@ Flow 功能：
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from itertools import chain
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -40,7 +40,7 @@ from prefect.futures import PrefectFuture
 from prefect.runtime import flow_run
 
 from ditto_apps.close_events import log_scheduled_outcome
-from ditto_apps.jobs.close_session import close_publication_enabled, run_close_session
+from ditto_apps.jobs.close_session import close_publication_enabled
 from ditto_apps.jobs.tasks import (
     create_ingest_task_t0,
     create_ingest_task_t1_adj,
@@ -594,38 +594,13 @@ def daily_ingestion_flow(
 
     # 7. 业务 FAIL 不冒充可用：编排状态与业务结果一致传播（#623）。
     #    全部任务已跑完、汇总已构建留痕后才抛出——不牺牲兄弟数据集。
-    return _record_close_publication(
-        result, source, required_datasets, trade_date, fail_on_business_failure
-    )
+    return _finish_daily_ingestion(result, trade_date, fail_on_business_failure)
 
 
-def _record_close_publication(
-    result: dict[str, object],
-    source: str,
-    required_datasets: tuple[str, ...] | None,
-    trade_date: str,
-    fail_on_business_failure: bool,
+def _finish_daily_ingestion(
+    result: dict[str, object], trade_date: str, fail_on_business_failure: bool
 ) -> dict[str, object]:
     _log_ingestion_outcome(result, trade_date)
-    if (
-        source == "tushare"
-        and required_datasets is None
-        and close_publication_enabled()
-    ):
-        try:
-            receipt = run_close_session(date.fromisoformat(trade_date))
-            result["close_publication"] = receipt.model_dump(mode="json")
-        except Exception as error:
-            logger.error(
-                "Close publication wakeup failed",
-                event="close_publication_wakeup_failed",
-                trade_date=trade_date,
-                error_type=type(error).__name__,
-            )
-            result["close_publication"] = {
-                "status": "blocked",
-                "reason": "WAKEUP_FAILED",
-            }
     _raise_on_business_failure(
         result, fail_on_business_failure=fail_on_business_failure
     )

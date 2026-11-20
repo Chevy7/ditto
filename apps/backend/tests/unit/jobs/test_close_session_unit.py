@@ -66,6 +66,8 @@ def test_open_cutoff_remains_after_original_day_is_published(
         (EodDatasetReadiness("stock_daily", ready=True),),
         (),
     )
+    assert run_close_session(day, scheduled_cutoff=deadline).status == "waiting"
+    advance.assert_not_called()
     published = run_close_session(day)
     assert published.data_version_id == "a" * 64
     assert published.factor_status == "not_configured"
@@ -75,3 +77,21 @@ def test_open_cutoff_remains_after_original_day_is_published(
     (cutoff,) = CloseSessionEvidence(Path(tmp_path)).read_cutoffs(day)
     assert cutoff.status == "open_at_check"
     assert cutoff.missing == ("stock_daily",)
+
+
+def test_overnight_fallback_leaves_active_close_to_its_owner(tmp_path, monkeypatch):
+    day = date(2026, 11, 19)
+    container = Mock()
+    monkeypatch.setattr(close_session, "make_app_container", lambda: container)
+    monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
+    monkeypatch.setattr(close_session, "resolve_previous_close", lambda *args: day)
+    publish = Mock()
+    monkeypatch.setattr(close_session, "run_close_session", publish)
+
+    with close_session.nightly_close_guard(day) as acquired:
+        assert acquired
+        (outcome,) = close_session.resume_close_sessions("2026-11-20", max_attempts=3)
+
+    assert outcome["trade_date"] == day.isoformat()
+    assert outcome["reason"] == "CLOSE_ALREADY_RUNNING"
+    publish.assert_not_called()

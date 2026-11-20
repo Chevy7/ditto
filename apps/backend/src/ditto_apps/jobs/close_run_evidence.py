@@ -30,6 +30,8 @@ from ditto_apps.jobs.close_session import CloseSessionEvidence
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _FLOWS = [
+    "nightly-close",
+    "repair-close-session",
     "daily-ingestion",
     "daily-repair",
     "closed-a-share-history",
@@ -156,6 +158,7 @@ def project_flow_run(
     return {
         "flow_run_id": str(run.id),
         "name": run.name,
+        "parent_task_run_id": run.parent_task_run_id,
         "scheduled": run.auto_scheduled,
         "scheduled_at": run.expected_start_time,
         "started_at": run.start_time,
@@ -243,7 +246,9 @@ def close_run_evidence(
         "as_of": datetime.now(_SHANGHAI),
         "prefect_run_count": len(runs),
         "recorded_schedule_count": sum(run.auto_scheduled for run in runs),
-        "submitted_request_count": sum(not run.auto_scheduled for run in runs),
+        "submitted_request_count": sum(
+            not run.auto_scheduled and run.parent_task_run_id is None for run in runs
+        ),
         "due_unstarted_count": sum(
             run.auto_scheduled
             and run.start_time is None

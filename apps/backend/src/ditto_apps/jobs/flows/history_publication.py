@@ -7,9 +7,15 @@ from ditto_application.processes.ingestion.historical_members import (
 )
 from prefect import flow, task
 
-from ditto_apps.jobs.close_session import run_close_deadline, run_close_session
-from ditto_apps.jobs.flows.daily import resolve_trade_date
+from ditto_apps.jobs.close_session import (
+    close_needs_followup,
+    nightly_close_guard,
+    run_close_deadline,
+    run_close_session,
+)
+from ditto_apps.jobs.flows.daily import daily_ingestion_flow, resolve_trade_date
 from ditto_apps.jobs.flows.materialization import daily_materialization_flow
+from ditto_apps.models.close_session import ClosePublicationReceipt
 from ditto_apps.registry.contexts.ingestion import advance_closed_a_share_history
 
 
@@ -61,3 +67,40 @@ def closed_a_share_history_flow(
 def close_session_deadline_flow(morning: bool = False) -> list[dict[str, object]]:
     """Check the original business day at the scheduled Shanghai deadline."""
     return run_close_deadline(resolve_trade_date(""), morning=morning)
+
+
+@flow(name="repair-close-session", persist_result=True)
+def repair_close_session_flow(trade_date: str) -> dict[str, object]:
+    """Retry today's eligible gaps once and re-evaluate the publication."""
+    return run_close_session(
+        date.fromisoformat(trade_date), repair_attempts=3
+    ).model_dump(mode="json")
+
+
+@flow(name="nightly-close", persist_result=True)
+def nightly_close_flow(trade_date: str = "") -> dict[str, object]:
+    """Run each close stage after its predecessor reaches a terminal state."""
+    trade_date = resolve_trade_date(trade_date)
+    with nightly_close_guard(date.fromisoformat(trade_date)) as acquired:
+        if not acquired:
+            return {
+                "trade_date": trade_date,
+                "status": "waiting",
+                "reason": "CLOSE_ALREADY_RUNNING",
+            }
+        ingestion = daily_ingestion_flow(trade_date, return_state=True)
+        if not (ingestion.is_completed() or ingestion.is_failed()):
+            raise RuntimeError(f"daily ingestion ended in {ingestion.name}")
+        initial = closed_a_share_history_flow(trade_date, evidence_driven=True)
+        publication = (
+            repair_close_session_flow(trade_date)
+            if close_needs_followup(ClosePublicationReceipt.model_validate(initial))
+            else initial
+        )
+    return {
+        "trade_date": trade_date,
+        "status": publication["status"],
+        "ingestion_state": ingestion.name,
+        "initial_publication": initial,
+        "publication": publication,
+    }

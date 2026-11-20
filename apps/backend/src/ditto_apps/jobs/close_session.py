@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime, time
 from pathlib import Path
@@ -55,9 +55,13 @@ class CloseSessionEvidence:
         self.root = root
 
     @contextmanager
-    def lock(self, day: date, *, lane: str = "publish") -> Iterator[None]:
+    def lock(
+        self, day: date, *, lane: str = "publish", timeout: float = 30.0
+    ) -> Iterator[None]:
         """Serialize repeat wakeups and preserve the first completed receipt."""
-        with FileLockManager(self.root / "locks").acquire(f"{day.isoformat()}-{lane}"):
+        with FileLockManager(self.root / "locks").acquire(
+            f"{day.isoformat()}-{lane}", timeout=timeout
+        ):
             yield
 
     def read(self, day: date) -> ClosePublicationReceipt | None:
@@ -86,14 +90,7 @@ class CloseSessionEvidence:
             sorted(
                 item.trade_date
                 for item in receipts
-                if item.trade_date <= through
-                and (
-                    item.status in {"waiting", "blocked"}
-                    or (
-                        item.status == "published"
-                        and item.factor_status in {"waiting", "blocked"}
-                    )
-                )
+                if item.trade_date <= through and close_needs_followup(item)
             )
         )
 
@@ -120,7 +117,7 @@ class CloseSessionEvidence:
         status = "open_at_check"
         if report.status == "skipped":
             status = "closed"
-        elif not _requires_close_notice(report):
+        elif not close_needs_followup(report):
             ready_at = (
                 report.factors_checked_at or report.checked_at
                 if report.factor_status == "complete"
@@ -147,6 +144,23 @@ def close_publication_enabled() -> bool:
     return os.getenv("DITTO_PUBLISH_A_SHARE_HISTORY", "").lower() in {"1", "true"}
 
 
+@contextmanager
+def nightly_close_guard(day: date) -> Iterator[bool]:
+    """Keep the overnight fallback from racing the active close chain for one date."""
+    container = make_app_container()
+    try:
+        store = CloseSessionEvidence(close_operations_root(container))
+    finally:
+        container.close()
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(store.lock(day, lane="nightly", timeout=0))
+        except LockAcquisitionError:
+            yield False
+        else:
+            yield True
+
+
 def run_close_session(
     day: date,
     *,
@@ -158,7 +172,7 @@ def run_close_session(
     try:
         store = CloseSessionEvidence(close_operations_root(container))
         if scheduled_cutoff is not None:
-            _check_close_deadline(container, store, day, scheduled_cutoff)
+            return _check_close_deadline(container, store, day, scheduled_cutoff)
         try:
             with store.lock(day):
                 return _run_locked_close(container, store, day, repair_attempts)
@@ -175,7 +189,7 @@ def run_close_session(
 
 def _check_close_deadline(
     container: Container, store: CloseSessionEvidence, day: date, scheduled: datetime
-) -> None:
+) -> ClosePublicationReceipt:
     with store.lock(day, lane="notice"):
         report = build_eod_readiness_verifier(container).verify(
             trade_date=day, retry=False
@@ -186,7 +200,7 @@ def _check_close_deadline(
             status="skipped" if report.status == "skipped" else "waiting",
         )
         store.record_cutoff(observed, scheduled, report.checked_at, report.missing)
-        if _requires_close_notice(observed):
+        if close_needs_followup(observed):
             _notify(
                 container,
                 store,
@@ -194,6 +208,7 @@ def _check_close_deadline(
                 "overdue",
                 report.missing or (observed.reason or "CANONICAL_PUBLICATION",),
             )
+        return observed
 
 
 def _run_locked_close(
@@ -220,7 +235,7 @@ def _run_locked_close(
         receipt = _finish_factors(receipt)
         store.write(receipt)
 
-    if not _requires_close_notice(receipt):
+    if not close_needs_followup(receipt):
         with store.lock(day, lane="notice"):
             overdue = read_close_mail(store.root, day, "overdue")
             if overdue is not None and overdue.status == "smtp_accepted":
@@ -253,7 +268,8 @@ def _notify(
         )
 
 
-def _requires_close_notice(receipt: ClosePublicationReceipt) -> bool:
+def close_needs_followup(receipt: ClosePublicationReceipt) -> bool:
+    """Return whether the data release or its registered factors remain open."""
     return receipt.status in {"waiting", "blocked"} or (
         receipt.status == "published"
         and receipt.factor_status in {"waiting", "blocked"}
@@ -363,10 +379,21 @@ def resume_close_sessions(
         days = sorted({target, *store.open_days(through=target)})
     finally:
         container.close()
-    return [
-        run_close_session(day, repair_attempts=max_attempts).model_dump(mode="json")
-        for day in days
-    ]
+    outcomes: list[dict[str, object]] = []
+    for day in days:
+        with nightly_close_guard(day) as acquired:
+            receipt = (
+                run_close_session(day, repair_attempts=max_attempts)
+                if acquired
+                else ClosePublicationReceipt(
+                    trade_date=day,
+                    checked_at=datetime.now(UTC),
+                    status="waiting",
+                    reason="CLOSE_ALREADY_RUNNING",
+                )
+            )
+            outcomes.append(receipt.model_dump(mode="json"))
+    return outcomes
 
 
 def run_close_deadline(scheduled_day: str, *, morning: bool) -> list[dict[str, object]]:

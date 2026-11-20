@@ -46,3 +46,7 @@
 - 待取证窗口为 11 月 20 日 21:55、22:10、22:45，11 月 21 日 02:00 和 07:30。两融下一次工作日晨窗为 11 月 23 日 09:15。先前真实收件人已获指定，当前仍缺 SMTP 发件配置和指定收件端读回。自然夜链完成前保持开放。
 
 五个更新部署的进程命令固定在 `ditto.worktrees/local-059` 的虚拟环境。部署切换到其他检出前保留该路径。本机证据在该 worktree 的 `.cache/local-059/runs/`，包括 `production-prefect-before.json`、`production-prefect-after.json`、`production-registration.json`、`production-scheduled-runs.json`、`production-prefect-readback-result.json` 与 `production-home-witness.log`。
+
+## 2026-11-20 显式依赖候选
+
+切换候选见 [local-062](local-062.md#2026-11-20-显式依赖修订)。候选启用前留档部署和在途状态，暂停旧 `daily-ingestion-prod` 与 `closed-a-share-history-prod`，启用 `nightly-close-prod` 的 21:55 计划，并给 02:00 与两次截止检查绑定同一候选代码。沿用主状态根和已完成版本。回退先暂停新父 flow，再恢复切换前部署。正式验收读取 Prefect 子 flow 的终态与时序、首次发布状态、当晚是否定向补偿及其结果，以及独立凌晨 repair 的实际记录。

@@ -571,9 +571,10 @@ class TestFlowDeploymentContracts:
         configs = {
             item.deployment_name: item for item in _get_flow_configs("ingestion")
         }
-        assert configs["closed-a-share-history-prod"].parameters == {
-            "evidence_driven": True
-        }
+        assert configs["nightly-close-prod"].schedule == SCHEDULE_DAILY_INGESTION
+        assert configs["daily-repair-prod"].schedule == SCHEDULE_DAILY_REPAIR
+        assert "daily-ingestion-prod" not in configs
+        assert "closed-a-share-history-prod" not in configs
         for label, morning in (("2245", False), ("0730", True)):
             config = configs[f"close-session-deadline-{label}"]
             assert config.parameters == {"morning": morning}

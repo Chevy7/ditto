@@ -30,7 +30,7 @@ from ditto_apps.jobs.flows import (
 from ditto_apps.jobs.flows.backtest import run_backtest_flow
 from ditto_apps.jobs.flows.history_publication import (
     close_session_deadline_flow,
-    closed_a_share_history_flow,
+    nightly_close_flow,
 )
 from ditto_apps.jobs.flows.repair import (
     fred_published_refresh_flow,
@@ -215,11 +215,16 @@ def _get_flow_configs(
         raise ValueError(f"DEPLOY_SCOPE_INVALID: {scope}; expected one of {valid}")
 
     backfill_start, backfill_end = _get_backfill_date_range()
+    publish_close = _parse_boolean_env("DITTO_PUBLISH_A_SHARE_HISTORY", default=False)
     configs: list[FlowDeploymentConfig] = [
         FlowDeploymentConfig(
-            flow=lambda: _get_flow("daily_ingestion_flow"),
-            deployment_name="daily-ingestion-prod",
-            description="每日增量数据摄取流程 (T0 → T1 → T3)",
+            flow=nightly_close_flow if publish_close else daily_ingestion_flow,
+            deployment_name="nightly-close-prod"
+            if publish_close
+            else "daily-ingestion-prod",
+            description="日更 → 规范发布 → 必要时定向修补"
+            if publish_close
+            else "每日增量数据摄取流程 (T0 → T1 → T3)",
             parameters={},
             tags=["production", "daily", "ingestion"],
             schedule=SCHEDULE_DAILY_INGESTION,
@@ -289,17 +294,7 @@ def _get_flow_configs(
             schedule=Cron("30 7 * * *", timezone="Asia/Shanghai"),
         )
     )
-    if _parse_boolean_env("DITTO_PUBLISH_A_SHARE_HISTORY", default=False):
-        configs.append(
-            FlowDeploymentConfig(
-                flow=closed_a_share_history_flow,
-                deployment_name="closed-a-share-history-prod",
-                description="复查同一主库并续跑就绪的收盘产物",
-                parameters={"evidence_driven": True},
-                tags=["production", "canonical-publication"],
-                schedule=Cron("10 22 * * 1-5", timezone="Asia/Shanghai"),
-            )
-        )
+    if publish_close:
         for label, cron, morning in (
             ("2245", "45 22 * * 1-5", False),
             ("0730", "30 7 * * *", True),
@@ -369,6 +364,8 @@ def deploy_all_flows(
     注意: Prefect 3.x 移除了 Deployment API，改用 flow.deploy()。
 
     警告: prefect.deploy() 只 upsert 本次调用内的部署，不回收既有部署
+    接入 nightly-close-prod 前，须先暂停两个旧入口 daily-ingestion-prod 和
+    closed-a-share-history-prod，避免旧 21:55 日更和 22:10 发布同时运行。
     （correctness #613 F1）——曾以 scope=all 部署过后改用 --only ingestion，
     服务器上的 eod-pipeline-prod 19:45 调度仍会存活并继续触发；下线
     EOD/backtest 部署须显式 `prefect deployment delete`。
