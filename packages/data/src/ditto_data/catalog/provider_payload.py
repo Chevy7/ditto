@@ -26,6 +26,8 @@ __all__ = [
 _IDENTITY_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]*")
 _CHECKSUM_PATTERN = re.compile(r"[0-9a-f]{32}")
 _PAYLOAD_ROOT = PurePosixPath("provider_payloads")
+# #646 added checksum sort keys for these datasets after artifacts were retained.
+_LEGACY_UNSORTED_DATASETS = frozenset({"commodity_daily", "fx_daily"})
 _SCHEMA_COLLISION_MESSAGE = "provider payload checksum collides across schemas: {uri}"
 
 
@@ -165,7 +167,7 @@ class FilesystemProviderPayloadStore:
         """Read an immutable response and verify checksum, rows and schema."""
         path = self._resolve_uri(artifact.uri)
         frame = self._read_parquet(path)
-        self._verify_artifact(artifact, frame)
+        self._verify_artifact(artifact, frame, allow_legacy_order=True)
         fingerprint = path.with_name(f"{path.name}.schema")
         if not fingerprint.exists():
             raise ValueError(
@@ -270,10 +272,18 @@ class FilesystemProviderPayloadStore:
     def _verify_artifact(
         artifact: ProviderPayloadArtifact,
         payload: pl.DataFrame,
+        *,
+        allow_legacy_order: bool = False,
     ) -> None:
         checksum = ChecksumCompute.from_dataframe(
             payload,
             dataset_sort_keys(artifact.dataset_id),
         )
+        if (
+            checksum != artifact.checksum
+            and allow_legacy_order
+            and artifact.dataset_id in _LEGACY_UNSORTED_DATASETS
+        ):
+            checksum = ChecksumCompute.from_dataframe(payload)
         if checksum != artifact.checksum or len(payload) != artifact.row_count:
             raise ValueError("immutable provider payload checksum or row count drifted")

@@ -56,6 +56,49 @@ def test_provider_payload_is_content_addressed_and_future_safe(
     )
 
 
+@pytest.mark.pit
+@pytest.mark.parametrize("dataset_id", ["commodity_daily", "fx_daily"])
+def test_reads_pre_sort_artifacts_without_changing_new_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dataset_id: str
+) -> None:
+    store = FilesystemProviderPayloadStore(tmp_path)
+    frame = pl.DataFrame(
+        {
+            "trade_date": ["2026-10-27", "2026-10-26"],
+            "instrument_id": [1, 1],
+            "close": [12, 10],
+        }
+    )
+    with monkeypatch.context() as old:
+        old.setattr(
+            "ditto_data.catalog.provider_payload.dataset_sort_keys", lambda _: ()
+        )
+        legacy = store.retain_payload(
+            dataset_id=dataset_id, source="tushare", payload=frame
+        )
+
+    assert store.read_payload(legacy).equals(frame)
+    with pytest.raises(ValueError, match="row count drifted"):
+        store.read_payload(replace(legacy, row_count=1))
+
+    current = store.retain_payload(
+        dataset_id=dataset_id, source="tushare", payload=frame
+    )
+    assert current.checksum != legacy.checksum
+    assert current == store.retain_payload(
+        dataset_id=dataset_id, source="tushare", payload=frame.reverse()
+    )
+
+    path = tmp_path / legacy.uri
+    frame.cast({"close": pl.Int32}).write_parquet(path)
+    with pytest.raises(ValueError, match="fingerprint mismatch"):
+        store.read_payload(legacy)
+
+    frame.with_columns((pl.col("close") + 1).alias("close")).write_parquet(path)
+    with pytest.raises(ValueError, match="checksum or row count drifted"):
+        store.read_payload(legacy)
+
+
 @pytest.mark.unit
 @pytest.mark.pit
 def test_provider_payload_rejects_tampered_content(tmp_path: Path) -> None:

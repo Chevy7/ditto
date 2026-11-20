@@ -519,12 +519,16 @@ def test_market_context_source_hashes_multi_snapshot_evidence(tmp_path: Path) ->
                     "source_ticker": [ticker],
                     "event_time": [cutoff - timedelta(hours=1)],
                     "pct_chg": [change],
+                    "trade_date_utc": pl.Series([cutoff]).cast(trade_clock_dtype),
                 }
             ),
             store=store,
             created_at=cutoff - timedelta(minutes=1),
         )
-        for ticker, change in (("000001.SZ", 1.0), ("000002.SZ", -1.0))
+        for ticker, change, trade_clock_dtype in (
+            ("000001.SZ", 1.0, pl.Datetime("us", "UTC")),
+            ("000002.SZ", -1.0, pl.Datetime("ms")),
+        )
     )
     context = _context(cutoff, snapshots)
     source = ProviderPayloadMarketContextSource(

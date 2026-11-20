@@ -133,7 +133,9 @@ def _normalize_payload(
         candidates=("available_at", "knowledge_date"),
         fallback=snapshot.created_at,
     )
-    return payload.with_columns(
+    # MarketContext uses the normalized clocks below. The unused provider
+    # transport timestamp can have different physical types across snapshots.
+    return payload.drop("trade_date_utc", strict=False).with_columns(
         pl.Series("event_time", event_times),
         pl.Series("published_at", published_at),
         pl.Series("available_at", available_at),
