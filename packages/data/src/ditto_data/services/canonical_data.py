@@ -332,25 +332,24 @@ class CanonicalDataService:
                         option=orjson.OPT_SORT_KEYS,
                     )
                 )
-                if (self.root / "catalog.sqlite").exists():
-                    with self._reader() as connection:
-                        existing = connection.execute(
-                            "SELECT id FROM versions WHERE build_fingerprint=?",
-                            (fingerprint,),
-                        ).fetchone()
-                    if existing is not None:
-                        bound = self.bind(
-                            str(existing[0]),
-                            scope_key=inputs.scope_key,
-                            historical_valuation=True,
-                        )
-                        self._register(
-                            bound.version_id,
-                            fingerprint,
-                            inputs.scope_key,
-                            source_versions,
-                        )
-                        return bound.version_id
+                with self._reader() as connection:
+                    existing = connection.execute(
+                        "SELECT id FROM versions WHERE build_fingerprint=?",
+                        (fingerprint,),
+                    ).fetchone()
+                if existing is not None:
+                    bound = self.bind(
+                        str(existing[0]),
+                        scope_key=inputs.scope_key,
+                        historical_valuation=True,
+                    )
+                    self._register(
+                        bound.version_id,
+                        fingerprint,
+                        inputs.scope_key,
+                        source_versions,
+                    )
+                    return bound.version_id
                 manifest = PublicationManifest(
                     build_fingerprint=fingerprint,
                     inputs=inputs,
@@ -361,13 +360,11 @@ class CanonicalDataService:
                 _install(
                     staging, self.root / "versions" / f"{version_id}.json", payload
                 )
-                self._register(
-                    version_id,
-                    fingerprint,
-                    inputs.scope_key,
-                    source_versions,
-                    on_publish=on_publish,
+                registered = self._register(
+                    version_id, fingerprint, inputs.scope_key, source_versions
                 )
+                if registered and on_publish is not None:
+                    on_publish(datetime.now(UTC))
                 return version_id
 
     def _write_dataset(
@@ -512,9 +509,7 @@ class CanonicalDataService:
         fingerprint: str,
         scope_key: str,
         source_versions: set[str],
-        *,
-        on_publish: Callable[[datetime], None] | None = None,
-    ) -> None:
+    ) -> bool:
         connection = sqlite3.connect(self.root / "catalog.sqlite")
         try:
             with connection:
@@ -534,8 +529,7 @@ class CanonicalDataService:
         finally:
             connection.close()
         _sync_directory(self.root)
-        if registered and on_publish is not None:
-            on_publish(datetime.now(UTC))
+        return registered
 
     def assert_usable(self, version_id: str, *other_versions: str) -> None:
         """Qualify related results together against a single SQLite read snapshot."""
