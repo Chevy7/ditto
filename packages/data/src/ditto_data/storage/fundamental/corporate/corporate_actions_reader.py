@@ -33,14 +33,26 @@ class CorporateActionsReader(SqliteTableReader):
         )
         return self.get_range(id_value, start_date, end_date, as_of_date)
 
-    def _finalize(self, df: pl.DataFrame, *, as_of_date: date | None) -> pl.DataFrame:
-        # The source has no stable event ID for revision selection. The SQL
-        # cutoff filters observations, and the read retains all visible lines.
+    def get(self, id_value: int | str, as_of_date: date) -> pl.DataFrame:
+        """Read observations known by the requested cutoff."""
+        return _observations_at(super().get(id_value, as_of_date), as_of_date)
+
+    def get_range(
+        self,
+        id_value: int | str,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        as_of_date: date | None = None,
+    ) -> pl.DataFrame:
+        """Filter a date range by both disclosure and observation availability."""
+        return _observations_at(
+            super().get_range(id_value, start_date, end_date, as_of_date), as_of_date
+        )
+
+    def _finalize(self, df: pl.DataFrame, *, pit: bool) -> pl.DataFrame:
+        # There is no stable source event ID for revision selection.
         if df.is_empty():
             return df
-        if as_of_date is not None:
-            observed = pl.col("source_available_on").cast(pl.Date)
-            df = df.filter(observed.is_null() | (observed <= as_of_date))
         return df.sort(
             "action_date",
             "knowledge_date",
@@ -51,3 +63,11 @@ class CorporateActionsReader(SqliteTableReader):
             "observation_ordinal",
             descending=True,
         ).drop("observation_payload")
+
+
+def _observations_at(df: pl.DataFrame, as_of_date: date | None) -> pl.DataFrame:
+    if df.is_empty() or as_of_date is None:
+        return df
+    observed = pl.col("source_available_on").cast(pl.Date)
+    legacy = pl.col("source_observation_id") == "unattributed"
+    return df.filter((legacy & observed.is_null()) | (observed <= as_of_date))

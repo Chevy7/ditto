@@ -10,10 +10,11 @@ import pytest
 import pytest_mock
 from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.config import DataSourceSettings
+from ditto_data.sources.base import PaginationCorruptionError
 from ditto_data.sources.tushare._announcement_range import fetch_corporate_actions_range
 from ditto_data.sources.tushare.adapters.capital import CapitalTushareAdapter
 from ditto_data.sources.tushare.adapters.fundamental import FundamentalTushareAdapter
-from ditto_data.sources.tushare.client import TushareClient
+from ditto_data.sources.tushare.client import TushareClient, retain_tushare_row_identity
 
 
 class TestCapitalTushareAdapterFetchValuationMetrics:
@@ -939,3 +940,37 @@ def test_corporate_actions_range_preserves_actual_page_and_row(
         ("share_float", 0, 2),
         ("share_float", 2, 1),
     }
+
+
+def test_observation_grain_pagination_rejects_ambiguous_equal_rows(
+    respx_mock, monkeypatch
+):
+    monkeypatch.setattr(
+        "ditto_data.sources.tushare.client.resolve_page_size", lambda _: 501
+    )
+    items = [[f"{index:06d}.SH"] for index in range(501)] + [["000000.SH"]]
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        params = json.loads(request.content)["params"]
+        start = params["offset"]
+        return httpx.Response(
+            200,
+            json={
+                "code": 0,
+                "data": {
+                    "fields": ["ts_code"],
+                    "items": items[start : start + params["limit"]],
+                },
+            },
+        )
+
+    respx_mock.post("https://tushare.test/").mock(side_effect=respond)
+    client = TushareClient(
+        DataSourceSettings(http_base_url="https://tushare.test"),
+        token="fixture-not-a-token",
+    )
+    try:
+        with retain_tushare_row_identity(), pytest.raises(PaginationCorruptionError):
+            client.query("share_float", "ts_code", ann_date="20261119")
+    finally:
+        client.close()

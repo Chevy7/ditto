@@ -509,7 +509,9 @@ CREATE TABLE IF NOT EXISTS corporate_actions (
     effective_to DATE,
     description TEXT,
     source_observation_id TEXT NOT NULL DEFAULT 'unattributed',
-    source_available_on DATE,
+    source_available_on DATE CHECK (
+        source_observation_id = 'unattributed' OR source_available_on IS NOT NULL
+    ),
     observation_payload TEXT NOT NULL DEFAULT '',
     observation_ordinal INTEGER NOT NULL DEFAULT 1 CHECK (observation_ordinal > 0),
     PRIMARY KEY (

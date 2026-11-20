@@ -422,7 +422,9 @@ class TushareClient:
                     page_size=page_size,
                     # 换档几何（第二 attempts）降级为去重合并：边界重叠
                     # （服务端排序不稳定）自愈，零新行回显仍硬拦（#672）。
-                    dedup_merge=page_size != primary_page_size,
+                    # Equal event values across pages cannot prove an overlap.
+                    dedup_merge=page_size != primary_page_size
+                    and not _retain_row_identity.get(),
                     **params,
                 )
             except PaginationCorruptionError:

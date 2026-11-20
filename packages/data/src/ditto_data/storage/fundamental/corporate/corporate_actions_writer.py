@@ -31,6 +31,21 @@ class CorporateActionsWriter(SqliteTableWriter):
             df = df.with_columns(
                 pl.lit(None, dtype=pl.UInt32).alias("observation_ordinal")
             )
+        if "source_available_on" not in df.columns:
+            df = df.with_columns(
+                pl.lit(None, dtype=pl.Date).alias("source_available_on")
+            )
+        captured = (
+            pl.col("source_observation_id").fill_null("unattributed") != "unattributed"
+        )
+        missing_proof = (
+            pl.col("source_available_on").is_null()
+            | pl.col("observation_ordinal").is_null()
+        )
+        if not df.filter(captured & missing_proof).is_empty():
+            raise ValueError(
+                "captured corporate action requires its page row and available date"
+            )
         payload = [
             orjson.dumps(values).decode()
             for values in df.select(
@@ -38,9 +53,6 @@ class CorporateActionsWriter(SqliteTableWriter):
             ).iter_rows()
         ]
         ordinal = pl.col("observation_ordinal")
-        captured = (
-            pl.col("source_observation_id").fill_null("unattributed") != "unattributed"
-        )
         observations = df.with_columns(
             pl.when(captured)
             .then(pl.lit(""))

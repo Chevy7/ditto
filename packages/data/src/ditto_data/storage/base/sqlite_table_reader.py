@@ -50,9 +50,7 @@ class SqliteTableReader:
             params.append(as_of_date)
         params.extend((as_of_date, as_of_date))
         rows = self._client.fetchall(self._sql, params)
-        return self._finalize(
-            pl.DataFrame(rows) if rows else pl.DataFrame(), as_of_date=as_of_date
-        )
+        return self._finalize(pl.DataFrame(rows) if rows else pl.DataFrame(), pit=True)
 
     def get_range(
         self,
@@ -100,10 +98,10 @@ class SqliteTableReader:
         rows = self._client.fetchall(sql, params)
         return self._finalize(
             pl.DataFrame(rows) if rows else pl.DataFrame(),
-            as_of_date=as_of_date,
+            pit=as_of_date is not None,
         )
 
-    def _finalize(self, df: pl.DataFrame, *, as_of_date: date | None) -> pl.DataFrame:
+    def _finalize(self, df: pl.DataFrame, *, pit: bool) -> pl.DataFrame:
         """
         修订收敛 + 输出定序（#628 P4）。
 
@@ -118,7 +116,7 @@ class SqliteTableReader:
         具体日期行先于未定日期行（correctness W1）。
         """
         spec = self._spec
-        if as_of_date is None or df.is_empty():
+        if not pit or df.is_empty():
             return df
         fact_key = spec.fact_key_columns or (
             (spec.id_column, spec.date_column) if spec.date_column is not None else None
