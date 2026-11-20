@@ -262,7 +262,13 @@ def test_close_repair_handles_dividend_when_core_is_ready(monkeypatch, reason):
     )
 
     assert core.status == "ready"
-    assert ingestion.repair_missing_close_inputs(container, core, 3) == ("dividend",)
-    coordinator.ingest_date.assert_called_once_with(
-        "dividend", "2026-11-20", force=True
-    )
+    repaired = ingestion.repair_missing_close_inputs(container, core, 3)
+    verifier.verify.assert_called_once_with(("dividend",), trade_date=day, retry=False)
+    if reason is None:
+        assert repaired == ()
+        coordinator.ingest_date.assert_not_called()
+    else:
+        assert repaired == ("dividend",)
+        coordinator.ingest_date.assert_called_once_with(
+            "dividend", "2026-11-20", force=True
+        )
