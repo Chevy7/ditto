@@ -416,7 +416,9 @@ def observed_snapshot_ids(
             if snapshot.created_at <= knowledge_cutoff
             and (
                 not snapshot.observations
-                or snapshot.observations[0] <= knowledge_cutoff
+                or any(
+                    observed <= knowledge_cutoff for observed in snapshot.observations
+                )
             )
             and snapshot.payload_retained
             and not report_period_gaps_for_snapshot(snapshot.snapshot_id)

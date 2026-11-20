@@ -131,7 +131,9 @@ function AdjustmentDetails({ receipt, first }: { receipt: Adjustment; first: Adj
 					<summary className="cursor-pointer">对账使用的原始前收（{receipt.previousCloses.length}）</summary>
 					<ul>
 						{receipt.previousCloses.map(({ ticker, trade_date, close }) => (
-							<li key={ticker}>{ticker} · {trade_date} · {close}</li>
+							<li key={ticker}>
+								{ticker} · {trade_date} · {close}
+							</li>
 						))}
 					</ul>
 				</details>
@@ -240,13 +242,13 @@ export function CloseDataHealth() {
 								<div className="space-y-1">
 									<p>
 										{publishedReceipt?.data_version_id || hasCurrentRelease ? "发布版本" : "上次可用版本"}{" "}
-									<IdentityText
-										value={releaseId}
-										label={releaseLabel(
-											releaseId,
-											releaseScope ? `数据截至 ${releaseScope.through}` : `业务日 ${data.day}`,
-											releaseTime,
-										)}
+										<IdentityText
+											value={releaseId}
+											label={releaseLabel(
+												releaseId,
+												releaseScope ? `数据截至 ${releaseScope.through}` : `业务日 ${data.day}`,
+												releaseTime,
+											)}
 										/>
 									</p>
 									<p>
@@ -280,7 +282,12 @@ export function CloseDataHealth() {
 										<li key={`${output.derived_id}:${output.version}`}>
 											{output.derived_id} · v{output.version} · 有限值 {output.valid_value_count}/
 											{output.candidate_count ?? "未知"}
-											{output.run_id && <> · <IdentityText value={output.run_id} /></>}
+											{output.run_id && (
+												<>
+													{" "}
+													· <IdentityText value={output.run_id} />
+												</>
+											)}
 										</li>
 									))}
 								</ul>

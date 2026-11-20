@@ -23,6 +23,7 @@ from ditto_data.lineage.contracts import (
 )
 from ditto_features.compile_cache import SQLiteCompileCache
 from ditto_features.derived_types import DerivedSpec, MaterializationProfile
+from ditto_features.errors import DerivedIntegrityError
 from ditto_features.expression import CompiledDerivedExpression
 from ditto_features.materialization import (
     DerivedExecutionPlan,
@@ -150,6 +151,7 @@ class MaterializedDataPersistenceContext:
     source_snapshot_ids: tuple[str, ...]
     loaded: DerivedInput | None = None
     manifest: CompatibilityManifestRecord | None = None
+    requested_day: str | None = None
 
 
 def _make_run_record(
@@ -310,6 +312,14 @@ def _evaluate_window(
     if "__ditto_member" in result.columns:
         return result.filter(pl.col("__ditto_member")).drop("__ditto_member")
     return result
+
+
+def _finite_value_count(frame: pl.DataFrame) -> int:
+    dtype = frame.schema.get("value")
+    if dtype is None or not dtype.is_numeric():
+        return 0
+    finite = frame.select(pl.col("value").cast(pl.Float64).is_finite().sum()).item()
+    return int(finite)
 
 
 class DerivedMaterializationOrchestrator:
@@ -516,6 +526,11 @@ class DerivedMaterializationOrchestrator:
                     source_snapshot_ids=loaded.source_snapshot_ids,
                     loaded=loaded,
                     manifest=manifest,
+                    requested_day=(
+                        request.request_start
+                        if request.request_start == request.request_end
+                        else None
+                    ),
                 )
             )
         except Exception as exc:
@@ -601,17 +616,11 @@ class DerivedMaterializationOrchestrator:
             raise AppProcessError(
                 "close materialization requires retained artifact readback"
             )
-        runs = self._catalog_service.list_successful_runs(
-            record.derived_id, record.version
+        observed = self._retained_close_output(
+            reader, record, trade_date, data_version_id
         )
-        for run in reversed(runs):
-            if not run.request_start <= trade_date <= run.request_end:
-                continue
-            output = self._read_close_output(
-                reader, record, run.run_id, trade_date, data_version_id
-            )
-            if output is not None:
-                return output
+        if observed is not None:
+            return observed
         try:
             result = self.materialize(
                 DerivedMaterializationRequest(
@@ -641,6 +650,32 @@ class DerivedMaterializationOrchestrator:
             reader, record, result.run_id, trade_date, data_version_id
         ) or CloseFactorOutput(record.derived_id, record.version)
 
+    def _retained_close_output(
+        self,
+        reader: DerivedArtifactReader,
+        record: DerivedSpecRecord,
+        trade_date: str,
+        data_version_id: str,
+    ) -> CloseFactorOutput | None:
+        runs = self._catalog_service.list_successful_runs(
+            record.derived_id, record.version
+        )
+        observed: CloseFactorOutput | None = None
+        for run in reversed(runs):
+            if not run.request_start <= trade_date <= run.request_end:
+                continue
+            try:
+                output = self._read_close_output(
+                    reader, record, run.run_id, trade_date, data_version_id
+                )
+            except (DerivedIntegrityError, OSError):
+                continue
+            if output is not None:
+                if output.valid_value_count > 0:
+                    return output
+                observed = observed or output
+        return observed
+
     @staticmethod
     def _read_close_output(
         reader: DerivedArtifactReader,
@@ -661,12 +696,12 @@ class DerivedMaterializationOrchestrator:
         target = retained.filter(
             pl.col(time_key).cast(pl.String).str.slice(0, 10) == trade_date
         )
-        dtype = target.schema["value"]
-        if not dtype.is_numeric() and dtype != pl.Null:
-            raise AppProcessError("close factor output must contain numeric values")
-        count = target.select(pl.col("value").cast(pl.Float64).is_finite().sum()).item()
         return CloseFactorOutput(
-            record.derived_id, record.version, run_id, target.height, int(count)
+            record.derived_id,
+            record.version,
+            run_id,
+            target.height,
+            _finite_value_count(target),
         )
 
     # ------------------------------------------------------------------
@@ -763,16 +798,20 @@ class DerivedMaterializationOrchestrator:
             frame=materialized_frame,
         )
         if not minimal_dq_record.passed:
+            target = (
+                materialized_frame.filter(window == ctx.requested_day)
+                if ctx.requested_day is not None
+                else materialized_frame
+            )
+            finite = _finite_value_count(target)
             raise AppProcessError(
                 "minimal DQ failed, refusing to publish: "
                 + f"derived_id={spec.id} v={spec.version} "
                 + f"failed_checks={minimal_dq_record.payload.get('failed_checks')}",
                 details={
                     "reason": "MATERIALIZATION_DQ_FAILED",
-                    "row_count": minimal_dq_record.payload["row_count"],
-                    "computable_value_count": minimal_dq_record.payload[
-                        "computable_value_count"
-                    ],
+                    "row_count": target.height,
+                    "computable_value_count": finite,
                 },
             )
         self._verify_deterministic_retry(

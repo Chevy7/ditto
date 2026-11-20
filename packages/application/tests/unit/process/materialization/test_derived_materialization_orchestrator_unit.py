@@ -2550,16 +2550,17 @@ def test_extending_qfq_window_reprices_retained_factor_values(sqlite_client, tmp
 
 
 @pytest.mark.parametrize(
-    ("days", "values", "candidates", "valid"),
+    ("days", "values", "candidates", "valid", "newer_zero"),
     [
-        ([10], [1.0], 0, 0),
-        ([10, 11], [1.0, None], 1, 0),
-        ([11, 11], [float("inf"), float("nan")], 2, 0),
-        ([11, 11], [None, 1.0], 2, 1),
+        ([10], [1.0], 0, 0, False),
+        ([10, 11], [1.0, None], 1, 0, False),
+        ([11, 11], [float("inf"), float("nan")], 2, 0, False),
+        ([11, 11], [None, 1.0], 2, 1, False),
+        ([11, 11], [None, 1.0], 2, 1, True),
     ],
 )
 def test_close_counts_exact_day_and_reuses_fixed_success(
-    tmp_path, sqlite_client, days, values, candidates, valid
+    tmp_path, sqlite_client, days, values, candidates, valid, newer_zero
 ):
     spec = replace(_spec(MaterializationProfile.SERIES), universe_id="csi_a_share")
     catalog = _catalog_service(sqlite_client, tmp_path)
@@ -2580,6 +2581,18 @@ def test_close_counts_exact_day_and_reuses_fixed_success(
             "value": values,
         }
     )
+    if newer_zero:
+        newest = MagicMock(
+            run_id="newer-run",
+            request_start=run.request_start,
+            request_end=run.request_end,
+        )
+        records.list_successful_runs.return_value = (run, newest)
+        valid_frame = reader.read_run_frame.return_value
+        empty_target = valid_frame.with_columns(pl.lit(None).alias("value"))
+        reader.read_run_frame.side_effect = lambda _id, _version, run_id: (
+            empty_target if run_id == "newer-run" else valid_frame
+        )
     materializer = DerivedMaterializationOrchestrator(
         orchestrator_module.MaterializationRuntimePorts(
             catalog_service=records,
@@ -2618,17 +2631,24 @@ def test_close_materializes_and_reopens_the_exact_publication(sqlite_client, tmp
     assert published.frame["value"].to_list() == [20.0]
 
 
-def test_close_counts_candidates_when_target_day_fails_quality(sqlite_client, tmp_path):
+@pytest.mark.parametrize("establish_prior", [False, True])
+def test_close_counts_candidates_when_target_day_fails_quality(
+    sqlite_client, tmp_path, establish_prior
+):
     frame = pl.DataFrame(
         {
             "instrument_id": [1, 1],
             "trade_date": [date(2026, 1, 6), date(2026, 1, 7)],
-            "close": [10.0, None],
+            "close": [10.0, float("nan") if establish_prior else None],
         }
     )
     service, _, _, catalog, _, request, _ = _canonical_materializer(
         sqlite_client, tmp_path, "market.close", frame=frame
     )
+    if establish_prior:
+        service.materialize(
+            replace(request, request_start="2026-01-06", request_end="2026-01-06")
+        )
     assert request.source_snapshot_id is not None
     (output,) = service.materialize_close_session(
         trade_date="2026-01-07",
@@ -2637,4 +2657,5 @@ def test_close_counts_candidates_when_target_day_fails_quality(sqlite_client, tm
     )
     assert (output.candidate_count, output.valid_value_count) == (1, 0)
     assert output.run_id is None
-    assert not catalog.list_successful_runs(output.derived_id, output.version)
+    successful = catalog.list_successful_runs(output.derived_id, output.version)
+    assert len(successful) == int(establish_prior)

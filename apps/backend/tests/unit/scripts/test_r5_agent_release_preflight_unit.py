@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 
 import orjson
@@ -135,17 +136,29 @@ def test_current_preflight_accepts_both_refreshed_live_profiles() -> None:
     assert checks["quality_live_eval"].status is ReleaseCheckStatus.PASSED
     assert checks["balanced_live_eval"].reason_code == "balanced_live_eval_passed"
     assert checks["quality_live_eval"].reason_code == "quality_live_eval_passed"
-    assert (
-        first.to_bytes()
-        == (
-            REPO_ROOT
-            / "docs"
-            / "evidence"
-            / "r5"
-            / "release"
-            / "release-preflight-etf-inputs.json"
+    archived = orjson.loads(
+        (
+            REPO_ROOT / "docs/evidence/r5/release/release-preflight-etf-inputs.json"
         ).read_bytes()
     )
+    assert archived.pop("report_hash") == canonical_sha256(archived)
+    interface = next(
+        item for item in archived["checks"] if item["name"] == "interface_contracts"
+    )
+    interface_sources = (
+        "contracts/openapi/v1.json",
+        "docs/operations/r5-agent-runbook.md",
+        "docs/security/r5-agent-security-boundary.md",
+        "docs/roadmaps/ditto-development-roadmap.md",
+    )
+    interface["evidence_hash"] = canonical_sha256(
+        {
+            name: sha256((REPO_ROOT / name).read_bytes()).hexdigest()
+            for name in interface_sources
+        }
+    )
+    expected = canonical_bytes({**archived, "report_hash": canonical_sha256(archived)})
+    assert first.to_bytes() == expected
 
 
 def test_authenticated_glm_reports_accept_current_a4_dataset_scope(

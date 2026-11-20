@@ -908,6 +908,121 @@ def _assert_publication_preflight(builder, canonical, metadata, strategy, versio
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    "defect",
+    ["execution_column", "later_calendar_gap", "no_t_plus_one", "missing_tables"],
+)
+def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        reader = _retain(SQLiteClient(pool), tmp_path, _frames())
+        metadata = make_metadata("stock")
+        metadata.universe.get_constituent_history.return_value = [
+            {
+                "instrument_id": 1000001,
+                "effective_from": "2010-01-01",
+                "effective_to": None,
+            }
+        ]
+        metadata.instrument.get_ticker_aliases.return_value = [
+            ("000001.SZ", 1000001, True)
+        ]
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        PrepareCanonicalHistory(
+            metadata,
+            reader,
+            canonical,
+            DataSourceSettings(),
+            FreezeScratchLayout(tmp_path / "scratch"),
+            ResearchExecutionSettings(
+                code_version="a" * 40, environment_lock_hash="b" * 64
+            ),
+        ).run(
+            HistoryPreparationRequest(
+                "cn_stock", "stock", "2014-09-01", "2014-10-24", "2014-10-13"
+            )
+        )
+        bound = canonical.bind(scope_key="cn_stock")
+        changed = {}
+        for name, definition in bound.manifest.datasets.items():
+            frame = canonical.read(bound, name)
+            if defect == "execution_column" and name == "stock_execution":
+                frame = frame.drop("limit_up")
+            if name == "calendar":
+                frame = _preflight_calendar_fixture(frame, defect)
+            changed[name] = CanonicalDataset(
+                frame,
+                definition.date_column,
+                definition.key_columns,
+                definition.time_semantics,
+            )
+        version_id = canonical.publish(changed, bound.manifest.inputs)
+        spec = replace(
+            runtime_support._make_strategy_spec(
+                asset_class="stock", template="stock_selection", universe="cn_stock"
+            ),
+            benchmark=None,
+            required_datasets=(
+                ("balance_sheet", "income_statement")
+                if defect == "missing_tables"
+                else ("stock_daily",)
+            ),
+        )
+        builder = MagicMock()
+        builder.build_published_runtime.return_value = replace(
+            runtime_support._make_published_strategy_runtime(spec, version=1),
+            compiled_expressions=FactorBridge().compile_and_validate(
+                expressions=("close",), weights=(1.0,)
+            ),
+        )
+        preflight = BacktestHistoricalCoverageQuery(
+            BacktestRuntimeBuilder(
+                strategy_runtime_builder=builder,
+                metadata_service=metadata,
+                canonical_data=canonical,
+            ).qualify_publication,
+        )
+        coverage = preflight.read(
+            BacktestPublicationRequest(
+                spec.strategy_id,
+                1,
+                version_id,
+                date(2014, 10, 13),
+                date(2014, 10, 17),
+            )
+        )
+        if defect == "execution_column":
+            assert not coverage.eligible
+            assert "published execution lacks ['limit_up']" in (coverage.reason or "")
+        elif defect == "no_t_plus_one":
+            assert not coverage.eligible
+            assert "missing next trading session for T+1" in (coverage.reason or "")
+        elif defect == "missing_tables":
+            assert not coverage.eligible
+            assert coverage.missing_datasets == ("balance_sheet", "income_statement")
+            assert "规范数据缺少必需数据表" in (coverage.reason or "")
+        else:
+            assert coverage.eligible, coverage.reason
+    finally:
+        pool.close()
+
+
+def _preflight_calendar_fixture(frame: pl.DataFrame, defect: str) -> pl.DataFrame:
+    if defect == "later_calendar_gap":
+        return frame.filter(pl.col("trade_date") != date(2014, 11, 20))
+    if defect == "missing_tables":
+        return frame.filter(pl.col("trade_date") != date(2014, 11, 14))
+    if defect == "no_t_plus_one":
+        return frame.with_columns(
+            pl.when(pl.col("trade_date") > date(2014, 10, 17))
+            .then(0)
+            .otherwise(pl.col("is_open"))
+            .alias("is_open")
+        )
+    return frame
+
+
+@pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize(
     ("historical", "benchmark", "revoke"),

@@ -839,14 +839,17 @@ class CanonicalDataService:
         bound: BoundPublication,
         dataset: str,
         query: CanonicalRead = CanonicalRead(),
-    ) -> None:
-        """Verify the required persisted partitions without materializing their rows."""
+    ) -> pl.Schema:
+        """Verify persisted partitions and return their schema without loading rows."""
         definition = self._read_definition(bound, dataset, query)
-        for _ in self._verified_partitions(
+        partitions = self._verified_partitions(
             bound.manifest.inputs, dataset, definition, query
-        ):
+        )
+        schema = next(partitions).collect_schema()
+        for _ in partitions:
             pass
         self.assert_usable(bound.version_id)
+        return schema
 
     def scan_verified(
         self, bound: BoundPublication, dataset: str, query: CanonicalRead

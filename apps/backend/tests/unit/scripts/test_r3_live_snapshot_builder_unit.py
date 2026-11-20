@@ -985,6 +985,7 @@ def test_observed_source_snapshots_use_only_completed_history() -> None:
             payload_retained=True,
             payload_uri=f"artifact://{snapshot_id}",
             created_at=datetime(2026, 8, 1, tzinfo=UTC),
+            observations=(datetime(2026, 8, 1, tzinfo=UTC),),
         )
         for dataset_id, values in completed_ids.items()
         for snapshot_id in values
@@ -999,6 +1000,7 @@ def test_observed_source_snapshots_use_only_completed_history() -> None:
         payload_retained=True,
         payload_uri="artifact://etf-daily-old",
         created_at=datetime(2026, 8, 1, tzinfo=UTC),
+        observations=(datetime(2026, 8, 1, tzinfo=UTC),),
     )
     snapshots = (*current.values(), incomplete)
 
@@ -1028,6 +1030,7 @@ def test_observed_source_snapshots_use_only_completed_history() -> None:
                     chunk_id=f"chunk-{item.snapshot_id}",
                     payload_id=f"payload:{item.checksum}:synthetic:{item.snapshot_id}",
                     complete_evidence_id=item.snapshot_id,
+                    updated_at=item.created_at,
                 )
                 for item in current.values()
                 if item.dataset_id == dataset_id

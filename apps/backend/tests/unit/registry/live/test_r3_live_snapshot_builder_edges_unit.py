@@ -45,6 +45,7 @@ def _snapshot(
         payload_retained=retained,
         payload_uri=payload_uri,
         created_at=created_at,
+        observations=(created_at,),
     )
 
 

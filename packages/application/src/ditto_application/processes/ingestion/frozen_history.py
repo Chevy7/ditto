@@ -1332,7 +1332,9 @@ class FrozenHistoryProvider:
             raise AppBuilderError("canonical scope is not bound")
         service, bound = self._publication
         for dataset, query in self._published_reads(request, requested):
-            service.verify_readable(bound, dataset, query)
+            schema = service.verify_readable(bound, dataset, query)
+            if dataset == f"{request.asset_class}_execution":
+                self._validate_execution_schema(schema)
         if request.asset_class == "etf":
             service.verify_readable(bound, "etf_reference")
 
@@ -1388,11 +1390,13 @@ class FrozenHistoryProvider:
             except ValueError as exc:
                 raise AppBuilderError(str(exc)) from exc
 
-        self._apply_ordinary_precision(request)
         execution = self._frames[f"{request.asset_class}_execution"]
-        missing = {"limit_up", "limit_down", "is_suspended"} - set(
-            execution.collect_schema().names()
-        )
+        self._validate_execution_schema(execution.collect_schema())
+        self._apply_ordinary_precision(request)
+
+    @staticmethod
+    def _validate_execution_schema(schema: pl.Schema) -> None:
+        missing = {"limit_up", "limit_down", "is_suspended"}.difference(schema)
         if missing:
             raise AppBuilderError(
                 f"published execution lacks {sorted(missing)}; prepare data first"

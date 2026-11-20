@@ -469,7 +469,7 @@ class AppProcessProvider(Provider):
         artifact_writer: ArtifactPersistenceService,
         derived_input_provider: RuntimeDerivedInputProvider,
         lineage_recorder: DataLineageRecorder,
-        settings: DataStoreSettings,
+        artifact_reader: DerivedArtifactReader,
         implementation: ResearchExecutionSettings,
     ) -> MaterializationRuntimePorts:
         """组装衍生物化编排器运行时 ports."""
@@ -478,10 +478,7 @@ class AppProcessProvider(Provider):
             compile_cache_service=compile_cache_service,
             artifact_writer=artifact_writer,
             input_provider=derived_input_provider,
-            artifact_reader=DerivedArtifactReader(
-                catalog_service=derived_catalog_service,
-                artifact_root=Path(settings.data_root),
-            ),
+            artifact_reader=artifact_reader,
             lineage_recorder=lineage_recorder,
             implementation=implementation,
         )

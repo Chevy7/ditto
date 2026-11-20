@@ -11,6 +11,9 @@ import polars as pl
 import pytest
 from dishka import Provider, Scope, make_container, provide
 from ditto_application.commands.research_dataset_export import ResearchDatasetExport
+from ditto_application.processes.materialization.orchestrator import (
+    DerivedMaterializationOrchestrator,
+)
 from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
 from ditto_application.queries.research import ResearchDatasetQuery
 from ditto_apps.jobs.flows.materialization import daily_materialization_flow
@@ -68,10 +71,6 @@ def _make_test_container():
 
 @contextmanager
 def _materialization_bundle_context():
-    from ditto_application.processes.materialization.orchestrator import (
-        DerivedMaterializationOrchestrator,
-    )
-
     container = _make_test_container()
     try:
         yield MaterializationBundle(
@@ -165,6 +164,7 @@ def _seed_series_spec(
         role=DerivedRole.FACTOR,
         materialization_profile=MaterializationProfile.SERIES,
         expression=expression,
+        universe_id="equities",
     )
     catalog_service.save_spec(
         DerivedSpecRecord(
@@ -274,6 +274,11 @@ class TestDerivedMaterializationQueryRepairIntegration:
                 )
             )
             latest_run = catalog_service.get_latest_run("factor.alpha_repair", 3)
+            (close_output,) = verify_container.get(
+                DerivedMaterializationOrchestrator
+            ).materialize_close_session(
+                trade_date="2026-03-11", data_version_id=corrected, scope_key="equities"
+            )
             verify_container.get(CanonicalDataService).revoke(
                 corrected, "input withdrawn"
             )
@@ -298,5 +303,9 @@ class TestDerivedMaterializationQueryRepairIntegration:
         assert rerun_result["summary"]["materialized_count"] == 1
         assert after_frame["value"].to_list() == [42.0]
         assert latest_run is not None
-        assert latest_run.trigger == "scheduled"
-        assert latest_run.status == "SUCCESS"
+        assert (
+            close_output.run_id,
+            close_output.candidate_count,
+            close_output.valid_value_count,
+        ) == (latest_run.run_id, 1, 1)
+        assert (latest_run.trigger, latest_run.status) == ("scheduled", "SUCCESS")

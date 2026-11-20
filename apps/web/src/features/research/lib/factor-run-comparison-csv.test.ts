@@ -1,5 +1,9 @@
 import type { components } from "@/api/generated/schema";
-import { type FactorEvaluationRunDetail, type FactorEvaluationRunSummary, toFactorEvaluationRunDetail } from "../api/factor-evaluation-runs";
+import {
+	type FactorEvaluationRunDetail,
+	type FactorEvaluationRunSummary,
+	toFactorEvaluationRunDetail,
+} from "../api/factor-evaluation-runs";
 import { partitionRunsByComparability } from "./factor-run-comparability";
 import { factorRunMetricsRow, toFactorRunComparisonCsv, toFactorRunSeriesCsv } from "./factor-run-comparison-csv";
 
@@ -150,14 +154,14 @@ describe("factor run comparison csv", () => {
 	});
 });
 
-
 it("retains the full source manifest once in a full-window series CSV", () => {
 	const count = 3122;
 	const dates = Array.from({ length: count }, (_, index) =>
 		new Date(Date.UTC(2013, 0, index + 1)).toISOString().slice(0, 10),
 	);
-	const sourceObservations = Array.from({ length: 7620 }, (_, index) =>
-		`snapshot:tushare:stock_daily:sha256:${String(index).padStart(64, "0")}`,
+	const sourceObservations = Array.from(
+		{ length: 7620 },
+		(_, index) => `snapshot:tushare:stock_daily:sha256:${String(index).padStart(64, "0")}`,
 	);
 	const dto = detail(0.1, count);
 	const run = toFactorEvaluationRunDetail(dto);

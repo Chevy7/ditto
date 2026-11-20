@@ -164,6 +164,7 @@ __all__ = [
 # ---------------------------------------------------------------------------
 
 
+_BACKTEST_CALENDAR_BUFFER = timedelta(days=31)
 _PARTICIPATION_BATCH_CELLS = 400_000
 _PARTICIPATION_EVIDENCE_COLUMNS = (
     "instrument_id",
@@ -649,7 +650,7 @@ def _settlement_calendar(
     provider: DataProvider, config: BacktestCatalogRequestConfig
 ) -> tuple[str, ...]:
     """Require a real next session, including for last-day T+1 purchases."""
-    end = (date.fromisoformat(config.end_date) + timedelta(days=31)).isoformat()
+    end = (date.fromisoformat(config.end_date) + _BACKTEST_CALENDAR_BUFFER).isoformat()
     days = tuple(
         sorted(
             str(day)
@@ -799,19 +800,25 @@ class BacktestRuntimeBuilder:
         )
         # Report all absent tables, even when the selected date also needs correction.
         missing = history.missing_published_datasets(sample)
+        if missing:
+            coverage = replace(
+                coverage,
+                missing_datasets=missing,
+                reason="规范数据缺少必需数据表: " + ", ".join(missing),
+            )
         try:
             if "calendar" not in missing:
                 warmup = max(_compute_max_lookback(runtime.compiled_expressions), 5)
                 first, end = self._effective_history_dates(
-                    bound, scope, warmup=warmup, lag=DEFAULT_KNOWLEDGE_LAG_DAYS
+                    bound,
+                    scope,
+                    warmup=warmup,
+                    lag=DEFAULT_KNOWLEDGE_LAG_DAYS,
+                    requested_end=request.end_date,
                 )
                 coverage = replace(coverage, start_date=first, end_date=end)
             if missing:
-                return replace(
-                    coverage,
-                    missing_datasets=missing,
-                    reason="规范数据缺少必需数据表: " + ", ".join(missing),
-                )
+                return coverage
             assert_strategy_runtime_data_allowed(
                 runtime.spec,
                 allow_experimental_data=request.allow_experimental_data,
@@ -849,11 +856,14 @@ class BacktestRuntimeBuilder:
                 benchmark_ticker=benchmark_ticker,
                 history=history,
             )
+            _settlement_calendar(history, config)
             requested = history.validate_published_request(history_request)
             history.verify_published_readability(history_request, requested)
         except (AppError, ValueError, OSError, pl.exceptions.PolarsError) as exc:
             return replace(
-                coverage, reason=str(exc) + " 请调整日期或选择具备所需证据的发布。"
+                coverage,
+                reason=coverage.reason
+                or str(exc) + " 请调整日期或选择具备所需证据的发布。",
             )
         finally:
             history.release()
@@ -866,19 +876,23 @@ class BacktestRuntimeBuilder:
         *,
         warmup: int,
         lag: int,
+        requested_end: date | None,
     ) -> tuple[date | None, date]:
         calendar = self._canonical_service().read(
             bound, "calendar", CanonicalRead(columns=("trade_date", "is_open"))
         )
         calendar_start = date.fromisoformat(str(calendar["trade_date"].min()))
         calendar_end = date.fromisoformat(str(calendar["trade_date"].max()))
-        through = min(scope.end, calendar_end - timedelta(days=31))
+        through = min(scope.end, calendar_end - _BACKTEST_CALENDAR_BUFFER)
         if through < max(scope.start, scope.execution_start, calendar_start):
             return None, through
+        # Later calendar gaps cannot affect a dated window's warmup or T+1.
+        required_through = min(through, requested_end or through)
+        check_end = max(calendar_start, required_through + _BACKTEST_CALENDAR_BUFFER)
         days = [
             date.fromisoformat(day)
             for day in open_trading_schedule(
-                calendar, calendar_start.isoformat(), calendar_end.isoformat()
+                calendar, calendar_start.isoformat(), check_end.isoformat()
             )["trade_date"].to_list()
         ]
         for day in days:
@@ -1282,7 +1296,7 @@ class BacktestRuntimeBuilder:
         history: FrozenHistoryProvider,
     ) -> HistoryFreezeRequest:
         calendar_end = (
-            date.fromisoformat(config.end_date) + timedelta(days=31)
+            date.fromisoformat(config.end_date) + _BACKTEST_CALENDAR_BUFFER
         ).isoformat()
         data_start = _data_window_start(
             history.prepare_calendar(

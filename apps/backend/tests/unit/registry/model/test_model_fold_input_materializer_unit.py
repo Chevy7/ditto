@@ -600,6 +600,7 @@ class _SnapshotBook:
                 payload_retained=True,
                 payload_uri=f"artifact://{dataset_id}",
                 created_at=datetime(2026, 10, 1, tzinfo=UTC),
+                observations=(datetime(2026, 10, 1, tzinfo=UTC),),
             )
             for dataset_id in ("adj_factor", "calendar", "stock_daily", "stock_limit")
             if dataset_id != omit
@@ -634,6 +635,7 @@ class _SnapshotBook:
             chunk_id=f"chunk-{item.snapshot_id}",
             payload_id=f"payload:{item.checksum}:synthetic:{item.snapshot_id}",
             complete_evidence_id=item.snapshot_id,
+            updated_at=item.created_at,
         )
 
 

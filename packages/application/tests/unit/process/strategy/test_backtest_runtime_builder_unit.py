@@ -144,9 +144,8 @@ class TestBacktestRuntimeBuilder:
             metadata_service=metadata,
             data_provider=provider,
         )
-        with pytest.raises(
-            (ValueError, AppBuilderError), match=r"missing|incomplete|exit"
-        ):
+        expected = "index_daily" if gap == "benchmark" else r"missing|incomplete|exit"
+        with pytest.raises((ValueError, AppBuilderError), match=expected):
             builder.build_published_runtime(
                 config=BacktestCatalogRequestConfig(
                     strategy_id=spec.strategy_id,
