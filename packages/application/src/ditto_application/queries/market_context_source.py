@@ -42,9 +42,7 @@ _RETURN_WINDOW_OBSERVATIONS = 21
 _PAIR_SIZE = 2
 
 
-def _parse_datetime(value: object, *, fallback: datetime) -> datetime:
-    if value is None:
-        return fallback
+def _parse_datetime(value: object) -> datetime:
     if isinstance(value, datetime):
         parsed = value
     elif isinstance(value, date):
@@ -62,21 +60,42 @@ def _parse_datetime(value: object, *, fallback: datetime) -> datetime:
     return parsed.astimezone(UTC)
 
 
-def _datetime_values(
+def _datetime_column(
     frame: pl.DataFrame,
+    name: str,
     *,
     candidates: tuple[str, ...],
     fallback: datetime | None,
-) -> list[datetime]:
-    column = next((name for name in candidates if name in frame.columns), None)
+) -> pl.Expr | pl.Series:
+    column = next((item for item in candidates if item in frame.columns), None)
     if column is None:
         if fallback is None:
             raise AppQueryError(
                 f"provider payload lacks PIT time column {candidates!r}"
             )
-        return [fallback] * len(frame)
-    default = fallback or datetime.min.replace(tzinfo=_SHANGHAI)
-    return [_parse_datetime(value, fallback=default) for value in frame[column]]
+        return pl.lit(fallback.astimezone(UTC)).alias(name)
+    has_nulls = frame[column].has_nulls()
+    if fallback is None and has_nulls:
+        raise AppQueryError("provider payload PIT time columns must be comparable")
+    if frame.schema[column] == pl.Date:
+        # Daily provider dates use 16:00 Shanghai. Keep the common typed
+        # payload path in Polars after validating the event-time column.
+        values = (
+            (pl.col(column).cast(pl.Datetime("us")) + pl.duration(hours=16))
+            .dt.replace_time_zone(_SHANGHAI.key)
+            .dt.convert_time_zone("UTC")
+        )
+        if has_nulls and fallback is not None:
+            values = values.fill_null(fallback.astimezone(UTC))
+        return values.alias(name)
+    return pl.Series(
+        name,
+        [
+            _parse_datetime(value) if value is not None else fallback
+            for value in frame[column]
+        ],
+        dtype=pl.Datetime("us", "UTC"),
+    )
 
 
 def _validate_bound_column(
@@ -106,8 +125,9 @@ def _normalize_payload(
         column="dataset_version",
         expected=snapshot.schema_version,
     )
-    event_times = _datetime_values(
+    event_times = _datetime_column(
         payload,
+        "event_time",
         candidates=(
             "event_time",
             "trade_date",
@@ -118,8 +138,9 @@ def _normalize_payload(
         ),
         fallback=None,
     )
-    published_at = _datetime_values(
+    published_at = _datetime_column(
         payload,
+        "published_at",
         candidates=(
             "published_at",
             "publication_date",
@@ -128,17 +149,20 @@ def _normalize_payload(
         ),
         fallback=snapshot.created_at,
     )
-    available_at = _datetime_values(
+    available_at = _datetime_column(
         payload,
+        "available_at",
         candidates=("available_at", "knowledge_date"),
         fallback=snapshot.created_at,
     )
     # MarketContext uses the normalized clocks below. The unused provider
     # transport timestamp can have different physical types across snapshots.
-    return payload.drop("trade_date_utc", strict=False).with_columns(
-        pl.Series("event_time", event_times),
-        pl.Series("published_at", published_at),
-        pl.Series("available_at", available_at),
+    if "trade_date_utc" in payload.columns:
+        payload = payload.drop("trade_date_utc")
+    return payload.with_columns(
+        event_times,
+        published_at,
+        available_at,
         pl.lit(snapshot.snapshot_id).alias("source_snapshot_id"),
         pl.lit(snapshot.schema_version).alias("dataset_version"),
     )

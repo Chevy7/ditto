@@ -458,7 +458,12 @@ class SQLiteProviderSnapshotStore:
         )
         rows = self._client.fetchall(
             """
-            SELECT * FROM provider_snapshots
+            SELECT provider_snapshots.*, (
+                SELECT json_group_array(events.observed_at)
+                FROM provider_snapshot_observation_events AS events
+                WHERE events.snapshot_id = provider_snapshots.snapshot_id
+            ) AS observed_times
+            FROM provider_snapshots
             WHERE (? IS NULL OR dataset_id = ?)
               AND (? IS NULL OR source = ?)
               AND (
@@ -482,12 +487,22 @@ class SQLiteProviderSnapshotStore:
                 canonical_partition_keys,
             ],
         )
-        return tuple(_snapshot_from_row(row, self._client) for row in rows)
+        return tuple(_snapshot_from_row(row) for row in rows)
 
 
 def _snapshot_from_row(
     row: dict[str, Any], client: SQLiteClient | None = None
 ) -> ProviderSnapshot:
+    observed_times = (
+        orjson.loads(row.get("observed_times", "[]"))
+        if client is None
+        else [
+            event["observed_at"]
+            for event in client.fetchall(
+                _SELECT_OBSERVATION_EVENTS, [str(row["snapshot_id"])]
+            )
+        ]
+    )
     return ProviderSnapshot(
         snapshot_id=str(row["snapshot_id"]),
         dataset_id=str(row["dataset_id"]),
@@ -516,15 +531,7 @@ def _snapshot_from_row(
             if row.get("schema_fingerprint") is not None
             else None
         ),
-        observations=()
-        if client is None
-        else tuple(
-            sorted(
-                datetime.fromisoformat(str(event["observed_at"]))
-                for event in client.fetchall(
-                    _SELECT_OBSERVATION_EVENTS,
-                    [str(row["snapshot_id"])],
-                )
-            )
+        observations=tuple(
+            sorted(datetime.fromisoformat(moment) for moment in observed_times)
         ),
     )

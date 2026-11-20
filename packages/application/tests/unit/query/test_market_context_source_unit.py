@@ -174,20 +174,24 @@ def test_market_context_source_excludes_future_rows_and_computes_core_facts(
 
 @pytest.mark.unit
 @pytest.mark.pit
+@pytest.mark.parametrize("native_dates", [False, True])
 def test_market_context_source_normalizes_provider_dates_before_utc_cutoff(
     tmp_path: Path,
+    native_dates: bool,
 ) -> None:
-    """Provider-local date strings must compare by instant against UTC cutoffs."""
+    """Provider-local dates use the same instant and hide later knowledge."""
     cutoff = datetime(2026, 8, 31, 12, 0, tzinfo=UTC)
     stock = pl.DataFrame(
         {
-            "source_ticker": ["000001.SZ", "000002.SZ"],
-            "trade_date": ["2026-08-31", "2026-08-31"],
-            "knowledge_date": ["2026-08-31", "2026-08-31"],
-            "pct_chg": [1.0, -0.5],
-            "close": [10.0, 20.0],
+            "source_ticker": ["000001.SZ", "000002.SZ", "000003.SZ"],
+            "trade_date": ["2026-08-31"] * 3,
+            "knowledge_date": ["2026-08-31", None, "2026-09-01"],
+            "pct_chg": [1.0, -0.5, 1.0],
+            "close": [10.0, 20.0, 30.0],
         }
     )
+    if native_dates:
+        stock = stock.with_columns(pl.col("trade_date", "knowledge_date").str.to_date())
     store = FilesystemProviderPayloadStore(tmp_path)
     snapshot = _snapshot(
         dataset_id="stock_daily",
