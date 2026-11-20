@@ -30,42 +30,50 @@ from ditto_platform.foundation import SQLiteClient, SQLitePool
         ("2026-11-20", "tushare", True, True, False, 0, "PAYLOAD_UNAVAILABLE"),
         ("2026-11-20", "tushare", True, True, True, 1, "AFTER_CUTOFF"),
         ("2026-11-20", "tushare", True, True, True, -1, None),
+        (None, "tushare", True, True, True, 0, None),
+        (None, "tushare", True, True, False, 0, "PAYLOAD_UNAVAILABLE"),
+        (None, "tushare", True, False, True, 0, "COMPLETE_MISSING"),
+        (None, "tushare", True, True, True, 1, "AFTER_CUTOFF"),
     ],
 )
-def test_wide_request_only_attests_actual_target_rows(
+def test_session_requires_qualified_retained_provider_evidence(
     tmp_path, row_day, source, dq, complete, retained, delay, reason
 ):
     cutoff = datetime(2026, 11, 20, 22, 45, tzinfo=ZoneInfo("Asia/Shanghai"))
     observed = cutoff + timedelta(seconds=delay)
-    dataset = "stock_daily"
+    dataset = "dividend" if row_day is None else "stock_daily"
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     client = SQLiteClient(pool)
     snapshots = SQLiteProviderSnapshotStore(client, now=lambda: observed)
     lifecycle = SQLitePartitionLifecycleStore(client)
     payloads = FilesystemProviderPayloadStore(tmp_path)
-    payload = payloads.retain_payload(
-        dataset_id=dataset,
-        source=source,
-        payload=pl.DataFrame(
+    frame = (
+        pl.DataFrame(schema={"knowledge_date": pl.Date, "source_ticker": pl.String})
+        if row_day is None
+        else pl.DataFrame(
             {"trade_date": [row_day], "source_ticker": ["600000.SH"], "close": [50.0]}
-        ),
+        )
     )
+    payload = payloads.retain_payload(dataset_id=dataset, source=source, payload=frame)
     snapshot = ProviderSnapshot.create(
         ProviderSnapshotDraft(
             dataset_id=dataset,
             source=source,
-            request_start="2026-11-18",
-            request_end="2026-11-21",
-            schema_version="v1",
+            request_start="2026-11-20" if row_day is None else "2026-11-18",
+            request_end="2026-11-20" if row_day is None else "2026-11-21",
+            schema_version="fundamental.dividend.v5" if row_day is None else "v1",
             checksum=payload.checksum,
             canonical_asset=DataAssetRef(dataset, "market"),
             request_parameters_hash="recorded",
             response_metadata=(
-                (("canonical_checksum", "canonical"), ("canonical_row_count", "1"))
+                (
+                    ("canonical_checksum", "canonical"),
+                    ("canonical_row_count", str(frame.height)),
+                )
                 if dq
                 else ()
             ),
-            row_count=1,
+            row_count=frame.height,
             payload_uri=payload.uri if retained else None,
             payload_retained=retained,
             created_at=observed,
@@ -118,7 +126,7 @@ def test_wide_request_only_attests_actual_target_rows(
         assert report.missing == (() if reason is None else (dataset,))
         if reason is None:
             assert (item.valid_rows, item.snapshot_id, item.completed_at) == (
-                1,
+                frame.height,
                 snapshot.snapshot_id,
                 observed,
             )

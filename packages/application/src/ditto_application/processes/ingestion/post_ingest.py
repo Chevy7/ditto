@@ -73,13 +73,13 @@ from ditto_application.processes.ingestion.ports import QualityCheckerProtocol
 from ditto_application.processes.ingestion.quality_gate import run_write_quality_gate
 from ditto_application.processes.ingestion.result_handler import IngestionResultHandler
 from ditto_application.processes.ingestion.sparse_pit import (
+    ANNOUNCEMENT_PAYLOAD_DATASETS,
     is_sparse_pit_dataset,
     resolve_sparse_asof_snapshot,
     validate_sparse_pit_cutoff,
 )
 
 __all__ = [
-    "ANNOUNCEMENT_PAYLOAD_DATASETS",
     "CHUNK_DAY_FETCH_FAILED",
     "CatalogWriteContext",
     "DataWriteContext",
@@ -98,12 +98,6 @@ __all__ = [
     "update_ingestion_cursor",
     "write_data_safe",
 ]
-
-# Empty announcement responses must retain their readable payload so frozen
-# history can distinguish "no announcements" from "coverage missing" (#761).
-# 股票 dividend 同语义（local-013）：全历史申报史的空响应是「从未分红」的
-# 证据，零行观察（payload 未留存）不可消费，冻结覆盖门会误判为缺证。
-ANNOUNCEMENT_PAYLOAD_DATASETS: frozenset[str] = frozenset({"etf_dividend", "dividend"})
 
 
 @dataclass(frozen=True)

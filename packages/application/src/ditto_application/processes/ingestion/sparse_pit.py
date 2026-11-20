@@ -20,11 +20,15 @@ type SparsePITCutoffError = Literal[
 ]
 
 __all__ = [
+    "ANNOUNCEMENT_PAYLOAD_DATASETS",
     "SparsePITCutoffError",
     "is_sparse_pit_dataset",
     "resolve_sparse_asof_snapshot",
     "validate_sparse_pit_cutoff",
 ]
+
+# These announcement histories require retained payloads even on zero-row days.
+ANNOUNCEMENT_PAYLOAD_DATASETS = frozenset({"dividend", "etf_dividend"})
 
 _SPARSE_PIT_DATASETS: frozenset[str] = frozenset(
     {

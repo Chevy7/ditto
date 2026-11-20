@@ -15,6 +15,7 @@ from ditto_application.processes.ingestion.source_capability import (
     UnsupportedIngestionSourceError,
 )
 from prefect import task
+from prefect.cache_policies import NO_CACHE
 
 from ditto_apps.registry import create_ingestion_bundle
 
@@ -97,8 +98,10 @@ def create_ingest_task(dataset: DatasetRef) -> _PrefectTask:
     config = get_dataset_config_by_value(dataset)
     dataset_value = dataset.value
 
+    # The dataset is captured by the closure and is absent from Prefect inputs.
     @task(
         name=f"ingest_{dataset_value}",
+        cache_policy=NO_CACHE,
         description=config.description,
         retries=config.retry_limit,
         timeout_seconds=config.timeout_seconds,

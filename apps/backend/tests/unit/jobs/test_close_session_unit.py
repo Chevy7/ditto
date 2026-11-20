@@ -1,6 +1,8 @@
 """Exercise publication wakeups and immutable cutoff evidence in an isolated store."""
 
+from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import ANY, Mock
 
 import pytest
@@ -14,6 +16,7 @@ from ditto_apps.models.close_session import (
     CloseAdjustmentReceipt,
     ClosePublicationReceipt,
 )
+from ditto_apps.registry.contexts import ingestion
 from ditto_platform.services.notification.config import NotificationSettings
 
 
@@ -228,3 +231,38 @@ def test_new_observation_of_same_bytes_recovers_after_failed_refresh(tmp_path):
         failed,
         recovered,
     ]
+
+
+@pytest.mark.parametrize(
+    "reason", ["OUTSIDE_REQUEST_RANGE", "PAYLOAD_UNAVAILABLE", None]
+)
+def test_close_repair_handles_dividend_when_core_is_ready(monkeypatch, reason):
+    day = date(2026, 11, 20)
+    checked = datetime(2026, 11, 20, 14, tzinfo=UTC)
+    core = EodReadinessReport(
+        day, "open", checked, (EodDatasetReadiness("stock_daily", ready=True),), ()
+    )
+    dividend = EodReadinessReport(
+        day,
+        "open",
+        checked,
+        (EodDatasetReadiness("dividend", ready=reason is None, reason=reason),),
+        (),
+    )
+    verifier = Mock()
+    verifier.verify.return_value = dividend
+    monkeypatch.setattr(ingestion, "build_eod_readiness_verifier", lambda _: verifier)
+    container = Mock()
+    container.get.return_value.get_log.return_value = None
+    coordinator = Mock()
+    monkeypatch.setattr(
+        ingestion,
+        "create_ingestion_bundle",
+        lambda **_: nullcontext(SimpleNamespace(coordinator=coordinator)),
+    )
+
+    assert core.status == "ready"
+    assert ingestion.repair_missing_close_inputs(container, core, 3) == ("dividend",)
+    coordinator.ingest_date.assert_called_once_with(
+        "dividend", "2026-11-20", force=True
+    )

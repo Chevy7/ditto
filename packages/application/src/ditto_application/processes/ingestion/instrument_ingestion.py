@@ -45,7 +45,6 @@ from ditto_application.processes.ingestion.fetch_handlers import (
 )
 from ditto_application.processes.ingestion.ports import QualityCheckerProtocol
 from ditto_application.processes.ingestion.post_ingest import (
-    ANNOUNCEMENT_PAYLOAD_DATASETS,
     CatalogWriteContext,
     DataWriteContext,
     RequestWindow,
@@ -62,6 +61,9 @@ from ditto_application.processes.ingestion.quality_gate import run_write_quality
 from ditto_application.processes.ingestion.result_handler import IngestionResultHandler
 from ditto_application.processes.ingestion.source_capability import (
     ensure_source_supported,
+)
+from ditto_application.processes.ingestion.sparse_pit import (
+    ANNOUNCEMENT_PAYLOAD_DATASETS,
 )
 from ditto_application.processes.ingestion.types import SourceFetchers
 

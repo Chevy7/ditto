@@ -26,6 +26,7 @@ from ditto_data.models.ingestion import (
 )
 
 from ditto_application.processes.ingestion.sparse_pit import (
+    ANNOUNCEMENT_PAYLOAD_DATASETS,
     is_sparse_pit_dataset,
     validate_sparse_pit_cutoff,
 )
@@ -112,6 +113,10 @@ def repairable_close_inputs(
                 "TARGET_ROWS_MISSING",
                 "COMPLETE_MISSING",
             }
+            or (
+                item.dataset in ANNOUNCEMENT_PAYLOAD_DATASETS
+                and item.reason in {"PAYLOAD_UNAVAILABLE", "REPORT_PERIOD_GAP"}
+            )
         )
     )
     candidates: list[str] = []
@@ -284,9 +289,13 @@ class EodReadinessVerifier:
         write = canonical_write_identity(snapshot)
         if write is None:
             return "DQ_EVIDENCE_MISSING", None
-        sparse = is_sparse_pit_dataset(snapshot.dataset_id)
-        if write[1] <= 0:
-            valid_empty = sparse and attests_empty_provider_response(snapshot)
+        retained_announcement = snapshot.dataset_id in ANNOUNCEMENT_PAYLOAD_DATASETS
+        if write[1] == 0 and (not retained_announcement or snapshot.row_count != 0):
+            valid_empty = (
+                not retained_announcement
+                and is_sparse_pit_dataset(snapshot.dataset_id)
+                and attests_empty_provider_response(snapshot)
+            )
             return (None if valid_empty else "TARGET_ROWS_MISSING"), 0
         try:
             contents = self._reader.read(snapshot.snapshot_id, completed_before=cutoff)

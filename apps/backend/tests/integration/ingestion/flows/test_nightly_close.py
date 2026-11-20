@@ -8,10 +8,13 @@ from uuid import UUID
 import pytest
 from ditto_apps.jobs import close_session
 from ditto_apps.jobs.flows import history_publication
+from ditto_apps.jobs.tasks import t0_meta
 from ditto_apps.models.close_session import ClosePublicationReceipt
+from ditto_data.models import Dataset
 from prefect import flow
 from prefect.client.orchestration import get_client
 from prefect.runtime import flow_run
+from prefect.settings import PREFECT_LOCAL_STORAGE_PATH, temporary_settings
 
 
 @pytest.mark.usefixtures("prefect_test_session")
@@ -79,3 +82,30 @@ def test_publish_waits_for_ingestion_and_repair_waits_for_publish(
     assert publication["data_version_id"] == version
     assert initial["status"] == ("waiting" if gap else "published")
     assert applied is gap
+
+
+@pytest.mark.usefixtures("prefect_test_session")
+def test_persisted_close_executes_each_ingest_task_for_the_same_day(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    attempted: list[str] = []
+
+    def ingest(
+        *, dataset: Dataset, trade_date: str, source: str, force: bool
+    ) -> dict[str, object]:
+        assert (trade_date, source, force) == ("2026-11-20", "tushare", False)
+        attempted.append(dataset.value)
+        return {"dataset": dataset.value, "status": "success"}
+
+    monkeypatch.setattr(t0_meta, "run_ingest_dataset", ingest)
+
+    @flow(persist_result=True)
+    def close() -> list[str]:
+        return [
+            t0_meta.create_ingest_task(dataset)(trade_date="2026-11-20")["dataset"]
+            for dataset in (Dataset.STOCK_DAILY, Dataset.DIVIDEND)
+        ]
+
+    with temporary_settings({PREFECT_LOCAL_STORAGE_PATH: str(tmp_path)}):
+        assert close() == ["stock_daily", "dividend"]
+    assert attempted == ["stock_daily", "dividend"]
