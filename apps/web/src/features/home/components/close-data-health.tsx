@@ -121,11 +121,7 @@ export function CloseDataHealth() {
 					</p>
 					<p>
 						规范发布{" "}
-						{displayReceipt
-							? PUBLICATION_LABELS[displayReceipt.status]
-							: hasCurrentRelease
-								? "已发布"
-								: "等待"}
+						{displayReceipt ? PUBLICATION_LABELS[displayReceipt.status] : hasCurrentRelease ? "已发布" : "等待"}
 						{" · "}
 						因子 {displayReceipt ? FACTOR_LABELS[displayReceipt.factor_status] : "待核验"}
 					</p>

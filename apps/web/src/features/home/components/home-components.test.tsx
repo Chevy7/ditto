@@ -103,7 +103,9 @@ it.each([
 	if (corrected) {
 		expect(screen.getByText("该日运行记录")).toBeInTheDocument();
 		expect(screen.getByText(/已登记的规范版本不可用/)).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "20261119-220000.000 · 业务日 2026-11-19 · aaaaaaaa" })).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "20261119-220000.000 · 业务日 2026-11-19 · aaaaaaaa" }),
+		).toBeInTheDocument();
 	}
 });
 
