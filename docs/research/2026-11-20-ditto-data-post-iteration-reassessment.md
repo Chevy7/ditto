@@ -92,6 +92,17 @@
 
 本轮定向 81 项通过，另有独立定向组合 126 项通过，测试范围有交集。实际复核以只读留存样本、任务状态和隔离反例为依据，没有重拉外部源或触发生产发布。
 
+### local-073 实施后复核
+
+2026-11-20 上海时间晚间，复核本地 `3b035e6ae`。正式 Web/API 同为 `eff69fb2d…`，契约身份相同。21:55 夜链部署为 `84189289b…`，Prefect 显示 11 月 23 日 21:55 的运行 `01a1f97b-a909-7026-a072-4e0d49d50077` 尚为 `Scheduled`。新版已把实际下载的 SHA-256 传给对账，保留可校验原件，业务结果可按原交易日读回，首次和截止证据可保留。代码和契约路径成立。新版自然运行仍待验证。 [实施交接](../evidence/734-local-handoff/local-tickets/local-073.md) · [下载与对账顺序](../../apps/backend/src/ditto_apps/jobs/flows/daily.py#L555)
+
+正式 API 和 Chromium 读回 11 月 20 日核心 5/5、已发布版本 `57d2eb0f…`、因子未配置。22:45 原截止仍显示未就绪，实际邮件未配置。11 月 19 日可重开原发布 `3c2499e5…`，两日复权对账均显示无留存证据。新版算法用当前发布的留存 Parquet 独立复算，11 月 17 日 10/11 可比，`920892.BJ` 单边及 `920309.BJ` 缺前值可定位。18 日 6/6，19 日 5/5，20 日新增 **12/12**，已配对项无超差。20 日辅源文件 SHA-256 为 `3cbd371c283bbd26433e0fb5657035848d27793567ece106a038a1f51674a4a8`。本轮重放采用发布版本中的行情和因子，未重建当晚实际所见的来源快照集合。 [股息缺证恢复](../evidence/734-local-handoff/local-tickets/local-065.md#2026-11-20-股息缺证事故与恢复)
+
+- **零事件结论过强。** 隔离复现中，目标日收盘后取得一份只有历史事件的合法 Parquet。原件摘要正确且主源无跳变，结果为 `no_events`，供应商发布时间仍未知。当前签名下载契约描述全市场事件文件，未给出目标日覆盖截止。保留对比本身并把无覆盖证明的零事件标为「当前快照未观察到事件」。获得明确覆盖证据时再使用「确认无事件」。 [观察与原件守卫](../../apps/backend/src/ditto_apps/registry/contexts/adjustment_reconciliation.py#L107) · [零事件判定](../../packages/application/src/ditto_application/processes/quality/adjustment_reconciliation.py#L303) · [Fuyao 官方下载契约](https://github.com/Hithink-Tech-Org/Financial-API/blob/main/skills/hithink-finance/references/api/market-dumps.md#3-全市场复权因子事件)
+- **缺最近有效前收时可误报冲突。** 隔离复现中，目标日前一交易日有效收盘为 20，辅源每股派息 1，主源比例为 `20/19`。去掉这条前收后，当前实现取更早的 10 算出 `10/9` 并标为冲突。用现有日历、有效状态和行情证据确认选中的前收可以跨日使用。缺证时标不可推导，逐证券保留异常。正常停牌后的可证前收继续可比。 [前收选取](../../packages/application/src/ditto_application/processes/quality/adjustment_reconciliation.py#L181)
+
+本轮 93 项定向回归与 921 项 PIT 通过。正式市场上下文固定原三项截止，296 个来源快照经 Chromium 返回并渲染，单次 7.08 秒，状态 `degraded`。这个样本处于 Web 的 10 秒请求预算内，常态尾延迟仍需按自然夜链观察。当前 A 股价格与执行规范版可读回。双源诊断的完整签收仍需修正上述两个状态边界，并读回至少一轮新版自然运行的确切输入、时序和页面。进一步扩展源与数据集继续按实际策略缺口决定。
+
 ## 下一批及停止条件
 
 1. **先证明日用主链。** 沿[自然夜链验收](../evidence/734-local-handoff/local-tickets/local-065.md)留真实应跑分母、就绪、发布、迟到与补齐、资源及告警。并行修回测真实输入预检与正常版本选择，在同一候选交本人完成一条合格的 A 股回测、重开与恢复。首个成功自然样本和正式连续运行门分别计数。
