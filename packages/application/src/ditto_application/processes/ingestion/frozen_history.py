@@ -17,7 +17,7 @@ from typing import Literal, Self, cast
 
 import orjson
 import polars as pl
-from ditto_backtest.data_feed import validate_quote_prices
+from ditto_backtest.data_feed import QUOTE_PRICE_COLUMNS, validate_quote_prices
 from ditto_backtest.provenance import aggregate_source_snapshot_id
 from ditto_data.catalog.issuer_notice import (
     SUSPENSION_NOTICE_DATASETS,
@@ -1334,7 +1334,7 @@ class FrozenHistoryProvider:
         for dataset, query in self._published_reads(request, requested):
             schema = service.verify_readable(bound, dataset, query)
             if dataset == f"{request.asset_class}_execution":
-                self._validate_execution_schema(schema)
+                self._validate_execution_schema(schema, request)
         if request.asset_class == "etf":
             service.verify_readable(bound, "etf_reference")
 
@@ -1391,12 +1391,28 @@ class FrozenHistoryProvider:
                 raise AppBuilderError(str(exc)) from exc
 
         execution = self._frames[f"{request.asset_class}_execution"]
-        self._validate_execution_schema(execution.collect_schema())
+        self._validate_execution_schema(execution.collect_schema(), request)
         self._apply_ordinary_precision(request)
 
     @staticmethod
-    def _validate_execution_schema(schema: pl.Schema) -> None:
-        missing = {"limit_up", "limit_down", "is_suspended"}.difference(schema)
+    def _validate_execution_schema(
+        schema: pl.Schema, request: HistoryFreezeRequest
+    ) -> None:
+        required = {"limit_up", "limit_down", "is_suspended"}
+        if request.ordinary_replay:
+            required.update(
+                (
+                    *QUOTE_PRICE_COLUMNS,
+                    "instrument_id",
+                    "trade_date",
+                    "volume",
+                    "source_snapshot_id",
+                )
+            )
+            if request.asset_class == "stock":
+                # Dated rules require ST status; participation exposes valuation marks.
+                required.update(("is_st", "is_valuation_only", "valuation_date"))
+        missing = required.difference(schema)
         if missing:
             raise AppBuilderError(
                 f"published execution lacks {sorted(missing)}; prepare data first"

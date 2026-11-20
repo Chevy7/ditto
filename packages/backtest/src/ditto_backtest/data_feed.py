@@ -25,6 +25,7 @@ from ditto_backtest.manifest_types import InputRef
 from ditto_backtest.provenance import aggregate_source_snapshot_id
 
 __all__ = [
+    "QUOTE_PRICE_COLUMNS",
     "ClassificationSnapshotFn",
     "DataFeed",
     "FeedInputRequirements",
@@ -34,6 +35,8 @@ __all__ = [
     "SnapshotProviders",
     "validate_quote_prices",
 ]
+
+QUOTE_PRICE_COLUMNS = ("open", "high", "low", "close")
 
 _SOURCE_SNAPSHOT_ID_COLUMN = "source_snapshot_id"
 
@@ -300,7 +303,7 @@ def validate_quote_prices(frame: pl.DataFrame) -> None:
                 pl.col(column).is_null()
                 | ~pl.col(column).is_finite()
                 | (pl.col(column) <= 0)
-                for column in ("open", "high", "low", "close")
+                for column in QUOTE_PRICE_COLUMNS
             ]
         )
     )

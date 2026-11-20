@@ -910,7 +910,7 @@ def _assert_publication_preflight(builder, canonical, metadata, strategy, versio
 @pytest.mark.integration
 @pytest.mark.parametrize(
     "defect",
-    ["execution_column", "later_calendar_gap", "no_t_plus_one", "missing_tables"],
+    ["limit_up", "close", "later_calendar_gap", "no_t_plus_one", "missing_tables"],
 )
 def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
@@ -946,8 +946,8 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
         changed = {}
         for name, definition in bound.manifest.datasets.items():
             frame = canonical.read(bound, name)
-            if defect == "execution_column" and name == "stock_execution":
-                frame = frame.drop("limit_up")
+            if defect in {"limit_up", "close"} and name == "stock_execution":
+                frame = frame.drop(defect)
             if name == "calendar":
                 frame = _preflight_calendar_fixture(frame, defect)
             changed[name] = CanonicalDataset(
@@ -991,9 +991,9 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
                 date(2014, 10, 17),
             )
         )
-        if defect == "execution_column":
+        if defect in {"limit_up", "close"}:
             assert not coverage.eligible
-            assert "published execution lacks ['limit_up']" in (coverage.reason or "")
+            assert f"published execution lacks {[defect]}" in (coverage.reason or "")
         elif defect == "no_t_plus_one":
             assert not coverage.eligible
             assert "missing next trading session for T+1" in (coverage.reason or "")

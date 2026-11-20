@@ -684,7 +684,12 @@ class DerivedMaterializationOrchestrator:
         trade_date: str,
         data_version_id: str,
     ) -> CloseFactorOutput | None:
-        manifest = reader.read_run_manifest(record.derived_id, record.version, run_id)
+        try:
+            manifest = reader.read_run_manifest(
+                record.derived_id, record.version, run_id
+            )
+        except ValueError:
+            return None
         if manifest is None or manifest.get("data_version_id") != data_version_id:
             return None
         reader.assert_manifest_usable(manifest)

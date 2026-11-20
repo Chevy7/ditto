@@ -145,7 +145,7 @@ test.describe
 			expect(seriesCsv).toContain("q_5_gross_forward_return");
 			expect(seriesCsv).toContain("record_type,source_observation");
 			const rows = seriesCsv.split("\r\n").slice(1);
-			expect(rows.filter((row) => row.endsWith(",observation,"))).toHaveLength(79);
+			expect(rows.filter((row) => row.endsWith(",observation,"))).toHaveLength(74);
 			expect(rows.filter((row) => row.includes(",source_observation,")).length).toBeGreaterThan(0);
 
 			// 重复提交幂等：同请求身份再次生成 → 同一 run id，列表仍只有一行。

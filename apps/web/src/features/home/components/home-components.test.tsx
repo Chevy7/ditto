@@ -131,6 +131,7 @@ it.each([
 	render(<CloseDataHealth />, { wrapper: createWrapper() });
 	await user.click(screen.getByText("查看详情"));
 	await user.click(await screen.findByRole("button", { name: label }));
+	expect(screen.getByRole("link", { name: "查看回测资格" })).toHaveAttribute("href", "/research/backtests");
 	expect(screen.getByText(version)).toBeInTheDocument();
 	await user.click(screen.getByRole("button", { name: "复制完整标识" }));
 	expect(await navigator.clipboard.readText()).toBe(version);
@@ -175,7 +176,7 @@ it("reads the selected day's adjustment evidence independently of publication", 
 									fuyao_observed_at: status,
 									completed_at: status,
 									findings: [{ ticker: "920892.BJ", reason: "primary_only" }],
-									previous_closes: [{ ticker: "600000.SH", trade_date: "2026-11-19", close: 20 }],
+									previous_closes: [{ ticker: "600000.SH", trade_date: "2026-11-16", close: 20 }],
 								}
 							: undefined,
 				},
@@ -190,12 +191,11 @@ it("reads the selected day's adjustment evidence independently of publication", 
 	fireEvent.change(dateInput, { target: { value: day } });
 	expect(await screen.findByText("复权对账 部分覆盖 · 10 项可比")).toBeInTheDocument();
 	expect(screen.getByText(/规范发布 已发布/)).toBeInTheDocument();
-	expect(screen.getByRole("link", { name: "查看回测资格" })).toHaveAttribute("href", "/research/backtests");
 	expect(screen.getByText(/920892.BJ · 仅主源因子变化/)).toBeVisible();
 	expect(screen.getByText(/主源因子变化 11 · Fuyao 事件 10/)).toBeVisible();
 	expect(screen.getByText(/供应商发布时间 未知/)).toBeVisible();
 	await user.click(screen.getByText("对账使用的原始前收（1）"));
-	expect(screen.getByText("600000.SH · 2026-11-19 · 20")).toBeVisible();
+	expect(screen.getByText("600000.SH · 2026-11-16 · 20")).toBeVisible();
 	window.history.replaceState(window.history.state, "", "/");
 });
 

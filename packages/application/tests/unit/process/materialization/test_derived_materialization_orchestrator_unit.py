@@ -2550,17 +2550,18 @@ def test_extending_qfq_window_reprices_retained_factor_values(sqlite_client, tmp
 
 
 @pytest.mark.parametrize(
-    ("days", "values", "candidates", "valid", "newer_zero"),
+    ("days", "values", "candidates", "valid", "newer_artifact"),
     [
-        ([10], [1.0], 0, 0, False),
-        ([10, 11], [1.0, None], 1, 0, False),
-        ([11, 11], [float("inf"), float("nan")], 2, 0, False),
-        ([11, 11], [None, 1.0], 2, 1, False),
-        ([11, 11], [None, 1.0], 2, 1, True),
+        ([10], [1.0], 0, 0, None),
+        ([10, 11], [1.0, None], 1, 0, None),
+        ([11, 11], [float("inf"), float("nan")], 2, 0, None),
+        ([11, 11], [None, 1.0], 2, 1, None),
+        ([11, 11], [None, 1.0], 2, 1, "empty"),
+        ([11, 11], [None, 1.0], 2, 1, "broken_manifest"),
     ],
 )
 def test_close_counts_exact_day_and_reuses_fixed_success(
-    tmp_path, sqlite_client, days, values, candidates, valid, newer_zero
+    tmp_path, sqlite_client, days, values, candidates, valid, newer_artifact
 ):
     spec = replace(_spec(MaterializationProfile.SERIES), universe_id="csi_a_share")
     catalog = _catalog_service(sqlite_client, tmp_path)
@@ -2581,7 +2582,7 @@ def test_close_counts_exact_day_and_reuses_fixed_success(
             "value": values,
         }
     )
-    if newer_zero:
+    if newer_artifact:
         newest = MagicMock(
             run_id="newer-run",
             request_start=run.request_start,
@@ -2593,6 +2594,13 @@ def test_close_counts_exact_day_and_reuses_fixed_success(
         reader.read_run_frame.side_effect = lambda _id, _version, run_id: (
             empty_target if run_id == "newer-run" else valid_frame
         )
+        if newer_artifact == "broken_manifest":
+            reader.read_run_manifest.side_effect = [
+                ValueError("manifest integrity mismatch"),
+                reader.read_run_manifest.return_value,
+                ValueError("manifest integrity mismatch"),
+                reader.read_run_manifest.return_value,
+            ]
     materializer = DerivedMaterializationOrchestrator(
         orchestrator_module.MaterializationRuntimePorts(
             catalog_service=records,
