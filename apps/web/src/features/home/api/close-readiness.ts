@@ -1,5 +1,14 @@
 import { apiClient } from "@/api/transport";
 
+const ADJUSTMENT_STATES = {
+	consistent: "已核对一致",
+	no_events: "确认无事件",
+	partial: "部分覆盖",
+	conflict: "存在冲突",
+	pending: "待核验",
+	secondary_unavailable: "辅源不可用",
+};
+
 const REASONS: Record<string, string> = {
 	AFTER_CUTOFF: "证据晚于核验时刻",
 	CALENDAR_MISSING: "缺少交易日历",
@@ -15,16 +24,72 @@ const REASONS: Record<string, string> = {
 	REQUIRED_INPUTS_PENDING: "等待必需输入",
 	FACTOR_OUTPUT_MISSING: "缺少预期因子产物",
 	VERSION_UNAVAILABLE: "已登记的规范版本不可用",
+	FUYAO_UNCONFIGURED: "未配置 Fuyao",
+	FUYAO_DOWNLOAD_FAILED: "当次 Fuyao 下载失败",
+	FUYAO_BINDING_MISSING: "缺少当次文件的摘要或观察时间",
+	FUYAO_OBSERVATION_INVALID: "Fuyao 观察时间无效",
+	FUYAO_STALE: "Fuyao 原件早于目标日收盘",
+	FUYAO_ARTIFACT_UNVERIFIED: "Fuyao 原件不可读或摘要失配",
+	PRIMARY_EVIDENCE_UNVERIFIED: "主源留存证据无法验证",
+	COMPARISON_UNAVAILABLE: "本次对账未能完成",
+	PRIMARY_TARGET_MISSING: "缺少目标日主源因子",
+	primary_unmapped: "主源证券无法映射",
+	secondary_unmapped: "辅源证券无法映射",
+	primary_only: "仅主源因子变化",
+	secondary_only: "仅辅源事件",
+	primary_duplicate: "主源键重复",
+	secondary_duplicate: "辅源键重复",
+	primary_underivable: "缺少有效当日或前值因子",
+	secondary_underivable: "辅源比例不可推导",
+	missing_prev_close: "缺少有效 Tushare 前收",
+	missing_allotment_price: "缺少配股价",
+	non_positive_reference_price: "除权参考价无效",
+	empty_event: "事件缺少有效分量",
+	ratio_conflict: "比例超出容差",
 };
 
 export function closeReadinessReason(reason: string) {
 	return REASONS[reason] ?? reason;
 }
 
-export async function fetchCloseReadiness(day: string) {
-	const report = await apiClient.get("/api/v1/ingestion/close-readiness", {
+type AdjustmentReceipt = NonNullable<Awaited<ReturnType<typeof getCloseReadiness>>["adjustment_reconciliation"]>;
+
+function adjustmentView(receipt?: AdjustmentReceipt | null) {
+	if (!receipt) return null;
+	return {
+		status: ADJUSTMENT_STATES[receipt.status],
+		reason: receipt.reason && closeReadinessReason(receipt.reason),
+		primaryChanges: receipt.primary_changes,
+		secondaryEvents: receipt.secondary_events,
+		paired: receipt.paired,
+		comparable: receipt.comparable,
+		withinTolerance: receipt.within_tolerance,
+		conflicts: receipt.conflicts,
+		windowStart: receipt.primary_window_start,
+		cutoff: receipt.primary_cutoff,
+		primaryIds: receipt.primary_snapshot_ids ?? [],
+		targetFactorId: receipt.target_factor_snapshot_id,
+		fuyaoHash: receipt.fuyao_sha256,
+		fuyaoObservedAt: receipt.fuyao_observed_at,
+		fuyaoPublishedAt: receipt.fuyao_published_at,
+		completedAt: receipt.completed_at,
+		findings: (receipt.findings ?? []).map((item) => ({
+			ticker: item.ticker,
+			reason: closeReadinessReason(item.reason),
+			primaryRatio: item.primary_ratio,
+			secondaryRatio: item.secondary_ratio,
+		})),
+	};
+}
+
+function getCloseReadiness(day: string) {
+	return apiClient.get("/api/v1/ingestion/close-readiness", {
 		params: { query: day ? { trade_date: day } : {} },
 	});
+}
+
+export async function fetchCloseReadiness(day: string) {
+	const report = await getCloseReadiness(day);
 
 	return {
 		day: report.trade_date,
@@ -36,6 +101,11 @@ export async function fetchCloseReadiness(day: string) {
 		lastRelease: report.last_available_release,
 		margin: report.margin,
 		mail: report.mail,
-		deadlines: report.deadlines,
+		adjustment: adjustmentView(report.adjustment_reconciliation),
+		firstAdjustment: adjustmentView(report.first_adjustment_reconciliation),
+		deadlines: report.deadlines.map((item) => ({
+			...item,
+			adjustment: adjustmentView(item.adjustment_reconciliation),
+		})),
 	};
 }

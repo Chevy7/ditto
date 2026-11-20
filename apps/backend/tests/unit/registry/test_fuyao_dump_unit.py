@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -95,7 +96,17 @@ def test_download_adjustment_factors_returns_stats(
     assert outcome.date_range is None
     assert outcome.path.parent == tmp_path / "fuyao" / "dumps" / "adjustment-factors"
     assert outcome.path.name.endswith(".parquet")
-    assert source.calls == [("adjustment-factors", outcome.path)]
+    [(kind, staging)] = source.calls
+    assert kind == "adjustment-factors"
+    assert staging.parent == outcome.path.parent
+    assert staging != outcome.path
+    assert not staging.exists()
+    content = outcome.path.read_bytes()
+    digest = sha256(content).hexdigest()
+    assert outcome.sha256 == digest
+    assert (
+        outcome.path.parent / "retained" / f"{digest}.parquet"
+    ).read_bytes() == content
     assert outcome.path.exists()
 
 

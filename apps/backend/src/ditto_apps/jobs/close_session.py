@@ -5,10 +5,12 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime, time
+from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
 from zoneinfo import ZoneInfo
 
+import orjson
 from dishka import Container
 from ditto_application.exceptions import AppError
 from ditto_application.processes.ingestion.historical_members import (
@@ -25,6 +27,7 @@ from ditto_platform.services.notification.template import TemplateEngine
 
 from ditto_apps.jobs.close_mail import notify_close_session, read_close_mail
 from ditto_apps.models.close_session import (
+    CloseAdjustmentReceipt,
     CloseDatasetEvidence,
     CloseDeadlineReceipt,
     CloseMailEvent,
@@ -79,6 +82,33 @@ class CloseSessionEvidence:
             receipt.model_dump_json().encode(),
             self.root / f"{receipt.trade_date.isoformat()}.json",
         )
+
+    def adjustments(self, day: date) -> list[CloseAdjustmentReceipt]:
+        """Read completed observations for the original business day in time order."""
+        directory = self.root / "adjustments" / day.isoformat()
+        return sorted(
+            (
+                CloseAdjustmentReceipt.model_validate_json(path.read_bytes())
+                for path in directory.glob("*.json")
+            ),
+            key=lambda item: item.completed_at,
+        )
+
+    def record_adjustment(
+        self, receipt: CloseAdjustmentReceipt
+    ) -> CloseAdjustmentReceipt:
+        """Append one result per input and rule, retaining later evidence separately."""
+        identity = receipt.model_dump(
+            mode="json", exclude={"completed_at", "fuyao_observed_at", "primary_cutoff"}
+        )
+        digest = sha256(orjson.dumps(identity, option=orjson.OPT_SORT_KEYS)).hexdigest()
+        day = receipt.trade_date
+        path = self.root / "adjustments" / day.isoformat() / f"{digest}.json"
+        with self.lock(day, lane="adjustments"):
+            if path.exists():
+                return CloseAdjustmentReceipt.model_validate_json(path.read_bytes())
+            atomic_bytes_write(receipt.model_dump_json().encode(), path)
+        return receipt
 
     def open_days(self, through: date) -> tuple[date, ...]:
         """List unresolved targets through the repair window."""
@@ -148,6 +178,14 @@ class CloseSessionEvidence:
             status=status,
             publication=report,
             missing=missing,
+            adjustment_reconciliation=next(
+                (
+                    item
+                    for item in reversed(self.adjustments(report.trade_date))
+                    if item.completed_at <= scheduled
+                ),
+                None,
+            ),
         )
         atomic_bytes_write(observation.model_dump_json().encode(), path)
 
@@ -460,6 +498,7 @@ def read_close_session(day: date | None = None) -> CloseReadinessResponse:
                 publication = publication.model_copy(
                     update={"status": "blocked", "reason": "VERSION_UNAVAILABLE"}
                 )
+        adjustments = store.adjustments(day)
         return CloseReadinessResponse(
             trade_date=day,
             checked_at=report.checked_at,
@@ -477,6 +516,10 @@ def read_close_session(day: date | None = None) -> CloseReadinessResponse:
                 read_close_margin(container, day)
             ),
             deadlines=store.read_cutoffs(day),
+            adjustment_reconciliation=adjustments[-1] if adjustments else None,
+            first_adjustment_reconciliation=adjustments[0]
+            if len(adjustments) > 1
+            else None,
             mail=[
                 item
                 for item in (

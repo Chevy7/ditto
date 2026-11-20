@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -107,6 +107,58 @@ it.each([
 			screen.getByRole("button", { name: "20261119-220000.000 · 业务日 2026-11-19 · aaaaaaaa" }),
 		).toBeInTheDocument();
 	}
+});
+
+it("reads the selected day's adjustment evidence independently of publication", async () => {
+	const day = "2026-11-17";
+	const hash = "923e201fb2a1".padEnd(64, "0");
+	const status = "2026-11-17T14:01:00Z";
+	server.use(
+		http.get("/api/v1/ingestion/close-readiness", ({ request }) => {
+			const selected = new URL(request.url).searchParams.get("trade_date");
+			return HttpResponse.json({
+				data: {
+					trade_date: selected ?? "2026-11-19",
+					checked_at: status,
+					calendar_status: "open",
+					publication: { status: "published", factor_status: "not_configured" },
+					datasets: [],
+					deadlines: [],
+					mail: [],
+					adjustment_reconciliation:
+						selected === day
+							? {
+									status: "partial",
+									primary_changes: 11,
+									secondary_events: 10,
+									paired: 10,
+									comparable: 10,
+									within_tolerance: 10,
+									conflicts: 0,
+									primary_window_start: "2026-10-08",
+									primary_cutoff: status,
+									fuyao_sha256: hash,
+									fuyao_observed_at: status,
+									completed_at: status,
+									findings: [{ ticker: "920892.BJ", reason: "primary_only" }],
+								}
+							: undefined,
+				},
+			});
+		}),
+	);
+	const user = userEvent.setup();
+	render(<CloseDataHealth />, { wrapper: createWrapper() });
+	expect(await screen.findByText("复权对账 无留存证据")).toBeInTheDocument();
+	await user.click(screen.getByText("查看详情"));
+	const dateInput = screen.getByLabelText("目标交易日");
+	fireEvent.change(dateInput, { target: { value: day } });
+	expect(await screen.findByText("复权对账 部分覆盖 · 10 项可比")).toBeInTheDocument();
+	expect(screen.getByText(/规范发布 已发布/)).toBeInTheDocument();
+	expect(screen.getByText(/920892.BJ · 仅主源因子变化/)).toBeVisible();
+	expect(screen.getByText(/主源因子变化 11 · Fuyao 事件 10/)).toBeVisible();
+	expect(screen.getByText(/供应商发布时间 未知/)).toBeVisible();
+	window.history.replaceState(window.history.state, "", "/");
 });
 
 describe("PulseSection", () => {

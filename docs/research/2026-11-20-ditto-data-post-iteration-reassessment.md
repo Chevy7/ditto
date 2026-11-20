@@ -72,6 +72,26 @@
 
 [财务候选覆盖](../evidence/734-local-handoff/local-tickets/local-061.md) · [ETF 转换和原池补证](2026-11-20-ditto-data-coverage-maturity.md#2026-11-20-补证--159917-退市与份额转型) · [ETF 折算 ADR](../adr/0016-etf-conversion-source-conflict-adjudication.md) · [严格研究与 Paper](../evidence/current-acceptance-20261107/README.md) · [估值专项](../evidence/734-local-handoff/local-tickets/local-042.md)
 
+## Fuyao 多源验证复核
+
+2026-11-20 20:52–20:58（上海时间）补查。**A 股复权辅助诊断有效。每晚可审计的双源验证仍需补编排和留证。** 唯一自动对账项是 `adj_factor`，读取 Fuyao 全市场分红、送转、配股事件，用 Tushare 前收推导除权比例，再与 Tushare 累积因子的相邻比值对读，相对容差 0.5%。验证覆盖事件与因子比例，价格锚来自主源。个股原始日线、指数、ETF 单位净值和财务三表靠 `ops reconcile` 按需抽查。个股量额统一成手和千元，指数已有 399001 量额口径差，ETF 对账只比单位净值。财务应限于同报告期、同披露版本，现有命令读取当前修订，历史时点资格另行举证。Fuyao 原始日 K 可用于显式回填，备源覆盖、证券时点和数据资格须逐区间核实。 [双源职责](../architecture/adr-datasource-dual-source.md) · [既有真实抽样](../evidence/cross-source-reconcile-473-475-20261005/README.md) · [Fuyao 官方 Market Dumps](https://github.com/HiThink-Tech/Financial-API/blob/main/docs/api/endpoints-market-dumps.md) · [官方基金净值](https://github.com/HiThink-Tech/Financial-API/blob/main/docs/mcp/fund/get_fund_performance_nav.md)
+
+只读使用发布版本 `3c2499e5…` 的 `adj_factor`、`stock_daily`、逐日原 Fuyao dump 和 40 日回看，复算实际配对。已匹配项均在容差内。下表记录本轮离线复算，原夜链的业务结果待逐日留证。
+
+| 业务日 | Fuyao 文件 SHA-256 前 12 位 | 主源因子变化 | Fuyao 当日事件 | 可配对 | 差异或未匹配 |
+| --- | --- | ---: | ---: | ---: | --- |
+| 11-17 | `923e201fb2a1` | 11 | 10 | 10 | `920892.BJ` 仅主源，因子 2.9167 → 2.7916。Fuyao 文件已有该证券历史，当天无事件。当前规范版将该证券日列为 `unverified_corporate_action`，没有可执行行。现有证据不足以裁定哪侧错误。 |
+| 11-18 | `58ba510746ea` | 6 | 6 | 6 | 0 |
+| 11-19 | `3df54fb1308e` | 5 | 5 | 5 | 0 |
+
+11 月 19 日文件为 57,841 条历史事件、5,438 个供应商代码。全历史有 3 条重复事件键的额外行，当日五条均唯一。生产 Prefect 11 月 17–19 日的 dump 和对账子任务均显示 `Completed`，三晚样本中 dump 均先完成。查到的任务状态未提供可读的逐日对账结果。主状态根 `provider_snapshots`、摄取账本和当前发布证据集合均未列入 Fuyao。Fuyao 事件文件保留在独立 dump 目录，正式发布资格按现有主源及发行人证据判定。
+
+1. **修正调度竞争。** 部署与 main 的日更均先并行提交下载，链尾先运行对账，后等待下载结果。慢下载可导致先读旧件并跳过，随后下载成功也没有补比。保留下载与摄取并行，在对账前收取下载结果，并把成功结果的路径和摘要绑定给这次对账。下载失败时标示辅源不可用，按现有用途准入处理。 [当前调用顺序](../../apps/backend/src/ditto_apps/jobs/flows/daily.py#L555) · [陈旧守卫](../../apps/backend/src/ditto_apps/registry/infra/protocol_adapters.py#L147)
+2. **让业务结果反映对账实况。** 在真实处理器、规则和隔离输入上，明显比例分歧返回 `passed=true` 且 `diff_count=1`，主源目标日缺对应证券的辅源事件在计入分母前被过滤。主侧缺前值且辅源无事件时，还可能出现 `passed=true` 的零比较跳过。留存范围、匹配数、单边缺证、不可推导和差异，使结果可区分已证实无事件、已对拍一致、部分覆盖、存在冲突和辅源不可用。发现重大冲突时，沿现有用途准入规则隔离受影响证券或用途。 [对账口径](../../packages/application/src/ditto_application/commands/quality_reconciliation.py#L267) · [结果判定](../../packages/application/src/ditto_application/commands/quality_reconciliation.py#L395)
+3. **复用收盘回执留证。** 同日命名文件可原子替换，文件名代表下载日。已安排的未来权益事件也会出现在快照里。用现有收盘证据记录目标日、主源范围与身份、精确 Fuyao 摘要和观察时点、实际完成时间及分母。来源发布时间无证据时标为未知。在数据健康页展示结果，按需展开差异。对正常、慢下载、辅源失败和单边事件做定向验证，再随自然夜链验收实际留证。 [同日文件替换](../../packages/data/src/ditto_data/sources/fuyao/source.py#L809) · [正式夜链](../../apps/backend/src/ditto_apps/jobs/flows/history_publication.py#L41) · [自然夜链验收](../evidence/734-local-handoff/local-tickets/local-065.md)
+
+本轮定向 81 项通过，另有独立定向组合 126 项通过，测试范围有交集。实际复核以只读留存样本、任务状态和隔离反例为依据，没有重拉外部源或触发生产发布。
+
 ## 下一批及停止条件
 
 1. **先证明日用主链。** 沿[自然夜链验收](../evidence/734-local-handoff/local-tickets/local-065.md)留真实应跑分母、就绪、发布、迟到与补齐、资源及告警。并行修回测真实输入预检与正常版本选择，在同一候选交本人完成一条合格的 A 股回测、重开与恢复。首个成功自然样本和正式连续运行门分别计数。

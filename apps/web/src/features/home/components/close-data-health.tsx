@@ -78,6 +78,70 @@ function setDateInUrl(date: string) {
 	window.history.replaceState(window.history.state, "", url);
 }
 
+type Adjustment = NonNullable<Awaited<ReturnType<typeof fetchCloseReadiness>>["adjustment"]>;
+
+function AdjustmentDetails({ receipt, first }: { receipt: Adjustment; first: Adjustment | null }) {
+	return (
+		<section aria-label="复权对账详情" className="space-y-1">
+			<p>
+				主源因子变化 {receipt.primaryChanges ?? "未知"} · Fuyao 事件 {receipt.secondaryEvents ?? "未知"}
+				{" · "}配对 {receipt.paired ?? "未知"} · 可比 {receipt.comparable ?? "未知"}
+				{" · "}容差内 {receipt.withinTolerance ?? "未知"} · 超差 {receipt.conflicts ?? "未知"}
+			</p>
+			{receipt.reason && <p>{receipt.reason}</p>}
+			<p>完成于 {formatTime(receipt.completedAt)}</p>
+			{first && (
+				<p>
+					首次 {formatTime(first.completedAt)} · {first.status}
+				</p>
+			)}
+			<p>
+				前收取自 Tushare · 回看起点 {receipt.windowStart} · 主源证据截至 {formatTime(receipt.cutoff)}
+			</p>
+			{receipt.targetFactorId && (
+				<p>
+					目标日因子快照 <IdentityText value={receipt.targetFactorId} />
+				</p>
+			)}
+			{receipt.primaryIds.length > 0 && (
+				<details>
+					<summary className="cursor-pointer">主源快照（{receipt.primaryIds.length}）</summary>
+					<ul>
+						{receipt.primaryIds.map((id) => (
+							<li key={id}>
+								<code className="break-all">{id}</code>
+							</li>
+						))}
+					</ul>
+				</details>
+			)}
+			{receipt.fuyaoHash && (
+				<p>
+					Fuyao SHA-256 <IdentityText value={receipt.fuyaoHash} />
+				</p>
+			)}
+			{receipt.fuyaoObservedAt && (
+				<p>
+					Fuyao 观察于 {formatTime(receipt.fuyaoObservedAt)} · 供应商发布时间{" "}
+					{receipt.fuyaoPublishedAt ? formatTime(receipt.fuyaoPublishedAt) : "未知"}
+				</p>
+			)}
+			{receipt.findings.length > 0 && (
+				<ul aria-label="待核实证券">
+					{receipt.findings.map(({ ticker, reason, primaryRatio, secondaryRatio }) => (
+						<li key={JSON.stringify([ticker, reason])}>
+							{ticker} · {reason}
+							{primaryRatio != null &&
+								secondaryRatio != null &&
+								` · Tushare ${primaryRatio.toPrecision(7)} / Fuyao ${secondaryRatio.toPrecision(7)}`}
+						</li>
+					))}
+				</ul>
+			)}
+		</section>
+	);
+}
+
 export function CloseDataHealth() {
 	const [selectedDay, setSelectedDay] = useState(
 		() => new URLSearchParams(window.location.search).get("data-health-date") ?? "",
@@ -89,6 +153,7 @@ export function CloseDataHealth() {
 	const publication = data?.publication;
 	const lastRelease = data?.lastRelease;
 	const margin = data?.margin;
+	const adjustment = data?.adjustment;
 	const hasCurrentRelease = lastRelease && lastRelease.through === data?.day;
 	const supersededReceipt = hasCurrentRelease && lastRelease.data_version_id !== publication?.data_version_id;
 	const displayReceipt = supersededReceipt ? null : publication;
@@ -124,6 +189,10 @@ export function CloseDataHealth() {
 						{displayReceipt ? PUBLICATION_LABELS[displayReceipt.status] : hasCurrentRelease ? "已发布" : "等待"}
 						{" · "}
 						因子 {displayReceipt ? FACTOR_LABELS[displayReceipt.factor_status] : "待核验"}
+					</p>
+					<p>
+						复权对账 {data.calendarStatus === "closed" ? "休市" : (adjustment?.status ?? "无留存证据")}
+						{data.calendarStatus !== "closed" && adjustment?.comparable != null && ` · ${adjustment.comparable} 项可比`}
 					</p>
 				</>
 			)}
@@ -187,6 +256,9 @@ export function CloseDataHealth() {
 									因子 {displayReceipt.completed_factors ?? "未知"}/{displayReceipt.expected_factors}
 								</p>
 							)}
+							{adjustment && data.calendarStatus !== "closed" && (
+								<AdjustmentDetails receipt={adjustment} first={data.firstAdjustment} />
+							)}
 							{margin?.trade_date && (
 								<p>
 									两融 {margin.trade_date} · 09:15{" "}
@@ -219,6 +291,9 @@ export function CloseDataHealth() {
 								<p key={deadline.scheduled_at}>
 									{formatTime(deadline.scheduled_at)} · {DEADLINE_LABELS[deadline.status]}
 									<span className="block">实际核验 {formatTime(deadline.checked_at)}</span>
+									{deadline.status !== "closed" && (
+										<span className="block">截止时复权对账 {deadline.adjustment?.status ?? "无留存证据"}</span>
+									)}
 									{deadline.missing.length > 0 && (
 										<span className="block">
 											{deadline.missing.map((name) => DATASET_LABELS[name] ?? name).join("、")}

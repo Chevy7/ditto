@@ -12275,6 +12275,255 @@
         "title": "CatalogSourceSelectionStatusCountResponse",
         "type": "object"
       },
+      "CloseAdjustmentFinding": {
+        "description": "Provider ticker, reason and ratios for one investigation.",
+        "properties": {
+          "primary_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Ratio"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "secondary_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Ratio"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticker",
+          "reason"
+        ],
+        "title": "CloseAdjustmentFinding",
+        "type": "object"
+      },
+      "CloseAdjustmentReceipt": {
+        "description": "Tushare and Fuyao adjustment evidence for a single A-share session.",
+        "properties": {
+          "comparable": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparable"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "title": "Completed At",
+            "type": "string"
+          },
+          "conflicts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflicts"
+          },
+          "findings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CloseAdjustmentFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "fuyao_observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fuyao Observed At"
+          },
+          "fuyao_published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fuyao Published At"
+          },
+          "fuyao_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fuyao Sha256"
+          },
+          "paired": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paired"
+          },
+          "primary_changes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Changes"
+          },
+          "primary_cutoff": {
+            "format": "date-time",
+            "title": "Primary Cutoff",
+            "type": "string"
+          },
+          "primary_snapshot_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Primary Snapshot Ids",
+            "type": "array"
+          },
+          "primary_source": {
+            "const": "tushare",
+            "default": "tushare",
+            "title": "Primary Source",
+            "type": "string"
+          },
+          "primary_window_start": {
+            "format": "date",
+            "title": "Primary Window Start",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "rule_version": {
+            "title": "Rule Version",
+            "type": "string"
+          },
+          "scope": {
+            "const": "a_share_adj_factor",
+            "default": "a_share_adj_factor",
+            "title": "Scope",
+            "type": "string"
+          },
+          "secondary_events": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Events"
+          },
+          "secondary_source": {
+            "const": "fuyao",
+            "default": "fuyao",
+            "title": "Secondary Source",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "consistent",
+              "no_events",
+              "partial",
+              "conflict",
+              "pending",
+              "secondary_unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_factor_snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Factor Snapshot Id"
+          },
+          "trade_date": {
+            "format": "date",
+            "title": "Trade Date",
+            "type": "string"
+          },
+          "within_tolerance": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Within Tolerance"
+          }
+        },
+        "required": [
+          "trade_date",
+          "status",
+          "rule_version",
+          "primary_window_start",
+          "primary_cutoff",
+          "completed_at"
+        ],
+        "title": "CloseAdjustmentReceipt",
+        "type": "object"
+      },
       "CloseDatasetEvidence": {
         "description": "Target-day source rows and exact completion evidence.",
         "properties": {
@@ -12383,6 +12632,16 @@
       "CloseDeadlineReceipt": {
         "description": "First observed facts and publication timing for a scheduled check.",
         "properties": {
+          "adjustment_reconciliation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloseAdjustmentReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "checked_at": {
             "format": "date-time",
             "title": "Checked At",
@@ -12699,6 +12958,16 @@
       "CloseReadinessResponse": {
         "description": "Core data arrival, publication, factors and email for one business date.",
         "properties": {
+          "adjustment_reconciliation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloseAdjustmentReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "calendar_status": {
             "enum": [
               "open",
@@ -12726,6 +12995,16 @@
             },
             "title": "Deadlines",
             "type": "array"
+          },
+          "first_adjustment_reconciliation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloseAdjustmentReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "last_available_release": {
             "anyOf": [

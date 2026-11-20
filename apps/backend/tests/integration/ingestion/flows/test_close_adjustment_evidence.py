@@ -1,0 +1,306 @@
+"""Drive the actual close task, retained artifacts and readiness API projection."""
+
+from contextlib import nullcontext
+from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import Mock
+
+import polars as pl
+import pytest
+import yaml
+from ditto_application.processes.ingestion.eod_readiness import EodReadinessReport
+from ditto_apps.jobs import close_session
+from ditto_apps.jobs.tasks import dq_reconcile
+from ditto_apps.models.close_session import (
+    ClosePublicationReceipt,
+    CloseReadinessResponse,
+)
+from ditto_data.catalog.contracts import DataAssetRef
+from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
+from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
+from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
+from ditto_data.ingestion.partition_state import (
+    PartitionCheckpoint,
+    PartitionLifecycleStatus,
+)
+from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
+from ditto_data.quality.engine import QualityEngine
+from ditto_data.quality.spec import DatasetRules, DQSpec
+from ditto_data.services.metadata_service import MetadataService
+from ditto_data.sources.fuyao.client import date_to_ms
+from ditto_platform.foundation import SQLiteClient, SQLitePool
+
+_DAY = date(2026, 11, 19)
+_EARLIER = _DAY - timedelta(days=1)
+_NOW = datetime(2026, 11, 19, 14, 10, tzinfo=UTC)
+_CODES = [f"60000{i}.SH" for i in range(1, 7)]
+
+
+class Sources:
+    def __init__(self, root: Path, client: SQLiteClient) -> None:
+        self.snapshots = SQLiteProviderSnapshotStore(client)
+        self.lifecycle = SQLitePartitionLifecycleStore(client)
+        self.payloads = FilesystemProviderPayloadStore(root)
+        self.reader = SnapshotReadService(self.snapshots, self.payloads, self.lifecycle)
+
+    def snapshot(
+        self,
+        dataset: str,
+        field: str,
+        rows: list[tuple[str, date, float]],
+        at: datetime,
+    ) -> str:
+        frame = pl.DataFrame(
+            rows,
+            schema=[
+                ("source_ticker", pl.String),
+                ("trade_date", pl.Date),
+                (field, pl.Float64),
+            ],
+            orient="row",
+        )
+        artifact = self.payloads.retain_payload(
+            dataset_id=dataset, source="tushare", payload=frame
+        )
+        start, end = (
+            min(frame["trade_date"]).isoformat(),
+            max(frame["trade_date"]).isoformat(),
+        )
+        item = ProviderSnapshot.create(
+            ProviderSnapshotDraft(
+                dataset_id=dataset,
+                source="tushare",
+                request_start=start,
+                request_end=end,
+                schema_version="v1",
+                checksum=artifact.checksum,
+                canonical_asset=DataAssetRef(dataset, "market"),
+                request_parameters_hash="fixture",
+                response_metadata=(),
+                row_count=len(frame),
+                payload_uri=artifact.uri,
+                payload_retained=True,
+                created_at=at,
+            )
+        )
+        self.snapshots.append_snapshot(item)
+        key = item.snapshot_id
+        self.lifecycle.plan_partition(
+            PartitionCheckpoint(
+                key,
+                dataset,
+                "tushare",
+                start,
+                end,
+                PartitionLifecycleStatus.PLANNED,
+                None,
+                None,
+                None,
+                at,
+            )
+        )
+        self.lifecycle.advance_partition(
+            key,
+            PartitionLifecycleStatus.PAYLOAD_COMMITTED,
+            occurred_at=at,
+            evidence_id=f"payload:{artifact.checksum}:fixture:{key}",
+        )
+        self.lifecycle.advance_partition(
+            key, PartitionLifecycleStatus.COMPLETE, occurred_at=at, evidence_id=key
+        )
+        return key
+
+
+def _retain_dump(
+    root: Path, rows: list[tuple[str, date, float]], at: datetime
+) -> dict[str, object]:
+    frame = pl.DataFrame(
+        {
+            "thscode": [item[0] for item in rows],
+            "ex_date_ms": [date_to_ms(item[1]) for item in rows],
+            "currency": ["CNY"] * len(rows),
+            "dividend_per_share": [item[2] for item in rows],
+            "per_share_bonus": [0.0] * len(rows),
+            "allotment_ratio": [0.0] * len(rows),
+            "allotment_price": [0.0] * len(rows),
+        }
+    )
+    buffer = BytesIO()
+    frame.write_parquet(buffer)
+    content = buffer.getvalue()
+    digest = sha256(content).hexdigest()
+    path = root / "fuyao/dumps/adjustment-factors/retained" / f"{digest}.parquet"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return {"status": "success", "sha256": digest, "observed_at": at.isoformat()}
+
+
+def _wire_close(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reader: SnapshotReadService
+) -> None:
+    config = yaml.safe_load(Path("config/default/dq_rules/adj_factor.yml").read_text())
+    engine = QualityEngine(DQSpec(datasets={"adj_factor": DatasetRules(**config)}))
+    metadata = Mock()
+    registered = dict(zip(_CODES, range(1, 7), strict=True))
+    metadata.instrument.resolve_instrument_ids_batch.side_effect = lambda codes, *_: {
+        key: registered[key] for key in codes if key in registered
+    }
+    metadata.instrument.resolve_fuyao_instrument_ids.side_effect = lambda codes, **_: {
+        key: registered[key] for key in codes if key in registered
+    }
+    container = Mock()
+    container.get.side_effect = {
+        Path: tmp_path,
+        MetadataService: metadata,
+        SnapshotReadService: reader,
+        QualityEngine: engine,
+    }.__getitem__
+    monkeypatch.setattr(
+        dq_reconcile, "create_prefect_host", lambda: nullcontext(container)
+    )
+    monkeypatch.setattr(dq_reconcile, "close_operations_root", lambda _: tmp_path)
+    monkeypatch.setattr(close_session, "make_app_container", lambda: container)
+    monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
+    monkeypatch.setattr(
+        close_session, "latest_close_release", lambda *_: ("a" * 64, _DAY)
+    )
+    monkeypatch.setattr(
+        close_session,
+        "read_close_margin",
+        lambda *_: {"status": "calendar_missing"},
+    )
+    verifier = Mock()
+    verifier.verify.side_effect = lambda trade_date, **_: EodReadinessReport(
+        trade_date, "open", datetime.now(UTC), (), ()
+    )
+    monkeypatch.setattr(
+        close_session, "build_eod_readiness_verifier", lambda _: verifier
+    )
+
+
+def _assert_original_receipt(report: CloseReadinessResponse, digest: object) -> None:
+    assert report.first_adjustment_reconciliation is not None
+    assert report.first_adjustment_reconciliation.status == "conflict"
+    assert report.deadlines[0].adjustment_reconciliation is not None
+    assert report.deadlines[0].adjustment_reconciliation.fuyao_sha256 == digest
+
+
+@pytest.mark.pit
+def test_original_day_retains_first_conflict_and_late_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, time_machine
+) -> None:
+    time_machine.move_to(_NOW, tick=False)
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        sources = Sources(tmp_path, SQLiteClient(pool))
+        first = _NOW - timedelta(minutes=4)
+        later = _NOW + timedelta(minutes=10)
+        factor = sources.snapshot(
+            "adj_factor",
+            "adj_factor",
+            [(ticker, _EARLIER, 10.0) for ticker in _CODES[:5]]
+            + [
+                (ticker, _DAY, value)
+                for ticker, value in zip(
+                    _CODES, [10.5, 11.0, 12.0, 10.0, 11.0, 10.0], strict=True
+                )
+            ],
+            first,
+        )
+        sources.snapshot("adj_factor", "adj_factor", [(_CODES[0], _DAY, 10.0)], later)
+        price = sources.snapshot(
+            "stock_daily",
+            "close",
+            [(ticker, _EARLIER, 10.0) for ticker in _CODES if ticker != _CODES[4]]
+            + [(_CODES[4], _DAY + timedelta(days=1), 10.0)],
+            first,
+        )
+        _wire_close(monkeypatch, tmp_path, sources.reader)
+
+        dump = _retain_dump(
+            tmp_path,
+            [
+                (_CODES[0], _DAY, 0.5),
+                (_CODES[1], _DAY, 1.8),
+                (_CODES[3], _DAY, 1.0),
+                (_CODES[4], _DAY, 1.0),
+                ("699999.SH", _DAY, 1.0),
+                (_CODES[0], _DAY + timedelta(days=1), 9.0),
+            ],
+            first,
+        )
+        # The replaceable daily alias is unrelated to the observed digest.
+        (tmp_path / "fuyao/dumps/adjustment-factors/20261119.parquet").write_bytes(
+            b"stale"
+        )
+        result = dq_reconcile.run_close_dq_reconcile(_DAY.isoformat(), dump)
+        assert result["status"] == "conflict"
+        assert not result["passed"]
+        assert (result["primary_changes"], result["secondary_events"]) == (4, 5)
+        assert (
+            result["paired"],
+            result["comparable"],
+            result["within_tolerance"],
+            result["conflicts"],
+        ) == (3, 2, 1, 1)
+        assert set(result["primary_snapshot_ids"]) == {factor, price}
+        assert {(row["ticker"], row["reason"]) for row in result["findings"]} == {
+            (_CODES[1], "ratio_conflict"),
+            (_CODES[2], "primary_only"),
+            (_CODES[3], "secondary_only"),
+            (_CODES[4], "missing_prev_close"),
+            (_CODES[5], "primary_underivable"),
+            ("699999.SH", "secondary_unmapped"),
+        }
+        assert dq_reconcile.run_close_dq_reconcile(_DAY.isoformat(), dump) == result
+
+        store = close_session.CloseSessionEvidence(tmp_path)
+        publication = ClosePublicationReceipt(
+            trade_date=_DAY,
+            checked_at=_NOW,
+            status="published",
+            data_version_id="a" * 64,
+            factor_status="not_configured",
+        )
+        store.write(publication)
+        store.record_cutoff(publication, _NOW, _NOW, ())
+
+        time_machine.move_to(later, tick=False)
+        verified_path = (
+            tmp_path
+            / "fuyao/dumps/adjustment-factors/retained"
+            / f"{dump['sha256']}.parquet"
+        )
+        verified_path.write_bytes(b"replaced")
+        tampered = dq_reconcile.run_close_dq_reconcile(_DAY.isoformat(), dump)
+        assert tampered["reason"] == "FUYAO_ARTIFACT_UNVERIFIED"
+        report = close_session.read_close_session(_DAY)
+        assert report.publication == publication
+        assert report.adjustment_reconciliation is not None
+        assert report.adjustment_reconciliation.reason == tampered["reason"]
+        _assert_original_receipt(report, dump["sha256"])
+        assert (
+            close_session.read_close_session(_EARLIER).adjustment_reconciliation is None
+        )
+        time_machine.move_to(later + timedelta(minutes=1), tick=False)
+        empty_target = _retain_dump(
+            tmp_path, [(_CODES[0], _DAY + timedelta(days=1), 3.0)], datetime.now(UTC)
+        )
+        recovered = dq_reconcile.run_close_dq_reconcile(_DAY.isoformat(), empty_target)
+        assert recovered["status"] == "no_events"
+        assert recovered["passed"]
+        assert (
+            recovered["primary_changes"],
+            recovered["secondary_events"],
+            recovered["comparable"],
+        ) == (0, 0, 0)
+        report = close_session.read_close_session(_DAY)
+        assert report.adjustment_reconciliation is not None
+        assert report.adjustment_reconciliation.status == "no_events"
+        assert report.deadlines[0].adjustment_reconciliation is not None
+        assert report.deadlines[0].adjustment_reconciliation.status == "conflict"
+    finally:
+        pool.close_all()

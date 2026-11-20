@@ -24,6 +24,7 @@ import os
 import tempfile
 from collections.abc import Iterator
 from datetime import date, timedelta
+from io import BytesIO
 from itertools import batched
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -435,7 +436,9 @@ class FuyaoSource:
     # ── 对账协议（辅源）──────────────────────────────────────────
 
     @staticmethod
-    def adjustment_factors_frame(dump_path: Path) -> pl.DataFrame:
+    def adjustment_factors_frame(
+        dump_path: Path | BytesIO, *, full_ticker: bool = False
+    ) -> pl.DataFrame:
         """
         复权因子事件流 dump Parquet → 事件帧（#438 adj_factor 对账辅源）.
 
@@ -457,7 +460,11 @@ class FuyaoSource:
             )
         _validate_constant_column(raw, "currency", "CNY", kind="adjustment-factors")
         return raw.with_columns(
-            ticker=pl.col("thscode").str.split(".").list.get(0),
+            ticker=(
+                pl.col("thscode")
+                if full_ticker
+                else pl.col("thscode").str.split(".").list.get(0)
+            ),
             trade_date=pl.col("ex_date_ms").map_elements(
                 ms_to_date, return_dtype=pl.Date
             ),

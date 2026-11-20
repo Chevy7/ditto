@@ -1063,7 +1063,7 @@ class TestFuyaoDumpWiring:
             return_value=[],
         )
 
-    def test_flow_submits_dump_and_reconcile_without_wait_for(
+    def test_flow_waits_for_slow_dump_before_reconciling_exact_observation(
         self,
         mocker: MockerFixture,
         mock_daily_dq_batch_check: MagicMock,
@@ -1075,24 +1075,33 @@ class TestFuyaoDumpWiring:
         dump_task = mocker.patch(
             "ditto_apps.jobs.flows.daily.fuyao_dump_adjustment_factors"
         )
-        dump_future = mocker.Mock()
-        dump_future.result.return_value = {
+        observation = {
             "kind": "adjustment-factors",
             "status": "success",
+            "sha256": "a" * 64,
+            "observed_at": "2026-10-26T14:00:00+00:00",
         }
+        reconcile_task = mocker.patch(
+            "ditto_apps.jobs.flows.daily.dq_reconcile_adj_factor"
+        )
+        reconcile_task.submit.return_value.result.return_value = {}
+        dump_future = mocker.Mock()
+
+        def finish_download():
+            reconcile_task.submit.assert_not_called()
+            return observation
+
+        dump_future.result.side_effect = finish_download
         dump_task.submit.return_value = dump_future
 
-        result = DAILY_INGESTION_FLOW_RUNNER(
-            trade_date="2026-10-26",
-            source="tushare",
-        )
+        result = DAILY_INGESTION_FLOW_RUNNER(trade_date="2026-10-26", source="tushare")
 
         dump_task.submit.assert_called_once_with()
         assert "wait_for" not in mock_daily_dq_batch_check.submit.call_args.kwargs
-        assert result["fuyao_dump"] == {
-            "kind": "adjustment-factors",
-            "status": "success",
-        }
+        reconcile_task.submit.assert_called_once_with(
+            trade_date="2026-10-26", dump=observation
+        )
+        assert result["fuyao_dump"] == observation
 
     def test_dump_failure_reported_without_breaking_flow(
         self,

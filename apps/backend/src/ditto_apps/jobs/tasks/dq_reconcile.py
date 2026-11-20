@@ -10,6 +10,7 @@ flow——辅源 fuyao 属可选数据源，其缺席降级为对账不可用，
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, cast
 
 from ditto_application.commands.quality_reconciliation import (
@@ -21,7 +22,12 @@ from ditto_application.queries.market import MarketQueryFacade
 from ditto_platform.foundation import logger
 from prefect import task
 
+from ditto_apps.jobs.close_session import CloseSessionEvidence
 from ditto_apps.jobs.context import create_prefect_host
+from ditto_apps.registry.contexts.adjustment_reconciliation import (
+    reconcile_close_adjustment,
+)
+from ditto_apps.registry.contexts.ingestion import close_operations_root
 
 
 def _run_reconciliation(trade_date: str) -> ReconciliationResult | None:
@@ -134,11 +140,34 @@ def run_dq_reconcile_adj_factor(trade_date: str) -> dict[str, Any]:
     return _serialize(reconciliation)
 
 
+def run_close_dq_reconcile(trade_date: str, dump: dict[str, object]) -> dict[str, Any]:
+    """Record the business outcome even when the optional source is absent."""
+    with create_prefect_host() as container:
+        receipt = reconcile_close_adjustment(
+            container, date.fromisoformat(trade_date), dump
+        )
+        receipt = CloseSessionEvidence(
+            close_operations_root(container)
+        ).record_adjustment(receipt)
+    return receipt.model_dump(mode="json") | {
+        "dataset": "adj_factor",
+        "passed": receipt.status in {"consistent", "no_events"},
+        "skipped": receipt.status in {"no_events", "secondary_unavailable", "pending"},
+        "skip_reason": receipt.reason,
+        "diff_count": receipt.conflicts,
+        "matched_count": receipt.comparable,
+    }
+
+
 @task(
     name="dq-reconcile-adj-factor",
     description="例行 adj_factor 跨源对账(主源 Tushare 因子 vs fuyao 事件)",
     tags=["dq", "reconcile", "adj-factor"],
 )
-async def dq_reconcile_adj_factor(trade_date: str) -> dict[str, Any]:
+async def dq_reconcile_adj_factor(
+    trade_date: str, dump: dict[str, object] | None = None
+) -> dict[str, Any]:
     """Prefect wrapper for :func:`run_dq_reconcile_adj_factor`."""
-    return run_dq_reconcile_adj_factor(trade_date)
+    if dump is None:
+        return run_dq_reconcile_adj_factor(trade_date)
+    return run_close_dq_reconcile(trade_date, dump)

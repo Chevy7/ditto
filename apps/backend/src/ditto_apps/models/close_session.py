@@ -82,6 +82,49 @@ class CloseReleaseReference(BaseModel):
     published_at: datetime | None = None
 
 
+class CloseAdjustmentFinding(BaseModel):
+    """Provider ticker, reason and ratios for one investigation."""
+
+    ticker: str
+    reason: str
+    primary_ratio: float | None = None
+    secondary_ratio: float | None = None
+
+
+class CloseAdjustmentReceipt(BaseModel):
+    """Tushare and Fuyao adjustment evidence for a single A-share session."""
+
+    trade_date: date
+    status: Literal[
+        "consistent",
+        "no_events",
+        "partial",
+        "conflict",
+        "pending",
+        "secondary_unavailable",
+    ]
+    reason: str | None = None
+    scope: Literal["a_share_adj_factor"] = "a_share_adj_factor"
+    rule_version: str
+    primary_source: Literal["tushare"] = "tushare"
+    secondary_source: Literal["fuyao"] = "fuyao"
+    primary_window_start: date
+    primary_cutoff: datetime
+    primary_snapshot_ids: tuple[str, ...] = ()
+    target_factor_snapshot_id: str | None = None
+    fuyao_sha256: str | None = None
+    fuyao_observed_at: datetime | None = None
+    fuyao_published_at: datetime | None = None
+    completed_at: datetime
+    primary_changes: int | None = None
+    secondary_events: int | None = None
+    paired: int | None = None
+    comparable: int | None = None
+    within_tolerance: int | None = None
+    conflicts: int | None = None
+    findings: tuple[CloseAdjustmentFinding, ...] = ()
+
+
 class CloseDeadlineReceipt(BaseModel):
     """First observed facts and publication timing for a scheduled check."""
 
@@ -96,6 +139,7 @@ class CloseDeadlineReceipt(BaseModel):
     ]
     publication: ClosePublicationReceipt
     missing: tuple[str, ...]
+    adjustment_reconciliation: CloseAdjustmentReceipt | None = None
 
 
 class CloseReadinessResponse(BaseModel):
@@ -113,3 +157,5 @@ class CloseReadinessResponse(BaseModel):
     margin: CloseMarginEvidence
     mail: list[CloseMailReceipt]
     deadlines: list[CloseDeadlineReceipt]
+    adjustment_reconciliation: CloseAdjustmentReceipt | None = None
+    first_adjustment_reconciliation: CloseAdjustmentReceipt | None = None

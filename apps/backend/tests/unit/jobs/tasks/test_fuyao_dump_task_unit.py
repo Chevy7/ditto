@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,8 @@ def test_success_returns_stats(mocker: MockerFixture) -> None:
             tickers=5_580,
             duplicate_keys=0,
             date_range=None,
+            sha256="a" * 64,
+            observed_at=datetime(2026, 10, 26, 14, tzinfo=UTC),
         ),
     )
 
@@ -36,6 +39,8 @@ def test_success_returns_stats(mocker: MockerFixture) -> None:
         "kind": "adjustment-factors",
         "status": "success",
         "path": "/data/fuyao/dumps/adjustment-factors/20261026.parquet",
+        "sha256": "a" * 64,
+        "observed_at": "2026-10-26T14:00:00+00:00",
         "rows": 12_345,
         "tickers": 5_580,
         "duplicate_keys": 0,
@@ -98,6 +103,8 @@ def test_result_keys_stable_across_statuses(mocker: MockerFixture) -> None:
         "kind",
         "status",
         "path",
+        "sha256",
+        "observed_at",
         "rows",
         "tickers",
         "duplicate_keys",

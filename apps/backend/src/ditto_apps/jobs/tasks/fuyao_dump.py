@@ -32,6 +32,10 @@ def _result(
         "kind": _DUMP_KIND,
         "status": status,
         "path": str(outcome.path) if outcome else None,
+        "sha256": outcome.sha256 if outcome else None,
+        "observed_at": (
+            outcome.observed_at.isoformat() if outcome and outcome.observed_at else None
+        ),
         "rows": outcome.rows if outcome else None,
         "tickers": outcome.tickers if outcome else None,
         "duplicate_keys": outcome.duplicate_keys if outcome else None,

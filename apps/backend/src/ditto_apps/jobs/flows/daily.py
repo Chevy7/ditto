@@ -552,12 +552,19 @@ def daily_ingestion_flow(
             "degraded": True,
         }
 
-    # 5.5 例行 adj_factor 跨源对账（#515 A3）：排在 DQC 之后（上方
-    # dqc_future.result() 已阻塞保证顺序，不加 wait_for 防 Failed 传播
-    # NotReady），失败显式 skip 不拖垮摄取链（结果在 reconcile_results
-    # 键下报告）；fuyao dump 的等待移除（#617 陈旧守卫在任务内自行降级），
-    # dump 崩溃由 result 隔离兜底（票 local-031）。
-    reconcile_future = dq_reconcile_adj_factor.submit(trade_date=trade_date)
+    # Collect the download's terminal result before submitting reconciliation.
+    # A failed Prefect future degrades to an evidence receipt, not NotReady.
+    try:
+        fuyao_dump_result = cast(dict[str, object], dump_future.result())
+    except Exception as exc:
+        fuyao_dump_result = cast(
+            dict[str, object],
+            {"status": "failed", "message": f"{type(exc).__name__}: {exc}"},
+        )
+
+    reconcile_future = dq_reconcile_adj_factor.submit(
+        trade_date=trade_date, dump=fuyao_dump_result
+    )
     try:
         reconcile_results = cast(dict[str, Any], reconcile_future.result())
     except Exception as exc:
@@ -574,13 +581,6 @@ def daily_ingestion_flow(
             "skipped": True,
             "skip_reason": f"reconcile_task_crash: {type(exc).__name__}",
         }
-    try:
-        fuyao_dump_result = cast(dict[str, object], dump_future.result())
-    except Exception as exc:
-        fuyao_dump_result = cast(
-            dict[str, object],
-            {"status": "failed", "message": f"{type(exc).__name__}: {exc}"},
-        )
 
     # 6. 汇总统计
     result = _completed_ingestion_result(

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 0bc29e4022ecac4427f8085d0c53cf64f63e15881278408df7c4fa45de74cefb
+ * Schema SHA-256: 3693aa3cb48569e8e39cc60c716bee2afe9071cff38e4807bc872ebc135bfa52
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9259,6 +9259,103 @@ export interface components {
             status: string;
         };
         /**
+         * CloseAdjustmentFinding
+         * @description Provider ticker, reason and ratios for one investigation.
+         */
+        CloseAdjustmentFinding: {
+            /** Primary Ratio */
+            primary_ratio?: number | null;
+            /** Reason */
+            reason: string;
+            /** Secondary Ratio */
+            secondary_ratio?: number | null;
+            /** Ticker */
+            ticker: string;
+        };
+        /**
+         * CloseAdjustmentReceipt
+         * @description Tushare and Fuyao adjustment evidence for a single A-share session.
+         */
+        CloseAdjustmentReceipt: {
+            /** Comparable */
+            comparable?: number | null;
+            /**
+             * Completed At
+             * Format: date-time
+             */
+            completed_at: string;
+            /** Conflicts */
+            conflicts?: number | null;
+            /**
+             * Findings
+             * @default []
+             */
+            findings: components["schemas"]["CloseAdjustmentFinding"][];
+            /** Fuyao Observed At */
+            fuyao_observed_at?: string | null;
+            /** Fuyao Published At */
+            fuyao_published_at?: string | null;
+            /** Fuyao Sha256 */
+            fuyao_sha256?: string | null;
+            /** Paired */
+            paired?: number | null;
+            /** Primary Changes */
+            primary_changes?: number | null;
+            /**
+             * Primary Cutoff
+             * Format: date-time
+             */
+            primary_cutoff: string;
+            /**
+             * Primary Snapshot Ids
+             * @default []
+             */
+            primary_snapshot_ids: string[];
+            /**
+             * Primary Source
+             * @default tushare
+             * @constant
+             */
+            primary_source: "tushare";
+            /**
+             * Primary Window Start
+             * Format: date
+             */
+            primary_window_start: string;
+            /** Reason */
+            reason?: string | null;
+            /** Rule Version */
+            rule_version: string;
+            /**
+             * Scope
+             * @default a_share_adj_factor
+             * @constant
+             */
+            scope: "a_share_adj_factor";
+            /** Secondary Events */
+            secondary_events?: number | null;
+            /**
+             * Secondary Source
+             * @default fuyao
+             * @constant
+             */
+            secondary_source: "fuyao";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "consistent" | "no_events" | "partial" | "conflict" | "pending" | "secondary_unavailable";
+            /** Target Factor Snapshot Id */
+            target_factor_snapshot_id?: string | null;
+            /**
+             * Trade Date
+             * Format: date
+             */
+            trade_date: string;
+            /** Within Tolerance */
+            within_tolerance?: number | null;
+        };
+        /**
          * CloseDatasetEvidence
          * @description Target-day source rows and exact completion evidence.
          */
@@ -9287,6 +9384,7 @@ export interface components {
          * @description First observed facts and publication timing for a scheduled check.
          */
         CloseDeadlineReceipt: {
+            adjustment_reconciliation?: components["schemas"]["CloseAdjustmentReceipt"] | null;
             /**
              * Checked At
              * Format: date-time
@@ -9403,6 +9501,7 @@ export interface components {
          * @description Core data arrival, publication, factors and email for one business date.
          */
         CloseReadinessResponse: {
+            adjustment_reconciliation?: components["schemas"]["CloseAdjustmentReceipt"] | null;
             /**
              * Calendar Status
              * @enum {string}
@@ -9417,6 +9516,7 @@ export interface components {
             datasets: components["schemas"]["CloseDatasetEvidence"][];
             /** Deadlines */
             deadlines: components["schemas"]["CloseDeadlineReceipt"][];
+            first_adjustment_reconciliation?: components["schemas"]["CloseAdjustmentReceipt"] | null;
             last_available_release?: components["schemas"]["CloseReleaseReference"] | null;
             /** Mail */
             mail: components["schemas"]["CloseMailReceipt"][];

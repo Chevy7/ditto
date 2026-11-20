@@ -9,14 +9,19 @@ adj_factor 对账（#515 A3）需要每日刷新 adjustment-factors dump（陈�
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from typing import Any, cast
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import polars as pl
 from dishka import Container
+from ditto_platform.foundation.util.io import atomic_bytes_write
 
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.infra.protocol_adapters import (
@@ -49,6 +54,8 @@ class FuyaoDumpDownload:
     date_range: tuple[date, date] | None
     identities_registered: int = 0
     identities_unresolved: int = 0
+    sha256: str | None = None
+    observed_at: datetime | None = None
 
 
 def dump_dest(data_root: Path, kind: DumpKind) -> Path:
@@ -126,37 +133,72 @@ def _register_fuyao_identities(
 
 def download_fuyao_dump(kind: DumpKind) -> FuyaoDumpDownload:
     """
-    下载全市场 dump 不可变快照并返回统计；源未配置抛 FuyaoSourceUnconfiguredError.
+    下载全市场 dump；保留用于收盘复核的精确复权原件。
 
-    坏帧（不可读/空快照）当场清理并抛错——空 dump 过滤任何目标日同样得
-    零事件，会在对账层被误读为「无除权事件的正常日」（correctness F2）；
-    清掉当日名让 latest 回到上一份，陈旧守卫会响亮拒绝而非静默误判。
+    下载与验证使用本次独有的 staging 路径。日文件供按需入口使用，
+    内容摘要路径供收盘对账使用。
     """
     container = make_app_container()
     try:
         source = _resolve_fuyao_source(container)
         data_root = container.get(Path)
         dest = dump_dest(data_root, kind)
-        source.download_market_dump(kind, dest)
+        staging = dest.with_name(f".{dest.stem}.{uuid4().hex}.parquet")
         try:
-            frame = pl.read_parquet(dest)
-        except Exception:
-            dest.unlink(missing_ok=True)
-            raise
-        outcome = _dump_stats(frame, kind, dest)
-        if outcome.rows == 0 or outcome.tickers == 0:
-            dest.unlink(missing_ok=True)
-            raise ValueError(
-                f"fuyao dump {kind} snapshot is empty "
-                + f"(rows={outcome.rows}, tickers={outcome.tickers}): rejected"
-            )
+            source.download_market_dump(kind, staging)
+            observed = datetime.now(UTC)
+            frame = pl.read_parquet(staging)
+            outcome = _dump_stats(frame, kind, dest)
+            if outcome.rows == 0 or outcome.tickers == 0:
+                raise ValueError(f"fuyao dump {kind} snapshot is empty: rejected")
+            digest = None
+            if kind == "adjustment-factors":
+                content = staging.read_bytes()
+                digest = sha256(content).hexdigest()
+                retained = dest.parent / "retained" / f"{digest}.parquet"
+                if not retained.exists():
+                    atomic_bytes_write(content, retained)
+                if sha256(retained.read_bytes()).hexdigest() != digest:
+                    raise ValueError("fuyao retained dump checksum mismatch")
+            staging.replace(dest)
+        finally:
+            staging.unlink(missing_ok=True)
         registered, unresolved = _register_fuyao_identities(
-            container, frame, datetime.strptime(dest.stem, "%Y%m%d").date()
+            container, frame, observed.astimezone(ZoneInfo("Asia/Shanghai")).date()
         )
         return replace(
             outcome,
             identities_registered=registered,
             identities_unresolved=unresolved,
+            sha256=digest,
+            observed_at=observed,
         )
     finally:
         container.close()
+
+
+def read_retained_adjustment_events(
+    data_root: Path, digest: str, target: date
+) -> pl.DataFrame:
+    """Verify and decode the same bytes, independently of the mutable daily name."""
+    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise ValueError("invalid fuyao dump digest")
+    path = (
+        data_root
+        / "fuyao"
+        / "dumps"
+        / "adjustment-factors"
+        / "retained"
+        / f"{digest}.parquet"
+    )
+    content = path.read_bytes()
+    if sha256(content).hexdigest() != digest:
+        raise ValueError("fuyao retained dump checksum mismatch")
+    events = FuyaoSource.adjustment_factors_frame(BytesIO(content), full_ticker=True)
+    if (
+        events.is_empty()
+        or events["trade_date"].null_count()
+        or events["ticker"].null_count()
+    ):
+        raise ValueError("fuyao retained dump has missing event identities")
+    return events.filter(pl.col("trade_date") == target)

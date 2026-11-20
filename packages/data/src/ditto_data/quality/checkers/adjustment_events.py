@@ -23,6 +23,7 @@ __all__ = [
     "EVENT_VALUE_COLUMNS",
     "derive_event_adjustment_ratios",
     "derive_factor_ratios",
+    "factor_ratio_observations",
 ]
 
 # 稀疏事件流：不适用的分量为 null，按 0 参与公式（§ #438 裁决）
@@ -83,26 +84,48 @@ def derive_factor_ratios(factor_window: pl.DataFrame, trade_date: date) -> pl.Da
     required = {"instrument_id", "trade_date", "adj_factor"}
     if factor_window.is_empty() or not required.issubset(factor_window.columns):
         return _empty_factor_ratio_frame()
-    frame = factor_window.select(*required)
+    return (
+        factor_ratio_observations(factor_window, trade_date)
+        .filter(pl.col("changed"))
+        .select("instrument_id", "trade_date", "adjustment_ratio")
+    )
+
+
+def factor_ratio_observations(
+    frame: pl.DataFrame, trade_date: date, *, key: str = "instrument_id"
+) -> pl.DataFrame:
+    """Keep all target-day keys, including those without a usable prior factor."""
     if frame["trade_date"].dtype == pl.String:
         frame = frame.with_columns(pl.col("trade_date").str.to_date())
-    target = frame.filter(pl.col("trade_date") == trade_date)
-    previous_latest = (
+    previous = (
         frame.filter(pl.col("trade_date") < trade_date)
-        .sort("trade_date")
-        .group_by("instrument_id")
-        .agg(pl.col("adj_factor").last().alias("prev_factor"))
-    )
-    changed = (
-        target.join(previous_latest, on="instrument_id", how="inner")
-        .select(
-            "instrument_id",
-            trade_date=pl.lit(trade_date, dtype=pl.Date),
-            adjustment_ratio=pl.col("adj_factor") / pl.col("prev_factor"),
+        .filter(pl.col("trade_date") == pl.col("trade_date").max().over(key))
+        .group_by(key)
+        .agg(
+            pl.when(pl.len() == 1)
+            .then(pl.col("adj_factor").first())
+            .alias("prev_factor")
         )
-        .filter((pl.col("adjustment_ratio") - 1.0).abs() > _FACTOR_RATIO_EPSILON)
     )
-    return changed
+    current = pl.col("adj_factor")
+    prior = pl.col("prev_factor")
+    ratio = current / prior
+    return (
+        frame.filter(pl.col("trade_date") == trade_date)
+        .join(previous, on=key, how="left")
+        .with_columns(
+            adjustment_ratio=pl.when(
+                current.is_finite()
+                & prior.is_finite()
+                & (current > 0)
+                & (prior > 0)
+                & ratio.is_finite()
+            ).then(ratio)
+        )
+        .with_columns(
+            changed=(pl.col("adjustment_ratio") - 1.0).abs() > _FACTOR_RATIO_EPSILON
+        )
+    )
 
 
 def derive_event_adjustment_ratios(
