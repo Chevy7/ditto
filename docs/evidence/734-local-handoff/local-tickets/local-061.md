@@ -1,12 +1,12 @@
 # local-061 核对状态根并重建 11 月 19 日规范候选
 
 - 本地 ID：local-061
-- 状态：隔离候选已构建并校验，待生产切换
+- 状态：隔离候选已校验，价格与执行版本已登记生产并读回
 - 标签：ready-for-agent
 - 负责人：Codex
 - 父票：[local-059 收盘数据就绪、规范发布与运行可见性](local-059.md)
 - 关联：[local-050 规范发布](local-050.md)、[local-057 生产补采](local-057.md)
-- Blocked by：[local-060](local-060.md)
+- Blocked by：无；真实自然排程由 [local-065](local-065.md) 持续验收
 - 创建/更新：2026-11-20
 - GitHub 同步：未同步，URL 无
 
@@ -49,3 +49,5 @@
 重启校验新候选登记、原料校验和、完成回执与规范文件。两处生产当前选择仍为主库无当前指针，以及旧根 `2bc15023…2e53f`。旧固定回测 `recent-050-close-9bbd26274538` 仍可读 8 个净值点，其报告哈希为 `b5678b2bd064cfa5e60b9117003abb21957074650f713ff230857d2cdcbd1c37`。
 
 本机证据位于实施 worktree 的 `.cache/local-059/runs/`，包括 `cross-root-audit.json`、`import-retained.json`、`candidate-qualification.json`、`finance-session-coverage.parquet` 和 `restart-and-recovery.log`。
+
+11 月 20 日 15:53 在主库登记价格与执行候选前，从已验隔离证据补入 50 个该产物实际缺少的精确快照和 920309.BJ 的 11 月 17 日成员区间。正式状态根通过产物和 7,445 个来源快照的核验，见 [local-065](local-065.md#2026-11-20-生产切换与读回)。含财务版本继续用于隔离覆盖复核。
