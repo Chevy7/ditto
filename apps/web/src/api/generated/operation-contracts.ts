@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 16925018f8ff3d705733e6cd9a9a51d83872e6995f1261c07fefe749e8f4970e
+ * Schema SHA-256: ebbc2ba7108525443b3c575710123674f57e7760aac802a316f40148271202dc
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -488,6 +488,16 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/ingestion/catalog/source-health/summary": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/ingestion/close-readiness": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -2424,6 +2434,12 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "query": ["available_sources", "dataset_ids", "trade_dates"],
+    },
+  },
+  "get /api/v1/ingestion/close-readiness": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["trade_date"],
     },
   },
   "get /api/v1/ingestion/dq-summary": {

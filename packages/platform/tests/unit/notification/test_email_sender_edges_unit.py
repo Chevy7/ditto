@@ -43,11 +43,12 @@ def test_sender_without_recipients_skips_smtp() -> None:
 def test_sender_builds_html_message_without_optional_smtp_credentials() -> None:
     with patch.object(email_module.smtplib, "SMTP") as smtp:
         server = smtp.return_value.__enter__.return_value
+        server.send_message.return_value = {}
         sender = EmailSender(_settings())
 
         assert sender.send("<strong>ready</strong>") is True
 
-    smtp.assert_called_once_with("smtp.invalid", 2525)
+    smtp.assert_called_once_with("smtp.invalid", 2525, timeout=30)
     server.starttls.assert_not_called()
     server.login.assert_not_called()
     message = server.send_message.call_args.args[0]
@@ -60,6 +61,7 @@ def test_sender_builds_html_message_without_optional_smtp_credentials() -> None:
 def test_sender_authenticates_when_both_credentials_are_configured() -> None:
     with patch.object(email_module.smtplib, "SMTP") as smtp:
         server = smtp.return_value.__enter__.return_value
+        server.send_message.return_value = {}
         sender = EmailSender(_settings(email_username="ditto", email_password="secret"))
 
         assert sender.send("authenticated") is True

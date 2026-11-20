@@ -1,0 +1,171 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { closeReadinessReason, fetchCloseReadiness } from "../api/close-readiness";
+
+const DATASET_LABELS: Record<string, string> = {
+	stock_daily: "股票日线",
+	adj_factor: "复权因子",
+	stock_status: "股票状态",
+	stock_limit: "涨跌停价格",
+	index_daily: "指数日线",
+};
+
+const PUBLICATION_LABELS = {
+	waiting: "等待",
+	blocked: "受阻",
+	published: "已发布",
+	skipped: "休市",
+};
+
+const FACTOR_LABELS = {
+	waiting: "等待",
+	blocked: "缺少产物",
+	complete: "已产出",
+	not_configured: "未配置",
+};
+
+const MAIL_LABELS = {
+	not_configured: "未配置",
+	failed: "发送失败",
+	smtp_accepted: "SMTP 已接受",
+	pending_confirmation: "待确认",
+};
+
+function formatTime(time: string) {
+	return new Intl.DateTimeFormat("zh-CN", {
+		dateStyle: "short",
+		timeStyle: "medium",
+		timeZone: "Asia/Shanghai",
+	}).format(new Date(time));
+}
+
+function setDateInUrl(date: string) {
+	const url = new URL(window.location.href);
+	if (date) url.searchParams.set("data-health-date", date);
+	else url.searchParams.delete("data-health-date");
+	window.history.replaceState(window.history.state, "", url);
+}
+
+export function CloseDataHealth() {
+	const [selectedDay, setSelectedDay] = useState(
+		() => new URLSearchParams(window.location.search).get("data-health-date") ?? "",
+	);
+	const { data, isPending, isError, refetch } = useQuery({
+		queryKey: ["home", "close-readiness", selectedDay],
+		queryFn: () => fetchCloseReadiness(selectedDay),
+	});
+	const publication = data?.publication;
+	const lastRelease = data?.lastRelease;
+	const margin = data?.margin;
+	const hasCurrentRelease = lastRelease && lastRelease.through === data?.day;
+
+	return (
+		<div className="space-y-2 px-3 pb-2 text-xs">
+			{isPending && <p role="status">正在核验收盘数据</p>}
+			{isError && (
+				<p role="alert">
+					收盘数据核验失败{" "}
+					<button type="button" onClick={() => void refetch()} className="underline">
+						重试
+					</button>
+				</p>
+			)}
+			{data && (
+				<>
+					<p className="font-medium">
+						{data.day} ·{" "}
+						{data.calendarStatus === "closed"
+							? "休市"
+							: data.calendarStatus === "missing"
+								? "交易日历缺证"
+								: `核心数据 ${data.readyCount}/${data.datasets.length} 就绪`}
+					</p>
+					<p>
+						规范发布 {publication ? PUBLICATION_LABELS[publication.status] : hasCurrentRelease ? "已发布" : "等待"}
+						{" · "}
+						因子 {publication ? FACTOR_LABELS[publication.factor_status] : "待核验"}
+					</p>
+				</>
+			)}
+			<details open={selectedDay ? true : undefined}>
+				<summary className="cursor-pointer py-1">查看详情</summary>
+				<div className="space-y-2 pt-2">
+					<label className="flex flex-wrap items-center gap-2">
+						目标交易日
+						<input
+							type="date"
+							value={selectedDay || data?.day || ""}
+							className="max-w-full rounded border border-current px-1"
+							onChange={(event) => {
+								setSelectedDay(event.currentTarget.value);
+								setDateInUrl(event.currentTarget.value);
+							}}
+						/>
+					</label>
+					{data && (
+						<>
+							<p>价格与执行所需核心数据 · {data.checkedAt && formatTime(data.checkedAt)} 核验</p>
+							<ul className="space-y-2">
+								{data.datasets.map((dataset) => (
+									<li key={dataset.dataset}>
+										{DATASET_LABELS[dataset.dataset] ?? dataset.dataset} ·{" "}
+										{dataset.ready ? "就绪" : dataset.reason && closeReadinessReason(dataset.reason)}
+										{dataset.valid_rows != null && ` · ${dataset.valid_rows} 行`}
+										{dataset.completed_at && <p>完成于 {formatTime(dataset.completed_at)}</p>}
+										{dataset.snapshot_id && <code className="block break-all">{dataset.snapshot_id}</code>}
+									</li>
+								))}
+							</ul>
+							{publication?.reason && <p>{closeReadinessReason(publication.reason)}</p>}
+							{publication?.data_version_id ? (
+								<p>
+									发布版本 <code className="break-all">{publication.data_version_id}</code>
+								</p>
+							) : (
+								lastRelease && (
+									<p>
+										{hasCurrentRelease ? "发布版本" : `上次可用版本覆盖至 ${lastRelease.through}`}{" "}
+										<code className="break-all">{lastRelease.data_version_id}</code>
+									</p>
+								)
+							)}
+							{publication?.expected_factors != null && (
+								<p>
+									因子 {publication.completed_factors ?? "未知"}/{publication.expected_factors}
+								</p>
+							)}
+							{margin?.trade_date && (
+								<p>
+									两融 {margin.trade_date} · 09:15{" "}
+									{margin.status === "complete" ? "达标" : margin.status === "pending_or_late" ? "未达标" : "待核验"}
+									{" · "}
+									{margin.latest_status === "late_complete"
+										? "已逾期补齐"
+										: margin.latest_status === "complete"
+											? "现已齐备"
+											: "最新数据待齐"}
+								</p>
+							)}
+							{margin &&
+								[margin.morning, margin.latest].map(
+									(receipt, index) =>
+										receipt && (
+											<p key={index === 0 ? "morning" : "latest"}>
+												{index === 0 ? "晨窗" : "最新"} · {receipt.rows} 行 · {receipt.exchanges.join("、")}
+												<code className="block break-all">{receipt.snapshot_id}</code>
+											</p>
+										),
+								)}
+							{data.mail.map((mail) => (
+								<p key={mail.event}>
+									{mail.event === "overdue" ? "逾期邮件" : "恢复邮件"} · {MAIL_LABELS[mail.status]} ·{" "}
+									{formatTime(mail.checked_at)}
+								</p>
+							))}
+						</>
+					)}
+				</div>
+			</details>
+		</div>
+	);
+}

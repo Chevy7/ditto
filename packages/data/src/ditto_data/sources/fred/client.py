@@ -24,6 +24,7 @@ from ditto_data.sources.base import (
     SourceFetchError,
     SourceRateLimitError,
 )
+from ditto_data.sources.http_evidence import observe_provider_request
 from ditto_data.sources.throttle import MinIntervalThrottle
 
 FRED_API_BASE_URL = "https://api.stlouisfed.org/fred"
@@ -300,7 +301,11 @@ class FredClient:
 
         try:
             self._throttle.wait()
-            response = self._client.get("/series/observations", params=params)
+            response = observe_provider_request(
+                "fred",
+                "series/observations",
+                lambda: self._client.get("/series/observations", params=params),
+            )
             response.raise_for_status()
         except httpx.HTTPStatusError as e:
             status = e.response.status_code

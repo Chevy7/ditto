@@ -1,0 +1,47 @@
+"""Run evidence folds wall-clock overlaps independently of the caller."""
+
+from datetime import UTC, datetime, timedelta
+
+from ditto_apps.jobs.close_run_evidence import summarize_request_intervals
+
+
+def test_provider_overlap_and_missing_end_remain_separate():
+    start = datetime(2026, 11, 19, 13, 55, tzinfo=UTC)
+
+    def attempt(identifier, entrypoint, began, finished=None, outcome=None):
+        return {
+            "request_id": identifier,
+            "entrypoint": entrypoint,
+            "source": "tushare",
+            "event": "provider_request_start"
+            if finished is None
+            else "provider_request_end",
+            "started_at": (start + timedelta(seconds=began)).isoformat(),
+            "ended_at": None
+            if finished is None
+            else (start + timedelta(seconds=finished)).isoformat(),
+            "outcome": outcome,
+        }
+
+    result = summarize_request_intervals(
+        [
+            attempt("a", "cli", 0),
+            attempt("a", "cli", 0, 3, "response"),
+            attempt("b", "prefect", 1, 4, "timeout"),
+            attempt("c", "prefect", 3, 5, "http_error"),
+            attempt("d", "cli", 0),
+        ],
+        start=start,
+        end=start + timedelta(seconds=5),
+    )
+    assert result == {
+        "tushare": {
+            "attempts": 4,
+            "measured": 3,
+            "failed": 2,
+            "peak_observed": 2,
+            "timeouts": 1,
+            "rate_limited": 0,
+            "unknown_ends": 1,
+        }
+    }

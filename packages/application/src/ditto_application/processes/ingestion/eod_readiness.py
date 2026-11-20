@@ -6,7 +6,9 @@ from datetime import UTC, date, datetime
 from typing import Literal
 
 import polars as pl
+from ditto_data.catalog.provider_payload import ProviderPayloadReader
 from ditto_data.catalog.snapshot_completion import (
+    attests_empty_provider_response,
     canonical_write_identity,
     is_completed_checkpoint,
 )
@@ -14,7 +16,10 @@ from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 
-from ditto_application.catalog_freshness import snapshot_request_scope
+from ditto_application.processes.ingestion.sparse_pit import (
+    is_sparse_pit_dataset,
+    validate_sparse_pit_cutoff,
+)
 
 DEFAULT_EOD_VERIFICATION_DATASETS = (
     "stock_daily",
@@ -85,7 +90,7 @@ class EodReadinessVerifier:
         self,
         snapshots: ProviderSnapshotReader,
         lifecycle: PartitionLifecycleReader,
-        reader: SnapshotReadService,
+        payloads: ProviderPayloadReader,
         *,
         calendar: Callable[[str], CalendarStatus],
         reingest: Callable[[str, str], object] | None = None,
@@ -93,7 +98,7 @@ class EodReadinessVerifier:
     ) -> None:
         self._snapshots = snapshots
         self._lifecycle = lifecycle
-        self._reader = reader
+        self._reader = SnapshotReadService(snapshots, payloads, lifecycle)
         self._calendar = calendar
         self._reingest = reingest
         self._now = now or (lambda: datetime.now(UTC))
@@ -104,12 +109,9 @@ class EodReadinessVerifier:
         *,
         trade_date: date,
         retry: bool = True,
-        cutoff: datetime | None = None,
     ) -> EodReadinessReport:
-        """A fixed cutoff supports historical inspection without fresh I/O."""
-        if cutoff is not None and (retry or cutoff.tzinfo is None):
-            raise ValueError("fixed readiness cutoff must be aware and read-only")
-        report = self._report(datasets, trade_date, cutoff or self._now(), ())
+        """Check actual arrival now; historical deadlines use their saved reports."""
+        report = self._report(datasets, trade_date, self._now(), ())
         if not retry or self._reingest is None:
             return report
         if report.calendar_status == "missing":
@@ -164,17 +166,18 @@ class EodReadinessVerifier:
         if not market:
             return EodDatasetReadiness(dataset, reason="REQUEST_SCOPE_MISMATCH")
 
-        visible = _visible_revisions(market, cutoff)
-        if not visible:
+        visible = _latest_observation(market, cutoff)
+        if visible is None:
             return EodDatasetReadiness(dataset, reason="AFTER_CUTOFF")
-        first_failure = EodDatasetReadiness(dataset, reason="SNAPSHOT_MISSING")
-        for snapshot, observed in visible:
-            result = self._receipt(snapshot, target, cutoff, observed)
-            if result.ready:
-                return result
-            if first_failure.snapshot_id is None:
-                first_failure = result
-        return first_failure
+        latest = tuple(
+            item
+            for item in market
+            if item.created_at <= cutoff
+            and visible in (item.observations or (item.created_at,))
+        )
+        if len(latest) != 1:
+            return EodDatasetReadiness(dataset, reason="CONFLICTING_OBSERVATIONS")
+        return self._receipt(latest[0], target, cutoff, visible)
 
     def _receipt(
         self,
@@ -222,41 +225,58 @@ class EodReadinessVerifier:
             return "COMPLETE_MISSING", None
         if completed > cutoff:
             return "AFTER_CUTOFF", None
-        if snapshot.known_report_period_gaps:
+        return self._qualify_payload(snapshot, target, cutoff)
+
+    def _qualify_payload(
+        self, snapshot: ProviderSnapshot, target: date, cutoff: datetime
+    ) -> tuple[str | None, int | None]:
+        statements = {"income_statement", "balance_sheet", "cash_flow"}
+        if (
+            snapshot.ambiguous_dividend_day
+            or snapshot.known_report_period_gaps
+            or (snapshot.dataset_id in statements and not snapshot.row_count)
+        ):
             return "REPORT_PERIOD_GAP", None
-        if canonical_write_identity(snapshot) is None:
+        write = canonical_write_identity(snapshot)
+        if write is None:
             return "DQ_EVIDENCE_MISSING", None
+        sparse = is_sparse_pit_dataset(snapshot.dataset_id)
+        if sparse and attests_empty_provider_response(snapshot):
+            return None, 0
+        if write[1] <= 0:
+            return "TARGET_ROWS_MISSING", 0
         try:
             contents = self._reader.read(snapshot.snapshot_id, completed_before=cutoff)
         except (OSError, ValueError, pl.exceptions.PolarsError):
             return "PAYLOAD_UNAVAILABLE", None
-        count = target_session_rows(contents.frame, target).height
-        return (None if count else "TARGET_ROWS_MISSING"), count
+        return _qualified_rows(contents.frame, snapshot.dataset_id, target)
 
 
-def _visible_revisions(
+def _latest_observation(
     snapshots: Sequence[ProviderSnapshot], cutoff: datetime
-) -> list[tuple[ProviderSnapshot, datetime]]:
-    """Select the latest observation per request scope with no future revision."""
-    active: dict[tuple[str, str, str], tuple[ProviderSnapshot, datetime]] = {}
-    for item in snapshots:
-        observed = max(
-            (
-                moment
-                for moment in item.observations or (item.created_at,)
-                if moment <= cutoff
-            ),
-            default=None,
-        )
-        if observed is None or item.created_at > cutoff:
-            continue
-        key = snapshot_request_scope(item)
-        previous = active.get(key)
-        if previous is None or (observed, item.snapshot_id) > (
-            previous[1],
-            previous[0].snapshot_id,
-        ):
-            active[key] = item, observed
-    return sorted(
-        active.values(), key=lambda pair: (pair[1], pair[0].snapshot_id), reverse=True
+) -> datetime | None:
+    """Ignore observations that were not yet available at the actual check."""
+    return max(
+        (
+            moment
+            for item in snapshots
+            if item.created_at <= cutoff
+            for moment in item.observations or (item.created_at,)
+            if moment <= cutoff
+        ),
+        default=None,
     )
+
+
+def _qualified_rows(
+    frame: pl.DataFrame, dataset: str, target: date
+) -> tuple[str | None, int]:
+    if is_sparse_pit_dataset(dataset):
+        return (
+            validate_sparse_pit_cutoff(
+                frame, dataset=dataset, trade_date=target.isoformat()
+            ),
+            frame.height,
+        )
+    count = target_session_rows(frame, target).height
+    return (None if count else "TARGET_ROWS_MISSING"), count

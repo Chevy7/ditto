@@ -1,14 +1,15 @@
 """发布后有限刷新：复用摄取完成证据，不把空响应或迟到补齐算作准时。"""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_data.catalog.snapshot_completion import (
+    attests_empty_provider_response,
     is_completed_checkpoint,
 )
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
+from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
     PartitionLifecycleReader,
@@ -73,13 +74,22 @@ class PublishedRefreshProcess:
             raise AppProcessError("published refresh needs an aware execution time")
         now = now.astimezone(SHANGHAI)
         day = datetime.fromisoformat(scheduled_day).date()
-        if not self._calendar.is_trading_day(day.isoformat()):
-            return {"status": "not_trading_day", "scheduled_day": scheduled_day}
-        days = self._calendar.list_trading_days("2014-01-01", day.isoformat())
-        previous = [item for item in days if item < day.isoformat()]
-        if not previous:
-            raise AppProcessError("missing previous trading session")
-        target = previous[-1]
+        calendar = self._calendar.calendar_status(day.isoformat())
+        if calendar != "open":
+            return {
+                "status": "not_trading_day"
+                if calendar == "closed"
+                else "calendar_missing",
+                "scheduled_day": scheduled_day,
+            }
+        target_day, known = self._calendar.previous_session_or_gap(day)
+        if not known:
+            return {
+                "status": "calendar_missing",
+                "scheduled_day": scheduled_day,
+                "trade_date": target_day.isoformat(),
+            }
+        target = target_day.isoformat()
         release = datetime.combine(day, time(8, 30), SHANGHAI)
         deadline = datetime.combine(day, time(9, 15), SHANGHAI)
         evening_open = datetime.combine(day, MARGIN_EVENING_WINDOW[0], SHANGHAI)
@@ -269,11 +279,7 @@ class MarginReadinessQuery:
                 for observed in snapshot.observations or (snapshot.created_at,)
                 if observed <= cutoff
             ]
-            if (
-                not observations
-                or snapshot.created_at > cutoff
-                or not snapshot.row_count
-            ):
+            if not observations or snapshot.created_at > cutoff:
                 continue
             completed = min(
                 (
@@ -285,43 +291,25 @@ class MarginReadinessQuery:
             )
             if completed is None:
                 continue
-            try:
-                frame = target_session_rows(
-                    self._audit.read_for_audit(snapshot.snapshot_id).frame,
-                    date.fromisoformat(target),
-                )
-            except (AppQueryError, OSError):
+            receipt = self._receipt(snapshot, target, max(observations), completed)
+            if receipt is None:
                 continue
-            if frame.is_empty() or "source_ticker" not in frame.columns:
-                continue
-            exchanges = tuple(
-                sorted(
-                    set(frame["source_ticker"].str.split(".").list.last().drop_nulls())
+            if receipt.rows > 0:
+                # The receipt became available at its first observation and
+                # completion; a later observation of identical bytes is not a delay.
+                latest.append(
+                    (
+                        max(observations),
+                        replace(receipt, observed_at=min(observations).isoformat()),
+                    )
                 )
-            )
-            receipt = MarginReceipt(
-                snapshot.snapshot_id,
-                frame.height,
-                exchanges,
-                max(observations).isoformat(),
-                completed.isoformat(),
-            )
-            latest.append((max(observations), receipt))
             on_time = [
                 observed for observed in observations if release <= observed <= deadline
             ]
             if on_time and completed <= deadline and snapshot.created_at <= deadline:
-                morning.append(
-                    (
-                        max(on_time),
-                        MarginReceipt(
-                            receipt.snapshot_id,
-                            receipt.rows,
-                            receipt.exchanges,
-                            max(on_time).isoformat(),
-                            receipt.completed_at,
-                        ),
-                    )
+                morning.extend(
+                    (moment, replace(receipt, observed_at=moment.isoformat()))
+                    for moment in sorted(set(on_time))
                 )
 
         morning_receipt = _margin_best(morning)
@@ -336,13 +324,16 @@ class MarginReadinessQuery:
             else ("pending_publication" if cutoff < deadline else "pending_or_late"),
             "latest_ready": latest_ready,
             "latest_status": (
-                ("complete" if ready else "late_complete")
-                if latest_ready
+                _margin_latest_status(latest_receipt, deadline)
+                if latest_ready and latest_receipt is not None
                 else "incomplete_market"
                 if latest_receipt is not None
                 else "pending_publication"
             ),
             "morning": asdict(morning_receipt) if morning_receipt is not None else None,
+            "morning_observations": [
+                asdict(item) for _, item in sorted(morning, key=lambda pair: pair[0])
+            ],
             "latest": asdict(latest_receipt) if latest_receipt is not None else None,
             **(
                 asdict(latest_receipt)
@@ -350,6 +341,51 @@ class MarginReadinessQuery:
                 else {"snapshot_id": None}
             ),
         }
+
+    def _receipt(
+        self,
+        snapshot: ProviderSnapshot,
+        target: str,
+        observed: datetime,
+        completed: datetime,
+    ) -> MarginReceipt | None:
+        rows = 0
+        exchanges: tuple[str, ...] = ()
+        if not attests_empty_provider_response(snapshot):
+            try:
+                frame = target_session_rows(
+                    self._audit.read_for_audit(snapshot.snapshot_id).frame,
+                    date.fromisoformat(target),
+                )
+            except (AppQueryError, OSError):
+                return None
+            rows = frame.height
+            if "source_ticker" in frame.columns:
+                exchanges = tuple(
+                    sorted(
+                        set(
+                            frame["source_ticker"]
+                            .str.split(".")
+                            .list.last()
+                            .drop_nulls()
+                        )
+                    )
+                )
+        return MarginReceipt(
+            snapshot.snapshot_id,
+            rows,
+            exchanges,
+            observed.isoformat(),
+            completed.isoformat(),
+        )
+
+
+def _margin_latest_status(receipt: MarginReceipt, deadline: datetime) -> str:
+    available = max(
+        datetime.fromisoformat(receipt.observed_at),
+        datetime.fromisoformat(receipt.completed_at),
+    )
+    return "complete" if available <= deadline else "late_complete"
 
 
 def _margin_best(

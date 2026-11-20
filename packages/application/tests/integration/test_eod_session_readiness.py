@@ -8,7 +8,6 @@ import pytest
 from ditto_application.processes.ingestion.eod_readiness import EodReadinessVerifier
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
-from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
 from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
 from ditto_data.ingestion.partition_state import (
@@ -108,7 +107,7 @@ def test_wide_request_only_attests_actual_target_rows(
         report = EodReadinessVerifier(
             snapshots,
             lifecycle,
-            SnapshotReadService(snapshots, payloads, lifecycle),
+            payloads,
             calendar=lambda day: "open",
             now=lambda: cutoff,
         ).verify(datasets=(dataset,), trade_date=cutoff.date(), retry=False)

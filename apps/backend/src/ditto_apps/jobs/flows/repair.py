@@ -10,7 +10,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
+from time import perf_counter
 from typing import cast
 from zoneinfo import ZoneInfo
 
@@ -22,6 +23,11 @@ from ditto_platform.foundation import logger
 from prefect import flow
 from prefect.runtime import flow_run
 
+from ditto_apps.jobs.close_session import (
+    close_publication_enabled,
+    resume_close_sessions,
+)
+from ditto_apps.jobs.flows.daily import resolve_trade_date
 from ditto_apps.registry import create_ingestion_bundle
 
 __all__ = [
@@ -288,6 +294,7 @@ def daily_repair_flow(
         修补结果汇总
 
     """
+    scheduled_day = resolve_trade_date("")
     required_start, required_end = _required_window(
         source, *(required_dates or (None, None))
     )
@@ -325,6 +332,8 @@ def daily_repair_flow(
         "required_end": required_end,
         "accepted_gaps": accepted_gaps,
     }
+    retry_started = datetime.now(UTC)
+    retry_clock = perf_counter()
     for dataset in retry_datasets:
         retry_results[dataset] = _repair_step(
             retry_failed_flow,
@@ -334,6 +343,11 @@ def daily_repair_flow(
             limit=retry_limit,
             **scope,
         )
+    _record_repair_stage(
+        "retry", scheduled_day, retry_started, retry_clock, retry_results
+    )
+    holes_started = datetime.now(UTC)
+    holes_clock = perf_counter()
     for dataset in holes_datasets:
         holes_results[dataset] = _repair_step(
             repair_holes_flow,
@@ -343,6 +357,11 @@ def daily_repair_flow(
             **scope,
         )
     refresh_results: dict[str, dict[str, object]] = {}
+    _record_repair_stage(
+        "holes", scheduled_day, holes_started, holes_clock, holes_results
+    )
+    refresh_started = datetime.now(UTC)
+    refresh_clock = perf_counter()
     for dataset in refresh_datasets:
         refresh_results[dataset] = _repair_step(
             repair_holes_flow,
@@ -352,6 +371,10 @@ def daily_repair_flow(
             refetch_window_days=LATE_PUBLISHING_REFRESH_WINDOW_DAYS,
             **scope,
         )
+
+    _record_repair_stage(
+        "late_refresh", scheduled_day, refresh_started, refresh_clock, refresh_results
+    )
 
     # 汇总结果
     total_retried = sum(
@@ -377,12 +400,21 @@ def daily_repair_flow(
             end=required_end,
             accepted_gaps=accepted_gaps,
         )
+    close_publications = (
+        resume_close_sessions(scheduled_day)
+        if source == "tushare"
+        and datasets is None
+        and required_dates is None
+        and close_publication_enabled()
+        else []
+    )
     if orchestration_errors:
         raise RuntimeError(
             f"repair orchestration failed: {sorted(orchestration_errors)}"
         )
 
     return {
+        "close_publications": close_publications,
         "required_state": required_state,
         "retry_result": retry_results,
         "holes_result": holes_results,
@@ -404,6 +436,28 @@ def daily_repair_flow(
             ),
         },
     }
+
+
+def _record_repair_stage(
+    stage: str,
+    scheduled_day: str,
+    start: datetime,
+    clock: float,
+    results: dict[str, dict[str, object]],
+) -> None:
+    counter_key = "retried_count" if stage == "retry" else "repaired_count"
+    measured = [value.get(counter_key) for value in results.values()]
+    logger.info(
+        "Repair stage outcome",
+        event="repair_stage_outcome",
+        flow_run_id=flow_run.id,
+        trade_date=scheduled_day,
+        stage=stage,
+        started_at=start.isoformat(),
+        ended_at=datetime.now(UTC).isoformat(),
+        duration_seconds=perf_counter() - clock,
+        work_count=sum(v for v in measured if isinstance(v, int)),
+    )
 
 
 def _required_window(

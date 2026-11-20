@@ -568,15 +568,16 @@ class TestFlowDeploymentContracts:
         self, monkeypatch
     ) -> None:
         monkeypatch.setenv("DITTO_PUBLISH_A_SHARE_HISTORY", "true")
-        config = next(
-            item
-            for item in _get_flow_configs("ingestion")
-            if item.deployment_name == "closed-a-share-history-prod"
-        )
-        assert config.parameters == {}
-        assert config.schedule is not None
-        assert config.schedule.timezone == "Asia/Shanghai"
-        assert config.schedule.cron == "10 22 * * 1-5"
+        configs = {
+            item.deployment_name: item for item in _get_flow_configs("ingestion")
+        }
+        assert configs["closed-a-share-history-prod"].parameters == {
+            "evidence_driven": True
+        }
+        for label, morning in (("2245", False), ("0730", True)):
+            config = configs[f"close-session-deadline-{label}"]
+            assert config.parameters == {"morning": morning}
+            assert config.schedule is not None
 
 
 @pytest.mark.unit

@@ -2,6 +2,8 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from datetime import date, datetime, time
+from pathlib import Path
 from typing import cast
 
 from dishka import Container
@@ -16,13 +18,14 @@ from ditto_application.processes.ingestion.coordinator_factory import (
     create_coordinator,
 )
 from ditto_application.processes.ingestion.eod_readiness import (
-    CalendarStatus,
     EodReadinessVerifier,
 )
 from ditto_application.processes.ingestion.evidence_commit import (
     IngestionEvidenceCommitter,
 )
 from ditto_application.processes.ingestion.published_refresh import (
+    SHANGHAI,
+    MarginReadinessQuery,
     PublishedRefreshProcess,
 )
 from ditto_application.processes.ingestion.retry_manager import RetryManager
@@ -39,7 +42,6 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadReader,
     ProviderPayloadWriter,
 )
-from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.ingestion.ingestion_cursor_store import IngestionCursorStore
@@ -61,6 +63,8 @@ from ditto_data.sources.fuyao.source import FuyaoDailyKDumpFetcher
 from ditto_data.sources.protocols import MarketFetcher
 from ditto_data.sources.reference_config import EtfReferenceConfigSource
 from ditto_data.sources.registry import SourceRegistry
+from ditto_platform.foundation import logger
+from prefect.runtime import flow_run, task_run
 
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.bundle import IngestionBundle
@@ -159,32 +163,35 @@ def create_ingestion_bundle(
         )
 
         # 创建协调器
-        with create_coordinator(
-            CoordinatorServices(
-                metadata_service=metadata_service,
-                market_service=market_service,
-                market_write_service=market_write_service,
-                fundamental_store=fundamental_store,
-                capital_store=capital_store,
-                macro_service=macro_service,
-                source_accessor=source_accessor,
-                ingestion_log_store=ingestion_log_store,
-                source_registry=source_registry,
-                etf_reference_config=etf_reference_config,
-            ),
-            source_name=source,
-            runtime=CoordinatorRuntimeContext(
-                ingestion_cursor_store=ingestion_cursor_store,
-                quality_checker=quality_checker,
-                catalog_reader=catalog_reader,
-                catalog_writer=catalog_writer,
-                evidence_committer=evidence_committer,
-                provider_payload_writer=provider_payload_writer,
-                provider_payload_reader=container.get(ProviderPayloadReader),
-                snapshot_reader=snapshot_reader,
-                lifecycle_reader=lifecycle_reader,
-            ),
-        ) as coordinator:
+        with (
+            _ingestion_origin(),
+            create_coordinator(
+                CoordinatorServices(
+                    metadata_service=metadata_service,
+                    market_service=market_service,
+                    market_write_service=market_write_service,
+                    fundamental_store=fundamental_store,
+                    capital_store=capital_store,
+                    macro_service=macro_service,
+                    source_accessor=source_accessor,
+                    ingestion_log_store=ingestion_log_store,
+                    source_registry=source_registry,
+                    etf_reference_config=etf_reference_config,
+                ),
+                source_name=source,
+                runtime=CoordinatorRuntimeContext(
+                    ingestion_cursor_store=ingestion_cursor_store,
+                    quality_checker=quality_checker,
+                    catalog_reader=catalog_reader,
+                    catalog_writer=catalog_writer,
+                    evidence_committer=evidence_committer,
+                    provider_payload_writer=provider_payload_writer,
+                    provider_payload_reader=container.get(ProviderPayloadReader),
+                    snapshot_reader=snapshot_reader,
+                    lifecycle_reader=lifecycle_reader,
+                ),
+            ) as coordinator,
+        ):
             # 创建管理器
             backfill_manager = BackfillManager(
                 coordinator=coordinator,
@@ -235,10 +242,14 @@ def create_ingestion_bundle(
             container.close()
 
 
-def advance_closed_a_share_history(trade_date: str) -> str | None:
+def advance_closed_a_share_history(
+    trade_date: str, *, collect_missing: bool = True
+) -> str | None:
     """Run the canonical publisher and source coordinator in one DI scope."""
     container = make_app_container()
     try:
+        if not collect_missing:
+            return container.get(AdvanceAShareHistory).run(trade_date)
         with create_ingestion_bundle(
             source="tushare", _container=container
         ) as ingestion:
@@ -255,20 +266,61 @@ def build_eod_readiness_verifier(
     reingest: Callable[[str, str], object] | None = None,
 ) -> EodReadinessVerifier:
     """Read persisted close evidence without constructing a provider client."""
-    metadata = container.get(MetadataService)
-
-    def calendar(day: str) -> CalendarStatus:
-        rows = metadata.calendar.list_calendar_range(
-            start=day, end=day, only_open=False
-        )
-        if rows.height != 1 or rows["is_open"].null_count():
-            return "missing"
-        return "open" if rows["is_open"].item() else "closed"
-
+    calendar = MetadataQueryFacade(container.get(MetadataService))
     return EodReadinessVerifier(
         container.get(ProviderSnapshotReader),
         container.get(PartitionLifecycleReader),
-        container.get(SnapshotReadService),
-        calendar=calendar,
+        container.get(ProviderPayloadReader),
+        calendar=calendar.calendar_status,
         reingest=reingest,
     )
+
+
+def close_operations_root(container: Container) -> Path:
+    """Return the runtime evidence directory owned by the close flow."""
+    return container.get(DataStoreSettings).data_root / "operations" / "close-session"
+
+
+def resolve_previous_close(container: Container, scheduled_day: date) -> date:
+    """Walk contiguous explicit calendar evidence up to the prior open session."""
+    calendar = MetadataQueryFacade(container.get(MetadataService))
+    return calendar.previous_session_or_gap(scheduled_day)[0]
+
+
+@contextmanager
+def _ingestion_origin() -> Generator[None]:
+    if (run_id := flow_run.id) is None:
+        yield
+        return
+    with logger.contextualize(
+        entrypoint="prefect", flow_run_id=run_id, task_run_id=task_run.id
+    ):
+        yield
+
+
+def read_close_margin(container: Container, scheduled: date) -> dict[str, object]:
+    """Read the published-refresh projection without invoking ingestion."""
+    calendar = MetadataQueryFacade(container.get(MetadataService))
+    status = calendar.calendar_status(scheduled.isoformat())
+    if status != "open":
+        return {
+            "status": "not_trading_day" if status == "closed" else "calendar_missing"
+        }
+    target, known = calendar.previous_session_or_gap(scheduled)
+    if not known:
+        return {"status": "calendar_missing", "trade_date": target}
+    deadline = datetime.combine(scheduled, time(9, 15), SHANGHAI)
+    return {
+        "trade_date": target,
+        "deadline": deadline,
+        **MarginReadinessQuery(
+            container.get(ProviderSnapshotReader),
+            container.get(PartitionLifecycleReader),
+            container.get(ProviderSnapshotQuery),
+        ).read(
+            target.isoformat(),
+            datetime.combine(scheduled, time(8, 30), SHANGHAI),
+            deadline,
+            cutoff=datetime.now(SHANGHAI),
+        ),
+    }

@@ -17,7 +17,7 @@ Flow 功能：
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import date, datetime
 from itertools import chain
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -38,6 +38,7 @@ from ditto_platform.foundation import logger
 from prefect import flow, task
 from prefect.futures import PrefectFuture
 
+from ditto_apps.jobs.close_session import close_publication_enabled, run_close_session
 from ditto_apps.jobs.tasks import (
     create_ingest_task_t0,
     create_ingest_task_t1_adj,
@@ -580,8 +581,27 @@ def daily_ingestion_flow(
 
     # 7. 业务 FAIL 不冒充可用：编排状态与业务结果一致传播（#623）。
     #    全部任务已跑完、汇总已构建留痕后才抛出——不牺牲兄弟数据集。
+    return _record_close_publication(
+        result, source, required_datasets, trade_date, fail_on_business_failure
+    )
+
+
+def _record_close_publication(
+    result: dict[str, object],
+    source: str,
+    required_datasets: tuple[str, ...] | None,
+    trade_date: str,
+    fail_on_business_failure: bool,
+) -> dict[str, object]:
+    if (
+        source == "tushare"
+        and required_datasets is None
+        and close_publication_enabled()
+    ):
+        result["close_publication"] = run_close_session(
+            date.fromisoformat(trade_date)
+        ).model_dump(mode="json")
     _raise_on_business_failure(
-        result,
-        fail_on_business_failure=fail_on_business_failure,
+        result, fail_on_business_failure=fail_on_business_failure
     )
     return result

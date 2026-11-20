@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from hashlib import sha256
+from time import perf_counter
 from typing import NamedTuple
+from uuid import uuid4
 
 import orjson
 import polars as pl
@@ -335,24 +337,53 @@ class IngestionCoordinator:
         trade_date: str,
         force: bool = False,
     ) -> IngestionResult:
-        """摄取单个交易日数据。"""
-        logger.info(
-            "开始摄取数据",
-            event="ingestion_start",
+        """Ingest one date and retain a separate measurement for every try."""
+        started_at = datetime.now(UTC).isoformat()
+        clock = perf_counter()
+        with logger.contextualize(
+            ingestion_attempt_id=uuid4().hex,
             dataset=dataset,
             trade_date=trade_date,
-            force=force,
-        )
+            source=self._source_name,
+        ):
+            logger.info(
+                "Ingestion attempt started",
+                event="ingestion_start",
+                started_at=started_at,
+            )
+            try:
+                result = self._ingest_date(dataset, trade_date, force)
+            except Exception:
+                logger.info(
+                    "Ingestion attempt ended",
+                    event="ingestion_attempt_end",
+                    started_at=started_at,
+                    ended_at=datetime.now(UTC).isoformat(),
+                    duration_seconds=perf_counter() - clock,
+                    outcome="error",
+                )
+                raise
+            logger.info(
+                "Ingestion attempt ended",
+                event="ingestion_attempt_end",
+                started_at=started_at,
+                ended_at=datetime.now(UTC).isoformat(),
+                duration_seconds=perf_counter() - clock,
+                outcome=result.status,
+                row_count=result.row_count,
+            )
+            return result
 
+    def _ingest_date(
+        self, dataset: str, trade_date: str, force: bool
+    ) -> IngestionResult:
         dataset_enum = _validate_dataset(dataset)
         ensure_source_supported(dataset_enum, self._source_name)
 
         if skip_result := self._check_should_skip(dataset, trade_date, force):
             return skip_result
-
         if not self._is_trading_day_for_dataset(dataset, trade_date):
             return self._create_skipped_result(dataset, trade_date, "非交易日, 跳过")
-
         return self._fetch_and_ingest(dataset, trade_date, force)
 
     def _check_should_skip(

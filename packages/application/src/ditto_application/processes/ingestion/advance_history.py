@@ -36,7 +36,9 @@ class AdvanceAShareHistory:
         self._canonical = canonical
         self._prepare = prepare
 
-    def run(self, trade_date: str, coordinator: IngestionCoordinatorLike) -> str | None:
+    def run(
+        self, trade_date: str, coordinator: IngestionCoordinatorLike | None = None
+    ) -> str | None:
         """Return an exact version only after the requested session is published."""
         day = date.fromisoformat(trade_date)
         close = datetime.combine(day, time(15), ZoneInfo("Asia/Shanghai"))
@@ -60,30 +62,12 @@ class AdvanceAShareHistory:
 
         start = (scope.end + timedelta(days=1)).isoformat()
         sessions = tuple(self._metadata.list_trading_days(start, trade_date))
-        calendar_end = day + timedelta(days=31)
-        if calendar_end.year != day.year:
-            _require(coordinator.ingest_date("calendar", f"{calendar_end.year}-01-01"))
-        _require(coordinator.ingest_date("stock_basic", trade_date), nonempty=True)
         fundamentals = {
             "income_statement",
             "balance_sheet",
         } <= previous.manifest.datasets.keys()
-        for session in sessions:
-            for dataset in ("stock_daily", "stock_status", "adj_factor", "stock_limit"):
-                _require(coordinator.ingest_date(dataset, session), nonempty=True)
-        self._collect_announcements(
-            coordinator, scope.end, day, fundamentals=fundamentals
-        )
-        for ticker in scope.benchmark_ids:
-            _require(
-                coordinator.ingest_by_instrument(
-                    "index_daily",
-                    InstrumentIngestParams(
-                        standard_ticker=ticker, start_date=start, end_date=trade_date
-                    ),
-                ),
-                nonempty=True,
-            )
+        if coordinator is not None:
+            self._collect_inputs(coordinator, trade_date, scope, sessions, fundamentals)
 
         return self._prepare.run(
             HistoryPreparationRequest(
@@ -102,14 +86,45 @@ class AdvanceAShareHistory:
             required_sessions=sessions,
         )
 
+    def _collect_inputs(
+        self,
+        coordinator: IngestionCoordinatorLike,
+        trade_date: str,
+        scope: PublishedHistoryScope,
+        sessions: tuple[str, ...],
+        fundamentals: bool,
+    ) -> None:
+        day = date.fromisoformat(trade_date)
+        start = (scope.end + timedelta(days=1)).isoformat()
+        calendar_end = day + timedelta(days=31)
+        if calendar_end.year != day.year:
+            _require(coordinator.ingest_date("calendar", f"{calendar_end.year}-01-01"))
+        _require(coordinator.ingest_date("stock_basic", trade_date), nonempty=True)
+        for session in sessions:
+            for dataset in ("stock_daily", "stock_status", "adj_factor", "stock_limit"):
+                _require(coordinator.ingest_date(dataset, session), nonempty=True)
+        self._collect_announcements(
+            coordinator, scope.end, day, fundamentals=fundamentals
+        )
+        for ticker in scope.benchmark_ids:
+            _require(
+                coordinator.ingest_by_instrument(
+                    "index_daily",
+                    InstrumentIngestParams(
+                        standard_ticker=ticker, start_date=start, end_date=trade_date
+                    ),
+                ),
+                nonempty=True,
+            )
+
     def _is_trading_session(
-        self, coordinator: IngestionCoordinatorLike, trade_date: str
+        self, coordinator: IngestionCoordinatorLike | None, trade_date: str
     ) -> bool:
         calendar = self._metadata.calendar
         observed = calendar.list_calendar_range(
             start=trade_date, end=trade_date, only_open=False
         )
-        if observed.is_empty():
+        if observed.is_empty() and coordinator is not None:
             _require(
                 coordinator.ingest_date("calendar", trade_date, force=True),
                 nonempty=True,

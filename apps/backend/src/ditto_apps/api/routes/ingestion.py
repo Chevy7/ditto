@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import date
 from typing import Annotated
 
 from dishka import FromComponent
@@ -29,6 +30,8 @@ from ditto_apps.api.routes.ingestion_source_health_mapping import (
     to_catalog_source_health_report_response,
     to_catalog_source_health_summary_report_response,
 )
+from ditto_apps.jobs.close_session import read_close_session
+from ditto_apps.models.close_session import CloseReadinessResponse
 from ditto_apps.models.common import APIResponse, PaginationRequest
 from ditto_apps.models.ingestion import (
     CatalogAssetRefResponse,
@@ -76,6 +79,18 @@ def to_catalog_asset_response(asset: CatalogAsset) -> CatalogAssetResponse:
         source=asset.source,
         freshness_at=asset.freshness_at.isoformat(),
     )
+
+
+@router.get(
+    "/close-readiness",
+    response_model=APIResponse[CloseReadinessResponse],
+    operation_id="ingestion_get_close_readiness",
+)
+async def get_close_readiness(
+    trade_date: Annotated[date | None, Query(description="目标交易日 (上海)")] = None,
+) -> APIResponse[CloseReadinessResponse]:
+    """Show retained close evidence for the selected trading session."""
+    return APIResponse(data=await run_blocking(read_close_session, trade_date))
 
 
 @router.get(

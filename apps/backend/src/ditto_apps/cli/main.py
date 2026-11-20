@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import typer
+from ditto_platform.foundation import logger
 
 from ditto_apps.cli.commands.agent import app as agent_app
 from ditto_apps.cli.commands.backfill import app as backfill_app
@@ -45,6 +46,7 @@ def main(
 ) -> None:
     """初始化 CLI 上下文."""
     ctx.ensure_object(dict)
+    ctx.with_resource(logger.contextualize(entrypoint="cli"))
 
     # 存储配置供后续使用（显式传递，不再设置 os.environ）
     ctx.obj["data_root"] = data_root

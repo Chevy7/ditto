@@ -1067,6 +1067,47 @@
         "title": "APIResponse[CatalogSourceHealthSummaryReportResponse]",
         "type": "object"
       },
+      "APIResponse_CloseReadinessResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CloseReadinessResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[CloseReadinessResponse]",
+        "type": "object"
+      },
       "APIResponse_ComparisonMetricsResponse_": {
         "properties": {
           "data": {
@@ -12171,6 +12212,439 @@
           "count"
         ],
         "title": "CatalogSourceSelectionStatusCountResponse",
+        "type": "object"
+      },
+      "CloseDatasetEvidence": {
+        "description": "Target-day source rows and exact completion evidence.",
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request End"
+          },
+          "request_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Start"
+          },
+          "snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id"
+          },
+          "valid_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid Rows"
+          }
+        },
+        "required": [
+          "dataset",
+          "ready",
+          "reason",
+          "snapshot_id",
+          "request_start",
+          "request_end",
+          "completed_at",
+          "observed_at",
+          "valid_rows"
+        ],
+        "title": "CloseDatasetEvidence",
+        "type": "object"
+      },
+      "CloseMailEvent": {
+        "enum": [
+          "overdue",
+          "recovered"
+        ],
+        "type": "string"
+      },
+      "CloseMailReceipt": {
+        "description": "One independently deduplicated SMTP handoff.",
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "event": {
+            "$ref": "#/components/schemas/CloseMailEvent"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "not_configured",
+              "failed",
+              "smtp_accepted",
+              "pending_confirmation"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "message_id",
+          "checked_at",
+          "status"
+        ],
+        "title": "CloseMailReceipt",
+        "type": "object"
+      },
+      "CloseMarginEvidence": {
+        "description": "09:15 and latest margin results for the prior session.",
+        "properties": {
+          "deadline": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarginSessionReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Status"
+          },
+          "morning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarginSessionReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "morning_observations": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MarginSessionReceipt"
+            },
+            "title": "Morning Observations",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "CloseMarginEvidence",
+        "type": "object"
+      },
+      "ClosePublicationReceipt": {
+        "description": "Durable outcome for one trade date, including exact factor input.",
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "completed_factors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed Factors"
+          },
+          "data_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Version Id"
+          },
+          "expected_factors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Factors"
+          },
+          "factor_status": {
+            "default": "waiting",
+            "enum": [
+              "waiting",
+              "not_configured",
+              "complete",
+              "blocked"
+            ],
+            "title": "Factor Status",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "waiting",
+              "blocked",
+              "published",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trade_date": {
+            "format": "date",
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_date",
+          "checked_at",
+          "status"
+        ],
+        "title": "ClosePublicationReceipt",
+        "type": "object"
+      },
+      "CloseReadinessResponse": {
+        "description": "Core data arrival, publication, factors and email for one business date.",
+        "properties": {
+          "calendar_status": {
+            "enum": [
+              "open",
+              "closed",
+              "missing"
+            ],
+            "title": "Calendar Status",
+            "type": "string"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/CloseDatasetEvidence"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "last_available_release": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloseReleaseReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mail": {
+            "items": {
+              "$ref": "#/components/schemas/CloseMailReceipt"
+            },
+            "title": "Mail",
+            "type": "array"
+          },
+          "margin": {
+            "$ref": "#/components/schemas/CloseMarginEvidence"
+          },
+          "publication": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClosePublicationReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "incomplete",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trade_date": {
+            "format": "date",
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_date",
+          "checked_at",
+          "status",
+          "calendar_status",
+          "purpose",
+          "source",
+          "datasets",
+          "margin",
+          "mail"
+        ],
+        "title": "CloseReadinessResponse",
+        "type": "object"
+      },
+      "CloseReleaseReference": {
+        "description": "Most recent usable publication as a reference when today is pending.",
+        "properties": {
+          "data_version_id": {
+            "title": "Data Version Id",
+            "type": "string"
+          },
+          "through": {
+            "format": "date",
+            "title": "Through",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data_version_id",
+          "through"
+        ],
+        "title": "CloseReleaseReference",
         "type": "object"
       },
       "CommodityBar": {
@@ -23350,6 +23824,45 @@
           "trade_date"
         ],
         "title": "MarginProfileRow",
+        "type": "object"
+      },
+      "MarginSessionReceipt": {
+        "description": "Retained evidence at one margin cutoff.",
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "title": "Completed At",
+            "type": "string"
+          },
+          "exchanges": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exchanges",
+            "type": "array"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "snapshot_id": {
+            "title": "Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "rows",
+          "exchanges",
+          "observed_at",
+          "completed_at"
+        ],
+        "title": "MarginSessionReceipt",
         "type": "object"
       },
       "MarketChartBarResponse": {
@@ -41712,6 +42225,132 @@
           }
         },
         "summary": "Get Catalog Source Health Summary Report",
+        "tags": [
+          "ingestion"
+        ],
+        "x-ditto-maturity": "infrastructure"
+      }
+    },
+    "/api/v1/ingestion/close-readiness": {
+      "get": {
+        "description": "Show retained close evidence for the selected trading session.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "operationId": "ingestion_get_close_readiness",
+        "parameters": [
+          {
+            "description": "目标交易日 (上海)",
+            "in": "query",
+            "name": "trade_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "目标交易日 (上海)",
+              "title": "Trade Date"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_CloseReadinessResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get Close Readiness",
         "tags": [
           "ingestion"
         ],

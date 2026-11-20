@@ -2,8 +2,13 @@
 
 from collections.abc import Generator
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 
+from ditto_application.processes.ingestion.historical_members import (
+    FULL_A_SHARE_HISTORY,
+)
+from ditto_application.published_history import PublishedHistoryScope
 from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.services.canonical_data import CanonicalDataService
 
@@ -42,5 +47,18 @@ def prune_canonical_orphans(*, apply: bool) -> dict[str, object]:
         canonical = container.get(CanonicalDataService)
         paths = canonical.prune_orphans(apply=apply)
         return {"root": str(canonical.root), "removed": apply, "paths": list(paths)}
+    finally:
+        container.close()
+
+
+def latest_close_release(version_id: str | None = None) -> tuple[str, date]:
+    """Bind an exact version or read the last release available for this scope."""
+    container = make_app_container()
+    try:
+        bound = container.get(CanonicalDataService).bind(
+            version_id, scope_key=FULL_A_SHARE_HISTORY
+        )
+        scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
+        return bound.version_id, scope.end
     finally:
         container.close()
