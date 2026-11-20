@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from typing import Literal, Protocol
+from zoneinfo import ZoneInfo
 
 import orjson
 from ditto_data.catalog import (
@@ -32,6 +33,8 @@ from ditto_data.catalog.source_snapshot import (
 )
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
+
+from ditto_application.exceptions import AppQueryError
 
 type CatalogFreshnessStatus = Literal[
     "fresh",
@@ -53,6 +56,7 @@ __all__ = [
     "dataset_namespace",
     "has_pending_date",
     "latest_catalog_entry_for_dataset",
+    "market_context_snapshot_ids",
     "observed_at",
     "observed_snapshot_ids",
     "select_ingestion_source",
@@ -425,6 +429,34 @@ def observed_snapshot_ids(
             )
         )
     return tuple(sorted(identities))
+
+
+def market_context_snapshot_ids(
+    snapshots: ProviderSnapshotReader,
+    lifecycle: PartitionLifecycleReader,
+    *,
+    as_of: datetime,
+    knowledge_cutoff: datetime,
+) -> tuple[str, ...]:
+    """Resolve the ordinary market-context view's recent daily evidence."""
+    if as_of.utcoffset() is None or knowledge_cutoff.utcoffset() is None:
+        raise AppQueryError("market context requires timezone-aware cutoffs")
+    through = as_of.astimezone(ZoneInfo("Asia/Shanghai")).date()
+    return observed_snapshot_ids(
+        snapshots,
+        lifecycle,
+        dataset_ids=(
+            "stock_daily",
+            "index_daily",
+            "macro_indicators",
+            "global_index_daily",
+        ),
+        knowledge_cutoff=knowledge_cutoff,
+        request_windows={
+            "stock_daily": (through - timedelta(days=14), through),
+            "index_daily": (through - timedelta(days=60), through),
+        },
+    )
 
 
 def _overlaps_request_window(

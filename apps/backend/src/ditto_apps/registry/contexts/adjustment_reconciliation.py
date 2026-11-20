@@ -8,15 +8,11 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 from dishka import Container
-from ditto_application.commands.adjustment_reconciliation import (
+from ditto_application.processes.quality.adjustment_reconciliation import (
     LOOKBACK_DAYS,
     RULE_VERSION,
-    compare_adjustment_observations,
-    load_adjustment_primary,
+    AdjustmentReconciler,
 )
-from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_data.quality.engine import QualityEngine
-from ditto_data.services.metadata_service import MetadataService
 from ditto_platform.foundation import logger
 
 from ditto_apps.models.close_session import CloseAdjustmentReceipt
@@ -40,9 +36,8 @@ def reconcile_close_adjustment(
     )
     receipt, events = _verify_fuyao(container, receipt, dump)
     try:
-        primary = load_adjustment_primary(
-            container.get(SnapshotReadService), target, cutoff
-        )
+        reconciler = container.get(AdjustmentReconciler)
+        primary = reconciler.load(target, cutoff)
     except Exception:
         logger.exception(
             "Unable to verify Tushare adjustment inputs",
@@ -69,21 +64,8 @@ def reconcile_close_adjustment(
     if events is None:
         return receipt
 
-    metadata = container.get(MetadataService).instrument
-
-    def resolve(tickers: list[str], source: str) -> dict[str, int]:
-        if source == "fuyao":
-            return metadata.resolve_fuyao_instrument_ids(
-                tickers, register_missing=False
-            )
-        return metadata.resolve_instrument_ids_batch(
-            tickers, source, target.isoformat()
-        )
-
     try:
-        result = compare_adjustment_observations(
-            container.get(QualityEngine), target, primary, events, resolve
-        )
+        result = reconciler.compare(target, cutoff, primary, events)
     except Exception:
         logger.exception(
             "Unable to compare the retained adjustment observations",

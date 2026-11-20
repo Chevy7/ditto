@@ -11,6 +11,9 @@ import polars as pl
 import pytest
 import yaml
 from ditto_application.processes.ingestion.eod_readiness import EodReadinessReport
+from ditto_application.processes.quality.adjustment_reconciliation import (
+    AdjustmentReconciler,
+)
 from ditto_apps.jobs import close_session
 from ditto_apps.jobs.tasks import dq_reconcile
 from ditto_apps.models.close_session import (
@@ -29,7 +32,6 @@ from ditto_data.ingestion.partition_state import (
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.quality.engine import QualityEngine
 from ditto_data.quality.spec import DatasetRules, DQSpec
-from ditto_data.services.metadata_service import MetadataService
 from ditto_data.sources.fuyao.client import date_to_ms
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 
@@ -151,12 +153,24 @@ def _wire_close(
     metadata.instrument.resolve_fuyao_instrument_ids.side_effect = lambda codes, **_: {
         key: registered[key] for key in codes if key in registered
     }
+    by_sid = {sid: ticker for ticker, sid in registered.items()}
+
+    def mapping(sid, *, source, asofs, cutoff):
+        assert datetime.fromisoformat(cutoff) == datetime.now(UTC)
+        return {
+            day: (
+                "600099.SH"
+                if sid == 6 and day < _DAY.isoformat() and source == "tushare"
+                else by_sid[sid]
+            )
+            for day in asofs
+        }
+
+    metadata.instrument.get_source_tickers.side_effect = mapping
     container = Mock()
     container.get.side_effect = {
         Path: tmp_path,
-        MetadataService: metadata,
-        SnapshotReadService: reader,
-        QualityEngine: engine,
+        AdjustmentReconciler: AdjustmentReconciler(reader, engine, metadata),
     }.__getitem__
     monkeypatch.setattr(
         dq_reconcile, "create_prefect_host", lambda: nullcontext(container)
@@ -201,7 +215,7 @@ def test_original_day_retains_first_conflict_and_late_recovery(
         factor = sources.snapshot(
             "adj_factor",
             "adj_factor",
-            [(ticker, _EARLIER, 10.0) for ticker in _CODES[:5]]
+            [(ticker, _EARLIER, 10.0) for ticker in _CODES]
             + [
                 (ticker, _DAY, value)
                 for ticker, value in zip(

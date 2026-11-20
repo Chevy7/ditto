@@ -1,6 +1,6 @@
 """Exercise publication wakeups and immutable cutoff evidence in an isolated store."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import ANY, Mock
 
 from ditto_application.processes.ingestion.eod_readiness import (
@@ -9,7 +9,10 @@ from ditto_application.processes.ingestion.eod_readiness import (
 )
 from ditto_apps.jobs import close_session
 from ditto_apps.jobs.close_session import CloseSessionEvidence, run_close_session
-from ditto_apps.models.close_session import ClosePublicationReceipt
+from ditto_apps.models.close_session import (
+    CloseAdjustmentReceipt,
+    ClosePublicationReceipt,
+)
 from ditto_platform.services.notification.config import NotificationSettings
 
 
@@ -71,7 +74,39 @@ def test_open_cutoff_remains_after_original_day_is_published(
     )
     assert run_close_session(day, scheduled_cutoff=deadline).status == "waiting"
     advance.assert_not_called()
-    published = run_close_session(day)
+    initial_adjustment = CloseAdjustmentReceipt(
+        trade_date=day,
+        status="pending",
+        rule_version="fixture",
+        primary_window_start=day - timedelta(days=40),
+        primary_cutoff=deadline,
+        fuyao_sha256="c" * 64,
+        fuyao_observed_at=deadline,
+        completed_at=deadline,
+    )
+    store.record_adjustment(initial_adjustment)
+    monkeypatch.setattr(close_session, "repair_missing_close_inputs", lambda *_: True)
+    repaired_adjustment = initial_adjustment.model_copy(
+        update={
+            "status": "consistent",
+            "primary_cutoff": repaired_at,
+            "completed_at": repaired_at,
+        }
+    )
+    recheck = Mock(return_value=repaired_adjustment)
+    monkeypatch.setattr(close_session, "reconcile_close_adjustment", recheck)
+
+    published = run_close_session(day, repair_attempts=1)
+    recheck.assert_called_once_with(
+        container,
+        day,
+        {
+            "status": "success",
+            "sha256": "c" * 64,
+            "observed_at": deadline.isoformat(),
+        },
+    )
+    assert store.adjustments(day) == [initial_adjustment, repaired_adjustment]
     assert published.data_version_id == "a" * 64
     assert published.factor_status == "not_configured"
     assert run_close_session(day, scheduled_cutoff=deadline) == published
@@ -145,3 +180,47 @@ def test_readiness_reads_release_time_only_for_the_matching_version(
     assert archived.publication.data_version_id == "a" * 64
     assert archived.last_available_release is not None
     assert archived.last_available_release.data_version_id == "b" * 64
+
+
+def test_new_observation_of_same_bytes_recovers_after_failed_refresh(tmp_path):
+    store = CloseSessionEvidence(tmp_path)
+    day = date(2026, 11, 19)
+    first = datetime(2026, 11, 19, 14, tzinfo=UTC)
+    original = CloseAdjustmentReceipt(
+        trade_date=day,
+        status="consistent",
+        rule_version="fixture",
+        primary_window_start=day - timedelta(days=40),
+        primary_cutoff=first,
+        fuyao_sha256="a" * 64,
+        fuyao_observed_at=first,
+        completed_at=first,
+    )
+    failed_at = first + timedelta(minutes=1)
+    failed = original.model_copy(
+        update={
+            "status": "secondary_unavailable",
+            "fuyao_sha256": None,
+            "fuyao_observed_at": None,
+            "primary_cutoff": failed_at,
+            "completed_at": failed_at,
+        }
+    )
+    later = first + timedelta(minutes=2)
+    recovered = original.model_copy(
+        update={
+            "fuyao_observed_at": later,
+            "primary_cutoff": later,
+            "completed_at": later,
+        }
+    )
+
+    assert store.record_adjustment(original) == original
+    assert store.record_adjustment(failed, attempt_id="second-attempt") == failed
+    assert store.record_adjustment(recovered) == recovered
+    assert store.record_adjustment(recovered) == recovered
+    assert CloseSessionEvidence(tmp_path).adjustments(day) == [
+        original,
+        failed,
+        recovered,
+    ]

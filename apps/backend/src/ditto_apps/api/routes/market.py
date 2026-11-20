@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from typing import Annotated, Never
-from zoneinfo import ZoneInfo
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -236,22 +235,10 @@ async def get_market_context(
                 for value in (as_of, knowledge_cutoff, publication_cutoff)
             ):
                 raise ValueError("market context requires timezone-aware cutoffs")
-            through = as_of.astimezone(ZoneInfo("Asia/Shanghai")).date()
-            # Breadth uses one session; index metrics use 21 observations.
-            # Leave room for holidays and preserve full explicit replay.
             resolved = await asyncio.to_thread(
-                readiness.observed_snapshot_ids,
-                dataset_ids=(
-                    "stock_daily",
-                    "index_daily",
-                    "macro_indicators",
-                    "global_index_daily",
-                ),
+                readiness.market_context_snapshot_ids,
+                as_of=as_of,
                 knowledge_cutoff=knowledge_cutoff,
-                request_windows={
-                    "stock_daily": (through - timedelta(days=14), through),
-                    "index_daily": (through - timedelta(days=60), through),
-                },
             )
         view = await asyncio.to_thread(
             facade.get_context,

@@ -8,6 +8,7 @@ import polars as pl
 from dishka import Provider, Scope, provide
 from ditto_analysis.research.artifact_service import ResearchArtifactService
 from ditto_analysis.research.catalog_service import ResearchCatalogService
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.ingestion.quality_record_store import (
     QualityRecordStore,
@@ -105,6 +106,9 @@ from ditto_application.processes.experiments.coordinator import (
 )
 from ditto_application.processes.experiments.planning_process import (
     ExperimentPlanningProcess,
+)
+from ditto_application.processes.quality.adjustment_reconciliation import (
+    AdjustmentReconciler,
 )
 from ditto_application.processes.strategy.promotion import (
     StrategyPromotionProcess,
@@ -358,6 +362,16 @@ class AppCommandProvider(Provider):
     ) -> AdjFactorReconcileContextProtocol:
         """adj_factor 对账主源上下文（因子窗口 + 同基准前收，#438）。"""
         return _MarketServiceAdjFactorReconcileContext(market)
+
+    @provide
+    def adjustment_reconciler(
+        self,
+        reader: SnapshotReadService,
+        dq_engine: QualityEngine,
+        metadata: MetadataService,
+    ) -> AdjustmentReconciler:
+        """Build the close diagnostic from pinned data and configured rules."""
+        return AdjustmentReconciler(reader, dq_engine, metadata)
 
     @provide
     def reconcile_sources_handler(  # noqa: PLR0913 — dishka 依赖注入聚合端口

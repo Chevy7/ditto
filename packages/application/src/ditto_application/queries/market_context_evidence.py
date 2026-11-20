@@ -9,6 +9,7 @@ from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 
 from ditto_application.catalog_freshness import (
     aggregate_source_snapshot_ids,
+    market_context_snapshot_ids,
     observed_snapshot_ids,
 )
 from ditto_application.exceptions import AppQueryError
@@ -86,12 +87,22 @@ class MarketContextEvidenceQueryFacade:
         context: EvidenceTemporalContext,
     ) -> MarketContextEvidenceReadModel:
         """Read a context only when the host identity matches observed history."""
-        snapshot_ids = observed_snapshot_ids(
+        snapshot_ids = market_context_snapshot_ids(
             self._snapshots,
             self._lifecycle,
-            dataset_ids=MARKET_CONTEXT_DATASETS,
+            as_of=context.decision_time,
             knowledge_cutoff=context.knowledge_cutoff,
         )
+        if aggregate_source_snapshot_ids(snapshot_ids) != context.source_snapshot_id:
+            # Saved briefs may still pin the original full observed set.
+            legacy = observed_snapshot_ids(
+                self._snapshots,
+                self._lifecycle,
+                dataset_ids=MARKET_CONTEXT_DATASETS,
+                knowledge_cutoff=context.knowledge_cutoff,
+            )
+            if aggregate_source_snapshot_ids(legacy) == context.source_snapshot_id:
+                snapshot_ids = legacy
         dataset_with_snapshot = {
             snapshot.dataset_id
             for snapshot_id in snapshot_ids

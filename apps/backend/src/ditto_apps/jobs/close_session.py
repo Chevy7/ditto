@@ -37,6 +37,9 @@ from ditto_apps.models.close_session import (
     CloseReleaseReference,
 )
 from ditto_apps.registry.container import make_app_container
+from ditto_apps.registry.contexts.adjustment_reconciliation import (
+    reconcile_close_adjustment,
+)
 from ditto_apps.registry.contexts.canonical_recovery import latest_close_release
 from ditto_apps.registry.contexts.ingestion import (
     advance_closed_a_share_history,
@@ -95,12 +98,14 @@ class CloseSessionEvidence:
         )
 
     def record_adjustment(
-        self, receipt: CloseAdjustmentReceipt
+        self, receipt: CloseAdjustmentReceipt, *, attempt_id: str | None = None
     ) -> CloseAdjustmentReceipt:
         """Append one result per input and rule, retaining later evidence separately."""
         identity = receipt.model_dump(
-            mode="json", exclude={"completed_at", "fuyao_observed_at", "primary_cutoff"}
+            mode="json", exclude={"completed_at", "primary_cutoff"}
         )
+        if receipt.fuyao_observed_at is None and attempt_id is not None:
+            identity["attempt_id"] = attempt_id
         digest = sha256(orjson.dumps(identity, option=orjson.OPT_SORT_KEYS)).hexdigest()
         day = receipt.trade_date
         path = self.root / "adjustments" / day.isoformat() / f"{digest}.json"
@@ -277,6 +282,7 @@ def _run_locked_close(
         and repair_missing_close_inputs(container, report, repair_attempts)
     ):
         report = verifier.verify(trade_date=day, retry=False)
+        _reconcile_after_repair(container, store, day)
     receipt = _advance_session(report.status, day, prior)
     store.write(receipt)
     if receipt.status == "published" and receipt.factor_status in {
@@ -292,6 +298,39 @@ def _run_locked_close(
             if overdue is not None and overdue.status == "smtp_accepted":
                 _notify(container, store, day, "recovered", ())
     return receipt
+
+
+def _reconcile_after_repair(
+    container: Container, store: CloseSessionEvidence, day: date
+) -> None:
+    """Recheck repaired main-source inputs against the original Fuyao observation."""
+    try:
+        observations = store.adjustments(day)
+        if not observations:
+            return
+        prior = observations[-1]
+        if (
+            prior.status not in {"partial", "pending"}
+            or prior.fuyao_sha256 is None
+            or prior.fuyao_observed_at is None
+        ):
+            return
+        repaired = reconcile_close_adjustment(
+            container,
+            day,
+            {
+                "status": "success",
+                "sha256": prior.fuyao_sha256,
+                "observed_at": prior.fuyao_observed_at.isoformat(),
+            },
+        )
+        store.record_adjustment(repaired)
+    except Exception:
+        logger.exception(
+            "Close adjustment follow-up unavailable",
+            event="close_adjustment_followup_failed",
+            trade_date=day.isoformat(),
+        )
 
 
 def _notify(

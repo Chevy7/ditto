@@ -143,7 +143,7 @@ def download_fuyao_dump(kind: DumpKind) -> FuyaoDumpDownload:
         source = _resolve_fuyao_source(container)
         data_root = container.get(Path)
         dest = dump_dest(data_root, kind)
-        staging = dest.with_name(f".{dest.stem}.{uuid4().hex}.parquet")
+        staging = dest.with_name(f".{dest.stem}.{uuid4().hex}.staging")
         try:
             source.download_market_dump(kind, staging)
             observed = datetime.now(UTC)

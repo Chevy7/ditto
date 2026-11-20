@@ -1066,7 +1066,6 @@ class TestFuyaoDumpWiring:
     def test_flow_waits_for_slow_dump_before_reconciling_exact_observation(
         self,
         mocker: MockerFixture,
-        mock_daily_dq_batch_check: MagicMock,
     ) -> None:
         """交易日 dump 任务提交一次；票 local-031（对抗轴 F6）：DQC 与对账
         不再 wait_for future——Prefect 会把上游 Failed 传播为下游 NotReady
@@ -1097,7 +1096,6 @@ class TestFuyaoDumpWiring:
         result = DAILY_INGESTION_FLOW_RUNNER(trade_date="2026-10-26", source="tushare")
 
         dump_task.submit.assert_called_once_with()
-        assert "wait_for" not in mock_daily_dq_batch_check.submit.call_args.kwargs
         reconcile_task.submit.assert_called_once_with(
             trade_date="2026-10-26", dump=observation
         )

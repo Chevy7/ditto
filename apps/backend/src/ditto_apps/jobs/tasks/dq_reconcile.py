@@ -21,6 +21,7 @@ from ditto_application.processes.quality.types import ReconciliationResult
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_platform.foundation import logger
 from prefect import task
+from prefect.runtime import task_run
 
 from ditto_apps.jobs.close_session import CloseSessionEvidence
 from ditto_apps.jobs.context import create_prefect_host
@@ -148,7 +149,7 @@ def run_close_dq_reconcile(trade_date: str, dump: dict[str, object]) -> dict[str
         )
         receipt = CloseSessionEvidence(
             close_operations_root(container)
-        ).record_adjustment(receipt)
+        ).record_adjustment(receipt, attempt_id=task_run.id)
     return receipt.model_dump(mode="json") | {
         "dataset": "adj_factor",
         "passed": receipt.status in {"consistent", "no_events"},

@@ -29,7 +29,10 @@ from ditto_data.catalog.snapshot_completion import snapshot_completed
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 
-from ditto_application.catalog_freshness import observed_snapshot_ids
+from ditto_application.catalog_freshness import (
+    market_context_snapshot_ids,
+    observed_snapshot_ids,
+)
 from ditto_application.exceptions import AppQueryError
 
 __all__ = [
@@ -136,6 +139,17 @@ class SnapshotReadinessQuery:
             dataset_ids=dataset_ids,
             knowledge_cutoff=knowledge_cutoff,
             request_windows=request_windows,
+        )
+
+    def market_context_snapshot_ids(
+        self, *, as_of: datetime, knowledge_cutoff: datetime
+    ) -> tuple[str, ...]:
+        """Resolve the same default evidence used by the market context brief."""
+        return market_context_snapshot_ids(
+            self._snapshots,
+            self._lifecycle,
+            as_of=as_of,
+            knowledge_cutoff=knowledge_cutoff,
         )
 
     def assess(self, request: SnapshotReadinessRequest) -> SnapshotReadinessReport:

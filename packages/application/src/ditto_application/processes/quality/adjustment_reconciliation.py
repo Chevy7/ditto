@@ -14,6 +14,9 @@ from ditto_data.quality.checkers.adjustment_events import (
     factor_ratio_observations,
 )
 from ditto_data.quality.protocols import QualityEngineProtocol
+from ditto_data.services.metadata_service import MetadataService
+
+from ditto_application.exceptions import AppProcessError
 
 LOOKBACK_DAYS = 40
 RULE_VERSION = "adj-factor-tushare-fuyao-v1"
@@ -103,7 +106,9 @@ def _select_primary_days(
                 by_day[day] = (seen, identity)
                 ambiguous.discard(day)
     if ambiguous:
-        raise ValueError(f"conflicting {dataset} observations for {sorted(ambiguous)}")
+        raise AppProcessError(
+            f"conflicting {dataset} observations for {sorted(ambiguous)}"
+        )
 
     days_by_id: dict[str, list[date]] = {}
     for day, (_, identity) in by_day.items():
@@ -155,7 +160,7 @@ def load_adjustment_primary(
 ) -> AdjustmentPrimary:
     """Pin the most recent completed, cutoff-visible market observation per day."""
     if cutoff.utcoffset() is None:
-        raise ValueError("adjustment reconciliation requires a zoned cutoff")
+        raise AppProcessError("adjustment reconciliation requires a zoned cutoff")
     start = target - timedelta(days=LOOKBACK_DAYS)
     factors, factor_ids, target_id = _load_primary_window(
         reader, "adj_factor", "adj_factor", start, target, cutoff
@@ -225,6 +230,10 @@ def compare_adjustment_observations(
         )
         for ticker in sorted(set(frame["ticker"].fill_null("未知")))
     ]
+    findings.extend(
+        AdjustmentFinding(ticker, "secondary_duplicate")
+        for ticker in sorted(set(events.filter(pl.len().over("ticker") > 1)["ticker"]))
+    )
     primary_duplicates = set(
         factors.filter(pl.len().over("instrument_id") > 1)["instrument_id"]
     )
@@ -302,9 +311,96 @@ def compare_adjustment_observations(
         status=status,
         primary_changes=observations.filter(pl.col("changed")).height,
         secondary_events=events.height,
-        paired=len(primary_ids & secondary_ids),
+        paired=len((primary_ids & secondary_ids) - excluded),
         comparable=comparison.matched_count,
         within_tolerance=comparison.matched_count - comparison.diff_count,
         conflicts=comparison.diff_count,
-        findings=tuple(sorted(findings, key=lambda row: (row.ticker, row.reason))),
+        findings=tuple(sorted(set(findings), key=lambda row: (row.ticker, row.reason))),
     )
+
+
+@dataclass(frozen=True)
+class AdjustmentReconciler:
+    """Read cutoff-bound source inputs and qualify their instrument identities."""
+
+    reader: SnapshotReadService
+    engine: QualityEngineProtocol
+    metadata: MetadataService
+
+    def load(self, target: date, cutoff: datetime) -> AdjustmentPrimary:
+        """Pin the factor and price snapshots used by this comparison."""
+        return load_adjustment_primary(self.reader, target, cutoff)
+
+    def compare(
+        self,
+        target: date,
+        cutoff: datetime,
+        primary: AdjustmentPrimary,
+        events: pl.DataFrame,
+    ) -> AdjustmentComparison:
+        """Apply the provider mapping visible at each observation date."""
+        instruments = self.metadata.instrument
+        day = target.isoformat()
+        cutoff_text = cutoff.isoformat()
+        codes = sorted(
+            set(
+                primary.factors.filter(pl.col("trade_date") == target)[
+                    "ticker"
+                ].drop_nulls()
+            )
+            | set(events["ticker"])
+        )
+        candidates = instruments.resolve_instrument_ids_batch(codes, "tushare", day)
+        dates = sorted(
+            {
+                day,
+                *(value.isoformat() for value in primary.factors["trade_date"]),
+                *(value.isoformat() for value in primary.closes["trade_date"]),
+            }
+        )
+        identities: dict[str, int] = {}
+        history: list[tuple[str, date]] = []
+        for ticker, sid in candidates.items():
+            known = instruments.get_source_tickers(
+                sid, source="tushare", asofs=dates, cutoff=cutoff_text
+            )
+            if known.get(day) != ticker:
+                continue
+            identities[ticker] = sid
+            history.extend(
+                (ticker, date.fromisoformat(when))
+                for when, code in known.items()
+                if code == ticker
+            )
+        event_codes = sorted(set(events["ticker"]))
+        secondary: dict[str, int] = {}
+        for ticker, sid in instruments.resolve_fuyao_instrument_ids(
+            event_codes,
+            evidence_dates=dict.fromkeys(event_codes, day),
+            register_missing=False,
+        ).items():
+            verified = instruments.get_source_tickers(
+                sid, source="fuyao", asofs=[day], cutoff=cutoff_text
+            ).get(day)
+            if verified == ticker or identities.get(ticker) == sid:
+                secondary[ticker] = sid
+
+        visible = pl.DataFrame(
+            history, schema={"ticker": pl.String, "trade_date": pl.Date}, orient="row"
+        )
+        keys = ["ticker", "trade_date"]
+        target_rows = primary.factors.filter(pl.col("trade_date") == target)
+        history_rows = primary.factors.filter(pl.col("trade_date") < target)
+        qualified = AdjustmentPrimary(
+            pl.concat([history_rows.join(visible, on=keys, how="semi"), target_rows]),
+            primary.closes.join(visible, on=keys, how="semi"),
+            primary.snapshot_ids,
+            primary.target_factor_snapshot_id,
+        )
+        return compare_adjustment_observations(
+            self.engine,
+            target,
+            qualified,
+            events,
+            lambda _codes, source: identities if source == "tushare" else secondary,
+        )

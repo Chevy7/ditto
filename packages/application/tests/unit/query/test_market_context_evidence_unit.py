@@ -308,3 +308,23 @@ def test_market_context_evidence_fails_closed_without_core_dataset_snapshots() -
         facade.get_evidence(context=_context("snapshot-set:sha256:whatever"))
 
     assert market.requests == []
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("legacy", [False, True])
+def test_agent_brief_consumes_the_exact_default_or_saved_full_set(legacy):
+    clock = datetime(2026, 8, 31, 6, tzinfo=UTC)
+    stock = _snapshot("stock_daily", "stock", created_at=clock)
+    index = _snapshot("index_daily", "index", created_at=clock)
+    commodity = _snapshot("commodity_daily", "display-unneeded", created_at=clock)
+    facade, market = _evidence((stock, index, commodity))
+    ids = (stock.snapshot_id, index.snapshot_id)
+    if legacy:
+        ids = (*ids, commodity.snapshot_id)
+    expected = aggregate_source_snapshot_ids(ids)
+    assert expected is not None
+
+    evidence = facade.get_evidence(context=_context(expected))
+
+    assert evidence.source_snapshot_set_id == expected
+    assert set(market.requests[0].source_snapshot_ids) == set(ids)
