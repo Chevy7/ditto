@@ -2,10 +2,7 @@
 
 from datetime import date
 
-from ditto_application.processes.ingestion.historical_members import (
-    FULL_A_SHARE_HISTORY,
-)
-from prefect import flow, task
+from prefect import flow
 
 from ditto_apps.jobs.close_session import (
     close_needs_followup,
@@ -14,28 +11,7 @@ from ditto_apps.jobs.close_session import (
     run_close_session,
 )
 from ditto_apps.jobs.flows.daily import daily_ingestion_flow, resolve_trade_date
-from ditto_apps.jobs.flows.materialization import daily_materialization_flow
 from ditto_apps.models.close_session import ClosePublicationReceipt
-from ditto_apps.registry.contexts.ingestion import advance_closed_a_share_history
-
-
-def run_closed_history_publication(trade_date: str) -> dict[str, str]:
-    """Publish through a closed trading session in the configured state root."""
-    version_id = advance_closed_a_share_history(trade_date)
-    if version_id is None:
-        return {"trade_date": trade_date, "status": "skipped", "reason": "非交易日"}
-    return {
-        "trade_date": trade_date,
-        "data_version_id": version_id,
-        "status": "completed",
-    }
-
-
-publish_closed_history = task(
-    name="publish-closed-a-share-history",
-    retries=2,
-    retry_delay_seconds=300,
-)(run_closed_history_publication)
 
 
 @flow(
@@ -43,24 +19,9 @@ publish_closed_history = task(
     description="纯 A 股盘后采集、规范发布与因子物化",
     persist_result=True,
 )
-def closed_a_share_history_flow(
-    trade_date: str = "", *, evidence_driven: bool = False
-) -> dict[str, object]:
-    """Use the scheduled China session and materialize only its pinned release."""
-    trade_date = resolve_trade_date(trade_date)
-    if evidence_driven:
-        return run_close_session(date.fromisoformat(trade_date)).model_dump(mode="json")
-    publication = publish_closed_history(trade_date)
-    if publication["status"] == "skipped":
-        return dict(publication)
-    return {
-        **publication,
-        "materialization": daily_materialization_flow(
-            trade_date=trade_date,
-            data_version_id=publication["data_version_id"],
-            scope_key=FULL_A_SHARE_HISTORY,
-        ),
-    }
+def closed_a_share_history_flow(trade_date: str) -> dict[str, object]:
+    """Publish the parent flow's exact target using its completed source evidence."""
+    return run_close_session(date.fromisoformat(trade_date)).model_dump(mode="json")
 
 
 @flow(name="close-session-deadline", persist_result=True)
@@ -91,7 +52,7 @@ def nightly_close_flow(trade_date: str = "") -> dict[str, object]:
         ingestion = daily_ingestion_flow(trade_date, return_state=True)
         if not (ingestion.is_completed() or ingestion.is_failed()):
             raise RuntimeError(f"daily ingestion ended in {ingestion.name}")
-        initial = closed_a_share_history_flow(trade_date, evidence_driven=True)
+        initial = closed_a_share_history_flow(trade_date)
         publication = (
             repair_close_session_flow(trade_date)
             if close_needs_followup(ClosePublicationReceipt.model_validate(initial))

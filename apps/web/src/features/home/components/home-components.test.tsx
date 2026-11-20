@@ -11,6 +11,7 @@ import { homeHandlers } from "@/mocks/handlers/home";
 import { portfolioHandlers } from "@/mocks/handlers/portfolio";
 import { server } from "@/mocks/server";
 import { BannerSection } from "./banner-section";
+import { CloseDataHealth } from "./close-data-health";
 import { DataHealthSection } from "./data-health-section";
 import { GlobalAlertsSection } from "./global-alerts-section";
 import { HomePage } from "./home-page";
@@ -55,6 +56,39 @@ function createWrapper() {
 
 beforeEach(() => {
 	server.use(...homeHandlers, ...portfolioHandlers);
+});
+
+it.each([
+	["2026-11-19T16:01:02.003Z", "20261120-000102.003 · 数据截至 2026-11-19 · 01234567"],
+	[null, "数据截至 2026-11-19 · 01234567"],
+])("labels the exact available release when its recorded time is %s", async (publishedAt, label) => {
+	const version = "0123456789abcdef".repeat(4);
+	server.use(
+		http.get("/api/v1/ingestion/close-readiness", () =>
+			HttpResponse.json({
+				data: {
+					trade_date: "2026-11-20",
+					checked_at: "2026-11-20T08:00:00Z",
+					calendar_status: "open",
+					datasets: [],
+					last_available_release: {
+						data_version_id: version,
+						through: "2026-11-19",
+						published_at: publishedAt,
+					},
+					deadlines: [],
+					mail: [],
+				},
+			}),
+		),
+	);
+	const user = userEvent.setup();
+	render(<CloseDataHealth />, { wrapper: createWrapper() });
+	await user.click(screen.getByText("查看详情"));
+	await user.click(await screen.findByRole("button", { name: label }));
+	expect(screen.getByText(version)).toBeInTheDocument();
+	await user.click(screen.getByRole("button", { name: "复制完整标识" }));
+	expect(await navigator.clipboard.readText()).toBe(version);
 });
 
 describe("PulseSection", () => {

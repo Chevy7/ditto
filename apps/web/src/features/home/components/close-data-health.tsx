@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { IdentityText } from "@/components/ui/identity-text";
 import { closeReadinessReason, fetchCloseReadiness } from "../api/close-readiness";
 
 const DATASET_LABELS: Record<string, string> = {
@@ -39,6 +40,29 @@ const DEADLINE_LABELS = {
 	unknown_at_deadline: "原截止状态未知",
 };
 
+const releaseClock = new Intl.DateTimeFormat("en-CA", {
+	timeZone: "Asia/Shanghai",
+	year: "numeric",
+	month: "2-digit",
+	day: "2-digit",
+	hour: "2-digit",
+	minute: "2-digit",
+	second: "2-digit",
+	fractionalSecondDigits: 3,
+	hourCycle: "h23",
+});
+
+function releaseLabel(id: string, coverage: string, publishedAt?: string | null) {
+	const label = `${coverage} · ${id.slice(0, 8)}`;
+	if (!publishedAt) return label;
+	const time = new Date(publishedAt);
+	if (!Number.isFinite(time.getTime())) return label;
+	const { year, month, day, hour, minute, second, fractionalSecond } = Object.fromEntries(
+		releaseClock.formatToParts(time).map(({ type, value }) => [type, value]),
+	);
+	return `${year}${month}${day}-${hour}${minute}${second}.${fractionalSecond} · ${label}`;
+}
+
 function formatTime(time: string) {
 	return new Intl.DateTimeFormat("zh-CN", {
 		dateStyle: "short",
@@ -66,6 +90,10 @@ export function CloseDataHealth() {
 	const lastRelease = data?.lastRelease;
 	const margin = data?.margin;
 	const hasCurrentRelease = lastRelease && lastRelease.through === data?.day;
+	const releaseId = publication?.data_version_id ?? lastRelease?.data_version_id;
+	const releaseScope = lastRelease?.data_version_id === releaseId ? lastRelease : undefined;
+	const releaseTime =
+		(publication?.data_version_id ? publication.published_at : null) ?? releaseScope?.published_at;
 
 	return (
 		<div className="space-y-2 px-3 pb-2 text-xs">
@@ -125,17 +153,18 @@ export function CloseDataHealth() {
 								))}
 							</ul>
 							{publication?.reason && <p>{closeReadinessReason(publication.reason)}</p>}
-							{publication?.data_version_id ? (
+							{releaseId && (
 								<p>
-									发布版本 <code className="break-all">{publication.data_version_id}</code>
+									{publication?.data_version_id || hasCurrentRelease ? "发布版本" : "上次可用版本"}{" "}
+									<IdentityText
+										value={releaseId}
+										label={releaseLabel(
+											releaseId,
+											releaseScope ? `数据截至 ${releaseScope.through}` : `业务日 ${data.day}`,
+											releaseTime,
+										)}
+									/>
 								</p>
-							) : (
-								lastRelease && (
-									<p>
-										{hasCurrentRelease ? "发布版本" : `上次可用版本覆盖至 ${lastRelease.through}`}{" "}
-										<code className="break-all">{lastRelease.data_version_id}</code>
-									</p>
-								)
 							)}
 							{publication?.expected_factors != null && (
 								<p>

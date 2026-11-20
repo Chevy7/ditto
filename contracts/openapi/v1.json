@@ -12741,6 +12741,18 @@
             "title": "Data Version Id",
             "type": "string"
           },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
           "through": {
             "format": "date",
             "title": "Through",

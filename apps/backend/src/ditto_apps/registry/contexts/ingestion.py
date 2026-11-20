@@ -246,22 +246,13 @@ def create_ingestion_bundle(
             container.close()
 
 
-def advance_closed_a_share_history(
-    trade_date: str, *, collect_missing: bool = True
-) -> str | None:
-    """Run the canonical publisher and source coordinator in one DI scope."""
+def advance_closed_a_share_history(trade_date: str) -> str | None:
+    """Extend the price and execution release from completed receipts."""
     container = make_app_container()
     try:
-        if not collect_missing:
-            return container.get(AdvanceAShareHistory).run(
-                trade_date, include_fundamentals=False
-            )
-        with create_ingestion_bundle(
-            source="tushare", _container=container
-        ) as ingestion:
-            return container.get(AdvanceAShareHistory).run(
-                trade_date, ingestion.coordinator
-            )
+        return container.get(AdvanceAShareHistory).run(
+            trade_date, include_fundamentals=False
+        )
     finally:
         container.close()
 

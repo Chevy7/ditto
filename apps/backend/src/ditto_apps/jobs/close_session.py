@@ -314,9 +314,7 @@ def _advance_session(
         started = perf_counter()
         try:
             present = _read_release_reference()
-            version = advance_closed_a_share_history(
-                day.isoformat(), collect_missing=False
-            )
+            version = advance_closed_a_share_history(day.isoformat())
         except (AppError, ValueError, OSError) as error:
             return ClosePublicationReceipt(
                 trade_date=day,
@@ -456,7 +454,7 @@ def read_close_session(day: date | None = None) -> CloseReadinessResponse:
                 for item in report.datasets
             ],
             publication=store.read(day),
-            last_available_release=_read_release_reference(),
+            last_available_release=_read_release_reference(store),
             margin=CloseMarginEvidence.model_validate(
                 read_close_margin(container, day)
             ),
@@ -474,9 +472,22 @@ def read_close_session(day: date | None = None) -> CloseReadinessResponse:
         container.close()
 
 
-def _read_release_reference() -> CloseReleaseReference | None:
+def _read_release_reference(
+    store: CloseSessionEvidence | None = None,
+) -> CloseReleaseReference | None:
     try:
         version, through = latest_close_release()
     except ValueError:
         return None
-    return CloseReleaseReference(data_version_id=version, through=through)
+    receipt = store.read(through) if store is not None else None
+    published_at = (
+        receipt.published_at
+        if receipt is not None
+        and receipt.status == "published"
+        and receipt.trade_date == through
+        and receipt.data_version_id == version
+        else None
+    )
+    return CloseReleaseReference(
+        data_version_id=version, through=through, published_at=published_at
+    )

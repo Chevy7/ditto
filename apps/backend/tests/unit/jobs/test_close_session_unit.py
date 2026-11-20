@@ -9,6 +9,7 @@ from ditto_application.processes.ingestion.eod_readiness import (
 )
 from ditto_apps.jobs import close_session
 from ditto_apps.jobs.close_session import CloseSessionEvidence, run_close_session
+from ditto_apps.models.close_session import ClosePublicationReceipt
 from ditto_platform.services.notification.config import NotificationSettings
 
 
@@ -74,7 +75,7 @@ def test_open_cutoff_remains_after_original_day_is_published(
     assert published.data_version_id == "a" * 64
     assert published.factor_status == "not_configured"
     assert run_close_session(day, scheduled_cutoff=deadline) == published
-    advance.assert_called_once_with(day.isoformat(), collect_missing=False)
+    advance.assert_called_once_with(day.isoformat())
     finish.assert_called_once()
     assert store.open_days(date(2026, 11, 23)) == ()
     (cutoff,) = store.read_cutoffs(day)
@@ -98,3 +99,42 @@ def test_overnight_fallback_leaves_active_close_to_its_owner(tmp_path, monkeypat
     assert outcome["trade_date"] == day.isoformat()
     assert outcome["reason"] == "CLOSE_ALREADY_RUNNING"
     publish.assert_not_called()
+
+
+def test_readiness_reads_release_time_only_for_the_matching_version(
+    tmp_path, monkeypatch
+):
+    day = date(2026, 11, 19)
+    today = date(2026, 11, 20)
+    published_at = datetime(2026, 11, 20, 7, 53, 50, 692000, tzinfo=UTC)
+    monkeypatch.setattr(close_session, "make_app_container", Mock())
+    monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
+    monkeypatch.setattr(
+        close_session, "read_close_margin", lambda *_: {"status": "calendar_missing"}
+    )
+    verifier = Mock()
+    verifier.verify.return_value = EodReadinessReport(
+        today, "open", published_at, (), ()
+    )
+    monkeypatch.setattr(
+        close_session, "build_eod_readiness_verifier", lambda _: verifier
+    )
+    release = Mock(return_value=("a" * 64, day))
+    monkeypatch.setattr(close_session, "latest_close_release", release)
+    CloseSessionEvidence(tmp_path).write(
+        ClosePublicationReceipt(
+            trade_date=day,
+            checked_at=published_at,
+            status="published",
+            data_version_id="a" * 64,
+            published_at=published_at,
+        )
+    )
+
+    report = close_session.read_close_session(today)
+    assert report.last_available_release is not None
+    assert report.last_available_release.published_at == published_at
+    release.return_value = ("b" * 64, day)
+    corrected = close_session.read_close_session(today)
+    assert corrected.last_available_release is not None
+    assert corrected.last_available_release.published_at is None

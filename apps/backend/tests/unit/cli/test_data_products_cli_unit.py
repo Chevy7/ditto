@@ -2,18 +2,48 @@
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import orjson
 import pytest
 from ditto_apps.cli.main import app
+from ditto_apps.models.close_session import ClosePublicationReceipt
 from typer.testing import CliRunner
 
 
 @pytest.fixture
 def runner() -> CliRunner:
     return CliRunner()
+
+
+@pytest.mark.parametrize(("status", "exit_code"), [("waiting", 1), ("published", 0)])
+def test_manual_close_respects_shared_evidence_gate(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, status: str, exit_code: int
+) -> None:
+    day = date(2026, 11, 19)
+    published = status == "published"
+    version = "a" * 64
+    gate = MagicMock(
+        return_value=ClosePublicationReceipt(
+            status="published" if published else "waiting",
+            trade_date=day,
+            checked_at=datetime(2026, 11, 19, 14, tzinfo=UTC),
+            data_version_id=version if published else None,
+        )
+    )
+    monkeypatch.setattr("ditto_apps.cli.commands.data_products.run_close_session", gate)
+
+    result = runner.invoke(
+        app, ["data-products", "publish-closed-history", "--date", day.isoformat()]
+    )
+
+    assert result.exit_code == exit_code
+    payload = orjson.loads(result.output)
+    assert payload["status"] == ("completed" if published else "waiting")
+    assert payload["data_version_id"] == (version if published else None)
+    gate.assert_called_once_with(day)
 
 
 @pytest.mark.unit

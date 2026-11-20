@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 15024da8ef6b847c4f28f76974a26dc6631caef70d2767bf15044b3932e6e6a3
+ * Schema SHA-256: 3358310d8eeb490028b537fa785216cbf0db1ef53e8a22d0574d5cd60b528152
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9397,6 +9397,8 @@ export interface components {
         CloseReleaseReference: {
             /** Data Version Id */
             data_version_id: string;
+            /** Published At */
+            published_at?: string | null;
             /**
              * Through
              * Format: date

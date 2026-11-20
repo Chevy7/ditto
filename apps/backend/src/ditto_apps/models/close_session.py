@@ -79,6 +79,7 @@ class CloseReleaseReference(BaseModel):
 
     data_version_id: str
     through: date
+    published_at: datetime | None = None
 
 
 class CloseDeadlineReceipt(BaseModel):
