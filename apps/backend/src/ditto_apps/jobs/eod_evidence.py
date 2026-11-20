@@ -1,7 +1,7 @@
 """Translate ingestion and DQ results into EOD dataset readiness evidence."""
 
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, date, datetime
 from typing import Any, cast
 
@@ -11,17 +11,17 @@ from ditto_application.processes.execution.prepare_strategy_inputs import (
 )
 from ditto_application.processes.ingestion.eod_readiness import (
     DEFAULT_EOD_VERIFICATION_DATASETS,
-    EodReadinessVerifier,
+    EodReadinessReport,
 )
 from ditto_application.processes.ingestion.result_handler import (
     validated_asof_snapshot_evidence,
 )
-from ditto_application.providers_selection import completed_snapshot_index
 from ditto_platform.foundation import logger
 from ditto_platform.services import AlertManager, NotificationLevel
 
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts import create_ingestion_bundle
+from ditto_apps.registry.contexts.ingestion import build_eod_readiness_verifier
 
 __all__ = [
     "dataset_states_from_ingestion",
@@ -257,41 +257,25 @@ def run_eod_readiness_verification(
     retry: bool = True,
     datasets: tuple[str, ...] = DEFAULT_EOD_VERIFICATION_DATASETS,
 ) -> dict[str, object]:
-    """
-    核验 EOD 数据就绪：缺则重拉一次，仍缺发超高优先级告警（#583）。
-
-    就绪判定以账本证据为准（与活体选池滚动日同一条规则），不信任
-    摄取结果的 success 字样——同晚空响应在切片 B 之后是失败，但
-    旧账本里的历史空观察同样不算覆盖。
-    """
-    with create_ingestion_bundle() as bundle:
-
-        def reingest(dataset: str, day: str) -> object:
-            return bundle.coordinator.ingest_date(dataset, day, False)
-
-        report = EodReadinessVerifier(
-            completed_snapshot_index(bundle.lifecycle_reader, bundle.snapshot_reader),
-            reingest=reingest if retry else None,
-        ).verify(datasets=datasets, trade_date=_parse_day(trade_date))
-
-    payload: dict[str, object] = {
-        "trade_date": trade_date,
-        "status": "ready" if not report.missing else "incomplete",
-        "refetched": list(report.refetched),
-        "datasets": [
-            {
-                "dataset": item.dataset,
-                "ready": item.ready,
-                "attested_through": (
-                    item.attested_through.isoformat()
-                    if item.attested_through is not None
-                    else None
-                ),
-            }
-            for item in report.datasets
-        ],
-        "missing": list(report.missing),
-    }
+    """Read exact EOD evidence and optionally refetch gaps once."""
+    day = date.fromisoformat(trade_date)
+    container = make_app_container()
+    try:
+        if retry:
+            with create_ingestion_bundle(_container=container) as bundle:
+                report = build_eod_readiness_verifier(
+                    container,
+                    reingest=lambda dataset, target: bundle.coordinator.ingest_date(
+                        dataset, target, force=True
+                    ),
+                ).verify(datasets, trade_date=day)
+        else:
+            report = build_eod_readiness_verifier(container).verify(
+                datasets, trade_date=day, retry=False
+            )
+    finally:
+        container.close()
+    payload = eod_readiness_payload(report)
     if report.missing:
         container = make_app_container()
         try:
@@ -311,8 +295,33 @@ def run_eod_readiness_verification(
     return payload
 
 
-def _parse_day(trade_date: str) -> date:
-    return date.fromisoformat(trade_date)
+def eod_readiness_payload(report: EodReadinessReport) -> dict[str, object]:
+    """Serialize the same evidence for CLI, scheduled checks and HTTP."""
+    return {
+        "trade_date": report.trade_date.isoformat(),
+        "status": report.status,
+        "calendar_status": report.calendar_status,
+        "checked_at": report.checked_at.isoformat(),
+        "source": report.source,
+        "purpose": report.purpose,
+        "refetched": list(report.refetched),
+        "datasets": [
+            {
+                **asdict(item),
+                "completed_at": item.completed_at.isoformat()
+                if item.completed_at
+                else None,
+                "observed_at": item.observed_at.isoformat()
+                if item.observed_at
+                else None,
+                "attested_through": report.trade_date.isoformat()
+                if item.ready
+                else None,
+            }
+            for item in report.datasets
+        ],
+        "missing": list(report.missing),
+    }
 
 
 def send_alert_safely(

@@ -1,12 +1,18 @@
 """发布后有限刷新：复用摄取完成证据，不把空响应或迟到补齐算作准时。"""
 
-from datetime import datetime, time
+from dataclasses import asdict, dataclass
+from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_data.catalog.snapshot_completion import completed_snapshots
+from ditto_data.catalog.snapshot_completion import (
+    is_completed_checkpoint,
+)
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.ingestion.partition_state import (
+    PartitionCheckpoint,
+    PartitionLifecycleReader,
+)
 from ditto_data.ingestion.published_refresh_evidence import (
     PublishedRefreshEvidenceStore,
 )
@@ -18,11 +24,10 @@ from ditto_data.models.source_codes import (
 from ditto_application.catalog_freshness import (
     completed_covering_snapshot,
     covering_snapshots,
-    has_pending_date,
-    observed_at,
 )
-from ditto_application.exceptions import AppProcessError
+from ditto_application.exceptions import AppProcessError, AppQueryError
 from ditto_application.processes.ingestion.commodity_fetcher import FRED_COMMODITY_CODES
+from ditto_application.processes.ingestion.eod_readiness import target_session_rows
 from ditto_application.processes.ingestion.source_selection import (
     IngestionCoordinatorLike,
 )
@@ -93,10 +98,11 @@ class PublishedRefreshProcess:
             if in_evening
             else ("morning" if release <= now <= deadline else "outside")
         )
-        status = self._margin_evidence(target, release, deadline)
+        status = self._margin_evidence(target, release, deadline, now=now)
         attempted = False
         error: str | None = None
-        if not status["ready"] and not finalize and (in_morning or in_evening):
+        needs_fetch = not status["latest_ready"] if in_evening else not status["ready"]
+        if needs_fetch and not finalize and (in_morning or in_evening):
             attempted = True
             try:
                 result = self._coordinator.ingest_date(
@@ -106,7 +112,9 @@ class PublishedRefreshProcess:
                     error = result.error or result.message
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
-            status = self._margin_evidence(target, release, deadline)
+            status = self._margin_evidence(
+                target, release, deadline, now=datetime.now(SHANGHAI)
+            )
         now = datetime.now(SHANGHAI).astimezone(SHANGHAI)
         report: dict[str, object] = {
             "dataset": "margin_trading",
@@ -130,78 +138,11 @@ class PublishedRefreshProcess:
         return report
 
     def _margin_evidence(
-        self, target: str, release: datetime, deadline: datetime
+        self, target: str, release: datetime, deadline: datetime, *, now: datetime
     ) -> dict[str, object]:
-        if has_pending_date(
-            self._lifecycle,
-            dataset="margin_trading",
-            source="tushare",
-            trade_date=target,
-        ):
-            return {
-                "ready": False,
-                "status": "incomplete_revision",
-                "snapshot_id": None,
-            }
-        candidates = completed_snapshots(
-            covering_snapshots(
-                self._snapshots,
-                dataset="margin_trading",
-                source="tushare",
-                trade_date=target,
-            ),
-            self._lifecycle,
+        return MarginReadinessQuery(self._snapshots, self._lifecycle, self._audit).read(
+            target, release, deadline, cutoff=now
         )
-        # 同 payload 的迟到重复观察不能抹掉准时观察；不同 payload 也不能
-        # 以最新迟到版本覆盖已完成的准时证据。
-        on_time_candidates = [
-            item
-            for item in candidates
-            if any(
-                release <= moment <= deadline
-                for moment in (item.observations or (item.created_at,))
-            )
-        ]
-        snapshot = max(
-            on_time_candidates or candidates,
-            key=lambda item: (observed_at(item), item.snapshot_id),
-            default=None,
-        )
-        if snapshot is None or snapshot.row_count == 0:
-            return {
-                "ready": False,
-                "status": "pending_publication",
-                "snapshot_id": None,
-            }
-        contents = self._audit.read_for_audit(snapshot.snapshot_id)
-        frame = contents.frame.filter(pl.col("trade_date").cast(pl.String) == target)
-        exchanges = set(frame["source_ticker"].str.split(".").list.last().to_list())
-        checkpoints = self._lifecycle.list_complete(
-            dataset_id="margin_trading", source="tushare"
-        )
-        completed_at = [
-            item.updated_at
-            for item in checkpoints
-            if item.complete_evidence_id == snapshot.snapshot_id
-        ]
-        on_time = (
-            any(
-                release <= moment <= deadline
-                for moment in (snapshot.observations or (snapshot.created_at,))
-            )
-            and bool(completed_at)
-            and min(completed_at) <= deadline
-        )
-        ready = on_time and {"SH", "SZ"}.issubset(exchanges)
-        return {
-            "ready": ready,
-            "status": "complete" if ready else "pending_or_late",
-            "snapshot_id": snapshot.snapshot_id,
-            "rows": frame.height,
-            "exchanges": sorted(exchanges),
-            "observed_at": observed_at(snapshot).isoformat(),
-            "on_time": on_time,
-        }
 
     def fred(self, *, day: str) -> dict[str, object]:
         """分别验收宏观与商品，保留每腿结果；任一失败令任务失败。"""
@@ -271,3 +212,152 @@ class PublishedRefreshProcess:
             "latest": latest,
             "missing_series": missing,
         }
+
+
+@dataclass(frozen=True, slots=True)
+class MarginReceipt:
+    """Retained target-session rows and the cutoff-qualified completion."""
+
+    snapshot_id: str
+    rows: int
+    exchanges: tuple[str, ...]
+    observed_at: str
+    completed_at: str
+
+    @property
+    def market_complete(self) -> bool:
+        """Margin publication must cover both markets."""
+        return {"SH", "SZ"}.issubset(self.exchanges)
+
+
+class MarginReadinessQuery:
+    """Evaluate the morning deadline independently of current usable evidence."""
+
+    def __init__(
+        self,
+        snapshots: ProviderSnapshotReader,
+        lifecycle: PartitionLifecycleReader,
+        audit: ProviderSnapshotQuery,
+    ) -> None:
+        self._snapshots = snapshots
+        self._lifecycle = lifecycle
+        self._audit = audit
+
+    def read(
+        self, target: str, release: datetime, deadline: datetime, *, cutoff: datetime
+    ) -> dict[str, object]:
+        """Select a positive two-market receipt separately for each cutoff."""
+        checkpoints = self._lifecycle.list_complete(
+            dataset_id="margin_trading", source="tushare"
+        )
+        by_snapshot: dict[str | None, list[PartitionCheckpoint]] = {}
+        for checkpoint in checkpoints:
+            by_snapshot.setdefault(checkpoint.complete_evidence_id, []).append(
+                checkpoint
+            )
+
+        morning: list[tuple[datetime, MarginReceipt]] = []
+        latest: list[tuple[datetime, MarginReceipt]] = []
+        for snapshot in covering_snapshots(
+            self._snapshots,
+            dataset="margin_trading",
+            source="tushare",
+            trade_date=target,
+        ):
+            observations = [
+                observed
+                for observed in snapshot.observations or (snapshot.created_at,)
+                if observed <= cutoff
+            ]
+            if (
+                not observations
+                or snapshot.created_at > cutoff
+                or not snapshot.row_count
+            ):
+                continue
+            completed = min(
+                (
+                    checkpoint.updated_at
+                    for checkpoint in by_snapshot.get(snapshot.snapshot_id, ())
+                    if is_completed_checkpoint(checkpoint, snapshot, cutoff)
+                ),
+                default=None,
+            )
+            if completed is None:
+                continue
+            try:
+                frame = target_session_rows(
+                    self._audit.read_for_audit(snapshot.snapshot_id).frame,
+                    date.fromisoformat(target),
+                )
+            except (AppQueryError, OSError):
+                continue
+            if frame.is_empty() or "source_ticker" not in frame.columns:
+                continue
+            exchanges = tuple(
+                sorted(
+                    set(frame["source_ticker"].str.split(".").list.last().drop_nulls())
+                )
+            )
+            receipt = MarginReceipt(
+                snapshot.snapshot_id,
+                frame.height,
+                exchanges,
+                max(observations).isoformat(),
+                completed.isoformat(),
+            )
+            latest.append((max(observations), receipt))
+            on_time = [
+                observed for observed in observations if release <= observed <= deadline
+            ]
+            if on_time and completed <= deadline and snapshot.created_at <= deadline:
+                morning.append(
+                    (
+                        max(on_time),
+                        MarginReceipt(
+                            receipt.snapshot_id,
+                            receipt.rows,
+                            receipt.exchanges,
+                            max(on_time).isoformat(),
+                            receipt.completed_at,
+                        ),
+                    )
+                )
+
+        morning_receipt = _margin_best(morning)
+        latest_receipt = _margin_best(latest)
+        ready = morning_receipt is not None and morning_receipt.market_complete
+        latest_ready = latest_receipt is not None and latest_receipt.market_complete
+        return {
+            "ready": ready,
+            "on_time": ready,
+            "status": "complete"
+            if ready
+            else ("pending_publication" if cutoff < deadline else "pending_or_late"),
+            "latest_ready": latest_ready,
+            "latest_status": (
+                ("complete" if ready else "late_complete")
+                if latest_ready
+                else "incomplete_market"
+                if latest_receipt is not None
+                else "pending_publication"
+            ),
+            "morning": asdict(morning_receipt) if morning_receipt is not None else None,
+            "latest": asdict(latest_receipt) if latest_receipt is not None else None,
+            **(
+                asdict(latest_receipt)
+                if latest_receipt is not None
+                else {"snapshot_id": None}
+            ),
+        }
+
+
+def _margin_best(
+    candidates: list[tuple[datetime, MarginReceipt]],
+) -> MarginReceipt | None:
+    best = max(
+        candidates,
+        key=lambda item: (item[1].market_complete, item[0], item[1].snapshot_id),
+        default=None,
+    )
+    return best[1] if best is not None else None

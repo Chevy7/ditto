@@ -133,6 +133,10 @@ def test_completed_source_is_on_time_only_before_deadline(
     )
     assert report["trade_date"] == target
     assert report["on_time"] is not late
+    assert report["latest_ready"] is True
+    assert report["latest_status"] == ("late_complete" if late else "complete")
+    assert report["latest"]["rows"] == 2
+    assert (report["morning"] is None) is late
     if not late:
         lifecycle.plan_partition(
             PartitionCheckpoint(
@@ -148,7 +152,7 @@ def test_completed_source_is_on_time_only_before_deadline(
                 updated_at=observed,
             )
         )
-        assert process._margin_evidence(target, observed, observed)["ready"] is False
+        assert process.margin(scheduled_day=session, finalize=False)["ready"] is True
     client.conn.close()
 
 

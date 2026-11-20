@@ -1,6 +1,6 @@
 """摄入上下文工厂。"""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import cast
 
@@ -14,6 +14,10 @@ from ditto_application.processes.ingestion.coordinator_factory import (
     CoordinatorRuntimeContext,
     CoordinatorServices,
     create_coordinator,
+)
+from ditto_application.processes.ingestion.eod_readiness import (
+    CalendarStatus,
+    EodReadinessVerifier,
 )
 from ditto_application.processes.ingestion.evidence_commit import (
     IngestionEvidenceCommitter,
@@ -35,6 +39,7 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadReader,
     ProviderPayloadWriter,
 )
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.ingestion.ingestion_cursor_store import IngestionCursorStore
@@ -242,3 +247,28 @@ def advance_closed_a_share_history(trade_date: str) -> str | None:
             )
     finally:
         container.close()
+
+
+def build_eod_readiness_verifier(
+    container: Container,
+    *,
+    reingest: Callable[[str, str], object] | None = None,
+) -> EodReadinessVerifier:
+    """Read persisted close evidence without constructing a provider client."""
+    metadata = container.get(MetadataService)
+
+    def calendar(day: str) -> CalendarStatus:
+        rows = metadata.calendar.list_calendar_range(
+            start=day, end=day, only_open=False
+        )
+        if rows.height != 1 or rows["is_open"].null_count():
+            return "missing"
+        return "open" if rows["is_open"].item() else "closed"
+
+    return EodReadinessVerifier(
+        container.get(ProviderSnapshotReader),
+        container.get(PartitionLifecycleReader),
+        container.get(SnapshotReadService),
+        calendar=calendar,
+        reingest=reingest,
+    )
