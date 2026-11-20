@@ -282,6 +282,7 @@ def _run_locked_close(
         and repair_missing_close_inputs(container, report, repair_attempts)
     ):
         report = verifier.verify(trade_date=day, retry=False)
+    if repair_attempts is not None:
         _reconcile_after_repair(container, store, day)
     receipt = _advance_session(report.status, day, prior)
     store.write(receipt)

@@ -3,6 +3,7 @@
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import ANY, Mock
 
+import pytest
 from ditto_application.processes.ingestion.eod_readiness import (
     EodDatasetReadiness,
     EodReadinessReport,
@@ -16,8 +17,9 @@ from ditto_apps.models.close_session import (
 from ditto_platform.services.notification.config import NotificationSettings
 
 
+@pytest.mark.parametrize("repaired_inline", [True, False])
 def test_open_cutoff_remains_after_original_day_is_published(
-    tmp_path, monkeypatch, time_machine
+    tmp_path, monkeypatch, time_machine, repaired_inline
 ):
     day = date(2026, 11, 19)
     deadline = datetime(2026, 11, 19, 14, 45, tzinfo=UTC)
@@ -85,7 +87,9 @@ def test_open_cutoff_remains_after_original_day_is_published(
         completed_at=deadline,
     )
     store.record_adjustment(initial_adjustment)
-    monkeypatch.setattr(close_session, "repair_missing_close_inputs", lambda *_: True)
+    monkeypatch.setattr(
+        close_session, "repair_missing_close_inputs", lambda *_: repaired_inline
+    )
     repaired_adjustment = initial_adjustment.model_copy(
         update={
             "status": "consistent",

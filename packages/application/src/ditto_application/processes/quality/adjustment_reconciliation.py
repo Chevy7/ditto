@@ -231,8 +231,14 @@ def compare_adjustment_observations(
         for ticker in sorted(set(frame["ticker"].fill_null("未知")))
     ]
     findings.extend(
-        AdjustmentFinding(ticker, "secondary_duplicate")
-        for ticker in sorted(set(events.filter(pl.len().over("ticker") > 1)["ticker"]))
+        AdjustmentFinding(ticker, reason)
+        for reason, frame in (
+            ("primary_duplicate", target_rows),
+            ("secondary_duplicate", events),
+        )
+        for ticker in sorted(
+            set(frame.filter(pl.len().over("ticker") > 1)["ticker"].fill_null("未知"))
+        )
     )
     primary_duplicates = set(
         factors.filter(pl.len().over("instrument_id") > 1)["instrument_id"]
@@ -359,7 +365,7 @@ class AdjustmentReconciler:
             }
         )
         identities: dict[str, int] = {}
-        history: list[tuple[str, date]] = []
+        history: list[tuple[str, date, str]] = []
         for ticker, sid in candidates.items():
             known = instruments.get_source_tickers(
                 sid, source="tushare", asofs=dates, cutoff=cutoff_text
@@ -368,9 +374,9 @@ class AdjustmentReconciler:
                 continue
             identities[ticker] = sid
             history.extend(
-                (ticker, date.fromisoformat(when))
+                (code, date.fromisoformat(when), ticker)
                 for when, code in known.items()
-                if code == ticker
+                if code is not None
             )
         event_codes = sorted(set(events["ticker"]))
         secondary: dict[str, int] = {}
@@ -382,18 +388,32 @@ class AdjustmentReconciler:
             verified = instruments.get_source_tickers(
                 sid, source="fuyao", asofs=[day], cutoff=cutoff_text
             ).get(day)
-            if verified == ticker or identities.get(ticker) == sid:
+            if verified == ticker:
                 secondary[ticker] = sid
 
-        visible = pl.DataFrame(
-            history, schema={"ticker": pl.String, "trade_date": pl.Date}, orient="row"
-        )
         keys = ["ticker", "trade_date"]
+        visible = pl.DataFrame(
+            history,
+            schema={
+                "ticker": pl.String,
+                "trade_date": pl.Date,
+                "target_ticker": pl.String,
+            },
+            orient="row",
+        ).filter(pl.len().over(keys) == 1)
+
+        def qualify_history(frame: pl.DataFrame) -> pl.DataFrame:
+            return (
+                frame.join(visible, on=keys, how="inner")
+                .with_columns(pl.col("target_ticker").alias("ticker"))
+                .drop("target_ticker")
+            )
+
         target_rows = primary.factors.filter(pl.col("trade_date") == target)
         history_rows = primary.factors.filter(pl.col("trade_date") < target)
         qualified = AdjustmentPrimary(
-            pl.concat([history_rows.join(visible, on=keys, how="semi"), target_rows]),
-            primary.closes.join(visible, on=keys, how="semi"),
+            pl.concat([qualify_history(history_rows), target_rows]),
+            qualify_history(primary.closes),
             primary.snapshot_ids,
             primary.target_factor_snapshot_id,
         )
