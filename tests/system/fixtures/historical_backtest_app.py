@@ -5,7 +5,7 @@ Only this isolated fixture can install the missing adjustment payload.
 """
 
 import os
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 import polars as pl
@@ -47,10 +47,27 @@ def retain_history_payload(
     period: tuple[str, str] = ("2014-01-01", "2014-12-31"),
     source: str = "tushare",
 ) -> None:
+    if dataset in {"income_statement", "balance_sheet"}:
+        # Fixture dates denote the first day the simulated amount is knowable.
+        for (knowledge_date,), rows in frame.group_by("knowledge_date"):
+            received = datetime.combine(
+                knowledge_date - timedelta(days=1), time.min, UTC
+            )
+            _retain_history_observation(dataset, rows, period, source, received)
+        return
+    _retain_history_observation(dataset, frame, period, source, datetime.now(UTC))
+
+
+def _retain_history_observation(
+    dataset: str,
+    frame: pl.DataFrame,
+    period: tuple[str, str],
+    source: str,
+    received: datetime,
+) -> None:
     pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
-        now = datetime.now(UTC)
         payload = FilesystemProviderPayloadStore(_state).retain_payload(
             dataset_id=dataset, source=source, payload=frame
         )
@@ -64,15 +81,15 @@ def retain_history_payload(
                 checksum=payload.checksum,
                 canonical_asset=DataAssetRef(dataset, "market"),
                 request_parameters_hash=f"synthetic:{dataset}",
-                response_metadata=(("fixture", "synthetic-2014-received-now"),),
+                response_metadata=(("fixture", "synthetic-historical-observation"),),
                 row_count=frame.height,
                 payload_uri=payload.uri,
                 payload_retained=True,
-                created_at=now,
+                created_at=received,
                 schema_fingerprint=payload.schema_fingerprint,
             )
         )
-        snapshots = SQLiteProviderSnapshotStore(client)
+        snapshots = SQLiteProviderSnapshotStore(client, now=lambda: received)
         if snapshots.get_snapshot(snapshot.snapshot_id) is not None:
             return
         snapshots.append_snapshot(snapshot)
@@ -88,19 +105,19 @@ def retain_history_payload(
                 payload_id=None,
                 complete_evidence_id=None,
                 error_code=None,
-                updated_at=now,
+                updated_at=received,
             )
         )
         lifecycle.advance_partition(
             snapshot.snapshot_id,
             PartitionLifecycleStatus.PAYLOAD_COMMITTED,
-            occurred_at=now,
+            occurred_at=received,
             evidence_id=f"payload:{snapshot.checksum}:synthetic:{snapshot.snapshot_id}",
         )
         lifecycle.advance_partition(
             snapshot.snapshot_id,
             PartitionLifecycleStatus.COMPLETE,
-            occurred_at=now,
+            occurred_at=received,
             evidence_id=snapshot.snapshot_id,
         )
     finally:
