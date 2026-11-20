@@ -8,7 +8,7 @@ import { CatalogLayout, Panel, PanelBody, PanelHeader } from "@/features/shell";
 import { useBacktestRuns } from "../hooks";
 import { comparisonLifetime, useBacktestComparison } from "../hooks/use-backtest-comparison";
 import { MAX_COMPARE_RUNS } from "../lib/multi-run-mapping";
-import type { BacktestRun } from "../types";
+import { type BacktestRun, isBacktestInProgress } from "../types";
 import { BacktestCompareOverlay } from "./backtest-overlays";
 
 const compareAction = [{ id: "compare", label: "回测对比" }] as const;
@@ -79,11 +79,17 @@ function RunSummary({ run }: { readonly run: BacktestRun }) {
 	);
 }
 
-export function BacktestListPage({ createForm }: { readonly createForm?: ReactNode }) {
+export function BacktestListPage({
+	createForm,
+	initialStatus = "all",
+}: {
+	readonly createForm?: ReactNode;
+	readonly initialStatus?: "all" | "active";
+}) {
 	const query = useBacktestRuns();
 	const runs = query.data ?? [];
 	const [search, setSearch] = useState("");
-	const [status, setStatus] = useState("all");
+	const [status, setStatus] = useState<string>(initialStatus);
 	const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 	const [compareOpen, setCompareOpen] = useState(false);
 	const [createOpen, setCreateOpen] = useState(false);
@@ -93,7 +99,7 @@ export function BacktestListPage({ createForm }: { readonly createForm?: ReactNo
 		const needle = search.trim().toLowerCase();
 		return runs.filter(
 			(run) =>
-				(status === "all" || run.status === status) &&
+				(status === "all" || run.status === status || (status === "active" && isBacktestInProgress(run.status))) &&
 				(!needle ||
 					run.runId.toLowerCase().includes(needle) ||
 					run.strategyId.toLowerCase().includes(needle) ||
@@ -102,7 +108,7 @@ export function BacktestListPage({ createForm }: { readonly createForm?: ReactNo
 	}, [runs, search, status]);
 	const selected = filtered.find((run) => run.runId === selectedRunId) ?? filtered[0] ?? null;
 	const completedCount = runs.filter((run) => run.status === "completed").length;
-	const runningCount = runs.filter((run) => run.status === "running").length;
+	const activeCount = runs.filter((run) => isBacktestInProgress(run.status)).length;
 	const compareAtCapacity = compareIds.length >= MAX_COMPARE_RUNS;
 
 	return (
@@ -135,6 +141,7 @@ export function BacktestListPage({ createForm }: { readonly createForm?: ReactNo
 							className="h-8 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-app) px-2 text-xs"
 						>
 							<option value="all">全部状态</option>
+							<option value="active">进行中</option>
 							{statuses.map((value) => (
 								<option key={value} value={value}>
 									{value}
@@ -159,7 +166,7 @@ export function BacktestListPage({ createForm }: { readonly createForm?: ReactNo
 									className="font-data text-xs text-(--color-foreground-tertiary)"
 									data-testid="compare-selection-count"
 								>
-									{compareIds.length}/{MAX_COMPARE_RUNS} 对比 · {completedCount} completed · {runningCount} running
+									{compareIds.length}/{MAX_COMPARE_RUNS} 对比 · {completedCount} 已完成 · {activeCount} 进行中
 								</span>
 							}
 						/>
@@ -196,7 +203,9 @@ export function BacktestListPage({ createForm }: { readonly createForm?: ReactNo
 							) : query.isLoading && runs.length === 0 ? (
 								<p className="p-4 text-xs text-(--color-foreground-tertiary)">正在加载回测运行…</p>
 							) : filtered.length === 0 ? (
-								<p className="p-4 text-xs text-(--color-foreground-tertiary)">当前筛选下没有回测运行。</p>
+								<p className="p-4 text-xs text-(--color-foreground-tertiary)">
+									{status === "active" && !search.trim() ? "没有排队或运行中的回测。" : "当前筛选下没有回测运行。"}
+								</p>
 							) : (
 								<div className="divide-y divide-(--color-border-subtle)">
 									{filtered.map((run) => {

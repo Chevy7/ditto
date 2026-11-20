@@ -5,12 +5,15 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
 import orjson
 from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
+from ditto_strategy.contracts import StrategyCatalogReader
+from ditto_strategy.errors import StrategySpecError
 from ditto_strategy.models import ArtifactKind
 from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.storage.sqlite.services.backtest_artifact_reader import (
@@ -25,6 +28,7 @@ from ditto_application.artifact_evidence import (
     participation_summary,
 )
 from ditto_application.exceptions import AppQueryError
+from ditto_application.published_history import PublishedHistoryScope
 from ditto_application.queries.artifact_utils import find_artifact
 from ditto_application.queries.backtest_trade import (
     BacktestTradeQueryFacade,
@@ -33,8 +37,10 @@ from ditto_application.queries.backtest_trade import (
 from ditto_application.queries.backtest_yearly import derive_yearly_performance
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.run import RunReadModel
+from ditto_application.strategy_spec_deserialization import deserialize_strategy_spec
 
 __all__ = [
+    "BacktestHistoricalCoverageQuery",
     "BacktestQueryFacade",
     "ReplayEvidenceSummary",
     "RunSummary",
@@ -106,6 +112,38 @@ _REPLAY_PROOF_FILENAME = "replay_proof.json"
 def _build_path(base: str, filename: str) -> str:
     """拼接产物目录与文件名，返回字符串路径."""
     return str(Path(base) / filename)
+
+
+class BacktestHistoricalCoverageQuery:
+    """Read the selected historical publication without creating a run."""
+
+    def __init__(
+        self,
+        strategy_catalog: StrategyCatalogReader,
+        canonical_data: CanonicalDataService,
+    ) -> None:
+        self._strategy_catalog = strategy_catalog
+        self._canonical_data = canonical_data
+
+    def read(
+        self, strategy_id: str, strategy_version: int, data_version_id: str | None
+    ) -> tuple[str, date]:
+        """Read the date limit for ordinary historical reconstruction."""
+        record = self._strategy_catalog.get_spec(strategy_id, strategy_version)
+        if record is None:
+            raise AppQueryError("strategy version not found")
+        try:
+            publication = self._canonical_data.bind(
+                data_version_id,
+                scope_key=deserialize_strategy_spec(record).universe,
+                historical_valuation=data_version_id is not None,
+            )
+            scope = PublishedHistoryScope.model_validate(
+                publication.manifest.inputs.context
+            )
+        except (ValueError, StrategySpecError) as exc:
+            raise AppQueryError(str(exc)) from exc
+        return publication.version_id, scope.end
 
 
 class BacktestQueryFacade:

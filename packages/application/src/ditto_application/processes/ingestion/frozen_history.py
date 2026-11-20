@@ -617,6 +617,17 @@ class FrozenHistoryProvider:
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc
 
+    def assert_published_through(self, end: str) -> None:
+        """Require the bound release to cover the requested execution end."""
+        if self._published_scope is None:
+            raise AppBuilderError("canonical scope is not bound")
+        through = self._published_scope.end
+        if date.fromisoformat(end) > through:
+            raise AppBuilderError(
+                f"本次规范数据覆盖至 {through}。请求结束日为 {end}。"
+                + "请调整日期范围或使用覆盖请求日期的新发布。"
+            )
+
     def resolve_benchmark(
         self, ticker: str | None, explicit_id: InstrumentId | None
     ) -> tuple[InstrumentId | None, str | None]:
@@ -1248,6 +1259,7 @@ class FrozenHistoryProvider:
         if self._published_scope is None or self._publication is None:
             raise AppBuilderError("canonical scope is not bound")
         scope = self._published_scope
+        self.assert_published_through(request.end)
         if (
             self.execution_required_from is not None
             and date.fromisoformat(self.execution_required_from) < scope.execution_start
@@ -1275,7 +1287,6 @@ class FrozenHistoryProvider:
         if (
             request.asset_class != scope.asset_class
             or date.fromisoformat(request.start) < scope.start
-            or date.fromisoformat(request.end) > scope.end
         ):
             raise AppBuilderError(
                 "published data misses requested asset/window; prepare data first"

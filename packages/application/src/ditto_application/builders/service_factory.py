@@ -825,6 +825,7 @@ class BacktestRuntimeBuilder:
             allow_experimental_data=allow_experimental_data,
             context="catalog-backed backtest",
         )
+        historical_provider.assert_published_through(config.end_date)
         resolved_fee_model = fee_model or AShareFeeModel()
         resolved_slippage = slippage_model or build_slippage_model(
             CostConfig(

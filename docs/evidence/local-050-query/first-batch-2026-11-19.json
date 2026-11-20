@@ -1,0 +1,481 @@
+{
+  "recordedAt": "2026-11-19T19:55:25.354711+08:00",
+  "scheduledRunsAtPreflight": [
+    {
+      "id": "01a1f287-0d3d-714a-8b2e-67d3bee269e1",
+      "deployment_id": "80bf0650-f389-4088-b279-c5b1ae6ef880",
+      "deployment_version": "4a0544c57a791722aacf776601e2b1e71ea6635d",
+      "expected_start_time": "2026-11-19T14:10:00Z",
+      "auto_scheduled": true,
+      "state_type": "SCHEDULED"
+    },
+    {
+      "id": "01a1f287-0d3d-78e1-84da-bf3fcd4e5922",
+      "deployment_id": "80bf0650-f389-4088-b279-c5b1ae6ef880",
+      "deployment_version": "4a0544c57a791722aacf776601e2b1e71ea6635d",
+      "expected_start_time": "2026-11-20T14:10:00Z",
+      "auto_scheduled": true,
+      "state_type": "SCHEDULED"
+    }
+  ],
+  "dataReadback": {
+    "version": "9bbd262745385b93cf326f81e8ce2896a74a094642b61e6338434ea27262d2fa",
+    "scope": "csi_a_share",
+    "lastSession": "2026-11-18",
+    "nextSession": "2026-11-19",
+    "sessions": [
+      "2026-11-09",
+      "2026-11-10",
+      "2026-11-11",
+      "2026-11-12",
+      "2026-11-13",
+      "2026-11-16",
+      "2026-11-17",
+      "2026-11-18"
+    ],
+    "historicalMembers": 5848,
+    "datasets": 14,
+    "targetDayRows": {
+      "stock_daily": 5573,
+      "stock_execution": 5578,
+      "adj_factor": 5585,
+      "stock_limit": 5844,
+      "stock_status": 5580,
+      "index_daily": 1
+    },
+    "targetDayExecutionGaps": {
+      "unverified_corporate_action": 1
+    },
+    "frozenSourceCutoff": "2026-11-19T05:17:12.264204+00:00",
+    "publicationCodeHash": "d4c7139a55aabd39f626f8940d1c45e81e3fa836794f65376355445e5642891e",
+    "publicationEnvironmentHash": "baa96e18f5276fab76d0fa95114b81ad414c18932448007f4b948a2480dc9a16",
+    "scheduledFactorSpecs": []
+  },
+  "browser": {
+    "sha": "f12c3dcecf30534a90b68b447151a42bb87c6a50",
+    "browser": "151.0.7922.34",
+    "contract": "147355126178711d0b68663fec102cf9822b70f2630c128d76bd278237cc5125",
+    "dataVersion": "9bbd262745385b93cf326f81e8ce2896a74a094642b61e6338434ea27262d2fa",
+    "summaryOpenMs": 1340,
+    "summaryBytes": 3644748,
+    "run": "1ccc0fd54ae90ae65b690c99f2fae093ae4162451a2464d21748ef2756e25592",
+    "submit": {
+      "acceptedTwiceSameId": true,
+      "status": 202,
+      "request": {
+        "strategy_version": 1,
+        "strategy_id": "seed_stock_selection_rotation",
+        "start_date": "2026-11-09",
+        "end_date": "2026-11-18",
+        "initial_cash": 1000000,
+        "allow_experimental_data": false,
+        "historical_reconstruction": true
+      }
+    },
+    "sources": {
+      "provider": 7655,
+      "empty": 9,
+      "notices": 132
+    },
+    "summary": {
+      "identity": "f2aec021c25f0248b0004ca74bc9c517ae1433b1dc6d6142cf169951764d7fc0",
+      "rows": 44640,
+      "start": "2026-11-09",
+      "end": "2026-11-18",
+      "statuses": {
+        "eligible": 44407,
+        "delisted": 4,
+        "warmup": 167,
+        "suspended": 55,
+        "not_listed": 7
+      }
+    },
+    "pages": [
+      {
+        "bytes": 37370,
+        "rows": 100,
+        "total": 5580,
+        "offset": 0,
+        "day": "2026-11-09",
+        "factorCandidates": 5542,
+        "factorAvailable": 5304
+      },
+      {
+        "bytes": 37578,
+        "rows": 100,
+        "total": 5580,
+        "offset": 100,
+        "day": "2026-11-09",
+        "factorCandidates": 5542,
+        "factorAvailable": 5304
+      },
+      {
+        "bytes": 37370,
+        "rows": 100,
+        "total": 5580,
+        "offset": 0,
+        "day": "2026-11-18",
+        "factorCandidates": 5562,
+        "factorAvailable": 5390
+      }
+    ],
+    "anomaly": "unverified_corporate_action",
+    "report": {
+      "navDays": 8,
+      "benchmarkDays": 8,
+      "fills": 150,
+      "closedTrades": 90,
+      "rendered": true
+    },
+    "accessibilityFindings": [],
+    "reopen": true
+  },
+  "coverageRecovery": {
+    "sha": "f12c3dcecf30534a90b68b447151a42bb87c6a50",
+    "version": "9bbd262745385b93cf326f81e8ce2896a74a094642b61e6338434ea27262d2fa",
+    "uncovered": "2026-11-19",
+    "failedRun": "636bcb64ab5439c627aba68774b4543ed65b4d0acabdbc6368a0c09600c8d4bc",
+    "inputStatus": "blocked",
+    "errorMessage": "本次规范数据覆盖至 2026-11-18。请求结束日为 2026-11-19。请调整日期范围或使用覆盖请求日期的新发布。",
+    "end": "2026-11-18",
+    "run": "b3ac5be084207f4cbeb6d75f371308530822a40418c0e18105f395bfeda5d9a0",
+    "recovered": true
+  },
+  "scheduledAcceptance": {
+    "technicalStatus": "passed",
+    "humanSignoff": "pending",
+    "publication": {
+      "id": "01a1f287-0d3d-714a-8b2e-67d3bee269e1",
+      "name": "interesting-urchin",
+      "deployment_id": "80bf0650-f389-4088-b279-c5b1ae6ef880",
+      "deployment_version": "4a0544c57a791722aacf776601e2b1e71ea6635d",
+      "auto_scheduled": true,
+      "expected_start_time": "2026-11-19T14:10:00Z",
+      "start_time": "2026-11-19T14:09:59.632730Z",
+      "end_time": "2026-11-19T14:21:38.398991Z",
+      "total_run_time": 698.766261,
+      "run_count": 1,
+      "state_type": "COMPLETED",
+      "state_name": "Completed",
+      "result": {
+        "trade_date": "2026-11-19",
+        "data_version_id": "2bc150235fac55245d959e6208a3bd83719643d24069a7db9bc1dbfb6882e53f",
+        "status": "completed",
+        "materialization": {
+          "trade_date": "2026-11-19",
+          "results": [],
+          "summary": {
+            "trade_date": "2026-11-19",
+            "materialized_count": 0
+          }
+        }
+      },
+      "state_message": null,
+      "sampled_worker_peak_rss_kib": 2686720,
+      "rss_samples": 348,
+      "observed_transitions": [
+        {
+          "observed_at": "2026-11-19T11:36:34.750237+00:00",
+          "state": "SCHEDULED",
+          "name": "Scheduled"
+        },
+        {
+          "observed_at": "2026-11-19T14:09:55.008288+00:00",
+          "state": "PENDING",
+          "name": "Submitting"
+        },
+        {
+          "observed_at": "2026-11-19T14:10:01.072665+00:00",
+          "state": "RUNNING",
+          "name": "Running"
+        },
+        {
+          "observed_at": "2026-11-19T14:21:38.618482+00:00",
+          "state": "COMPLETED",
+          "name": "Completed"
+        }
+      ]
+    },
+    "ingestions": [
+      {
+        "dataset": "stock_basic",
+        "status": "SUCCESS",
+        "rows": 5924,
+        "local_finished_at": "2026-11-19T22:10:22.403208"
+      },
+      {
+        "dataset": "stock_daily",
+        "status": "SUCCESS",
+        "rows": 5574,
+        "local_finished_at": "2026-11-19T22:10:33.846192"
+      },
+      {
+        "dataset": "stock_status",
+        "status": "SUCCESS",
+        "rows": 5580,
+        "local_finished_at": "2026-11-19T22:10:47.303232"
+      },
+      {
+        "dataset": "adj_factor",
+        "status": "SUCCESS",
+        "rows": 5585,
+        "local_finished_at": "2026-11-19T22:10:54.939641"
+      },
+      {
+        "dataset": "stock_limit",
+        "status": "SUCCESS",
+        "rows": 5859,
+        "local_finished_at": "2026-11-19T22:10:59.671757"
+      },
+      {
+        "dataset": "dividend",
+        "status": "SUCCESS",
+        "rows": 5,
+        "local_finished_at": "2026-11-19T22:11:03.915166"
+      },
+      {
+        "dataset": "income_statement",
+        "status": "SUCCESS",
+        "rows": 33782,
+        "local_finished_at": "2026-11-19T22:12:45.093595"
+      },
+      {
+        "dataset": "balance_sheet",
+        "status": "SUCCESS",
+        "rows": 45274,
+        "local_finished_at": "2026-11-19T22:14:20.143514"
+      },
+      {
+        "dataset": "index_daily",
+        "status": "SUCCESS",
+        "rows": 1,
+        "local_finished_at": "2026-11-19T22:14:24.540398"
+      }
+    ],
+    "dataReadback": {
+      "version": "2bc150235fac55245d959e6208a3bd83719643d24069a7db9bc1dbfb6882e53f",
+      "scope": "csi_a_share",
+      "lastSession": "2026-11-19",
+      "latestClosedSessionAtReadback": "2026-11-19",
+      "nextSession": "2026-11-20",
+      "sessions": [
+        "2026-11-09",
+        "2026-11-10",
+        "2026-11-11",
+        "2026-11-12",
+        "2026-11-13",
+        "2026-11-16",
+        "2026-11-17",
+        "2026-11-18",
+        "2026-11-19"
+      ],
+      "historicalMembers": 5848,
+      "datasets": 14,
+      "targetDayRows": {
+        "stock_daily": 5573,
+        "stock_execution": 5577,
+        "adj_factor": 5585,
+        "stock_limit": 5844,
+        "stock_status": 5580,
+        "index_daily": 1
+      },
+      "targetDayExecutionGaps": {
+        "unverified_corporate_action": 2
+      },
+      "frozenSourceCutoff": "2026-11-19T14:14:24.646677+00:00",
+      "publicationCodeHash": "357e947c7377619baac4150b952a9bc2db03444589064380dcd8688048294d28",
+      "publicationEnvironmentHash": "baa96e18f5276fab76d0fa95114b81ad414c18932448007f4b948a2480dc9a16",
+      "scheduledFactorSpecs": []
+    },
+    "browser": {
+      "sha": "f12c3dcecf30534a90b68b447151a42bb87c6a50",
+      "browser": "151.0.7922.34",
+      "contract": "147355126178711d0b68663fec102cf9822b70f2630c128d76bd278237cc5125",
+      "dataVersion": "2bc150235fac55245d959e6208a3bd83719643d24069a7db9bc1dbfb6882e53f",
+      "summaryOpenMs": 384,
+      "summaryBytes": 3878719,
+      "run": "7f607c2902908b8a7f2b3c83c3de0d9fcfb73da7bf2953313f2b0c4b6a1d5586",
+      "submit": {
+        "acceptedTwiceSameId": true,
+        "status": 202,
+        "request": {
+          "strategy_version": 1,
+          "strategy_id": "seed_stock_selection_rotation",
+          "start_date": "2026-11-09",
+          "end_date": "2026-11-19",
+          "initial_cash": 1000000,
+          "allow_experimental_data": false,
+          "historical_reconstruction": true
+        }
+      },
+      "sources": {
+        "provider": 7663,
+        "empty": 9,
+        "notices": 132
+      },
+      "summary": {
+        "identity": "ca1adf13835045f60f1b5bda52abede01b3d77faea082fce0be0b26405cb49bf",
+        "rows": 50220,
+        "start": "2026-11-09",
+        "end": "2026-11-19",
+        "statuses": {
+          "eligible": 49966,
+          "suspended": 62,
+          "warmup": 180,
+          "not_listed": 7,
+          "delisted": 5
+        }
+      },
+      "pages": [
+        {
+          "bytes": 37370,
+          "rows": 100,
+          "total": 5580,
+          "offset": 0,
+          "day": "2026-11-09",
+          "factorCandidates": 5542,
+          "factorAvailable": 5304
+        },
+        {
+          "bytes": 37578,
+          "rows": 100,
+          "total": 5580,
+          "offset": 100,
+          "day": "2026-11-09",
+          "factorCandidates": 5542,
+          "factorAvailable": 5304
+        },
+        {
+          "bytes": 37370,
+          "rows": 100,
+          "total": 5580,
+          "offset": 0,
+          "day": "2026-11-19",
+          "factorCandidates": 5563,
+          "factorAvailable": 5403
+        }
+      ],
+      "anomaly": "unverified_corporate_action",
+      "report": {
+        "navDays": 9,
+        "benchmarkDays": 9,
+        "fills": 176,
+        "closedTrades": 117,
+        "rendered": true
+      },
+      "accessibilityFindings": [],
+      "reopen": true
+    },
+    "coverageRecovery": {
+      "sha": "f12c3dcecf30534a90b68b447151a42bb87c6a50",
+      "version": "2bc150235fac55245d959e6208a3bd83719643d24069a7db9bc1dbfb6882e53f",
+      "uncovered": "2026-11-20",
+      "failedRun": "e075dec268e0ae1bb9529ff1b05f794aa8ddd2bdf647dcb0ce9b647c768532f1",
+      "inputStatus": "blocked",
+      "errorMessage": "本次规范数据覆盖至 2026-11-19。请求结束日为 2026-11-20。请调整日期范围或使用覆盖请求日期的新发布。",
+      "end": "2026-11-19",
+      "run": "837d9b62519d4f8f817d26f4d85f8a1a26be7cdec6ab73ba49eed2ba1105f26c",
+      "recovered": true
+    }
+  },
+  "submissionCoverageFollowup": {
+    "operatorOriginalFailedRun": "729a555232e1c2d7ee00568b52e504d230feffb78b1e147b2f56f2ee409e4da6",
+    "inlineValidation": {
+      "sha": "cbb23d77064c663fe4eee48efc8f6d66920e83ca",
+      "contract": "8f1e25256860bc723bf5f7fb1a11e1425eb825049144011fcdc8fbb582cf27b6",
+      "chromium": "151.0.7922.34",
+      "version": "2bc150235fac55245d959e6208a3bd83719643d24069a7db9bc1dbfb6882e53f",
+      "strategy": "/research/strategies/seed_stock_selection_rotation",
+      "originalStart": "2026-11-15",
+      "rejectedEnd": "2026-11-20",
+      "inlineRefusal": true,
+      "rejectedPosts": 0,
+      "explicitVersion": "9bbd262745385b93cf326f81e8ce2896a74a094642b61e6338434ea27262d2fa",
+      "explicitEnd": "2026-11-18",
+      "acceptedEnd": "2026-11-19",
+      "resultPath": "/research/backtests/8fcea9388aaa30f4472a95a2eecc5218de81b440068ce6319e43780f111226b1",
+      "completed": true,
+      "navDays": 4,
+      "fills": 93
+    },
+    "browserSubmissionAndReadback": {
+      "sha": "cbb23d77064c663fe4eee48efc8f6d66920e83ca",
+      "browser": "151.0.7922.34",
+      "contract": "8f1e25256860bc723bf5f7fb1a11e1425eb825049144011fcdc8fbb582cf27b6",
+      "dataVersion": "2bc150235fac55245d959e6208a3bd83719643d24069a7db9bc1dbfb6882e53f",
+      "summaryOpenMs": 676,
+      "summaryBytes": 3878719,
+      "run": "983426d3ac0f52d078924b698d916184413d74ce71649f6934bff8f48e7e37ef",
+      "submit": {
+        "acceptedTwiceSameId": true,
+        "status": 202,
+        "request": {
+          "strategy_version": 1,
+          "strategy_id": "seed_stock_selection_rotation",
+          "start_date": "2026-11-09",
+          "end_date": "2026-11-19",
+          "initial_cash": 1000000,
+          "allow_experimental_data": false,
+          "historical_reconstruction": true
+        }
+      },
+      "sources": {
+        "provider": 7663,
+        "empty": 9,
+        "notices": 132
+      },
+      "summary": {
+        "identity": "ca1adf13835045f60f1b5bda52abede01b3d77faea082fce0be0b26405cb49bf",
+        "rows": 50220,
+        "start": "2026-11-09",
+        "end": "2026-11-19",
+        "statuses": {
+          "eligible": 49966,
+          "suspended": 62,
+          "not_listed": 7,
+          "warmup": 180,
+          "delisted": 5
+        }
+      },
+      "pages": [
+        {
+          "bytes": 37370,
+          "rows": 100,
+          "total": 5580,
+          "offset": 0,
+          "day": "2026-11-09",
+          "factorCandidates": 5542,
+          "factorAvailable": 5304
+        },
+        {
+          "bytes": 37578,
+          "rows": 100,
+          "total": 5580,
+          "offset": 100,
+          "day": "2026-11-09",
+          "factorCandidates": 5542,
+          "factorAvailable": 5304
+        },
+        {
+          "bytes": 37370,
+          "rows": 100,
+          "total": 5580,
+          "offset": 0,
+          "day": "2026-11-19",
+          "factorCandidates": 5563,
+          "factorAvailable": 5403
+        }
+      ],
+      "anomaly": "unverified_corporate_action",
+      "report": {
+        "navDays": 9,
+        "benchmarkDays": 9,
+        "fills": 176,
+        "closedTrades": 117,
+        "rendered": true
+      },
+      "accessibilityFindings": [],
+      "reopen": true
+    }
+  }
+}

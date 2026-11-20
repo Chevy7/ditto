@@ -44,8 +44,10 @@ test.describe.serial("portfolio comparison drift matrix over the live fixture", 
 		const digest = snapshotId.slice(-64);
 		const shortId = `${snapshotId.slice(0, -64)}${digest.slice(0, 12)}…${digest.slice(-8)}`;
 		await expect(chart).toContainText(shortId);
-		await page.getByRole("button", { name: shortId, exact: true }).click();
+		const snapshot = page.getByRole("button", { name: shortId, exact: true });
+		await snapshot.click();
 		await expect(page.getByText(snapshotId, { exact: true })).toBeVisible();
+		await snapshot.click();
 
 		// 行 = 三组合标的并集（600519/510300）+ 现金；列 = 三组两两对比
 		for (const rowKey of ["instrument-600519", "instrument-510300", "cash"]) {

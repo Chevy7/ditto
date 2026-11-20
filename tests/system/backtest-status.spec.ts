@@ -34,8 +34,9 @@ test("unknown state requires source repair; a verified quote gap can publish bef
     await form.getByLabel("开始日期").fill("2014-10-20");
     await form.getByLabel("结束日期").fill("2014-10-24");
     await form.getByLabel("初始资金（元）").fill("1000000");
-    await form.getByRole("button", { name: "提交回测", exact: true }).focus();
-    await page.keyboard.press("Enter");
+    const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
+    await expect(submitButton).toBeEnabled();
+    await submitButton.press("Enter");
     const link = form.getByRole("link", { name: "查看本次回测" });
     await expect(link).toBeVisible();
     const originalId = (await link.getAttribute("href"))?.split("/").at(-1);

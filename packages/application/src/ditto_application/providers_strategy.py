@@ -24,7 +24,10 @@ from ditto_strategy.storage.sqlite.strategy_governance_store import (
 )
 
 from ditto_application.queries.authoring_preview import AuthoringPreviewFacade
-from ditto_application.queries.backtest import BacktestQueryFacade
+from ditto_application.queries.backtest import (
+    BacktestHistoricalCoverageQuery,
+    BacktestQueryFacade,
+)
 from ditto_application.queries.backtest_trade import BacktestTradeQueryFacade
 from ditto_application.queries.comparison import ComparisonQueryFacade
 from ditto_application.queries.evaluation import FactorEvaluationFacade
@@ -150,6 +153,15 @@ class AppStrategyQueryProvider(Provider):
             market=market,
             canonical_data=canonical_data,
         )
+
+    @provide
+    def backtest_historical_coverage_query(
+        self,
+        strategy_catalog: StrategyCatalogReader,
+        canonical_data: CanonicalDataService,
+    ) -> BacktestHistoricalCoverageQuery:
+        """Supply date coverage from the selected publication."""
+        return BacktestHistoricalCoverageQuery(strategy_catalog, canonical_data)
 
     @provide
     def lineage_query_facade(

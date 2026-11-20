@@ -1,5 +1,33 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
+
+export async function fetchBacktestHistoricalCoverage(
+	strategyId: string,
+	strategyVersion: number,
+	dataVersionId: string,
+) {
+	const coverage = await apiClient.get("/api/v1/backtests/historical-coverage", {
+		params: {
+			query: {
+				strategy_id: strategyId,
+				strategy_version: strategyVersion,
+				...(dataVersionId ? { data_version_id: dataVersionId } : {}),
+			},
+		},
+	});
+	if (
+		!coverage ||
+		typeof coverage.end_date !== "string" ||
+		!isValidIsoCalendarDate(coverage.end_date) ||
+		typeof coverage.data_version_id !== "string" ||
+		!/^[a-f0-9]{64}$/u.test(coverage.data_version_id) ||
+		(dataVersionId && coverage.data_version_id !== dataVersionId)
+	) {
+		throw new Error("规范数据覆盖响应无效。");
+	}
+	return { endDate: coverage.end_date };
+}
 
 export async function createBacktestRun(input: {
 	readonly strategyId: string;

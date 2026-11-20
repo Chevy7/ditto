@@ -26,8 +26,9 @@ for (const [start, end] of [
 		await form.getByLabel("开始日期").fill(start);
 		await form.getByLabel("结束日期").fill(end);
 		await form.getByLabel("初始资金（元）").fill("250000");
-		await form.getByRole("button", { name: "提交回测", exact: true }).focus();
-		await page.keyboard.press("Enter");
+		const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
+		await expect(submitButton).toBeEnabled();
+		await submitButton.press("Enter");
 		const link = form.getByRole("link", { name: "查看本次回测" });
 		await expect(link).toBeVisible();
 		const runId = (await link.getAttribute("href"))?.split("/").at(-1);

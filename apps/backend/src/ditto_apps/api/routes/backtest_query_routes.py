@@ -30,6 +30,7 @@ from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppError
 from ditto_application.processes.execution.replay_process import ReplayProcess
 from ditto_application.queries.backtest import (
+    BacktestHistoricalCoverageQuery,
     BacktestQueryFacade,
     ReplayEvidenceSummary,
     RunSummary,
@@ -57,6 +58,7 @@ from ditto_apps.api.deps import paginate, pagination_params
 from ditto_apps.api.errors import NotFoundError, raise_business_error
 from ditto_apps.models.backtest import (
     AuditRecordResponse,
+    BacktestHistoricalCoverageResponse,
     BacktestReportResponse,
     BacktestRequestResponse,
     BenchmarkNavResponse,
@@ -347,6 +349,33 @@ def to_replay_evidence_summary_response(
 # ---------------------------------------------------------------------------
 # Query
 # ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/historical-coverage",
+    response_model=APIResponse[BacktestHistoricalCoverageResponse],
+    operation_id="backtests_get_historical_coverage",
+)
+@inject
+async def get_historical_coverage(
+    query: Annotated[BacktestHistoricalCoverageQuery, FromComponent()],
+    strategy_id: Annotated[str, Query(min_length=1)],
+    strategy_version: Annotated[int, Query(gt=0)],
+    data_version_id: Annotated[str | None, Query(pattern="^[a-f0-9]{64}$")] = None,
+) -> APIResponse[BacktestHistoricalCoverageResponse]:
+    """Read the chosen backtest publication's last covered date."""
+    try:
+        version, end = await run_blocking(
+            query.read,
+            strategy_id,
+            strategy_version,
+            data_version_id,
+        )
+    except AppError as exc:
+        raise_business_error(exc)
+    return APIResponse(
+        data=BacktestHistoricalCoverageResponse(data_version_id=version, end_date=end)
+    )
 
 
 @router.get(
