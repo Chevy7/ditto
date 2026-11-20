@@ -246,12 +246,14 @@ def create_ingestion_bundle(
             container.close()
 
 
-def advance_closed_a_share_history(trade_date: str) -> str | None:
+def advance_closed_a_share_history(
+    trade_date: str, *, on_publish: Callable[[datetime], None]
+) -> str | None:
     """Extend the price and execution release from completed receipts."""
     container = make_app_container()
     try:
         return container.get(AdvanceAShareHistory).run(
-            trade_date, include_fundamentals=False
+            trade_date, include_fundamentals=False, on_publish=on_publish
         )
     finally:
         container.close()

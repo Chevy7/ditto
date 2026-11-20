@@ -51,7 +51,6 @@ from ditto_data.ingestion.partition_state import (
     PartitionLifecycleStatus,
 )
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
-from ditto_data.models.ingestion import IngestionResult
 from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
 from ditto_kernel.identity import InstrumentId
@@ -1838,19 +1837,11 @@ def test_daily_close_keeps_the_previous_release_until_missing_benchmark_is_repai
                 benchmark={"000300.SH": InstrumentId(9000001)},
             )
         )
-        coordinator = MagicMock()
-        coordinator.ingest_date.side_effect = lambda ds, on: IngestionResult(
-            ds, on, "success", row_count=1
-        )
-        coordinator.ingest_chunk.return_value = IngestionResult(
-            "dividend", "2014-10-18", "success", row_count=0
-        )
-        coordinator.ingest_by_instrument.return_value = IngestionResult(
-            "index_daily", day, "success", row_count=1
-        )
         advance = AdvanceAShareHistory(metadata, canonical, prepare)
+        publication_times: list[datetime] = []
         with pytest.raises(AppBuilderError, match="missing benchmark sessions"):
-            advance.run(day, coordinator)
+            advance.run(day, on_publish=publication_times.append)
+        assert publication_times == []
         assert canonical.bind(scope_key="csi_a_share").version_id == original
         end = date.fromisoformat(day)
         _retain(
@@ -1860,16 +1851,13 @@ def test_daily_close_keeps_the_previous_release_until_missing_benchmark_is_repai
             receipt=_RECEIPT + timedelta(hours=1),
             window=(day, day),
         )
-        version_id = advance.run(day, coordinator)
+        version_id = advance.run(day, on_publish=publication_times.append)
         bound = canonical.bind(scope_key="csi_a_share")
         assert bound.version_id == version_id != original
         assert bound.manifest.inputs.context["end"] == day
-        assert advance.run(day, coordinator) == version_id
+        assert len(publication_times) == 1
+        assert advance.run(day, on_publish=publication_times.append) == version_id
+        assert len(publication_times) == 1
         assert canonical.bind(original).manifest.inputs.context["end"] == "2014-10-17"
-        assert {"2014-10-18", "2014-10-19", day} <= {
-            call.args[1]
-            for call in coordinator.ingest_date.call_args_list
-            if call.args[0] == "dividend"
-        }
     finally:
         pool.close()

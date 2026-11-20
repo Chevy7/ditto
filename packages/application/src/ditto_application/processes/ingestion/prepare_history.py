@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from itertools import batched, groupby
@@ -96,6 +97,7 @@ class PrepareCanonicalHistory:
         *,
         advance_from: str | None = None,
         required_sessions: tuple[str, ...] = (),
+        on_publish: Callable[[datetime], None] | None = None,
     ) -> str:
         """Publish only after the actual prepared inputs pass execution checks."""
         start, end, trading = map(
@@ -203,7 +205,7 @@ class PrepareCanonicalHistory:
             return datasets, inputs
 
         try:
-            return self._canonical.publish_from(build)
+            return self._canonical.publish_from(build, on_publish=on_publish)
         finally:
             if provider is not None:
                 provider.release()

@@ -17,7 +17,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
@@ -268,8 +268,10 @@ class CanonicalDataService:
             [],
             tuple[Mapping[str, CanonicalDataset], PublicationInputs] | BoundPublication,
         ],
+        *,
+        on_publish: Callable[[datetime], None] | None = None,
     ) -> str:
-        """Hold the single-writer lock from source selection through publication."""
+        """Publish under one lock and report the registration time of a new version."""
         with self.maintenance():
             self._initialize_catalog()
             prepared = build()
@@ -360,7 +362,11 @@ class CanonicalDataService:
                     staging, self.root / "versions" / f"{version_id}.json", payload
                 )
                 self._register(
-                    version_id, fingerprint, inputs.scope_key, source_versions
+                    version_id,
+                    fingerprint,
+                    inputs.scope_key,
+                    source_versions,
+                    on_publish=on_publish,
                 )
                 return version_id
 
@@ -506,14 +512,19 @@ class CanonicalDataService:
         fingerprint: str,
         scope_key: str,
         source_versions: set[str],
+        *,
+        on_publish: Callable[[datetime], None] | None = None,
     ) -> None:
         connection = sqlite3.connect(self.root / "catalog.sqlite")
         try:
             with connection:
-                connection.execute(
-                    "INSERT OR IGNORE INTO versions(id, build_fingerprint) "
-                    + "VALUES (?, ?)",
-                    (version_id, fingerprint),
+                registered = (
+                    connection.execute(
+                        "INSERT OR IGNORE INTO versions(id, build_fingerprint) "
+                        + "VALUES (?, ?)",
+                        (version_id, fingerprint),
+                    ).rowcount
+                    == 1
                 )
                 self._assert_versions(connection, {version_id, *source_versions})
                 connection.execute(
@@ -523,6 +534,8 @@ class CanonicalDataService:
         finally:
             connection.close()
         _sync_directory(self.root)
+        if registered and on_publish is not None:
+            on_publish(datetime.now(UTC))
 
     def assert_usable(self, version_id: str, *other_versions: str) -> None:
         """Qualify related results together against a single SQLite read snapshot."""

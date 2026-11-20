@@ -312,9 +312,11 @@ def _advance_session(
         reason = "REQUIRED_INPUTS_PENDING"
     else:
         started = perf_counter()
+        publication_times: list[datetime] = []
         try:
-            present = _read_release_reference()
-            version = advance_closed_a_share_history(day.isoformat())
+            version = advance_closed_a_share_history(
+                day.isoformat(), on_publish=publication_times.append
+            )
         except (AppError, ValueError, OSError) as error:
             return ClosePublicationReceipt(
                 trade_date=day,
@@ -325,13 +327,12 @@ def _advance_session(
             )
         if version is not None:
             checked = datetime.now(UTC)
-            new_publication = present is None or present.data_version_id != version
             return ClosePublicationReceipt(
                 trade_date=day,
                 checked_at=checked,
                 status="published",
                 data_version_id=version,
-                published_at=checked if new_publication else None,
+                published_at=next(iter(publication_times), None),
                 publication_seconds=perf_counter() - started,
             )
         state = "skipped"
@@ -442,6 +443,23 @@ def read_close_session(day: date | None = None) -> CloseReadinessResponse:
                 day = resolve_previous_close(container, day)
         report = verifier.verify(trade_date=day, retry=False)
         store = CloseSessionEvidence(close_operations_root(container))
+        release = _read_release_reference(store)
+        publication = store.read(day)
+        if (
+            publication is not None
+            and publication.status == "published"
+            and publication.data_version_id
+            and (
+                release is None
+                or release.data_version_id != publication.data_version_id
+            )
+        ):
+            try:
+                latest_close_release(publication.data_version_id)
+            except ValueError:
+                publication = publication.model_copy(
+                    update={"status": "blocked", "reason": "VERSION_UNAVAILABLE"}
+                )
         return CloseReadinessResponse(
             trade_date=day,
             checked_at=report.checked_at,
@@ -453,8 +471,8 @@ def read_close_session(day: date | None = None) -> CloseReadinessResponse:
                 CloseDatasetEvidence.model_validate(asdict(item))
                 for item in report.datasets
             ],
-            publication=store.read(day),
-            last_available_release=_read_release_reference(store),
+            publication=publication,
+            last_available_release=release,
             margin=CloseMarginEvidence.model_validate(
                 read_close_margin(container, day)
             ),
@@ -473,13 +491,13 @@ def read_close_session(day: date | None = None) -> CloseReadinessResponse:
 
 
 def _read_release_reference(
-    store: CloseSessionEvidence | None = None,
+    store: CloseSessionEvidence,
 ) -> CloseReleaseReference | None:
     try:
         version, through = latest_close_release()
     except ValueError:
         return None
-    receipt = store.read(through) if store is not None else None
+    receipt = store.read(through)
     published_at = (
         receipt.published_at
         if receipt is not None

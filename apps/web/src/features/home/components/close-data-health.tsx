@@ -90,10 +90,13 @@ export function CloseDataHealth() {
 	const lastRelease = data?.lastRelease;
 	const margin = data?.margin;
 	const hasCurrentRelease = lastRelease && lastRelease.through === data?.day;
-	const releaseId = publication?.data_version_id ?? lastRelease?.data_version_id;
+	const supersededReceipt = hasCurrentRelease && lastRelease.data_version_id !== publication?.data_version_id;
+	const displayReceipt = supersededReceipt ? null : publication;
+	const publishedReceipt = displayReceipt?.status === "published" ? displayReceipt : null;
+	const releaseId = publishedReceipt?.data_version_id ?? lastRelease?.data_version_id;
 	const releaseScope = lastRelease?.data_version_id === releaseId ? lastRelease : undefined;
-	const releaseTime =
-		(publication?.data_version_id ? publication.published_at : null) ?? releaseScope?.published_at;
+	const releaseTime = publishedReceipt?.published_at ?? releaseScope?.published_at;
+	const otherReceiptId = publication?.data_version_id !== releaseId ? publication?.data_version_id : null;
 
 	return (
 		<div className="space-y-2 px-3 pb-2 text-xs">
@@ -117,9 +120,14 @@ export function CloseDataHealth() {
 								: `核心数据 ${data.readyCount}/${data.datasets.length} 就绪`}
 					</p>
 					<p>
-						规范发布 {publication ? PUBLICATION_LABELS[publication.status] : hasCurrentRelease ? "已发布" : "等待"}
+						规范发布{" "}
+						{displayReceipt
+							? PUBLICATION_LABELS[displayReceipt.status]
+							: hasCurrentRelease
+								? "已发布"
+								: "等待"}
 						{" · "}
-						因子 {publication ? FACTOR_LABELS[publication.factor_status] : "待核验"}
+						因子 {displayReceipt ? FACTOR_LABELS[displayReceipt.factor_status] : "待核验"}
 					</p>
 				</>
 			)}
@@ -152,10 +160,10 @@ export function CloseDataHealth() {
 									</li>
 								))}
 							</ul>
-							{publication?.reason && <p>{closeReadinessReason(publication.reason)}</p>}
+							{displayReceipt?.reason && <p>{closeReadinessReason(displayReceipt.reason)}</p>}
 							{releaseId && (
 								<p>
-									{publication?.data_version_id || hasCurrentRelease ? "发布版本" : "上次可用版本"}{" "}
+									{publishedReceipt?.data_version_id || hasCurrentRelease ? "发布版本" : "上次可用版本"}{" "}
 									<IdentityText
 										value={releaseId}
 										label={releaseLabel(
@@ -166,9 +174,21 @@ export function CloseDataHealth() {
 									/>
 								</p>
 							)}
-							{publication?.expected_factors != null && (
+							{otherReceiptId && (
 								<p>
-									因子 {publication.completed_factors ?? "未知"}/{publication.expected_factors}
+									该日运行记录{" "}
+									<IdentityText
+										value={otherReceiptId}
+										label={releaseLabel(otherReceiptId, `业务日 ${data.day}`, publication?.published_at)}
+									/>
+									{supersededReceipt && publication?.reason && (
+										<span> · {closeReadinessReason(publication.reason)}</span>
+									)}
+								</p>
+							)}
+							{displayReceipt?.expected_factors != null && (
+								<p>
+									因子 {displayReceipt.completed_factors ?? "未知"}/{displayReceipt.expected_factors}
 								</p>
 							)}
 							{margin?.trade_date && (
@@ -193,10 +213,10 @@ export function CloseDataHealth() {
 											</p>
 										),
 								)}
-							{publication?.publication_seconds != null && (
+							{displayReceipt?.publication_seconds != null && (
 								<p>
-									发布耗时 {publication.publication_seconds.toFixed(1)} 秒
-									{publication.factor_seconds != null && ` · 因子 ${publication.factor_seconds.toFixed(1)} 秒`}
+									发布耗时 {displayReceipt.publication_seconds.toFixed(1)} 秒
+									{displayReceipt.factor_seconds != null && ` · 因子 ${displayReceipt.factor_seconds.toFixed(1)} 秒`}
 								</p>
 							)}
 							{data.deadlines.map((deadline) => (

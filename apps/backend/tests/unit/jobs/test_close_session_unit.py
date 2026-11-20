@@ -1,7 +1,7 @@
 """Exercise publication wakeups and immutable cutoff evidence in an isolated store."""
 
 from datetime import UTC, date, datetime
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 from ditto_application.processes.ingestion.eod_readiness import (
     EodDatasetReadiness,
@@ -75,7 +75,7 @@ def test_open_cutoff_remains_after_original_day_is_published(
     assert published.data_version_id == "a" * 64
     assert published.factor_status == "not_configured"
     assert run_close_session(day, scheduled_cutoff=deadline) == published
-    advance.assert_called_once_with(day.isoformat())
+    advance.assert_called_once_with(day.isoformat(), on_publish=ANY)
     finish.assert_called_once()
     assert store.open_days(date(2026, 11, 23)) == ()
     (cutoff,) = store.read_cutoffs(day)
@@ -138,3 +138,10 @@ def test_readiness_reads_release_time_only_for_the_matching_version(
     corrected = close_session.read_close_session(today)
     assert corrected.last_available_release is not None
     assert corrected.last_available_release.published_at is None
+    release.side_effect = [("b" * 64, day), ValueError("revoked version")]
+    archived = close_session.read_close_session(day)
+    assert archived.publication is not None
+    assert archived.publication.status == "blocked"
+    assert archived.publication.data_version_id == "a" * 64
+    assert archived.last_available_release is not None
+    assert archived.last_available_release.data_version_id == "b" * 64
