@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Never
+from zoneinfo import ZoneInfo
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -33,9 +34,6 @@ from ditto_application.queries.market_context import (
     MarketContextFacade,
     MarketContextRequest,
     MarketContextView,
-)
-from ditto_application.queries.market_context_evidence import (
-    MARKET_CONTEXT_DATASETS,
 )
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.next_day_plans import NextDayPlanQueryService
@@ -231,12 +229,30 @@ async def get_market_context(
 ) -> APIResponse[MarketContextResponse]:
     """Read one market context from explicit or server-resolved snapshots."""
     resolved = tuple(source_snapshot_id or ())
-    if not resolved:
-        resolved = readiness.observed_snapshot_ids(
-            dataset_ids=MARKET_CONTEXT_DATASETS,
-            knowledge_cutoff=knowledge_cutoff,
-        )
     try:
+        if not resolved:
+            if any(
+                value.utcoffset() is None
+                for value in (as_of, knowledge_cutoff, publication_cutoff)
+            ):
+                raise ValueError("market context requires timezone-aware cutoffs")
+            through = as_of.astimezone(ZoneInfo("Asia/Shanghai")).date()
+            # Breadth uses one session; index metrics use 21 observations.
+            # Leave room for holidays and preserve full explicit replay.
+            resolved = await asyncio.to_thread(
+                readiness.observed_snapshot_ids,
+                dataset_ids=(
+                    "stock_daily",
+                    "index_daily",
+                    "macro_indicators",
+                    "global_index_daily",
+                ),
+                knowledge_cutoff=knowledge_cutoff,
+                request_windows={
+                    "stock_daily": (through - timedelta(days=14), through),
+                    "index_daily": (through - timedelta(days=60), through),
+                },
+            )
         view = await asyncio.to_thread(
             facade.get_context,
             MarketContextRequest(

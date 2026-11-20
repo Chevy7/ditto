@@ -8,7 +8,7 @@ catalog 只保留数据集级描述行。本模块是这两类事实的应用层
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
@@ -400,20 +400,42 @@ def observed_snapshot_ids(
     *,
     dataset_ids: tuple[str, ...],
     knowledge_cutoff: datetime,
+    request_windows: Mapping[str, tuple[date, date]] | None = None,
 ) -> tuple[str, ...]:
     """Snapshot identities completed and already observed by the cutoff."""
     identities: set[str] = set()
     for dataset_id in dataset_ids:
-        for snapshot in completed_snapshots(
-            snapshots.list_snapshots(dataset_id=dataset_id), lifecycle
-        ):
-            if (
-                snapshot.created_at <= knowledge_cutoff
-                and snapshot.payload_retained
-                and not report_period_gaps_for_snapshot(snapshot.snapshot_id)
-            ):
-                identities.add(snapshot.snapshot_id)
+        window = request_windows.get(dataset_id) if request_windows else None
+        candidates = (
+            snapshot
+            for snapshot in snapshots.list_snapshots(dataset_id=dataset_id)
+            if snapshot.created_at <= knowledge_cutoff
+            and snapshot.payload_retained
+            and not report_period_gaps_for_snapshot(snapshot.snapshot_id)
+            and _overlaps_request_window(snapshot, window)
+        )
+        identities.update(
+            snapshot.snapshot_id
+            for snapshot in completed_snapshots(
+                candidates,
+                lifecycle,
+                completed_before=knowledge_cutoff
+                if request_windows is not None
+                else None,
+            )
+        )
     return tuple(sorted(identities))
+
+
+def _overlaps_request_window(
+    snapshot: ProviderSnapshot, window: tuple[date, date] | None
+) -> bool:
+    if window is None:
+        return True
+    start = _parse_iso_date(snapshot.request_start)
+    end = _parse_iso_date(snapshot.request_end)
+    # Unknown bounds cannot safely exclude a snapshot from the default search.
+    return start is None or end is None or (start <= window[1] and end >= window[0])
 
 
 def aggregate_source_snapshot_ids(snapshot_ids: tuple[str, ...]) -> str | None:

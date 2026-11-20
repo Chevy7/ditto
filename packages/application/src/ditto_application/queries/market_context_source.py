@@ -175,6 +175,7 @@ class _ProviderSnapshotDatasetReader(PITDatasetReader):
                 checksum=provider_snapshot.checksum,
                 row_count=provider_snapshot.row_count,
                 uri=provider_snapshot.payload_uri,
+                schema_fingerprint=provider_snapshot.schema_fingerprint,
             )
             frames.append(
                 _normalize_payload(

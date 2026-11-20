@@ -288,3 +288,26 @@ def test_complete_corporate_action_observations_do_not_qualify_as_facts():
     assert query.snapshot_reasons(dataset, snapshot_id, cutoff, cutoff) == (
         "CORPORATE_ACTIONS_OBSERVATIONS_ONLY",
     )
+
+
+@pytest.mark.pit
+def test_default_session_window_keeps_overlapping_blocks_visible_at_the_cutoff():
+    old = _block("month-old", "2026-06-01", "2026-06-30")
+    boundary = _block("overlaps", "2026-06-29", "2026-07-01")
+    future = _block("future", "2026-07-06", "2026-07-06")
+    incomplete = _block(
+        "no-complete",
+        "2026-07-01",
+        "2026-07-03",
+        status=PartitionLifecycleStatus.PAYLOAD_COMMITTED,
+    )
+    query = _query(old, boundary, future, incomplete)
+
+    assert query.observed_snapshot_ids(
+        dataset_ids=("stock_daily",),
+        knowledge_cutoff=_OBSERVED,
+        request_windows={"stock_daily": (date(2026, 7, 1), date(2026, 7, 3))},
+    ) == (boundary[0].snapshot_id,)
+    assert old[0].snapshot_id in query.observed_snapshot_ids(
+        dataset_ids=("stock_daily",), knowledge_cutoff=_OBSERVED
+    )

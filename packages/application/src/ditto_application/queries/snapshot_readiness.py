@@ -123,7 +123,11 @@ class SnapshotReadinessQuery:
         self._lifecycle = lifecycle
 
     def observed_snapshot_ids(
-        self, *, dataset_ids: tuple[str, ...], knowledge_cutoff: datetime
+        self,
+        *,
+        dataset_ids: tuple[str, ...],
+        knowledge_cutoff: datetime,
+        request_windows: Mapping[str, tuple[date, date]] | None = None,
     ) -> tuple[str, ...]:
         """Resolve completed, cutoff-visible identities for application consumers."""
         return observed_snapshot_ids(
@@ -131,6 +135,7 @@ class SnapshotReadinessQuery:
             self._lifecycle,
             dataset_ids=dataset_ids,
             knowledge_cutoff=knowledge_cutoff,
+            request_windows=request_windows,
         )
 
     def assess(self, request: SnapshotReadinessRequest) -> SnapshotReadinessReport:
