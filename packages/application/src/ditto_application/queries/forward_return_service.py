@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import date
+from typing import Literal
 
+import orjson
 import polars as pl
 from ditto_data.services.canonical_data import (
     BoundPublication,
@@ -12,6 +15,7 @@ from ditto_data.services.canonical_data import (
 )
 from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_types import AdjType
+from ditto_features.evaluation.sample import FactorEvaluationSample
 from ditto_platform.foundation import get_environment
 
 from ditto_application.exceptions import AppQueryError
@@ -31,9 +35,11 @@ class ForwardReturnService:
         canonical: CanonicalDataService,
         publication: BoundPublication,
         factor_frame: pl.DataFrame,
+        saved_diagnostics: bool = False,
     ) -> None:
         self._canonical = canonical
         self._publication = publication
+        self._saved_diagnostics = saved_diagnostics
         self._scope = PublishedHistoryScope.model_validate(
             publication.manifest.inputs.context
         )
@@ -41,9 +47,22 @@ class ForwardReturnService:
         self._schedule = open_trading_schedule(
             calendar, self._scope.start.isoformat(), self._scope.end.isoformat()
         ).with_columns(pl.col("trade_date").str.to_date())
-        self.factor_frame = self.align_factor(factor_frame)
+        self.asset_class: Literal["stock", "etf"] = self._scope.asset_class
+        self._factor_frame = factor_frame
+        self._candidates = self._align_candidates(factor_frame)
+        self.factor_frame = self._candidates.filter(pl.col("value").is_finite()).drop(
+            "effective_date"
+        )
 
     def align_factor(self, frame: pl.DataFrame) -> pl.DataFrame:
+        """Return finite factor values at their first usable decision close."""
+        return (
+            self._align_candidates(frame)
+            .filter(pl.col("value").is_finite())
+            .drop("effective_date")
+        )
+
+    def _align_candidates(self, frame: pl.DataFrame) -> pl.DataFrame:
         """
         Move each complete cross-section to its first usable session close.
 
@@ -60,6 +79,8 @@ class ForwardReturnService:
         sessions = self._schedule.select(
             pl.col("trade_date").alias("decision_date"),
             _close_time().alias("decision_time"),
+        ).filter(
+            pl.col("decision_time") <= self._publication.manifest.inputs.source_cutoff
         )
         ready = (
             frame.group_by("trade_date")
@@ -92,14 +113,87 @@ class ForwardReturnService:
             .filter(pl.col("trade_date") == pl.col("trade_date").cum_max())
         )
         result = (
-            frame.filter(pl.col("value").is_finite())
-            .join(mapping.select("trade_date", "decision_date"), on="trade_date")
-            .drop("trade_date")
-            .rename({"decision_date": "trade_date"})
+            frame.join(mapping.select("trade_date", "decision_date"), on="trade_date")
+            .rename({"trade_date": "effective_date", "decision_date": "trade_date"})
             .sort(["trade_date", "instrument_id"])
         )
         self._canonical.assert_usable(self._publication.version_id)
         return result
+
+    def label_sessions(self, holding_period: int) -> pl.DataFrame:
+        """D and D+H exact closes within the publication's information cutoff."""
+        cutoff = self._publication.manifest.inputs.source_cutoff
+        return (
+            self._schedule.with_columns(
+                pl.col("trade_date").shift(-holding_period).alias("exit_date"),
+                _close_time().shift(-holding_period).alias("exit_time"),
+            )
+            .filter(pl.col("exit_time") <= cutoff)
+            .select("trade_date", "exit_date")
+        )
+
+    def sample(
+        self, start: str, end: str, holding_period: int
+    ) -> tuple[FactorEvaluationSample, tuple[str, ...]]:
+        """Describe the exact aligned candidates and the subset used for labels."""
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+        candidates = (
+            self._candidates.filter(pl.col("trade_date").is_between(first, last))
+            .select(
+                "trade_date",
+                "instrument_id",
+                pl.col("value").is_null().alias("missing"),
+                pl.col("value").is_finite().fill_null(False).alias("finite"),
+            )
+            .join(self.label_sessions(holding_period), on="trade_date", how="left")
+            .sort("trade_date", "instrument_id")
+        )
+        digest = hashlib.sha256()
+        keys = candidates.select(
+            "trade_date", "instrument_id", "missing", "finite", "exit_date"
+        )
+        for batch in keys.iter_slices(n_rows=16_384):
+            digest.update(orjson.dumps(batch.rows(), option=orjson.OPT_APPEND_NEWLINE))
+        ids = candidates["instrument_id"].unique().to_list()
+        tickers = {
+            instrument_id: ticker
+            for ticker, instrument_id in (
+                self._scope.benchmark_ids | self._scope.ticker_ids
+            ).items()
+        }
+        finite = int(candidates["finite"].sum())
+        missing = int(candidates["missing"].sum())
+        labeled = candidates.filter(
+            pl.col("finite") & pl.col("exit_date").is_not_null()
+        )
+        unaligned = (
+            self._factor_frame.with_columns(pl.col("trade_date").cast(pl.Date))
+            .filter(pl.col("trade_date").is_between(first, last))
+            .join(
+                self._candidates.select(
+                    pl.col("effective_date").alias("trade_date")
+                ).unique(),
+                on="trade_date",
+                how="anti",
+            )
+            .height
+        )
+        inputs = self._publication.manifest.inputs
+        return FactorEvaluationSample(
+            asset_class=self.asset_class,
+            scope_key=inputs.scope_key,
+            source=self._scope.source,
+            source_observations=inputs.source_observations,
+            knowledge_cutoff=inputs.source_cutoff,
+            sample_hash=digest.hexdigest(),
+            instrument_count=len(ids),
+            candidate_count=candidates.height,
+            valid_value_count=finite,
+            labeled_count=labeled.height,
+            null_value_count=missing,
+            nonfinite_value_count=candidates.height - finite - missing,
+            unaligned_count=unaligned,
+        ), tuple(sorted(tickers.get(iid, str(iid)) for iid in ids))
 
     def compute(
         self,
@@ -115,7 +209,7 @@ class ForwardReturnService:
         Unmatured tail sessions have no label. A mature label missing either
         endpoint is refused instead of silently extending its holding period.
         """
-        if get_environment().is_production:
+        if get_environment().is_production and not self._saved_diagnostics:
             raise AppQueryError(
                 "forward_return_service.compute() not available in production "
                 + "(uses look-ahead data)"
@@ -128,12 +222,8 @@ class ForwardReturnService:
         start_date, end_date = date.fromisoformat(start), date.fromisoformat(end)
         if not self._scope.start <= start_date <= end_date <= self._scope.end:
             raise AppQueryError("label window exceeds canonical coverage")
-        dates = (
-            self._schedule.with_columns(
-                pl.col("trade_date").shift(-holding_period).alias("exit_date")
-            )
-            .filter(pl.col("trade_date").is_between(start_date, end_date))
-            .drop_nulls("exit_date")
+        dates = self.label_sessions(holding_period).filter(
+            pl.col("trade_date").is_between(start_date, end_date)
         )
         candidates = self.factor_frame.select("instrument_id", "trade_date").join(
             dates, on="trade_date"

@@ -15,6 +15,9 @@ export type FactorRunMetricsRow = {
 	readonly winRate: string;
 	readonly nDates: number;
 	readonly nSeriesDates: number;
+	readonly labelEnd: string;
+	readonly coverage: string;
+	readonly factorRunId: string;
 };
 
 /** 表格与 CSV 同一格式化函数——导出与表图同值的单一事实源。 */
@@ -22,6 +25,8 @@ export function factorRunMetricsRow(
 	summary: FactorEvaluationRunSummary,
 	detail: FactorEvaluationRunDetail,
 ): FactorRunMetricsRow {
+	const ends = detail.series.gross_forward_returns?.label_end_dates;
+	const sample = detail.sample;
 	const decimals = (value: number): string => value.toFixed(4);
 	return {
 		runId: summary.runId,
@@ -37,6 +42,9 @@ export function factorRunMetricsRow(
 		winRate: decimals(detail.ic_summary.win_rate),
 		nDates: summary.nDates,
 		nSeriesDates: detail.series.dates.length,
+		labelEnd: ends?.length ? `${ends[0]} → ${ends.at(-1)}` : "未知",
+		coverage: sample ? `${sample.labeled_count}/${sample.valid_value_count}/${sample.candidate_count}` : "未知",
+		factorRunId: detail.input_identity.factor_run_id,
 	};
 }
 
@@ -71,6 +79,9 @@ export function toFactorRunComparisonCsv(
 		"factor_dates",
 		"series_dates",
 		"data_limitations",
+		"label_end_dates",
+		"labeled_finite_candidate",
+		"factor_run_id",
 		...caliberColumns,
 		"comparison_conclusion",
 	];
@@ -92,6 +103,9 @@ export function toFactorRunComparisonCsv(
 			String(row.nDates),
 			String(row.nSeriesDates),
 			row.dataLimitations,
+			row.labelEnd,
+			row.coverage,
+			row.factorRunId,
 			...caliberColumns.map((axis) => fact?.values[axis] ?? "未记录"),
 			conclusion,
 		]
@@ -106,4 +120,78 @@ export function toFactorRunComparisonCsv(
 		header.join(","),
 		...dataRows,
 	].join("\r\n");
+}
+
+/** Export exact paired dates, returns and source identity from the saved detail. */
+export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string {
+	const { series, sample } = detail;
+	const gross = series.gross_forward_returns;
+	if (!gross || !sample) return "";
+	const header = [
+		"trade_date",
+		"label_end_date",
+		"rank_ic",
+		"rolling_ir",
+		...gross.quantiles.map(({ quantile }) => `q_${quantile}_gross_forward_return`),
+		"gross_forward_spread",
+		"run_id",
+		"factor_run_id",
+		"factor_manifest_hash",
+		"data_version_id",
+		"sample_hash",
+		"scope_key",
+		"asset_class",
+		"source",
+		"source_observations",
+		"knowledge_cutoff",
+		"period_start",
+		"period_end",
+		"holding_period",
+		"adjustment",
+		"label_definition",
+		"candidate_count",
+		"valid_value_count",
+		"labeled_count",
+		"unmatured_count",
+		"null_value_count",
+		"nonfinite_value_count",
+		"unaligned_count",
+		"data_limitations",
+	];
+	const rows = series.dates.map((date, i) =>
+		[
+			date,
+			gross.label_end_dates[i],
+			series.ic[i],
+			series.rolling_ir[i],
+			...gross.quantiles.map(({ returns }) => returns[i]),
+			gross.spread[i],
+			detail.run_id,
+			detail.input_identity.factor_run_id,
+			detail.input_identity.factor_manifest_hash,
+			detail.input_identity.data_version_id,
+			sample.sample_hash,
+			sample.scope_key,
+			sample.asset_class,
+			sample.source,
+			sample.source_observations.join("|"),
+			sample.knowledge_cutoff,
+			detail.period_start,
+			detail.period_end,
+			detail.holding_period,
+			detail.adj,
+			detail.label_definition,
+			sample.candidate_count,
+			sample.valid_value_count,
+			sample.labeled_count,
+			sample.valid_value_count - sample.labeled_count,
+			sample.null_value_count,
+			sample.nonfinite_value_count,
+			sample.unaligned_count,
+			detail.input_identity.data_limitations.join("; "),
+		]
+			.map((cell) => csvCell(String(cell ?? "")))
+			.join(","),
+	);
+	return [header.join(","), ...rows].join("\r\n");
 }

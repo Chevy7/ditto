@@ -27,9 +27,24 @@ function summary(overrides: Partial<FactorEvaluationRunSummary> = {}): FactorEva
 		catalogSnapshotId: "snap-fx",
 		universe: "etf-fixture",
 		costBps: 0,
-		labelDefinition: "factor-evaluation.label.available_cross_section.close_to_close.v2",
+		labelDefinition: "factor-evaluation.label.available_cross_section.close_to_close.v3",
 		nDates: 30,
 		createdAt: "2026-11-12T09:30:00Z",
+		sample: {
+			asset_class: "etf",
+			scope_key: "equities",
+			source: "test",
+			source_observations: ["test-source"],
+			knowledge_cutoff: "2027-01-01T00:00:00Z",
+			sample_hash: "e".repeat(64),
+			instrument_count: 2,
+			candidate_count: 60,
+			valid_value_count: 59,
+			labeled_count: 49,
+			null_value_count: 0,
+			nonfinite_value_count: 1,
+			unaligned_count: 2,
+		},
 		...overrides,
 	};
 }
@@ -56,7 +71,7 @@ function detail(mean: number, seriesDates: number): RunDetailDTO {
 		catalog_snapshot_id: "snap-fx",
 		universe: "etf-fixture",
 		cost_bps: 0,
-		label_definition: "factor-evaluation.label.available_cross_section.close_to_close.v2",
+		label_definition: "factor-evaluation.label.available_cross_section.close_to_close.v3",
 		n_dates: 30,
 		created_at: "2026-11-12T09:30:00Z",
 		ic_summary: {
@@ -123,8 +138,8 @@ describe("factor run comparison csv", () => {
 		const partition = partitionRunsByComparability([first]);
 		const csv = toFactorRunComparisonCsv([factorRunMetricsRow(first, detail(0.1, 25))], partition);
 		const headerLines = csv.split("\r\n").slice(0, 4);
-		expect(headerLines[1]).toContain("池（资产类/universe）/时间样本/收益定义（持有期/分位/复权）/标签版本/成本口径");
-		expect(headerLines[2]).toBe("# label_identity=factor-evaluation.label.available_cross_section.close_to_close.v2");
+		expect(headerLines[1]).toContain("实际证券池/时间样本/收益定义（持有期/分位/复权）/标签版本/信息截止");
+		expect(headerLines[2]).toBe("# label_identity=factor-evaluation.label.available_cross_section.close_to_close.v3");
 		expect(headerLines[3]).toContain("保存工件的 ICSummary");
 	});
 });

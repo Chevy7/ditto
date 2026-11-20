@@ -41,11 +41,10 @@ async function expectNoSeriousAccessibilityViolations(page: Page): Promise<void>
 
 async function generateRun(
 	page: Page,
-	overrides: { datasetId?: string; universe?: string; holdingPeriod?: string } = {},
+	overrides: { note?: string; holdingPeriod?: string } = {},
 ): Promise<string> {
 	await page.getByTestId("open-create-evaluation-run").click();
-	await page.getByLabel("数据集标识").fill(overrides.datasetId ?? "dataset-fx");
-	await page.getByLabel("Universe").fill(overrides.universe ?? "etf-fixture");
+	if (overrides.note) await page.getByLabel("人工备注（可选）").fill(overrides.note);
 	if (overrides.holdingPeriod) {
 		await page.getByLabel("持有期（交易日）").fill(overrides.holdingPeriod);
 	}
@@ -93,11 +92,7 @@ test.describe
 			const browserErrors = captureBrowserErrors(page);
 			await page.goto(`${webOrigin}/research/factors/${FACTOR_ID}?${SCOPE_QUERY}`);
 
-			// 快照标识从 scope 预填；显式生成走真实 POST（真实评估 + 落盘）。
 			await page.getByTestId("create-evaluation-run-entry").click();
-			await expect(page.getByLabel("目录快照标识")).toHaveValue("snap-fx");
-			await page.getByLabel("数据集标识").fill("dataset-fx");
-			await page.getByLabel("Universe").fill("etf-fixture");
 			await page.getByRole("button", { name: "评估并保存运行" }).click();
 			const successBox = page.locator("[data-state='create-succeeded']");
 			await expect(successBox).toBeVisible({ timeout: 10_000 });
@@ -136,10 +131,18 @@ test.describe
 			expect((await heatmap.textContent()) ?? "").toContain("1.000");
 
 			// 序列轴 = 已成熟标签日期（80 个收盘 − 1 个下一可用交易日 − 5 个持有期交易日）；汇总与图同源同值。
-			await expect(page.getByText(/序列 74 个评估日/)).toBeVisible();
-			await expect(page.getByText(/因子窗口 79 日/)).toBeVisible();
+			await expect(page.getByText(/74 个有标签交易日/)).toBeVisible();
+			await expect(page.getByText(/79 个因子评估日/)).toBeVisible();
 			const summary = page.getByTestId("factor-run-ic-summary");
 			await expect(summary).toContainText("1.0000");
+			await expect(page.getByText("5 交易日分位毛前向收益与分位差", { exact: true })).toBeVisible();
+			await expect(page.getByText(/评估窗口.*信息截止.*标签终点/)).toBeVisible();
+			const csvDownloaded = page.waitForEvent("download");
+			await page.getByRole("button", { name: "导出评价明细 CSV" }).click();
+			const seriesCsv = await readFile(await (await csvDownloaded).path(), "utf8");
+			expect(seriesCsv).toContain("trade_date,label_end_date,rank_ic");
+			expect(seriesCsv).toContain("2027-01-01T00:00:00Z");
+			expect(seriesCsv).toContain("q_5_gross_forward_return");
 
 			// 重复提交幂等：同请求身份再次生成 → 同一 run id，列表仍只有一行。
 			const duplicateRunId = await generateRun(page);
@@ -159,14 +162,12 @@ test.describe
 			await page.goto(`${webOrigin}/research/factors/${EMPTY_FACTOR_ID}?${SCOPE_QUERY}`);
 
 			await page.getByTestId("create-evaluation-run-entry").click();
-			await page.getByLabel("数据集标识").fill("dataset-fx");
-			await page.getByLabel("Universe").fill("etf-fixture");
 			await page.getByRole("button", { name: "评估并保存运行" }).click();
 
 			const failure = page.locator("[data-state='create-failed']");
 			await expect(failure).toBeVisible();
 			await expect(failure).toContainText("MATERIALIZED_INPUT_MISSING");
-			await expect(failure).toContainText("不留下已完成假产物");
+			await expect(failure).toContainText("重试按钮会重发上一次请求");
 			// 失败后无已保存运行（诚实空态仍在）。
 			await expect(page.locator("[data-state='runs-empty']")).toBeVisible();
 			expect(
@@ -179,9 +180,9 @@ test.describe
 			await page.goto(`${webOrigin}/research/factors/${FACTOR_ID}?${SCOPE_QUERY}`);
 			await expect(page.getByTestId("factor-evaluation-runs-table")).toBeVisible();
 
-			// 运行 B：持有期 10（收益定义不同 → 不相容）；运行 C：不同数据集（相容）。
+			// 运行 B：持有期 10（收益定义不同 → 不相容）；运行 C：人工备注变化（相容）。
 			await generateRun(page, { holdingPeriod: "10" });
-			await generateRun(page, { datasetId: "dataset-fx-2" });
+			await generateRun(page, { note: "对照备注" });
 			const table = page.getByTestId("factor-evaluation-runs-table");
 			await expect(table.locator("tbody tr")).toHaveCount(3);
 
@@ -249,4 +250,14 @@ test.describe
 				),
 			).toEqual([]);
 		});
+
+		test("opens strategy backtests with explicit input choices", async ({ page }) => {
+			await page.goto(`${webOrigin}/research/factors/${FACTOR_ID}?${SCOPE_QUERY}`);
+			await page.getByRole("button", { name: "前往策略回测" }).click();
+			const drawer = page.getByRole("dialog", { name: "前往策略回测" });
+			await expect(drawer).toContainText("选择策略版本、数据版本和区间");
+			await drawer.getByRole("link", { name: "前往回测列表" }).click();
+			await expect(page).toHaveURL(`${webOrigin}/research/backtests`);
+		});
+
 	});

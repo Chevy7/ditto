@@ -91,10 +91,10 @@ describe("FactorPage governed workspace", () => {
 		const user = userEvent.setup();
 		render(<FactorPage />, { wrapper: createWrapper() });
 
-		await user.click(screen.getByRole("button", { name: "加入回测" }));
-		let dialog = screen.getByRole("dialog", { name: "加入回测" });
+		await user.click(screen.getByRole("button", { name: "前往策略回测" }));
+		let dialog = screen.getByRole("dialog", { name: "前往策略回测" });
 		expect(within(dialog).getByRole("link", { name: "前往回测列表" })).toHaveAttribute("href", "/research/backtests");
-		expect(within(dialog).getByText(/尚未创建回测/)).toBeInTheDocument();
+		expect(within(dialog).getByText(/在策略回测工作区选择策略版本、数据版本和区间/)).toBeInTheDocument();
 		await user.click(within(dialog).getByRole("button", { name: "Close" }));
 
 		await user.click(screen.getByRole("button", { name: "加入实验" }));

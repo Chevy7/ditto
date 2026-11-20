@@ -19,6 +19,8 @@ def _published(
     missing_session: bool = False,
     asset_class: str = "stock",
     late_exit: bool = False,
+    cutoff: datetime | None = None,
+    future_close: float = 88.0,
 ):
     canonical = CanonicalDataService(tmp_path / "canonical")
     days = [date(2026, 1, d) for d in (2, 5, 6, 7, 8, 9, 12)]
@@ -26,7 +28,7 @@ def _published(
         {
             "instrument_id": [1] * 7 + [2] * 7,
             "trade_date": days * 2,
-            "close": [10.0, 20.0, 22.0, 88.0, 110.0, 121.0, 242.0] * 2,
+            "close": [10.0, 20.0, 22.0, future_close, 110.0, 121.0, 242.0] * 2,
         }
     )
     if missing_session:
@@ -39,6 +41,8 @@ def _published(
     bars = bars.with_columns(
         pl.col("close").alias(col) for col in ("open", "high", "low")
     )
+    if cutoff is not None:
+        bars = bars.with_columns(pl.col("trade_date").alias("knowledge_date"))
     if late_exit:
         bars = bars.with_columns(
             pl.when(pl.col("trade_date") == days[2])
@@ -62,6 +66,7 @@ def _published(
             "adj_factor" if asset_class == "stock" else "fund_adj": factors,
         },
         asset_class=asset_class,
+        source_cutoff=cutoff or datetime(2027, 1, 1, tzinfo=UTC),
     )
     return canonical, canonical.bind(identity)
 
@@ -188,3 +193,40 @@ def test_nonfinite_member_never_gets_a_label(tmp_path: Path, bad: float):
     assert service.compute("stock", "2026-01-05", "2026-01-05", 1)[
         "instrument_id"
     ].to_list() == [2]
+
+
+@pytest.mark.pit
+def test_cutoff_includes_exact_close_and_excludes_future_label_and_signal(
+    tmp_path: Path,
+):
+    cutoff = datetime(2026, 1, 6, 7, tzinfo=UTC)
+    second = _factor().with_columns(
+        pl.lit(date(2026, 1, 5)).alias("trade_date"),
+        pl.lit(datetime(2026, 1, 6, 6, tzinfo=UTC)).alias("availability_time"),
+        pl.Series("value", [float("inf"), 2.0]),
+    )
+    future = _factor().with_columns(
+        pl.lit(date(2026, 1, 6)).alias("trade_date"),
+        pl.lit(cutoff).alias("availability_time"),
+        pl.lit(float("-inf")).alias("value"),
+    )
+    for future_close in (88.0, 1e20):
+        canonical, bound = _published(
+            tmp_path, cutoff=cutoff, future_close=future_close
+        )
+        service = ForwardReturnService(
+            canonical=canonical,
+            publication=bound,
+            factor_frame=pl.concat([_factor(), second, future]),
+        )
+        labels = service.compute("stock", "2026-01-05", "2026-01-06", 1)
+        assert labels["trade_date"].to_list() == [date(2026, 1, 5)] * 2
+        assert labels["forward_return"].to_list() == pytest.approx([0.1, 0.1])
+        sample, instruments = service.sample("2026-01-05", "2026-01-06", 1)
+        assert sample.knowledge_cutoff == cutoff
+        assert instruments == ("1", "2")
+        assert sample.candidate_count == 4
+        assert sample.valid_value_count == 3
+        assert sample.labeled_count == 2
+        assert sample.nonfinite_value_count == 1
+        assert sample.unaligned_count == 2

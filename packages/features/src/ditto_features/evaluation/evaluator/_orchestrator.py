@@ -48,6 +48,7 @@ from ditto_features.evaluation.report import (
 from ditto_features.evaluation.series import (
     DEFAULT_ROLLING_IR_WINDOW,
     FactorEvaluationSeries,
+    gross_quantile_series,
     ls_nav_series,
     monthly_ic,
     quantile_nav_series,
@@ -122,6 +123,7 @@ class FactorEvaluator:
         start: str | None = None,
         end: str | None = None,
         rolling_ir_window: int = DEFAULT_ROLLING_IR_WINDOW,
+        gross_only: bool = False,
     ) -> FactorEvaluationSeries:
         """
         Per-date series variant of :meth:`evaluate`.
@@ -161,6 +163,35 @@ class FactorEvaluator:
             prepared.return_df,
             n_quantiles=effective_config.n_quantiles,
         )
+        dates = ic_df.select("trade_date")
+        if gross_only:
+            quantile_frame = gross_quantile_series(
+                q_ret_df, dates=dates, n_quantiles=effective_config.n_quantiles
+            )
+            # Keep v1 compatibility columns on the common axis without compounding.
+            quantile_nav = dates.with_columns(
+                pl.lit(None, dtype=pl.Float64).alias(f"q_{i}")
+                for i in range(1, effective_config.n_quantiles + 1)
+            )
+            ls_nav = dates.with_columns(pl.lit(None, dtype=pl.Float64).alias("ls_nav"))
+            ic_df = ic_df.with_columns(
+                pl.when(pl.col("ic").is_finite()).then(pl.col("ic")).alias("ic")
+            )
+        else:
+            quantile_frame = None
+            quantile_nav = quantile_nav_series(
+                q_ret_df, n_quantiles=effective_config.n_quantiles
+            )
+            ls_nav = ls_nav_series(
+                q_ret_df, top_quantile=effective_config.n_quantiles, bottom_quantile=1
+            )
+        rolling = rolling_ir_series(ic_df, window=rolling_ir_window)
+        if gross_only:
+            rolling = rolling.with_columns(
+                pl.when(pl.col("rolling_ir").is_finite())
+                .then(pl.col("rolling_ir"))
+                .alias("rolling_ir")
+            )
         return FactorEvaluationSeries(
             factor_id="unknown",
             factor_version=0,
@@ -169,16 +200,10 @@ class FactorEvaluator:
             n_quantiles=effective_config.n_quantiles,
             n_dates=prepared.n_dates,
             ic=ic_df,
-            rolling_ir=rolling_ir_series(ic_df, window=rolling_ir_window),
-            quantile_nav=quantile_nav_series(
-                q_ret_df,
-                n_quantiles=effective_config.n_quantiles,
-            ),
-            ls_nav=ls_nav_series(
-                q_ret_df,
-                top_quantile=effective_config.n_quantiles,
-                bottom_quantile=1,
-            ),
+            rolling_ir=rolling,
+            quantile_nav=quantile_nav,
+            ls_nav=ls_nav,
+            quantile_returns=quantile_frame,
             monthly_ic=monthly_ic(ic_df),
         )
 

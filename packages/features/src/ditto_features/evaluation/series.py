@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import polars as pl
 
 from ditto_features.evaluation.input_identity import FactorEvaluationInput
+from ditto_features.evaluation.sample import FactorEvaluationSample, GrossForwardReturns
 
 __all__ = [
     "DEFAULT_ROLLING_IR_WINDOW",
@@ -57,6 +58,9 @@ class FactorEvaluationSeries:
     ls_nav: pl.DataFrame
     monthly_ic: pl.DataFrame
     input_identity: FactorEvaluationInput | None = None
+    quantile_returns: pl.DataFrame | None = None
+    sample: FactorEvaluationSample | None = None
+    gross_forward_returns: GrossForwardReturns | None = None
 
 
 def rolling_ir_series(
@@ -76,6 +80,24 @@ def rolling_ir_series(
         )
         .select("trade_date", "rolling_ir")
     )
+
+
+def gross_quantile_series(
+    returns: pl.DataFrame, *, dates: pl.DataFrame, n_quantiles: int
+) -> pl.DataFrame:
+    """Align raw quantile means and QN − Q1 to every labeled session."""
+    wide = returns.pivot(on="quantile", index="trade_date", values="mean_return")
+    wide = wide.rename(
+        {column: f"q_{column}" for column in wide.columns if column != "trade_date"}
+    )
+    missing = [
+        pl.lit(None, dtype=pl.Float64).alias(f"q_{quantile}")
+        for quantile in range(1, n_quantiles + 1)
+        if f"q_{quantile}" not in wide.columns
+    ]
+    return dates.join(
+        wide.with_columns(missing), on="trade_date", how="left", maintain_order="left"
+    ).with_columns((pl.col(f"q_{n_quantiles}") - pl.col("q_1")).alias("spread"))
 
 
 def quantile_nav_series(

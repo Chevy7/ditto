@@ -12683,7 +12683,7 @@
         "type": "object"
       },
       "CreateFactorEvaluationRunBody": {
-        "description": "Explicit evaluation-run creation body.\n\nPins the sample identity (dataset/snapshot/universe/cost) plus the\nevaluation options; the effective window and factor version come from\nthe saved run, not from this request.",
+        "description": "Explicit evaluation-run creation body.\n\nPins evaluation options. The saved sample is derived from the materialized\nfactor and its canonical publication. Legacy caller labels are annotations.",
         "properties": {
           "adj": {
             "default": "none",
@@ -12707,23 +12707,37 @@
             "type": "string"
           },
           "catalog_snapshot_id": {
-            "description": "绑定的目录快照标识(样本身份)",
-            "minLength": 1,
-            "title": "Catalog Snapshot Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "人工快照标签",
+            "title": "Catalog Snapshot Id"
           },
           "cost_bps": {
             "default": 0.0,
-            "description": "换手成本(bps)",
+            "description": "历史请求兼容字段 (不参与毛收益计算)",
             "minimum": 0.0,
             "title": "Cost Bps",
             "type": "number"
           },
           "dataset_id": {
-            "description": "评估使用的数据集标识(样本身份)",
-            "minLength": 1,
-            "title": "Dataset Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "人工数据集标签",
+            "title": "Dataset Id"
           },
           "end_date": {
             "anyOf": [
@@ -12776,10 +12790,17 @@
             "title": "Start Date"
           },
           "universe": {
-            "description": "评估 universe 标识(样本身份)",
-            "minLength": 1,
-            "title": "Universe",
-            "type": "string"
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "人工证券池标签",
+            "title": "Universe"
           },
           "version": {
             "anyOf": [
@@ -12795,11 +12816,6 @@
             "title": "Version"
           }
         },
-        "required": [
-          "dataset_id",
-          "catalog_snapshot_id",
-          "universe"
-        ],
         "title": "CreateFactorEvaluationRunBody",
         "type": "object"
       },
@@ -19142,6 +19158,16 @@
             "title": "Run Id",
             "type": "string"
           },
+          "sample": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FactorEvaluationSampleResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "series": {
             "$ref": "#/components/schemas/FactorEvaluationSeriesResponse"
           },
@@ -19257,6 +19283,16 @@
             "title": "Run Id",
             "type": "string"
           },
+          "sample": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FactorEvaluationSampleResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "universe": {
             "title": "Universe",
             "type": "string"
@@ -19285,8 +19321,90 @@
         "title": "FactorEvaluationRunSummaryResponse",
         "type": "object"
       },
+      "FactorEvaluationSampleResponse": {
+        "description": "Verified sample, coverage and publication information cutoff.",
+        "properties": {
+          "asset_class": {
+            "enum": [
+              "stock",
+              "etf"
+            ],
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "candidate_count": {
+            "title": "Candidate Count",
+            "type": "integer"
+          },
+          "instrument_count": {
+            "title": "Instrument Count",
+            "type": "integer"
+          },
+          "knowledge_cutoff": {
+            "format": "date-time",
+            "title": "Knowledge Cutoff",
+            "type": "string"
+          },
+          "labeled_count": {
+            "title": "Labeled Count",
+            "type": "integer"
+          },
+          "nonfinite_value_count": {
+            "title": "Nonfinite Value Count",
+            "type": "integer"
+          },
+          "null_value_count": {
+            "title": "Null Value Count",
+            "type": "integer"
+          },
+          "sample_hash": {
+            "title": "Sample Hash",
+            "type": "string"
+          },
+          "scope_key": {
+            "title": "Scope Key",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "source_observations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Observations",
+            "type": "array"
+          },
+          "unaligned_count": {
+            "title": "Unaligned Count",
+            "type": "integer"
+          },
+          "valid_value_count": {
+            "title": "Valid Value Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "asset_class",
+          "scope_key",
+          "source",
+          "source_observations",
+          "knowledge_cutoff",
+          "sample_hash",
+          "instrument_count",
+          "candidate_count",
+          "valid_value_count",
+          "labeled_count",
+          "null_value_count",
+          "nonfinite_value_count",
+          "unaligned_count"
+        ],
+        "title": "FactorEvaluationSampleResponse",
+        "type": "object"
+      },
       "FactorEvaluationSeriesResponse": {
-        "description": "Per-date factor evaluation series columns.\n\nShared by the deprecated read-time-compute endpoint and the saved\nevaluation-run artifact readback (byte-stable as stored).\n\n前向收益使用 look-ahead 数据：生产环境 fail closed，仅研究/测试环境可用。",
+        "description": "Per-date factor evaluation series columns.\n\nShared by the deprecated read-time-compute endpoint and the saved\nevaluation-run artifact readback (byte-stable as stored).\n\nSaved diagnostics use realized forward labels for research only. The\ndeprecated read-time-compute endpoint remains offline-only.",
         "properties": {
           "dates": {
             "items": {
@@ -19302,6 +19420,16 @@
           "factor_version": {
             "title": "Factor Version",
             "type": "integer"
+          },
+          "gross_forward_returns": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GrossForwardReturnsResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "holding_period": {
             "title": "Holding Period",
@@ -19325,6 +19453,7 @@
             "$ref": "#/components/schemas/FactorEvaluationInputResponse"
           },
           "ls_nav": {
+            "description": "Legacy compounded spread values. Null cells for gross diagnostics.",
             "items": {
               "anyOf": [
                 {
@@ -19364,6 +19493,7 @@
             "type": "string"
           },
           "quantile_nav": {
+            "description": "Legacy compounded quantile values. Null for gross diagnostics.",
             "items": {
               "$ref": "#/components/schemas/QuantileNavColumn"
             },
@@ -20290,6 +20420,55 @@
           "reason"
         ],
         "title": "GovernanceDecisionRequest",
+        "type": "object"
+      },
+      "GrossForwardReturnsResponse": {
+        "description": "Independent H-session observations, aligned to the Rank IC dates.",
+        "properties": {
+          "instruments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Instruments",
+            "type": "array"
+          },
+          "label_end_dates": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Label End Dates",
+            "type": "array"
+          },
+          "quantiles": {
+            "items": {
+              "$ref": "#/components/schemas/QuantileForwardReturnsResponse"
+            },
+            "title": "Quantiles",
+            "type": "array"
+          },
+          "spread": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Spread",
+            "type": "array"
+          }
+        },
+        "required": [
+          "label_end_dates",
+          "quantiles",
+          "spread",
+          "instruments"
+        ],
+        "title": "GrossForwardReturnsResponse",
         "type": "object"
       },
       "HandoffConversionResponse": {
@@ -27160,6 +27339,35 @@
           "reason"
         ],
         "title": "PublishStrategyVersionRequest",
+        "type": "object"
+      },
+      "QuantileForwardReturnsResponse": {
+        "description": "Equal-weight gross close-to-close returns as fractions.",
+        "properties": {
+          "quantile": {
+            "title": "Quantile",
+            "type": "integer"
+          },
+          "returns": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Returns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "quantile",
+          "returns"
+        ],
+        "title": "QuantileForwardReturnsResponse",
         "type": "object"
       },
       "QuantileNavColumn": {

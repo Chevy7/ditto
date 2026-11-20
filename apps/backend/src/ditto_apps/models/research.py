@@ -533,6 +533,46 @@ class FactorEvaluationInputResponse(BaseModel):
     data_limitations: list[str]
 
 
+class FactorEvaluationSampleResponse(BaseModel):
+    """Verified sample, coverage and publication information cutoff."""
+
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    asset_class: Literal["stock", "etf"]
+    scope_key: str
+    source: str
+    source_observations: list[str]
+    knowledge_cutoff: datetime
+    sample_hash: str
+    instrument_count: int
+    candidate_count: int
+    valid_value_count: int
+    labeled_count: int
+    null_value_count: int
+    nonfinite_value_count: int
+    unaligned_count: int
+
+
+class QuantileForwardReturnsResponse(BaseModel):
+    """Equal-weight gross close-to-close returns as fractions."""
+
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    quantile: int
+    returns: list[float | None]
+
+
+class GrossForwardReturnsResponse(BaseModel):
+    """Independent H-session observations, aligned to the Rank IC dates."""
+
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    label_end_dates: list[date]
+    quantiles: list[QuantileForwardReturnsResponse]
+    spread: list[float | None]
+    instruments: list[str]
+
+
 class FactorEvaluationSeriesResponse(BaseModel):
     """
     Per-date factor evaluation series columns.
@@ -540,7 +580,8 @@ class FactorEvaluationSeriesResponse(BaseModel):
     Shared by the deprecated read-time-compute endpoint and the saved
     evaluation-run artifact readback (byte-stable as stored).
 
-    前向收益使用 look-ahead 数据：生产环境 fail closed，仅研究/测试环境可用。
+    Saved diagnostics use realized forward labels for research only. The
+    deprecated read-time-compute endpoint remains offline-only.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -557,9 +598,14 @@ class FactorEvaluationSeriesResponse(BaseModel):
     dates: list[str]
     ic: list[float | None]
     rolling_ir: list[float | None]
-    quantile_nav: list[QuantileNavColumn]
-    ls_nav: list[float | None]
+    quantile_nav: list[QuantileNavColumn] = Field(
+        description="Legacy compounded quantile values. Null for gross diagnostics."
+    )
+    ls_nav: list[float | None] = Field(
+        description="Legacy compounded spread values. Null cells for gross diagnostics."
+    )
     monthly_ic: list[MonthlyIcCell]
+    gross_forward_returns: GrossForwardReturnsResponse | None = None
 
 
 class QuantileNavColumn(BaseModel):
@@ -586,9 +632,8 @@ class CreateFactorEvaluationRunBody(BaseModel):
     """
     Explicit evaluation-run creation body.
 
-    Pins the sample identity (dataset/snapshot/universe/cost) plus the
-    evaluation options; the effective window and factor version come from
-    the saved run, not from this request.
+    Pins evaluation options. The saved sample is derived from the materialized
+    factor and its canonical publication. Legacy caller labels are annotations.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -607,12 +652,18 @@ class CreateFactorEvaluationRunBody(BaseModel):
     )
     asset_class: Literal["stock", "etf"] = Field(default="etf", description="资产类别")
     adj: Literal["none", "qfq", "hfq"] = Field(default="none", description="复权类型")
-    dataset_id: str = Field(min_length=1, description="评估使用的数据集标识(样本身份)")
-    catalog_snapshot_id: str = Field(
-        min_length=1, description="绑定的目录快照标识(样本身份)"
+    dataset_id: str | None = Field(
+        default=None, min_length=1, description="人工数据集标签"
     )
-    universe: str = Field(min_length=1, description="评估 universe 标识(样本身份)")
-    cost_bps: float = Field(default=0.0, ge=0.0, description="换手成本(bps)")
+    catalog_snapshot_id: str | None = Field(
+        default=None, min_length=1, description="人工快照标签"
+    )
+    universe: str | None = Field(
+        default=None, min_length=1, description="人工证券池标签"
+    )
+    cost_bps: float = Field(
+        default=0.0, ge=0.0, description="历史请求兼容字段 (不参与毛收益计算)"
+    )
 
 
 class ICSummaryResponse(BaseModel):
@@ -651,6 +702,7 @@ class FactorEvaluationRunSummaryResponse(BaseModel):
     label_definition: str
     n_dates: int
     created_at: datetime
+    sample: FactorEvaluationSampleResponse | None = None
 
 
 class FactorEvaluationRunDetailResponse(BaseModel):
@@ -676,6 +728,7 @@ class FactorEvaluationRunDetailResponse(BaseModel):
     label_definition: str
     n_dates: int
     created_at: datetime
+    sample: FactorEvaluationSampleResponse | None = None
     ic_summary: ICSummaryResponse
     series: FactorEvaluationSeriesResponse
 

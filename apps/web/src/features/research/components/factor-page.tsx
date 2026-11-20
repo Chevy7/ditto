@@ -137,7 +137,7 @@ export function FactorPage({ initialScope = null }: FactorPageProps) {
 			<ShellHeaderExtension>
 				<div className="flex items-center gap-2">
 					<Button type="button" size="sm" variant="outline" onClick={() => setOverlay("add-backtest")}>
-						加入回测
+						前往策略回测
 					</Button>
 					<Button type="button" size="sm" variant="outline" onClick={() => setOverlay("add-experiment")}>
 						加入实验

@@ -49,9 +49,24 @@ function summaryDto(runId: string, overrides: Record<string, unknown> = {}) {
 		catalog_snapshot_id: "snap-fx",
 		universe: "etf-fixture",
 		cost_bps: 0,
-		label_definition: "factor-evaluation.label.available_cross_section.close_to_close.v2",
+		label_definition: "factor-evaluation.label.available_cross_section.close_to_close.v3",
 		n_dates: 30,
 		created_at: "2026-11-12T09:30:00Z",
+		sample: {
+			asset_class: "etf",
+			scope_key: "equities",
+			source: "test",
+			source_observations: ["test-source"],
+			knowledge_cutoff: "2027-01-01T00:00:00Z",
+			sample_hash: "e".repeat(64),
+			instrument_count: 2,
+			candidate_count: 60,
+			valid_value_count: 59,
+			labeled_count: 49,
+			null_value_count: 0,
+			nonfinite_value_count: 1,
+			unaligned_count: 2,
+		},
 		...overrides,
 	};
 }
@@ -91,6 +106,15 @@ function detailDto(runId: string, mean: number) {
 			],
 			ls_nav: [1.0, 1.03],
 			monthly_ic: [{ year: 2026, month: 1, mean_ic: 0.15, days: 2 }],
+			gross_forward_returns: {
+				label_end_dates: ["2026-01-12", "2026-01-13"],
+				quantiles: [
+					{ quantile: 1, returns: [0.01, 0.1] },
+					{ quantile: 5, returns: [0.05, 0.2] },
+				],
+				spread: [0.04, 0.1],
+				instruments: ["A", "B"],
+			},
 		},
 	};
 }
@@ -147,10 +171,7 @@ describe("FactorEvaluationWorkbench", () => {
 		renderWorkbench();
 
 		await user.click(await screen.findByTestId("create-evaluation-run-entry"));
-		await user.type(screen.getByLabelText("数据集标识"), "dataset-fx");
-		await user.type(screen.getByLabelText("Universe"), "etf-fixture");
-		// 目录快照已从 scope 预填。
-		expect(screen.getByLabelText("目录快照标识")).toHaveValue("snap-fx");
+		await user.type(screen.getByLabelText("人工备注（可选）"), "对照");
 		await user.click(screen.getByRole("button", { name: "评估并保存运行" }));
 
 		const success = await screen.findByText(/已保存评价运行/);
@@ -158,8 +179,9 @@ describe("FactorEvaluationWorkbench", () => {
 		expect(posted).toHaveLength(1);
 		expect(posted[0]!.key).toMatch(/^[0-9a-f-]{36}$/);
 		const body = posted[0]!.body as Record<string, unknown>;
-		expect(body["dataset_id"]).toBe("dataset-fx");
-		expect(body["catalog_snapshot_id"]).toBe("snap-fx");
+		expect(body["dataset_id"]).toBeUndefined();
+		expect(body["catalog_snapshot_id"]).toBeUndefined();
+		expect(body["universe"]).toBe("对照");
 
 		await user.click(screen.getByRole("button", { name: "读取该运行序列" }));
 		// 完成态读取：真实 GET 重读已保存工件，序列图表 + 汇总同值呈现。
@@ -167,6 +189,32 @@ describe("FactorEvaluationWorkbench", () => {
 		expect(table.textContent).toContain("2026-01-05 → 2026-02-13");
 		const summaryTable = await screen.findByTestId("factor-run-ic-summary");
 		expect(summaryTable.textContent).toContain("0.1200");
+		expect(screen.getByText(/信息截止 2027-01-01T00:00:00Z/)).toHaveTextContent("标签终点 2026-01-12 → 2026-01-13");
+		await user.click(screen.getByRole("button", { name: "导出评价明细 CSV" }));
+		const [csv] = downloadMock.mock.calls[0]!;
+		expect(csv).toContain("2026-01-05,2026-01-12,0.2,,0.01,0.05,0.04");
+		expect(csv).toContain("2027-01-01T00:00:00Z,2026-01-05,2026-02-13,5");
+	});
+
+	it("reopens a legacy run with the original labels and an unknown cutoff", async () => {
+		server.use(
+			http.get(`/api/v1/research/factors/${FACTOR_ID}/evaluation-runs`, () =>
+				HttpResponse.json({ data: [summaryDto("a", { sample: null })] }),
+			),
+			http.get(`/api/v1/research/factors/${FACTOR_ID}/evaluation-runs/:runId`, () => {
+				const detail = detailDto("a", 0.12);
+				return HttpResponse.json({
+					data: {
+						...detail,
+						sample: null,
+						series: { ...detail.series, gross_forward_returns: null },
+					},
+				});
+			}),
+		);
+		renderWorkbench();
+		expect(await screen.findByText(/历史记录仅有人工样本标签/)).toHaveTextContent("dataset-fx · snap-fx · etf-fixture");
+		expect(screen.getByText(/评估窗口.*信息截止 未知/)).toBeInTheDocument();
 	});
 
 	it("keeps the failure reason honest and leaves no fake completed artifact", async () => {
@@ -189,14 +237,12 @@ describe("FactorEvaluationWorkbench", () => {
 		renderWorkbench();
 
 		await user.click(await screen.findByTestId("open-create-evaluation-run"));
-		await user.type(screen.getByLabelText("数据集标识"), "dataset-fx");
-		await user.type(screen.getByLabelText("目录快照标识"), "snap-fx");
-		await user.type(screen.getByLabelText("Universe"), "etf-fixture");
+		await user.type(screen.getByLabelText("人工备注（可选）"), "对照");
 		await user.click(screen.getByRole("button", { name: "评估并保存运行" }));
 
 		const failure = await screen.findByRole("alert");
 		expect(failure.textContent).toContain("MATERIALIZED_INPUT_MISSING");
-		expect(failure.textContent).toContain("不留下已完成假产物");
+		expect(failure.textContent).toContain("重试按钮会重发上一次请求");
 		// 失败后列表仍为空（无假产物）。
 		expect(document.querySelector("[data-state='runs-empty']")).not.toBeNull();
 	});

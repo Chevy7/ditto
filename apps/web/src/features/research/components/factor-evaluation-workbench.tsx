@@ -54,7 +54,6 @@ function EvaluationRunCreateForm({
 	readonly onDone: (runId: string) => void;
 }) {
 	const create = useCreateFactorEvaluationRun(factorId);
-	const [idempotencyKey, setIdempotencyKey] = useState<string | null>(null);
 	const submitted = create.data;
 
 	if (submitted) {
@@ -75,7 +74,6 @@ function EvaluationRunCreateForm({
 					onClick={() => {
 						onDone(submitted.runId);
 						create.reset();
-						setIdempotencyKey(null);
 					}}
 				>
 					读取该运行序列
@@ -89,24 +87,20 @@ function EvaluationRunCreateForm({
 		const data = new FormData(event.currentTarget);
 		const startDate = String(data.get("startDate") ?? "").trim();
 		const endDate = String(data.get("endDate") ?? "").trim();
+		const note = String(data.get("note") ?? "").trim();
 		const request: FactorEvaluationRunCreateRequest = {
 			...(startDate ? { startDate } : {}),
 			...(endDate ? { endDate } : {}),
 			holdingPeriod: Number(data.get("holdingPeriod")),
 			nQuantiles: Number(data.get("nQuantiles")),
 			rollingIrWindow: Number(data.get("rollingIrWindow")),
-			assetClass: "etf",
-			adj: "none",
-			datasetId: String(data.get("datasetId") ?? "").trim(),
-			catalogSnapshotId: String(data.get("catalogSnapshotId") ?? "").trim(),
-			universe: String(data.get("universe") ?? "").trim(),
-			costBps: Number(data.get("costBps")),
+			assetClass: data.get("assetClass") === "stock" ? "stock" : "etf",
+			...(note ? { universe: note } : {}),
 		};
-		if (!request.datasetId || !request.catalogSnapshotId || !request.universe) {
-			return; // required 属性已在输入层拦截；此处不再发起。
-		}
-		const key = idempotencyKey ?? globalThis.crypto.randomUUID();
-		setIdempotencyKey(key);
+		const key =
+			create.variables && JSON.stringify(create.variables.request) === JSON.stringify(request)
+				? create.variables.idempotencyKey
+				: globalThis.crypto.randomUUID();
 		create.mutate({ request, idempotencyKey: key });
 	}
 
@@ -118,23 +112,16 @@ function EvaluationRunCreateForm({
 			aria-label="生成评价运行"
 		>
 			<p className="text-(--color-foreground-tertiary)">
-				显式评估一次并保存完整序列工件（真实生产者：物化因子帧 + 前向收益 + IC/分位计算）。
-				样本身份（数据集/快照/universe）与评估窗口一起进入运行身份。
+				按已物化的因子及其固定数据版本评估。分位收益按持有期展示毛前向收益。
 			</p>
 			<div className="grid gap-2 min-[900px]:grid-cols-3">
 				<label className="flex flex-col gap-1">
 					<span>开始日</span>
-					<input
-						name="startDate"
-						type="date"
-						required
-						defaultValue={scope?.startDate ?? ""}
-						className={FORM_INPUT_CLASS}
-					/>
+					<input name="startDate" type="date" defaultValue={scope?.startDate ?? ""} className={FORM_INPUT_CLASS} />
 				</label>
 				<label className="flex flex-col gap-1">
 					<span>结束日</span>
-					<input name="endDate" type="date" required defaultValue={scope?.endDate ?? ""} className={FORM_INPUT_CLASS} />
+					<input name="endDate" type="date" defaultValue={scope?.endDate ?? ""} className={FORM_INPUT_CLASS} />
 				</label>
 				<label className="flex flex-col gap-1">
 					<span>持有期（交易日）</span>
@@ -156,25 +143,15 @@ function EvaluationRunCreateForm({
 					/>
 				</label>
 				<label className="flex flex-col gap-1">
-					<span>换手成本（bps）</span>
-					<input name="costBps" type="number" min={0} step="0.5" defaultValue={0} className={FORM_INPUT_CLASS} />
+					<span>资产类别</span>
+					<select name="assetClass" defaultValue="etf" className={FORM_INPUT_CLASS}>
+						<option value="etf">ETF</option>
+						<option value="stock">A 股</option>
+					</select>
 				</label>
 				<label className="flex flex-col gap-1">
-					<span>数据集标识</span>
-					<input name="datasetId" required defaultValue="" className={FORM_INPUT_CLASS} />
-				</label>
-				<label className="flex flex-col gap-1">
-					<span>目录快照标识</span>
-					<input
-						name="catalogSnapshotId"
-						required
-						defaultValue={scope?.snapshotId ?? ""}
-						className={FORM_INPUT_CLASS}
-					/>
-				</label>
-				<label className="flex flex-col gap-1">
-					<span>Universe</span>
-					<input name="universe" required defaultValue="" className={FORM_INPUT_CLASS} />
+					<span>人工备注（可选）</span>
+					<input name="note" className={FORM_INPUT_CLASS} />
 				</label>
 			</div>
 			{create.error ? (
@@ -185,7 +162,7 @@ function EvaluationRunCreateForm({
 				>
 					<p className="text-(--color-led-danger)">{formatApiError(create.error)}</p>
 					<p className="mt-1 text-(--color-foreground-tertiary)">
-						评估失败不留下已完成假产物；修正参数或物化输入后重试（复用同一 Idempotency-Key）。
+						修正参数或准备物化输入后可重新提交。重试按钮会重发上一次请求。
 					</p>
 				</div>
 			) : null}
@@ -202,10 +179,7 @@ function EvaluationRunCreateForm({
 						type="button"
 						className="underline"
 						onClick={() => {
-							if (idempotencyKey === null) return;
-							const lastRequest = create.variables?.request;
-							if (lastRequest === undefined) return;
-							create.mutate({ request: lastRequest, idempotencyKey });
+							if (create.variables) create.mutate(create.variables);
 						}}
 					>
 						重试
@@ -295,6 +269,8 @@ function FactorRunCompareSection({
 								<th className="px-2 py-2 text-right font-medium">t 值</th>
 								<th className="px-2 py-2 text-right font-medium">p 值</th>
 								<th className="px-2 py-2 text-right font-medium">胜率</th>
+								<th className="px-2 py-2 font-medium">标签终点</th>
+								<th className="px-2 py-2 font-medium">成熟/有限/候选</th>
 								<th className="px-2 py-2 font-medium">结论</th>
 							</tr>
 						</thead>
@@ -332,6 +308,8 @@ function FactorRunCompareSection({
 										<td className="px-2 py-2 text-right font-data tabular-nums text-(--color-foreground-secondary)">
 											{row.winRate}
 										</td>
+										<td className="px-2 py-2 font-data">{row.labelEnd}</td>
+										<td className="px-2 py-2 font-data">{row.coverage}</td>
 										<td className="px-2 py-2 text-(--color-foreground-secondary)">
 											{excluded ? `分开解释：${excluded.reasons[0]}` : "并入比较"}
 										</td>
@@ -421,7 +399,7 @@ function CaliberTable({ partition }: { readonly partition: RunComparabilityParti
 					))}
 				</ul>
 			) : (
-				<p className="mt-2 text-xs text-(--color-foreground-tertiary)">所选运行五轴同值：IC 叠加与汇总表同图呈现。</p>
+				<p className="mt-2 text-xs text-(--color-foreground-tertiary)">所选运行的样本与收益口径一致。</p>
 			)}
 		</section>
 	);
@@ -454,7 +432,7 @@ function IcOverlay({
 			priceScaleId: "left",
 		};
 	});
-	const knowledgeCutoff = detailByRun.get(partition.members[0] ?? "")?.series.period_end ?? "";
+	const anchor = detailByRun.get(partition.anchorRunId ?? "");
 	return (
 		<div data-testid={`factor-run-ic-overlay-${factorId}`}>
 			<ChartCockpit
@@ -463,7 +441,12 @@ function IcOverlay({
 				ariaLabel="相容评价运行 Rank IC 叠加"
 				height={240}
 				series={series}
-				identity={{ dataSourceName: RUN_SOURCE_NOTE, knowledgeCutoff }}
+				identity={{
+					dataSourceName: `${RUN_SOURCE_NOTE} · ${anchor?.period_start ?? ""} → ${anchor?.period_end ?? ""} · ${anchor?.holding_period ?? ""} 个交易日 · ${anchor?.label_definition ?? ""}`,
+					snapshotId: anchor?.input_identity.data_version_id ?? null,
+					knowledgeCutoff: anchor?.sample?.knowledge_cutoff ?? null,
+					adjustment: anchor?.adj ?? null,
+				}}
 				exportName={`factor-run-ic-overlay-${factorId}`}
 			/>
 		</div>
@@ -547,8 +530,7 @@ export function FactorEvaluationWorkbench({
 					<div>
 						<p className="font-medium text-(--color-foreground-secondary)">该因子还没有已保存的评价运行</p>
 						<p className="mt-1 text-(--color-foreground-tertiary)">
-							缺失原因：评价序列只在显式「生成评价运行」动作中计算并保存；读取不会即时计算前向收益 （研究语义，生产环境
-							fail closed），也不会补写工件。
+							缺失原因：评价序列只在显式「生成评价运行」动作中计算并保存；读取不会即时计算前向收益。
 						</p>
 					</div>
 					<button
@@ -604,7 +586,9 @@ export function FactorEvaluationWorkbench({
 											{run.holdingPeriod}日/{run.nQuantiles}组
 										</td>
 										<td className="px-2 py-1.5 font-data text-(--color-foreground-tertiary)">
-											{run.universe} · <IdentityText value={run.catalogSnapshotId} />
+											{run.sample
+												? `${run.sample.scope_key} · ${run.sample.instrument_count} 只证券`
+												: "历史样本证据不足"}
 											<span className="block font-data">
 												数据版本 <IdentityText value={run.inputIdentity.dataVersionId} />
 											</span>
@@ -620,7 +604,7 @@ export function FactorEvaluationWorkbench({
 					</div>
 					{detailQuery.data ? (
 						<>
-							<FactorSeriesCharts factorId={factorId} series={detailQuery.data.series} sourceNote={RUN_SOURCE_NOTE} />
+							<FactorSeriesCharts factorId={factorId} detail={detailQuery.data} sourceNote={RUN_SOURCE_NOTE} />
 							<div className="min-w-0 overflow-x-auto" data-info-level="l3" data-info-unit="factor-run-summary">
 								<table className="w-full min-w-2xl border-collapse text-xs" data-testid="factor-run-ic-summary">
 									<caption className="sr-only">已保存运行的 IC 汇总（保存时计算，读取不重算）</caption>

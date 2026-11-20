@@ -137,3 +137,19 @@ class TestBuildMinimalDQRecord:
         assert payload["missing_primary_key_columns"] == ("trade_date",)
         assert payload["max_consecutive_nulls"] == 2
         assert payload["coverage_rate"] == 0.25
+
+
+def test_infinities_are_excluded_from_computable_coverage() -> None:
+    payload = _payload(
+        pl.DataFrame(
+            {
+                "instrument_id": [1, 2, 3],
+                "trade_date": [date(2026, 1, 1)] * 3,
+                "value": [float("inf"), float("-inf"), 0.0],
+            }
+        )
+    )
+    assert payload["row_count"] == 3
+    assert payload["computable_value_count"] == 1
+    assert payload["coverage_rate"] == 1 / 3
+    assert payload["value_mean"] == 0.0

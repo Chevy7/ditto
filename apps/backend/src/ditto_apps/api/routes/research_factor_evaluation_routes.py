@@ -38,7 +38,9 @@ from ditto_apps.models.research import (
     FactorEvaluationInputResponse,
     FactorEvaluationRunDetailResponse,
     FactorEvaluationRunSummaryResponse,
+    FactorEvaluationSampleResponse,
     FactorEvaluationSeriesResponse,
+    GrossForwardReturnsResponse,
     ICSummaryResponse,
     MonthlyIcCell,
     QuantileNavColumn,
@@ -79,6 +81,9 @@ def _to_summary_dto(
         label_definition=view.label_definition,
         n_dates=view.n_dates,
         created_at=view.created_at,
+        sample=FactorEvaluationSampleResponse.model_validate(view.sample)
+        if view.sample is not None
+        else None,
     )
 
 
@@ -116,6 +121,11 @@ def _to_detail_dto(
                 for column in view.series.quantile_nav
             ],
             ls_nav=list(view.series.ls_nav),
+            gross_forward_returns=GrossForwardReturnsResponse.model_validate(
+                view.series.gross_forward_returns
+            )
+            if view.series.gross_forward_returns is not None
+            else None,
             monthly_ic=[
                 MonthlyIcCell(
                     year=cell.year,
@@ -168,9 +178,9 @@ async def create_factor_evaluation_run(
                 rolling_ir_window=body.rolling_ir_window,
                 asset_class=body.asset_class,
                 adj=body.adj,
-                dataset_id=body.dataset_id,
-                catalog_snapshot_id=body.catalog_snapshot_id,
-                universe=body.universe,
+                dataset_id=body.dataset_id or "",
+                catalog_snapshot_id=body.catalog_snapshot_id or "",
+                universe=body.universe or "",
                 cost_bps=body.cost_bps,
                 idempotency=idempotency,
             ),

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 16925018f8ff3d705733e6cd9a9a51d83872e6995f1261c07fefe749e8f4970e
+ * Schema SHA-256: d5d658e69f69ce08e3a5f9725d1f999c17fa0567f8c8852583d3e894e5f34f23
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9513,9 +9513,8 @@ export interface components {
          * CreateFactorEvaluationRunBody
          * @description Explicit evaluation-run creation body.
          *
-         *     Pins the sample identity (dataset/snapshot/universe/cost) plus the
-         *     evaluation options; the effective window and factor version come from
-         *     the saved run, not from this request.
+         *     Pins evaluation options. The saved sample is derived from the materialized
+         *     factor and its canonical publication. Legacy caller labels are annotations.
          */
         CreateFactorEvaluationRunBody: {
             /**
@@ -9534,20 +9533,20 @@ export interface components {
             asset_class: "stock" | "etf";
             /**
              * Catalog Snapshot Id
-             * @description 绑定的目录快照标识(样本身份)
+             * @description 人工快照标签
              */
-            catalog_snapshot_id: string;
+            catalog_snapshot_id?: string | null;
             /**
              * Cost Bps
-             * @description 换手成本(bps)
+             * @description 历史请求兼容字段 (不参与毛收益计算)
              * @default 0
              */
             cost_bps: number;
             /**
              * Dataset Id
-             * @description 评估使用的数据集标识(样本身份)
+             * @description 人工数据集标签
              */
-            dataset_id: string;
+            dataset_id?: string | null;
             /**
              * End Date
              * @description 评估结束日(含)
@@ -9578,9 +9577,9 @@ export interface components {
             start_date?: string | null;
             /**
              * Universe
-             * @description 评估 universe 标识(样本身份)
+             * @description 人工证券池标签
              */
-            universe: string;
+            universe?: string | null;
             /**
              * Version
              * @description 衍生 artifact 版本(缺省解析离线版本)
@@ -12319,6 +12318,7 @@ export interface components {
             rolling_ir_window: number;
             /** Run Id */
             run_id: string;
+            sample?: components["schemas"]["FactorEvaluationSampleResponse"] | null;
             series: components["schemas"]["FactorEvaluationSeriesResponse"];
             /** Universe */
             universe: string;
@@ -12376,8 +12376,47 @@ export interface components {
             rolling_ir_window: number;
             /** Run Id */
             run_id: string;
+            sample?: components["schemas"]["FactorEvaluationSampleResponse"] | null;
             /** Universe */
             universe: string;
+        };
+        /**
+         * FactorEvaluationSampleResponse
+         * @description Verified sample, coverage and publication information cutoff.
+         */
+        FactorEvaluationSampleResponse: {
+            /**
+             * Asset Class
+             * @enum {string}
+             */
+            asset_class: "stock" | "etf";
+            /** Candidate Count */
+            candidate_count: number;
+            /** Instrument Count */
+            instrument_count: number;
+            /**
+             * Knowledge Cutoff
+             * Format: date-time
+             */
+            knowledge_cutoff: string;
+            /** Labeled Count */
+            labeled_count: number;
+            /** Nonfinite Value Count */
+            nonfinite_value_count: number;
+            /** Null Value Count */
+            null_value_count: number;
+            /** Sample Hash */
+            sample_hash: string;
+            /** Scope Key */
+            scope_key: string;
+            /** Source */
+            source: string;
+            /** Source Observations */
+            source_observations: string[];
+            /** Unaligned Count */
+            unaligned_count: number;
+            /** Valid Value Count */
+            valid_value_count: number;
         };
         /**
          * FactorEvaluationSeriesResponse
@@ -12386,7 +12425,8 @@ export interface components {
          *     Shared by the deprecated read-time-compute endpoint and the saved
          *     evaluation-run artifact readback (byte-stable as stored).
          *
-         *     前向收益使用 look-ahead 数据：生产环境 fail closed，仅研究/测试环境可用。
+         *     Saved diagnostics use realized forward labels for research only. The
+         *     deprecated read-time-compute endpoint remains offline-only.
          */
         FactorEvaluationSeriesResponse: {
             /** Dates */
@@ -12395,12 +12435,16 @@ export interface components {
             factor_id: string;
             /** Factor Version */
             factor_version: number;
+            gross_forward_returns?: components["schemas"]["GrossForwardReturnsResponse"] | null;
             /** Holding Period */
             holding_period: number;
             /** Ic */
             ic: (number | null)[];
             input_identity: components["schemas"]["FactorEvaluationInputResponse"];
-            /** Ls Nav */
+            /**
+             * Ls Nav
+             * @description Legacy compounded spread values. Null cells for gross diagnostics.
+             */
             ls_nav: (number | null)[];
             /** Monthly Ic */
             monthly_ic: components["schemas"]["MonthlyIcCell"][];
@@ -12418,7 +12462,10 @@ export interface components {
              * Format: date
              */
             period_start: string;
-            /** Quantile Nav */
+            /**
+             * Quantile Nav
+             * @description Legacy compounded quantile values. Null for gross diagnostics.
+             */
             quantile_nav: components["schemas"]["QuantileNavColumn"][];
             /** Rolling Ir */
             rolling_ir: (number | null)[];
@@ -12997,6 +13044,20 @@ export interface components {
              * @description 决策原因
              */
             reason: string;
+        };
+        /**
+         * GrossForwardReturnsResponse
+         * @description Independent H-session observations, aligned to the Rank IC dates.
+         */
+        GrossForwardReturnsResponse: {
+            /** Instruments */
+            instruments: string[];
+            /** Label End Dates */
+            label_end_dates: string[];
+            /** Quantiles */
+            quantiles: components["schemas"]["QuantileForwardReturnsResponse"][];
+            /** Spread */
+            spread: (number | null)[];
         };
         /**
          * HandoffConversionResponse
@@ -16061,6 +16122,16 @@ export interface components {
             bundle_hash: string;
             /** Reason */
             reason: string;
+        };
+        /**
+         * QuantileForwardReturnsResponse
+         * @description Equal-weight gross close-to-close returns as fractions.
+         */
+        QuantileForwardReturnsResponse: {
+            /** Quantile */
+            quantile: number;
+            /** Returns */
+            returns: (number | null)[];
         };
         /**
          * QuantileNavColumn

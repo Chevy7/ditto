@@ -19,6 +19,7 @@ def publish_market_inputs(
     scope_key: str = "equities",
     membership: list[dict[str, JsonValue]] | None = None,
     source_observations: tuple[str, ...] = ("test-source",),
+    source_cutoff: datetime = datetime(2027, 1, 1, tzinfo=UTC),
 ) -> str:
     """Publish actual immutable bytes with explicit knowledge and scope."""
     enriched = {
@@ -64,7 +65,7 @@ def publish_market_inputs(
         },
         PublicationInputs(
             source_observations=source_observations,
-            source_cutoff=datetime(2027, 1, 1, tzinfo=UTC),
+            source_cutoff=source_cutoff,
             mapping_hash="1" * 64,
             rules_hash="2" * 64,
             code_hash="3" * 64,

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import date
 
 import polars as pl
 from ditto_data.errors.integrity import AdjustmentFactorMissingError
@@ -16,6 +17,7 @@ from ditto_features.evaluation.evaluator import (
 )
 from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.report import FactorEvaluationReport
+from ditto_features.evaluation.sample import GrossForwardReturns, QuantileForwardReturns
 from ditto_features.evaluation.series import (
     DEFAULT_ROLLING_IR_WINDOW,
     FactorEvaluationSeries,
@@ -53,7 +55,7 @@ class EvaluationOptions:
     end: str | None = None
     holding_period: int = 5
     n_quantiles: int = 5
-    asset_class: str = "stock"
+    asset_class: str | None = "stock"
     adj: str = "none"
     run_regime_ic: bool = False
     run_performance_attribution: bool = False
@@ -124,7 +126,7 @@ class FactorEvaluationFacade:
             forward_return_provider=forward_returns,
         )
         config = EvaluationConfig(
-            asset_class=options.asset_class,
+            asset_class=options.asset_class or forward_returns.asset_class,
             adj=options.adj,
             holding_period=options.holding_period,
             cost_bps=options.cost_bps,
@@ -161,13 +163,13 @@ class FactorEvaluationFacade:
         *,
         options: EvaluationOptions = _DEFAULT_OPTIONS,
         rolling_ir_window: int = DEFAULT_ROLLING_IR_WINDOW,
+        saved_diagnostics: bool = False,
     ) -> FactorEvaluationSeries:
         """
-        评估单个因子并返回逐日序列（IC/滚动 IR/分位净值/多空净值/月度 IC）.
+        Compute per-date research diagnostics from pinned materialized inputs.
 
-        与 :meth:`evaluate` 相同的输入装配（derived artifact + 前向收益），
-        但保留评估器内部已计算、聚合报告丢弃的逐日序列。前向收益使用
-        look-ahead 数据，生产环境 fail closed（与 ForwardReturnService 同门）。
+        Saved diagnostics use separate gross H-session observations. The legacy
+        read-time path retains its historical series and offline access guard.
         """
         resolved_version = self._resolve_version(factor_id, version)
 
@@ -175,13 +177,14 @@ class FactorEvaluationFacade:
             factor_id,
             resolved_version,
             options=options,
+            saved_diagnostics=saved_diagnostics,
         )
 
         evaluator = FactorEvaluator(
             forward_return_provider=forward_returns,
         )
         config = EvaluationConfig(
-            asset_class=options.asset_class,
+            asset_class=options.asset_class or forward_returns.asset_class,
             adj=options.adj,
             holding_period=options.holding_period,
             cost_bps=options.cost_bps,
@@ -196,7 +199,38 @@ class FactorEvaluationFacade:
                 start=options.start,
                 end=options.end,
                 rolling_ir_window=rolling_ir_window,
+                gross_only=saved_diagnostics,
             )
+            quantiles = series.quantile_returns
+            if quantiles is not None and not quantiles.is_empty():
+                sample, instruments = forward_returns.sample(
+                    *series.period, series.holding_period
+                )
+                endpoints = quantiles.select("trade_date").join(
+                    forward_returns.label_sessions(series.holding_period),
+                    on="trade_date",
+                    how="left",
+                    maintain_order="left",
+                    validate="1:1",
+                )
+                series = replace(
+                    series,
+                    sample=sample,
+                    gross_forward_returns=GrossForwardReturns(
+                        label_end_dates=tuple(
+                            date.fromisoformat(str(day))
+                            for day in endpoints["exit_date"]
+                        ),
+                        quantiles=tuple(
+                            QuantileForwardReturns(
+                                quantile=i, returns=tuple(quantiles[f"q_{i}"].to_list())
+                            )
+                            for i in range(1, series.n_quantiles + 1)
+                        ),
+                        spread=tuple(quantiles["spread"].to_list()),
+                        instruments=instruments,
+                    ),
+                )
             self._canonical.assert_usable(identity.data_version_id)
         return replace(
             series,
@@ -239,6 +273,7 @@ class FactorEvaluationFacade:
         resolved_version: int,
         *,
         options: EvaluationOptions,
+        saved_diagnostics: bool = False,
     ) -> tuple[pl.DataFrame, ForwardReturnService, FactorEvaluationInput]:
         """Pin the actual run, align availability, and bind its label publication."""
         try:
@@ -268,6 +303,7 @@ class FactorEvaluationFacade:
                 canonical=self._canonical,
                 publication=bound,
                 factor_frame=published.frame,
+                saved_diagnostics=saved_diagnostics,
             )
             factor_df = forward_returns.factor_frame
             if options.start is not None:

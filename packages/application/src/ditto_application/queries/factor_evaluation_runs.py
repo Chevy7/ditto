@@ -8,6 +8,7 @@ from datetime import date, datetime
 from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.run_records import FactorEvaluationRunRecord
+from ditto_features.evaluation.sample import FactorEvaluationSample, GrossForwardReturns
 from ditto_features.storage.sqlite.evaluation_run_store import (
     SQLiteFactorEvaluationRunStore,
 )
@@ -50,6 +51,7 @@ class FactorEvaluationRunSummaryView:
     label_definition: str
     n_dates: int
     created_at: datetime
+    sample: FactorEvaluationSample | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +91,7 @@ class FactorEvaluationRunSeriesView:
     quantile_nav: tuple[QuantileNavView, ...]
     ls_nav: tuple[float | None, ...]
     monthly_ic: tuple[MonthlyIcView, ...]
+    gross_forward_returns: GrossForwardReturns | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +138,7 @@ def to_factor_evaluation_run_summary(
         label_definition=record.label_definition,
         n_dates=record.n_dates,
         created_at=record.created_at,
+        sample=record.sample,
     )
 
 
@@ -171,6 +175,7 @@ def to_factor_evaluation_run_detail(
                 for column in record.quantile_nav
             ),
             ls_nav=record.ls_nav,
+            gross_forward_returns=record.gross_forward_returns,
             monthly_ic=tuple(
                 MonthlyIcView(
                     year=cell.year,

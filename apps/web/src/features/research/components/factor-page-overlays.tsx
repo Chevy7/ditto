@@ -27,17 +27,23 @@ export function FactorPageOverlays({ factorId, open, onClose, scope }: FactorPag
 	return (
 		<>
 			<Sheet open={handoff !== null} onOpenChange={(isOpen) => !isOpen && onClose()}>
-				<SheetContent side="right" aria-label={isBacktest ? "加入回测" : "加入实验"} className="p-0">
+				<SheetContent side="right" aria-label={isBacktest ? "前往策略回测" : "加入实验"} className="p-0">
 					<SheetHeader className="border-b border-(--color-border-subtle) px-5 py-4 pr-14">
-						<SheetTitle>{isBacktest ? "加入回测" : "加入实验"}</SheetTitle>
-						<SheetDescription>携带因子标识前往目标工作区，由目标流程绑定数据范围并确认创建。</SheetDescription>
+						<SheetTitle>{isBacktest ? "前往策略回测" : "加入实验"}</SheetTitle>
+						<SheetDescription>
+							{isBacktest
+								? "在策略回测工作区选择策略版本、数据版本和区间。成交、费用与净值以该次回测为准。"
+								: "在实验工作区配置研究范围并确认创建。"}
+						</SheetDescription>
 					</SheetHeader>
 					<div className="flex flex-1 flex-col gap-4 p-5 text-sm text-(--color-foreground-secondary)">
 						<div className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-2) p-4">
 							<p className="text-xs text-(--color-foreground-tertiary)">候选因子</p>
 							<p className="mt-1 font-data text-(--color-foreground)">{factorId}</p>
 						</div>
-						<p>{isBacktest ? "尚未创建回测，也未绑定组合或时间窗口。" : "尚未创建实验，也未写入研究状态。"}</p>
+						<p>
+							{isBacktest ? "此入口打开回测列表，策略和数据由你在新建回测时确认。" : "尚未创建实验，也未写入研究状态。"}
+						</p>
 						<Button asChild className="mt-auto w-full">
 							<Link to={isBacktest ? "/research/backtests" : "/research/experiments/new"}>
 								{isBacktest ? "前往回测列表" : "进入实验配置"}

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -19,6 +19,11 @@ from ditto_application.processes.research.create_factor_evaluation_run import (
 from ditto_application.queries.evaluation import FactorEvaluationFacade
 from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_features.evaluation.input_identity import FactorEvaluationInput
+from ditto_features.evaluation.sample import (
+    FactorEvaluationSample,
+    GrossForwardReturns,
+    QuantileForwardReturns,
+)
 from ditto_features.evaluation.series import FactorEvaluationSeries
 from ditto_features.storage.sqlite.evaluation_run_store import (
     SQLiteFactorEvaluationRunStore,
@@ -38,6 +43,30 @@ def _series(n_dates: int = 3) -> FactorEvaluationSeries:
     dates = [f"2026-01-0{index + 1}" for index in range(n_dates)]
     return FactorEvaluationSeries(
         input_identity=FactorEvaluationInput("1" * 64, "factor-run", "2" * 64, ()),
+        sample=FactorEvaluationSample(
+            asset_class="etf",
+            scope_key="equities",
+            source="test",
+            source_observations=("test",),
+            knowledge_cutoff=datetime(2026, 1, 31, tzinfo=UTC),
+            sample_hash="3" * 64,
+            instrument_count=2,
+            candidate_count=6,
+            valid_value_count=6,
+            labeled_count=6,
+            null_value_count=0,
+            nonfinite_value_count=0,
+            unaligned_count=0,
+        ),
+        gross_forward_returns=GrossForwardReturns(
+            label_end_dates=tuple(date(2026, 1, 8 + index) for index in range(n_dates)),
+            quantiles=(
+                QuantileForwardReturns(quantile=1, returns=(0.1,) * n_dates),
+                QuantileForwardReturns(quantile=2, returns=(0.3,) * n_dates),
+            ),
+            spread=(0.2,) * n_dates,
+            instruments=("A", "B"),
+        ),
         factor_id="fx-momentum-20",
         factor_version=1,
         period=("2026-01-01", f"2026-01-0{n_dates}"),
@@ -226,10 +255,12 @@ def test_short_ls_nav_axis_fails_as_window_empty(
 
 def test_incomplete_sample_identity_fails_closed(
     process: CreateFactorEvaluationRun,
+    facade: MagicMock,
     store: SQLiteFactorEvaluationRunStore,
 ) -> None:
+    facade.evaluate_series.return_value = replace(_series(), sample=None)
     with pytest.raises(AppCommandError) as excinfo:
-        process.create(_request(dataset_id=""))
+        process.create(_request())
     assert excinfo.value.details["code"] == "EVALUATION_IDENTITY_INVALID"
     assert store.list_for_factor("fx-momentum-20") == ()
 

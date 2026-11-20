@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import cast
 
 import orjson
@@ -23,6 +23,7 @@ from ditto_features.evaluation.r3_diagnostics_identity import (
     R3FactorDiagnosticsProvenance,
 )
 from ditto_features.evaluation.report import ICSummary
+from ditto_features.evaluation.sample import FactorEvaluationSample, GrossForwardReturns
 from ditto_features.evaluation.series import FactorEvaluationSeries
 
 __all__ = [
@@ -44,7 +45,12 @@ return definition). Bumping this string is a label-semantics change and
 therefore a comparability break against older runs.
 """
 
-_SCHEMA_VERSION = 2
+FACTOR_EVALUATION_LABEL_DEFINITION_V3 = (
+    "factor-evaluation.label.available_cross_section.close_to_close.v3"
+)
+
+_LEGACY_SCHEMA_VERSION = 2
+_DIAGNOSTIC_SCHEMA_VERSION = 3
 _RUN_ID_PREFIX = "factor-evaluation:sha256:"
 _MONTHS_PER_YEAR = 12
 
@@ -145,13 +151,15 @@ class FactorEvaluationRunRecord:
     monthly_ic: tuple[MonthlyIcObservation, ...]
     ic_summary: ICSummary
     created_at: datetime
-    schema_version: int = field(default=_SCHEMA_VERSION)
+    schema_version: int = field(default=_LEGACY_SCHEMA_VERSION)
+    sample: FactorEvaluationSample | None = None
+    gross_forward_returns: GrossForwardReturns | None = None
 
     def __post_init__(self) -> None:
         """Fail closed on partial identity or inconsistent series shapes."""
-        if (
-            type(self.schema_version) is not int
-            or self.schema_version != _SCHEMA_VERSION
+        if type(self.schema_version) is not int or self.schema_version not in (
+            _LEGACY_SCHEMA_VERSION,
+            _DIAGNOSTIC_SCHEMA_VERSION,
         ):
             raise ValueError("unsupported factor evaluation run schema_version")
         if type(self.provenance) is not R3FactorDiagnosticsProvenance:
@@ -168,9 +176,15 @@ class FactorEvaluationRunRecord:
         _bounded_int(self.rolling_ir_window, field_name="rolling_ir_window", minimum=2)
         if type(self.input_identity) is not FactorEvaluationInput:
             raise ValueError("factor evaluation requires actual input identity")
-        if self.label_definition != FACTOR_EVALUATION_LABEL_DEFINITION_V2:
+        expected_label = (
+            FACTOR_EVALUATION_LABEL_DEFINITION_V3
+            if self.schema_version == _DIAGNOSTIC_SCHEMA_VERSION
+            else FACTOR_EVALUATION_LABEL_DEFINITION_V2
+        )
+        if self.label_definition != expected_label:
             raise ValueError("unsupported factor evaluation label definition")
         self._validate_series_shapes()
+        self._validate_diagnostics()
         if type(self.ic_summary) is not ICSummary:
             raise ValueError("ic_summary must be an ICSummary")
         monthly = self.monthly_ic
@@ -204,6 +218,31 @@ class FactorEvaluationRunRecord:
                 ),
             )
         self._validate_quantile_paths(axis_length)
+
+    def _validate_diagnostics(self) -> None:
+        sample, gross = self.sample, self.gross_forward_returns
+        if self.schema_version == _LEGACY_SCHEMA_VERSION:
+            if sample is not None or gross is not None:
+                raise ValueError("legacy factor evaluation cannot contain diagnostics")
+            return
+        if sample is None or gross is None or sample.asset_class != self.asset_class:
+            raise ValueError(
+                "factor evaluation diagnostics require actual sample evidence"
+            )
+        axis_length = len(self.dates)
+        if (
+            len(gross.label_end_dates) != axis_length
+            or len(gross.spread) != axis_length
+            or len(gross.instruments) != sample.instrument_count
+            or tuple(column.quantile for column in gross.quantiles)
+            != tuple(range(1, self.n_quantiles + 1))
+            or any(len(column.returns) != axis_length for column in gross.quantiles)
+            or any(
+                end <= date.fromisoformat(start)
+                for start, end in zip(self.dates, gross.label_end_dates, strict=True)
+            )
+        ):
+            raise ValueError("factor evaluation diagnostics axes are inconsistent")
 
     def _validate_quantile_paths(self, axis_length: int) -> None:
         """Require complete, unique, ordered quantile NAV paths."""
@@ -266,6 +305,7 @@ class FactorEvaluationRunRecord:
             )
             for row in series.monthly_ic.to_dicts()
         )
+        diagnostic = series.sample is not None
         return cls(
             provenance=provenance,
             input_identity=series.input_identity,
@@ -274,7 +314,11 @@ class FactorEvaluationRunRecord:
             holding_period=series.holding_period,
             n_quantiles=series.n_quantiles,
             rolling_ir_window=rolling_ir_window,
-            label_definition=FACTOR_EVALUATION_LABEL_DEFINITION_V2,
+            label_definition=(
+                FACTOR_EVALUATION_LABEL_DEFINITION_V3
+                if diagnostic
+                else FACTOR_EVALUATION_LABEL_DEFINITION_V2
+            ),
             n_dates=series.n_dates,
             dates=dates,
             ic=tuple(
@@ -293,6 +337,11 @@ class FactorEvaluationRunRecord:
             monthly_ic=monthly,
             ic_summary=ic_summary_value,
             created_at=created_at,
+            schema_version=_DIAGNOSTIC_SCHEMA_VERSION
+            if diagnostic
+            else _LEGACY_SCHEMA_VERSION,
+            sample=series.sample,
+            gross_forward_returns=series.gross_forward_returns,
         )
 
     @property
@@ -317,6 +366,11 @@ class FactorEvaluationRunRecord:
         """
         return {
             "schema_version": self.schema_version,
+            **(
+                {"sample": self.sample.model_dump(mode="json")}
+                if self.sample is not None
+                else {}
+            ),
             "input_identity": asdict(self.input_identity),
             "provenance": self.provenance.canonical_payload(),
             "return_definition": {
@@ -334,6 +388,15 @@ class FactorEvaluationRunRecord:
         """Return the complete stored payload (identity + series + summary)."""
         return {
             **self.identity_payload,
+            **(
+                {
+                    "gross_forward_returns": self.gross_forward_returns.model_dump(
+                        mode="json"
+                    )
+                }
+                if self.gross_forward_returns is not None
+                else {}
+            ),
             "created_at": _timestamp(self.created_at),
             "n_dates": self.n_dates,
             "dates": list(self.dates),
@@ -446,6 +509,14 @@ class FactorEvaluationRunRecord:
                 ),
                 created_at=datetime.fromisoformat(str(data["created_at"])),
                 schema_version=int(cast("int", data["schema_version"])),
+                sample=FactorEvaluationSample.model_validate(data["sample"])
+                if "sample" in data
+                else None,
+                gross_forward_returns=GrossForwardReturns.model_validate(
+                    data["gross_forward_returns"]
+                )
+                if "gross_forward_returns" in data
+                else None,
             )
         # IndexError：畸形短序列（如 evaluation_period 长度 <2 的下标访问）
         # 同属不可解码载荷，不得以裸 IndexError 逃逸破坏 fail-closed 契约。

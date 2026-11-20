@@ -334,3 +334,49 @@ def test_http_unknown_run_and_cross_factor_read_are_not_found(
         f"/api/v1/research/factors/{EMPTY_FACTOR_ID}/evaluation-runs/{run_id}"
     )
     assert cross.status_code == 404
+
+
+def test_http_saved_diagnostics_are_gross_and_bound_to_the_actual_sample(
+    web: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    path = f"/api/v1/research/factors/{FACTOR_ID}/evaluation-runs"
+    end = _TRADING_DAYS[5].isoformat()
+    results = []
+    for index, cost in enumerate((0, 100)):
+        response = web.post(
+            path,
+            json=_body(end_date=end, universe=f"manual pool {index}", cost_bps=cost),
+            headers={"Idempotency-Key": f"diagnostics-{index}"},
+        )
+        assert response.status_code == 201, response.text
+        run_id = response.json()["data"]["run_id"]
+        saved = web.get(f"{path}/{run_id}")
+        assert saved.status_code == 200, saved.text
+        results.append(saved.json()["data"])
+    plain, annotated = results
+    assert plain["sample"] == annotated["sample"]
+    assert plain["sample"]["scope_key"] == "equities"
+    assert plain["sample"]["knowledge_cutoff"].startswith("2027-01-01")
+    assert plain["sample"]["candidate_count"] == 30
+    assert plain["sample"]["valid_value_count"] == 30
+    assert plain["sample"]["labeled_count"] == 30
+    assert plain["period_end"] == end
+
+    series = plain["series"]
+    assert (
+        series["gross_forward_returns"] == annotated["series"]["gross_forward_returns"]
+    )
+    gross = series["gross_forward_returns"]
+    assert series["dates"] == [day.isoformat() for day in _TRADING_DAYS[1:6]]
+    assert gross["label_end_dates"] == [day.isoformat() for day in _TRADING_DAYS[6:11]]
+    assert series["ls_nav"] == [None] * 5
+    q5_closes = _close_path(5)
+    assert gross["quantiles"][-1]["returns"] == pytest.approx(
+        [q5_closes[i + 5] / q5_closes[i] - 1 for i in range(1, 6)]
+    )
+    assert gross["spread"][0] == pytest.approx(
+        (q5_closes[6] / q5_closes[1])
+        - (_close_path(0)[6] / _close_path(0)[1]) / 2
+        - (_close_path(1)[6] / _close_path(1)[1]) / 2
+    )

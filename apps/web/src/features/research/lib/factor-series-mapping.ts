@@ -49,27 +49,29 @@ export function icSeries(response: FactorEvaluationSeries): CockpitSeriesSpec[] 
 	];
 }
 
-/** Q1–QN 分位净值 + 多空 spread（同一净值尺度）。 */
+/** New runs keep H-day observations. Historical runs keep their saved values. */
 export function quantileSeries(response: FactorEvaluationSeries): CockpitSeriesSpec[] {
-	const dates = response.dates;
-	const quantiles: CockpitSeriesSpec[] = response.quantile_nav.map((column, index) => ({
-		id: `q_${column.quantile}`,
-		label: `Q${column.quantile}`,
-		bars: toBars(dates, column.nav),
-		color: `var(--chart-quantile-${column.quantile})`,
-		lineWidth: column.quantile === 1 || column.quantile === response.n_quantiles ? 2 : 1,
-		format: (value) => value.toFixed(3),
-		...(index === 0 ? {} : {}),
-	}));
+	const { dates, gross_forward_returns: gross } = response;
+	const columns = gross?.quantiles ?? response.quantile_nav.map(({ quantile, nav }) => ({ quantile, returns: nav }));
+	const format = (value: number) => (gross ? `${(value * 100).toFixed(3)}%` : value.toFixed(3));
 	return [
-		...quantiles,
+		...columns.map(
+			({ quantile, returns }): CockpitSeriesSpec => ({
+				id: `q_${quantile}`,
+				label: `Q${quantile}`,
+				bars: toBars(dates, returns),
+				color: `var(--chart-quantile-${quantile})`,
+				lineWidth: quantile === 1 || quantile === response.n_quantiles ? 2 : 1,
+				format,
+			}),
+		),
 		{
 			id: "ls_spread",
-			label: "多空 spread",
-			bars: toBars(dates, response.ls_nav),
+			label: gross ? `分位差 Q${response.n_quantiles} − Q1` : "历史多空复利序列",
+			bars: toBars(dates, gross?.spread ?? response.ls_nav),
 			color: "var(--chart-ls-spread)",
 			lineWidth: 2,
-			format: (value) => value.toFixed(3),
+			format,
 		},
 	];
 }

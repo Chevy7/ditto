@@ -96,11 +96,8 @@ def _build_minimal_dq_summary(
     else:
         null_value_count = int(frame.select(pl.col("value").is_null().sum()).item())
         nan_value_count = _count_nan_values(frame)
-        computable_value_count = _count_computable_values(
-            frame=frame,
-            null_value_count=null_value_count,
-            nan_value_count=nan_value_count,
-        )
+        finite = frame.filter(pl.col("value").cast(pl.Float64).is_finite())
+        computable_value_count = finite.height
         if computable_value_count <= 0:
             failed_checks.append("value_has_computable_rows")
         if nan_value_count > 0:
@@ -108,11 +105,11 @@ def _build_minimal_dq_summary(
 
         # Enhanced DQ statistics (PUB-PB-1)
         coverage_rate = computable_value_count / row_count if row_count > 0 else 0.0
-        value_stats = _compute_value_statistics(frame)
+        value_stats = _compute_value_statistics(finite)
         value_mean = value_stats["mean"]
         value_std = value_stats["std"]
         value_skewness = value_stats["skewness"]
-        value_jump_rate = _compute_value_jump_rate(frame)
+        value_jump_rate = _compute_value_jump_rate(finite)
         max_consecutive_nulls = _compute_max_consecutive_nulls(
             frame,
             spec.effective_time_keys,
@@ -178,22 +175,9 @@ def _count_nan_values(frame: pl.DataFrame) -> int:
     return int(frame.select(pl.col("value").is_nan().sum()).item())
 
 
-def _count_computable_values(
-    *,
-    frame: pl.DataFrame,
-    null_value_count: int,
-    nan_value_count: int,
-) -> int:
-    if "value" not in frame.columns:
-        return 0
-    return frame.height - null_value_count - nan_value_count
-
-
 def _compute_value_statistics(frame: pl.DataFrame) -> dict[str, float]:
-    """Compute mean, std, and skewness of non-null, non-NaN values."""
-    clean = frame.select(
-        pl.col("value").drop_nulls().drop_nans().alias("v"),
-    )
+    """Compute mean, std, and skewness of finite values."""
+    clean = frame.select(pl.col("value").cast(pl.Float64).alias("v"))
     if clean.is_empty():
         return {"mean": 0.0, "std": 0.0, "skewness": 0.0}
 
@@ -230,9 +214,7 @@ def _compute_value_jump_rate(frame: pl.DataFrame) -> float:
     if not time_keys or not entity_keys:
         return 0.0
 
-    computable = frame.filter(
-        pl.col("value").is_not_null() & pl.col("value").is_not_nan(),
-    ).sort(entity_keys + time_keys)
+    computable = frame.sort(entity_keys + time_keys)
 
     _MIN_PCT_CHANGE_OBS = 2
     if computable.height < _MIN_PCT_CHANGE_OBS:
@@ -245,7 +227,9 @@ def _compute_value_jump_rate(frame: pl.DataFrame) -> float:
     if pct_changes.is_empty():
         return 0.0
 
-    all_pct = pct_changes.select(pl.col("pct").explode())
+    all_pct = pct_changes.select(pl.col("pct").explode()).filter(
+        pl.col("pct").is_finite()
+    )
     if all_pct.is_empty():
         return 0.0
 

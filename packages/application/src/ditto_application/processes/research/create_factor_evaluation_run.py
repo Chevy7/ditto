@@ -36,7 +36,7 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class CreateFactorEvaluationRunRequest:
-    """Exact user request: sample/label/time identity plus evaluation options."""
+    """Evaluation options plus optional annotations for the saved run."""
 
     factor_id: str
     version: int | None = None
@@ -45,7 +45,7 @@ class CreateFactorEvaluationRunRequest:
     holding_period: int = 5
     n_quantiles: int = 5
     rolling_ir_window: int = 20
-    asset_class: str = "etf"
+    asset_class: str | None = None
     adj: str = "none"
     dataset_id: str = ""
     catalog_snapshot_id: str = ""
@@ -97,12 +97,9 @@ class CreateFactorEvaluationRun:
                 n_quantiles=request.n_quantiles,
                 asset_class=request.asset_class,
                 adj=request.adj,
-                dataset_id=request.dataset_id,
-                catalog_snapshot_id=request.catalog_snapshot_id,
-                universe=request.universe,
-                cost_bps=request.cost_bps,
             ),
             rolling_ir_window=request.rolling_ir_window,
+            saved_diagnostics=True,
         )
         if series.n_dates < 1:
             raise AppCommandError(
@@ -117,19 +114,26 @@ class CreateFactorEvaluationRun:
             )
         _require_aligned_series_axes(series, factor_id=factor_id, request=request)
         try:
+            sample = series.sample
+            if sample is None or series.input_identity is None:
+                raise ValueError(
+                    "saved factor diagnostics require actual sample evidence"
+                )
+            asset_class = sample.asset_class
             provenance = R3FactorDiagnosticsProvenance(
                 factor_id=factor_id,
                 factor_version=series.factor_version,
                 evaluation_period=series.period,
-                dataset_id=request.dataset_id,
-                catalog_snapshot_id=request.catalog_snapshot_id,
-                universe=request.universe,
+                dataset_id=request.dataset_id or f"{asset_class}_daily",
+                catalog_snapshot_id=request.catalog_snapshot_id
+                or series.input_identity.data_version_id,
+                universe=request.universe or sample.scope_key,
                 cost_bps=request.cost_bps,
             )
             record = FactorEvaluationRunRecord.from_series(
                 series,
                 provenance=provenance,
-                asset_class=request.asset_class,
+                asset_class=asset_class,
                 adj=request.adj,
                 rolling_ir_window=request.rolling_ir_window,
                 ic_summary_value=ic_summary(series.ic),
