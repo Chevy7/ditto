@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import date
+from collections.abc import Callable
+from datetime import UTC, date, datetime
 from hashlib import sha256
+from time import perf_counter
 from typing import NamedTuple
+from uuid import uuid4
 
 import orjson
 import polars as pl
@@ -335,24 +338,65 @@ class IngestionCoordinator:
         trade_date: str,
         force: bool = False,
     ) -> IngestionResult:
-        """摄取单个交易日数据。"""
-        logger.info(
-            "开始摄取数据",
-            event="ingestion_start",
-            dataset=dataset,
-            trade_date=trade_date,
-            force=force,
+        """Ingest one date and retain a separate measurement for every try."""
+        return self._observe_attempt(
+            dataset,
+            trade_date,
+            trade_date,
+            lambda: self._ingest_date(dataset, trade_date, force),
         )
 
+    def _observe_attempt(
+        self, dataset: str, start: str, end: str, run: Callable[[], IngestionResult]
+    ) -> IngestionResult:
+        started_at = datetime.now(UTC).isoformat()
+        clock = perf_counter()
+        with logger.contextualize(
+            ingestion_attempt_id=uuid4().hex,
+            dataset=dataset,
+            trade_date=start,
+            request_start=start,
+            request_end=end,
+            source=self._source_name,
+        ):
+            logger.info(
+                "Ingestion attempt started",
+                event="ingestion_start",
+                started_at=started_at,
+            )
+            try:
+                result = run()
+            except Exception:
+                logger.info(
+                    "Ingestion attempt ended",
+                    event="ingestion_attempt_end",
+                    started_at=started_at,
+                    ended_at=datetime.now(UTC).isoformat(),
+                    duration_seconds=perf_counter() - clock,
+                    outcome="error",
+                )
+                raise
+            logger.info(
+                "Ingestion attempt ended",
+                event="ingestion_attempt_end",
+                started_at=started_at,
+                ended_at=datetime.now(UTC).isoformat(),
+                duration_seconds=perf_counter() - clock,
+                outcome=result.status,
+                row_count=result.row_count,
+            )
+            return result
+
+    def _ingest_date(
+        self, dataset: str, trade_date: str, force: bool
+    ) -> IngestionResult:
         dataset_enum = _validate_dataset(dataset)
         ensure_source_supported(dataset_enum, self._source_name)
 
         if skip_result := self._check_should_skip(dataset, trade_date, force):
             return skip_result
-
         if not self._is_trading_day_for_dataset(dataset, trade_date):
             return self._create_skipped_result(dataset, trade_date, "非交易日, 跳过")
-
         return self._fetch_and_ingest(dataset, trade_date, force)
 
     def _check_should_skip(
@@ -586,7 +630,6 @@ class IngestionCoordinator:
             results.append(result)
         return results
 
-    @source_observation_scope()
     def ingest_chunk(
         self,
         dataset: str,
@@ -598,6 +641,31 @@ class IngestionCoordinator:
         force: bool = False,
     ) -> IngestionResult:
         """Fetch a planned same-year chunk and persist it as one durable payload."""
+        return self._observe_attempt(
+            dataset,
+            request_start,
+            request_end,
+            lambda: self._ingest_chunk(
+                dataset,
+                chunk_id=chunk_id,
+                request_start=request_start,
+                request_end=request_end,
+                partition_dates=partition_dates,
+                force=force,
+            ),
+        )
+
+    @source_observation_scope()
+    def _ingest_chunk(
+        self,
+        dataset: str,
+        *,
+        chunk_id: str,
+        request_start: str,
+        request_end: str,
+        partition_dates: tuple[str, ...],
+        force: bool = False,
+    ) -> IngestionResult:
         dataset_enum = _validate_dataset(dataset)
         ensure_source_supported(dataset_enum, self._source_name)
         if not partition_dates:
@@ -832,22 +900,11 @@ class IngestionCoordinator:
         force: bool = False,
     ) -> IngestionResult:
         """按标的 + 日期范围摄取数据。委托至 instrument_ingestion 模块。"""
-        return _ingest_by_instrument_impl(
+        return self._observe_attempt(
             dataset,
-            params,
-            force,
-            ctx=InstrumentIngestContext(
-                fetchers=self._fetchers,
-                metadata_service=self._metadata_service,
-                source_name=self._source_name,
-                result_handler=self._result_handler,
-                data_writer=self._data_writer,
-                catalog_writer=self._catalog_writer,
-                quality_checker=self._quality_checker,
-                evidence_committer=self._evidence_committer,
-                provider_payload_writer=self._provider_payload_writer,
-                fundamental_store=self._fundamental_store,
-            ),
+            params.start_date,
+            params.end_date,
+            lambda: self._ingest_instrument(dataset, params, force),
         )
 
     def ingest_planned_instrument_chunk(
@@ -858,7 +915,22 @@ class IngestionCoordinator:
         params: InstrumentIngestParams,
         force: bool = False,
     ) -> IngestionResult:
-        """Ingest one instrument range and commit the planner checkpoint identity."""
+        """Ingest one instrument range and commit its planner checkpoint."""
+        return self._observe_attempt(
+            dataset,
+            params.start_date,
+            params.end_date,
+            lambda: self._ingest_instrument(dataset, params, force, chunk_id=chunk_id),
+        )
+
+    def _ingest_instrument(
+        self,
+        dataset: str,
+        params: InstrumentIngestParams,
+        force: bool,
+        *,
+        chunk_id: str | None = None,
+    ) -> IngestionResult:
         return _ingest_by_instrument_impl(
             dataset,
             params,

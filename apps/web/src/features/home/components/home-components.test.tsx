@@ -11,6 +11,7 @@ import { homeHandlers } from "@/mocks/handlers/home";
 import { portfolioHandlers } from "@/mocks/handlers/portfolio";
 import { server } from "@/mocks/server";
 import { BannerSection } from "./banner-section";
+import { CloseDataHealth } from "./close-data-health";
 import { DataHealthSection } from "./data-health-section";
 import { GlobalAlertsSection } from "./global-alerts-section";
 import { HomePage } from "./home-page";
@@ -55,6 +56,55 @@ function createWrapper() {
 
 beforeEach(() => {
 	server.use(...homeHandlers, ...portfolioHandlers);
+});
+
+it.each([
+	["late registration", "2026-11-19T16:01:02.003Z", "20261120-000102.003 · 数据截至 2026-11-19 · 01234567"],
+	["missing registration time", null, "数据截至 2026-11-19 · 01234567"],
+	["same-day correction", null, "数据截至 2026-11-19 · 01234567"],
+])("labels the exact available release for %s", async (scenario, publishedAt, label) => {
+	const version = "0123456789abcdef".repeat(4);
+	const archivedId = "a".repeat(64);
+	const corrected = scenario === "same-day correction";
+	server.use(
+		http.get("/api/v1/ingestion/close-readiness", () =>
+			HttpResponse.json({
+				data: {
+					trade_date: corrected ? "2026-11-19" : "2026-11-20",
+					checked_at: "2026-11-20T08:00:00Z",
+					calendar_status: "open",
+					datasets: [],
+					publication: corrected
+						? {
+								status: "blocked",
+								data_version_id: archivedId,
+								reason: "VERSION_UNAVAILABLE",
+								published_at: "2026-11-19T14:00:00Z",
+							}
+						: null,
+					last_available_release: {
+						data_version_id: version,
+						through: "2026-11-19",
+						published_at: publishedAt,
+					},
+					deadlines: [],
+					mail: [],
+				},
+			}),
+		),
+	);
+	const user = userEvent.setup();
+	render(<CloseDataHealth />, { wrapper: createWrapper() });
+	await user.click(screen.getByText("查看详情"));
+	await user.click(await screen.findByRole("button", { name: label }));
+	expect(screen.getByText(version)).toBeInTheDocument();
+	await user.click(screen.getByRole("button", { name: "复制完整标识" }));
+	expect(await navigator.clipboard.readText()).toBe(version);
+	if (corrected) {
+		expect(screen.getByText("该日运行记录")).toBeInTheDocument();
+		expect(screen.getByText(/已登记的规范版本不可用/)).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "20261119-220000.000 · 业务日 2026-11-19 · aaaaaaaa" })).toBeInTheDocument();
+	}
 });
 
 describe("PulseSection", () => {

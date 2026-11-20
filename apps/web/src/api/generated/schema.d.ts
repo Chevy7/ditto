@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: db963e005bf8ffdbf8823690fa911e40c4fc603ddad47297f2103ddc7ac5aba3
+ * Schema SHA-256: d985fe0e985cee5dff828f31f4f0d1155b5adeed6d39ea26cd5de5c7fcb5f86b
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -1535,6 +1535,28 @@ export interface paths {
          *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
          */
         get: operations["ingestion_get_catalog_source_health_summary_report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ingestion/close-readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Close Readiness
+         * @description Show retained close evidence for the selected trading session.
+         *
+         *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
+         */
+        get: operations["ingestion_get_close_readiness"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4897,6 +4919,18 @@ export interface components {
         APIResponse_CatalogSourceHealthSummaryReportResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["CatalogSourceHealthSummaryReportResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[CloseReadinessResponse] */
+        APIResponse_CloseReadinessResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["CloseReadinessResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -9176,6 +9210,200 @@ export interface components {
              * @description source=auto 选中来源是否可用于后端编排
              */
             status: string;
+        };
+        /**
+         * CloseDatasetEvidence
+         * @description Target-day source rows and exact completion evidence.
+         */
+        CloseDatasetEvidence: {
+            /** Completed At */
+            completed_at: string | null;
+            /** Dataset */
+            dataset: string;
+            /** Observed At */
+            observed_at: string | null;
+            /** Ready */
+            ready: boolean;
+            /** Reason */
+            reason: string | null;
+            /** Request End */
+            request_end: string | null;
+            /** Request Start */
+            request_start: string | null;
+            /** Snapshot Id */
+            snapshot_id: string | null;
+            /** Valid Rows */
+            valid_rows: number | null;
+        };
+        /**
+         * CloseDeadlineReceipt
+         * @description First observed facts and publication timing for a scheduled check.
+         */
+        CloseDeadlineReceipt: {
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /** Missing */
+            missing: string[];
+            publication: components["schemas"]["ClosePublicationReceipt"];
+            /**
+             * Scheduled At
+             * Format: date-time
+             */
+            scheduled_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "closed" | "ready_by_deadline" | "open_at_check" | "published_after_deadline" | "unknown_at_deadline";
+        };
+        /** @enum {string} */
+        CloseMailEvent: "overdue" | "recovered";
+        /**
+         * CloseMailReceipt
+         * @description One independently deduplicated SMTP handoff.
+         */
+        CloseMailReceipt: {
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            event: components["schemas"]["CloseMailEvent"];
+            /**
+             * Gaps
+             * @default []
+             */
+            gaps: string[];
+            /** Message Id */
+            message_id: string;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_configured" | "failed" | "smtp_accepted" | "pending_confirmation";
+        };
+        /**
+         * CloseMarginEvidence
+         * @description 09:15 and latest margin results for the prior session.
+         */
+        CloseMarginEvidence: {
+            /** Deadline */
+            deadline?: string | null;
+            latest?: components["schemas"]["MarginSessionReceipt"] | null;
+            /** Latest Status */
+            latest_status?: string | null;
+            morning?: components["schemas"]["MarginSessionReceipt"] | null;
+            /**
+             * Morning Observations
+             * @default []
+             */
+            morning_observations: components["schemas"]["MarginSessionReceipt"][];
+            /** Status */
+            status: string;
+            /** Trade Date */
+            trade_date?: string | null;
+        };
+        /**
+         * ClosePublicationReceipt
+         * @description Durable outcome for one trade date, including exact factor input.
+         */
+        ClosePublicationReceipt: {
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /** Completed Factors */
+            completed_factors?: number | null;
+            /** Data Version Id */
+            data_version_id?: string | null;
+            /** Expected Factors */
+            expected_factors?: number | null;
+            /** Factor Seconds */
+            factor_seconds?: number | null;
+            /**
+             * Factor Status
+             * @default waiting
+             * @enum {string}
+             */
+            factor_status: "waiting" | "not_configured" | "complete" | "blocked";
+            /** Factors Checked At */
+            factors_checked_at?: string | null;
+            /** Publication Seconds */
+            publication_seconds?: number | null;
+            /** Published At */
+            published_at?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "waiting" | "blocked" | "published" | "skipped";
+            /**
+             * Trade Date
+             * Format: date
+             */
+            trade_date: string;
+        };
+        /**
+         * CloseReadinessResponse
+         * @description Core data arrival, publication, factors and email for one business date.
+         */
+        CloseReadinessResponse: {
+            /**
+             * Calendar Status
+             * @enum {string}
+             */
+            calendar_status: "open" | "closed" | "missing";
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /** Datasets */
+            datasets: components["schemas"]["CloseDatasetEvidence"][];
+            /** Deadlines */
+            deadlines: components["schemas"]["CloseDeadlineReceipt"][];
+            last_available_release?: components["schemas"]["CloseReleaseReference"] | null;
+            /** Mail */
+            mail: components["schemas"]["CloseMailReceipt"][];
+            margin: components["schemas"]["CloseMarginEvidence"];
+            publication?: components["schemas"]["ClosePublicationReceipt"] | null;
+            /** Purpose */
+            purpose: string;
+            /** Source */
+            source: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "incomplete" | "skipped";
+            /**
+             * Trade Date
+             * Format: date
+             */
+            trade_date: string;
+        };
+        /**
+         * CloseReleaseReference
+         * @description Most recent usable publication as a reference when today is pending.
+         */
+        CloseReleaseReference: {
+            /** Data Version Id */
+            data_version_id: string;
+            /** Published At */
+            published_at?: string | null;
+            /**
+             * Through
+             * Format: date
+             */
+            through: string;
         };
         /**
          * CommodityBar
@@ -14420,6 +14648,28 @@ export interface components {
              * @description 交易日期
              */
             trade_date: string;
+        };
+        /**
+         * MarginSessionReceipt
+         * @description Retained evidence at one margin cutoff.
+         */
+        MarginSessionReceipt: {
+            /**
+             * Completed At
+             * Format: date-time
+             */
+            completed_at: string;
+            /** Exchanges */
+            exchanges: string[];
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /** Rows */
+            rows: number;
+            /** Snapshot Id */
+            snapshot_id: string;
         };
         /** MarketChartBarResponse */
         MarketChartBarResponse: {
@@ -24508,6 +24758,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_CatalogSourceHealthSummaryReportResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingestion_get_close_readiness: {
+        parameters: {
+            query?: {
+                /** @description 目标交易日 (上海) */
+                trade_date?: string | null;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_CloseReadinessResponse_"];
                 };
             };
             /** @description Bad request */

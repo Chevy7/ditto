@@ -107,8 +107,8 @@ def test_completed_source_is_on_time_only_before_deadline(
         evidence_id=snapshot.snapshot_id,
     )
     calendar = MagicMock()
-    calendar.is_trading_day.return_value = True
-    calendar.list_trading_days.return_value = [target, session]
+    calendar.calendar_status.return_value = "open"
+    calendar.previous_session_or_gap.return_value = (date.fromisoformat(target), True)
     coordinator = MagicMock()
     time_machine.move_to(observed, tick=False)
     process = PublishedRefreshProcess(
@@ -133,6 +133,10 @@ def test_completed_source_is_on_time_only_before_deadline(
     )
     assert report["trade_date"] == target
     assert report["on_time"] is not late
+    assert report["latest_ready"] is True
+    assert report["latest_status"] == ("late_complete" if late else "complete")
+    assert report["latest"]["rows"] == 2
+    assert (report["morning"] is None) is late
     if not late:
         lifecycle.plan_partition(
             PartitionCheckpoint(
@@ -148,7 +152,7 @@ def test_completed_source_is_on_time_only_before_deadline(
                 updated_at=observed,
             )
         )
-        assert process._margin_evidence(target, observed, observed)["ready"] is False
+        assert process.margin(scheduled_day=session, finalize=False)["ready"] is True
     client.conn.close()
 
 
@@ -157,8 +161,8 @@ def test_pending_refresh_is_one_attempt_and_final_never_fetches(
     time_machine: TimeMachineFixture,
 ) -> None:
     calendar = MagicMock()
-    calendar.is_trading_day.return_value = True
-    calendar.list_trading_days.return_value = ["2026-11-06", "2026-11-09"]
+    calendar.calendar_status.return_value = "open"
+    calendar.previous_session_or_gap.return_value = (date(2026, 11, 6), True)
     snapshots = MagicMock()
     snapshots.list_snapshots.return_value = ()
     lifecycle = MagicMock()
@@ -189,7 +193,7 @@ def test_pending_refresh_is_one_attempt_and_final_never_fetches(
         process.margin(scheduled_day="2026-11-09", finalize=True)
     assert coordinator.ingest_date.call_count == 1
     assert len(list((tmp_path / "margin").glob("*.json"))) == 2
-    calendar.is_trading_day.return_value = False
+    calendar.calendar_status.return_value = "closed"
     assert (
         process.margin(scheduled_day="2026-11-09", finalize=False)["status"]
         == "not_trading_day"
@@ -203,8 +207,8 @@ def test_evening_tick_attempts_after_morning_deadline(
 ) -> None:
     """票 local-020：晨窗失败后晚间拍（21:55）对上一交易日再补取一次."""
     calendar = MagicMock()
-    calendar.is_trading_day.return_value = True
-    calendar.list_trading_days.return_value = ["2026-11-12", "2026-11-13"]
+    calendar.calendar_status.return_value = "open"
+    calendar.previous_session_or_gap.return_value = (date(2026, 11, 12), True)
     snapshots = MagicMock()
     snapshots.list_snapshots.return_value = ()
     lifecycle = MagicMock()

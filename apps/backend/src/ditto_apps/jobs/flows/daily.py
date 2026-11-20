@@ -17,7 +17,7 @@ Flow 功能：
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import UTC, datetime
 from itertools import chain
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -37,7 +37,10 @@ from ditto_application.processes.ingestion.result_handler import (
 from ditto_platform.foundation import logger
 from prefect import flow, task
 from prefect.futures import PrefectFuture
+from prefect.runtime import flow_run
 
+from ditto_apps.close_events import log_scheduled_outcome
+from ditto_apps.jobs.close_session import close_publication_enabled
 from ditto_apps.jobs.tasks import (
     create_ingest_task_t0,
     create_ingest_task_t1_adj,
@@ -212,7 +215,18 @@ def _daily_ingestion_scope(
 def run_check_trading_day(trade_date: str) -> bool:
     """执行交易日判断业务，供 Prefect task 与同步 CLI 共用。"""
     with create_ingestion_bundle() as bundle:
-        return bundle.metadata_facade.is_trading_day(trade_date)
+        if not close_publication_enabled():
+            return bundle.metadata_facade.is_trading_day(trade_date)
+        calendar = bundle.metadata_facade
+        status = calendar.calendar_status(trade_date)
+        if status == "missing":
+            bundle.coordinator.ingest_date("calendar", trade_date, force=True)
+            status = calendar.calendar_status(trade_date)
+        if status == "missing":
+            raise ValueError(
+                f"close ingestion requires calendar evidence for {trade_date}"
+            )
+        return status == "open"
 
 
 @task(name="check_trading_day")
@@ -443,7 +457,7 @@ def daily_ingestion_flow(
 
     # 如果非交易日，直接返回
     if not is_trading:
-        return _skipped_ingestion_result(trade_date)
+        return _record_skipped_ingestion(trade_date)
 
     scope = _daily_ingestion_scope(required_datasets)
 
@@ -580,8 +594,35 @@ def daily_ingestion_flow(
 
     # 7. 业务 FAIL 不冒充可用：编排状态与业务结果一致传播（#623）。
     #    全部任务已跑完、汇总已构建留痕后才抛出——不牺牲兄弟数据集。
+    return _finish_daily_ingestion(result, trade_date, fail_on_business_failure)
+
+
+def _finish_daily_ingestion(
+    result: dict[str, object], trade_date: str, fail_on_business_failure: bool
+) -> dict[str, object]:
+    _log_ingestion_outcome(result, trade_date)
     _raise_on_business_failure(
-        result,
-        fail_on_business_failure=fail_on_business_failure,
+        result, fail_on_business_failure=fail_on_business_failure
     )
+    return result
+
+
+def _log_ingestion_outcome(result: dict[str, object], trade_date: str) -> None:
+    summary = cast(dict[str, object], result["summary"])
+    log_scheduled_outcome(
+        "Daily ingestion business outcome",
+        event="daily_ingestion_outcome",
+        outcome="closed" if result.get("skipped") is True else "completed",
+        flow_run_id=flow_run.id,
+        trade_date=trade_date,
+        ended_at=datetime.now(UTC).isoformat(),
+        failed_count=summary.get("failed_count"),
+        success_count=summary.get("success_count"),
+        skipped_count=summary.get("skipped_count"),
+    )
+
+
+def _record_skipped_ingestion(trade_date: str) -> dict[str, object]:
+    result = _skipped_ingestion_result(trade_date)
+    _log_ingestion_outcome(result, trade_date)
     return result

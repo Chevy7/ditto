@@ -26,6 +26,7 @@ from ditto_data.sources.base import (
     SourceConfigurationError,
     SourceFetchError,
 )
+from ditto_data.sources.http_evidence import observe_provider_request
 from ditto_data.sources.tushare.utils.http_utils import (
     map_http_error,
     response_to_dataframe,
@@ -324,7 +325,9 @@ class TushareClient:
             }
 
             # 发送 HTTP POST 请求
-            response = self._client.post("/", json=request_body)
+            response = observe_provider_request(
+                "tushare", api_name, lambda: self._client.post("/", json=request_body)
+            )
 
             # 检查 HTTP 状态码 (会针对 4xx/5xx 抛出 HTTPStatusError)
             response.raise_for_status()

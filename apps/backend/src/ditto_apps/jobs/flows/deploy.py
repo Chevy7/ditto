@@ -28,7 +28,10 @@ from ditto_apps.jobs.flows import (
     retry_failed_flow,
 )
 from ditto_apps.jobs.flows.backtest import run_backtest_flow
-from ditto_apps.jobs.flows.history_publication import closed_a_share_history_flow
+from ditto_apps.jobs.flows.history_publication import (
+    close_session_deadline_flow,
+    nightly_close_flow,
+)
 from ditto_apps.jobs.flows.repair import (
     fred_published_refresh_flow,
     margin_published_refresh_flow,
@@ -49,9 +52,6 @@ SCHEDULE_EOD: Schedule = Cron("45 22 * * 1-5", timezone="Asia/Shanghai")
 # #583 实测（issue 评论）：stock_status 支配端点 bak_basic 当日终值 ~21:50 才可用。
 # EOD 编排后续接管摄取时需重新裁决此独立调度去留（#613 切片 6）。
 SCHEDULE_DAILY_INGESTION: Schedule = Cron("55 21 * * 1-5", timezone="Asia/Shanghai")
-
-# 同源主流程开始后留出取数窗口，收盘发布按自己的必需输入补缺。
-SCHEDULE_A_SHARE_HISTORY: Schedule = Cron("10 22 * * 1-5", timezone="Asia/Shanghai")
 
 # T2: 每日 02:00 — 空洞扫描 + 回补（非交易日亦可运行，无副作用）
 SCHEDULE_DAILY_REPAIR: Schedule = Cron("0 2 * * *", timezone="Asia/Shanghai")
@@ -215,11 +215,16 @@ def _get_flow_configs(
         raise ValueError(f"DEPLOY_SCOPE_INVALID: {scope}; expected one of {valid}")
 
     backfill_start, backfill_end = _get_backfill_date_range()
+    publish_close = _parse_boolean_env("DITTO_PUBLISH_A_SHARE_HISTORY", default=False)
     configs: list[FlowDeploymentConfig] = [
         FlowDeploymentConfig(
-            flow=lambda: _get_flow("daily_ingestion_flow"),
-            deployment_name="daily-ingestion-prod",
-            description="每日增量数据摄取流程 (T0 → T1 → T3)",
+            flow=nightly_close_flow if publish_close else daily_ingestion_flow,
+            deployment_name="nightly-close-prod"
+            if publish_close
+            else "daily-ingestion-prod",
+            description="日更 → 规范发布 → 必要时定向修补"
+            if publish_close
+            else "每日增量数据摄取流程 (T0 → T1 → T3)",
             parameters={},
             tags=["production", "daily", "ingestion"],
             schedule=SCHEDULE_DAILY_INGESTION,
@@ -289,17 +294,21 @@ def _get_flow_configs(
             schedule=Cron("30 7 * * *", timezone="Asia/Shanghai"),
         )
     )
-    if _parse_boolean_env("DITTO_PUBLISH_A_SHARE_HISTORY", default=False):
-        configs.append(
-            FlowDeploymentConfig(
-                flow=closed_a_share_history_flow,
-                deployment_name="closed-a-share-history-prod",
-                description="纯 A 股收盘数据采集、规范发布与因子物化",
-                parameters={},
-                tags=["production", "daily", "canonical-publication"],
-                schedule=SCHEDULE_A_SHARE_HISTORY,
+    if publish_close:
+        for label, cron, morning in (
+            ("2245", "45 22 * * 1-5", False),
+            ("0730", "30 7 * * *", True),
+        ):
+            configs.append(
+                FlowDeploymentConfig(
+                    flow=close_session_deadline_flow,
+                    deployment_name=f"close-session-deadline-{label}",
+                    description="收盘产物就绪截止留证",
+                    parameters={"morning": morning},
+                    tags=["production", "canonical-publication"],
+                    schedule=Cron(cron, timezone="Asia/Shanghai"),
+                )
             )
-        )
     if scope == "all":
         configs.insert(
             0,

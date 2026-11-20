@@ -1,11 +1,16 @@
 import { useState } from "react";
 import { shortIdentity } from "@/lib/short-identity";
 
-export function IdentityText({ value }: { readonly value: string }) {
+export function IdentityText({
+	value,
+	label = shortIdentity(value),
+}: {
+	readonly value: string;
+	readonly label?: string;
+}) {
 	const [openValue, setOpenValue] = useState<string>();
 	const [copyStatus, setCopyStatus] = useState("");
 	const revealed = openValue === value;
-	const label = shortIdentity(value);
 	if (label === value) return <>{value}</>;
 
 	return (

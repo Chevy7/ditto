@@ -1,0 +1,511 @@
+"""Shared evidence-driven close publication and deadline adapters."""
+
+import os
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import asdict
+from datetime import UTC, date, datetime, time
+from pathlib import Path
+from time import perf_counter
+from zoneinfo import ZoneInfo
+
+from dishka import Container
+from ditto_application.exceptions import AppError
+from ditto_application.processes.ingestion.historical_members import (
+    FULL_A_SHARE_HISTORY,
+)
+from ditto_platform.foundation import logger
+from ditto_platform.foundation.concurrency.filelock import (
+    FileLockManager,
+    LockAcquisitionError,
+)
+from ditto_platform.foundation.util.io import atomic_bytes_write
+from ditto_platform.services.notification.config import NotificationSettings
+from ditto_platform.services.notification.template import TemplateEngine
+
+from ditto_apps.jobs.close_mail import notify_close_session, read_close_mail
+from ditto_apps.models.close_session import (
+    CloseDatasetEvidence,
+    CloseDeadlineReceipt,
+    CloseMailEvent,
+    CloseMarginEvidence,
+    ClosePublicationReceipt,
+    CloseReadinessResponse,
+    CloseReleaseReference,
+)
+from ditto_apps.registry.container import make_app_container
+from ditto_apps.registry.contexts.canonical_recovery import latest_close_release
+from ditto_apps.registry.contexts.ingestion import (
+    advance_closed_a_share_history,
+    build_eod_readiness_verifier,
+    close_operations_root,
+    read_close_margin,
+    repair_missing_close_inputs,
+    resolve_previous_close,
+)
+from ditto_apps.registry.contexts.materialization import create_materialization_bundle
+
+_SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+class CloseSessionEvidence:
+    """Persist the current outcome and the original cutoff observations."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    @contextmanager
+    def lock(
+        self, day: date, *, lane: str = "publish", timeout: float = 30.0
+    ) -> Iterator[None]:
+        """Serialize repeat wakeups and preserve the first completed receipt."""
+        with FileLockManager(self.root / "locks").acquire(
+            f"{day.isoformat()}-{lane}", timeout=timeout
+        ):
+            yield
+
+    def read(self, day: date) -> ClosePublicationReceipt | None:
+        """Read the most recent outcome for the original business day."""
+        try:
+            return ClosePublicationReceipt.model_validate_json(
+                (self.root / f"{day.isoformat()}.json").read_bytes()
+            )
+        except FileNotFoundError:
+            return None
+
+    def write(self, receipt: ClosePublicationReceipt) -> None:
+        """Atomically replace the current receipt."""
+        atomic_bytes_write(
+            receipt.model_dump_json().encode(),
+            self.root / f"{receipt.trade_date.isoformat()}.json",
+        )
+
+    def open_days(self, through: date) -> tuple[date, ...]:
+        """List unresolved targets through the repair window."""
+        receipts = {
+            receipt.trade_date: receipt
+            for receipt in (
+                ClosePublicationReceipt.model_validate_json(path.read_bytes())
+                for path in self.root.glob("????-??-??.json")
+            )
+        }
+        open_days = {
+            day
+            for day, receipt in receipts.items()
+            if day <= through and close_needs_followup(receipt)
+        }
+        for directory in (self.root / "deadlines").glob("????-??-??"):
+            day = date.fromisoformat(directory.name)
+            if (
+                day <= through
+                and day not in receipts
+                and any(
+                    close_needs_followup(cutoff.publication)
+                    for cutoff in self.read_cutoffs(day)
+                )
+            ):
+                open_days.add(day)
+        return tuple(sorted(open_days))
+
+    def read_cutoffs(self, day: date) -> list[CloseDeadlineReceipt]:
+        """Return the initial outcome of each scheduled checkpoint."""
+        directory = self.root / "deadlines" / day.isoformat()
+        return [
+            CloseDeadlineReceipt.model_validate_json(path.read_bytes())
+            for path in sorted(directory.glob("*.json"))
+        ]
+
+    def record_cutoff(
+        self,
+        report: ClosePublicationReceipt,
+        scheduled: datetime,
+        checked: datetime,
+        missing: tuple[str, ...],
+    ) -> None:
+        """Keep the first recorded observation of a scheduled checkpoint."""
+        filename = f"{scheduled.date().isoformat()}-{scheduled:%H%M}.json"
+        path = self.root / "deadlines" / report.trade_date.isoformat() / filename
+        if path.exists():
+            return
+        status = "open_at_check"
+        if report.status == "skipped":
+            status = "closed"
+        elif not close_needs_followup(report):
+            ready_at = (
+                report.factors_checked_at or report.checked_at
+                if report.factor_status == "complete"
+                else report.checked_at
+            )
+            if ready_at <= scheduled:
+                status = "ready_by_deadline"
+            elif report.published_at is not None and report.published_at > scheduled:
+                status = "published_after_deadline"
+            else:
+                status = "unknown_at_deadline"
+        observation = CloseDeadlineReceipt(
+            scheduled_at=scheduled,
+            checked_at=checked,
+            status=status,
+            publication=report,
+            missing=missing,
+        )
+        atomic_bytes_write(observation.model_dump_json().encode(), path)
+
+
+def close_publication_enabled() -> bool:
+    """The consolidated production entrypoints require explicit deployment opt-in."""
+    return os.getenv("DITTO_PUBLISH_A_SHARE_HISTORY", "").lower() in {"1", "true"}
+
+
+@contextmanager
+def nightly_close_guard(day: date) -> Iterator[bool]:
+    """Keep the overnight fallback from racing the active close chain for one date."""
+    container = make_app_container()
+    try:
+        store = CloseSessionEvidence(close_operations_root(container))
+    finally:
+        container.close()
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(store.lock(day, lane="nightly", timeout=0))
+        except LockAcquisitionError:
+            yield False
+        else:
+            yield True
+
+
+def run_close_session(
+    day: date,
+    *,
+    scheduled_cutoff: datetime | None = None,
+    repair_attempts: int | None = None,
+) -> ClosePublicationReceipt:
+    """Consume completed receipts and run the existing publisher when qualified."""
+    container = make_app_container()
+    try:
+        store = CloseSessionEvidence(close_operations_root(container))
+        if scheduled_cutoff is not None:
+            return _check_close_deadline(container, store, day, scheduled_cutoff)
+        try:
+            with store.lock(day):
+                return _run_locked_close(container, store, day, repair_attempts)
+        except LockAcquisitionError:
+            return store.read(day) or ClosePublicationReceipt(
+                trade_date=day,
+                checked_at=datetime.now(UTC),
+                status="waiting",
+                reason="PUBLICATION_IN_PROGRESS",
+            )
+    finally:
+        container.close()
+
+
+def _check_close_deadline(
+    container: Container, store: CloseSessionEvidence, day: date, scheduled: datetime
+) -> ClosePublicationReceipt:
+    with store.lock(day, lane="notice"):
+        report = build_eod_readiness_verifier(container).verify(
+            trade_date=day, retry=False
+        )
+        observed = store.read(day) or ClosePublicationReceipt(
+            trade_date=day,
+            checked_at=report.checked_at,
+            status="skipped" if report.status == "skipped" else "waiting",
+        )
+        store.record_cutoff(observed, scheduled, report.checked_at, report.missing)
+        if close_needs_followup(observed):
+            _notify(
+                container,
+                store,
+                day,
+                "overdue",
+                report.missing or (observed.reason or "CANONICAL_PUBLICATION",),
+            )
+        return observed
+
+
+def _run_locked_close(
+    container: Container,
+    store: CloseSessionEvidence,
+    day: date,
+    repair_attempts: int | None,
+) -> ClosePublicationReceipt:
+    verifier = build_eod_readiness_verifier(container)
+    report = verifier.verify(trade_date=day, retry=False)
+    prior = store.read(day)
+    if (
+        repair_attempts is not None
+        and (prior is None or prior.data_version_id is None)
+        and repair_missing_close_inputs(container, report, repair_attempts)
+    ):
+        report = verifier.verify(trade_date=day, retry=False)
+    receipt = _advance_session(report.status, day, prior)
+    store.write(receipt)
+    if receipt.status == "published" and receipt.factor_status in {
+        "waiting",
+        "blocked",
+    }:
+        receipt = _finish_factors(receipt)
+        store.write(receipt)
+
+    if not close_needs_followup(receipt):
+        with store.lock(day, lane="notice"):
+            overdue = read_close_mail(store.root, day, "overdue")
+            if overdue is not None and overdue.status == "smtp_accepted":
+                _notify(container, store, day, "recovered", ())
+    return receipt
+
+
+def _notify(
+    container: Container,
+    store: CloseSessionEvidence,
+    day: date,
+    event: CloseMailEvent,
+    gaps: tuple[str, ...],
+) -> None:
+    try:
+        notify_close_session(
+            store.root,
+            day,
+            event,
+            gaps=gaps,
+            settings=container.get(NotificationSettings),
+            templates=container.get(TemplateEngine),
+        )
+    except Exception as error:
+        logger.error(
+            "Close email dispatcher failed",
+            event="close_mail_error",
+            trade_date=day.isoformat(),
+            error_type=type(error).__name__,
+        )
+
+
+def close_needs_followup(receipt: ClosePublicationReceipt) -> bool:
+    """Return whether the data release or its registered factors remain open."""
+    return receipt.status in {"waiting", "blocked"} or (
+        receipt.status == "published"
+        and receipt.factor_status in {"waiting", "blocked"}
+    )
+
+
+def _advance_session(
+    status: str, day: date, prior: ClosePublicationReceipt | None
+) -> ClosePublicationReceipt:
+    now = datetime.now(UTC)
+    if prior is not None and prior.data_version_id is not None:
+        try:
+            latest_close_release(prior.data_version_id)
+        except ValueError:
+            return ClosePublicationReceipt(
+                trade_date=day,
+                checked_at=now,
+                status="blocked",
+                reason="VERSION_UNAVAILABLE",
+            )
+        return prior
+    if status == "skipped":
+        state = "skipped"
+        reason = None
+    elif status != "ready" or now < datetime.combine(day, time(15), _SHANGHAI):
+        state = "waiting"
+        reason = "REQUIRED_INPUTS_PENDING"
+    else:
+        started = perf_counter()
+        publication_times: list[datetime] = []
+        try:
+            version = advance_closed_a_share_history(
+                day.isoformat(), on_publish=publication_times.append
+            )
+        except (AppError, ValueError, OSError) as error:
+            return ClosePublicationReceipt(
+                trade_date=day,
+                checked_at=now,
+                status="blocked",
+                reason=str(error),
+                publication_seconds=perf_counter() - started,
+            )
+        if version is not None:
+            checked = datetime.now(UTC)
+            return ClosePublicationReceipt(
+                trade_date=day,
+                checked_at=checked,
+                status="published",
+                data_version_id=version,
+                published_at=next(iter(publication_times), None),
+                publication_seconds=perf_counter() - started,
+            )
+        state = "skipped"
+        reason = None
+    return ClosePublicationReceipt(
+        trade_date=day, checked_at=now, status=state, reason=reason
+    )
+
+
+def _finish_factors(receipt: ClosePublicationReceipt) -> ClosePublicationReceipt:
+    if receipt.data_version_id is None:
+        raise ValueError("close factor input requires an exact publication")
+    started = perf_counter()
+    try:
+        with create_materialization_bundle() as bundle:
+            expected, completed = (
+                bundle.materialization_service.materialize_close_session(
+                    trade_date=receipt.trade_date.isoformat(),
+                    data_version_id=receipt.data_version_id,
+                    scope_key=FULL_A_SHARE_HISTORY,
+                )
+            )
+    except (AppError, ValueError, OSError) as error:
+        return receipt.model_copy(
+            update={
+                "factor_status": "blocked",
+                "reason": str(error),
+                "factor_seconds": perf_counter() - started,
+            }
+        )
+    status = (
+        "not_configured"
+        if expected == 0
+        else ("complete" if completed == expected else "blocked")
+    )
+    return receipt.model_copy(
+        update={
+            "factor_status": status,
+            "expected_factors": expected,
+            "completed_factors": completed,
+            "factors_checked_at": datetime.now(UTC),
+            "factor_seconds": perf_counter() - started,
+            "reason": "FACTOR_OUTPUT_MISSING" if status == "blocked" else None,
+        }
+    )
+
+
+def resume_close_sessions(
+    scheduled_day: str, *, max_attempts: int
+) -> list[dict[str, object]]:
+    """Recheck outstanding original days after the independent repair stages."""
+    container = make_app_container()
+    try:
+        target = resolve_previous_close(container, date.fromisoformat(scheduled_day))
+        store = CloseSessionEvidence(close_operations_root(container))
+        days = sorted({target, *store.open_days(through=target)})
+    finally:
+        container.close()
+    outcomes: list[dict[str, object]] = []
+    for day in days:
+        with nightly_close_guard(day) as acquired:
+            receipt = (
+                run_close_session(day, repair_attempts=max_attempts)
+                if acquired
+                else ClosePublicationReceipt(
+                    trade_date=day,
+                    checked_at=datetime.now(UTC),
+                    status="waiting",
+                    reason="CLOSE_ALREADY_RUNNING",
+                )
+            )
+            outcomes.append(receipt.model_dump(mode="json"))
+    return outcomes
+
+
+def run_close_deadline(scheduled_day: str, *, morning: bool) -> list[dict[str, object]]:
+    """Record the checkpoint for each outstanding business day through its target."""
+    day = date.fromisoformat(scheduled_day)
+    scheduled = datetime.combine(
+        day, time(7, 30) if morning else time(22, 45), _SHANGHAI
+    )
+    if datetime.now(UTC) < scheduled:
+        raise ValueError("close deadline cannot be checked before its scheduled time")
+    container = make_app_container()
+    try:
+        target = resolve_previous_close(container, day) if morning else day
+        store = CloseSessionEvidence(close_operations_root(container))
+        days = (
+            sorted({target, *store.open_days(through=target)}) if morning else [target]
+        )
+    finally:
+        container.close()
+    return [
+        run_close_session(item, scheduled_cutoff=scheduled).model_dump(mode="json")
+        for item in days
+    ]
+
+
+def read_close_session(day: date | None = None) -> CloseReadinessResponse:
+    """Project source rows, exact publication and email outcomes without fetching."""
+    container = make_app_container()
+    try:
+        verifier = build_eod_readiness_verifier(container)
+        if day is None:
+            now = datetime.now(_SHANGHAI)
+            day = now.date()
+            if now.time() < time(15):
+                day = resolve_previous_close(container, day)
+        report = verifier.verify(trade_date=day, retry=False)
+        store = CloseSessionEvidence(close_operations_root(container))
+        release = _read_release_reference(store)
+        publication = store.read(day)
+        if (
+            publication is not None
+            and publication.status == "published"
+            and publication.data_version_id
+            and (
+                release is None
+                or release.data_version_id != publication.data_version_id
+            )
+        ):
+            try:
+                latest_close_release(publication.data_version_id)
+            except ValueError:
+                publication = publication.model_copy(
+                    update={"status": "blocked", "reason": "VERSION_UNAVAILABLE"}
+                )
+        return CloseReadinessResponse(
+            trade_date=day,
+            checked_at=report.checked_at,
+            status=report.status,
+            calendar_status=report.calendar_status,
+            purpose=report.purpose,
+            source=report.source,
+            datasets=[
+                CloseDatasetEvidence.model_validate(asdict(item))
+                for item in report.datasets
+            ],
+            publication=publication,
+            last_available_release=release,
+            margin=CloseMarginEvidence.model_validate(
+                read_close_margin(container, day)
+            ),
+            deadlines=store.read_cutoffs(day),
+            mail=[
+                item
+                for item in (
+                    read_close_mail(store.root, day, "overdue"),
+                    read_close_mail(store.root, day, "recovered"),
+                )
+                if item is not None
+            ],
+        )
+    finally:
+        container.close()
+
+
+def _read_release_reference(
+    store: CloseSessionEvidence,
+) -> CloseReleaseReference | None:
+    try:
+        version, through = latest_close_release()
+    except ValueError:
+        return None
+    receipt = store.read(through)
+    published_at = (
+        receipt.published_at
+        if receipt is not None
+        and receipt.status == "published"
+        and receipt.trade_date == through
+        and receipt.data_version_id == version
+        else None
+    )
+    return CloseReleaseReference(
+        data_version_id=version, through=through, published_at=published_at
+    )

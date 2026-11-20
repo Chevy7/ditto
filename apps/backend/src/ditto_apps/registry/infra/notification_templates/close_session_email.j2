@@ -1,0 +1,5 @@
+<h1>{% if event == "overdue" %}收盘数据逾期{% else %}收盘数据已恢复{% endif %}</h1>
+<p>目标交易日 {{ trade_date }} · {{ purpose }}</p>
+{% if gaps %}<p>缺项 {{ gaps | join("、") | e }}</p>{% endif %}
+<p>核验时间 {{ timestamp }}</p>
+<p>在 Ditto 首页打开数据健康详情 {{ details_path | e }}</p>

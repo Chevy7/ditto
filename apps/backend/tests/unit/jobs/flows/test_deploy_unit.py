@@ -568,15 +568,17 @@ class TestFlowDeploymentContracts:
         self, monkeypatch
     ) -> None:
         monkeypatch.setenv("DITTO_PUBLISH_A_SHARE_HISTORY", "true")
-        config = next(
-            item
-            for item in _get_flow_configs("ingestion")
-            if item.deployment_name == "closed-a-share-history-prod"
-        )
-        assert config.parameters == {}
-        assert config.schedule is not None
-        assert config.schedule.timezone == "Asia/Shanghai"
-        assert config.schedule.cron == "10 22 * * 1-5"
+        configs = {
+            item.deployment_name: item for item in _get_flow_configs("ingestion")
+        }
+        assert configs["nightly-close-prod"].schedule == SCHEDULE_DAILY_INGESTION
+        assert configs["daily-repair-prod"].schedule == SCHEDULE_DAILY_REPAIR
+        assert "daily-ingestion-prod" not in configs
+        assert "closed-a-share-history-prod" not in configs
+        for label, morning in (("2245", False), ("0730", True)):
+            config = configs[f"close-session-deadline-{label}"]
+            assert config.parameters == {"morning": morning}
+            assert config.schedule is not None
 
 
 @pytest.mark.unit
@@ -615,35 +617,3 @@ class TestBackfillDateRange:
         assert backfill_config is not None
         assert backfill_config.parameters["config"]["start_date"] == "2021-01-01"
         assert backfill_config.parameters["config"]["end_date"] == "2023-06-30"
-
-
-@pytest.mark.parametrize("trading", [False, True])
-def test_closed_history_deployment_materializes_the_exact_release(monkeypatch, trading):
-    from ditto_apps.jobs.flows import history_publication
-
-    monkeypatch.setattr(
-        history_publication,
-        "publish_closed_history",
-        lambda day: (
-            {"status": "completed", "data_version_id": "a" * 64, "trade_date": day}
-            if trading
-            else {"status": "skipped", "trade_date": day}
-        ),
-    )
-    monkeypatch.setattr(
-        history_publication,
-        "daily_materialization_flow",
-        lambda **request: request,
-    )
-    flow = history_publication.closed_a_share_history_flow
-    runner = getattr(flow, "fn", flow)
-    result = runner("2026-11-18")
-    if trading:
-        assert result["materialization"] == {
-            "trade_date": "2026-11-18",
-            "data_version_id": "a" * 64,
-            "scope_key": "csi_a_share",
-        }
-    else:
-        assert result["status"] == "skipped"
-        assert "materialization" not in result

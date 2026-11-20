@@ -17,7 +17,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
@@ -268,8 +268,10 @@ class CanonicalDataService:
             [],
             tuple[Mapping[str, CanonicalDataset], PublicationInputs] | BoundPublication,
         ],
+        *,
+        on_publish: Callable[[datetime], None] | None = None,
     ) -> str:
-        """Hold the single-writer lock from source selection through publication."""
+        """Publish under one lock and report the registration time of a new version."""
         with self.maintenance():
             self._initialize_catalog()
             prepared = build()
@@ -330,25 +332,24 @@ class CanonicalDataService:
                         option=orjson.OPT_SORT_KEYS,
                     )
                 )
-                if (self.root / "catalog.sqlite").exists():
-                    with self._reader() as connection:
-                        existing = connection.execute(
-                            "SELECT id FROM versions WHERE build_fingerprint=?",
-                            (fingerprint,),
-                        ).fetchone()
-                    if existing is not None:
-                        bound = self.bind(
-                            str(existing[0]),
-                            scope_key=inputs.scope_key,
-                            historical_valuation=True,
-                        )
-                        self._register(
-                            bound.version_id,
-                            fingerprint,
-                            inputs.scope_key,
-                            source_versions,
-                        )
-                        return bound.version_id
+                with self._reader() as connection:
+                    existing = connection.execute(
+                        "SELECT id FROM versions WHERE build_fingerprint=?",
+                        (fingerprint,),
+                    ).fetchone()
+                if existing is not None:
+                    bound = self.bind(
+                        str(existing[0]),
+                        scope_key=inputs.scope_key,
+                        historical_valuation=True,
+                    )
+                    self._register(
+                        bound.version_id,
+                        fingerprint,
+                        inputs.scope_key,
+                        source_versions,
+                    )
+                    return bound.version_id
                 manifest = PublicationManifest(
                     build_fingerprint=fingerprint,
                     inputs=inputs,
@@ -359,9 +360,11 @@ class CanonicalDataService:
                 _install(
                     staging, self.root / "versions" / f"{version_id}.json", payload
                 )
-                self._register(
+                registered = self._register(
                     version_id, fingerprint, inputs.scope_key, source_versions
                 )
+                if registered and on_publish is not None:
+                    on_publish(datetime.now(UTC))
                 return version_id
 
     def _write_dataset(
@@ -506,14 +509,17 @@ class CanonicalDataService:
         fingerprint: str,
         scope_key: str,
         source_versions: set[str],
-    ) -> None:
+    ) -> bool:
         connection = sqlite3.connect(self.root / "catalog.sqlite")
         try:
             with connection:
-                connection.execute(
-                    "INSERT OR IGNORE INTO versions(id, build_fingerprint) "
-                    + "VALUES (?, ?)",
-                    (version_id, fingerprint),
+                registered = (
+                    connection.execute(
+                        "INSERT OR IGNORE INTO versions(id, build_fingerprint) "
+                        + "VALUES (?, ?)",
+                        (version_id, fingerprint),
+                    ).rowcount
+                    == 1
                 )
                 self._assert_versions(connection, {version_id, *source_versions})
                 connection.execute(
@@ -523,6 +529,7 @@ class CanonicalDataService:
         finally:
             connection.close()
         _sync_directory(self.root)
+        return registered
 
     def assert_usable(self, version_id: str, *other_versions: str) -> None:
         """Qualify related results together against a single SQLite read snapshot."""

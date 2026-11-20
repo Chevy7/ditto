@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 from dataclasses import asdict
+from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
@@ -44,6 +45,7 @@ from ditto_platform.foundation.storage.sqlite_backup import (
 )
 
 from ditto_apps.cli.utils.output import output_json_dict, output_json_dicts
+from ditto_apps.jobs.close_run_evidence import close_run_evidence
 from ditto_apps.jobs.eod_evidence import run_eod_readiness_verification
 from ditto_apps.jobs.flows.eod import run_eod_pipeline
 from ditto_apps.jobs.flows.repair import run_sparse_pit_reattestation
@@ -163,6 +165,20 @@ def run_eod(
         for item in cast("list[object]", strategies)
     ):
         raise typer.Exit(1)
+
+
+@app.command("close-run-evidence")
+def close_run_evidence_command(
+    first: str = typer.Option(..., "--from"),
+    last: str = typer.Option(..., "--through"),
+    log_paths: list[Path] | None = typer.Option(None, "--log-path"),
+) -> None:
+    """Read Prefect run measurements and optional local JSONL evidence."""
+    output_json_dict(
+        close_run_evidence(
+            date.fromisoformat(first), date.fromisoformat(last), logs=log_paths or ()
+        )
+    )
 
 
 @app.command("verify-eod")

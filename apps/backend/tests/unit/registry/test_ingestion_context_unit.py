@@ -33,7 +33,7 @@ class _FakeContainer:
         self.closed = True
 
 
-def test_create_ingestion_bundle_wires_runtime_ports(mocker) -> None:
+def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
     """Composition root should wire catalog/snapshot/lifecycle ports into evidence."""
     catalog = InMemoryDataCatalog()
     snapshots = MagicMock(spec=ProviderSnapshotReader)
@@ -41,7 +41,7 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker) -> None:
     source_registry = SourceRegistry()
     services = {
         ingestion_context.ProviderSnapshotQuery: MagicMock(),
-        ingestion_context.DataStoreSettings: MagicMock(),
+        ingestion_context.DataStoreSettings: MagicMock(data_root=tmp_path),
         ingestion_context.MetadataService: MagicMock(),
         ingestion_context.MarketService: MagicMock(),
         ingestion_context.MarketWriteService: MagicMock(),

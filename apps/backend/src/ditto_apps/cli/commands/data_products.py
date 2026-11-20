@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, is_dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +30,7 @@ from ditto_application.queries.provider_snapshot import (
 from pydantic import TypeAdapter, ValidationError
 
 from ditto_apps.cli.utils.output import output_json_dict
-from ditto_apps.jobs.flows.history_publication import run_closed_history_publication
+from ditto_apps.jobs.close_session import run_close_session
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.canonical_recovery import prune_canonical_orphans
 from ditto_apps.registry.contexts.ingestion import create_ingestion_bundle
@@ -55,13 +56,18 @@ def prepare_history(
 
 @app.command("publish-closed-history")
 def publish_closed_history(trade_date: str = typer.Option(..., "--date")) -> None:
-    """Extend the existing full-market A-share release through a closed session."""
+    """Recheck the target day and extend the close release when qualified."""
     try:
-        result = run_closed_history_publication(trade_date)
+        receipt = run_close_session(date.fromisoformat(trade_date))
     except (AppBuilderError, AppProcessError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
+    result = receipt.model_dump(mode="json")
+    if receipt.status == "published":
+        result["status"] = "completed"
     output_json_dict(result)
+    if receipt.status in {"waiting", "blocked"}:
+        raise typer.Exit(1)
 
 
 @app.command("canonical-orphans")

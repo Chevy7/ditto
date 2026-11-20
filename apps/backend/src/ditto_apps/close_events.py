@@ -1,0 +1,110 @@
+"""Structured close evidence emitted by CLI and Prefect ingestion entrypoints."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Generator
+from contextlib import contextmanager
+from pathlib import Path
+from threading import Lock
+from typing import TYPE_CHECKING
+
+import orjson
+from ditto_platform.foundation import logger
+
+from ditto_apps.config.runtime import configured_state_root
+
+if TYPE_CHECKING:
+    from loguru import Record
+
+CLOSE_EVENTS = frozenset(
+    {
+        "provider_request_start",
+        "provider_request_end",
+        "ingestion_start",
+        "ingestion_attempt_end",
+        "ingestion_stage_start",
+        "ingestion_stage_end",
+        "daily_ingestion_outcome",
+        "repair_stage_outcome",
+    }
+)
+CLOSE_EVENT_FIELDS = frozenset(
+    {
+        "event",
+        "flow_run_id",
+        "task_run_id",
+        "entrypoint",
+        "ingestion_attempt_id",
+        "request_id",
+        "request_start",
+        "request_end",
+        "source",
+        "endpoint",
+        "dataset",
+        "trade_date",
+        "scheduled_date",
+        "stage",
+        "outcome",
+        "status_code",
+        "row_count",
+        "started_at",
+        "ended_at",
+        "duration_seconds",
+        "failed_count",
+        "success_count",
+        "skipped_count",
+        "work_count",
+        "retry_limit",
+        "max_attempts",
+    }
+)
+_installed: set[Path] = set()
+_lock = Lock()
+
+
+@contextmanager
+def close_event_scope(log_root: Path) -> Generator[None]:
+    """Route attempt events to the runtime root that owns this ingestion."""
+    path = (log_root / f"close-run-{os.getpid()}.jsonl").resolve()
+    identity = str(path)
+    with _lock:
+        if path not in _installed:
+            logger.add(
+                path,
+                format=_close_record,
+                filter=lambda record: _is_close_event(record, identity),
+                rotation="20 MB",
+            )
+            _installed.add(path)
+    with logger.contextualize(close_log_identity=identity):
+        yield
+
+
+def log_scheduled_outcome(message: str, **fields: object) -> None:
+    """Record a flow-level outcome after its ingestion task contexts exited."""
+    if (state_root := configured_state_root()) is None:
+        logger.info(message, **fields)
+        return
+    with close_event_scope(state_root / "logs"):
+        logger.info(message, **fields)
+
+
+def _is_close_event(record: Record, identity: str) -> bool:
+    extra = record["extra"]
+    event = extra.get("event")
+    return (
+        isinstance(event, str)
+        and event in CLOSE_EVENTS
+        and extra.get("close_log_identity") == identity
+    )
+
+
+def _close_record(record: Record) -> str:
+    extra = record["extra"]
+    data = {key: extra[key] for key in CLOSE_EVENT_FIELDS & extra.keys()}
+    data.setdefault(
+        "ended_at" if str(extra.get("event")).endswith("outcome") else "recorded_at",
+        record["time"].isoformat(),
+    )
+    return orjson.dumps(data).decode().replace("{", "{{").replace("}", "}}") + "\n"

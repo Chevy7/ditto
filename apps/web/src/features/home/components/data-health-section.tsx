@@ -1,6 +1,8 @@
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ContextSection } from "@/components/domain/context-section";
+import { shouldUseHomePrototypeMocks } from "../api/runtime";
 import { useDataHealth } from "../hooks";
+import { CloseDataHealth } from "./close-data-health";
 
 const STATUS_DOT_COLOR: Record<string, string> = {
 	healthy: "bg-(--color-system-healthy-fg)",
@@ -62,16 +64,7 @@ export function DataHealthSection() {
 					))}
 				</div>
 			)}
-			{data && (
-				<div className="px-3 pb-2">
-					<button
-						type="button"
-						className="text-xs text-(--color-foreground-secondary) transition-colors hover:bg-(--color-interaction-hover-subtle-bg) rounded-[var(--radius-sm)] px-1.5 py-0.5"
-					>
-						查看详情 →
-					</button>
-				</div>
-			)}
+			{!shouldUseHomePrototypeMocks() && <CloseDataHealth />}
 		</ContextSection>
 	);
 }

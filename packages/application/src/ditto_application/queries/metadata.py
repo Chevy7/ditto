@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from datetime import date, timedelta
+from typing import Any, Literal
 
 import polars as pl
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
@@ -249,6 +250,31 @@ class MetadataQueryFacade:
 
         """
         return self._service.is_trading_day(date)
+
+    def calendar_status(self, day: str) -> Literal["open", "closed", "missing"]:
+        """Distinguish a recorded closure from missing calendar evidence."""
+        rows = self.list_calendar_range(start=day, end=day, only_open=False)
+        if rows.height != 1 or rows["is_open"].null_count():
+            return "missing"
+        return "open" if rows["is_open"].item() else "closed"
+
+    def previous_session_or_gap(self, before: date) -> tuple[date, bool]:
+        """Find the most recent open session without crossing calendar gaps."""
+        first = before - timedelta(days=1)
+        rows = self.list_calendar_range(
+            start=(first - timedelta(days=30)).isoformat(),
+            end=first.isoformat(),
+            only_open=False,
+        )
+        open_by_day = {
+            str(item["trade_date"]): item["is_open"] for item in rows.to_dicts()
+        }
+        for offset in range(31):
+            day = first - timedelta(days=offset)
+            opened = open_by_day.get(day.isoformat())
+            if opened is None or opened:
+                return day, bool(opened)
+        return first, False
 
     def list_trading_days(self, start: str, end: str) -> list[str]:
         """Return the canonical ordered open-session dates for one interval."""
