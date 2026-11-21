@@ -56,6 +56,7 @@ def _snapshot(
     frame: pl.DataFrame,
     created_at: datetime = _RECEIPT,
     sequence: int = 0,
+    schema_version: str | None = None,
 ) -> None:
     """Retain one tushare snapshot the way ingestion would (ticket local-002)."""
     snapshot = ProviderSnapshot.create(
@@ -64,7 +65,7 @@ def _snapshot(
             source="tushare",
             request_start=request_start,
             request_end=request_end,
-            schema_version=f"{dataset}.v1",
+            schema_version=schema_version or f"{dataset}.v1",
             checksum=f"{(0x9E3779B9 * (sequence + 1)) % 16**32:032x}",
             canonical_asset=DataAssetRef(dataset, "market"),
             request_parameters_hash=f"{'a' * 31}{sequence % 16:x}",
@@ -77,6 +78,50 @@ def _snapshot(
     )
     snapshots.append(snapshot)
     contents[snapshot.snapshot_id] = SnapshotContents(snapshot, None, created_at, frame)
+
+
+def test_valuation_uses_code_effective_on_its_own_session():
+    legacy, current, excluded = _TICKERS[:3]
+    iid, outside = _IDS[legacy], _IDS[excluded]
+    before, after = _DAYS[0], _DAYS[2]
+    days = [before, before, after, after, after]
+    valuations = pl.DataFrame(
+        {
+            "source_ticker": [legacy, current, legacy, current, excluded],
+            "trade_date": days,
+            "knowledge_date": [day + timedelta(days=1) for day in days],
+            "effective_from": days,
+            "effective_to": pl.Series([None] * len(days), dtype=pl.Date),
+            "free_float_shares": [100.0, 1e12, 1e12, 125.0, 200.0],
+        }
+    )
+    snapshots: list[ProviderSnapshot] = []
+    contents: dict[str, SnapshotContents] = {}
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="valuation_metrics",
+        request_start=before.isoformat(),
+        request_end=after.isoformat(),
+        frame=valuations,
+        schema_version="capital.valuation_metrics.v2",
+    )
+    provider = FrozenHistoryProvider(_reader(snapshots, contents), frozen_at=_RECEIPT)
+    provider._completed_ids = frozenset({snapshots[0].snapshot_id})
+    provider.disclosure_code_periods = [
+        (iid, legacy, before.isoformat(), _DAYS[1].isoformat()),
+        (iid, current, after.isoformat(), None),
+        (outside, excluded, before.isoformat(), None),
+    ]
+    provider.freeze_free_float_shares(
+        {legacy: iid}, before.isoformat(), after.isoformat()
+    )
+    assert provider._frame_view("valuation_metrics").select(
+        "instrument_id", "trade_date", "free_float_shares", "available_at"
+    ).sort("trade_date").collect().rows() == [
+        (iid, before, 100.0, _RECEIPT),
+        (iid, after, 125.0, _RECEIPT),
+    ]
 
 
 def _bars(

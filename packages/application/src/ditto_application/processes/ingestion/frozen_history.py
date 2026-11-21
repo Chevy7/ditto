@@ -2779,6 +2779,7 @@ class FrozenHistoryProvider:
         self, ticker_ids: dict[str, InstrumentId], start: str, end: str
     ) -> None:
         """Keep each verified daily valuation revision with its receipt time."""
+        scope = self._disclosure_scope(ticker_ids)
         frames: list[pl.DataFrame] = []
         for snapshot in self._list_sources(
             dataset_id="valuation_metrics", source=self._source
@@ -2792,7 +2793,7 @@ class FrozenHistoryProvider:
             ):
                 continue
             frame = self._read_verified_snapshot(snapshot).filter(
-                pl.col("source_ticker").is_in(list(ticker_ids))
+                pl.col("source_ticker").is_in(list(scope))
                 & pl.col("trade_date").is_between(
                     date.fromisoformat(start), date.fromisoformat(end)
                 )
@@ -2801,20 +2802,26 @@ class FrozenHistoryProvider:
             )
             if frame.is_empty():
                 continue
-            frames.append(
-                frame.select(
-                    pl.col("source_ticker")
-                    .replace_strict(ticker_ids, return_dtype=pl.Int64)
-                    .alias("instrument_id"),
-                    "trade_date",
-                    "knowledge_date",
-                    "effective_from",
-                    "effective_to",
-                    "free_float_shares",
-                    pl.lit(snapshot.created_at).alias("available_at"),
-                    pl.lit(snapshot.snapshot_id).alias("source_snapshot_id"),
+            # A long publication can name the same holding by its earlier code.
+            # Use the source code in force on the valuation's own session.
+            identified = frame.with_columns(
+                pl.col("source_ticker")
+                .replace_strict(scope, return_dtype=pl.Int64)
+                .alias("instrument_id")
+            ).filter(pl.col("source_ticker") == self._disclosure_ticker("trade_date"))
+            if not identified.is_empty():
+                frames.append(
+                    identified.select(
+                        "instrument_id",
+                        "trade_date",
+                        "knowledge_date",
+                        "effective_from",
+                        "effective_to",
+                        "free_float_shares",
+                        pl.lit(snapshot.created_at).alias("available_at"),
+                        pl.lit(snapshot.snapshot_id).alias("source_snapshot_id"),
+                    )
                 )
-            )
         if not frames:
             raise AppBuilderError("no completed free-float valuation inputs")
         self._frames["valuation_metrics"] = pl.concat(frames)
