@@ -114,3 +114,5 @@ ETF 上市身份有交易所公告。两融的市场级等待使用既有按交�
 4. 估值列变更采用 [显式迁移脚本](../../../../packages/data/src/ditto_data/scripts/migration_valuation_free_float_shares.sql)，本轮仅在隔离 SQLite 执行。正式 Web/API、11 月 23–24 日四条同版自然执行和原回退点保留。本轮无人工签收。
 
 逐项读回、来源观察 ID、写入校验与策略报告索引位于实施工作区 `.cache/local-075/isolated-1120/verification-2026-11-20.json`，源响应详情保留在同目录的回执中。
+
+收尾逐标的复验确认，11 月 20 日 1,721 只有行情 ETF 的复权和份额均覆盖。净值实表命中 1,654 只，其余 67 只按标的逐一请求同一净值日，均无有效单位净值。财务两表逐只匹配 A 股版同日 5,572 只有行情证券，其中 5,570 只具备截至该日可读的 2026Q3 两表。奥精医疗公告确认三季报延期。森峰激光于 11 月 6 日上市，按现证券代码与挂牌旧代码逐一请求三季报均无源回执，保留待证。股票涨跌停原响应过滤的代码限于 B 股与已失效代码。龙虎榜过滤的 `111024.SH` 为可转债。 [奥精医疗公告](https://www.sse.com.cn/listing/renewal/ipo/qsmzq/index_listing_detail.shtml?uniformCode=91110108769900489W) · [森峰激光招股说明书](https://www.bse.cn/disclosure/2026/2026-10-26/1793023207546_087479.pdf) · [澳弘转债公告](https://big5.sse.com.cn/site/cht/www.sse.com.cn/disclosure/listedinfo/announcement/c/new/2026-11-18/605058_20261118_T197.pdf)
