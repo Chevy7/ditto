@@ -103,3 +103,19 @@
 四个正式队列入口已通过各自部署目录内的解释器导入，来源是 `local-077` 的工作目录。两条截止入口共享同一 flow，02:00 入口来自 `jobs/flows/repair.py`。取证期间未切换任何正式组件。
 
 复审末轮补证保留原始窗口边缘。构造 02-01 名义出池、03-01 才观察、02-02 开窗，冻结入口保留该区间。恰在开窗收盘已知的旧退出会排除，无法核实的退池保留供待验。ETF 日线公共读取仍返回原列，摄取只有本次实存原始市场页才添加覆盖凭证。备份、恢复和校验按业务日、范围和固定版本明示当前见证缺口，首次或归档见证无法替代当前见证。截止回执单独引用的 Fuyao 原件也进入必需引用校验。
+
+
+## 最终本地门禁
+
+执行代码为 `9aae0c27cadf05f8d98cb95309fc90c3445eb1c6`，OpenAPI SHA-256 为 `c70eb0eef8d43c44a6eb9ec4f086e33b98d2dcae318a606d6264f1c0123ae377`。系统验收的 Web 构建嵌入同一代码和契约身份。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| `POLARS_MAX_THREADS=2 task test -- -n 6 --no-cov -q` | 18,717 通过，71 跳过，0 失败。 |
+| `POLARS_MAX_THREADS=2 task pit -- -n 2` | 970 通过。 |
+| `task web-test -- --maxWorkers=2` | 266 文件、2,285 通过。Web 与契约文件从复审提交到最终代码无差异。 |
+| `task arch-check` 和 `task web-static` | 43 条导入契约及架构检查通过，Web lint、类型、产品、token 与架构门通过。 |
+| `task check-contract` 及 `oasdiff` 对 `b5203b453` | 快照和生成物一致，4 项契约符合性通过。相对任务基线无破坏性发现。 |
+| `POLARS_MAX_THREADS=2 task test-system` | 单独运行 39 组、121 项通过，0 失败、0 跳过。上一次 30 秒夹具健康检查超时在该次复跑中消失。 |
+
+两轴复审封闭了最终范围内的实现阻断。项目原始日志保存在本工作树 `.cache/local-078-evidence/`，包括 `backend-9aae0c27c.log`、`pit-9aae0c27c.log`、`system-9aae0c27c.log`、`web-final.log`、`contract-final.log`。系统测试产物在 `build/system-e2e/`。正式 API 四条排程的版本见前面取证。实际迁移和自然运行期间的证据保留在相应排程票中。
