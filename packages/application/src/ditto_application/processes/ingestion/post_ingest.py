@@ -52,7 +52,10 @@ from ditto_data.models.ingestion import (
 from ditto_platform.foundation import OnDuplicate, WriteResult, logger
 
 from ditto_application.exceptions import AppProcessError
-from ditto_application.processes.ingestion.data_writer import IngestionDataWriter
+from ditto_application.processes.ingestion.data_writer import (
+    FundShareWriteError,
+    IngestionDataWriter,
+)
 from ditto_application.processes.ingestion.dataset_registry import nightly_on_duplicate
 from ditto_application.processes.ingestion.evidence_commit import (
     IngestionEvidenceCommitter,
@@ -854,6 +857,8 @@ def write_data_safe(
             ctx.trade_date,
             ctx.on_duplicate,
         )
+    except FundShareWriteError as error:
+        return result_handler.handle_write_error(ctx.dataset, ctx.trade_date, error)
     except (
         pl.exceptions.ComputeError,
         pl.exceptions.SchemaError,

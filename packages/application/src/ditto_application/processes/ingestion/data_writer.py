@@ -35,6 +35,10 @@ from ditto_application.processes.ingestion.knowledge_date_policy import (
 )
 
 
+class FundShareWriteError(AppProcessError):
+    """A fund-share response contains unresolved identities or invalid shares."""
+
+
 def _enrich_with_instrument_id(
     df: pl.DataFrame,
     instrument_id_mapping: dict[str, int],
@@ -1303,14 +1307,55 @@ class IngestionDataWriter:
         source_ticker_col: str,
     ) -> WriteResult:
         """Write fund share rows through the ETF-owned port（#522）."""
-        enriched_df = self._enrich_and_filter_fk_dataframe(
-            df,
-            dataset,
-            year,
-            source_ticker_col,
-        )
-        if enriched_df is None:
+        if df.is_empty():
             return _to_write_result(dataset, year, df, 0)
+        enriched_df = self._enrich_fk_dataframe(df, dataset, source_ticker_col)
+        etfs = self._metadata_service.find_securities(asset_class="etf", is_active=None)
+        valid = pl.lit(False)
+        if not etfs.is_empty():
+            listing = etfs.select(
+                "instrument_id",
+                pl.col("list_date").cast(pl.Date).alias("_listed"),
+                pl.col("delist_date").cast(pl.Date).alias("_delisted"),
+            )
+            enriched_df = enriched_df.join(listing, on="instrument_id", how="left")
+            valid = (
+                (pl.col("_listed") <= pl.col("trade_date"))
+                & (
+                    pl.col("_delisted").is_null()
+                    | (pl.col("trade_date") < pl.col("_delisted"))
+                )
+            ).fill_null(False)
+        source_etf = (pl.col("fund_type") == "ETF").fill_null(False)
+        in_scope = valid & (source_etf | pl.col("fund_type").is_null())
+        share = pl.col("fd_share")
+        valid_share = (share.is_finite() & (share >= 0)).fill_null(False)
+        rejected = enriched_df.filter(~(in_scope & valid_share))
+        if not rejected.is_empty():
+            unmapped = rejected.filter(
+                source_etf & pl.col("instrument_id").is_null()
+            ).height
+            invalid_shares = rejected.filter(in_scope).height
+            unknown_types = rejected.height - unmapped - invalid_shares
+            valid_rows = df.height - rejected.height
+            observations = ", ".join(source_observation_ids()) or "none"
+            tickers = rejected["source_ticker"].unique().sort().head(8).to_list()
+            details = ", ".join(
+                (
+                    f"valid_etf_rows={valid_rows}",
+                    f"unmapped_etf_rows={unmapped}",
+                    f"unknown_type_rows={unknown_types}",
+                    f"invalid_share_rows={invalid_shares}",
+                    f"sample={tickers}",
+                    f"source observations: {observations}",
+                )
+            )
+            raise FundShareWriteError(
+                f"fund_share response rejected: {details}",
+                field="source_ticker",
+                value=tickers,
+            )
+        enriched_df = enriched_df.drop("_listed", "_delisted")
         rows_written = self._market_write_service.save_fund_share(
             df=enriched_df,
             year=year,
@@ -1408,6 +1453,40 @@ class IngestionDataWriter:
                 #684 批B #6——静默 SUCCESS(0) 会留下无声数据洞）。
 
         """
+        if df.is_empty():
+            return None
+        enriched_df = self._enrich_fk_dataframe(df, dataset, source_ticker_col)
+        total_count = len(enriched_df)
+        enriched_df = enriched_df.filter(pl.col("instrument_id").is_not_null())
+        filtered_count = total_count - len(enriched_df)
+        if filtered_count > 0:
+            logger.warning(
+                f"Filtered {filtered_count} records with null instrument_id",
+                dataset=dataset,
+            )
+
+        if len(enriched_df) == 0:
+            if total_count == 0:
+                # 输入本来就空（无公告日等制度性缺席）＝正常 SUCCESS(0)
+                return None
+            # 全滤空 = 整批 instrument_id 解析失败（按标的车道 BSE 重编码/
+            # 新上市解析失败），静默 SUCCESS(0) 会留下无声数据洞——抛错
+            # 让 write_data_safe 落账为写失败（审计 #684 批B #6）。
+            message = (
+                f"all {total_count} records filtered with null instrument_id "
+                f"for dataset {dataset}"
+            )
+            raise AppProcessError(
+                message,
+                field="dataset",
+                value=dataset,
+            )
+        return enriched_df
+
+    def _enrich_fk_dataframe(
+        self, df: pl.DataFrame, dataset: str, source_ticker_col: str
+    ) -> pl.DataFrame:
+        """Resolve source identity at each row's own effective date."""
         if "instrument_id" not in df.columns:
             if self._source_name == Source.FUYAO.value and "trade_date" in df.columns:
                 enriched_df = pl.concat(
@@ -1425,8 +1504,6 @@ class IngestionDataWriter:
                         )
                     ]
                 )
-            elif df.is_empty():
-                return None
             else:
                 # A statement's report period is not its issuer-code observation date.
                 identity_date = next(
@@ -1469,31 +1546,6 @@ class IngestionDataWriter:
         else:
             enriched_df = df
 
-        total_count = len(enriched_df)
-        enriched_df = enriched_df.filter(pl.col("instrument_id").is_not_null())
-        filtered_count = total_count - len(enriched_df)
-        if filtered_count > 0:
-            logger.warning(
-                f"Filtered {filtered_count} records with null instrument_id",
-                dataset=dataset,
-            )
-
-        if len(enriched_df) == 0:
-            if total_count == 0:
-                # 输入本来就空（无公告日等制度性缺席）＝正常 SUCCESS(0)
-                return None
-            # 全滤空 = 整批 instrument_id 解析失败（按标的车道 BSE 重编码/
-            # 新上市解析失败），静默 SUCCESS(0) 会留下无声数据洞——抛错
-            # 让 write_data_safe 落账为写失败（审计 #684 批B #6）。
-            message = (
-                f"all {total_count} records filtered with null instrument_id "
-                f"for dataset {dataset}"
-            )
-            raise AppProcessError(
-                message,
-                field="dataset",
-                value=dataset,
-            )
         return enriched_df
 
     def _resolve_fuyao_ids_with_evidence(

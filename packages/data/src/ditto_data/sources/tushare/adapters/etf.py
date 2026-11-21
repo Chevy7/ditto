@@ -626,31 +626,53 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 response, "fund_share", FUND_SHARE_MAPPING
             )
         if market_day is not None and not result.is_empty():
-            # SZSE code intervals for listed public infrastructure and commercial
-            # REITs (2026-03-06 notice; first commercial listing 2026-09-03).
-            # Preserve unknown codes for the existing instrument identity check.
+            # Exchange code-allocation guides and first listing dates for each segment.
             ticker = pl.col("source_ticker")
             compact_day = market_day.replace("-", "")
-            infrastructure = (compact_day >= "20210621") & ticker.is_between(
-                pl.lit("180101.SZ"), pl.lit("180999.SZ")
+            sh_reit = (
+                (compact_day >= "20210621")
+                & ticker.is_between(pl.lit("508000.SH"), pl.lit("508099.SH"))
+            ) | (
+                (compact_day >= "20260618")
+                & ticker.is_between(pl.lit("508600.SH"), pl.lit("508799.SH"))
             )
-            commercial = (compact_day >= "20260903") & ticker.is_between(
-                pl.lit("181001.SZ"), pl.lit("181999.SZ")
+            sz_reit = (
+                (compact_day >= "20210621")
+                & ticker.is_between(pl.lit("180101.SZ"), pl.lit("180999.SZ"))
+            ) | (
+                (compact_day >= "20260903")
+                & ticker.is_between(pl.lit("181001.SZ"), pl.lit("181999.SZ"))
             )
-            known_reit = ticker.str.contains(r"^\d{6}\.SZ$") & (
-                infrastructure | commercial
-            )
-            count = result.height
-            result = result.filter(~known_reit.fill_null(False))
-            if result.is_empty():
-                observations = ", ".join(source_observation_ids()) or "none"
-                raise SourceFetchError(
-                    message=(
-                        f"ETF coverage pending: received only {count} SZSE REIT rows. "
-                        f"Source observations: {observations}"
-                    ),
-                    source="tushare",
+            known_reit = (
+                ticker.str.contains(r"^[0-9]{6}\.(SH|SZ)$")
+                & (pl.col("fund_type") != "ETF").fill_null(True)
+                & (
+                    ((pl.col("exchange") == "SH") & sh_reit)
+                    | ((pl.col("exchange") == "SZ") & sz_reit)
                 )
+            )
+            source_rows = result.height
+            result = result.filter(~known_reit.fill_null(False))
+            excluded = source_rows - result.height
+            if excluded:
+                observations = source_observation_ids()
+                logger.info(
+                    "Fund share response scope",
+                    event="fund_share_response_scope",
+                    trade_date=market_day,
+                    out_of_scope_rows=excluded,
+                    candidate_rows=result.height,
+                    source_observations=observations,
+                )
+                if result.is_empty():
+                    raise SourceFetchError(
+                        message=(
+                            "ETF coverage pending: received only "
+                            f"{excluded} out-of-scope REIT rows. "
+                            f"Source observations: {', '.join(observations) or 'none'}"
+                        ),
+                        source="tushare",
+                    )
         Metrics.data_records.add(
             len(result),
             {"source": "tushare", "dataset": "fund_share", "status": "success"},

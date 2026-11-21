@@ -21,6 +21,7 @@ from ditto_application.queries.snapshot_readiness import (
 )
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
+from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.errors import SourceRateLimitError
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
@@ -492,8 +493,8 @@ def test_corporate_action_retry_preserves_same_day_observations(
         ]
 
 
-@pytest.mark.integration
-def test_fund_share_repair_waits_for_etf_coverage(
+@pytest.fixture
+def fund_share_repair_source(
     tmp_path,
     service,
     metadata_db,
@@ -516,25 +517,68 @@ def test_fund_share_repair_waits_for_etf_coverage(
     monkeypatch.setattr(service, "is_trading_day", lambda target: target == day)
     rows = pl.DataFrame(
         {
-            "ts_code": ["180101.SZ", "159915.SZ", "159999.SZ"],
-            "trade_date": ["20261119"] * 3,
-            "fd_share": [2.0, 4.0, 6.0],
-            "fund_type": [None, "ETF", "ETF"],
-            "market": ["SZ"] * 3,
+            "ts_code": [
+                "508000.SH",
+                "508600.SH",
+                "180101.SZ",
+                "159915.SZ",
+                "562720.SH",
+                "508100.SH",
+                "159916.SZ",
+            ],
+            "trade_date": ["20261119"] * 7,
+            "fd_share": [2.0, 3.0, 5.0, 4.0, 6.0, 7.0, 8.0],
+            "fund_type": [None, None, None, "ETF", "ETF", None, "ETF"],
+            "market": ["SH", "SH", "SZ", "SZ", "SH", "SH", "SZ"],
         }
     )
+    metadata_db.execute("""INSERT INTO instrument
+        (instrument_id, ticker, exchange, asset_class, list_date, is_active)
+        VALUES (6, '159916', 'XSHE', 'etf', '2026-11-20', 1)""")
+    metadata_db.execute("""INSERT INTO instrument_mapping
+        (instrument_id, source, source_ticker, effective_from, is_primary)
+        VALUES (6, 'tushare', '159916.SZ', '2026-11-20', 1)""")
+    metadata_db.commit()
+    archive = SourceObservationArchive(tmp_path / "observations")
+    observations = []
+    responses = iter(
+        [
+            rows.head(0),
+            rows.head(3),
+            rows.head(0),
+            rows,
+            rows.head(4).with_columns(pl.lit(float("inf")).alias("fd_share")),
+            rows.head(4),
+        ]
+    )
+
+    def query(*, api_name, fields, **params):
+        response = next(responses)
+        observations.append(
+            archive.retain(
+                api_name=api_name,
+                fields=fields,
+                parameters=params,
+                data={"fields": response.columns, "items": response.rows()},
+            )
+        )
+        return response
+
     client = Mock()
-    client.query.side_effect = [
-        rows.head(0),
-        rows.head(1),
-        rows.head(0),
-        rows.head(2),
-        rows.tail(1),
-    ]
+    client.query.side_effect = query
     market = Mock(
         spec=MarketFetcher,
         fetch_fund_share=ETFTushareAdapter(_client=client).fetch_fund_share,
     )
+    return dataset, day, rows, archive, observations, market
+
+
+@pytest.mark.pit
+@pytest.mark.integration
+def test_fund_share_repair_waits_for_etf_coverage(
+    tmp_path, service, monkeypatch, time_machine, fund_share_repair_source
+):
+    dataset, day, rows, archive, observations, market = fund_share_repair_source
     with _pipeline(
         tmp_path, dataset, quality_checker=_quality_checker(dataset)
     ) as runtime:
@@ -564,6 +608,11 @@ def test_fund_share_repair_waits_for_etf_coverage(
         pending = coordinator.ingest_date(dataset, day)
         assert pending.error == "FETCH_ERROR"
         assert "ETF coverage pending" in pending.message
+        assert "3 out-of-scope REIT rows" in pending.message
+        assert observations[1] in pending.message
+        assert archive.read(observations[1])[1]["items"] == [
+            list(row) for row in rows.head(3).rows()
+        ]
         assert ports.lifecycle_reader.list_complete(dataset_id=dataset) == recorded
         refresh = BackfillManager(
             coordinator,
@@ -574,15 +623,44 @@ def test_fund_share_repair_waits_for_etf_coverage(
         empty_retry = refresh.backfill_missing(dataset, force_refresh_days=5)
         assert empty_retry.results[0].error == "EMPTY_DATA_UNEXPECTED"
         assert ports.lifecycle_reader.list_complete(dataset_id=dataset) == recorded
+        bad_identity = coordinator.ingest_date(dataset, day, force=True)
+        assert bad_identity.error == "WRITE_ERROR"
+        assert "valid_etf_rows=1" in bad_identity.message
+        assert "unmapped_etf_rows=2" in bad_identity.message
+        assert "unknown_type_rows=1" in bad_identity.message
+        assert all(
+            item in bad_identity.message
+            for item in ("562720.SH", "159916.SZ", "508100.SH", observations[3])
+        )
+        assert ports.lifecycle_reader.list_complete(dataset_id=dataset) == recorded
+
+        bad_share = coordinator.ingest_date(dataset, day, force=True)
+        assert bad_share.error == "WRITE_ERROR"
+        assert "invalid_share_rows=1" in bad_share.message
+        assert ports.lifecycle_reader.list_complete(dataset_id=dataset) == recorded
+
+        time_machine.move_to("2026-11-20 08:00:00+08:00", tick=False)
         healed = refresh.backfill_missing(dataset, force_refresh_days=5)
         assert healed.success_count == 1
         frame = runtime.store.read("market/etf/fund_share")
         assert frame["instrument_id"].to_list() == [5]
         assert frame["fd_share"].to_list() == [4.0]
-        bad_identity = coordinator.ingest_date(dataset, day, force=True)
-        assert bad_identity.error == "UNKNOWN_ERROR"
-        assert "filtered with null instrument_id" in bad_identity.message
+        recovered = covering_snapshots(
+            ports.snapshot_reader, dataset=dataset, source="tushare", trade_date=day
+        )
+        assert len(recovered) == 1
+        assert recovered[0].created_at == datetime(2026, 11, 20, 0, tzinfo=UTC)
+        assert archive.read(observations[3])[1]["items"] == [
+            list(row) for row in rows.rows()
+        ]
+        assert archive.read(observations[5])[0]["request_parameters"] == {
+            "trade_date": "20261119"
+        }
+        repeated = coordinator.ingest_date(dataset, day)
+        assert repeated.status == "skipped"
+        assert len(observations) == 6
         assert runtime.store.read("market/etf/fund_share").equals(frame)
+        assert len(ports.lifecycle_reader.list_complete(dataset_id=dataset)) == 2
 
 
 @pytest.mark.parametrize(("ticker", "instrument_id"), [("600247", 1), ("000760", 2)])
