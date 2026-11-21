@@ -54,6 +54,7 @@ from ditto_platform.foundation.storage.sqlite_backup import (
 
 from ditto_apps.cli.utils.output import output_json_dict, output_json_dicts
 from ditto_apps.jobs.close_run_evidence import close_run_evidence
+from ditto_apps.jobs.close_session import refresh_close_verifications
 from ditto_apps.jobs.eod_evidence import run_eod_readiness_verification
 from ditto_apps.jobs.flows.eod import run_eod_pipeline
 from ditto_apps.jobs.flows.repair import run_sparse_pit_reattestation
@@ -200,6 +201,25 @@ def verify_eod(
     result = run_eod_readiness_verification(trade_date, retry=not no_retry)
     output_json_dict(result)
     if result.get("status") == "incomplete":
+        raise typer.Exit(1)
+
+
+@app.command("verify-close-receipt")
+def verify_close_receipt(
+    trade_date: str = typer.Option(..., "--date", help="核验原业务日 YYYY-MM-DD"),
+) -> None:
+    """Fully verify the close receipt's published versions and save observations."""
+    try:
+        day = date.fromisoformat(trade_date)
+    except ValueError as exc:
+        raise typer.BadParameter(
+            "请使用有效交易日 YYYY-MM-DD", param_hint="--date"
+        ) from exc
+    verified = refresh_close_verifications(day)
+    output_json_dict(
+        {scope: timestamp.isoformat() for scope, timestamp in verified.items()}
+    )
+    if not verified:
         raise typer.Exit(1)
 
 

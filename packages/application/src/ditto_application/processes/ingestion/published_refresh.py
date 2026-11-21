@@ -1,5 +1,6 @@
 """发布后有限刷新：复用摄取完成证据，不把空响应或迟到补齐算作准时。"""
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
@@ -9,6 +10,7 @@ from ditto_data.catalog.snapshot_completion import (
     attests_empty_provider_response,
     is_completed_checkpoint,
 )
+from ditto_data.catalog.snapshot_reader import SnapshotContents
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import (
     PartitionLifecycleReader,
@@ -149,9 +151,9 @@ class PublishedRefreshProcess:
     def _margin_evidence(
         self, target: str, release: datetime, deadline: datetime, *, now: datetime
     ) -> dict[str, object]:
-        return MarginReadinessQuery(self._snapshots, self._lifecycle, self._audit).read(
-            target, release, deadline, cutoff=now
-        )
+        return MarginReadinessQuery(
+            self._snapshots, self._lifecycle, self._audit.read_for_audit
+        ).read(target, release, deadline, cutoff=now)
 
     def fred(self, *, day: str) -> dict[str, object]:
         """分别验收宏观与商品，保留每腿结果；任一失败令任务失败。"""
@@ -246,11 +248,11 @@ class MarginReadinessQuery:
         self,
         snapshots: ProviderSnapshotReader,
         lifecycle: PartitionLifecycleReader,
-        audit: ProviderSnapshotQuery,
+        read: Callable[[str], SnapshotContents],
     ) -> None:
         self._snapshots = snapshots
         self._lifecycle = lifecycle
-        self._audit = audit
+        self._read = read
 
     def read(
         self, target: str, release: datetime, deadline: datetime, *, cutoff: datetime
@@ -348,10 +350,10 @@ class MarginReadinessQuery:
         if not attests_empty_provider_response(snapshot):
             try:
                 frame = target_session_rows(
-                    self._audit.read_for_audit(snapshot.snapshot_id).frame,
+                    self._read(snapshot.snapshot_id).frame,
                     date.fromisoformat(target),
                 )
-            except (AppQueryError, OSError):
+            except (AppQueryError, OSError, ValueError):
                 return None
             rows = frame.height
             if "source_ticker" in frame.columns:

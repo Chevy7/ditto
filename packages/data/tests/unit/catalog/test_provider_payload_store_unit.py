@@ -1,5 +1,6 @@
 """Immutable provider payload artifact tests."""
 
+import os
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -97,6 +98,33 @@ def test_reads_pre_sort_artifacts_without_changing_new_writes(
     frame.with_columns((pl.col("close") + 1).alias("close")).write_parquet(path)
     with pytest.raises(ValueError, match="checksum or row count drifted"):
         store.read_payload(legacy)
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_close_health_payload_checks_changes_after_cache_hit(tmp_path: Path) -> None:
+    store = FilesystemProviderPayloadStore(tmp_path)
+    reader = store.close_health_reader()
+    artifact = store.retain_payload(
+        dataset_id="stock_daily", source="tushare", payload=_payload()
+    )
+    assert reader.read_payload(artifact).equals(_payload())
+    assert reader.read_payload(artifact).equals(_payload())
+    path = tmp_path / artifact.uri
+    schema = path.with_name(f"{path.name}.schema")
+    schema_bytes = schema.read_bytes()
+    schema.unlink()
+    with pytest.raises(FileNotFoundError):
+        reader.read_payload(artifact)
+    schema.write_bytes(schema_bytes)
+    assert reader.read_payload(artifact).equals(_payload())
+
+    original = path.read_bytes()
+    before = path.stat()
+    path.write_bytes(original[:-1] + b"x")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    with pytest.raises(ValueError, match="immutable provider payload"):
+        reader.read_payload(artifact)
 
 
 @pytest.mark.unit

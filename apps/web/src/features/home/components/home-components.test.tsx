@@ -167,6 +167,7 @@ it.each([false, true])("shows independent close scopes when ETF unavailable is %
 						scope_issues: unavailable ? { csi_etf_broad: "VERSION_UNAVAILABLE" } : null,
 					},
 					last_available_release: { data_version_id: stock, through: day, published_at: at },
+					scope_verified_at: unavailable ? { csi_a_share: at } : { csi_a_share: at, csi_etf_broad: at },
 					deadlines: [],
 					mail: [],
 				},
@@ -180,8 +181,10 @@ it.each([false, true])("shows independent close scopes when ETF unavailable is %
 	expect(screen.getByRole("button", { name: /20261120-101820.000.*aaaaaaaa/ })).toBeInTheDocument();
 	expect(screen.getByRole("button", { name: /20261120-101820.000.*eeeeeeee/ })).toBeInTheDocument();
 	expect(
-		screen.getByText(unavailable ? "ETF 价格与执行 · 已登记的规范版本不可用" : "ETF 价格与执行 · 已核验"),
+		screen.getByText(unavailable ? "ETF 价格与执行 · 已登记的规范版本不可用" : "ETF 价格与执行 · 有核验回执"),
 	).toBeInTheDocument();
+	expect(screen.getByText(/A 股归档最近核验于/)).toBeInTheDocument();
+	if (!unavailable) expect(screen.getByText(/ETF 归档最近核验于/)).toBeInTheDocument();
 });
 
 it("reads the selected day's adjustment evidence independently of publication", async () => {

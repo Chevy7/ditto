@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: df40668647ab720d5bf3b710e1502f4cd60054589f2d6b46aa66a5b7c7df5e81
+ * Schema SHA-256: 19119fd5d6cf7e7ad55763d50a9d35623fb98da0f37b6a41cc724268c3e54dd3
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -2455,7 +2455,7 @@ export const operationRequestContracts = {
   "get /api/v1/ingestion/close-readiness": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["trade_date"],
+      "query": ["trade_date", "view"],
     },
   },
   "get /api/v1/ingestion/dq-summary": {

@@ -220,7 +220,8 @@ def test_availability_rechecks_objects_and_revocation_after_warm_verification(tm
     service = CanonicalDataService(tmp_path)
     version = service.publish({"stock_daily": _dataset()}, _inputs())
     pinned = service.bind(version)
-    service.verify_objects(pinned)
+    objects = service.verify_objects(pinned)
+    service.assert_archive_present(version, objects)
     CanonicalDataService(tmp_path).verify_objects(pinned)
     part = pinned.manifest.datasets["stock_daily"].files[-1]
     path = tmp_path / "objects" / f"{part.sha256}.parquet"
@@ -232,11 +233,15 @@ def test_availability_rechecks_objects_and_revocation_after_warm_verification(tm
         service.verify_objects(pinned)
 
     path.unlink()
+    with pytest.raises(ValueError, match="archive member missing"):
+        service.assert_archive_present(version, objects)
     with pytest.raises(ValueError, match="unable to read partition"):
         service.verify_objects(pinned)
     path.write_bytes(original)
     service.verify_objects(pinned)
     service.revoke(version, "revoked after warm verification")
+    with pytest.raises(ValueError, match="revoked"):
+        service.assert_archive_present(version, objects)
     with pytest.raises(ValueError, match="revoked"):
         service.verify_objects(pinned)
 

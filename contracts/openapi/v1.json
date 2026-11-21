@@ -13458,6 +13458,14 @@
             "title": "Purpose",
             "type": "string"
           },
+          "scope_verified_at": {
+            "additionalProperties": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "title": "Scope Verified At",
+            "type": "object"
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -13515,6 +13523,18 @@
             "format": "date",
             "title": "Through",
             "type": "string"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified At"
           }
         },
         "required": [
@@ -43566,6 +43586,22 @@
               ],
               "description": "目标交易日 (上海)",
               "title": "Trade Date"
+            }
+          },
+          {
+            "description": "归档复核或读回最近核验回执",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "live",
+              "description": "归档复核或读回最近核验回执",
+              "enum": [
+                "live",
+                "receipt"
+              ],
+              "title": "View",
+              "type": "string"
             }
           },
           {

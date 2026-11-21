@@ -474,6 +474,7 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
                 "ditto_data.catalog",
                 "ditto_data.catalog.provider_payload",
                 "ditto_data.config.data_store",
+                "ditto_data.catalog.snapshot_reader",
                 "ditto_data.catalog.source_snapshot",
                 "ditto_data.ingestion.partition_state",
                 "ditto_data.ingestion.published_refresh_evidence",

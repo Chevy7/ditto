@@ -2,11 +2,12 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import cast
 
-from dishka import Container
+from dishka import AsyncContainer, Container
 from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifier
 from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.exceptions import AppBuilderError
@@ -48,9 +49,11 @@ from ditto_data.catalog import (
     DataCatalogWriter,
 )
 from ditto_data.catalog.provider_payload import (
+    FilesystemProviderPayloadStore,
     ProviderPayloadReader,
     ProviderPayloadWriter,
 )
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.ingestion.ingestion_cursor_store import IngestionCursorStore
@@ -78,6 +81,7 @@ from prefect.runtime import flow_run, task_run
 from ditto_apps.close_events import close_event_scope
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.bundle import IngestionBundle
+from ditto_apps.registry.contexts.canonical_recovery import CloseReleaseVerifications
 
 
 class _MarketFetcherOverrideRegistry:
@@ -325,9 +329,54 @@ def build_eod_readiness_verifier(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class CloseReceiptContext:
+    """Use the web application's established reader and connection lifetimes."""
+
+    root: Path
+    verifier: EodReadinessVerifier
+    verifications: CloseReleaseVerifications
+    calendar: CalendarSessionQuery
+    margin_query: MarginReadinessQuery
+
+    def previous_close(self, day: date) -> date:
+        """Find the previous session through live calendar evidence."""
+        return self.calendar.previous_session_or_gap(day)[0]
+
+    def margin(self, day: date) -> dict[str, object]:
+        """Read the day's margin evidence through the shared readers."""
+        return _close_margin(self.calendar, day, lambda: self.margin_query)
+
+
+async def close_receipt_context(container: AsyncContainer) -> CloseReceiptContext:
+    """Reuse the app-scoped SQLite pool and live evidence readers."""
+    calendar = await container.get(CalendarSessionQuery)
+    snapshots = await container.get(ProviderSnapshotReader)
+    lifecycle = await container.get(PartitionLifecycleReader)
+    payloads = (
+        await container.get(FilesystemProviderPayloadStore)
+    ).close_health_reader()
+    audit = SnapshotReadService(snapshots, payloads, lifecycle)
+    settings = await container.get(DataStoreSettings)
+    root = _close_operations_path(settings)
+    return CloseReceiptContext(
+        root=root,
+        verifier=EodReadinessVerifier(
+            snapshots, lifecycle, payloads, calendar=calendar.calendar_status
+        ),
+        verifications=await CloseReleaseVerifications.from_app(container, root),
+        calendar=calendar,
+        margin_query=MarginReadinessQuery(snapshots, lifecycle, audit.read),
+    )
+
+
+def _close_operations_path(settings: DataStoreSettings) -> Path:
+    return settings.data_root / "operations" / "close-session"
+
+
 def close_operations_root(container: Container) -> Path:
     """Return the runtime evidence directory owned by the close flow."""
-    return container.get(DataStoreSettings).data_root / "operations" / "close-session"
+    return _close_operations_path(container.get(DataStoreSettings))
 
 
 def resolve_previous_close(container: Container, scheduled_day: date) -> date:
@@ -349,7 +398,22 @@ def _ingestion_origin() -> Generator[None]:
 
 def read_close_margin(container: Container, scheduled: date) -> dict[str, object]:
     """Read the published-refresh projection without invoking ingestion."""
-    calendar = container.get(CalendarSessionQuery)
+    return _close_margin(
+        container.get(CalendarSessionQuery),
+        scheduled,
+        lambda: MarginReadinessQuery(
+            container.get(ProviderSnapshotReader),
+            container.get(PartitionLifecycleReader),
+            container.get(ProviderSnapshotQuery).read_for_audit,
+        ),
+    )
+
+
+def _close_margin(
+    calendar: CalendarSessionQuery,
+    scheduled: date,
+    query: Callable[[], MarginReadinessQuery],
+) -> dict[str, object]:
     status = calendar.calendar_status(scheduled.isoformat())
     if status != "open":
         return {
@@ -362,11 +426,7 @@ def read_close_margin(container: Container, scheduled: date) -> dict[str, object
     return {
         "trade_date": target,
         "deadline": deadline,
-        **MarginReadinessQuery(
-            container.get(ProviderSnapshotReader),
-            container.get(PartitionLifecycleReader),
-            container.get(ProviderSnapshotQuery),
-        ).read(
+        **query().read(
             target.isoformat(),
             datetime.combine(scheduled, time(8, 30), SHANGHAI),
             deadline,

@@ -19,6 +19,7 @@ from ditto_apps.jobs.close_session import CloseSessionEvidence, run_close_sessio
 from ditto_apps.models.close_session import (
     CloseAdjustmentReceipt,
     ClosePublicationReceipt,
+    CloseReleaseVerification,
 )
 from ditto_apps.registry.contexts import ingestion
 from ditto_platform.services.notification.config import NotificationSettings
@@ -358,6 +359,53 @@ def test_readiness_reads_release_time_only_for_the_matching_version(
     }
     assert archived.last_available_release is not None
     assert archived.last_available_release.data_version_id == "b" * 64
+
+
+def test_home_receipts_check_exact_versions_and_preserve_missing_scope(tmp_path):
+    day = date(2026, 11, 19)
+    now = datetime(2026, 11, 21, tzinfo=UTC)
+    version = "a" * 64
+    store = CloseSessionEvidence(tmp_path)
+    receipt = ClosePublicationReceipt(
+        trade_date=day,
+        checked_at=now,
+        status="published",
+        data_version_id=version,
+    )
+    store.write(receipt)
+    verifications = Mock()
+    verifications.current_versions.return_value = {FULL_A_SHARE_HISTORY: version}
+    verifications.read.return_value = CloseReleaseVerification(
+        data_version_id=version,
+        trade_date=day,
+        scope_key=FULL_A_SHARE_HISTORY,
+        verified_at=now,
+        objects={"b" * 64: 1},
+    )
+
+    publication, stock, etf, verified_at = close_session._read_verified_releases(
+        store, verifications, receipt
+    )
+    assert publication is not None
+    assert publication.scope_issues == {CLOSE_ETF_HISTORY: "SCOPE_RECEIPT_MISSING"}
+    assert verified_at == {FULL_A_SHARE_HISTORY: now}
+    assert stock is not None
+    assert stock.data_version_id == version
+    assert stock.verified_at == now
+    assert etf is None
+    verifications.read.assert_called_once_with(version, FULL_A_SHARE_HISTORY)
+
+    verifications.read.side_effect = ValueError("version revoked")
+    publication, stock, _, verified_at = close_session._read_verified_releases(
+        store, verifications, receipt
+    )
+    assert publication is not None
+    assert publication.scope_issues == {
+        FULL_A_SHARE_HISTORY: "VERSION_UNAVAILABLE",
+        CLOSE_ETF_HISTORY: "SCOPE_RECEIPT_MISSING",
+    }
+    assert stock is None
+    assert not verified_at
 
 
 def test_new_observation_of_same_bytes_recovers_after_failed_refresh(tmp_path):

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: df40668647ab720d5bf3b710e1502f4cd60054589f2d6b46aa66a5b7c7df5e81
+ * Schema SHA-256: 19119fd5d6cf7e7ad55763d50a9d35623fb98da0f37b6a41cc724268c3e54dd3
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9683,6 +9683,10 @@ export interface components {
             publication_history: components["schemas"]["ClosePublicationReceipt"][];
             /** Purpose */
             purpose: string;
+            /** Scope Verified At */
+            scope_verified_at?: {
+                [key: string]: string;
+            };
             /** Source */
             source: string;
             /**
@@ -9710,6 +9714,8 @@ export interface components {
              * Format: date
              */
             through: string;
+            /** Verified At */
+            verified_at?: string | null;
         };
         /**
          * CommodityBar
@@ -25233,6 +25239,8 @@ export interface operations {
             query?: {
                 /** @description 目标交易日 (上海) */
                 trade_date?: string | null;
+                /** @description 归档复核或读回最近核验回执 */
+                view?: "live" | "receipt";
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */

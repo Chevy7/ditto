@@ -171,6 +171,8 @@ export function CloseDataHealth() {
 	const etfVersion = etfIssue || !recordedETF || hasCurrentETFRelease ? lastETFRelease?.data_version_id : recordedETF;
 	const etfThrough = etfVersion === lastETFRelease?.data_version_id ? lastETFRelease?.through : data?.day;
 	const etfTime = etfVersion === recordedETF ? publication?.etf_published_at : lastETFRelease?.published_at;
+	const etfVerifiedAt =
+		etfVersion === recordedETF && !etfIssue ? data?.scopeVerifiedAt["csi_etf_broad"] : lastETFRelease?.verified_at;
 	const margin = data?.margin;
 	const adjustment = data?.adjustment;
 	const hasCurrentRelease = lastRelease && lastRelease.through === data?.day;
@@ -184,11 +186,14 @@ export function CloseDataHealth() {
 	const releaseId = publishedReceipt?.data_version_id ?? lastRelease?.data_version_id;
 	const releaseScope = lastRelease?.data_version_id === releaseId ? lastRelease : undefined;
 	const releaseTime = publishedReceipt?.published_at ?? releaseScope?.published_at;
+	const stockVerifiedAt = publishedReceipt?.data_version_id
+		? data?.scopeVerifiedAt["csi_a_share"]
+		: releaseScope?.verified_at;
 	const otherReceiptId = publication?.data_version_id !== releaseId ? publication?.data_version_id : null;
 
 	return (
 		<div className="space-y-2 px-3 pb-2 text-xs">
-			{isPending && <p role="status">正在核验收盘数据</p>}
+			{isPending && <p role="status">正在读取收盘状态</p>}
 			{isError && (
 				<p role="alert">
 					收盘数据核验失败{" "}
@@ -285,6 +290,7 @@ export function CloseDataHealth() {
 											)}
 										/>
 									</p>
+									{stockVerifiedAt && <p>A 股归档最近核验于 {formatTime(stockVerifiedAt)}</p>}
 									<p>
 										A 股价格与执行 · 普通历史研究{" "}
 										<a className="underline" href="/research/backtests">
@@ -296,7 +302,8 @@ export function CloseDataHealth() {
 							{data.calendarStatus !== "closed" && (
 								<div className="space-y-1">
 									<p>
-										ETF 价格与执行 · {etfIssue ? closeReadinessReason(etfIssue) : recordedETF ? "已核验" : "待核验"}
+										ETF 价格与执行 ·{" "}
+										{etfIssue ? closeReadinessReason(etfIssue) : etfVerifiedAt ? "有核验回执" : "待核验"}
 									</p>
 									{etfVersion && (
 										<p>
@@ -307,6 +314,7 @@ export function CloseDataHealth() {
 											/>
 										</p>
 									)}
+									{etfVerifiedAt && <p>ETF 归档最近核验于 {formatTime(etfVerifiedAt)}</p>}
 									{recordedETF && etfVersion !== recordedETF && (
 										<p>
 											ETF 业务日回执{" "}

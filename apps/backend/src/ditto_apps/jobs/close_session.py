@@ -1,10 +1,11 @@
 """Shared evidence-driven close publication and deadline adapters."""
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime, time
+from functools import cache, partial
 from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
@@ -37,13 +38,18 @@ from ditto_apps.models.close_session import (
     ClosePublicationReceipt,
     CloseReadinessResponse,
     CloseReleaseReference,
+    CloseReleaseVerification,
 )
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.adjustment_reconciliation import (
     reconcile_close_adjustment,
 )
-from ditto_apps.registry.contexts.canonical_recovery import latest_close_release
+from ditto_apps.registry.contexts.canonical_recovery import (
+    CloseReleaseVerifications,
+    latest_close_release,
+)
 from ditto_apps.registry.contexts.ingestion import (
+    CloseReceiptContext,
     build_eod_readiness_verifier,
     close_operations_root,
     publish_close_history,
@@ -394,6 +400,7 @@ def _run_locked_close(
         report.status, day, prior, reconcile_publication=reconcile_publication
     )
     store.record_publication(prior, receipt)
+    _record_release_verifications(container, store, receipt)
     if receipt.status == "published" and receipt.factor_status in {
         "waiting",
         "blocked",
@@ -658,23 +665,42 @@ def run_close_deadline(scheduled_day: str, *, morning: bool) -> list[dict[str, o
     ]
 
 
-def read_close_session(day: date | None = None) -> CloseReadinessResponse:
+def read_close_session(
+    day: date | None = None, *, receipts: CloseReceiptContext | None = None
+) -> CloseReadinessResponse:
     """Project source rows, exact publication and email outcomes without fetching."""
-    container = make_app_container()
-    try:
-        verifier = build_eod_readiness_verifier(container)
+    with ExitStack() as stack:
+        if receipts is None:
+            container = make_app_container()
+            stack.callback(container.close)
+            verifier = build_eod_readiness_verifier(container)
+            store = CloseSessionEvidence(close_operations_root(container))
+            previous_close = partial(resolve_previous_close, container)
+            margin = partial(read_close_margin, container)
+        else:
+            verifier = receipts.verifier
+            store = CloseSessionEvidence(receipts.root)
+            previous_close = receipts.previous_close
+            margin = receipts.margin
         if day is None:
             now = datetime.now(_SHANGHAI)
             day = now.date()
             if now.time() < time(15):
-                day = resolve_previous_close(container, day)
+                day = previous_close(day)
         report = verifier.verify(trade_date=day, retry=False)
-        store = CloseSessionEvidence(close_operations_root(container))
-        release = _read_release_reference(store)
-        etf_release = _read_release_reference(store, scope_key=CLOSE_ETF_HISTORY)
         publication = store.read(day)
-        if publication is not None:
-            publication = _recheck_publication(publication, release, etf_release)
+        verified_at: dict[str, datetime] = {}
+        if receipts is not None:
+            if publication is not None and publication.trade_date != day:
+                publication = None
+            publication, release, etf_release, verified_at = _read_verified_releases(
+                store, receipts.verifications, publication
+            )
+        else:
+            release = _read_release_reference(store)
+            etf_release = _read_release_reference(store, scope_key=CLOSE_ETF_HISTORY)
+            if publication is not None:
+                publication = _recheck_publication(publication, release, etf_release)
         adjustments = store.adjustments(day)
         return CloseReadinessResponse(
             trade_date=day,
@@ -691,9 +717,8 @@ def read_close_session(day: date | None = None) -> CloseReadinessResponse:
             publication_history=store.publications(day),
             last_available_release=release,
             last_available_etf_release=etf_release,
-            margin=CloseMarginEvidence.model_validate(
-                read_close_margin(container, day)
-            ),
+            scope_verified_at=verified_at,
+            margin=CloseMarginEvidence.model_validate(margin(day)),
             deadlines=store.read_cutoffs(day),
             adjustment_reconciliation=adjustments[-1] if adjustments else None,
             first_adjustment_reconciliation=adjustments[0]
@@ -708,8 +733,168 @@ def read_close_session(day: date | None = None) -> CloseReadinessResponse:
                 if item is not None
             ],
         )
+
+
+def _published_versions(receipt: ClosePublicationReceipt) -> dict[str, str]:
+    if receipt.status != "published" and not (
+        receipt.status == "blocked" and receipt.scope_issues
+    ):
+        return {}
+    return {
+        scope: version
+        for scope, version in (
+            (FULL_A_SHARE_HISTORY, receipt.data_version_id),
+            (CLOSE_ETF_HISTORY, receipt.etf_data_version_id),
+        )
+        if version is not None and scope not in (receipt.scope_issues or {})
+    }
+
+
+def _record_release_verifications(
+    container: Container,
+    store: CloseSessionEvidence,
+    receipt: ClosePublicationReceipt,
+    *,
+    force: bool = False,
+) -> dict[str, datetime]:
+    versions = _published_versions(receipt)
+    if not versions:
+        return {}
+    verifications = CloseReleaseVerifications.from_container(container, store.root)
+    verified_at: dict[str, datetime] = {}
+    for scope, version in versions.items():
+        try:
+            proof = None
+            if not force:
+                try:
+                    proof = verifications.read(version, scope)
+                except (OSError, ValueError):
+                    pass
+            if (
+                proof is None
+                or proof.trade_date != receipt.trade_date
+                or (receipt.recovered_at and proof.verified_at < receipt.recovered_at)
+            ):
+                proof = verifications.record(version, scope, receipt.trade_date)
+            verified_at[scope] = proof.verified_at
+        except (OSError, ValueError) as error:
+            logger.warning(
+                "Close archive verification receipt unavailable",
+                trade_date=receipt.trade_date.isoformat(),
+                scope=scope,
+                reason=str(error),
+            )
+    return verified_at
+
+
+def refresh_close_verifications(day: date) -> dict[str, datetime]:
+    """Fully verify the exact published scopes and record a dated witness."""
+    container = make_app_container()
+    try:
+        store = CloseSessionEvidence(close_operations_root(container))
+        with store.lock(day):
+            receipt = store.read(day)
+            if receipt is None or receipt.trade_date != day:
+                return {}
+            return _record_release_verifications(container, store, receipt, force=True)
     finally:
         container.close()
+
+
+def _read_verified_releases(
+    store: CloseSessionEvidence,
+    verifications: CloseReleaseVerifications,
+    publication: ClosePublicationReceipt | None,
+) -> tuple[
+    ClosePublicationReceipt | None,
+    CloseReleaseReference | None,
+    CloseReleaseReference | None,
+    dict[str, datetime],
+]:
+    @cache
+    def read_proof(version: str, scope: str) -> CloseReleaseVerification:
+        return verifications.read(version, scope)
+
+    try:
+        registered = verifications.current_versions()
+    except ValueError:
+        registered = {}
+
+    dates: dict[str, datetime] = {}
+    if publication is not None:
+        prior_issues = publication.scope_issues or {}
+        prior_details = publication.scope_issue_details or {}
+
+        def check(
+            target: date,
+            scope: str,
+            version: str | None,
+            _: CloseReleaseReference | None,
+        ) -> ScopeIssue:
+            if scope in prior_issues:
+                return prior_issues[scope], prior_details.get(scope)
+            if version is None:
+                return "SCOPE_RECEIPT_MISSING", None
+            try:
+                proof = read_proof(version, scope)
+            except (OSError, ValueError) as error:
+                return "VERSION_UNAVAILABLE", str(error)
+            if proof.trade_date != target:
+                return "VERSION_TARGET_MISMATCH", proof.trade_date.isoformat()
+            dates[scope] = proof.verified_at
+            return None, None
+
+        publication = _recheck_publication(publication, check_scope=check)
+    return (
+        publication,
+        _verified_reference(
+            store,
+            read_proof,
+            registered.get(FULL_A_SHARE_HISTORY),
+            FULL_A_SHARE_HISTORY,
+        ),
+        _verified_reference(
+            store, read_proof, registered.get(CLOSE_ETF_HISTORY), CLOSE_ETF_HISTORY
+        ),
+        dates,
+    )
+
+
+def _verified_reference(
+    store: CloseSessionEvidence,
+    read_proof: Callable[[str, str], CloseReleaseVerification],
+    version: str | None,
+    scope: str,
+) -> CloseReleaseReference | None:
+    if version is None:
+        return None
+    try:
+        proof = read_proof(version, scope)
+        receipt = store.read(proof.trade_date)
+    except (OSError, ValueError):
+        return None
+    if (
+        receipt is None
+        or receipt.trade_date != proof.trade_date
+        or _published_versions(receipt).get(scope) != version
+    ):
+        return None
+    return CloseReleaseReference(
+        data_version_id=version,
+        through=proof.trade_date,
+        published_at=(
+            receipt.published_at
+            if scope == FULL_A_SHARE_HISTORY
+            else receipt.etf_published_at
+        ),
+        verified_at=proof.verified_at,
+    )
+
+
+type ScopeIssue = tuple[str | None, str | None]
+type ScopeCheck = Callable[
+    [date, str, str | None, CloseReleaseReference | None], ScopeIssue
+]
 
 
 def _recheck_publication(
@@ -718,6 +903,7 @@ def _recheck_publication(
     etf_release: CloseReleaseReference | None = None,
     *,
     recover: bool = False,
+    check_scope: ScopeCheck | None = None,
 ) -> ClosePublicationReceipt:
     if receipt.status != "published" and not receipt.scope_issues:
         return receipt
@@ -727,7 +913,9 @@ def _recheck_publication(
         (FULL_A_SHARE_HISTORY, receipt.data_version_id, stock_release),
         (CLOSE_ETF_HISTORY, receipt.etf_data_version_id, etf_release),
     ):
-        issue, detail = _scope_issue(receipt.trade_date, scope, version, current)
+        issue, detail = (check_scope or _scope_issue)(
+            receipt.trade_date, scope, version, current
+        )
         if issue is not None:
             issues[scope] = issue
         if detail is not None:

@@ -1,9 +1,9 @@
 """Wire models for the shared close-session evidence projection."""
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel, Field
 
 type CloseMailEvent = Literal["overdue", "recovered"]
 
@@ -97,6 +97,22 @@ class CloseReleaseReference(BaseModel):
     data_version_id: str
     through: date
     published_at: datetime | None = None
+    verified_at: datetime | None = None
+
+
+_ArchiveDigest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+class CloseReleaseVerification(BaseModel):
+    """Completed archive verification for one exact close release."""
+
+    data_version_id: _ArchiveDigest
+    scope_key: str
+    trade_date: date
+    verified_at: AwareDatetime
+    objects: Annotated[
+        dict[_ArchiveDigest, Annotated[int, Field(gt=0)]], Field(min_length=1)
+    ]
 
 
 class CloseAdjustmentFinding(BaseModel):
@@ -182,6 +198,7 @@ class CloseReadinessResponse(BaseModel):
     publication_history: list[ClosePublicationReceipt] = []
     last_available_release: CloseReleaseReference | None = None
     last_available_etf_release: CloseReleaseReference | None = None
+    scope_verified_at: dict[str, datetime] = Field(default_factory=dict)
     margin: CloseMarginEvidence
     mail: list[CloseMailReceipt]
     deadlines: list[CloseDeadlineReceipt]

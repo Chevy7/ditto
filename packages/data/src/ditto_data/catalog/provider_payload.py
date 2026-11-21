@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import os
 import re
+import stat
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Protocol, runtime_checkable
 from uuid import uuid4
@@ -26,6 +29,7 @@ __all__ = [
 _IDENTITY_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]*")
 _CHECKSUM_PATTERN = re.compile(r"[0-9a-f]{32}")
 _PAYLOAD_ROOT = PurePosixPath("provider_payloads")
+_MAX_CACHED_CLOSE_ROWS = 20_000
 # #646 added checksum sort keys for these datasets after artifacts were retained.
 _LEGACY_UNSORTED_DATASETS = frozenset({"commodity_daily", "fx_daily"})
 _SCHEMA_COLLISION_MESSAGE = "provider payload checksum collides across schemas: {uri}"
@@ -102,6 +106,11 @@ class FilesystemProviderPayloadStore:
 
     def __init__(self, data_root: Path) -> None:
         self._data_root = data_root.expanduser().resolve(strict=False)
+        self._close_payload = lru_cache(maxsize=24)(self._read_close_payload)
+
+    def close_health_reader(self) -> ProviderPayloadReader:
+        """Reuse only small verified payloads for the close health projection."""
+        return _CloseHealthPayloadReader(self._close_health_frame)
 
     def retain_payload(
         self,
@@ -182,6 +191,22 @@ class FilesystemProviderPayloadStore:
                 f"provider payload schema fingerprint mismatch: {artifact.uri}"
             )
         return frame
+
+    def _close_health_frame(self, artifact: ProviderPayloadArtifact) -> pl.DataFrame:
+        if artifact.row_count > _MAX_CACHED_CLOSE_ROWS:
+            return self.read_payload(artifact)
+        path = self._resolve_uri(artifact.uri)
+        identity = (
+            *_file_identity(path),
+            *_file_identity(path.with_name(f"{path.name}.schema")),
+        )
+        # The caller can update its frame without mutating the cached table.
+        return self._close_payload(artifact, identity).clone()
+
+    def _read_close_payload(
+        self, artifact: ProviderPayloadArtifact, _identity: tuple[int, ...]
+    ) -> pl.DataFrame:
+        return self.read_payload(artifact)
 
     @staticmethod
     def _tolerate_empty_schema_drift(
@@ -287,3 +312,18 @@ class FilesystemProviderPayloadStore:
             checksum = ChecksumCompute.from_dataframe(payload)
         if checksum != artifact.checksum or len(payload) != artifact.row_count:
             raise ValueError("immutable provider payload checksum or row count drifted")
+
+
+class _CloseHealthPayloadReader:
+    def __init__(self, read: Callable[[ProviderPayloadArtifact], pl.DataFrame]) -> None:
+        self._read = read
+
+    def read_payload(self, artifact: ProviderPayloadArtifact) -> pl.DataFrame:
+        return self._read(artifact)
+
+
+def _file_identity(path: Path) -> tuple[int, ...]:
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode) or not info.st_size:
+        raise ValueError("provider payload member missing or unreadable")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns

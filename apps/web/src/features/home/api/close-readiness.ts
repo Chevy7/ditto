@@ -94,7 +94,7 @@ function adjustmentView(receipt?: AdjustmentReceipt | null) {
 
 function getCloseReadiness(day: string) {
 	return apiClient.get("/api/v1/ingestion/close-readiness", {
-		params: { query: day ? { trade_date: day } : {} },
+		params: { query: { view: "receipt", ...(day ? { trade_date: day } : {}) } },
 	});
 }
 
@@ -111,6 +111,7 @@ export async function fetchCloseReadiness(day: string) {
 		publicationHistory: report.publication_history ?? [],
 		lastRelease: report.last_available_release,
 		lastETFRelease: report.last_available_etf_release,
+		scopeVerifiedAt: report.scope_verified_at ?? {},
 		margin: report.margin,
 		mail: report.mail,
 		adjustment: adjustmentView(report.adjustment_reconciliation),

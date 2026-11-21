@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 from collections import OrderedDict
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import closing, contextmanager
@@ -594,6 +595,11 @@ class CanonicalDataService:
         with self._reader() as connection:
             return self._version_issues(connection, version_ids)
 
+    def current_version_ids(self) -> dict[str, str]:
+        """Read the registered current identities without opening their manifests."""
+        with self._reader() as connection:
+            return dict(connection.execute("SELECT scope_key, version_id FROM current"))
+
     @classmethod
     def _assert_versions(cls, connection: sqlite3.Connection, ids: set[str]) -> None:
         issues = cls._version_issues(connection, ids)
@@ -895,7 +901,7 @@ class CanonicalDataService:
                 _verify_issuer_status_inputs(dataset, selected, inputs)
             yield _project(scan, definition.date_column, query)
 
-    def verify_objects(self, bound: BoundPublication) -> None:
+    def verify_objects(self, bound: BoundPublication) -> dict[str, int]:
         """Check all retained bytes when reporting availability without opening rows."""
         self.assert_usable(bound.version_id)
         if _digest(_encode(bound.manifest)) != bound.version_id:
@@ -919,6 +925,35 @@ class CanonicalDataService:
                     "canonical file integrity: unable to read partition"
                 ) from exc
         self.assert_usable(bound.version_id)
+        return dict(sorted(objects))
+
+    def assert_archive_present(
+        self, version_id: str, objects: Mapping[str, int]
+    ) -> None:
+        """Check live presence and registration of a previously verified archive."""
+        if re.fullmatch(r"[0-9a-f]{64}", version_id) is None or not objects:
+            raise ValueError("invalid canonical archive identity")
+        for digest, size in objects.items():
+            if re.fullmatch(r"[0-9a-f]{64}", digest) is None or size <= 0:
+                raise ValueError("invalid canonical archive object")
+        missing = {f"{digest}.parquet" for digest in objects}
+        try:
+            manifest = (self.root / "versions" / f"{version_id}.json").stat()
+            if not stat.S_ISREG(manifest.st_mode) or not manifest.st_size:
+                raise ValueError("canonical archive manifest is missing or empty")
+            # The receipt records byte verification. Enumerate physical names for
+            # live absence, without restating or reopening every immutable object.
+            with os.scandir(self.root / "objects") as entries:
+                for entry in entries:
+                    if entry.name in missing and entry.is_file(follow_symlinks=False):
+                        missing.remove(entry.name)
+                        if not missing:
+                            break
+        except OSError as exc:
+            raise ValueError("canonical archive member missing or unreadable") from exc
+        if missing:
+            raise ValueError("canonical archive member missing")
+        self.assert_usable(version_id)
 
     def verify_readable(
         self,

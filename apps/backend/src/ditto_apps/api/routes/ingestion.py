@@ -9,9 +9,9 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
-from dishka import FromComponent
+from dishka import AsyncContainer, FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.config import get_all_datasets
 from ditto_application.queries.catalog import (
@@ -45,6 +45,7 @@ from ditto_apps.models.ingestion import (
     IngestionHistoryItem,
     IngestionStatusResponse,
 )
+from ditto_apps.registry.contexts.ingestion import close_receipt_context
 
 router = APIRouter(prefix="/ingestion", tags=["ingestion"])
 
@@ -86,10 +87,24 @@ def to_catalog_asset_response(asset: CatalogAsset) -> CatalogAssetResponse:
     response_model=APIResponse[CloseReadinessResponse],
     operation_id="ingestion_get_close_readiness",
 )
+@inject
 async def get_close_readiness(
+    container: Annotated[AsyncContainer, FromComponent()],
     trade_date: Annotated[date | None, Query(description="目标交易日 (上海)")] = None,
+    view: Annotated[
+        Literal["live", "receipt"],
+        Query(description="归档复核或读回最近核验回执"),
+    ] = "live",
 ) -> APIResponse[CloseReadinessResponse]:
     """Show retained close evidence for the selected trading session."""
+    if view == "receipt":
+        return APIResponse(
+            data=await run_blocking(
+                read_close_session,
+                trade_date,
+                receipts=await close_receipt_context(container),
+            )
+        )
     return APIResponse(data=await run_blocking(read_close_session, trade_date))
 
 
