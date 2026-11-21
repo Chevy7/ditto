@@ -164,12 +164,23 @@ export function CloseDataHealth() {
 	});
 	const publication = data?.publication;
 	const lastRelease = data?.lastRelease;
+	const lastETFRelease = data?.lastETFRelease;
+	const etfIssue = publication?.scope_issues?.["csi_etf_broad"];
+	const recordedETF = publication?.etf_data_version_id;
+	const hasCurrentETFRelease = lastETFRelease && lastETFRelease.through === data?.day;
+	const etfVersion = etfIssue || !recordedETF || hasCurrentETFRelease ? lastETFRelease?.data_version_id : recordedETF;
+	const etfThrough = etfVersion === lastETFRelease?.data_version_id ? lastETFRelease?.through : data?.day;
+	const etfTime = etfVersion === recordedETF ? publication?.etf_published_at : lastETFRelease?.published_at;
 	const margin = data?.margin;
 	const adjustment = data?.adjustment;
 	const hasCurrentRelease = lastRelease && lastRelease.through === data?.day;
 	const supersededReceipt = hasCurrentRelease && lastRelease.data_version_id !== publication?.data_version_id;
 	const displayReceipt = supersededReceipt ? null : publication;
-	const publishedReceipt = displayReceipt?.status === "published" ? displayReceipt : null;
+	const publishedReceipt =
+		displayReceipt?.status === "published" ||
+		(displayReceipt?.scope_issues && !displayReceipt.scope_issues["csi_a_share"])
+			? displayReceipt
+			: null;
 	const releaseId = publishedReceipt?.data_version_id ?? lastRelease?.data_version_id;
 	const releaseScope = lastRelease?.data_version_id === releaseId ? lastRelease : undefined;
 	const releaseTime = publishedReceipt?.published_at ?? releaseScope?.published_at;
@@ -197,8 +208,7 @@ export function CloseDataHealth() {
 								: `核心数据 ${data.readyCount}/${data.datasets.length} 就绪`}
 					</p>
 					<p>
-						规范发布{" "}
-						{displayReceipt ? PUBLICATION_LABELS[displayReceipt.status] : hasCurrentRelease ? "已发布" : "等待"}
+						规范发布 {publication ? PUBLICATION_LABELS[publication.status] : "等待双范围回执"}
 						{" · "}
 						因子 {displayReceipt ? FACTOR_LABELS[displayReceipt.factor_status] : "待核验"}
 					</p>
@@ -257,6 +267,31 @@ export function CloseDataHealth() {
 											查看回测资格
 										</a>
 									</p>
+								</div>
+							)}
+							{data.calendarStatus !== "closed" && (
+								<div className="space-y-1">
+									<p>
+										ETF 价格与执行 · {etfIssue ? closeReadinessReason(etfIssue) : recordedETF ? "已核验" : "待核验"}
+									</p>
+									{etfVersion && (
+										<p>
+											{etfVersion === recordedETF && !etfIssue ? "ETF 发布版本" : "当前可用 ETF 版本"}{" "}
+											<IdentityText
+												value={etfVersion}
+												label={releaseLabel(etfVersion, `ETF 数据截至 ${etfThrough}`, etfTime)}
+											/>
+										</p>
+									)}
+									{recordedETF && etfVersion !== recordedETF && (
+										<p>
+											ETF 业务日回执{" "}
+											<IdentityText
+												value={recordedETF}
+												label={releaseLabel(recordedETF, `ETF 业务日 ${data.day}`, publication?.etf_published_at)}
+											/>
+										</p>
+									)}
 								</div>
 							)}
 							{otherReceiptId && (
@@ -327,6 +362,14 @@ export function CloseDataHealth() {
 								<p key={deadline.scheduled_at}>
 									{formatTime(deadline.scheduled_at)} · {DEADLINE_LABELS[deadline.status]}
 									<span className="block">实际核验 {formatTime(deadline.checked_at)}</span>
+									{deadline.publication?.status === "published" && !deadline.publication.etf_data_version_id && (
+										<span className="block">原截止缺少 ETF 发布回执</span>
+									)}
+									{deadline.publication?.scope_issues?.["csi_etf_broad"] && (
+										<span className="block">
+											ETF · {closeReadinessReason(deadline.publication.scope_issues["csi_etf_broad"])}
+										</span>
+									)}
 									{deadline.status !== "closed" && (
 										<span className="block">截止时复权对账 {deadline.adjustment?.status ?? "无留存证据"}</span>
 									)}

@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import orjson
 from dishka import Container
 from ditto_application.exceptions import AppError
+from ditto_application.processes.ingestion.advance_history import CLOSE_ETF_HISTORY
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
 )
@@ -43,9 +44,9 @@ from ditto_apps.registry.contexts.adjustment_reconciliation import (
 )
 from ditto_apps.registry.contexts.canonical_recovery import latest_close_release
 from ditto_apps.registry.contexts.ingestion import (
-    advance_closed_a_share_history,
     build_eod_readiness_verifier,
     close_operations_root,
+    publish_close_history,
     read_close_margin,
     repair_missing_close_inputs,
     resolve_previous_close,
@@ -172,12 +173,16 @@ class CloseSessionEvidence:
                 if report.factor_status == "complete"
                 else report.checked_at
             )
-            if ready_at <= scheduled:
-                status = "ready_by_deadline"
-            elif report.published_at is not None and report.published_at > scheduled:
-                status = "published_after_deadline"
-            else:
+            if report.published_at is None or report.etf_published_at is None:
                 status = "unknown_at_deadline"
+            else:
+                published_at = max(report.published_at, report.etf_published_at)
+                if published_at > scheduled:
+                    status = "published_after_deadline"
+                elif max(ready_at, published_at) <= scheduled:
+                    status = "ready_by_deadline"
+                else:
+                    status = "unknown_at_deadline"
         observation = CloseDeadlineReceipt(
             scheduled_at=scheduled,
             checked_at=checked,
@@ -234,7 +239,10 @@ def run_close_session(
             with store.lock(day):
                 return _run_locked_close(container, store, day, repair_attempts)
         except LockAcquisitionError:
-            return store.read(day) or ClosePublicationReceipt(
+            prior = store.read(day)
+            if prior is not None:
+                return _recheck_publication(prior)
+            return ClosePublicationReceipt(
                 trade_date=day,
                 checked_at=datetime.now(UTC),
                 status="waiting",
@@ -256,6 +264,7 @@ def _check_close_deadline(
             checked_at=report.checked_at,
             status="skipped" if report.status == "skipped" else "waiting",
         )
+        observed = _recheck_publication(observed)
         store.record_cutoff(observed, scheduled, report.checked_at, report.missing)
         if close_needs_followup(observed):
             _notify(
@@ -288,7 +297,9 @@ def _run_locked_close(
     if repair_attempts is not None:
         _reconcile_after_repair(container, store, day)
     receipt = _advance_session(report.status, day, prior)
-    store.write(receipt)
+    # A present-day availability failure cannot rewrite the historical observation.
+    if prior is None or prior.status != "published":
+        store.write(receipt)
     if receipt.status == "published" and receipt.factor_status in {
         "waiting",
         "blocked",
@@ -375,16 +386,7 @@ def _advance_session(
 ) -> ClosePublicationReceipt:
     now = datetime.now(UTC)
     if prior is not None and prior.data_version_id is not None:
-        try:
-            latest_close_release(prior.data_version_id)
-        except ValueError:
-            return ClosePublicationReceipt(
-                trade_date=day,
-                checked_at=now,
-                status="blocked",
-                reason="VERSION_UNAVAILABLE",
-            )
-        return prior
+        return _recheck_publication(prior)
     if status == "skipped":
         state = "skipped"
         reason = None
@@ -395,7 +397,7 @@ def _advance_session(
         started = perf_counter()
         publication_times: list[datetime] = []
         try:
-            version = advance_closed_a_share_history(
+            versions = publish_close_history(
                 day.isoformat(), on_publish=publication_times.append
             )
         except (AppError, ValueError, OSError) as error:
@@ -406,14 +408,17 @@ def _advance_session(
                 reason=str(error),
                 publication_seconds=perf_counter() - started,
             )
-        if version is not None:
+        if versions:
             checked = datetime.now(UTC)
+            completed_at = next(iter(publication_times), None)
             return ClosePublicationReceipt(
                 trade_date=day,
                 checked_at=checked,
                 status="published",
-                data_version_id=version,
-                published_at=next(iter(publication_times), None),
+                data_version_id=versions[FULL_A_SHARE_HISTORY],
+                etf_data_version_id=versions[CLOSE_ETF_HISTORY],
+                published_at=completed_at,
+                etf_published_at=completed_at,
                 publication_seconds=perf_counter() - started,
             )
         state = "skipped"
@@ -530,22 +535,10 @@ def read_close_session(day: date | None = None) -> CloseReadinessResponse:
         report = verifier.verify(trade_date=day, retry=False)
         store = CloseSessionEvidence(close_operations_root(container))
         release = _read_release_reference(store)
+        etf_release = _read_release_reference(store, scope_key=CLOSE_ETF_HISTORY)
         publication = store.read(day)
-        if (
-            publication is not None
-            and publication.status == "published"
-            and publication.data_version_id
-            and (
-                release is None
-                or release.data_version_id != publication.data_version_id
-            )
-        ):
-            try:
-                latest_close_release(publication.data_version_id)
-            except ValueError:
-                publication = publication.model_copy(
-                    update={"status": "blocked", "reason": "VERSION_UNAVAILABLE"}
-                )
+        if publication is not None:
+            publication = _recheck_publication(publication, release, etf_release)
         adjustments = store.adjustments(day)
         return CloseReadinessResponse(
             trade_date=day,
@@ -560,6 +553,7 @@ def read_close_session(day: date | None = None) -> CloseReadinessResponse:
             ],
             publication=publication,
             last_available_release=release,
+            last_available_etf_release=etf_release,
             margin=CloseMarginEvidence.model_validate(
                 read_close_margin(container, day)
             ),
@@ -581,22 +575,70 @@ def read_close_session(day: date | None = None) -> CloseReadinessResponse:
         container.close()
 
 
+def _recheck_publication(
+    receipt: ClosePublicationReceipt,
+    stock_release: CloseReleaseReference | None = None,
+    etf_release: CloseReleaseReference | None = None,
+) -> ClosePublicationReceipt:
+    if receipt.status != "published":
+        return receipt
+    issues: dict[str, str] = {}
+    for scope, version, current in (
+        (FULL_A_SHARE_HISTORY, receipt.data_version_id, stock_release),
+        (CLOSE_ETF_HISTORY, receipt.etf_data_version_id, etf_release),
+    ):
+        if version is None:
+            issues[scope] = "SCOPE_RECEIPT_MISSING"
+            continue
+        if current is not None and current.data_version_id == version:
+            through = current.through
+        else:
+            try:
+                _, through = (
+                    latest_close_release(version)
+                    if scope == FULL_A_SHARE_HISTORY
+                    else latest_close_release(version, scope_key=scope)
+                )
+            except (ValueError, OSError):
+                issues[scope] = "VERSION_UNAVAILABLE"
+                continue
+        if through != receipt.trade_date:
+            issues[scope] = "VERSION_TARGET_MISMATCH"
+    if not issues:
+        return receipt
+    return receipt.model_copy(
+        update={
+            "status": "blocked",
+            "reason": issues.get(
+                FULL_A_SHARE_HISTORY, "ETF_PUBLICATION_REVIEW_REQUIRED"
+            ),
+            "scope_issues": issues,
+        }
+    )
+
+
 def _read_release_reference(
-    store: CloseSessionEvidence,
+    store: CloseSessionEvidence, *, scope_key: str = FULL_A_SHARE_HISTORY
 ) -> CloseReleaseReference | None:
     try:
-        version, through = latest_close_release()
-    except ValueError:
+        version, through = (
+            latest_close_release()
+            if scope_key == FULL_A_SHARE_HISTORY
+            else latest_close_release(scope_key=scope_key)
+        )
+    except (ValueError, OSError):
         return None
     receipt = store.read(through)
-    published_at = (
-        receipt.published_at
-        if receipt is not None
+    published_at = None
+    if (
+        receipt is not None
         and receipt.status == "published"
         and receipt.trade_date == through
-        and receipt.data_version_id == version
-        else None
-    )
+    ):
+        if scope_key == FULL_A_SHARE_HISTORY and receipt.data_version_id == version:
+            published_at = receipt.published_at
+        if scope_key == CLOSE_ETF_HISTORY and receipt.etf_data_version_id == version:
+            published_at = receipt.etf_published_at
     return CloseReleaseReference(
         data_version_id=version, through=through, published_at=published_at
     )

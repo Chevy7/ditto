@@ -270,7 +270,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 								<p className="break-all">
 									范围 {coverage.scope_key ?? "未记录"} · 版本 {coverage.data_version_id}
 								</p>
-								{coverage.start_date ? <p>最早可开始交易日 {coverage.start_date}。</p> : null}
+								{coverage.start_date ? <p>价格与执行覆盖起点 {coverage.start_date}。</p> : null}
 								{coverage.limitations?.map((limitation) => (
 									<p key={limitation}>{limitation}</p>
 								))}

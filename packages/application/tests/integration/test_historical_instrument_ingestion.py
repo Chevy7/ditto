@@ -583,7 +583,14 @@ def test_fund_share_repair_waits_for_etf_coverage(
         tmp_path, dataset, quality_checker=_quality_checker(dataset)
     ) as runtime:
         coordinator, _ = _coordinator(
-            runtime, _MarketSource(), service, market_fetcher=market
+            runtime,
+            _MarketSource(),
+            service,
+            market_fetcher=market,
+            market_query=Mock(
+                get_etf_bars=Mock(return_value=pl.DataFrame({"instrument_id": [5]})),
+                get_fund_share=lambda *_: runtime.store.read("market/etf/fund_share"),
+            ),
         )
         with monkeypatch.context() as legacy:
             legacy.setattr(
@@ -670,6 +677,81 @@ def test_fund_share_repair_waits_for_etf_coverage(
 
 
 @pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.integration
+def test_fund_share_market_coverage_uses_quoted_identities(
+    tmp_path, service, metadata_db, fund_share_repair_source
+):
+    dataset, day, rows, _, _, _ = fund_share_repair_source
+    metadata_db.execute("""INSERT INTO instrument
+        (instrument_id, ticker, exchange, asset_class, list_date, is_active)
+        VALUES (7, '562720', 'XSHG', 'etf', '2026-11-19', 1),
+               (8, '159917', 'XSHE', 'etf', '2026-11-19', 1)""")
+    metadata_db.execute("""INSERT INTO instrument_mapping
+        (instrument_id, source, source_ticker, effective_from, is_primary)
+        VALUES (7, 'tushare', '562720.SH', '2026-11-19', 1),
+               (8, 'tushare', '159917.SZ', '2026-11-19', 1)""")
+    metadata_db.commit()
+    equal_count = pl.concat(
+        [
+            rows.head(4),
+            rows.slice(4, 1).with_columns(
+                pl.lit("159917.SZ").alias("ts_code"), pl.lit("SZ").alias("market")
+            ),
+        ]
+    )
+    complete = rows.slice(3, 2)
+    client = Mock()
+    client.query.side_effect = [equal_count, complete, complete.head(1)]
+    market = Mock(
+        spec=MarketFetcher,
+        fetch_fund_share=ETFTushareAdapter(_client=client).fetch_fund_share,
+    )
+    with _pipeline(
+        tmp_path, dataset, quality_checker=_quality_checker(dataset)
+    ) as runtime:
+        coordinator, _ = _coordinator(
+            runtime,
+            _MarketSource(),
+            service,
+            market_fetcher=market,
+            market_query=Mock(
+                get_etf_bars=Mock(return_value=pl.DataFrame({"instrument_id": [5, 7]})),
+                get_fund_share=lambda *_: runtime.store.read("market/etf/fund_share"),
+            ),
+        )
+        partial = coordinator.ingest_date(dataset, day)
+        assert partial.error == "ETF_COVERAGE_PENDING"
+        assert partial.row_count == 2
+        assert "1/2" in partial.message
+        assert "562720.SH" in partial.message
+        logs = runtime.ports.ingestion_log_store
+        partial_log = logs.get_log(dataset, "tushare", day)
+        assert partial_log is not None
+        assert partial_log.error_message == partial.message
+        assert runtime.store.read("market/etf/fund_share").height == 2
+        assert not runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset)
+
+        repaired = coordinator.ingest_date(dataset, day)
+        assert repaired.status == "success", repaired
+        assert repaired.row_count == 2
+        market_log = logs.get_log(dataset, "tushare", day)
+        assert market_log is not None
+        assert market_log.checksum == repaired.checksum
+        assert market_log.first_attempt_at is not None
+        assert coordinator.ingest_date(dataset, day).status == "skipped"
+
+        targeted = coordinator.ingest_by_instrument(
+            dataset,
+            InstrumentIngestParams(ticker="159915.SZ", start_date=day, end_date=day),
+        )
+        assert targeted.status == "success", targeted
+        assert logs.get_log(dataset, "tushare", day) == market_log
+        assert (
+            len(runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset)) == 2
+        )
+
+
 @pytest.mark.parametrize("wrong_ticker", [True, False])
 def test_fund_share_rejects_rows_outside_instrument_request(
     tmp_path, service, fund_share_repair_source, wrong_ticker

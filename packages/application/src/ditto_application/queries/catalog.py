@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -11,7 +12,12 @@ from ditto_data.catalog import (
     DataCatalogReader,
     default_dataset_metadata,
 )
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
+from ditto_data.catalog.dataset_spec import MARKET_ONLY_INGESTION_LOG_DATASETS
+from ditto_data.catalog.snapshot_completion import (
+    canonical_write_identity,
+    is_completed_checkpoint,
+)
+from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 
 from ditto_application.catalog_freshness import (
@@ -110,10 +116,12 @@ class CatalogQueryFacade:
         *,
         snapshot_reader: ProviderSnapshotReader | None = None,
         lifecycle_reader: PartitionLifecycleReader | None = None,
+        fund_share_qualifies: Callable[[ProviderSnapshot, str], bool] | None = None,
     ) -> None:
         self._data_catalog_reader = data_catalog_reader
         self._snapshot_reader = snapshot_reader
         self._lifecycle_reader = lifecycle_reader
+        self._fund_share_qualifies = fund_share_qualifies
 
     def list_assets(
         self,
@@ -311,19 +319,43 @@ class CatalogQueryFacade:
             trade_date=trade_date,
         )
         snapshot = evidence.snapshot
+        status = evidence.status
+        freshness_at = observed_at(snapshot) if snapshot is not None else None
+        row_count = snapshot.row_count if snapshot is not None else None
+        if snapshot is not None and dataset_id in MARKET_ONLY_INGESTION_LOG_DATASETS:
+            written = canonical_write_identity(snapshot)
+            completions = self._lifecycle_reader.list_complete(
+                dataset_id=dataset_id,
+                source=source,
+                complete_evidence_id=snapshot.snapshot_id,
+            )
+            freshness_at = min(
+                (
+                    item.updated_at
+                    for item in completions
+                    if is_completed_checkpoint(item, snapshot, None)
+                ),
+                default=None,
+            )
+            row_count = written[1] if written is not None else None
+            if dataset_id == "fund_share" and (
+                self._fund_share_qualifies is None
+                or not self._fund_share_qualifies(snapshot, trade_date)
+            ):
+                status = "stale"
         return CatalogSourceHealth(
             source=source,
             supported=True,
-            freshness_status=evidence.status,
+            freshness_status=status,
             freshness_sla_hours=evidence.sla_hours,
-            freshness_at=(observed_at(snapshot) if snapshot is not None else None),
+            freshness_at=freshness_at,
             storage_uri=snapshot.payload_uri if snapshot is not None else None,
             schema_hash=(
                 snapshot.schema_fingerprint or snapshot.schema_version
                 if snapshot is not None
                 else None
             ),
-            row_count=snapshot.row_count if snapshot is not None else None,
+            row_count=row_count,
         )
 
 

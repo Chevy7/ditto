@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from dishka import Provider, Scope, provide
@@ -10,6 +11,7 @@ from ditto_analysis.research.artifact_service import ResearchArtifactService
 from ditto_analysis.research.catalog_service import ResearchCatalogService
 from ditto_data.catalog import DataCatalogReader
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.data_store import DataStoreSettings
@@ -34,6 +36,7 @@ from ditto_features.storage.sqlite.evaluation_run_store import (
 )
 from ditto_features.technical_analysis.service import TechnicalAnalysisService
 
+from ditto_application.fund_share_coverage import fund_share_snapshot_qualifies
 from ditto_application.processes.research.create_factor_evaluation_run import (
     CreateFactorEvaluationRun,
 )
@@ -311,12 +314,21 @@ class AppMarketQueryProvider(Provider):
         data_catalog_reader: DataCatalogReader,
         snapshots: ProviderSnapshotReader,
         lifecycle: PartitionLifecycleReader,
+        payloads: ProviderPayloadReader,
+        market: MarketService,
+        metadata: MetadataService,
     ) -> CatalogQueryFacade:
         """DataCatalog 查询 facade — 数据集级列表 + snapshot 完成性 health."""
         return CatalogQueryFacade(
             data_catalog_reader=data_catalog_reader,
             snapshot_reader=snapshots,
             lifecycle_reader=lifecycle,
+            fund_share_qualifies=partial(
+                fund_share_snapshot_qualifies,
+                reader=SnapshotReadService(snapshots, payloads, lifecycle),
+                market=market,
+                metadata=metadata,
+            ),
         )
 
     @provide

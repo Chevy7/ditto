@@ -12,6 +12,7 @@ from ditto_data.catalog import (
     DataCatalogEntry,
     DataCatalogWriter,
 )
+from ditto_data.catalog.dataset_spec import MARKET_ONLY_INGESTION_LOG_DATASETS
 from ditto_data.catalog.provider_payload import ProviderPayloadArtifact
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
@@ -93,6 +94,7 @@ class EvidenceCommitRequest:
     # 分区停留可重试态并记该错误码——日级 fetch 失败的月块不得 COMPLETE，
     # 否则 planner 永不再取且快照声明区间会掩盖失败日。
     block_complete_error: str | None = None
+    market_coverage_gaps: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,15 +194,24 @@ class IngestionEvidenceCommitter:
     def _versioned_request(
         self, request: EvidenceCommitRequest
     ) -> EvidenceCommitRequest:
-        return replace(
-            request,
-            chunk_id=self._revision_id(
-                request.chunk_id,
-                request.provider_snapshot.checksum,
-                snapshot_id=request.provider_snapshot.snapshot_id,
-                payload_evidence_id=_payload_evidence_id(request),
-            ),
+        chunk_id = self._revision_id(
+            request.chunk_id,
+            request.provider_snapshot.checksum,
+            snapshot_id=request.provider_snapshot.snapshot_id,
+            payload_evidence_id=_payload_evidence_id(request),
         )
+        if request.market_coverage_gaps:
+            checkpoint = self._ports.lifecycle_reader.get_checkpoint(chunk_id)
+            if (
+                checkpoint is not None
+                and checkpoint.status is PartitionLifecycleStatus.COMPLETE
+            ):
+                # An upgraded coverage gate may refute an old COMPLETE market receipt.
+                revision = sha256(
+                    f"{chunk_id}:ETF_COVERAGE_PENDING".encode()
+                ).hexdigest()
+                chunk_id = f"{request.chunk_id}:revision:{revision}"
+        return replace(request, chunk_id=chunk_id)
 
     def _revision_id(
         self,
@@ -327,6 +338,11 @@ class IngestionEvidenceCommitter:
             return self._fail(request, error_code="SNAPSHOT_CANONICAL_DRIFT")
         except Exception:
             return self._fail(request, error_code="SNAPSHOT_WRITE_FAILED")
+        if request.market_coverage_gaps or (
+            request.dataset_id in MARKET_ONLY_INGESTION_LOG_DATASETS
+            and not request.provider_snapshot.market_wide
+        ):
+            return None
         try:
             self._ports.catalog_writer.upsert_asset(request.catalog_entry)
         except Exception:
@@ -336,39 +352,28 @@ class IngestionEvidenceCommitter:
     def _commit_success_log(
         self, request: EvidenceCommitRequest
     ) -> EvidenceCommitOutcome | None:
-        # One fund's completed observation cannot attest the whole roster/day.
-        if request.dataset_id == "fund_portfolio" and dict(
-            request.provider_snapshot.response_metadata
-        ).get("source_ticker"):
+        if (
+            request.dataset_id in MARKET_ONLY_INGESTION_LOG_DATASETS
+            and not request.provider_snapshot.market_wide
+        ):
             return None
         try:
-            self._persist_success_log(request.success_log)
-            self._persist_partition_day_logs(request)
+            gaps = dict(request.market_coverage_gaps)
+            for day in dict.fromkeys(
+                (request.success_log.trade_date, *request.partition_days)
+            ):
+                log = replace(request.success_log, trade_date=day)
+                if day in gaps:
+                    log = replace(
+                        log,
+                        status=IngestionStatus.FAIL,
+                        error_code="ETF_COVERAGE_PENDING",
+                        error_message=gaps[day],
+                    )
+                self._persist_success_log(log)
         except Exception:
             return self._fail(request, error_code="SUCCESS_LOG_WRITE_FAILED")
         return None
-
-    def _persist_partition_day_logs(self, request: EvidenceCommitRequest) -> None:
-        """
-        #640 逐日落账：每个已答分区日与锚日共享同一 canonical 写入身份。
-
-        covering snapshot 按声明区间验证日级证据，整块 canonical 身份
-        （checksum/rows）可证区间内每一天——skip 决策与日级台账对齐，
-        月块不再「单日记整月行数」（#626 top_inst 实证形态）。
-        """
-        for partition_day in request.partition_days:
-            if partition_day == request.success_log.trade_date:
-                continue
-            self._persist_success_log(
-                IngestionLog(
-                    dataset=request.dataset_id,
-                    source=request.source,
-                    trade_date=partition_day,
-                    status=request.success_log.status,
-                    checksum=request.success_log.checksum,
-                    rows=request.success_log.rows,
-                )
-            )
 
     def _block_incomplete(
         self,
@@ -398,11 +403,12 @@ class IngestionEvidenceCommitter:
         existing = self._ports.ingestion_log_store.get_log(
             log.dataset, log.source, log.trade_date
         )
-        if existing is None or (existing.status, existing.checksum, existing.rows) != (
-            log.status,
-            log.checksum,
-            log.rows,
-        ):
+        if existing is None or (
+            existing.status,
+            existing.checksum,
+            existing.rows,
+            existing.error_message,
+        ) != (log.status, log.checksum, log.rows, log.error_message):
             self._ports.ingestion_log_store.save_log(log)
 
     def _complete(self, request: EvidenceCommitRequest) -> EvidenceCommitOutcome:

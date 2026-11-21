@@ -13,6 +13,7 @@ from unittest.mock import Mock
 
 import polars as pl
 import pytest
+from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifier
 from ditto_application.contracts import CheckDataQualityCommand
 from ditto_application.processes.ingestion.backfill_manager import BackfillManager
 from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
@@ -39,7 +40,12 @@ from ditto_application.processes.ingestion.post_ingest import (
 )
 from ditto_application.processes.ingestion.result_handler import IngestionResultHandler
 from ditto_application.processes.ingestion.types import SourceFetchers
-from ditto_data.catalog import DataAssetRef, DataCatalogEntry, DataSchemaFingerprint
+from ditto_data.catalog import (
+    DataAssetRef,
+    DataCatalogEntry,
+    DataSchemaFingerprint,
+    default_dataset_metadata,
+)
 from ditto_data.catalog.provider_payload import (
     FilesystemProviderPayloadStore,
     ProviderPayloadArtifact,
@@ -436,6 +442,86 @@ def _bars() -> pl.DataFrame:
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("dataset", ["etf_daily", "fund_adj", "etf_nav"])
+def test_instrument_completion_preserves_market_day_evidence(tmp_path, dataset):
+    original = _request()
+    day = original.request_start
+    with _pipeline(tmp_path, dataset) as runtime:
+        committer = IngestionEvidenceCommitter(ports=runtime.ports)
+        metadata = default_dataset_metadata()[dataset]
+        asset = DataAssetRef(dataset_id=dataset, namespace=metadata.domain)
+        schema_version = metadata.schema_version
+        assert schema_version is not None
+
+        def request(ticker=None):
+            checksum = "instrument" if ticker else "market"
+            rows = 1 if ticker else 1721
+            snapshot = ProviderSnapshot.create(
+                ProviderSnapshotDraft(
+                    dataset_id=dataset,
+                    source="tushare",
+                    request_start=day,
+                    request_end=day,
+                    schema_version=schema_version,
+                    checksum=checksum,
+                    canonical_asset=asset,
+                    request_parameters_hash=checksum,
+                    response_metadata=(("source_ticker", ticker),) if ticker else (),
+                    row_count=rows,
+                    payload_retained=True,
+                    payload_uri=f"{checksum}.parquet",
+                    created_at=original.provider_snapshot.created_at,
+                )
+            )
+            return replace(
+                original,
+                chunk_id=f"{dataset}:{ticker or 'market'}",
+                dataset_id=dataset,
+                provider_snapshot=snapshot,
+                catalog_entry=replace(
+                    original.catalog_entry,
+                    asset=asset,
+                    storage_uri=f"{metadata.storage_uri_prefixes[0]}2026",
+                    schema=replace(
+                        original.catalog_entry.schema, schema_version=schema_version
+                    ),
+                    source_snapshot_id=snapshot.snapshot_id,
+                ),
+                success_log=replace(
+                    original.success_log, dataset=dataset, checksum=checksum, rows=rows
+                ),
+            )
+
+        market = request()
+        assert committer.commit(market).completed
+        before = runtime.logs.get_log(dataset, "tushare", day)
+        assert before is not None
+        instrument = request("562720.SH")
+        assert committer.commit(instrument).completed
+        assert committer.commit(instrument).completed
+        assert runtime.logs.get_log(dataset, "tushare", day) == before
+        verifier = PersistedIngestionEvidenceVerifier(
+            runtime.ports.snapshot_reader,
+            runtime.ports.lifecycle_reader,
+            runtime.logs,
+        )
+        assert verifier.verify_exact_date(
+            dataset=dataset,
+            source="tushare",
+            trade_date=day,
+            checksum="market",
+            row_count=1721,
+        )
+        assert not verifier.verify_exact_date(
+            dataset=dataset,
+            source="tushare",
+            trade_date=day,
+            checksum="instrument",
+            row_count=1,
+        )
+
+
+@pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize("dataset", ["stock_daily", "etf_daily"])
 def test_partial_backfill_recovery_and_revision_preserve_old_payload(
@@ -522,6 +608,7 @@ def _coordinator(
     fundamental_store: FundamentalStore | None = None,
     fundamental_fetcher: FundamentalFetcher | None = None,
     market_fetcher: MarketFetcher | None = None,
+    market_query: MarketService | None = None,
 ):
     metadata = metadata or cast(
         MetadataService,
@@ -536,7 +623,7 @@ def _coordinator(
         IngestionServices(
             metadata=metadata,
             market=MarketServices(
-                query=cast(MarketService, None), write=runtime.market
+                query=market_query or cast(MarketService, None), write=runtime.market
             ),
             fundamental=fundamental_store or cast(FundamentalStore, None),
             capital=cast(CapitalStore, None),

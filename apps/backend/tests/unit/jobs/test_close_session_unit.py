@@ -6,9 +6,13 @@ from types import SimpleNamespace
 from unittest.mock import ANY, Mock, call
 
 import pytest
+from ditto_application.processes.ingestion.advance_history import CLOSE_ETF_HISTORY
 from ditto_application.processes.ingestion.eod_readiness import (
     EodDatasetReadiness,
     EodReadinessReport,
+)
+from ditto_application.processes.ingestion.historical_members import (
+    FULL_A_SHARE_HISTORY,
 )
 from ditto_apps.jobs import close_session
 from ditto_apps.jobs.close_session import CloseSessionEvidence, run_close_session
@@ -43,12 +47,17 @@ def test_open_cutoff_remains_after_original_day_is_published(
     monkeypatch.setattr(
         close_session, "build_eod_readiness_verifier", lambda _: verifier
     )
-    advance = Mock(return_value="a" * 64)
-    monkeypatch.setattr(close_session, "advance_closed_a_share_history", advance)
+
+    def publish(_, *, on_publish):
+        on_publish(datetime.now(UTC))
+        return {FULL_A_SHARE_HISTORY: "a" * 64, CLOSE_ETF_HISTORY: "e" * 64}
+
+    advance = Mock(side_effect=publish)
+    monkeypatch.setattr(close_session, "publish_close_history", advance)
     monkeypatch.setattr(
         close_session,
         "latest_close_release",
-        lambda version=None: (version or "b" * 64, day),
+        lambda version=None, **_: (version or "b" * 64, day),
     )
     finish = Mock(
         side_effect=lambda receipt: receipt.model_copy(
@@ -94,7 +103,10 @@ def test_open_cutoff_remains_after_original_day_is_published(
     monkeypatch.setattr(
         close_session,
         "latest_close_release",
-        lambda version=None: (version or "b" * 64, last_release),
+        lambda version=None, **_: (
+            version or "b" * 64,
+            day if version else last_release,
+        ),
     )
     repair = Mock(return_value=repaired_inline)
     monkeypatch.setattr(close_session, "repair_missing_close_inputs", repair)
@@ -122,7 +134,11 @@ def test_open_cutoff_remains_after_original_day_is_published(
         },
     )
     assert store.adjustments(day) == [initial_adjustment, repaired_adjustment]
-    assert published.data_version_id == "a" * 64
+    assert (published.data_version_id, published.etf_data_version_id) == (
+        "a" * 64,
+        "e" * 64,
+    )
+    assert published.published_at == published.etf_published_at == repaired_at
     assert published.factor_status == "not_configured"
     assert run_close_session(day, scheduled_cutoff=deadline) == published
     advance.assert_called_once_with(day.isoformat(), on_publish=ANY)
@@ -188,11 +204,21 @@ def test_readiness_reads_release_time_only_for_the_matching_version(
     corrected = close_session.read_close_session(today)
     assert corrected.last_available_release is not None
     assert corrected.last_available_release.published_at is None
-    release.side_effect = [("b" * 64, day), ValueError("revoked version")]
+
+    def stock_revoked(version=None, **_):
+        if version == "a" * 64:
+            raise ValueError("revoked version")
+        return "b" * 64, day
+
+    release.side_effect = stock_revoked
     archived = close_session.read_close_session(day)
     assert archived.publication is not None
     assert archived.publication.status == "blocked"
     assert archived.publication.data_version_id == "a" * 64
+    assert archived.publication.scope_issues == {
+        FULL_A_SHARE_HISTORY: "VERSION_UNAVAILABLE",
+        CLOSE_ETF_HISTORY: "SCOPE_RECEIPT_MISSING",
+    }
     assert archived.last_available_release is not None
     assert archived.last_available_release.data_version_id == "b" * 64
 

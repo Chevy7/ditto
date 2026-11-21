@@ -47,6 +47,9 @@ class ClosePublicationReceipt(BaseModel):
     publication_seconds: float | None = None
     factor_seconds: float | None = None
     factors_checked_at: datetime | None = None
+    etf_data_version_id: str | None = None
+    etf_published_at: datetime | None = None
+    scope_issues: dict[str, str] | None = None
 
 
 class CloseDatasetEvidence(BaseModel):
@@ -174,6 +177,7 @@ class CloseReadinessResponse(BaseModel):
     datasets: list[CloseDatasetEvidence]
     publication: ClosePublicationReceipt | None = None
     last_available_release: CloseReleaseReference | None = None
+    last_available_etf_release: CloseReleaseReference | None = None
     margin: CloseMarginEvidence
     mail: list[CloseMailReceipt]
     deadlines: list[CloseDeadlineReceipt]

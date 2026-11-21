@@ -56,6 +56,7 @@ class CatalogWriteContext:
     # #640 月块逐日落账/阻断完成的透传（语义见 EvidenceCommitRequest）。
     partition_days: tuple[str, ...] = ()
     block_complete_error: str | None = None
+    market_coverage_gaps: tuple[tuple[str, str], ...] = ()
 
 
 def _dataset_namespace(dataset: str) -> str:
@@ -252,6 +253,7 @@ def build_evidence_commit_request(
         quality_attested=ctx.l1_l2_attested,
         partition_days=ctx.partition_days,
         block_complete_error=ctx.block_complete_error,
+        market_coverage_gaps=ctx.market_coverage_gaps,
     )
 
 

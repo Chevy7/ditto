@@ -18,6 +18,7 @@ from ditto_backtest.data_feed import (
     ProviderBackedDataFeed,
     SnapshotProviders,
 )
+from ditto_backtest.engine_steps import is_rebalance_day
 from ditto_backtest.participation import apply_market_participation, daily_participation
 from ditto_backtest.result import (
     BacktestAccountStateSnapshot,
@@ -1306,11 +1307,14 @@ class BacktestRuntimeBuilder:
                 lag=config.knowledge_lag_days,
             )
         )
-        if history.get_schedule(config.start_date, config.end_date).is_empty():
+        days = tuple(
+            history.get_schedule(history_start, config.end_date)["trade_date"].to_list()
+        )
+        if not days or days[-1] < config.start_date:
             raise AppBuilderError("所选窗口没有开市交易日。")
         # Execution evidence applies to actual trading days, including resumes.
         history.execution_required_from = config.start_date
-        return _historical_freeze_request(
+        request = _historical_freeze_request(
             runtime,
             start=data_start,
             end=config.end_date,
@@ -1321,6 +1325,28 @@ class BacktestRuntimeBuilder:
                 else None
             ),
             calendar_end=calendar_end,
+        )
+        if not request.financial_datasets:
+            return request
+        day_index = {day: index for index, day in enumerate(days)}
+        return replace(
+            request,
+            financial_decisions=tuple(
+                day
+                for day in days
+                if day >= config.start_date
+                and is_rebalance_day(day, config.rebalance_freq, days, day_index)
+            ),
+            knowledge_lag_days=config.knowledge_lag_days,
+            financial_fields=frozenset(
+                field
+                for expression in (
+                    runtime.compiled_expressions.expressions
+                    if runtime.compiled_expressions
+                    else ()
+                )
+                for field in expression.analysis.dependencies
+            ),
         )
 
     def _build_data_feed(

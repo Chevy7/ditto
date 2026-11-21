@@ -22,7 +22,7 @@ from ditto_application.processes.ingestion.prepare_history import (
 )
 from ditto_application.published_history import PublishedHistoryScope
 
-_CLOSE_ETF_SCOPE = "csi_etf_broad"
+CLOSE_ETF_HISTORY = "csi_etf_broad"
 _ETF_INITIAL_WARMUP = timedelta(days=400)
 
 
@@ -141,7 +141,7 @@ class PublishCloseHistory:
         """Refresh only the unobserved tail of the actual publishing roster."""
         day = date.fromisoformat(trade_date)
         try:
-            previous = self._canonical.bind(scope_key=_CLOSE_ETF_SCOPE)
+            previous = self._canonical.bind(scope_key=CLOSE_ETF_HISTORY)
         except ValueError:
             start = (day - _ETF_INITIAL_WARMUP).isoformat()
         else:
@@ -149,7 +149,7 @@ class PublishCloseHistory:
                 previous.manifest.inputs.context
             ).start.isoformat()
         intervals = freeze_membership_intervals(
-            self._metadata, _CLOSE_ETF_SCOPE, start=start, end=trade_date
+            self._metadata, CLOSE_ETF_HISTORY, start=start, end=trade_date
         )
         cutoff = datetime.now(UTC)
         candidates = tuple(
@@ -197,13 +197,22 @@ class PublishCloseHistory:
             if stock is None:
                 return {}
             etf = self._prepare_etf(trade_date, stock)
-            versions = {FULL_A_SHARE_HISTORY: stock, _CLOSE_ETF_SCOPE: etf}
+            versions = {FULL_A_SHARE_HISTORY: stock, CLOSE_ETF_HISTORY: etf}
+            for scope_key, version_id in versions.items():
+                bound = self._canonical.bind(version_id, scope_key=scope_key)
+                scope = PublishedHistoryScope.model_validate(
+                    bound.manifest.inputs.context
+                )
+                if scope.end.isoformat() != trade_date:
+                    raise AppProcessError(
+                        f"{scope_key} has no exact release for {trade_date}"
+                    )
             verify(versions)
         return versions
 
     def _prepare_etf(self, trade_date: str, stock: str) -> str:
         day = date.fromisoformat(trade_date)
-        previous = self._canonical.current_for_preparation(_CLOSE_ETF_SCOPE)
+        previous = self._canonical.current_for_preparation(CLOSE_ETF_HISTORY)
         if previous is not None:
             scope = PublishedHistoryScope.model_validate(
                 previous.manifest.inputs.context
@@ -225,7 +234,7 @@ class PublishCloseHistory:
             raise AppProcessError("close ETF publication lacks the CSI 300 benchmark")
         return self._prepare.run(
             HistoryPreparationRequest(
-                universe=_CLOSE_ETF_SCOPE,
+                universe=CLOSE_ETF_HISTORY,
                 asset_class="etf",
                 start=start.isoformat(),
                 end=trade_date,

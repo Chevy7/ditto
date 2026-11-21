@@ -908,9 +908,19 @@ def _assert_publication_preflight(builder, canonical, metadata, strategy, versio
 
 
 @pytest.mark.integration
+@pytest.mark.pit
 @pytest.mark.parametrize(
     "defect",
-    ["limit_up", "close", "later_calendar_gap", "no_t_plus_one", "missing_tables"],
+    [
+        "limit_up",
+        "close",
+        "later_calendar_gap",
+        "no_t_plus_one",
+        "missing_tables",
+        "future_financials",
+        "visible_financials",
+        "unusable_financials",
+    ],
 )
 def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
@@ -956,6 +966,35 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
                 definition.key_columns,
                 definition.time_semantics,
             )
+        if defect.endswith("_financials"):
+            known = (
+                date(2014, 10, 14)
+                if defect == "future_financials"
+                else date(2014, 10, 12)
+            )
+            for name, values in (
+                ("income_statement", {"net_profit": [2.0], "eps": [1.0]}),
+                (
+                    "balance_sheet",
+                    {"net_assets": [0.0 if defect == "unusable_financials" else 10.0]},
+                ),
+            ):
+                changed[name] = CanonicalDataset(
+                    pl.DataFrame(
+                        {
+                            "instrument_id": [1000001],
+                            "report_date": [date(2014, 6, 30)],
+                            "source_snapshot_id": [
+                                bound.manifest.inputs.source_observations[0]
+                            ],
+                            "knowledge_date": [known],
+                            **values,
+                        }
+                    ),
+                    "knowledge_date",
+                    ("instrument_id", "report_date", "knowledge_date"),
+                    "publication",
+                )
         version_id = canonical.publish(changed, bound.manifest.inputs)
         spec = replace(
             runtime_support._make_strategy_spec(
@@ -964,7 +1003,7 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
             benchmark=None,
             required_datasets=(
                 ("balance_sheet", "income_statement")
-                if defect == "missing_tables"
+                if defect == "missing_tables" or defect.endswith("_financials")
                 else ("stock_daily",)
             ),
         )
@@ -972,16 +1011,24 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
         builder.build_published_runtime.return_value = replace(
             runtime_support._make_published_strategy_runtime(spec, version=1),
             compiled_expressions=FactorBridge().compile_and_validate(
-                expressions=("close",), weights=(1.0,)
+                expressions=(
+                    "quality_roe" if defect.endswith("_financials") else "close",
+                ),
+                weights=(1.0,),
             ),
         )
-        preflight = BacktestHistoricalCoverageQuery(
-            BacktestRuntimeBuilder(
-                strategy_runtime_builder=builder,
-                metadata_service=metadata,
-                canonical_data=canonical,
-            ).qualify_publication,
+        artifact_writer = SQLiteStrategyArtifactWriter(pool)
+        artifact_writer.init_schema()
+        runtime_builder = BacktestRuntimeBuilder(
+            strategy_runtime_builder=builder,
+            metadata_service=metadata,
+            canonical_data=canonical,
+            artifact_service=StrategyArtifactService(
+                SQLiteStrategyArtifactReader(pool), artifact_writer
+            ),
+            evidence_layout=ArtifactFileLayout(tmp_path / "evidence"),
         )
+        preflight = BacktestHistoricalCoverageQuery(runtime_builder.qualify_publication)
         coverage = preflight.read(
             BacktestPublicationRequest(
                 spec.strategy_id,
@@ -1001,6 +1048,20 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
             assert not coverage.eligible
             assert coverage.missing_datasets == ("balance_sheet", "income_statement")
             assert "规范数据缺少必需数据表" in (coverage.reason or "")
+        elif defect in {"future_financials", "unusable_financials"}:
+            assert not coverage.eligible
+            assert coverage.reason is not None
+            assert "2014-10-12" in coverage.reason
+            with pytest.raises(AppBuilderError) as error:
+                runtime_builder.build_published_runtime(
+                    config=BacktestCatalogRequestConfig(
+                        strategy_id=spec.strategy_id,
+                        start_date="2014-10-13",
+                        end_date="2014-10-17",
+                        data_catalog_identities=(f"canonical:{version_id}",),
+                    ),
+                )
+            assert coverage.reason.startswith(str(error.value))
         else:
             assert coverage.eligible, coverage.reason
     finally:

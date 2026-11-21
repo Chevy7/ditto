@@ -40,6 +40,7 @@ _TICKERS = ("000001.SZ", "600001.SH")
 _REPORT = date(2026, 6, 30)
 # 公告（披露锚）日历：A 运行前已披露；B 首披 10-13、修订 10-20；
 # 哨兵披露锚 12-31 晚于运行终点 11-13；补证晚到修订 10-23。
+_A_ANNOUNCE = date(2026, 10, 7)
 _B_ANNOUNCE = date(2026, 10, 13)
 _B_REVISION = date(2026, 10, 20)
 _B_SENTINEL = date(2026, 12, 31)
@@ -56,7 +57,7 @@ def _income(extra_b_rows: list[dict[str, object]] | None = None) -> pl.DataFrame
         {
             "source_ticker": _TICKERS[0],
             "report_date": _REPORT,
-            "knowledge_date": date(2026, 9, 1),
+            "knowledge_date": _A_ANNOUNCE,
             "net_profit": 10.0,
             "revenue": 100.0,
             "eps": 1.0,
@@ -111,7 +112,7 @@ def _balance() -> pl.DataFrame:
             "net_assets": 100.0,
         }
         for ticker, knowledge in (
-            (_TICKERS[0], date(2026, 9, 1)),
+            (_TICKERS[0], _A_ANNOUNCE),
             (_TICKERS[1], _B_ANNOUNCE),
             (_TICKERS[1], _B_REVISION),
             (_TICKERS[1], _B_SENTINEL),

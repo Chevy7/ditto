@@ -253,6 +253,25 @@ def _financial_order(columns: Collection[str]) -> list[str]:
     return [*order, "knowledge_date"]
 
 
+def _visible_financial_rows(
+    view: pl.LazyFrame, names: Collection[str], asof: date
+) -> pl.LazyFrame:
+    view = view.filter(
+        (pl.col("knowledge_date") <= asof)
+        & (pl.col("report_date").cast(pl.Date) <= asof)
+    )
+    if "effective_from" in names:
+        view = view.filter(pl.col("effective_from").cast(pl.Date) <= asof)
+    if "effective_to" in names:
+        view = view.filter(
+            pl.col("effective_to").is_null()
+            | (pl.col("effective_to").cast(pl.Date) > asof)
+        )
+    return view.sort("instrument_id", *_financial_order(names)).unique(
+        "instrument_id", keep="last"
+    )
+
+
 def _conform_frame_schema(
     frame: pl.DataFrame, schema: pl.Schema | None
 ) -> tuple[pl.DataFrame, pl.Schema]:
@@ -349,6 +368,9 @@ class HistoryFreezeRequest:
     alias_ticker_ids: dict[str, InstrumentId] | None = None
     primary_tickers: frozenset[str] | None = None
     ordinary_replay: bool = False
+    financial_decisions: tuple[str, ...] = ()
+    knowledge_lag_days: int = 0
+    financial_fields: frozenset[str] = frozenset()
 
 
 class FrozenHistoryProvider:
@@ -1309,7 +1331,86 @@ class FrozenHistoryProvider:
             raise AppBuilderError(
                 "published data does not cover requested identities; prepare data first"
             )
+        if request.financial_decisions:
+            self._validate_financial_coverage(request)
         return requested
+
+    def _validate_financial_coverage(self, request: HistoryFreezeRequest) -> None:
+        """Prove a common eligible member has the required inputs at each decision."""
+        if self._publication is None:
+            raise AppBuilderError("canonical scope is not bound")
+        service, bound = self._publication
+        fields = request.financial_fields
+        requirements = {
+            "income_statement": (
+                ("net_profit", bool(fields & {"roe", "net_margin"}), False),
+                ("revenue", "net_margin" in fields, True),
+                ("eps", bool(fields & {"eps", "pe_ratio"}), "pe_ratio" in fields),
+            ),
+            "balance_sheet": (("net_assets", "roe" in fields, True),),
+        }
+        end = date.fromisoformat(request.end)
+        ids = set(request.ticker_ids.values())
+        frames = {
+            name: service.read(
+                bound, name, CanonicalRead(end=end, instrument_ids=tuple(sorted(ids)))
+            )
+            for name in request.financial_datasets
+            if bound.manifest.datasets[name].files_for_window(None, end)
+        }
+        lag = timedelta(days=request.knowledge_lag_days)
+        for day in request.financial_decisions:
+            cutoff = date.fromisoformat(day) - lag
+            members = {
+                int(str(row["instrument_id"]))
+                for row in self.membership_intervals
+                if str(row["effective_from"]) <= day
+                and (row.get("effective_to") is None or str(row["effective_to"]) > day)
+            } & ids
+            # The engine skips decisions without any participating identities.
+            if not members:
+                continue
+            common = members.copy()
+            reasons: list[str] = []
+            for name in request.financial_datasets:
+                frame = frames.get(name)
+                required = [
+                    (field, nonzero)
+                    for field, needed, nonzero in requirements[name]
+                    if needed
+                ]
+                available: set[int] = set()
+                if frame is not None and all(
+                    field in frame.columns for field, _ in required
+                ):
+                    visible = _visible_financial_rows(
+                        frame.lazy().filter(pl.col("instrument_id").is_in(members)),
+                        frame.columns,
+                        cutoff,
+                    )
+                    for field, nonzero in required:
+                        value = pl.col(field).cast(pl.Float64)
+                        visible = visible.filter(
+                            value.is_finite()
+                            & ((value != 0) if nonzero else pl.lit(True))
+                        )
+                    available = set(
+                        visible.select("instrument_id").collect()["instrument_id"]
+                    )
+                common.intersection_update(available)
+                definition = bound.manifest.datasets[name]
+                first = min(part.start for part in definition.files)
+                last = max(part.end for part in definition.files)
+                labels = ", ".join(field for field, _ in required)
+                reasons.append(
+                    f"{name}({labels or '披露记录'}) {len(available)}/{len(members)}"
+                    + f", 版本知识日 {first} 至 {last}"
+                )
+            if not common:
+                raise AppBuilderError(
+                    f"财务输入缺证, 决策日 {day}, 信息截止 {cutoff}。"
+                    + "。".join(reasons)
+                )
 
     def missing_published_datasets(
         self, request: HistoryFreezeRequest
@@ -1320,6 +1421,7 @@ class FrozenHistoryProvider:
         required = (
             "calendar",
             *self._published_datasets(request),
+            *request.financial_datasets,
             *(("etf_reference",) if request.asset_class == "etf" else ()),
         )
         return tuple(
@@ -1334,6 +1436,8 @@ class FrozenHistoryProvider:
             raise AppBuilderError("canonical scope is not bound")
         service, bound = self._publication
         for dataset, query in self._published_reads(request, requested):
+            if request.financial_decisions and dataset in _FINANCIAL_DATASETS:
+                continue  # Already checked by the shared dated qualification.
             schema = service.verify_readable(bound, dataset, query)
             if dataset == f"{request.asset_class}_execution":
                 self._validate_execution_schema(schema, request)
@@ -1354,7 +1458,11 @@ class FrozenHistoryProvider:
                         else date.fromisoformat(request.start)
                     ),
                     end=date.fromisoformat(request.end),
-                    instrument_ids=tuple(int(iid) for iid in requested.values()),
+                    instrument_ids=(
+                        tuple(sorted(int(iid) for iid in request.ticker_ids.values()))
+                        if dataset in _FINANCIAL_DATASETS
+                        else tuple(int(iid) for iid in requested.values())
+                    ),
                 ),
             )
             for dataset in self._published_datasets(request)
@@ -1388,7 +1496,8 @@ class FrozenHistoryProvider:
         )
         for dataset, query in self._published_reads(request, requested):
             try:
-                self._frames[dataset] = read(bound, dataset, query)
+                reader = service.read if dataset in _FINANCIAL_DATASETS else read
+                self._frames[dataset] = reader(bound, dataset, query)
             except ValueError as exc:
                 raise AppBuilderError(str(exc)) from exc
 
@@ -4077,23 +4186,9 @@ class FrozenHistoryProvider:
         columns = self._frame_columns(dataset)
         if view.select(pl.len()).collect().item() == 0:
             return None
-        if "effective_from" in columns:
-            view = view.filter(pl.col("effective_from").cast(pl.Date) <= asof)
-        if "effective_to" in columns:
-            view = view.filter(
-                pl.col("effective_to").is_null()
-                | (pl.col("effective_to").cast(pl.Date) > asof)
-            )
-        return (
-            view.filter(
-                (pl.col("instrument_id") == instrument_id)
-                & (pl.col("knowledge_date") <= asof)
-                & (pl.col("report_date").cast(pl.Date) <= asof)
-            )
-            .sort(_financial_order(columns), descending=True)
-            .head(1)
-            .collect()
-        )
+        return _visible_financial_rows(
+            view.filter(pl.col("instrument_id") == instrument_id), columns, asof
+        ).collect()
 
     def classification_snapshot(
         self, instrument_ids: Sequence[InstrumentId], asof: date
@@ -4160,29 +4255,16 @@ class FrozenHistoryProvider:
                 continue
             view = self._frame_view(dataset).filter(
                 pl.col("instrument_id").is_in(instrument_ids)
-                & (pl.col("knowledge_date") <= asof)
-                & (pl.col("report_date").cast(pl.Date) <= asof)
             )
             names = self._frame_columns(dataset)
-            if "effective_from" in names:
-                view = view.filter(pl.col("effective_from").cast(pl.Date) <= asof)
-            if "effective_to" in names:
-                view = view.filter(
-                    pl.col("effective_to").is_null()
-                    | (pl.col("effective_to").cast(pl.Date) > asof)
-                )
-            visible = (
-                view.sort("instrument_id", *_financial_order(names))
-                .unique("instrument_id", keep="last")
-                .select(
-                    "instrument_id",
-                    *(
-                        pl.col(column).cast(pl.Float64)
-                        if column in names
-                        else pl.lit(None, dtype=pl.Float64).alias(column)
-                        for column in columns
-                    ),
-                )
+            visible = _visible_financial_rows(view, names, asof).select(
+                "instrument_id",
+                *(
+                    pl.col(column).cast(pl.Float64)
+                    if column in names
+                    else pl.lit(None, dtype=pl.Float64).alias(column)
+                    for column in columns
+                ),
             )
             result = result.join(
                 visible, on="instrument_id", how="left", validate="1:1"

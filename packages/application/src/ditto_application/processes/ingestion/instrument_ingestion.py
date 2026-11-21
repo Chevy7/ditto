@@ -7,6 +7,7 @@ from datetime import date
 
 import polars as pl
 from ditto_data.catalog import DataCatalogWriter
+from ditto_data.catalog.dataset_spec import MARKET_ONLY_INGESTION_LOG_DATASETS
 from ditto_data.catalog.metadata import dataset_asset_class
 from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
@@ -134,7 +135,7 @@ def ingest_by_instrument(
             value=dataset,
         ) from e
     ensure_source_supported(dataset_enum, ctx.source_name)
-    if dataset_enum is Dataset.FUND_PORTFOLIO:
+    if dataset in MARKET_ONLY_INGESTION_LOG_DATASETS:
         ctx = replace(ctx, result_handler=IngestionResultHandler(None, ctx.source_name))
 
     if dataset_enum not in SUPPORTED_INSTRUMENT_DATASETS:

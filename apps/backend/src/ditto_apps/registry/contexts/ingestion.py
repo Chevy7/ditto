@@ -26,9 +26,6 @@ from ditto_application.processes.ingestion.eod_readiness import (
 from ditto_application.processes.ingestion.evidence_commit import (
     IngestionEvidenceCommitter,
 )
-from ditto_application.processes.ingestion.historical_members import (
-    FULL_A_SHARE_HISTORY,
-)
 from ditto_application.processes.ingestion.published_refresh import (
     SHANGHAI,
     MarginReadinessQuery,
@@ -256,9 +253,9 @@ def create_ingestion_bundle(
             container.close()
 
 
-def advance_closed_a_share_history(
+def publish_close_history(
     trade_date: str, *, on_publish: Callable[[datetime], None]
-) -> str | None:
+) -> dict[str, str]:
     """Prepare both close scopes and qualify exact versions before their release."""
     container = make_app_container()
     try:
@@ -300,7 +297,7 @@ def advance_closed_a_share_history(
 
         versions = close.run(trade_date, qualify)
         if not versions:
-            return None
+            return versions
         on_publish(datetime.now(UTC))
         logger.info(
             "Close publication pair committed",
@@ -308,7 +305,7 @@ def advance_closed_a_share_history(
             trade_date=trade_date,
             data_versions=versions,
         )
-        return versions[FULL_A_SHARE_HISTORY]
+        return versions
     finally:
         container.close()
 

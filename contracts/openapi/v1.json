@@ -13026,6 +13026,29 @@
             ],
             "title": "Data Version Id"
           },
+          "etf_data_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etf Data Version Id"
+          },
+          "etf_published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etf Published At"
+          },
           "expected_factors": {
             "anyOf": [
               {
@@ -13113,6 +13136,20 @@
             ],
             "title": "Reason"
           },
+          "scope_issues": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Issues"
+          },
           "status": {
             "enum": [
               "waiting",
@@ -13182,6 +13219,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/CloseAdjustmentReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_available_etf_release": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloseReleaseReference"
               },
               {
                 "type": "null"

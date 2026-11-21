@@ -10,16 +10,22 @@ from unittest.mock import Mock
 import polars as pl
 import pytest
 import yaml
+from ditto_application.processes.ingestion.advance_history import CLOSE_ETF_HISTORY
 from ditto_application.processes.ingestion.eod_readiness import EodReadinessReport
+from ditto_application.processes.ingestion.historical_members import (
+    FULL_A_SHARE_HISTORY,
+)
 from ditto_application.processes.quality.adjustment_reconciliation import (
     AdjustmentReconciler,
 )
+from ditto_application.published_history import PublishedHistoryScope
 from ditto_apps.jobs import close_session
 from ditto_apps.jobs.tasks import dq_reconcile
 from ditto_apps.models.close_session import (
     ClosePublicationReceipt,
     CloseReadinessResponse,
 )
+from ditto_apps.registry.contexts import canonical_recovery
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
@@ -36,6 +42,11 @@ from ditto_data.ingestion.partition_state import (
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.quality.engine import QualityEngine
 from ditto_data.quality.spec import DatasetRules, DQSpec
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
 from ditto_data.sources.fuyao.client import date_to_ms
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 
@@ -221,7 +232,7 @@ def _wire_close(
     monkeypatch.setattr(close_session, "make_app_container", lambda: container)
     monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
     monkeypatch.setattr(
-        close_session, "latest_close_release", lambda *_: ("a" * 64, _DAY)
+        close_session, "latest_close_release", lambda *_, **__: ("a" * 64, _DAY)
     )
     monkeypatch.setattr(
         close_session,
@@ -339,7 +350,7 @@ def test_original_day_retains_first_conflict_and_late_recovery(
         tampered = dq_reconcile.run_close_dq_reconcile(_DAY.isoformat(), dump)
         assert tampered["reason"] == "FUYAO_ARTIFACT_UNVERIFIED"
         report = close_session.read_close_session(_DAY)
-        assert report.publication == publication
+        _assert_legacy_publication(report, store, publication)
         assert report.adjustment_reconciliation is not None
         assert report.adjustment_reconciliation.reason == tampered["reason"]
         _assert_original_receipt(report, dump["sha256"])
@@ -492,3 +503,129 @@ def test_previous_close_requires_evidence_for_skipped_sessions(
             assert expected in reasons
     finally:
         pool.close_all()
+
+
+def _assert_legacy_publication(report, store, publication):
+    assert store.read(_DAY) == publication
+    assert report.publication is not None
+    assert report.publication.status == "blocked"
+    assert report.publication.scope_issues == {
+        CLOSE_ETF_HISTORY: "SCOPE_RECEIPT_MISSING"
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("damage", ["revoked", "corrupt"])
+def test_close_rechecks_both_durable_releases_at_reentry_and_cutoff(
+    tmp_path, monkeypatch, time_machine, damage
+):
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    container = Mock()
+    container.get.return_value = canonical
+    monkeypatch.setattr(canonical_recovery, "make_app_container", lambda: container)
+    monkeypatch.setattr(close_session, "make_app_container", lambda: container)
+    monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
+    monkeypatch.setattr(
+        close_session, "read_close_margin", lambda *_: {"status": "calendar_missing"}
+    )
+    report = EodReadinessReport(_DAY, "open", _NOW, (), ())
+    monkeypatch.setattr(
+        close_session,
+        "build_eod_readiness_verifier",
+        lambda _: Mock(verify=Mock(return_value=report)),
+    )
+    monkeypatch.setattr(close_session, "_notify", Mock())
+
+    def publish(scope_key, asset, iid):
+        frame = pl.DataFrame(
+            {
+                "instrument_id": [iid],
+                "trade_date": [_DAY],
+                "source_snapshot_id": ["fixture"],
+                "knowledge_date": [_DAY],
+            },
+        )
+        scope = PublishedHistoryScope(
+            asset_class=asset,
+            source="tushare",
+            start=_DAY,
+            end=_DAY,
+            execution_start=_DAY,
+            ticker_ids={},
+            benchmark_ids={},
+            members=(),
+            sample_pool={},
+            roster=[],
+            membership_intervals=[],
+            sources=[],
+            status_coverage={},
+            cash_dividends=(),
+            share_conversions=(),
+        )
+        return canonical.publish(
+            {
+                name: CanonicalDataset(
+                    frame, "trade_date", ("instrument_id", "trade_date")
+                )
+                for name in (
+                    "calendar",
+                    f"{asset}_daily",
+                    f"{asset}_execution",
+                    "fund_adj" if asset == "etf" else "adj_factor",
+                )
+            },
+            PublicationInputs(
+                source_observations=("fixture",),
+                source_cutoff=_NOW,
+                mapping_hash="a" * 64,
+                rules_hash="b" * 64,
+                code_hash="c" * 64,
+                environment_hash="d" * 64,
+                limitations=(),
+                scope_key=scope_key,
+                context=scope.model_dump(mode="json"),
+            ),
+        )
+
+    with canonical.publication_batch():
+        stock = publish(FULL_A_SHARE_HISTORY, "stock", 1)
+        etf = publish(CLOSE_ETF_HISTORY, "etf", 2)
+    store = close_session.CloseSessionEvidence(tmp_path)
+    receipt = ClosePublicationReceipt(
+        trade_date=_DAY,
+        checked_at=_NOW,
+        status="published",
+        data_version_id=stock,
+        etf_data_version_id=etf,
+        factor_status="not_configured",
+        published_at=_NOW,
+        etf_published_at=_NOW,
+    )
+    store.write(receipt)
+    assert close_session.read_close_session(_DAY).publication == receipt
+
+    if damage == "revoked":
+        canonical.revoke(etf, "fixture")
+    else:
+        bound = canonical.bind(etf)
+        part = bound.manifest.datasets["etf_daily"].files[0]
+        (canonical.root / "objects" / f"{part.sha256}.parquet").write_bytes(b"damaged")
+    time_machine.move_to(_NOW + timedelta(hours=1), tick=False)
+    blocked = close_session.run_close_session(_DAY)
+    assert blocked.status == "blocked"
+    assert blocked.data_version_id == stock
+    assert blocked.etf_data_version_id == etf
+    assert blocked.scope_issues == {CLOSE_ETF_HISTORY: "VERSION_UNAVAILABLE"}
+    assert close_session.close_needs_followup(blocked)
+    assert store.read(_DAY) == receipt
+    assert (
+        close_session.run_close_session(
+            _DAY, scheduled_cutoff=_NOW + timedelta(minutes=35)
+        )
+        == blocked
+    )
+    assert store.read_cutoffs(_DAY)[0].status == "open_at_check"
+    recovered_view = close_session.read_close_session(_DAY)
+    assert recovered_view.last_available_release is not None
+    assert recovered_view.last_available_release.data_version_id == stock
+    assert recovered_view.last_available_etf_release is None

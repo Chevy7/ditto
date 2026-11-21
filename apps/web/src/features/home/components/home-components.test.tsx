@@ -144,6 +144,46 @@ it.each([
 	}
 });
 
+it.each([false, true])("shows independent close scopes when ETF unavailable is %s", async (unavailable) => {
+	const day = "2026-11-19";
+	const stock = "a".repeat(64);
+	const etf = "e".repeat(64);
+	const at = "2026-11-20T02:18:20.000Z";
+	server.use(
+		http.get("/api/v1/ingestion/close-readiness", () =>
+			HttpResponse.json({
+				data: {
+					trade_date: day,
+					calendar_status: "open",
+					checked_at: at,
+					datasets: [],
+					publication: {
+						status: unavailable ? "blocked" : "published",
+						data_version_id: stock,
+						etf_data_version_id: etf,
+						published_at: at,
+						etf_published_at: at,
+						factor_status: "not_configured",
+						scope_issues: unavailable ? { csi_etf_broad: "VERSION_UNAVAILABLE" } : null,
+					},
+					last_available_release: { data_version_id: stock, through: day, published_at: at },
+					deadlines: [],
+					mail: [],
+				},
+			}),
+		),
+	);
+	const user = userEvent.setup();
+	render(<CloseDataHealth />, { wrapper: createWrapper() });
+	await expect(screen.findByText(unavailable ? /规范发布 受阻/ : /规范发布 已发布/)).resolves.toBeInTheDocument();
+	await user.click(screen.getByText("查看详情"));
+	expect(screen.getByRole("button", { name: /20261120-101820.000.*aaaaaaaa/ })).toBeInTheDocument();
+	expect(screen.getByRole("button", { name: /20261120-101820.000.*eeeeeeee/ })).toBeInTheDocument();
+	expect(
+		screen.getByText(unavailable ? "ETF 价格与执行 · 已登记的规范版本不可用" : "ETF 价格与执行 · 已核验"),
+	).toBeInTheDocument();
+});
+
 it("reads the selected day's adjustment evidence independently of publication", async () => {
 	const day = "2026-11-17";
 	const hash = "923e201fb2a1".padEnd(64, "0");

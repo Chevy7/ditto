@@ -132,6 +132,7 @@ class PostIngestContext:
     provider_payload_reader: ProviderPayloadReader | None = None
     snapshot_reader: ProviderSnapshotReader | None = None
     lifecycle_reader: PartitionLifecycleReader | None = None
+    fund_share_coverage: Callable[[pl.DataFrame, str], str | None] | None = None
 
 
 def run_list_date_inference(
@@ -401,6 +402,13 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
     if write_result.blocked:
         return ctx.result_handler.handle_dq_blocked(dataset, trade_date, write_result)
 
+    coverage_gaps: tuple[tuple[str, str], ...] = ()
+    if dataset == "fund_share":
+        coverage_gaps = _fund_share_coverage_gaps(
+            df, partition_days or (trade_date,), ctx.fund_share_coverage
+        )
+        if coverage_gaps:
+            block_complete_error = "ETF_COVERAGE_PENDING"
     catalog_ctx = CatalogWriteContext(
         dataset=dataset,
         trade_date=trade_date,
@@ -414,6 +422,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         provider_payload=provider_payload,
         partition_days=partition_days,
         block_complete_error=block_complete_error,
+        market_coverage_gaps=coverage_gaps,
     )
     snapshot_evidence: IngestionSnapshotEvidence | None = None
     if ctx.evidence_committer is not None:
@@ -425,6 +434,16 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         with _ingestion_stage("commit", dataset, trade_date, ctx.source_name):
             outcome = ctx.evidence_committer.commit(evidence)
         if not outcome.completed:
+            if coverage_gaps and outcome.error_code == "ETF_COVERAGE_PENDING":
+                return IngestionResult(
+                    dataset=dataset,
+                    trade_date=trade_date,
+                    status="failed",
+                    error=outcome.error_code,
+                    row_count=write_result.rows_written,
+                    checksum=write_result.checksum,
+                    message=" | ".join(gap for _, gap in coverage_gaps),
+                )
             if (
                 block_complete_error is not None
                 and outcome.error_code == block_complete_error
@@ -452,6 +471,10 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
                     dataset,
                     trade_date,
                 )
+    elif coverage_gaps:
+        return ctx.result_handler.handle_unexpected_empty(
+            dataset, trade_date, message=" | ".join(gap for _, gap in coverage_gaps)
+        )
     elif sparse_pit:
         if not _record_required_data_catalog_entry(
             catalog_ctx,
@@ -521,6 +544,26 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         )
     run_list_date_inference(ctx.list_date_inference, dataset)
     return result
+
+
+def _fund_share_coverage_gaps(
+    frame: pl.DataFrame,
+    days: tuple[str, ...],
+    assess: Callable[[pl.DataFrame, str], str | None] | None,
+) -> tuple[tuple[str, str], ...]:
+    gaps: list[tuple[str, str]] = []
+    for day in days:
+        try:
+            gap = (
+                assess(frame, day)
+                if assess is not None
+                else "ETF coverage pending: quotation evidence unavailable"
+            )
+        except (OSError, ValueError, pl.exceptions.PolarsError) as exc:
+            gap = f"ETF coverage pending: target-day evidence unreadable ({exc})"
+        if gap is not None:
+            gaps.append((day, gap))
+    return tuple(gaps)
 
 
 def _write_etf_observations(

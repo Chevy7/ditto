@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
 if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
-const preparation = { universe: "financial_factors_fixture", asset_class: "stock", start: "2026-09-01", trading_from: "2026-10-08", end: "2026-11-06" } as const;
+const preparation = { universe: "financial_factors_fixture", asset_class: "stock", start: "2026-09-01", trading_from: "2026-09-28", end: "2026-11-06" } as const;
 
 const STOCK_A = 1_003_001;
 const STOCK_B = 1_003_002;
@@ -22,16 +22,33 @@ let originalRequest: unknown = null;
 let originalReport: unknown = null;
 
 async function submitHistoricalRun(page: import("@playwright/test").Page) {
-	await prepareHistory(page, preparation);
+	const dataVersionId = await prepareHistory(page, preparation);
 	await page.goto(`${webOrigin}/research/strategies/financial_factors_fixture`);
 	await page.getByRole("button", { name: "提交回测", exact: true }).click();
 	const form = page.getByRole("dialog", { name: "提交回测" });
 	await form.getByLabel("历史请求用途").selectOption("reconstruction");
 	await form.getByLabel("策略版本").selectOption("1");
-	await form.getByLabel("开始日期").fill("2026-10-08");
+	await form.getByLabel("开始日期").fill("2026-09-29");
 	await form.getByLabel("结束日期").fill("2026-11-06");
-	await form.getByLabel("初始资金（元）").fill("250000");
 	const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
+	const reason = form.getByRole("alert").filter({ hasText: "财务输入缺证" });
+	await expect(reason).toContainText("信息截止 2026-09-28");
+	await expect(submitButton).toBeDisabled();
+	const refused = await page.request.post(`${apiOrigin}/api/v1/backtests/runs`, {
+		data: {
+			strategy_id: "financial_factors_fixture",
+			strategy_version: 1,
+			start_date: "2026-09-29",
+			end_date: "2026-11-06",
+			data_version_id: dataVersionId,
+			historical_reconstruction: true,
+		},
+	});
+	expect(refused.status()).toBe(422);
+	expect(await refused.text()).toContain(await reason.innerText());
+
+	await form.getByLabel("开始日期").fill("2026-10-08");
+	await form.getByLabel("初始资金（元）").fill("250000");
 	await expect(submitButton).toBeEnabled();
 	await submitButton.press("Enter");
 	const link = form.getByRole("link", { name: "查看本次回测" });

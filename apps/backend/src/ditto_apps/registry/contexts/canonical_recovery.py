@@ -10,7 +10,7 @@ from ditto_application.processes.ingestion.historical_members import (
 )
 from ditto_application.published_history import PublishedHistoryScope
 from ditto_data.catalog.source_observation import SourceObservationArchive
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
 
 from ditto_apps.registry.container import make_app_container
 
@@ -51,14 +51,30 @@ def prune_canonical_orphans(*, apply: bool) -> dict[str, object]:
         container.close()
 
 
-def latest_close_release(version_id: str | None = None) -> tuple[str, date]:
-    """Bind an exact version or read the last release available for this scope."""
+def latest_close_release(
+    version_id: str | None = None, *, scope_key: str = FULL_A_SHARE_HISTORY
+) -> tuple[str, date]:
+    """Validate the exact scope's registered version and target-session bytes."""
     container = make_app_container()
     try:
-        bound = container.get(CanonicalDataService).bind(
-            version_id, scope_key=FULL_A_SHARE_HISTORY
-        )
+        canonical = container.get(CanonicalDataService)
+        bound = canonical.bind(version_id, scope_key=scope_key)
         scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
+        target = CanonicalRead(start=scope.end, end=scope.end)
+        datasets = bound.manifest.datasets
+        required = {
+            "calendar",
+            f"{scope.asset_class}_daily",
+            f"{scope.asset_class}_execution",
+            "fund_adj" if scope.asset_class == "etf" else "adj_factor",
+        }
+        for name in sorted(required):
+            canonical.verify_readable(bound, name, target)
+        for name, definition in datasets.items():
+            if name not in required and definition.files_for_window(
+                scope.end, scope.end
+            ):
+                canonical.verify_readable(bound, name, target)
         return bound.version_id, scope.end
     finally:
         container.close()

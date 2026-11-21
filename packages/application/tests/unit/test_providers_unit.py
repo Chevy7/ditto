@@ -747,6 +747,9 @@ class TestAppProviderStructure:
             data_catalog_reader=reader,
             snapshots=snapshots,
             lifecycle=lifecycle,
+            payloads=MagicMock(),
+            market=MagicMock(),
+            metadata=MagicMock(),
         )
 
         assert isinstance(facade, CatalogQueryFacade)

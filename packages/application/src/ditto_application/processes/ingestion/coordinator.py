@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, date, datetime
+from functools import partial
 from hashlib import sha256
 from time import perf_counter
 from typing import NamedTuple
@@ -12,6 +13,7 @@ from uuid import uuid4
 import orjson
 import polars as pl
 from ditto_data.catalog.dataset_spec import expects_rows_for_market_request
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_observation import source_observation_scope
 from ditto_data.models import Dataset
 from ditto_data.models.ingestion import IngestionQualityEvidence, IngestionResult
@@ -27,7 +29,12 @@ from ditto_data.sources.reference_config import EtfReferenceConfigSource
 from ditto_kernel.instrument import InstrumentIngestParams
 from ditto_platform.foundation import OnDuplicate, WriteResult, logger
 
+from ditto_application.catalog_freshness import completed_covering_snapshot
 from ditto_application.exceptions import AppProcessError
+from ditto_application.fund_share_coverage import (
+    fund_share_coverage_gap,
+    fund_share_snapshot_qualifies,
+)
 from ditto_application.processes.ingestion.commodity_fetcher import (
     FRED_COMMODITY_CODES,
     CommoditySource,
@@ -173,6 +180,12 @@ class IngestionCoordinator:
 
         self._metadata_service = services.metadata
         self._market_service = services.market.query
+        self._fund_share_coverage = partial(
+            fund_share_coverage_gap,
+            source=cfg.source_name,
+            market=services.market.query,
+            metadata=services.metadata,
+        )
         self._market_write_service = services.market.write
         self._fundamental_store = services.fundamental
         self._capital_store = services.capital
@@ -410,6 +423,10 @@ class IngestionCoordinator:
             force=force,
         )
         if decision.should_skip:
+            if dataset == "fund_share" and not self._fund_share_receipt_qualifies(
+                trade_date
+            ):
+                return None
             quality_evidence = (
                 IngestionQualityEvidence(
                     kind="persisted_ingestion_l1_l2",
@@ -457,6 +474,29 @@ class IngestionCoordinator:
                 quality_evidence=quality_evidence,
             )
         return None
+
+    def _fund_share_receipt_qualifies(self, day: str) -> bool:
+        snapshots, lifecycle, payloads = (
+            self._snapshot_reader,
+            self._lifecycle_reader,
+            self._provider_payload_reader,
+        )
+        if snapshots is None or lifecycle is None or payloads is None:
+            return False
+        snapshot = completed_covering_snapshot(
+            snapshots,
+            lifecycle,
+            dataset="fund_share",
+            source=self._source_name,
+            trade_date=day,
+        )
+        return snapshot is not None and fund_share_snapshot_qualifies(
+            snapshot,
+            day,
+            reader=SnapshotReadService(snapshots, payloads, lifecycle),
+            market=self._market_service,
+            metadata=self._metadata_service,
+        )
 
     def _is_trading_day_for_dataset(self, dataset: str, trade_date: str) -> bool:
         """检查数据集是否需要交易日验证。"""
@@ -526,6 +566,7 @@ class IngestionCoordinator:
                 provider_payload_reader=self._provider_payload_reader,
                 snapshot_reader=self._snapshot_reader,
                 lifecycle_reader=self._lifecycle_reader,
+                fund_share_coverage=self._fund_share_coverage,
             ),
             request_window=(
                 RequestWindow(*request_bounds, advance_cursor=False)
@@ -719,6 +760,7 @@ class IngestionCoordinator:
                 provider_payload_reader=self._provider_payload_reader,
                 snapshot_reader=self._snapshot_reader,
                 lifecycle_reader=self._lifecycle_reader,
+                fund_share_coverage=self._fund_share_coverage,
             ),
             request_window=RequestWindow(None, committed_end),
             chunk_id=chunk_id,

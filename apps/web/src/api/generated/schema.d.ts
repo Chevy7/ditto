@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: c8c8ca3560760477aa6d89d73caf575ba8baa04eb7c021407dd32ec86d093cb2
+ * Schema SHA-256: af90a98e513fb26e56386e37c825b4e4aceef40e124b82b3b9ead4931eadb453
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9544,6 +9544,10 @@ export interface components {
             completed_factors?: number | null;
             /** Data Version Id */
             data_version_id?: string | null;
+            /** Etf Data Version Id */
+            etf_data_version_id?: string | null;
+            /** Etf Published At */
+            etf_published_at?: string | null;
             /** Expected Factors */
             expected_factors?: number | null;
             /**
@@ -9567,6 +9571,10 @@ export interface components {
             published_at?: string | null;
             /** Reason */
             reason?: string | null;
+            /** Scope Issues */
+            scope_issues?: {
+                [key: string]: string;
+            } | null;
             /**
              * Status
              * @enum {string}
@@ -9599,6 +9607,7 @@ export interface components {
             /** Deadlines */
             deadlines: components["schemas"]["CloseDeadlineReceipt"][];
             first_adjustment_reconciliation?: components["schemas"]["CloseAdjustmentReceipt"] | null;
+            last_available_etf_release?: components["schemas"]["CloseReleaseReference"] | null;
             last_available_release?: components["schemas"]["CloseReleaseReference"] | null;
             /** Mail */
             mail: components["schemas"]["CloseMailReceipt"][];

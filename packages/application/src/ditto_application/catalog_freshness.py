@@ -205,6 +205,10 @@ def covering_snapshots(
             or not snapshot.market_wide
             or (requires_rows and snapshot.row_count == 0)
             or (
+                dataset == "fund_share"
+                and (written is None or written[1] != snapshot.row_count)
+            )
+            or (
                 dataset in ETF_TRADE_IDENTITY_REQUIRED_DATASETS
                 and written is not None
                 and written[1] != snapshot.row_count

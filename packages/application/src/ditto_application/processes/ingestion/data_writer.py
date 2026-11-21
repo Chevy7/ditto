@@ -1364,14 +1364,12 @@ class IngestionDataWriter:
                 value=tickers,
             )
         enriched_df = enriched_df.drop("_registered_etf", "_listed", "_delisted")
-        rows_written = self._market_write_service.save_fund_share(
+        self._market_write_service.save_fund_share(
             df=enriched_df,
             year=year,
             on_duplicate=on_duplicate,
         )
-        return _to_write_result(
-            dataset, year, enriched_df, rows_written, on_duplicate=on_duplicate
-        )
+        return _to_write_result(dataset, year, enriched_df, enriched_df.height)
 
     def _write_index_weight(
         self,
