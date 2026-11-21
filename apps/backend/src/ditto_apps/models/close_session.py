@@ -50,6 +50,9 @@ class ClosePublicationReceipt(BaseModel):
     etf_data_version_id: str | None = None
     etf_published_at: datetime | None = None
     scope_issues: dict[str, str] | None = None
+    scope_issue_details: dict[str, str] | None = None
+    invalidated_at: datetime | None = None
+    recovered_at: datetime | None = None
 
 
 class CloseDatasetEvidence(BaseModel):
@@ -176,6 +179,7 @@ class CloseReadinessResponse(BaseModel):
     source: str
     datasets: list[CloseDatasetEvidence]
     publication: ClosePublicationReceipt | None = None
+    publication_history: list[ClosePublicationReceipt] = []
     last_available_release: CloseReleaseReference | None = None
     last_available_etf_release: CloseReleaseReference | None = None
     margin: CloseMarginEvidence

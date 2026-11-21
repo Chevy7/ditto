@@ -153,6 +153,17 @@ class TestRunBacktestFlow:
         assert config.start_date == "2025-01-01"
         assert config.end_date == "2025-06-30"
 
+    def test_passes_typed_frequency_override_to_catalog(self, mock_facade):
+        RUNNER(
+            run_id="run1",
+            strategy_id="stock",
+            start_date="2026-10-01",
+            end_date="2026-11-19",
+            parameter_overrides=("rebalance_freq=weekly",),
+        )
+        config = mock_facade.run_backtest_from_catalog.call_args.kwargs["config"]
+        assert config.candidate_parameters[0].value == "weekly"
+
     def test_passes_exact_catalog_version_to_facade(
         self,
         mock_facade: Mock,

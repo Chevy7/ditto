@@ -219,7 +219,7 @@ def is_rebalance_day(
         if freq == "weekly":
             curr = datetime.strptime(date, "%Y-%m-%d")
             prev = datetime.strptime(prev_date, "%Y-%m-%d")
-            should_rebalance = curr.isocalendar()[1] != prev.isocalendar()[1]
+            should_rebalance = curr.isocalendar()[:2] != prev.isocalendar()[:2]
         elif freq == "monthly":
             should_rebalance = not prev_date.startswith(date[:7])
         else:

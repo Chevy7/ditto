@@ -590,17 +590,37 @@ class TestBacktestRuntimeBuilder:
             artifacts=artifacts,
         )
         version = next((tmp_path / "canonical/versions").glob("*.json")).stem
-        original = MagicMock(metadata={"data_version_id": version})
+        source_runtime = strategy.build_published_runtime.return_value
+        original = MagicMock(
+            strategy_id=spec.strategy_id,
+            metadata={
+                "data_version_id": version,
+                "input_status": "ready",
+                "strategy_version": 1,
+                "spec_hash": source_runtime.spec_hash,
+                "parameter_hash": source_runtime.parameter_hash,
+                "rebalance_freq": "monthly",
+                "end_date": "2026-01-15",
+                "rebalance_calendar_start": "2025-12-01",
+            },
+        )
         artifacts.get_artifact.side_effect = lambda key: (
             original if key == "original:historical_inputs" else None
         )
         checkpoint = BacktestRuntimeStateSnapshot(rebalance_calendar_start="2025-12-01")
+        account = BacktestAccountStateSnapshot(100_000, 100_000, 0, 100_000, 100_000, 0)
+        settlement = BacktestSettlementStateSnapshot()
         runtime = builder.build_published_runtime(
             config=BacktestCatalogRequestConfig(
                 strategy_id=spec.strategy_id,
                 start_date="2026-01-13",
                 end_date="2026-01-15",
                 resume_from_run_id="original",
+                resume_checkpoint_trade_date="2026-01-12",
+                resume_account_state_json=account.to_json(),
+                resume_account_state_hash=account.state_hash,
+                resume_settlement_state_json=settlement.to_json(),
+                resume_settlement_state_hash=settlement.state_hash,
                 resume_runtime_state_json=checkpoint.to_json(),
                 resume_runtime_state_hash=checkpoint.state_hash,
             ),

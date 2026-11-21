@@ -463,6 +463,9 @@ class FrozenHistoryProvider:
         self._asset_class = ""
         self._etf_reference: pl.DataFrame | None = None
         self.precision_window_counts: dict[str, int] = {}
+        self.decision_dates: tuple[str, ...] = ()
+        self.rebalance_calendar_start: str | None = None
+        self.financial_coverage: list[dict[str, object]] = []
         self.disclosure_code_periods: list[tuple[int, str, str, str | None]] = []
         self.disclosure_code_gaps: list[tuple[int, str, str]] = []
         self.late_cash_claims: list[LateCashClaim] = []
@@ -1366,7 +1369,8 @@ class FrozenHistoryProvider:
             if bound.manifest.datasets[name].files_for_window(None, end)
         }
         lag = timedelta(days=request.knowledge_lag_days)
-        visible_by_day: list[tuple[str, date, set[int]]] = []
+        visible_by_day: list[tuple[str, date, set[int], dict[str, object]]] = []
+        self.financial_coverage.clear()
         for day in request.financial_decisions:
             cutoff = date.fromisoformat(day) - lag
             members = {
@@ -1375,6 +1379,13 @@ class FrozenHistoryProvider:
                 if str(row["effective_from"]) <= day
                 and (row.get("effective_to") is None or str(row["effective_to"]) > day)
             } & ids
+            evidence: dict[str, object] = {
+                "decision_date": day,
+                "knowledge_cutoff": cutoff.isoformat(),
+                "candidate_count": len(members),
+                "common_count": 0,
+            }
+            self.financial_coverage.append(evidence)
             # The engine skips decisions without any participating identities.
             if not members:
                 continue
@@ -1419,13 +1430,15 @@ class FrozenHistoryProvider:
                     f"财务输入缺证, 决策日 {day}, 信息截止 {cutoff}。"
                     + "。".join(reasons)
                 )
-            visible_by_day.append((day, cutoff, common))
+            visible_by_day.append((day, cutoff, common, evidence))
         if not visible_by_day:
             return
 
         actual = self._financial_candidate_keys(request, service, bound)
-        for day, cutoff, ready in visible_by_day:
-            if actual.get(day, set()).isdisjoint(ready):
+        for day, cutoff, ready, evidence in visible_by_day:
+            common_count = len(actual.get(day, set()) & ready)
+            evidence["common_count"] = common_count
+            if not common_count:
                 raise AppBuilderError(
                     f"财务输入缺证, 决策日 {day}, 信息截止 {cutoff}。"
                     + ", ".join(request.financial_datasets)

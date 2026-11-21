@@ -891,7 +891,10 @@ def _assert_publication_preflight(builder, canonical, metadata, strategy, versio
         start_date=date(2014, 10, 13),
         end_date=date(2014, 10, 17),
     )
-    assert query.read(coverage_request).eligible
+    coverage = query.read(coverage_request)
+    assert coverage.eligible
+    assert coverage.rebalance_freq == "monthly"
+    assert coverage.decision_dates == ("2014-10-13",)
     builder.build_published_runtime.return_value = replace(
         strategy,
         spec=replace(spec, required_datasets=("balance_sheet", "income_statement")),
@@ -1263,6 +1266,7 @@ def test_publication_real_trades_and_restart(
                     initial_cash=100_000,
                 )
             )
+            assert runtime.config.rebalance_freq == "monthly"
             service = BacktestService(
                 runtime.config,
                 runtime.pipeline,
@@ -1298,7 +1302,6 @@ def test_publication_real_trades_and_restart(
             )
             assert runtime.brokerage.get_account().positions
             assert runtime.brokerage.get_account().cash.available < 100_000
-        assert all(report.fill_log for report in reports)
         trades = [
             [
                 (

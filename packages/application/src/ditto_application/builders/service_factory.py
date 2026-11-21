@@ -145,6 +145,9 @@ from ditto_application.published_history import (
     PublishedHistoryScope,
     open_trading_schedule,
 )
+from ditto_application.strategy_spec_legacy_deserialization import (
+    ordinary_rebalance_frequency,
+)
 
 __all__ = [
     "BacktestRuntimeBuilder",
@@ -589,6 +592,7 @@ def _resolve_backtest_catalog_request(
         research_snapshot_manifest_hash=config.research_snapshot_manifest_hash,
         context_input_refs=config.context_input_refs,
         rebalance_freq=config.rebalance_freq,
+        expected_rebalance_freq=config.expected_rebalance_freq,
         engine_version=config.engine_version,
         random_seed=config.random_seed,
         execution_delay=config.execution_delay,
@@ -777,8 +781,12 @@ class BacktestRuntimeBuilder:
         history = FrozenHistoryProvider.from_publication(
             self._canonical_service(), bound
         )
+        frequency = ordinary_rebalance_frequency(
+            runtime.record, runtime.spec, runtime.effective_parameters
+        )
         coverage = BacktestPublicationCoverage(
             data_version_id=bound.version_id,
+            rebalance_freq=frequency,
             scope_key=bound.manifest.inputs.scope_key,
             start_date=None,
             end_date=scope.end,
@@ -840,6 +848,7 @@ class BacktestRuntimeBuilder:
             )
             config = BacktestCatalogRequestConfig(
                 strategy_id=runtime.record.strategy_id,
+                rebalance_freq=frequency,
                 start_date=start,
                 end_date=end,
             )
@@ -857,18 +866,20 @@ class BacktestRuntimeBuilder:
                 benchmark_ticker=benchmark_ticker,
                 history=history,
             )
+            coverage = replace(coverage, decision_dates=history.decision_dates)
             _settlement_calendar(history, config)
             requested = history.validate_published_request(history_request)
             history.verify_published_readability(history_request, requested)
         except (AppError, ValueError, OSError, pl.exceptions.PolarsError) as exc:
             return replace(
                 coverage,
+                financial_coverage=tuple(history.financial_coverage),
                 reason=coverage.reason
                 or str(exc) + " 请调整日期或选择具备所需证据的发布。",
             )
         finally:
             history.release()
-        return coverage
+        return replace(coverage, financial_coverage=tuple(history.financial_coverage))
 
     def _effective_history_dates(
         self,
@@ -932,7 +943,18 @@ class BacktestRuntimeBuilder:
             version,
             candidate_parameters=config.candidate_parameters,
         )
-        config = replace(config, run_id=resolve_run_id(config.run_id))
+        frequency = ordinary_rebalance_frequency(
+            strategy_runtime.record,
+            strategy_runtime.spec,
+            strategy_runtime.effective_parameters,
+        )
+        if config.expected_rebalance_freq not in (None, frequency):
+            raise AppBuilderError(
+                "effective rebalance frequency differs from submission"
+            )
+        config = replace(
+            config, run_id=resolve_run_id(config.run_id), rebalance_freq=frequency
+        )
         if (
             not config.run_id
             or self._artifact_service is None
@@ -960,19 +982,11 @@ class BacktestRuntimeBuilder:
             if len(requested_versions) > 1:
                 raise AppBuilderError("one canonical data version is required per run")
             if config.resume_from_run_id:
-                original = self._artifact_service.get_artifact(
-                    f"{config.resume_from_run_id}:historical_inputs"
-                )
-                original_version = (
-                    original.metadata.get("data_version_id") if original else None
-                )
-                if not isinstance(original_version, str) or (
-                    requested_versions and requested_versions != [original_version]
-                ):
-                    raise AppBuilderError(
-                        "resume requires the original canonical data version"
+                requested_versions = [
+                    self._resume_publication(
+                        config, strategy_runtime, requested_versions
                     )
-                requested_versions = [original_version]
+                ]
             bound = self._bind_history(
                 strategy_runtime,
                 requested_versions[0] if requested_versions else None,
@@ -1012,6 +1026,11 @@ class BacktestRuntimeBuilder:
             else "ordinary_backtest",
             "restricted_suspension_valuation": restricted,
             "input_status": "blocked",
+            "strategy_version": strategy_runtime.record.version,
+            "code_version": config.code_version,
+            "spec_hash": strategy_runtime.spec_hash,
+            "parameter_hash": strategy_runtime.parameter_hash,
+            "rebalance_freq": frequency,
             **(
                 {"scope_exclusions": historical.sample_pool["scope_exclusions"]}
                 if historical.sample_pool.get("scope_exclusions")
@@ -1052,6 +1071,9 @@ class BacktestRuntimeBuilder:
             historical.release()
             raise
         finally:
+            evidence["decision_dates"] = list(historical.decision_dates)
+            evidence["financial_coverage"] = historical.financial_coverage
+            evidence["rebalance_calendar_start"] = historical.rebalance_calendar_start
             evidence["members"] = list(historical.members)
             evidence["instrument_ids"] = list(historical.instrument_ids)
             # 大字段一律文件化（票 local-034）：内联 metadata 会超 SQLite
@@ -1076,6 +1098,52 @@ class BacktestRuntimeBuilder:
                     created_at=historical.frozen_at.isoformat(),
                 )
             )
+
+    def _resume_publication(
+        self,
+        config: BacktestCatalogRequestConfig,
+        runtime: PublishedStrategyRuntime,
+        requested_versions: list[str],
+    ) -> str:
+        if self._artifact_service is None:
+            raise AppBuilderError("resume requires persistent historical inputs")
+        original = self._artifact_service.get_artifact(
+            f"{config.resume_from_run_id}:historical_inputs"
+        )
+        checkpoint = _load_runtime_state(config)
+        if (
+            original is None
+            or original.strategy_id != config.strategy_id
+            or checkpoint is None
+            or checkpoint.rebalance_calendar_start is None
+            or not config.resume_runtime_state_hash
+            or not config.resume_account_state_hash
+            or not config.resume_account_state_json
+            or not config.resume_settlement_state_hash
+            or not config.resume_settlement_state_json
+        ):
+            raise AppBuilderError(
+                "resume requires verified original inputs and checkpoint"
+            )
+        expected = {
+            "input_status": "ready",
+            "strategy_version": runtime.record.version,
+            "spec_hash": runtime.spec_hash,
+            "parameter_hash": runtime.parameter_hash,
+            "rebalance_freq": config.rebalance_freq,
+            "end_date": config.end_date,
+            "rebalance_calendar_start": checkpoint.rebalance_calendar_start,
+        }
+        if any(original.metadata.get(key) != value for key, value in expected.items()):
+            raise AppBuilderError(
+                "resume requires the original strategy and rebalance calendar"
+            )
+        version = original.metadata.get("data_version_id")
+        if not isinstance(version, str) or (
+            requested_versions and requested_versions != [version]
+        ):
+            raise AppBuilderError("resume requires the original canonical data version")
+        return version
 
     def _build_published_runtime(
         self,
@@ -1326,17 +1394,28 @@ class BacktestRuntimeBuilder:
             ),
             calendar_end=calendar_end,
         )
+        day_index = {day: index for index, day in enumerate(days)}
+        if config.resume_from_run_id:
+            checkpoint_index = day_index.get(config.resume_checkpoint_trade_date)
+            if checkpoint_index is None or (
+                days[checkpoint_index + 1 : checkpoint_index + 2]
+                != (config.start_date,)
+            ):
+                raise AppBuilderError(
+                    "resume must start at the next original trading session"
+                )
+        history.rebalance_calendar_start = days[0]
+        history.decision_dates = tuple(
+            day
+            for day in days
+            if day >= config.start_date
+            and is_rebalance_day(day, config.rebalance_freq, days, day_index)
+        )
         if not request.financial_datasets:
             return request
-        day_index = {day: index for index, day in enumerate(days)}
         return replace(
             request,
-            financial_decisions=tuple(
-                day
-                for day in days
-                if day >= config.start_date
-                and is_rebalance_day(day, config.rebalance_freq, days, day_index)
-            ),
+            financial_decisions=history.decision_dates,
             knowledge_lag_days=config.knowledge_lag_days,
             financial_lookback=_compute_max_lookback(runtime.compiled_expressions),
             rank_available=runtime.compiled_expressions is not None,

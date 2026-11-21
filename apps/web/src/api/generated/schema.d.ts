@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: eaed39287c9f7294918bacc6fe4621de7a1fd11b21434be70aa22e209f148596
+ * Schema SHA-256: b1acc434f2db2bf1c6cd31d8d9d52958d3ca2c905b0313d0fa3ffdd69334ab83
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -8230,6 +8230,20 @@ export interface components {
             trade_date: string;
         };
         /**
+         * BacktestFinancialCoverage
+         * @description Visible and jointly usable members of one dated strategy decision.
+         */
+        BacktestFinancialCoverage: {
+            /** Candidate Count */
+            candidate_count: number;
+            /** Common Count */
+            common_count: number;
+            /** Decision Date */
+            decision_date: string;
+            /** Knowledge Cutoff */
+            knowledge_cutoff: string;
+        };
+        /**
          * BacktestHistoricalCoverageResponse
          * @description Qualification and effective interval of the selected research publication.
          */
@@ -8242,6 +8256,11 @@ export interface components {
             /** Data Version Id */
             data_version_id: string;
             /**
+             * Decision Dates
+             * @default []
+             */
+            decision_dates: string[];
+            /**
              * Eligible
              * @default false
              */
@@ -8251,6 +8270,11 @@ export interface components {
              * Format: date
              */
             end_date: string;
+            /**
+             * Financial Coverage
+             * @default []
+             */
+            financial_coverage: components["schemas"]["BacktestFinancialCoverage"][];
             /**
              * Limitations
              * @default []
@@ -8263,6 +8287,8 @@ export interface components {
             missing_datasets: string[];
             /** Reason */
             reason?: string | null;
+            /** Rebalance Freq */
+            rebalance_freq?: string | null;
             /** Scope Key */
             scope_key?: string | null;
             /** Start Date */
@@ -8292,6 +8318,8 @@ export interface components {
             aggregated_trade_stats?: components["schemas"]["AggregatedTradeStatsResponse"] | null;
             /** @description 绩效分析统计 */
             alpha_stats?: components["schemas"]["AlphaStatsResponse"] | null;
+            /** Decision Dates */
+            decision_dates?: string[] | null;
             dividend_statement?: components["schemas"]["DividendStatementResponse"] | null;
             /** @description 已保存的实际逐笔费用账单。旧报告缺失时不补算 */
             fee_statement?: components["schemas"]["FeeStatementResponse"] | null;
@@ -8300,6 +8328,8 @@ export interface components {
              * @default 0
              */
             final_nav: number;
+            /** Financial Coverage */
+            financial_coverage?: components["schemas"]["BacktestFinancialCoverage"][] | null;
             /**
              * Initial Cash
              * @default 0
@@ -8326,7 +8356,8 @@ export interface components {
             } | null;
             /**
              * Rebalance Freq
-             * @default daily
+             * @description 已保存的引擎频率。空值表示待核验
+             * @default
              */
             rebalance_freq: string;
             /**
@@ -8358,8 +8389,12 @@ export interface components {
         BacktestRequestResponse: {
             /** Data Version Id */
             data_version_id?: string | null;
+            /** Decision Dates */
+            decision_dates?: string[];
             /** End Date */
             end_date?: string | null;
+            /** Financial Coverage */
+            financial_coverage?: components["schemas"]["BacktestFinancialCoverage"][];
             /**
              * Frozen At
              * @default
@@ -8389,6 +8424,8 @@ export interface components {
              * @default
              */
             reason: string;
+            /** Rebalance Freq */
+            rebalance_freq?: string | null;
             /** Run Id */
             run_id: string;
             /** Sources */
@@ -9570,12 +9607,20 @@ export interface components {
             factor_status: "waiting" | "not_configured" | "complete" | "blocked";
             /** Factors Checked At */
             factors_checked_at?: string | null;
+            /** Invalidated At */
+            invalidated_at?: string | null;
             /** Publication Seconds */
             publication_seconds?: number | null;
             /** Published At */
             published_at?: string | null;
             /** Reason */
             reason?: string | null;
+            /** Recovered At */
+            recovered_at?: string | null;
+            /** Scope Issue Details */
+            scope_issue_details?: {
+                [key: string]: string;
+            } | null;
             /** Scope Issues */
             scope_issues?: {
                 [key: string]: string;
@@ -9618,6 +9663,11 @@ export interface components {
             mail: components["schemas"]["CloseMailReceipt"][];
             margin: components["schemas"]["CloseMarginEvidence"];
             publication?: components["schemas"]["ClosePublicationReceipt"] | null;
+            /**
+             * Publication History
+             * @default []
+             */
+            publication_history: components["schemas"]["ClosePublicationReceipt"][];
             /** Purpose */
             purpose: string;
             /** Source */
@@ -20942,6 +20992,7 @@ export interface operations {
                 strategy_id: string;
                 strategy_version: number;
                 data_version_id?: string | null;
+                parameter_overrides?: string[] | null;
                 start_date?: string | null;
                 end_date?: string | null;
                 historical_reconstruction?: boolean;

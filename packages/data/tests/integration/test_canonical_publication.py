@@ -189,6 +189,32 @@ def test_unchanged_preparation_requires_registered_issuer_original(
 
 
 @pytest.mark.integration
+def test_availability_rechecks_objects_and_revocation_after_warm_verification(tmp_path):
+    service = CanonicalDataService(tmp_path)
+    version = service.publish({"stock_daily": _dataset()}, _inputs())
+    pinned = service.bind(version)
+    service.verify_objects(pinned)
+    CanonicalDataService(tmp_path).verify_objects(pinned)
+    part = pinned.manifest.datasets["stock_daily"].files[-1]
+    path = tmp_path / "objects" / f"{part.sha256}.parquet"
+    original = path.read_bytes()
+    before = path.stat()
+    path.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    with pytest.raises(ValueError, match="integrity"):
+        service.verify_objects(pinned)
+
+    path.unlink()
+    with pytest.raises(ValueError, match="unable to read partition"):
+        service.verify_objects(pinned)
+    path.write_bytes(original)
+    service.verify_objects(pinned)
+    service.revoke(version, "revoked after warm verification")
+    with pytest.raises(ValueError, match="revoked"):
+        service.verify_objects(pinned)
+
+
+@pytest.mark.integration
 def test_publication_restart_pinning_recovery_and_corruption(tmp_path, monkeypatch):
     # A first publication can crash after SQLite creates its file, before DDL.
     sqlite3.connect(tmp_path / "catalog.sqlite").close()

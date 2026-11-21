@@ -108,6 +108,7 @@ export async function fetchCloseReadiness(day: string) {
 		datasets: report.datasets,
 		readyCount: report.datasets.filter((dataset) => dataset.ready).length,
 		publication: report.publication,
+		publicationHistory: report.publication_history ?? [],
 		lastRelease: report.last_available_release,
 		lastETFRelease: report.last_available_etf_release,
 		margin: report.margin,

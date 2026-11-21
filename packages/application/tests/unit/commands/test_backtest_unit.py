@@ -7,6 +7,7 @@ error handling, and cancel/retry status guards.
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, replace
 from typing import Any, TypedDict, Unpack, cast
 from unittest.mock import Mock
@@ -685,6 +686,34 @@ class TestRetryRunHandler:
         assert call_kwargs["parent_run_id"] == "abc123"
         assert call_kwargs["config_json"] == '{"start_date":"2025-01-01"}'
         assert new_id  # 返回非空 new_run_id
+
+    def test_rerun_completed_ordinary_report_preserves_its_fixed_inputs(self) -> None:
+        run_svc = Mock(spec=StrategyRunLifecycleStore)
+        run_svc.get_run.return_value = _make_run_record(
+            status="completed",
+            strategy_version="2",
+            config_json='{"start_date":"2026-11-02","rebalance_freq":"daily"}',
+        )
+        artifacts = Mock()
+        artifacts.get_artifact.return_value = Mock(
+            strategy_id="momentum-etf",
+            metadata={
+                "purpose": "ordinary_backtest",
+                "input_status": "ready",
+                "data_version_id": "a" * 64,
+            },
+        )
+        handler = RetryRunHandler(run_service=run_svc, artifacts=artifacts)
+        child_id = handler.handle(RetryRunCommand(run_id="abc123"))
+
+        args = run_svc.create_run.call_args.kwargs
+        assert child_id != "abc123"
+        assert args["parent_run_id"] == "abc123"
+        assert args["strategy_version"] == "2"
+        assert json.loads(args["config_json"]) == {
+            "start_date": "2026-11-02",
+            "data_version_id": "a" * 64,
+        }
 
     def test_retry_cancelled_run(self) -> None:
         """重试 cancelled 状态的运行成功."""

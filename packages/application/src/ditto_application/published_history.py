@@ -50,6 +50,9 @@ class BacktestPublicationCoverage:
     missing_datasets: tuple[str, ...] = ()
     limitations: tuple[str, ...] = ()
     alternatives: tuple[BacktestPublicationCoverage, ...] = ()
+    rebalance_freq: str | None = None
+    decision_dates: tuple[str, ...] = ()
+    financial_coverage: tuple[dict[str, object], ...] = ()
 
     @property
     def eligible(self) -> bool:

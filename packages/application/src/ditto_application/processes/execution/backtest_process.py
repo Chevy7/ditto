@@ -171,6 +171,7 @@ class BacktestCatalogRequestConfig:
     research_snapshot_manifest_hash: str | None = None
     context_input_refs: tuple[ReplayContextInputRef, ...] = ()
     rebalance_freq: str = "daily"
+    expected_rebalance_freq: str | None = None
     engine_version: str = "0.1.0"
     random_seed: int = 42
     execution_delay: int = 0

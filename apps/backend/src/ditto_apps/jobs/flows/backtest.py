@@ -7,11 +7,16 @@ PENDING→RUNNING→COMPLETED/FAILED，支持自动重试。
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
-from ditto_application.commands.backtest import CostConfig, requested_data_version
+from ditto_application.commands.backtest import (
+    CostConfig,
+    parse_candidate_parameters,
+    requested_data_version,
+)
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
@@ -40,6 +45,7 @@ class BacktestFlowRequest:
     strategy_version: int = 0
     initial_cash: float = DEFAULT_INITIAL_CASH
     parameter_overrides: tuple[str, ...] = ()
+    rebalance_freq: str | None = None
     cost_config: dict[str, object] | None = None
     participation_rate: float = 0.05
     fill_mode: FillMode = "partial"
@@ -72,6 +78,7 @@ class BacktestFlowRequest:
             end_date=_required_str(params, "end_date"),
             initial_cash=_float_param(params, "initial_cash", DEFAULT_INITIAL_CASH),
             parameter_overrides=_tuple_str_param(params.get("parameter_overrides")),
+            rebalance_freq=_str_param(params, "rebalance_freq") or None,
             cost_config=_cost_config_param(params.get("cost_config")),
             participation_rate=_float_param(params, "participation_rate", 0.05),
             fill_mode=cast(
@@ -178,10 +185,14 @@ def run_backtest_flow(
             else ""
         ),
         run_id=flow_request.run_id,
+        code_version=os.getenv("DITTO_GIT_SHA", ""),
         start_date=flow_request.start_date,
         end_date=flow_request.end_date,
         initial_cash=flow_request.initial_cash,
-        parameter_overrides=flow_request.parameter_overrides,
+        candidate_parameters=parse_candidate_parameters(
+            flow_request.parameter_overrides
+        ),
+        expected_rebalance_freq=flow_request.rebalance_freq,
         parent_run_id=flow_request.parent_run_id,
         participation_rate=flow_request.participation_rate,
         fill_mode=flow_request.fill_mode,

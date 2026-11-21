@@ -620,9 +620,10 @@ class AppCommandProvider(Provider):
     def retry_run_handler(
         self,
         run_service: StrategyRunLifecycleStore,
+        artifacts: StrategyArtifactService,
     ) -> RetryRunHandler:
         """回测运行重试 Handler."""
-        return RetryRunHandler(run_service=run_service)
+        return RetryRunHandler(run_service=run_service, artifacts=artifacts)
 
     @provide
     def resume_run_handler(

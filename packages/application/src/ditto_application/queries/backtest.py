@@ -244,6 +244,12 @@ class BacktestQueryFacade:
             ),
             "frozen_at": metadata.get("frozen_at", ""),
             "data_version_id": version_id,
+            "rebalance_freq": metadata.get("rebalance_freq")
+            or config.get("rebalance_freq"),
+            "decision_dates": metadata.get(
+                "decision_dates", config.get("decision_dates", [])
+            ),
+            "financial_coverage": metadata.get("financial_coverage", []),
             "reason": metadata.get("reason", record.error_message or ""),
             "members": metadata.get("members", []),
             "sources": metadata.get("sources", []),
@@ -341,7 +347,15 @@ class BacktestQueryFacade:
             return None
 
         report_path = _build_path(record.file_path, _REPORT_FILENAME)
-        return self._artifact_reader.read_json(report_path)
+        report = self._artifact_reader.read_json(report_path)
+        if report is None:
+            return None
+        inputs = self._artifact_service.get_artifact(f"{run_id}:historical_inputs")
+        if inputs is not None:
+            for key in ("decision_dates", "financial_coverage"):
+                if key in inputs.metadata:
+                    report[key] = inputs.metadata[key]
+        return report
 
     def get_yearly_performance(self, run_id: str) -> list[dict[str, Any]]:
         """

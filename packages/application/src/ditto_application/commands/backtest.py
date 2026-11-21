@@ -29,6 +29,10 @@ from ditto_strategy.alpha.spec_codec import adapt_legacy_strategy_spec
 from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.errors import StrategySpecError
 from ditto_strategy.models import StrategySpecRecord
+from ditto_strategy.runs.models import StrategyRunRecord
+from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
 from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunCheckpointReaderProtocol,
 )
@@ -51,6 +55,9 @@ from ditto_application.published_history import (
     BacktestPublicationRequest,
 )
 from ditto_application.strategy_spec_deserialization import deserialize_strategy_spec
+from ditto_application.strategy_spec_legacy_deserialization import (
+    ordinary_rebalance_frequency,
+)
 
 __all__ = [
     "BacktestRunCommand",
@@ -108,6 +115,7 @@ class BacktestRunResult:
     status: str
     strategy_version: int | None = None
     candidate_parameters: tuple[CandidateParameter, ...] = ()
+    rebalance_freq: str | None = None
     cost_config: CostConfig | None = None
     data_version_id: str | None = None
 
@@ -190,11 +198,17 @@ class BacktestRunHandler:
                 adapt_legacy_strategy_spec(legacy_spec),
                 candidate_parameters=candidate_parameters,
             )
-        except StrategySpecError as exc:
+            frequency = ordinary_rebalance_frequency(
+                spec_record, legacy_spec, binding.effective_parameters
+            )
+        except (AppBuilderError, StrategySpecError) as exc:
             raise AppCommandError(str(exc), details=exc.details) from exc
 
-        data_version_id = self._qualify_new_submission(
+        coverage = self._qualify_new_submission(
             command, spec_record.version, candidate_parameters
+        )
+        data_version_id = (
+            coverage.data_version_id if coverage else command.data_version_id
         )
 
         # 5. Persist only typed candidate/effective values and immutable identities.
@@ -202,6 +216,8 @@ class BacktestRunHandler:
             "start_date": command.start_date,
             "end_date": command.end_date,
             "strategy_version": spec_record.version,
+            "rebalance_freq": frequency,
+            "decision_dates": list(coverage.decision_dates) if coverage else [],
             "initial_cash": command.initial_cash,
             "candidate_parameters": _parameter_payload(candidate_parameters),
             "effective_parameters": _parameter_payload(
@@ -258,6 +274,7 @@ class BacktestRunHandler:
             status="pending",
             strategy_version=spec_record.version,
             candidate_parameters=candidate_parameters,
+            rebalance_freq=frequency,
             cost_config=command.cost_config,
             data_version_id=data_version_id,
         )
@@ -267,9 +284,9 @@ class BacktestRunHandler:
         command: BacktestRunCommand,
         strategy_version: int,
         candidate_parameters: tuple[CandidateParameter, ...],
-    ) -> str | None:
+    ) -> BacktestPublicationCoverage | None:
         if self._qualify_publication is None:
-            return command.data_version_id
+            return None
         try:
             coverage = self._qualify_publication(
                 BacktestPublicationRequest(
@@ -292,7 +309,7 @@ class BacktestRunHandler:
                 coverage.reason or "规范数据不满足本次回测资格。",
                 details={"code": "BACKTEST_INPUT_REFUSED"},
             )
-        return coverage.data_version_id
+        return coverage
 
     def _existing_submission(
         self, command: BacktestRunCommand, run_id: str
@@ -332,8 +349,10 @@ class BacktestRunHandler:
             or record.mode != "backtest"
         ):
             raise AppCommandError("Invalid backtest submission receipt")
+        frequency = config.get("rebalance_freq")
         return BacktestRunResult(
             run_id=run_id,
+            rebalance_freq=frequency if isinstance(frequency, str) else None,
             strategy_id=record.strategy_id,
             status=record.status,
             strategy_version=version,
@@ -611,8 +630,43 @@ class RetryRunHandler:
 
     """
 
-    def __init__(self, *, run_service: RunLifecycleService) -> None:
+    def __init__(
+        self,
+        *,
+        run_service: RunLifecycleService,
+        artifacts: StrategyArtifactService | None = None,
+    ) -> None:
         self._run_service = run_service
+        self._artifacts = artifacts
+
+    def _rerun_config(self, record: StrategyRunRecord) -> str:
+        config = _load_config_json(record.config_json)
+        original = (
+            self._artifacts.get_artifact(f"{record.run_id}:historical_inputs")
+            if self._artifacts is not None
+            else None
+        )
+        if (
+            record.mode != "backtest"
+            or original is None
+            or original.strategy_id != record.strategy_id
+            or original.metadata.get("input_status") != "ready"
+            or original.metadata.get("purpose")
+            not in ("ordinary_backtest", "historical_reconstruction")
+            or config.get("resume_from_run_id")
+            or config.get("research_snapshot_id")
+        ):
+            raise AppCommandError("Cannot rerun without fixed ordinary backtest inputs")
+        version_id = requested_data_version(original.metadata.get("data_version_id"))
+        if version_id is None or config.get("data_version_id") not in (
+            None,
+            version_id,
+        ):
+            raise AppCommandError("Cannot rerun without the original canonical version")
+        config["data_version_id"] = version_id
+        # A fresh run resolves the declared frequency against the same strategy.
+        config.pop("rebalance_freq", None)
+        return orjson.dumps(without_validated_mutation_receipt(config)).decode()
 
     def handle(self, command: RetryRunCommand) -> str:
         """
@@ -634,16 +688,18 @@ class RetryRunHandler:
             msg = f"Run not found: {run_id}"
             raise AppCommandError(msg)
 
-        if record.status not in _RETRY_ALLOWED:
-            msg = f"Cannot retry run in '{record.status}' status"
-            raise AppCommandError(msg)
+        if record.status == RunStatus.COMPLETED:
+            config_json = self._rerun_config(record)
+        elif record.status in _RETRY_ALLOWED:
+            config_json = record.config_json
+        else:
+            raise AppCommandError(f"Cannot retry run in '{record.status}' status")
 
         new_run_id = (
             canonical_request_hash(mutation_event_id(command.idempotency))
             if command.idempotency is not None
             else uuid.uuid4().hex[:8]
         )
-        config_json = record.config_json
         expected = {"run_id": new_run_id, "parent_run_id": run_id}
         if command.idempotency is not None:
             config: object = orjson.loads(config_json)

@@ -34,6 +34,15 @@ class BacktestPublicationOption(BaseModel):
     end_date: date
 
 
+class BacktestFinancialCoverage(BaseModel):
+    """Visible and jointly usable members of one dated strategy decision."""
+
+    decision_date: str
+    knowledge_cutoff: str
+    candidate_count: int
+    common_count: int
+
+
 class BacktestHistoricalCoverageResponse(BacktestPublicationOption):
     """Qualification and effective interval of the selected research publication."""
 
@@ -43,6 +52,9 @@ class BacktestHistoricalCoverageResponse(BacktestPublicationOption):
     missing_datasets: tuple[str, ...] = ()
     limitations: tuple[str, ...] = ()
     alternatives: tuple[BacktestPublicationOption, ...] = ()
+    rebalance_freq: str | None = None
+    decision_dates: tuple[str, ...] = ()
+    financial_coverage: tuple[BacktestFinancialCoverage, ...] = ()
 
 
 class RunResponse(BaseModel):
@@ -504,7 +516,11 @@ class BacktestReportResponse(BaseModel):
         default=None,
         description="绩效分析统计",
     )
-    rebalance_freq: str = Field(default="daily")
+    rebalance_freq: str = Field(
+        default="", description="已保存的引擎频率。空值表示待核验"
+    )
+    decision_dates: list[str] | None = None
+    financial_coverage: list[BacktestFinancialCoverage] | None = None
     nav_series: list[float] | None = Field(
         default=None, description="NAV series (float list)"
     )
@@ -661,6 +677,9 @@ class BacktestRequestResponse(BaseModel):
     input_status: Literal["pending", "ready", "blocked", "restricted", "unrecorded"]
     frozen_at: str = ""
     data_version_id: str | None = None
+    rebalance_freq: str | None = None
+    decision_dates: list[str] = Field(default_factory=list)
+    financial_coverage: list[BacktestFinancialCoverage] = Field(default_factory=list)
     reason: str = ""
     members: list[str] = Field(default_factory=list)
     sources: list[HistoricalSourceResponse] = Field(default_factory=list)

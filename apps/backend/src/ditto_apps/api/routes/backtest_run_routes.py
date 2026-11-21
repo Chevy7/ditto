@@ -97,6 +97,8 @@ def build_flow_params(
         "allow_experimental_data": command.allow_experimental_data,
         "historical_reconstruction": command.historical_reconstruction,
     }
+    if result.rebalance_freq is not None:
+        params["rebalance_freq"] = result.rebalance_freq
     data_version_id = result.data_version_id or command.data_version_id
     if data_version_id is not None:
         params["data_version_id"] = data_version_id
@@ -140,6 +142,7 @@ def restore_flow_params_from_config(
         "strategy_version",
         "initial_cash",
         "parameter_overrides",
+        "rebalance_freq",
         "allow_experimental_data",
         "historical_reconstruction",
         "data_version_id",
@@ -159,6 +162,11 @@ def restore_flow_params_from_config(
     ):
         if key in config:
             params[key] = config[key]
+    if "candidate_parameters" in config:
+        params["parameter_overrides"] = tuple(
+            str(item["path"]) + "=" + _orjson.dumps(item["value"]).decode()
+            for item in config["candidate_parameters"]
+        )
     if "cost_config" in config:
         params["cost_config"] = config["cost_config"]
     return params

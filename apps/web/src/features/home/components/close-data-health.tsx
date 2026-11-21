@@ -248,6 +248,30 @@ export function CloseDataHealth() {
 								))}
 							</ul>
 							{displayReceipt?.reason && <p>{closeReadinessReason(displayReceipt.reason)}</p>}
+							{publication?.invalidated_at && <p>发布失效于 {formatTime(publication.invalidated_at)}</p>}
+							{publication?.recovered_at && <p>复核恢复于 {formatTime(publication.recovered_at)}</p>}
+							{data.publicationHistory.length > 0 && (
+								<details>
+									<summary>发布与恢复历史</summary>
+									<ul className="space-y-2">
+										{data.publicationHistory.map((item) => (
+											<li
+												key={JSON.stringify([
+													item.checked_at,
+													item.status,
+													item.data_version_id,
+													item.etf_data_version_id,
+												])}
+											>
+												{formatTime(item.checked_at)} · {PUBLICATION_LABELS[item.status]}
+												{item.data_version_id && <p className="break-all">A 股 {item.data_version_id}</p>}
+												{item.etf_data_version_id && <p className="break-all">ETF {item.etf_data_version_id}</p>}
+												{item.reason && <p>{closeReadinessReason(item.reason)}</p>}
+											</li>
+										))}
+									</ul>
+								</details>
+							)}
 							{releaseId && (
 								<div className="space-y-1">
 									<p>

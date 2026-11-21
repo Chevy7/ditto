@@ -271,6 +271,12 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 									范围 {coverage.scope_key ?? "未记录"} · 版本 {coverage.data_version_id}
 								</p>
 								{coverage.start_date ? <p>价格与执行覆盖起点 {coverage.start_date}。</p> : null}
+								{coverage.rebalance_freq && (
+									<p>
+										实际调仓频率 {coverage.rebalance_freq}
+										{coverage.decision_dates?.length ? ` · ${coverage.decision_dates.length} 个决策日` : ""}
+									</p>
+								)}
 								{coverage.limitations?.map((limitation) => (
 									<p key={limitation}>{limitation}</p>
 								))}

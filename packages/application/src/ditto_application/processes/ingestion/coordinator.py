@@ -13,7 +13,6 @@ from uuid import uuid4
 import orjson
 import polars as pl
 from ditto_data.catalog.dataset_spec import expects_rows_for_market_request
-from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_observation import source_observation_scope
 from ditto_data.models import Dataset
 from ditto_data.models.ingestion import IngestionQualityEvidence, IngestionResult
@@ -31,10 +30,7 @@ from ditto_platform.foundation import OnDuplicate, WriteResult, logger
 
 from ditto_application.catalog_freshness import completed_covering_snapshot
 from ditto_application.exceptions import AppProcessError
-from ditto_application.fund_share_coverage import (
-    fund_share_coverage_gap,
-    fund_share_snapshot_qualifies,
-)
+from ditto_application.fund_share_coverage import FundShareCoverage
 from ditto_application.processes.ingestion.commodity_fetcher import (
     FRED_COMMODITY_CODES,
     CommoditySource,
@@ -180,12 +176,6 @@ class IngestionCoordinator:
 
         self._metadata_service = services.metadata
         self._market_service = services.market.query
-        self._fund_share_coverage = partial(
-            fund_share_coverage_gap,
-            source=cfg.source_name,
-            market=services.market.query,
-            metadata=services.metadata,
-        )
         self._market_write_service = services.market.write
         self._fundamental_store = services.fundamental
         self._capital_store = services.capital
@@ -205,6 +195,25 @@ class IngestionCoordinator:
         self._evidence_committer = cfg.evidence_committer
         self._provider_payload_writer = cfg.provider_payload_writer
         self._provider_payload_reader = cfg.provider_payload_reader
+
+        self._fund_share = (
+            FundShareCoverage(
+                self._market_service,
+                self._metadata_service,
+                cfg.snapshot_reader,
+                cfg.lifecycle_reader,
+                cfg.provider_payload_reader,
+            )
+            if cfg.snapshot_reader is not None
+            and cfg.lifecycle_reader is not None
+            and cfg.provider_payload_reader is not None
+            else None
+        )
+        self._fund_share_coverage = (
+            partial(self._fund_share.gap, source=cfg.source_name)
+            if self._fund_share is not None
+            else None
+        )
 
         self._metadata_manager = MetadataManager(
             cfg.ingestion_log_store,
@@ -476,12 +485,8 @@ class IngestionCoordinator:
         return None
 
     def _fund_share_receipt_qualifies(self, day: str) -> bool:
-        snapshots, lifecycle, payloads = (
-            self._snapshot_reader,
-            self._lifecycle_reader,
-            self._provider_payload_reader,
-        )
-        if snapshots is None or lifecycle is None or payloads is None:
+        snapshots, lifecycle = self._snapshot_reader, self._lifecycle_reader
+        if snapshots is None or lifecycle is None or self._fund_share is None:
             return False
         snapshot = completed_covering_snapshot(
             snapshots,
@@ -490,13 +495,7 @@ class IngestionCoordinator:
             source=self._source_name,
             trade_date=day,
         )
-        return snapshot is not None and fund_share_snapshot_qualifies(
-            snapshot,
-            day,
-            reader=SnapshotReadService(snapshots, payloads, lifecycle),
-            market=self._market_service,
-            metadata=self._metadata_service,
-        )
+        return snapshot is not None and self._fund_share.qualifies(snapshot, day)
 
     def _is_trading_day_for_dataset(self, dataset: str, trade_date: str) -> bool:
         """检查数据集是否需要交易日验证。"""

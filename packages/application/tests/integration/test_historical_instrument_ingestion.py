@@ -573,6 +573,18 @@ def fund_share_repair_source(
     return dataset, day, rows, archive, observations, market
 
 
+def _quote_rows(day, tickers):
+    return pl.DataFrame({"source_ticker": tickers}).with_columns(
+        pl.lit(date.fromisoformat(day)).alias("trade_date"),
+        *(
+            pl.lit(10.0).alias(field)
+            for field in ("open", "high", "low", "close", "pre_close")
+        ),
+        pl.lit(1000.0).alias("volume"),
+        pl.lit(10000.0).alias("amount"),
+    )
+
+
 @pytest.mark.pit
 @pytest.mark.integration
 def test_fund_share_repair_waits_for_etf_coverage(
@@ -582,6 +594,7 @@ def test_fund_share_repair_waits_for_etf_coverage(
     with _pipeline(
         tmp_path, dataset, quality_checker=_quality_checker(dataset)
     ) as runtime:
+        market.fetch_etf_daily.return_value = _quote_rows(day, ["159915.SZ"])
         coordinator, _ = _coordinator(
             runtime,
             _MarketSource(),
@@ -592,6 +605,7 @@ def test_fund_share_repair_waits_for_etf_coverage(
                 get_fund_share=lambda *_: runtime.store.read("market/etf/fund_share"),
             ),
         )
+        assert coordinator.ingest_date("etf_daily", day).status == "success"
         with monkeypatch.context() as legacy:
             legacy.setattr(
                 "ditto_application.processes.ingestion.post_ingest.expects_rows_for_market_request",
@@ -656,8 +670,7 @@ def test_fund_share_repair_waits_for_etf_coverage(
         healed = refresh.backfill_missing(dataset, force_refresh_days=5)
         assert healed.success_count == 1
         frame = runtime.store.read("market/etf/fund_share")
-        assert frame["instrument_id"].to_list() == [5]
-        assert frame["fd_share"].to_list() == [4.0]
+        assert frame.select("instrument_id", "fd_share").rows() == [(5, 4.0)]
         recovered = covering_snapshots(
             ports.snapshot_reader, dataset=dataset, source="tushare", trade_date=day
         )
@@ -702,24 +715,39 @@ def test_fund_share_market_coverage_uses_quoted_identities(
     )
     complete = rows.slice(3, 2)
     client = Mock()
-    client.query.side_effect = [equal_count, complete, complete.head(1)]
+    client.query.side_effect = [
+        complete.head(1),
+        equal_count,
+        complete,
+        complete.head(1),
+    ]
     market = Mock(
         spec=MarketFetcher,
         fetch_fund_share=ETFTushareAdapter(_client=client).fetch_fund_share,
     )
+    market.fetch_etf_daily.return_value = _quote_rows(day, ["159915.SZ", "562720.SH"])
     with _pipeline(
         tmp_path, dataset, quality_checker=_quality_checker(dataset)
     ) as runtime:
+        stored_quotes = Mock(return_value=pl.DataFrame({"instrument_id": [5]}))
         coordinator, _ = _coordinator(
             runtime,
             _MarketSource(),
             service,
             market_fetcher=market,
             market_query=Mock(
-                get_etf_bars=Mock(return_value=pl.DataFrame({"instrument_id": [5, 7]})),
+                get_etf_bars=stored_quotes,
                 get_fund_share=lambda *_: runtime.store.read("market/etf/fund_share"),
             ),
         )
+        unverified = coordinator.ingest_date(dataset, day)
+        assert unverified.error == "ETF_COVERAGE_PENDING"
+        assert "行情分母待验" in unverified.message
+        assert runtime.store.read("market/etf/fund_share").height == 1
+        assert not runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset)
+        quotes = coordinator.ingest_date("etf_daily", day)
+        assert quotes.status == "success", quotes
+        stored_quotes.return_value = pl.DataFrame({"instrument_id": [5, 7]})
         partial = coordinator.ingest_date(dataset, day)
         assert partial.error == "ETF_COVERAGE_PENDING"
         assert partial.row_count == 2

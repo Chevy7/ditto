@@ -5,6 +5,7 @@ from __future__ import annotations
 import warnings
 from dataclasses import replace
 
+from ditto_strategy.alpha.parameters import EffectiveParameter, legacy_parameter_path
 from ditto_strategy.alpha.spec_codec import (
     adapt_legacy_strategy_spec,
     canonical_spec_hash,
@@ -24,6 +25,7 @@ from ditto_strategy.alpha.templates import (
 )
 from ditto_strategy.models import StrategySpecRecord
 
+from ditto_application.exceptions import AppBuilderError
 from ditto_application.strategy_spec_deserialization_components import (
     deserialize_constraints,
     deserialize_execution,
@@ -51,13 +53,43 @@ __all__ = [
 ]
 
 
+_REBALANCE_FREQUENCIES = {"D": "daily", "W": "weekly", "M": "monthly"}
+
+
 def resolve_rebalance_frequency(frequency: str) -> str:
-    """Map persisted execution frequency to the template's effective value."""
-    return {
-        "D": "daily",
-        "W": "weekly",
-        "M": "monthly",
-    }.get(frequency, "daily")
+    """Map persisted execution frequency to the legacy template's effective value."""
+    return _REBALANCE_FREQUENCIES.get(frequency, "daily")
+
+
+def ordinary_rebalance_frequency(
+    record: StrategySpecRecord,
+    spec: StrategySpec,
+    effective_parameters: tuple[EffectiveParameter, ...],
+) -> str:
+    """Resolve an ordinary run from the exact version and its bound overrides."""
+    path = legacy_parameter_path("rebalance_freq")
+    for parameter in effective_parameters:
+        if parameter.path == path:
+            value = parameter.value
+            break
+    else:
+        value = spec.params.get("rebalance_freq")
+    if value is None:
+        value = _REBALANCE_FREQUENCIES.get(spec.execution.frequency)
+    execution = as_object_dict(
+        record.spec_json.get("execution"), field_name="execution"
+    )
+    params = as_object_dict(record.spec_json.get("params"), field_name="params")
+    if (
+        execution.get("frequency") not in tuple(_REBALANCE_FREQUENCIES)
+        and "rebalance_freq" not in params
+    ):
+        raise AppBuilderError(
+            "ordinary backtest requires a supported declared rebalance frequency"
+        )
+    if value not in _REBALANCE_FREQUENCIES.values():
+        raise AppBuilderError(f"unsupported ordinary rebalance frequency: {value!r}")
+    return str(value)
 
 
 def _legacy_parameter_constraints(

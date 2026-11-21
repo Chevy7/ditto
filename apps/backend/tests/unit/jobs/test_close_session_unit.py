@@ -200,14 +200,83 @@ def test_manual_close_reconciles_a_legacy_receipt_without_inventing_release_time
     assert reconciled.etf_data_version_id == "e" * 64
     assert reconciled.etf_published_at is None
     publish.assert_called_once()
-    (archive,) = (tmp_path / "publications" / day.isoformat()).glob("*.json")
-    assert ClosePublicationReceipt.model_validate_json(archive.read_bytes()) == legacy
+    assert store.publications(day) == [legacy, initial]
     (original_cutoff,) = store.read_cutoffs(day)
     assert original_cutoff.publication == initial
     later_cutoff = later + timedelta(hours=1)
     time_machine.move_to(later_cutoff, tick=False)
     run_close_session(day, scheduled_cutoff=later_cutoff)
     assert store.read_cutoffs(day)[1].status == "unknown_at_deadline"
+
+
+@pytest.mark.parametrize("failure", ["revoked", "file missing", "digest mismatch"])
+def test_repair_carries_invalidated_scope_across_trading_days(
+    tmp_path, monkeypatch, time_machine, failure
+):
+    day = date(2026, 11, 20)
+    first = datetime(2026, 11, 20, 14, 40, tzinfo=UTC)
+    retry = datetime(2026, 11, 23, 18, 0, tzinfo=UTC)
+    container = Mock()
+    monkeypatch.setattr(close_session, "make_app_container", lambda: container)
+    monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
+    verifier = Mock()
+    verifier.verify.return_value = EodReadinessReport(day, "open", first, (), ())
+    monkeypatch.setattr(
+        close_session, "build_eod_readiness_verifier", lambda _: verifier
+    )
+    monkeypatch.setattr(
+        close_session, "read_close_margin", lambda *_: {"status": "missing"}
+    )
+    fail = True
+
+    def release(version=None, *, scope_key=FULL_A_SHARE_HISTORY):
+        if scope_key == CLOSE_ETF_HISTORY and fail:
+            raise ValueError(failure)
+        return version or ("a" if scope_key == FULL_A_SHARE_HISTORY else "e") * 64, day
+
+    monkeypatch.setattr(close_session, "latest_close_release", release)
+    publish = Mock()
+    monkeypatch.setattr(close_session, "publish_close_history", publish)
+    store = CloseSessionEvidence(tmp_path)
+    original = ClosePublicationReceipt(
+        trade_date=day,
+        checked_at=first,
+        status="published",
+        data_version_id="a" * 64,
+        etf_data_version_id="e" * 64,
+        published_at=first,
+        etf_published_at=first,
+        factor_status="not_configured",
+    )
+    store.write(original)
+    store.record_cutoff(original, first + timedelta(minutes=5), first, ())
+    time_machine.move_to(retry, tick=False)
+    for _ in range(2):
+        blocked = run_close_session(day, repair_attempts=1)
+        assert blocked.scope_issues == {CLOSE_ETF_HISTORY: "VERSION_UNAVAILABLE"}
+        assert blocked.invalidated_at == retry
+
+    restarted = CloseSessionEvidence(tmp_path)
+    assert restarted.open_days(date(2026, 11, 23)) == (day,)
+    assert restarted.read(day) == blocked
+    current = close_session.read_close_session(day)
+    assert current.last_available_release is not None
+    assert current.last_available_release.data_version_id == original.data_version_id
+    assert [item.status for item in current.publication_history] == ["published"]
+    assert current.publication is not None
+    assert current.publication.status == "blocked"
+    assert current.deadlines[0].publication == original
+
+    fail = False
+    recovered_at = retry + timedelta(hours=1)
+    time_machine.move_to(recovered_at, tick=False)
+    recovered = run_close_session(day, repair_attempts=1)
+    assert recovered.status == "published"
+    assert recovered.recovered_at == recovered_at
+    assert recovered.etf_published_at == first
+    assert restarted.open_days(date(2026, 11, 23)) == ()
+    assert restarted.read_cutoffs(day)[0].publication == original
+    publish.assert_not_called()
 
 
 def test_overnight_fallback_leaves_active_close_to_its_owner(tmp_path, monkeypatch):

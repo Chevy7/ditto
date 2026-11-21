@@ -11,7 +11,6 @@ from ditto_data.catalog.snapshot_completion import (
 )
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import (
-    PartitionCheckpoint,
     PartitionLifecycleReader,
 )
 from ditto_data.ingestion.published_refresh_evidence import (
@@ -257,15 +256,6 @@ class MarginReadinessQuery:
         self, target: str, release: datetime, deadline: datetime, *, cutoff: datetime
     ) -> dict[str, object]:
         """Select a positive two-market receipt separately for each cutoff."""
-        checkpoints = self._lifecycle.list_complete(
-            dataset_id="margin_trading", source="tushare"
-        )
-        by_snapshot: dict[str | None, list[PartitionCheckpoint]] = {}
-        for checkpoint in checkpoints:
-            by_snapshot.setdefault(checkpoint.complete_evidence_id, []).append(
-                checkpoint
-            )
-
         morning: list[tuple[datetime, MarginReceipt]] = []
         latest: list[tuple[datetime, MarginReceipt]] = []
         for snapshot in covering_snapshots(
@@ -284,7 +274,11 @@ class MarginReadinessQuery:
             completed = min(
                 (
                     checkpoint.updated_at
-                    for checkpoint in by_snapshot.get(snapshot.snapshot_id, ())
+                    for checkpoint in self._lifecycle.list_complete(
+                        dataset_id=snapshot.dataset_id,
+                        source=snapshot.source,
+                        complete_evidence_id=snapshot.snapshot_id,
+                    )
                     if is_completed_checkpoint(checkpoint, snapshot, cutoff)
                 ),
                 default=None,

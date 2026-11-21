@@ -10394,6 +10394,35 @@
         "title": "AuditRecordResponse",
         "type": "object"
       },
+      "BacktestFinancialCoverage": {
+        "description": "Visible and jointly usable members of one dated strategy decision.",
+        "properties": {
+          "candidate_count": {
+            "title": "Candidate Count",
+            "type": "integer"
+          },
+          "common_count": {
+            "title": "Common Count",
+            "type": "integer"
+          },
+          "decision_date": {
+            "title": "Decision Date",
+            "type": "string"
+          },
+          "knowledge_cutoff": {
+            "title": "Knowledge Cutoff",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision_date",
+          "knowledge_cutoff",
+          "candidate_count",
+          "common_count"
+        ],
+        "title": "BacktestFinancialCoverage",
+        "type": "object"
+      },
       "BacktestHistoricalCoverageResponse": {
         "description": "Qualification and effective interval of the selected research publication.",
         "properties": {
@@ -10409,6 +10438,14 @@
             "title": "Data Version Id",
             "type": "string"
           },
+          "decision_dates": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Decision Dates",
+            "type": "array"
+          },
           "eligible": {
             "default": false,
             "title": "Eligible",
@@ -10418,6 +10455,14 @@
             "format": "date",
             "title": "End Date",
             "type": "string"
+          },
+          "financial_coverage": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BacktestFinancialCoverage"
+            },
+            "title": "Financial Coverage",
+            "type": "array"
           },
           "limitations": {
             "default": [],
@@ -10445,6 +10490,17 @@
               }
             ],
             "title": "Reason"
+          },
+          "rebalance_freq": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rebalance Freq"
           },
           "scope_key": {
             "anyOf": [
@@ -10535,6 +10591,20 @@
             ],
             "description": "绩效分析统计"
           },
+          "decision_dates": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Dates"
+          },
           "dividend_statement": {
             "anyOf": [
               {
@@ -10560,6 +10630,20 @@
             "default": 0.0,
             "title": "Final Nav",
             "type": "number"
+          },
+          "financial_coverage": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BacktestFinancialCoverage"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Financial Coverage"
           },
           "initial_cash": {
             "default": 0.0,
@@ -10603,7 +10687,8 @@
             "title": "Pit Policy"
           },
           "rebalance_freq": {
-            "default": "daily",
+            "default": "",
+            "description": "已保存的引擎频率。空值表示待核验",
             "title": "Rebalance Freq",
             "type": "string"
           },
@@ -10670,6 +10755,13 @@
             ],
             "title": "Data Version Id"
           },
+          "decision_dates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Decision Dates",
+            "type": "array"
+          },
           "end_date": {
             "anyOf": [
               {
@@ -10680,6 +10772,13 @@
               }
             ],
             "title": "End Date"
+          },
+          "financial_coverage": {
+            "items": {
+              "$ref": "#/components/schemas/BacktestFinancialCoverage"
+            },
+            "title": "Financial Coverage",
+            "type": "array"
           },
           "frozen_at": {
             "default": "",
@@ -10753,6 +10852,17 @@
             "default": "",
             "title": "Reason",
             "type": "string"
+          },
+          "rebalance_freq": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rebalance Freq"
           },
           "run_id": {
             "title": "Run Id",
@@ -13114,6 +13224,18 @@
             ],
             "title": "Factors Checked At"
           },
+          "invalidated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalidated At"
+          },
           "publication_seconds": {
             "anyOf": [
               {
@@ -13147,6 +13269,32 @@
               }
             ],
             "title": "Reason"
+          },
+          "recovered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovered At"
+          },
+          "scope_issue_details": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Issue Details"
           },
           "scope_issues": {
             "anyOf": [
@@ -13276,6 +13424,14 @@
                 "type": "null"
               }
             ]
+          },
+          "publication_history": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ClosePublicationReceipt"
+            },
+            "title": "Publication History",
+            "type": "array"
           },
           "purpose": {
             "title": "Purpose",
@@ -36394,6 +36550,25 @@
                 }
               ],
               "title": "Data Version Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parameter_overrides",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Parameter Overrides"
             }
           },
           {

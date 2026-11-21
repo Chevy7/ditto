@@ -29,6 +29,7 @@ from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
+from ditto_application.commands.backtest import parse_candidate_parameters
 from ditto_application.exceptions import AppError
 from ditto_application.processes.execution.replay_process import ReplayProcess
 from ditto_application.published_history import BacktestPublicationRequest
@@ -61,6 +62,7 @@ from ditto_apps.api.deps import paginate, pagination_params
 from ditto_apps.api.errors import NotFoundError, raise_business_error
 from ditto_apps.models.backtest import (
     AuditRecordResponse,
+    BacktestFinancialCoverage,
     BacktestHistoricalCoverageResponse,
     BacktestPublicationOption,
     BacktestReportResponse,
@@ -375,6 +377,7 @@ async def get_historical_coverage(
     strategy_version: Annotated[int, Query(gt=0)],
     options: Annotated[_HistoricalCoverageOptions, Depends()],
     data_version_id: Annotated[str | None, Query(pattern="^[a-f0-9]{64}$")] = None,
+    parameter_overrides: Annotated[list[str] | None, Query()] = None,
 ) -> APIResponse[BacktestHistoricalCoverageResponse]:
     """Qualify an exact publication against the strategy's runtime inputs."""
     try:
@@ -388,6 +391,9 @@ async def get_historical_coverage(
                 end_date=options.end_date,
                 historical_reconstruction=options.historical_reconstruction,
                 allow_experimental_data=options.allow_experimental_data,
+                candidate_parameters=parse_candidate_parameters(
+                    tuple(parameter_overrides or ())
+                ),
             ),
         )
     except (AppError, ValueError) as exc:
@@ -402,6 +408,12 @@ async def get_historical_coverage(
             reason=coverage.reason,
             missing_datasets=coverage.missing_datasets,
             limitations=coverage.limitations,
+            rebalance_freq=coverage.rebalance_freq,
+            decision_dates=coverage.decision_dates,
+            financial_coverage=tuple(
+                BacktestFinancialCoverage.model_validate(item)
+                for item in coverage.financial_coverage
+            ),
             alternatives=tuple(
                 BacktestPublicationOption(
                     data_version_id=item.data_version_id,

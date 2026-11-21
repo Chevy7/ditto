@@ -53,7 +53,7 @@ export function BacktestReturnsView({ jobId }: BacktestReturnsViewProps) {
 					<dt className="text-(--color-foreground-tertiary)">最终净值</dt>
 					<dd className="font-data">{report.finalNav.toFixed(4)}</dd>
 					<dt className="text-(--color-foreground-tertiary)">调仓频率</dt>
-					<dd className="font-data">{report.rebalanceFreq || "未发布"}</dd>
+					<dd className="font-data">{report.rebalanceFreq || "待核验"}</dd>
 				</dl>
 			</section>
 			<div className="grid gap-3 lg:grid-cols-2">
