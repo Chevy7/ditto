@@ -95,7 +95,7 @@ class TestSQLiteProviderSnapshotStore:
             for snapshot in (older, original, future, legacy):
                 store.append_snapshot(snapshot)
             found = store.list_snapshots(
-                dataset_id="stock_daily",
+                dataset_ids=("stock_daily", "index_daily"),
                 source="tushare",
                 covering_date=date(2026, 6, 1),
             )
@@ -105,6 +105,9 @@ class TestSQLiteProviderSnapshotStore:
             }
             assert all(
                 snapshot.observations == (original.created_at,) for snapshot in found
+            )
+            assert not store.list_snapshots(
+                dataset_ids=("index_daily",), covering_date=date(2026, 6, 1)
             )
         finally:
             pool.close()

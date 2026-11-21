@@ -1,5 +1,6 @@
 """Prove closed-session readiness from retained provider rows and receipts."""
 
+from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -203,7 +204,10 @@ class EodReadinessVerifier:
         missing: list[date] = []
         for offset in range((end - start).days + 1):
             day = start + timedelta(days=offset)
-            evidence = self._dataset("dividend", day, cutoff)
+            snapshots = self._snapshots.list_snapshots(
+                dataset_id="dividend", covering_date=day
+            )
+            evidence = self._dataset("dividend", day, cutoff, snapshots)
             if evidence.reason in _REPAIRABLE_DIVIDEND_GAPS and _can_retry(
                 latest_log("dividend", "tushare", day.isoformat()), max_attempts
             ):
@@ -218,12 +222,18 @@ class EodReadinessVerifier:
         refetched: tuple[str, ...],
     ) -> EodReadinessReport:
         calendar = self._calendar(target.isoformat())
-        if calendar == "open":
-            items = tuple(
-                self._dataset(dataset, target, cutoff) for dataset in datasets
-            )
-        elif calendar == "closed":
+        if not datasets or calendar == "closed":
             items = ()
+        elif calendar == "open":
+            by_dataset: dict[str, list[ProviderSnapshot]] = defaultdict(list)
+            for snapshot in self._snapshots.list_snapshots(
+                dataset_ids=tuple(datasets), covering_date=target
+            ):
+                by_dataset[snapshot.dataset_id].append(snapshot)
+            items = tuple(
+                self._dataset(dataset, target, cutoff, by_dataset[dataset])
+                for dataset in datasets
+            )
         else:
             items = tuple(
                 EodDatasetReadiness(dataset, reason="CALENDAR_MISSING")
@@ -232,12 +242,13 @@ class EodReadinessVerifier:
         return EodReadinessReport(target, calendar, cutoff, items, refetched)
 
     def _dataset(
-        self, dataset: str, target: date, cutoff: datetime
+        self,
+        dataset: str,
+        target: date,
+        cutoff: datetime,
+        snapshots: Sequence[ProviderSnapshot],
     ) -> EodDatasetReadiness:
         day = target.isoformat()
-        snapshots = self._snapshots.list_snapshots(
-            dataset_id=dataset, covering_date=target
-        )
         covering = tuple(
             item for item in snapshots if item.request_start <= day <= item.request_end
         )

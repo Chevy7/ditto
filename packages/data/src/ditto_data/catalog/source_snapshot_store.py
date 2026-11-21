@@ -444,6 +444,7 @@ class SQLiteProviderSnapshotStore:
         source: str | None = None,
         canonical_asset: DataAssetRef | None = None,
         covering_date: date | None = None,
+        dataset_ids: tuple[str, ...] | None = None,
     ) -> tuple[ProviderSnapshot, ...]:
         """List snapshots filtered by identity and inclusive request date."""
         canonical_namespace = (
@@ -458,6 +459,9 @@ class SQLiteProviderSnapshotStore:
             else None
         )
         day = covering_date.isoformat() if covering_date is not None else None
+        selected = (
+            orjson.dumps(dataset_ids).decode() if dataset_ids is not None else None
+        )
         # SQLite can prune ordered ISO dates. Python still interprets historical
         # ISO variants and retains the inclusive bounds on the returned rows.
         rows = self._client.fetchall(
@@ -469,6 +473,7 @@ class SQLiteProviderSnapshotStore:
             ) AS observed_times
             FROM provider_snapshots
             WHERE (? IS NULL OR dataset_id = ?)
+              AND (? IS NULL OR dataset_id IN (SELECT value FROM json_each(?)))
               AND (? IS NULL OR source = ?)
               AND (
                     ? IS NULL
@@ -489,6 +494,8 @@ class SQLiteProviderSnapshotStore:
             [
                 dataset_id,
                 dataset_id,
+                selected,
+                selected,
                 source,
                 source,
                 canonical_namespace,

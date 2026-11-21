@@ -41,6 +41,7 @@ class _SnapshotReader:
         source: str | None = None,
         canonical_asset: DataAssetRef | None = None,
         covering_date: date | None = None,
+        dataset_ids: tuple[str, ...] | None = None,
     ) -> tuple[ProviderSnapshot, ...]:
         return tuple(
             value

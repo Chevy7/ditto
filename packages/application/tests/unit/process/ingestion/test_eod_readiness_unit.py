@@ -2,7 +2,7 @@
 
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 from ditto_application.processes.ingestion.eod_readiness import EodReadinessVerifier
 from ditto_data.models.ingestion import IngestionStatus
@@ -39,8 +39,15 @@ def test_snapshot_gaps_refetch_once_only_when_requested():
     verifier = EodReadinessVerifier(
         snapshots, Mock(), Mock(), calendar=lambda _: "open", reingest=refetch
     )
-    report = verifier.verify(("stock_daily",), trade_date=_DAY, retry=False)
-    assert report.missing == ("stock_daily",)
+    report = verifier.verify(
+        ("stock_daily", "index_daily"), trade_date=_DAY, retry=False
+    )
+    assert report.missing == ("stock_daily", "index_daily")
+    assert snapshots.list_snapshots.call_args_list == [
+        call(dataset_ids=("stock_daily", "index_daily"), covering_date=_DAY),
+        call(dataset_id="stock_daily"),
+        call(dataset_id="index_daily"),
+    ]
     refetch.assert_not_called()
     report = verifier.verify(("stock_daily",), trade_date=_DAY)
     assert report.missing == report.refetched == ("stock_daily",)
