@@ -187,11 +187,9 @@ def test_fund_adj_uses_etf_writer_and_logical_catalog_uri(
     ("dataset", "write_method"),
     [
         ("stock_daily", "save_bars"),
-        ("etf_daily", "save_bars"),
         ("index_daily", "save_bars"),
         ("stock_status", "save_stock_status"),
         ("adj_factor", "save_adj_factor"),
-        ("fund_adj", "save_fund_adj"),
     ],
 )
 def test_instrument_scoped_writers_drop_unresolved_provider_rows(
@@ -219,6 +217,36 @@ def test_instrument_scoped_writers_drop_unresolved_provider_rows(
     written = method.call_args.kwargs["df"]
     assert written["source_ticker"].to_list() == ["600000.SH"]
     assert written["instrument_id"].null_count() == 0
+
+
+@pytest.mark.parametrize(
+    ("dataset", "write_method"),
+    [("etf_daily", "save_bars"), ("fund_adj", "save_fund_adj")],
+)
+def test_etf_prices_and_adjustments_reject_unmapped_rows(
+    data_writer,
+    mock_metadata_service,
+    mock_market_write_service,
+    dataset,
+    write_method,
+) -> None:
+    mock_metadata_service.instrument.resolve_instrument_ids_batch.return_value = {
+        "510300.SH": 2_000_001
+    }
+    session = date(2026, 11, 20)
+    df = pl.DataFrame(
+        {
+            "source_ticker": ["510300.SH", "588560.SH"],
+            "trade_date": [session, session],
+            "close": [4.0, 1.0],
+            "adj_factor": [1.25, 1.0],
+        }
+    )
+
+    with pytest.raises(AppProcessError, match=r"missing ETF identities.*588560.SH"):
+        data_writer.write_data(dataset, df, session.isoformat())
+
+    getattr(mock_market_write_service, write_method).assert_not_called()
 
 
 @pytest.fixture

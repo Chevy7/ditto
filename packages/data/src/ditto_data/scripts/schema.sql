@@ -547,6 +547,7 @@ CREATE TABLE IF NOT EXISTS valuation_metrics (
     ps_ratio REAL,
     dividend_yield REAL,
     market_cap REAL,
+    free_float_shares REAL,
     PRIMARY KEY (instrument_id, trade_date, effective_from),
     FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
 );

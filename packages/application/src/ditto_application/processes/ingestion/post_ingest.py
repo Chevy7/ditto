@@ -19,7 +19,7 @@ from ditto_data.catalog import (
     DataCatalogReader,
     DataCatalogWriter,
 )
-from ditto_data.catalog.dataset_spec import expects_rows_per_trading_day
+from ditto_data.catalog.dataset_spec import expects_rows_for_market_request
 from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     ProviderPayloadReader,
@@ -282,7 +282,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
             )
     # Cash-account reconstruction must verify empty announcement payloads too.
     if df.is_empty() and dataset not in ANNOUNCEMENT_PAYLOAD_DATASETS:
-        if expects_rows_per_trading_day(dataset, processing_date):
+        if expects_rows_for_market_request(dataset, processing_date):
             # A full-market trading-day snapshot answering "no rows" means
             # the provider has not published yet (or an outage): fail
             # closed instead of committing a verified-empty observation

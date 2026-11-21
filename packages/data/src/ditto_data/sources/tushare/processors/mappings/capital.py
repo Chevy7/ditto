@@ -15,10 +15,22 @@ VALUATION_METRICS_MAPPING = ColumnMapping(
         "ps": "ps_ratio",
         "dv_ratio": "dividend_yield",
         "total_mv": "market_cap",
+        "free_share": "free_float_shares",
     },
     date_columns={"trade_date": "%Y%m%d"},
-    float_columns=["pe_ratio", "pb_ratio", "ps_ratio", "dividend_yield", "market_cap"],
-    computed_columns={"knowledge_date": pl.col("trade_date") + pl.duration(days=1)},
+    float_columns=[
+        "pe_ratio",
+        "pb_ratio",
+        "ps_ratio",
+        "dividend_yield",
+        "market_cap",
+        "free_float_shares",
+    ],
+    computed_columns={
+        "knowledge_date": pl.col("trade_date") + pl.duration(days=1),
+        # Tushare daily_basic publishes free_share in units of 10,000 shares.
+        "free_float_shares": pl.col("free_float_shares") * 10_000,
+    },
     output_columns=(
         "source_ticker",
         "trade_date",
@@ -28,6 +40,7 @@ VALUATION_METRICS_MAPPING = ColumnMapping(
         "ps_ratio",
         "dividend_yield",
         "market_cap",
+        "free_float_shares",
     ),
 )
 

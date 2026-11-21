@@ -125,6 +125,34 @@ def test_observed_at_prefers_latest_observation_event() -> None:
         assert observed_at(first) == first.observations[-1]
 
 
+@pytest.mark.parametrize(
+    ("dataset", "rows", "canonical_rows"),
+    [
+        ("etf_daily", 1721, 1719),
+        ("fund_adj", 1722, 1720),
+        ("pledge_ratio", 0, 0),
+    ],
+)
+def test_market_coverage_rejects_preexisting_partial_receipts(
+    dataset: str, rows: int, canonical_rows: int
+) -> None:
+    day = "2026-11-20"
+    with _evidence_support.evidence_stores() as stores:
+        _evidence_support.commit_snapshot(
+            stores,
+            dataset=dataset,
+            request_start=day,
+            request_end=day,
+            checksum="a" * 32,
+            row_count=rows,
+            canonical_rows=canonical_rows,
+            schema_version=f"market.{dataset}.v1",
+        )
+        assert not covering_snapshots(
+            stores.snapshots, dataset=dataset, source="tushare", trade_date=day
+        )
+
+
 def test_source_coverage_evidence_uses_completed_snapshots_only() -> None:
     with _evidence_support.evidence_stores() as stores:
         # tushare: completed snapshot covering the date.

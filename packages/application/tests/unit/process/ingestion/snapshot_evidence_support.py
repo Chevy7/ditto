@@ -107,6 +107,7 @@ def commit_snapshot(
     checksum: str,
     row_count: int,
     schema_version: str,
+    canonical_rows: int | None = None,
     namespace: str = "market",
     observed_at: datetime | None = None,
     payload_retained: bool = True,
@@ -120,7 +121,10 @@ def commit_snapshot(
     metadata = (
         ("snapshot_layer", "normalized_provider_payload"),
         ("canonical_checksum", checksum),
-        ("canonical_row_count", str(row_count)),
+        (
+            "canonical_row_count",
+            str(row_count if canonical_rows is None else canonical_rows),
+        ),
     )
     if source_ticker is not None:
         metadata = (*metadata, ("source_ticker", source_ticker))

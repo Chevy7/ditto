@@ -10,6 +10,7 @@ from typing import ClassVar, Literal, cast
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_data.catalog.dataset_spec import ETF_TRADE_IDENTITY_REQUIRED_DATASETS
 from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.config.dataset_checksum import dataset_sort_keys
@@ -1464,6 +1465,18 @@ class IngestionDataWriter:
             return None
         enriched_df = self._enrich_fk_dataframe(df, dataset, source_ticker_col)
         total_count = len(enriched_df)
+        if dataset in ETF_TRADE_IDENTITY_REQUIRED_DATASETS:
+            missing = enriched_df.filter(pl.col("instrument_id").is_null())
+            if not missing.is_empty():
+                tickers = (
+                    missing[source_ticker_col].unique().sort().head(10).to_list()
+                    if source_ticker_col in missing.columns
+                    else []
+                )
+                raise AppProcessError(
+                    f"{dataset}: missing ETF identities in {missing.height} rows "
+                    + f"for source tickers {tickers}"
+                )
         enriched_df = enriched_df.filter(pl.col("instrument_id").is_not_null())
         filtered_count = total_count - len(enriched_df)
         if filtered_count > 0:
@@ -1744,11 +1757,17 @@ class IngestionDataWriter:
                 enriched_df,
                 records_written,
             )
-        # margin_trading 透传冲突策略（#625 correctness W1）：force→
-        # KEEP_LAST 使重取的值修正在 SQLite 通路同样收敛；pledge/valuation
-        # 的 spec 未声明冲突目标，维持既有冲突忽略语义。
+        # Margin and valuation writers bind retries to the exact PIT key.
         if capital_dataset == "margin_trading":
             records_written = self._capital_store.save_margin_trading(
+                enriched_df, on_duplicate=on_duplicate
+            )
+            return _to_write_result(dataset, year, enriched_df, records_written)
+        if (
+            capital_dataset == "valuation_metrics"
+            and on_duplicate is not OnDuplicate.ERROR
+        ):
+            records_written = self._capital_store.save_valuation_metrics(
                 enriched_df, on_duplicate=on_duplicate
             )
             return _to_write_result(dataset, year, enriched_df, records_written)

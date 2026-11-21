@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
@@ -76,6 +77,7 @@ class CapitalMarketTushareAdapter(BaseTushareAdapter):
             - ps_ratio: 市销率
             - dividend_yield: 股息率
             - market_cap: 总市值
+            - free_float_shares: 自由流通股本（股）
 
         Raises:
             SourceFetchError: If fetch fails.
@@ -91,7 +93,7 @@ class CapitalMarketTushareAdapter(BaseTushareAdapter):
         with tushare_fetch_error_handler("valuation_metrics", "daily_basic"):
             params: dict[str, str] = {
                 "api_name": "daily_basic",
-                "fields": "ts_code,trade_date,pe,pb,ps,dv_ratio,total_mv",
+                "fields": "ts_code,trade_date,pe,pb,ps,dv_ratio,total_mv,free_share",
             }
 
             if ts_code:
@@ -116,9 +118,12 @@ class CapitalMarketTushareAdapter(BaseTushareAdapter):
                 response, "valuation_metrics", VALUATION_METRICS_MAPPING
             )
 
-            # 添加 PIT 列（内联 _add_pit_columns）
+            # A later refetch creates a version on the Shanghai observation day.
+            observed = datetime.now(ZoneInfo("Asia/Shanghai")).date()
             result = result.with_columns(
-                pl.col("knowledge_date").alias("effective_from"),
+                pl.max_horizontal("knowledge_date", pl.lit(observed)).alias(
+                    "effective_from"
+                ),
                 pl.lit(None, dtype=pl.Date).alias("effective_to"),
             )
 

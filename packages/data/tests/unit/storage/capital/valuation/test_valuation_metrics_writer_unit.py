@@ -12,6 +12,7 @@ from ditto_data.storage.capital.valuation.valuation_metrics_writer import (
     ValuationMetricsWriter,
 )
 from ditto_platform.foundation import SQLiteClient, SQLitePool
+from ditto_platform.foundation.storage.types import OnDuplicate
 
 
 @pytest.fixture
@@ -32,6 +33,7 @@ def in_memory_db() -> SQLiteClient:
             ps_ratio REAL,
             dividend_yield REAL,
             market_cap REAL,
+            free_float_shares REAL,
             PRIMARY KEY (instrument_id, trade_date, effective_from)
         )
     """)
@@ -64,6 +66,29 @@ def test_write_success(writer: ValuationMetricsWriter) -> None:
 
     count = writer.write(df)
     assert count == 1
+
+
+def test_free_float_shares_repair_updates_the_exact_pit_version(
+    writer: ValuationMetricsWriter, in_memory_db: SQLiteClient
+) -> None:
+    day = date(2026, 11, 20)
+    known = date(2026, 11, 21)
+    original = pl.DataFrame(
+        {
+            "instrument_id": ["600000.SH"],
+            "trade_date": [day],
+            "knowledge_date": [known],
+            "effective_from": [known],
+            "market_cap": [30_000.0],
+        }
+    )
+    writer.write(original)
+    repaired = original.with_columns(pl.lit(1_000_000.0).alias("free_float_shares"))
+    writer.write(repaired, on_duplicate=OnDuplicate.KEEP_LAST)
+    writer.write(repaired, on_duplicate=OnDuplicate.VERIFY_IDENTICAL)
+    assert in_memory_db.fetchall(
+        "SELECT market_cap, free_float_shares FROM valuation_metrics"
+    ) == [{"market_cap": 30_000.0, "free_float_shares": 1_000_000.0}]
 
 
 def test_write_returns_count(writer: ValuationMetricsWriter) -> None:

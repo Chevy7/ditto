@@ -1141,7 +1141,12 @@ def test_process_fetched_data_marks_market_empty_as_failed() -> None:
     assert writer.calls == []
 
 
-def test_full_market_daily_empty_fails_without_committing_observation() -> None:
+@pytest.mark.parametrize(
+    "dataset", ["stock_status", "pledge_ratio", "valuation_metrics"]
+)
+def test_empty_market_snapshot_fails_without_committing_observation(
+    dataset: str,
+) -> None:
     # #583：全市场交易日快照的同晚 0 行是"供应商未发布"，不是
     # "已验证无数据"——不得提交零行观察（否则非 force 重拉会被
     # 已摄取成功跳过），落失败日志让重试通道可见。
@@ -1168,7 +1173,7 @@ def test_full_market_daily_empty_fails_without_committing_observation() -> None:
 
     result = process_fetched_data(
         pl.DataFrame(schema={"trade_date": pl.Date, "is_suspended": pl.Boolean}),
-        "stock_status",
+        dataset,
         "2026-10-19",
         False,
         ctx=ctx,

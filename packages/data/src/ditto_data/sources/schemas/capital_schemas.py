@@ -106,6 +106,7 @@ VALUATION_METRICS_SOURCE_SCHEMA = SourceSchema(
         "ps_ratio": pl.Float64,
         "dividend_yield": pl.Float64,
         "market_cap": pl.Float64,
+        "free_float_shares": pl.Float64,
     },
     pit_columns=("effective_from", "effective_to"),
 )

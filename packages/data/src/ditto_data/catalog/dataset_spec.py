@@ -6,19 +6,20 @@ from dataclasses import dataclass
 from typing import Literal
 
 __all__ = [
+    "ETF_TRADE_IDENTITY_REQUIRED_DATASETS",
     "DatasetSpec",
-    "expects_rows_per_trading_day",
+    "expects_rows_for_market_request",
     "resolve_dataset_spec",
 ]
+
+# The source adapter has already scoped these responses to listed ETFs.
+ETF_TRADE_IDENTITY_REQUIRED_DATASETS = frozenset({"etf_daily", "fund_adj"})
 
 # Full-market per-trading-day snapshots with whole-history coverage: every
 # A-share session yields rows for the whole market, so a zero-row
 # trading-day frame can only mean the provider has not published yet (or
 # an outage) — never a legitimate "verified no data" answer (#583).
-# Deliberately excluded: event-flavored dailies where a quiet day can
-# honestly be empty (limit_list, top_list, …), and datasets whose coverage
-# starts mid-history (valuation_metrics, margin_trading) — their
-# pre-coverage windows keep the zero-row observation path.
+# Event endpoints such as limit_list and top_list can be genuinely empty.
 _FULL_MARKET_DAILY_DATASETS = frozenset(
     {
         "stock_daily",
@@ -31,16 +32,21 @@ _FULL_MARKET_DAILY_DATASETS = frozenset(
 )
 
 
-def expects_rows_per_trading_day(
+_MARKET_ROWS_REQUIRED_FROM = {
+    "fund_share": "2014-01-01",
+    "valuation_metrics": "2014-01-02",
+    # Date-mode pledge_stat resolves each request to its preceding Friday.
+    "pledge_ratio": "2014-03-07",
+}
+
+
+def expects_rows_for_market_request(
     dataset_id: str, trade_date: str | None = None
 ) -> bool:
-    """True when a trading-day fetch must return rows; zero rows is a supply gap."""
-    # The declared fund_share scope starts in 2014 (coverage-contract.yaml).
-    # Earlier archival observations may still legitimately be empty.
+    """Whether a full-market request must contain rows in its coverage window."""
+    first = _MARKET_ROWS_REQUIRED_FROM.get(dataset_id)
     return dataset_id in _FULL_MARKET_DAILY_DATASETS or (
-        dataset_id == "fund_share"
-        and trade_date is not None
-        and trade_date >= "2014-01-01"
+        first is not None and trade_date is not None and trade_date >= first
     )
 
 
@@ -412,6 +418,7 @@ _SCHEMA_VERSION_OVERRIDES: dict[str, str] = {
     "adj_factor": "market.adj_factor.v1",
     "stock_status": "market.stock_status.v1",
     "etf_daily": "etf.daily.v1",
+    "valuation_metrics": "capital.valuation_metrics.v2",
     "corporate_actions": "fundamental.corporate_actions.v3",
     "dividend": "fundamental.dividend.v5",
 }

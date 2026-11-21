@@ -21,7 +21,10 @@ from ditto_data.catalog import (
     DataCatalogReader,
     default_dataset_metadata,
 )
-from ditto_data.catalog.dataset_spec import expects_rows_per_trading_day
+from ditto_data.catalog.dataset_spec import (
+    ETF_TRADE_IDENTITY_REQUIRED_DATASETS,
+    expects_rows_for_market_request,
+)
 from ditto_data.catalog.snapshot_completion import (
     canonical_write_identity,
     completed_snapshots,
@@ -192,16 +195,20 @@ def covering_snapshots(
     target = _parse_iso_date(trade_date)
     if target is None:
         return ()
-    require_fund_rows = dataset == "fund_share" and expects_rows_per_trading_day(
-        dataset, trade_date
-    )
+    requires_rows = expects_rows_for_market_request(dataset, trade_date)
     covering: list[ProviderSnapshot] = []
     for snapshot in snapshots.list_snapshots(dataset_id=dataset, source=source):
+        written = canonical_write_identity(snapshot)
         if (
             snapshot.ambiguous_dividend_day
             or snapshot.known_report_period_gaps
             or not snapshot.market_wide
-            or (require_fund_rows and snapshot.row_count == 0)
+            or (requires_rows and snapshot.row_count == 0)
+            or (
+                dataset in ETF_TRADE_IDENTITY_REQUIRED_DATASETS
+                and written is not None
+                and written[1] != snapshot.row_count
+            )
         ):
             continue
         start = _parse_iso_date(snapshot.request_start)

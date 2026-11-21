@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import orjson
 import polars as pl
-from ditto_data.catalog.dataset_spec import expects_rows_per_trading_day
+from ditto_data.catalog.dataset_spec import expects_rows_for_market_request
 from ditto_data.catalog.source_observation import source_observation_scope
 from ditto_data.models import Dataset
 from ditto_data.models.ingestion import IngestionQualityEvidence, IngestionResult
@@ -832,7 +832,7 @@ class IngestionCoordinator:
                 # #640：取数错误日单列——chunk 不得 COMPLETE 的依据。
                 fetch_error_dates.append(partition_date)
                 continue
-            if fetched.is_empty() and expects_rows_per_trading_day(
+            if fetched.is_empty() and expects_rows_for_market_request(
                 dataset, partition_date
             ):
                 # 全市场交易日快照的空应答=供应商未发布（#583 切片 B 的

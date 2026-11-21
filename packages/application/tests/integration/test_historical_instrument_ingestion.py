@@ -587,7 +587,7 @@ def test_fund_share_repair_waits_for_etf_coverage(
         )
         with monkeypatch.context() as legacy:
             legacy.setattr(
-                "ditto_application.processes.ingestion.post_ingest.expects_rows_per_trading_day",
+                "ditto_application.processes.ingestion.post_ingest.expects_rows_for_market_request",
                 lambda dataset, date: False,
             )
             old = coordinator.ingest_date(dataset, day)

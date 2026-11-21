@@ -31,6 +31,7 @@ def in_memory_db() -> SQLiteClient:
             ps_ratio REAL,
             dividend_yield REAL,
             market_cap REAL,
+            free_float_shares REAL,
             PRIMARY KEY (instrument_id, trade_date, effective_from)
         )
     """)

@@ -144,18 +144,23 @@ class CapitalStore:
         """
         return self._write_ports.pledge_ratio.write(df)
 
-    def save_valuation_metrics(self, df: pl.DataFrame) -> int:
+    def save_valuation_metrics(
+        self, df: pl.DataFrame, on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST
+    ) -> int:
         """
         Save valuation metrics data.
 
         Args:
             df: DataFrame with valuation metrics data to save.
+            on_duplicate: Policy for rows with the same trade and effective dates.
 
         Returns:
             Number of records written.
 
         """
-        return self._write_ports.valuation_metrics.write(df)
+        if on_duplicate is OnDuplicate.KEEP_FIRST:
+            return self._write_ports.valuation_metrics.write(df)
+        return self._write_ports.valuation_metrics.write(df, on_duplicate=on_duplicate)
 
     def save_index_composition(self, df: pl.DataFrame) -> int:
         """

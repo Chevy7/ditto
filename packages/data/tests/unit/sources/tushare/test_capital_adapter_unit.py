@@ -1,8 +1,9 @@
 """Tests for CapitalTushareAdapter."""
 
 import json
-from datetime import date
+from datetime import date, datetime
 from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import httpx
 import polars as pl
@@ -35,6 +36,7 @@ class TestCapitalTushareAdapterFetchValuationMetrics:
                 "ps": [2.3],
                 "dv_ratio": [0.03],  # API returns dv_ratio, not dividend_yield
                 "total_mv": [1000000000.0],
+                "free_share": [123.4567],
             }
         )
 
@@ -52,6 +54,13 @@ class TestCapitalTushareAdapterFetchValuationMetrics:
         assert "pe_ratio" in result.columns
         assert "pb_ratio" in result.columns
         assert result["source_ticker"][0] == "000001.SZ"
+        assert "free_share" in mock_client.query.call_args.kwargs["fields"].split(",")
+        assert result["free_float_shares"][0] == pytest.approx(1234567.0)
+        assert result["knowledge_date"][0] == date(2024, 1, 2)
+        assert (
+            result["effective_from"][0]
+            == datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        )
 
     def test_fetch_valuation_metrics_empty_response_returns_empty_dataframe(
         self,

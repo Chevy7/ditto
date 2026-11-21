@@ -4,7 +4,14 @@ from ditto_data.storage.base.sqlite_table_spec import SqliteTableSpec
 
 VALUATION_METRICS_SPEC = SqliteTableSpec(
     table="valuation_metrics",
-    columns=("pe_ratio", "pb_ratio", "ps_ratio", "dividend_yield", "market_cap"),
+    columns=(
+        "pe_ratio",
+        "pb_ratio",
+        "ps_ratio",
+        "dividend_yield",
+        "market_cap",
+        "free_float_shares",
+    ),
     id_column="instrument_id",
     date_column="trade_date",
     nullable_columns=frozenset(
@@ -15,8 +22,11 @@ VALUATION_METRICS_SPEC = SqliteTableSpec(
             "ps_ratio",
             "dividend_yield",
             "market_cap",
+            "free_float_shares",
         }
     ),
+    conflict_columns=("instrument_id", "trade_date", "effective_from"),
+    verification_columns=("instrument_id", "trade_date", "effective_from"),
 )
 
 MARGIN_TRADING_SPEC = SqliteTableSpec(
