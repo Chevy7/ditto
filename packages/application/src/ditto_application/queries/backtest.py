@@ -343,10 +343,15 @@ class BacktestQueryFacade:
         if run is None:
             return None
 
-        record = find_artifact(
-            self._artifact_service,
-            run_id,
-            ArtifactKind.BACKTEST_REPORT,
+        artifacts = self._artifact_service.list_artifacts()
+        record = next(
+            (
+                item
+                for item in artifacts
+                if item.run_id == run_id
+                and item.artifact_type is ArtifactKind.BACKTEST_REPORT
+            ),
+            None,
         )
         if record is None:
             return None
@@ -355,7 +360,14 @@ class BacktestQueryFacade:
         report = self._artifact_reader.read_json(report_path)
         if report is None:
             return None
-        inputs = self._artifact_service.get_artifact(f"{run_id}:historical_inputs")
+        inputs = next(
+            (
+                item
+                for item in artifacts
+                if item.artifact_id == f"{run_id}:historical_inputs"
+            ),
+            None,
+        )
         if inputs is not None:
             for key in ("decision_dates", "financial_coverage"):
                 if key in inputs.metadata:

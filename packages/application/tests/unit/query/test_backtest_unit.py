@@ -319,8 +319,7 @@ class TestBacktestQueryFacadeGetReport:
             run_id="run-001",
             file_path="/data/artifacts/run-001",
         )
-        artifact_service = MagicMock(spec=["list_artifacts", "get_artifact"])
-        artifact_service.get_artifact.return_value = None
+        artifact_service = MagicMock(spec=["list_artifacts"])
         artifact_service.list_artifacts.return_value = [artifact_record]
 
         artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
@@ -409,8 +408,7 @@ class TestBacktestQueryFacadeGetReport:
             file_path="/data/artifacts/run-001-report",
             artifact_type=ArtifactKind.BACKTEST_REPORT,
         )
-        artifact_service = MagicMock(spec=["list_artifacts", "get_artifact"])
-        artifact_service.get_artifact.return_value = None
+        artifact_service = MagicMock(spec=["list_artifacts"])
         artifact_service.list_artifacts.return_value = [proof_record, report_record]
 
         artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
@@ -562,8 +560,7 @@ class TestBacktestQueryFacadeGetReplayEvidenceSummary:
             file_path="/data/artifacts/run-replay",
             artifact_type=ArtifactKind.REPLAY_PROOF,
         )
-        artifact_service = MagicMock(spec=["list_artifacts", "get_artifact"])
-        artifact_service.get_artifact.return_value = None
+        artifact_service = MagicMock(spec=["list_artifacts"])
         artifact_service.list_artifacts.return_value = [proof_record, report_record]
 
         artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
