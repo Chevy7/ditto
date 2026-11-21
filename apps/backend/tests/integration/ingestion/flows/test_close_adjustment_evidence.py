@@ -636,7 +636,8 @@ def test_close_rechecks_both_durable_releases_at_reentry_and_cutoff(
     assert blocked.etf_data_version_id == etf
     assert blocked.scope_issues == {CLOSE_ETF_HISTORY: "VERSION_UNAVAILABLE"}
     assert close_session.close_needs_followup(blocked)
-    assert store.read(_DAY) == receipt
+    assert store.read(_DAY) == blocked
+    assert store.publications(_DAY) == [receipt]
     assert (
         close_session.run_close_session(
             _DAY, scheduled_cutoff=_NOW + timedelta(minutes=35)
