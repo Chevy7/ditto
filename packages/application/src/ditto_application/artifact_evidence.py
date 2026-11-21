@@ -12,6 +12,8 @@ metadata 会溢出并吞掉主流程结果。本模块把大字段落成 state r
 from __future__ import annotations
 
 import hashlib
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -21,6 +23,7 @@ import polars as pl
 from ditto_platform.foundation import atomic_bytes_write, atomic_write
 from ditto_platform.foundation.util.io import sha256_file
 from ditto_strategy.models import StrategyArtifactRecord
+from ditto_strategy.runs.models import StrategyRunRecord
 
 from ditto_application.exceptions import AppBuilderError
 
@@ -227,3 +230,35 @@ def participation_page(
 def _file_identity(path: Path, rows: int) -> dict[str, object]:
     """文件身份 = 文件名 + 内容 sha256（重放等价判定即比较该身份）."""
     return {"file": path.name, "rows": rows, "sha256": sha256_file(path)}
+
+
+def workbench_rerun_pin(
+    record: StrategyRunRecord,
+    config: Mapping[str, object],
+    inputs: StrategyArtifactRecord | None,
+) -> tuple[int, str] | None:
+    """Resolve the same original identity for the request view and rerun command."""
+    if (
+        record.mode != "backtest"
+        or record.status != "completed"
+        or inputs is None
+        or inputs.strategy_id != record.strategy_id
+        or inputs.metadata.get("input_status") != "ready"
+        or inputs.metadata.get("purpose")
+        not in ("ordinary_backtest", "historical_reconstruction")
+        or config.get("resume_from_run_id")
+        or config.get("research_snapshot_id")
+        or "data_catalog_identities" in config
+        or not record.strategy_version.isdecimal()
+    ):
+        return None
+    version = int(record.strategy_version)
+    data_version = inputs.metadata.get("data_version_id")
+    if (
+        version <= 0
+        or not isinstance(data_version, str)
+        or re.fullmatch(r"[a-f0-9]{64}", data_version) is None
+        or config.get("data_version_id") not in (None, data_version)
+    ):
+        return None
+    return version, data_version

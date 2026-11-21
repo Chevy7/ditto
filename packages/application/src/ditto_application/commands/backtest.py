@@ -37,6 +37,7 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunCheckpointReaderProtocol,
 )
 
+from ditto_application.artifact_evidence import workbench_rerun_pin
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.contracts import CostConfig
 from ditto_application.exceptions import AppBuilderError, AppCommandError
@@ -47,9 +48,6 @@ from ditto_application.mutation_idempotency import (
     mutation_event_id,
     mutation_receipt_detail,
     without_validated_mutation_receipt,
-)
-from ditto_application.processes.execution.backtest_config_validation import (
-    workbench_rerun_pin,
 )
 from ditto_application.processes.execution.factor_bridge import FactorBridge
 from ditto_application.processes.execution.strategy_types import RunLifecycleService

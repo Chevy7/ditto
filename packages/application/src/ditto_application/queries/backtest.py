@@ -23,11 +23,9 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
 from ditto_application.artifact_evidence import (
     participation_page,
     participation_summary,
-)
-from ditto_application.exceptions import AppQueryError
-from ditto_application.processes.execution.backtest_config_validation import (
     workbench_rerun_pin,
 )
+from ditto_application.exceptions import AppQueryError
 from ditto_application.published_history import (
     BacktestPublicationCoverage,
     BacktestPublicationRequest,
