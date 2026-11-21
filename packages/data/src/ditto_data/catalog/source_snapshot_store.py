@@ -464,8 +464,7 @@ class SQLiteProviderSnapshotStore:
         )
         # SQLite can prune ordered ISO dates. Python still interprets historical
         # ISO variants and retains the inclusive bounds on the returned rows.
-        rows = self._client.fetchall(
-            """
+        query = """
             SELECT provider_snapshots.*, (
                 SELECT json_group_array(events.observed_at)
                 FROM provider_snapshot_observation_events AS events
@@ -489,23 +488,37 @@ class SQLiteProviderSnapshotStore:
                   OR request_end NOT GLOB '????-??-??'
                   OR (request_start <= ? AND request_end >= ?)
               )
-            ORDER BY source, snapshot_id
-            """,
-            [
-                dataset_id,
-                dataset_id,
-                selected,
-                selected,
-                source,
-                source,
-                canonical_namespace,
-                canonical_namespace,
-                canonical_dataset_id,
-                canonical_partition_keys,
-                day,
-                day,
-                day,
-            ],
+            """
+        parameters = [
+            dataset_id,
+            dataset_id,
+            selected,
+            selected,
+            source,
+            source,
+            canonical_namespace,
+            canonical_namespace,
+            canonical_dataset_id,
+            canonical_partition_keys,
+            day,
+            day,
+            day,
+        ]
+        requested = (dataset_id,) if dataset_id is not None else dataset_ids
+        if day is not None and requested is not None:
+            # A provider snapshot binds its canonical dataset to dataset_id.
+            # Enumerate namespaces from the covering index so unknown and
+            # historical namespaces are eligible too.
+            query += """
+                AND (canonical_namespace, canonical_dataset_id) IN (
+                    SELECT canonical_namespace, value
+                    FROM (SELECT DISTINCT canonical_namespace FROM provider_snapshots)
+                    CROSS JOIN json_each(?)
+                )
+                """
+            parameters.append(orjson.dumps(requested).decode())
+        rows = self._client.fetchall(
+            query + " ORDER BY source, snapshot_id", parameters
         )
         snapshots = tuple(_snapshot_from_row(row) for row in rows)
         if covering_date is None:

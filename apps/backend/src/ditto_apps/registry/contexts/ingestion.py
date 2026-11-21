@@ -64,6 +64,7 @@ from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.services.macro_service import MacroService
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.market_write_service import MarketWriteService
+from ditto_data.services.metadata.calendar import CalendarSessionQuery
 from ditto_data.services.metadata_service import MetadataService
 from ditto_data.services.source_accessor import SourceAccessor
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
@@ -315,7 +316,7 @@ def build_eod_readiness_verifier(
     reingest: Callable[[str, str], object] | None = None,
 ) -> EodReadinessVerifier:
     """Read persisted close evidence without constructing a provider client."""
-    calendar = MetadataQueryFacade(container.get(MetadataService))
+    calendar = container.get(CalendarSessionQuery)
     return EodReadinessVerifier(
         container.get(ProviderSnapshotReader),
         container.get(PartitionLifecycleReader),
@@ -332,7 +333,7 @@ def close_operations_root(container: Container) -> Path:
 
 def resolve_previous_close(container: Container, scheduled_day: date) -> date:
     """Walk contiguous explicit calendar evidence up to the prior open session."""
-    calendar = MetadataQueryFacade(container.get(MetadataService))
+    calendar = container.get(CalendarSessionQuery)
     return calendar.previous_session_or_gap(scheduled_day)[0]
 
 
@@ -349,7 +350,7 @@ def _ingestion_origin() -> Generator[None]:
 
 def read_close_margin(container: Container, scheduled: date) -> dict[str, object]:
     """Read the published-refresh projection without invoking ingestion."""
-    calendar = MetadataQueryFacade(container.get(MetadataService))
+    calendar = container.get(CalendarSessionQuery)
     status = calendar.calendar_status(scheduled.isoformat())
     if status != "open":
         return {

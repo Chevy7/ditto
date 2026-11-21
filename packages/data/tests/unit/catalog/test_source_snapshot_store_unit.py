@@ -88,16 +88,31 @@ class TestSQLiteProviderSnapshotStore:
             snapshot = replace(original, request_start=start, request_end=end)
             return replace(snapshot, snapshot_id=snapshot.expected_snapshot_id())
 
-        legacy = interval("20260601", "20260603")
+        legacy = replace(
+            interval("20260601", "20260603"),
+            canonical_asset=replace(original.canonical_asset, namespace="legacy"),
+        )
         older = interval("2026-05-30", "2026-05-31")
         future = interval("2026-06-02", "2026-06-03")
         try:
             for snapshot in (older, original, future, legacy):
                 store.append_snapshot(snapshot)
+            statements: list[str] = []
+            client.conn.set_trace_callback(statements.append)
             found = store.list_snapshots(
                 dataset_ids=("stock_daily", "index_daily"),
                 source="tushare",
                 covering_date=date(2026, 6, 1),
+            )
+            client.conn.set_trace_callback(None)
+            (query,) = (
+                sql for sql in statements if "SELECT provider_snapshots.*" in sql
+            )
+            plan = client.conn.execute("EXPLAIN QUERY PLAN " + query).fetchall()
+            assert any(
+                "SEARCH provider_snapshots USING INDEX idx_provider_snapshots_canonical"
+                in row[3]
+                for row in plan
             )
             assert {snapshot.snapshot_id for snapshot in found} == {
                 original.snapshot_id,

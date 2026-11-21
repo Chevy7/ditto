@@ -9,6 +9,7 @@ from dishka import Provider, Scope, provide
 from ditto_platform.foundation import DataCache, SQLiteClient
 
 from ditto_data.runtime.instrument_id_allocator import InstrumentIdAllocator
+from ditto_data.services.metadata.calendar import CalendarSessionQuery
 from ditto_data.services.metadata_service import MetadataService, MetadataServiceDeps
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.storage.capital.index_composition import IndexCompositionReader
@@ -174,6 +175,13 @@ class MetadataProvider(Provider):
     # ========================================================================
     # Calendar Store
     # ========================================================================
+
+    @provide
+    def calendar_session_query(
+        self, sqlite_client: SQLiteClient
+    ) -> CalendarSessionQuery:
+        """Read bounded session evidence without warming the general calendar cache."""
+        return CalendarSessionQuery(sqlite_client)
 
     @provide
     def calendar_reader(self, sqlite_client: SQLiteClient) -> CalendarReader:

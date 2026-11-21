@@ -8,6 +8,7 @@ from typing import Any, Literal
 import polars as pl
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
+from ditto_data.services.metadata.calendar import previous_session_from_flags
 from ditto_data.services.metadata_service import MetadataService
 
 from ditto_application.queries.etf_candidates import ETFCandidate, ETFCandidateQuery
@@ -269,12 +270,7 @@ class MetadataQueryFacade:
         open_by_day = {
             str(item["trade_date"]): item["is_open"] for item in rows.to_dicts()
         }
-        for offset in range(31):
-            day = first - timedelta(days=offset)
-            opened = open_by_day.get(day.isoformat())
-            if opened is None or opened:
-                return day, bool(opened)
-        return first, False
+        return previous_session_from_flags(first, open_by_day)
 
     def list_trading_days(self, start: str, end: str) -> list[str]:
         """Return the canonical ordered open-session dates for one interval."""

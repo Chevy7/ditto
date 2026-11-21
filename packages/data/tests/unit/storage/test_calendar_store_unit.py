@@ -1,10 +1,39 @@
 """Tests for CalendarReader and CalendarWriter (CQRS pattern)."""
 
+from datetime import date
+
 import pytest
 from ditto_data.errors import TradingDateNotFoundError
+from ditto_data.services.metadata.calendar import CalendarSessionQuery
 from ditto_data.storage.metadata.calendar import CalendarReader, CalendarWriter
 from ditto_platform.foundation import DataCache, SQLiteClient
 from pytest_mock import MockerFixture
+
+
+def test_session_query_uses_fresh_bounded_evidence_and_stops_at_gap(
+    sqlite_client: SQLiteClient,
+) -> None:
+    sqlite_client.execute(
+        "INSERT INTO trading_calendar (trade_date, is_open) VALUES ('2026-11-19', 1)"
+    )
+    sqlite_client.execute(
+        "INSERT INTO trading_calendar (trade_date, is_open) VALUES ('2026-11-21', 0)"
+    )
+    query = CalendarSessionQuery(sqlite_client)
+    assert query.calendar_status("2026-11-19") == "open"
+    assert query.calendar_status("2026-11-21") == "closed"
+    assert query.calendar_status("2026-11-20") == "missing"
+    assert query.previous_session_or_gap(date(2026, 11, 22)) == (
+        date(2026, 11, 20),
+        False,
+    )
+    sqlite_client.execute(
+        "INSERT INTO trading_calendar (trade_date, is_open) VALUES ('2026-11-20', 0)"
+    )
+    assert query.previous_session_or_gap(date(2026, 11, 22)) == (
+        date(2026, 11, 19),
+        True,
+    )
 
 
 class TestCalendarReader:
