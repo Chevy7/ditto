@@ -109,6 +109,7 @@ def _service(frame: pl.DataFrame, snapshot: ProviderSnapshot) -> SnapshotReadSer
             dataset_id: str | None = None,
             source: str | None = None,
             canonical_asset: DataAssetRef | None = None,
+            covering_date: date | None = None,
         ) -> tuple[ProviderSnapshot, ...]:
             return (snapshot,)
 

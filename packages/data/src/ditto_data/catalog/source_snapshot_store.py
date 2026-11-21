@@ -6,7 +6,7 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -443,8 +443,9 @@ class SQLiteProviderSnapshotStore:
         dataset_id: str | None = None,
         source: str | None = None,
         canonical_asset: DataAssetRef | None = None,
+        covering_date: date | None = None,
     ) -> tuple[ProviderSnapshot, ...]:
-        """List snapshots with optional product/provider/canonical filters."""
+        """List snapshots filtered by identity and inclusive request date."""
         canonical_namespace = (
             canonical_asset.namespace if canonical_asset is not None else None
         )
@@ -456,6 +457,9 @@ class SQLiteProviderSnapshotStore:
             if canonical_asset is not None
             else None
         )
+        day = covering_date.isoformat() if covering_date is not None else None
+        # SQLite can prune ordered ISO dates. Python still interprets historical
+        # ISO variants and retains the inclusive bounds on the returned rows.
         rows = self._client.fetchall(
             """
             SELECT provider_snapshots.*, (
@@ -474,6 +478,12 @@ class SQLiteProviderSnapshotStore:
                         AND canonical_partition_keys = ?
                     )
               )
+              AND (
+                  ? IS NULL
+                  OR request_start NOT GLOB '????-??-??'
+                  OR request_end NOT GLOB '????-??-??'
+                  OR (request_start <= ? AND request_end >= ?)
+              )
             ORDER BY source, snapshot_id
             """,
             [
@@ -485,9 +495,21 @@ class SQLiteProviderSnapshotStore:
                 canonical_namespace,
                 canonical_dataset_id,
                 canonical_partition_keys,
+                day,
+                day,
+                day,
             ],
         )
-        return tuple(_snapshot_from_row(row) for row in rows)
+        snapshots = tuple(_snapshot_from_row(row) for row in rows)
+        if covering_date is None:
+            return snapshots
+        return tuple(
+            snapshot
+            for snapshot in snapshots
+            if date.fromisoformat(snapshot.request_start)
+            <= covering_date
+            <= date.fromisoformat(snapshot.request_end)
+        )
 
 
 def _snapshot_from_row(

@@ -1,6 +1,6 @@
 """Market-wide scoping of the completed snapshot coverage index (#583 F2)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from ditto_application.providers_selection import completed_snapshot_index
 from ditto_data.catalog.contracts import DataAssetRef
@@ -39,6 +39,7 @@ class _SnapshotReader:
         dataset_id: str | None = None,
         source: str | None = None,
         canonical_asset: DataAssetRef | None = None,
+        covering_date: date | None = None,
     ) -> tuple[ProviderSnapshot, ...]:
         return tuple(
             item

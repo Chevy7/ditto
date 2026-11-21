@@ -214,7 +214,9 @@ def covering_snapshots(
         return ()
     requires_rows = expects_rows_for_market_request(dataset, trade_date)
     covering: list[ProviderSnapshot] = []
-    for snapshot in snapshots.list_snapshots(dataset_id=dataset, source=source):
+    for snapshot in snapshots.list_snapshots(
+        dataset_id=dataset, source=source, covering_date=target
+    ):
         written = canonical_write_identity(snapshot)
         if (
             snapshot.ambiguous_dividend_day

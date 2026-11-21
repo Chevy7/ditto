@@ -300,8 +300,9 @@ class ProviderSnapshotReader(Protocol):
         dataset_id: str | None = None,
         source: str | None = None,
         canonical_asset: DataAssetRef | None = None,
+        covering_date: date | None = None,
     ) -> tuple[ProviderSnapshot, ...]:
-        """List snapshots with optional product/provider/canonical filters."""
+        """List snapshots filtered by identity and inclusive request date."""
         ...
 
 

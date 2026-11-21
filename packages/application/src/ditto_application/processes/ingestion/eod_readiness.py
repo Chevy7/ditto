@@ -235,14 +235,18 @@ class EodReadinessVerifier:
         self, dataset: str, target: date, cutoff: datetime
     ) -> EodDatasetReadiness:
         day = target.isoformat()
-        snapshots = self._snapshots.list_snapshots(dataset_id=dataset)
+        snapshots = self._snapshots.list_snapshots(
+            dataset_id=dataset, covering_date=target
+        )
         covering = tuple(
             item for item in snapshots if item.request_start <= day <= item.request_end
         )
         if not covering:
             return EodDatasetReadiness(
                 dataset,
-                reason="OUTSIDE_REQUEST_RANGE" if snapshots else "SNAPSHOT_MISSING",
+                reason="OUTSIDE_REQUEST_RANGE"
+                if snapshots or self._snapshots.list_snapshots(dataset_id=dataset)
+                else "SNAPSHOT_MISSING",
             )
         allowed = tuple(item for item in covering if item.source == "tushare")
         if not allowed:

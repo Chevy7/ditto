@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from unittest.mock import MagicMock
 
 from ditto_application.queries.lineage import LineageQueryFacade
@@ -569,6 +569,7 @@ class _SnapshotReader:
         dataset_id: str | None = None,
         source: str | None = None,
         canonical_asset: DataAssetRef | None = None,
+        covering_date: date | None = None,
     ):
         return tuple(
             item

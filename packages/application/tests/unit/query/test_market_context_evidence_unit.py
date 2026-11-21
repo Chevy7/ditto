@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import cast
 
 import pytest
@@ -79,6 +79,7 @@ class _Snapshots:
         dataset_id: str | None = None,
         source: str | None = None,
         canonical_asset: DataAssetRef | None = None,
+        covering_date: date | None = None,
     ) -> tuple[ProviderSnapshot, ...]:
         return tuple(
             item

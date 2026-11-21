@@ -168,10 +168,21 @@ def _digest(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def _encode(model: BaseModel) -> bytes:
+def _encode(manifest: PublicationManifest) -> bytes:
+    # The potentially large context already consists of JSON values. Keep
+    # Pydantic's date and optional-field encoding for the rest of the manifest.
+    payload = manifest.model_dump(
+        mode="json", exclude_none=True, exclude={"inputs": {"context"}}
+    )
+    payload["inputs"]["context"] = manifest.inputs.context
     return orjson.dumps(
-        orjson.loads(model.model_dump_json(exclude_none=True)),
-        option=orjson.OPT_SORT_KEYS,
+        payload,
+        option=(
+            orjson.OPT_SORT_KEYS
+            | orjson.OPT_PASSTHROUGH_DATACLASS
+            | orjson.OPT_PASSTHROUGH_DATETIME
+            | orjson.OPT_PASSTHROUGH_SUBCLASS
+        ),
     )
 
 

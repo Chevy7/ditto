@@ -40,6 +40,7 @@ class _SnapshotReader:
         dataset_id: str | None = None,
         source: str | None = None,
         canonical_asset: DataAssetRef | None = None,
+        covering_date: date | None = None,
     ) -> tuple[ProviderSnapshot, ...]:
         # 协议最小实现：按产品/提供方过滤器原样返回唯一快照。
         if (

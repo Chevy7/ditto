@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -73,6 +73,38 @@ class TestSQLiteProviderSnapshotStore:
             assert store.list_snapshots(canonical_asset=tushare.canonical_asset) == (
                 replace(secondary, observations=(secondary.created_at,)),
                 replace(tushare, observations=(tushare.created_at,)),
+            )
+        finally:
+            pool.close()
+
+    def test_filters_request_intervals_by_date_without_losing_legacy_iso_dates(
+        self, tmp_path: Path
+    ) -> None:
+        client, pool = _client(tmp_path / "catalog.sqlite")
+        original = _snapshot("tushare", "sha256:tushare")
+        store = SQLiteProviderSnapshotStore(client, now=lambda: original.created_at)
+
+        def interval(start: str, end: str) -> ProviderSnapshot:
+            snapshot = replace(original, request_start=start, request_end=end)
+            return replace(snapshot, snapshot_id=snapshot.expected_snapshot_id())
+
+        legacy = interval("20260601", "20260603")
+        older = interval("2026-05-30", "2026-05-31")
+        future = interval("2026-06-02", "2026-06-03")
+        try:
+            for snapshot in (older, original, future, legacy):
+                store.append_snapshot(snapshot)
+            found = store.list_snapshots(
+                dataset_id="stock_daily",
+                source="tushare",
+                covering_date=date(2026, 6, 1),
+            )
+            assert {snapshot.snapshot_id for snapshot in found} == {
+                original.snapshot_id,
+                legacy.snapshot_id,
+            }
+            assert all(
+                snapshot.observations == (original.created_at,) for snapshot in found
             )
         finally:
             pool.close()

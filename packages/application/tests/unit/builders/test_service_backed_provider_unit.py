@@ -87,6 +87,7 @@ class _SnapshotReader:
         dataset_id: str | None = None,
         source: str | None = None,
         canonical_asset: DataAssetRef | None = None,
+        covering_date: date | None = None,
     ) -> tuple[ProviderSnapshot, ...]:
         if canonical_asset is not None:
             self.calls.append(canonical_asset)

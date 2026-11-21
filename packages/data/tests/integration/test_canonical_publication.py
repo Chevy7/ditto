@@ -4,9 +4,10 @@ import os
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from tempfile import TemporaryFile
 
+import orjson
 import polars as pl
 import pytest
 from ditto_data.services.canonical_data import (
@@ -47,6 +48,32 @@ def _dataset(value=10.0):
         date_column="trade_date",
         key_columns=("instrument_id", "trade_date"),
     )
+
+
+@pytest.mark.integration
+def test_manifest_identity_preserves_nested_json_and_rejects_tampering(tmp_path):
+    service = CanonicalDataService(tmp_path)
+    inputs = _inputs().model_copy(
+        update={
+            "source_cutoff": datetime(
+                2026, 11, 17, tzinfo=timezone(timedelta(hours=8))
+            ),
+            "context": {"nested": {"数值": [True, 1, -0.0, 1e-13, None, 2**64 - 1]}},
+        }
+    )
+    version = service.publish({"quotes": _dataset()}, inputs)
+    bound = service.bind(version)
+    legacy_bytes = orjson.dumps(
+        orjson.loads(bound.manifest.model_dump_json(exclude_none=True)),
+        option=orjson.OPT_SORT_KEYS,
+    )
+    assert (tmp_path / "versions" / f"{version}.json").read_bytes() == legacy_bytes
+    service.verify_objects(bound)
+    bound.manifest.inputs.context["nested"] = {
+        "数值": [1, 1, -0.0, 1e-13, None, 2**64 - 1]
+    }
+    with pytest.raises(ValueError, match="manifest integrity"):
+        service.read(bound, "quotes")
 
 
 @pytest.mark.integration
