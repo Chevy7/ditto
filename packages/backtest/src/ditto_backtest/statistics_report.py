@@ -27,6 +27,7 @@ def build_report(
     benchmark_navs: tuple[float, ...] | None = None,
     *,
     initial_cash: float | None = None,
+    strategy_decision_dates: tuple[str, ...] | None = None,
 ) -> BacktestReport:
     """
     构建完整回测报告.
@@ -36,6 +37,7 @@ def build_report(
         initial_cash: 执行前初始资金；None 保留首快照基准的旧调用语义。
         run_id: 回测运行 ID。
         benchmark_navs: 可选基准 NAV 序列。
+        strategy_decision_dates: 本段实际生成策略目标的交易日。
 
     Returns:
         BacktestReport 实例。
@@ -96,4 +98,5 @@ def build_report(
         final_account_state=final_account_state,
         account_series=tuple(snapshots),
         benchmark_series=benchmark_series,
+        strategy_decision_dates=strategy_decision_dates,
     )

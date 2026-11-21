@@ -635,6 +635,7 @@ class AppCommandProvider(Provider):
         return ResumeRunHandler(
             run_service=run_service,
             checkpoint_reader=checkpoint_store,
+            workbench_only=True,
         )
 
     @provide

@@ -498,6 +498,9 @@ class TestBacktestRuntimeBuilderUniverseGuard:
         runtime = MagicMock()
         runtime.spec = spec
         runtime.record.version = 1
+        runtime.record.spec_json = {
+            "execution": {"frequency": spec.execution.frequency}
+        }
         runtime.base_spec_hash = "a" * 64
         runtime.spec_hash = "a" * 64
         runtime.parameter_hash = canonical_parameter_hash(())

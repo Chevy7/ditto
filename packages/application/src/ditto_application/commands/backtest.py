@@ -743,9 +743,11 @@ class ResumeRunHandler:
         *,
         run_service: RunLifecycleService,
         checkpoint_reader: StrategyRunCheckpointReaderProtocol,
+        workbench_only: bool = False,
     ) -> None:
         self._run_service = run_service
         self._checkpoint_reader = checkpoint_reader
+        self._workbench_only = workbench_only
 
     def handle(self, command: ResumeRunCommand) -> str:
         """
@@ -777,7 +779,7 @@ class ResumeRunHandler:
             raise AppCommandError(msg)
 
         config_data = _load_config_json(record.config_json)
-        if "data_catalog_identities" in config_data:
+        if self._workbench_only and "data_catalog_identities" in config_data:
             raise AppCommandError("Cannot resume without a saved workbench request")
         config_data["start_date"] = checkpoint.resume_from
         config_data.pop("decision_dates", None)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from typing import Literal
@@ -585,13 +585,11 @@ class BacktestService:
             run_id=run_id,
             benchmark_navs=benchmark,
             initial_cash=self._config.initial_cash,
+            strategy_decision_dates=engine_result.strategy_decision_dates,
         )
 
         if self._options.validate_inputs is not None:
             self._options.validate_inputs()
-        report = replace(
-            report, strategy_decision_dates=engine_result.strategy_decision_dates
-        )
         # 持久化 + 更新状态
         self._post_process(run_id, report, engine_result)
 
