@@ -1,5 +1,7 @@
 """Runtime type guards for catalog and resolved backtest configuration."""
 
+import re
+from collections.abc import Mapping
 from typing import cast
 
 from ditto_backtest.config import (
@@ -9,6 +11,8 @@ from ditto_backtest.config import (
     validate_spec_hash,
 )
 from ditto_strategy.alpha.parameters import CandidateParameter
+from ditto_strategy.models import StrategyArtifactRecord
+from ditto_strategy.runs.models import StrategyRunRecord
 
 from ditto_application.exceptions import AppProcessError
 
@@ -85,3 +89,35 @@ def require_resolved_backtest_config[ConfigT](
             reason="unresolved_strategy_identity",
         )
     return value
+
+
+def workbench_rerun_pin(
+    record: StrategyRunRecord,
+    config: Mapping[str, object],
+    inputs: StrategyArtifactRecord | None,
+) -> tuple[int, str] | None:
+    """Resolve the same original identity for the request view and rerun command."""
+    if (
+        record.mode != "backtest"
+        or record.status != "completed"
+        or inputs is None
+        or inputs.strategy_id != record.strategy_id
+        or inputs.metadata.get("input_status") != "ready"
+        or inputs.metadata.get("purpose")
+        not in ("ordinary_backtest", "historical_reconstruction")
+        or config.get("resume_from_run_id")
+        or config.get("research_snapshot_id")
+        or "data_catalog_identities" in config
+        or not record.strategy_version.isdecimal()
+    ):
+        return None
+    version = int(record.strategy_version)
+    data_version = inputs.metadata.get("data_version_id")
+    if (
+        version <= 0
+        or not isinstance(data_version, str)
+        or re.fullmatch(r"[a-f0-9]{64}", data_version) is None
+        or config.get("data_version_id") not in (None, data_version)
+    ):
+        return None
+    return version, data_version

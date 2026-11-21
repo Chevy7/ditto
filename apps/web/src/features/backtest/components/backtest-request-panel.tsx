@@ -75,12 +75,7 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 		},
 	});
 	const request = query.data;
-	const canRerun =
-		run.status === "completed" &&
-		!run.parentRunId &&
-		request?.inputStatus === "ready" &&
-		!!request.dataVersionId &&
-		["historical_reconstruction", "limited_historical_research"].includes(request.purpose);
+	const canRerun = request?.rerunAvailable === true;
 	const summary = request?.participationSummary;
 	const selectedDate = participationDate || summary?.start || "";
 	const details = useQuery({

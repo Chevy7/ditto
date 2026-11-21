@@ -682,6 +682,7 @@ class BacktestRequestResponse(BaseModel):
     input_status: Literal["pending", "ready", "blocked", "restricted", "unrecorded"]
     frozen_at: str = ""
     data_version_id: str | None = None
+    rerun_available: bool = False
     rebalance_freq: str | None = None
     decision_dates: list[str] = Field(default_factory=list)
     financial_coverage: list[BacktestFinancialCoverage] = Field(default_factory=list)

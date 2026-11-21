@@ -542,6 +542,7 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 		inputStatus: dto.input_status,
 		frozenAt: dto.frozen_at,
 		dataVersionId: dto.data_version_id ?? null,
+		rerunAvailable: dto.rerun_available === true,
 		reason: dto.reason,
 		members: dto.members ?? [],
 		limitations: dto.limitations ?? [],

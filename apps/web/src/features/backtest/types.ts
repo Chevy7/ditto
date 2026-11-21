@@ -241,6 +241,7 @@ export interface BacktestRequest {
 	readonly inputStatus: string;
 	readonly frozenAt: string;
 	readonly dataVersionId: string | null;
+	readonly rerunAvailable?: boolean;
 	readonly reason: string;
 	readonly members: readonly string[];
 	readonly limitations: readonly string[];

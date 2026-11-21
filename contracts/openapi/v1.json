@@ -10880,6 +10880,11 @@
             ],
             "title": "Rebalance Freq"
           },
+          "rerun_available": {
+            "default": false,
+            "title": "Rerun Available",
+            "type": "boolean"
+          },
           "run_id": {
             "title": "Run Id",
             "type": "string"

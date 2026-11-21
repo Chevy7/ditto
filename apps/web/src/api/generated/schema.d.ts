@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 2808f306c3d3c5094c76aade5e8f0c9fead009bbc93f39f860cb70317027016a
+ * Schema SHA-256: df40668647ab720d5bf3b710e1502f4cd60054589f2d6b46aa66a5b7c7df5e81
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -8434,6 +8434,11 @@ export interface components {
             reason: string;
             /** Rebalance Freq */
             rebalance_freq?: string | null;
+            /**
+             * Rerun Available
+             * @default false
+             */
+            rerun_available: boolean;
             /** Run Id */
             run_id: string;
             /** Sources */

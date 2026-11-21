@@ -48,6 +48,9 @@ from ditto_application.mutation_idempotency import (
     mutation_receipt_detail,
     without_validated_mutation_receipt,
 )
+from ditto_application.processes.execution.backtest_config_validation import (
+    workbench_rerun_pin,
+)
 from ditto_application.processes.execution.factor_bridge import FactorBridge
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
 from ditto_application.published_history import (
@@ -646,30 +649,12 @@ class RetryRunHandler:
             if self._artifacts is not None
             else None
         )
-        if (
-            record.mode != "backtest"
-            or original is None
-            or original.strategy_id != record.strategy_id
-            or original.metadata.get("input_status") != "ready"
-            or original.metadata.get("purpose")
-            not in ("ordinary_backtest", "historical_reconstruction")
-            or config.get("resume_from_run_id")
-            or config.get("research_snapshot_id")
-            or "data_catalog_identities" in config
-        ):
+        pin = workbench_rerun_pin(record, config, original)
+        if pin is None:
             raise AppCommandError(
                 "Cannot rerun without a saved workbench request and fixed inputs"
             )
-        version_id = requested_data_version(original.metadata.get("data_version_id"))
-        if version_id is None or config.get("data_version_id") not in (
-            None,
-            version_id,
-        ):
-            raise AppCommandError("Cannot rerun without the original canonical version")
-        if not record.strategy_version.isdecimal() or int(record.strategy_version) <= 0:
-            raise AppCommandError("Cannot rerun without the original strategy version")
-        config["data_version_id"] = version_id
-        config["strategy_version"] = int(record.strategy_version)
+        config["strategy_version"], config["data_version_id"] = pin
         # A fresh run resolves the declared frequency against the same strategy.
         config.pop("rebalance_freq", None)
         return orjson.dumps(without_validated_mutation_receipt(config)).decode()
@@ -792,6 +777,8 @@ class ResumeRunHandler:
             raise AppCommandError(msg)
 
         config_data = _load_config_json(record.config_json)
+        if "data_catalog_identities" in config_data:
+            raise AppCommandError("Cannot resume without a saved workbench request")
         config_data["start_date"] = checkpoint.resume_from
         config_data.pop("decision_dates", None)
         config_data["resume_from_run_id"] = run_id
@@ -801,22 +788,15 @@ class ResumeRunHandler:
         config_data["resume_checkpoint_nav"] = checkpoint.nav
         config_data["resume_checkpoint_order_count"] = checkpoint.order_count
         config_data["resume_checkpoint_fill_count"] = checkpoint.fill_count
-        if checkpoint.account_state_json:
-            config_data["resume_account_state_json"] = checkpoint.account_state_json
-        if checkpoint.account_state_hash:
-            config_data["resume_account_state_hash"] = checkpoint.account_state_hash
-        if checkpoint.settlement_state_json:
-            config_data["resume_settlement_state_json"] = (
-                checkpoint.settlement_state_json
-            )
-        if checkpoint.settlement_state_hash:
-            config_data["resume_settlement_state_hash"] = (
-                checkpoint.settlement_state_hash
-            )
-        if checkpoint.runtime_state_json:
-            config_data["resume_runtime_state_json"] = checkpoint.runtime_state_json
-        if checkpoint.runtime_state_hash:
-            config_data["resume_runtime_state_hash"] = checkpoint.runtime_state_hash
+        state = {
+            "resume_account_state_json": checkpoint.account_state_json,
+            "resume_account_state_hash": checkpoint.account_state_hash,
+            "resume_settlement_state_json": checkpoint.settlement_state_json,
+            "resume_settlement_state_hash": checkpoint.settlement_state_hash,
+            "resume_runtime_state_json": checkpoint.runtime_state_json,
+            "resume_runtime_state_hash": checkpoint.runtime_state_hash,
+        }
+        config_data.update({key: value for key, value in state.items() if value})
         config_json = orjson.dumps(config_data).decode("utf-8")
 
         new_run_id = uuid.uuid4().hex[:8]

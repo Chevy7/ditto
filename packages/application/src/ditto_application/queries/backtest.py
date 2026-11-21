@@ -25,6 +25,9 @@ from ditto_application.artifact_evidence import (
     participation_summary,
 )
 from ditto_application.exceptions import AppQueryError
+from ditto_application.processes.execution.backtest_config_validation import (
+    workbench_rerun_pin,
+)
 from ditto_application.published_history import (
     BacktestPublicationCoverage,
     BacktestPublicationRequest,
@@ -244,6 +247,8 @@ class BacktestQueryFacade:
             ),
             "frozen_at": metadata.get("frozen_at", ""),
             "data_version_id": version_id,
+            "rerun_available": metadata.get("input_status") == "ready"
+            and workbench_rerun_pin(record, config, evidence) is not None,
             "rebalance_freq": metadata.get("rebalance_freq")
             or config.get("rebalance_freq"),
             "decision_dates": metadata.get(
