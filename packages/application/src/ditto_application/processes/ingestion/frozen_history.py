@@ -625,6 +625,13 @@ class FrozenHistoryProvider:
         return provider
 
     @property
+    def published_scope(self) -> PublishedHistoryScope:
+        """Return the validated scope of the bound canonical publication."""
+        if self._published_scope is None:
+            raise AppBuilderError("canonical scope is not bound")
+        return self._published_scope
+
+    @property
     def source(self) -> str:
         """Source identity carried by the fixed publication."""
         return self._source

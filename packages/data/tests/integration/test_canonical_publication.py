@@ -574,9 +574,29 @@ def test_restricted_valuation_requires_explicit_historical_binding(tmp_path):
         service.bind(scope_key="restricted-valuation.market")
     bound = service.bind(restricted, scope_key="market", historical_valuation=True)
     assert service.read(bound, "stock_daily").height == 3
+    assert [
+        item.version_id
+        for item in service.iter_usable_publications(
+            "market", historical_valuation=False
+        )
+    ] == [ordinary]
+    assert [
+        item.version_id
+        for item in service.iter_usable_publications(
+            "market", historical_valuation=True, exclude=ordinary
+        )
+    ] == [restricted]
     with pytest.raises(ValueError, match="different scope"):
         service.bind(restricted, scope_key="other", historical_valuation=True)
     service.revoke(restricted, "withdrawn")
+    assert (
+        list(
+            service.iter_usable_publications(
+                "market", historical_valuation=True, exclude=ordinary
+            )
+        )
+        == []
+    )
     with pytest.raises(ValueError, match="withdrawn"):
         service.bind(restricted, scope_key="market", historical_valuation=True)
 

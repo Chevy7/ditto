@@ -929,7 +929,7 @@ def _assert_publication_preflight(builder, canonical, metadata, strategy, versio
         "gap_financials",
     ],
 )
-def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
+def test_preflight_checks_only_the_run_inputs(tmp_path, defect, mocker):
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     try:
         reader = _retain(SQLiteClient(pool), tmp_path, _frames())
@@ -1007,6 +1007,20 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
         if defect in {"limit_up", "close"}:
             assert not coverage.eligible
             assert f"published execution lacks {[defect]}" in (coverage.reason or "")
+            if defect == "limit_up":
+                _assert_alternative_bound_once(
+                    runtime_builder,
+                    canonical,
+                    BacktestPublicationRequest(
+                        spec.strategy_id,
+                        1,
+                        version_id,
+                        date(2014, 10, 13),
+                        date(2014, 10, 17),
+                    ),
+                    bound.version_id,
+                    mocker,
+                )
         elif defect == "no_t_plus_one":
             assert not coverage.eligible
             assert "missing next trading session for T+1" in (coverage.reason or "")
@@ -1054,6 +1068,17 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
             ).eligible
     finally:
         pool.close()
+
+
+def _assert_alternative_bound_once(builder, canonical, request, alternative, mocker):
+    manifests = mocker.spy(canonical, "_manifest")
+    alternatives = builder.qualify_publication(request, include_alternatives=True)
+    assert not alternatives.eligible
+    assert [item.data_version_id for item in alternatives.alternatives] == [alternative]
+    assert [seen.args[0] for seen in manifests.call_args_list] == [
+        request.data_version_id,
+        alternative,
+    ]
 
 
 def _preflight_publication_fixture(canonical, bound, defect):

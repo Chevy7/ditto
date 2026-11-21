@@ -347,6 +347,21 @@ def _data_window_start(computed: str) -> str:
     return max(computed, BACKTEST_DATA_BASELINE)
 
 
+def _required_financial_tables(runtime: PublishedStrategyRuntime) -> tuple[str, ...]:
+    return tuple(
+        dict.fromkeys(
+            (
+                *financial_dependencies(runtime.compiled_expressions),
+                *(
+                    name
+                    for name in runtime.spec.required_datasets
+                    if name in {"balance_sheet", "income_statement"}
+                ),
+            )
+        )
+    )
+
+
 def _historical_freeze_request(
     runtime: PublishedStrategyRuntime,
     *,
@@ -363,18 +378,7 @@ def _historical_freeze_request(
         end=end,
         benchmark=benchmark,
         calendar_end=calendar_end,
-        financial_datasets=tuple(
-            dict.fromkeys(
-                (
-                    *financial_dependencies(runtime.compiled_expressions),
-                    *(
-                        name
-                        for name in runtime.spec.required_datasets
-                        if name in {"balance_sheet", "income_statement"}
-                    ),
-                )
-            )
-        ),
+        financial_datasets=_required_financial_tables(runtime),
         include_classification=requires_classification(runtime),
         ordinary_replay=True,
     )
@@ -725,25 +729,27 @@ class BacktestRuntimeBuilder:
         *,
         exclude: str | None,
     ) -> tuple[BacktestPublicationCoverage, ...]:
+        alternatives: list[BacktestPublicationCoverage] = []
+        required_financial = _required_financial_tables(runtime)
         try:
-            candidates = self._canonical_service().usable_version_ids(
-                runtime.spec.universe
+            candidates = self._canonical_service().iter_usable_publications(
+                runtime.spec.universe,
+                historical_valuation=request.historical_reconstruction,
+                exclude=exclude,
             )
+            for bound in candidates:
+                if any(
+                    name not in bound.manifest.datasets for name in required_financial
+                ):
+                    continue
+                try:
+                    coverage = self._assess_publication(bound, runtime, request)
+                except (AppBuilderError, ValueError):
+                    continue
+                if coverage.eligible:
+                    alternatives.append(coverage)
         except ValueError:
             return ()
-        alternatives: list[BacktestPublicationCoverage] = []
-        for candidate in candidates:
-            if candidate == exclude:
-                continue
-            try:
-                bound = self._bind_history(
-                    runtime, candidate, request.historical_reconstruction
-                )
-                coverage = self._assess_publication(bound, runtime, request)
-            except (AppBuilderError, ValueError):
-                continue
-            if coverage.eligible:
-                alternatives.append(coverage)
         return tuple(alternatives)
 
     def _canonical_service(self) -> CanonicalDataService:
@@ -777,10 +783,10 @@ class BacktestRuntimeBuilder:
         runtime: PublishedStrategyRuntime,
         request: BacktestPublicationRequest,
     ) -> BacktestPublicationCoverage:
-        scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
         history = FrozenHistoryProvider.from_publication(
             self._canonical_service(), bound
         )
+        scope = history.published_scope
         frequency = ordinary_rebalance_frequency(
             runtime.record, runtime.spec, runtime.effective_parameters
         )

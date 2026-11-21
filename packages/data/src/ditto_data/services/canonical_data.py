@@ -637,20 +637,30 @@ class CanonicalDataService:
             else None
         )
 
-    def usable_version_ids(self, scope_key: str) -> tuple[str, ...]:
-        """Discover retained, usable publications in one exact scope."""
+    def iter_usable_publications(
+        self,
+        scope_key: str,
+        *,
+        historical_valuation: bool,
+        exclude: str | None = None,
+    ) -> Iterator[BoundPublication]:
+        """Yield verified retained publications newest first in the requested scope."""
         with self._reader() as connection:
             rows = connection.execute(
                 "SELECT id FROM versions WHERE revoked IS NULL ORDER BY rowid DESC"
             ).fetchall()
-        result: list[str] = []
         for (version_id,) in rows:
+            if version_id == exclude:
+                continue
             try:
-                self.bind(version_id, scope_key=scope_key, historical_valuation=True)
+                bound = self.bind(
+                    version_id,
+                    scope_key=scope_key,
+                    historical_valuation=historical_valuation,
+                )
             except ValueError:
                 continue
-            result.append(version_id)
-        return tuple(result)
+            yield bound
 
     def find_prepared(
         self, scope_key: str, preparation_hash: str
