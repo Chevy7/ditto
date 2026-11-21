@@ -76,6 +76,30 @@ def verify_close_recovery_bindings(
     return len(manifests)
 
 
+def unavailable_close_recovery_witnesses(
+    data_root: Path, close_root: Path, claims: set[tuple[date, str, str]]
+) -> list[dict[str, str]]:
+    """Apply the live receipt qualification to the reported current claims."""
+    reader = CloseReleaseVerifications(
+        CanonicalDataService(data_root / "canonical"), close_root
+    )
+    unavailable: list[dict[str, str]] = []
+    for day, scope, version in sorted(claims):
+        try:
+            if reader.read(version, scope).trade_date != day:
+                raise ValueError("close archive verification receipt target mismatch")
+        except (OSError, ValueError) as error:
+            unavailable.append(
+                {
+                    "trade_date": day.isoformat(),
+                    "scope_key": scope,
+                    "data_version_id": version,
+                    "reason": str(error),
+                }
+            )
+    return unavailable
+
+
 def prune_canonical_orphans(*, apply: bool) -> dict[str, object]:
     """Use the configured data root for the explicit maintenance command."""
     container = make_app_container()

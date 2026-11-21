@@ -23,6 +23,7 @@ import argparse
 import re
 import sqlite3
 import sys
+from collections.abc import Iterator
 from datetime import date
 from hashlib import file_digest
 from pathlib import Path
@@ -55,6 +56,7 @@ from ditto_apps.models.close_session import (
 from ditto_apps.registry.contexts.canonical_recovery import (
     canonical_backup_window,
     inspect_canonical_recovery,
+    unavailable_close_recovery_witnesses,
     verify_close_recovery_bindings,
 )
 from ditto_apps.registry.contexts.ingestion import CLOSE_SESSION_EVIDENCE_PATH
@@ -199,8 +201,12 @@ def backup_workstation_state(*, data_root: Path, backup_dir: Path) -> dict[str, 
     try:
         with canonical_backup_window(data_root):
             _validate_canonical(data_root)
-            _validate_close_references(data_root)
-            return _backup_stopped_state(data_root=data_root, backup_dir=backup_dir)
+            close_evidence = _validate_close_references(data_root)
+            return _backup_stopped_state(
+                data_root=data_root,
+                backup_dir=backup_dir,
+                close_evidence=close_evidence,
+            )
     except ValueError as error:
         raise RecipeError(str(error)) from error
 
@@ -219,9 +225,61 @@ def _validate_close_references(data_root: Path) -> dict[str, Any]:
     """Verify usable publication and adjustment evidence across the close archive."""
     root = data_root / CLOSE_SESSION_EVIDENCE_PATH
     claims: set[tuple[date, str, str]] = set()
+    current_claims: set[tuple[date, str, str]] = set()
     proofs: list[CloseReleaseVerification] = []
     digests: set[str] = set()
     unreadable: list[str] = []
+    for path, receipt in _close_evidence_receipts(root, unreadable):
+        adjustment = (
+            receipt.adjustment_reconciliation
+            if isinstance(receipt, CloseDeadlineReceipt)
+            else receipt
+        )
+        if (
+            isinstance(adjustment, CloseAdjustmentReceipt)
+            and adjustment.fuyao_sha256
+            and adjustment.status != "secondary_unavailable"
+        ):
+            digests.add(adjustment.fuyao_sha256)
+        publication = (
+            receipt.publication
+            if isinstance(receipt, CloseDeadlineReceipt)
+            else receipt
+        )
+        if isinstance(publication, ClosePublicationReceipt):
+            qualified = _qualified_close_claims(publication)
+            claims.update(qualified)
+            if path.parent == root:
+                current_claims.update(qualified)
+        elif isinstance(receipt, CloseReleaseVerification):
+            proofs.append(receipt)
+    try:
+        versions = verify_close_recovery_bindings(data_root, claims, proofs)
+        unavailable = unavailable_close_recovery_witnesses(
+            data_root, root, current_claims
+        )
+    except (ValueError, OSError, sqlite3.Error) as error:
+        raise RecipeError(f"close recovery binding insufficient: {error}") from error
+    _validate_fuyao_originals(data_root, digests)
+    return {
+        "canonical_versions": versions,
+        "fuyao_originals": len(digests),
+        "unreadable_receipts": unreadable,
+        "unavailable_current_witnesses": unavailable,
+    }
+
+
+def _close_evidence_receipts(
+    root: Path, unreadable: list[str]
+) -> Iterator[
+    tuple[
+        Path,
+        ClosePublicationReceipt
+        | CloseDeadlineReceipt
+        | CloseAdjustmentReceipt
+        | CloseReleaseVerification,
+    ]
+]:
     for pattern, model in (
         ("????-??-??.json", ClosePublicationReceipt),
         ("publications/*/*.json", ClosePublicationReceipt),
@@ -238,24 +296,7 @@ def _validate_close_references(data_root: Path) -> dict[str, Any]:
                 continue
             except OSError as exc:
                 raise RecipeError(f"unable to read close receipt: {path}") from exc
-            if isinstance(receipt, CloseDeadlineReceipt):
-                receipt = receipt.publication
-            if isinstance(receipt, ClosePublicationReceipt):
-                claims.update(_qualified_close_claims(receipt))
-            elif isinstance(receipt, CloseReleaseVerification):
-                proofs.append(receipt)
-            elif receipt.fuyao_sha256 and receipt.status != "secondary_unavailable":
-                digests.add(receipt.fuyao_sha256)
-    try:
-        versions = verify_close_recovery_bindings(data_root, claims, proofs)
-    except (ValueError, OSError, sqlite3.Error) as error:
-        raise RecipeError(f"close recovery binding insufficient: {error}") from error
-    _validate_fuyao_originals(data_root, digests)
-    return {
-        "canonical_versions": versions,
-        "fuyao_originals": len(digests),
-        "unreadable_receipts": unreadable,
-    }
+            yield path, receipt
 
 
 def _qualified_close_claims(
@@ -293,6 +334,7 @@ def _backup_stopped_state(
     *,
     data_root: Path,
     backup_dir: Path,
+    close_evidence: dict[str, Any],
 ) -> dict[str, Any]:
     """按清单备份全部物理库与证据树，写 manifest 并逐项校验."""
     data_root = _require_dir(data_root)
@@ -345,6 +387,7 @@ def _backup_stopped_state(
             "schema": _BACKUP_SCHEMA,
             "data_root": str(data_root),
             "entries": entries,
+            "close_evidence": close_evidence,
         }
         (backup_dir / "manifest.json").write_bytes(
             orjson.dumps(manifest, option=orjson.OPT_INDENT_2)
@@ -704,6 +747,7 @@ def _close_reference_verification(data_root: Path) -> dict[str, Any]:
     complete = bool(
         (coverage["canonical_versions"] or coverage["fuyao_originals"])
         and not coverage["unreadable_receipts"]
+        and not coverage["unavailable_current_witnesses"]
     )
     return {**result, "status": "PASS" if complete else "WARN", **coverage}
 

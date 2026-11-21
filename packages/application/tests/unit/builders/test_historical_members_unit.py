@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
+import pytest
 from ditto_application.processes.ingestion.frozen_history import FrozenHistoryProvider
 from ditto_application.processes.ingestion.historical_members import (
     freeze_membership_intervals,
@@ -184,3 +185,28 @@ def test_a_share_roll_forward_preserves_reviewed_history_and_excludes_future_lis
         metadata.universe.get_constituent_history.return_value[0]["effective_to"]
         is None
     )
+
+
+@pytest.mark.pit
+def test_frozen_window_preserves_late_observed_exit() -> None:
+    former_member = {
+        "instrument_id": 1,
+        "effective_from": "2026-01-05",
+        "effective_to": "2026-02-01",
+        "known_at": "2026-01-02",
+        "effective_to_known_at": "2026-03-01",
+    }
+    on_time = {
+        **former_member,
+        "instrument_id": 2,
+        "effective_to_known_at": "2026-02-02T07:00:00Z",
+    }
+    pending = {**former_member, "instrument_id": 3, "effective_to_known_at": None}
+    frozen = freeze_membership_intervals(
+        _metadata(None),
+        "u",
+        start="2026-02-02",
+        end="2026-02-10",
+        original={"membership_intervals": [former_member, on_time, pending]},
+    )
+    assert frozen == [former_member, pending]

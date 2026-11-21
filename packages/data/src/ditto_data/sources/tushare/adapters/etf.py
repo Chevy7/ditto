@@ -229,6 +229,7 @@ class ETFTushareAdapter(BaseTushareAdapter):
         # universe 加载在 fetch 错误处理之外：清单为空属源侧配置/契约
         # 问题，应携带原始信息失败，而非被包装成泛化 fetch 错误。
         self._load_etf_universe()
+        prior_observations = len(source_observation_ids())
 
         with tushare_fetch_error_handler("etf_daily", "fund_daily"):
             ts_date = trade_date.replace("-", "")
@@ -244,12 +245,13 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 dataset="etf_daily",
             )
 
-        raw_rows = response.height
         classified = self._filter_non_etf_rows(response, trade_date=trade_date)
-        return TushareDataTransformer.transform_daily_ohlcv(
-            classified, "etf_daily"
-        ).with_columns(
-            pl.lit(raw_rows, dtype=pl.UInt32).alias(ETF_DAILY_MARKET_RAW_ROWS)
+        bars = TushareDataTransformer.transform_daily_ohlcv(classified, "etf_daily")
+        # Only ingestion with newly retained raw pages can issue a scope witness.
+        if len(source_observation_ids()) == prior_observations:
+            return bars
+        return bars.with_columns(
+            pl.lit(response.height, dtype=pl.UInt32).alias(ETF_DAILY_MARKET_RAW_ROWS)
         )
 
     def _filter_non_etf_rows(

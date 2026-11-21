@@ -1,5 +1,6 @@
 """Decision-time membership of a fixed canonical publication."""
 
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -112,6 +113,19 @@ def _transition(day: date, observed: object, *, inferred: bool) -> datetime:
     if inferred:
         return _close(day)
     raise ValueError("membership transition has no observation time")
+
+
+def membership_overlaps_start(interval: Mapping[str, object], start: date) -> bool:
+    """Retain intervals that could still be active at the first decision close."""
+    raw_end = interval.get("effective_to")
+    if raw_end is None:
+        return True
+    effective_end = date.fromisoformat(str(raw_end))
+    observed_end = interval.get("effective_to_known_at")
+    if observed_end is not None:
+        return _transition(effective_end, observed_end, inferred=False) > _close(start)
+    # An observed entry with no exit receipt cannot prove an end before the window.
+    return effective_end > start or interval.get("known_at") is not None
 
 
 def active_member_keys(timeline: pl.DataFrame, frame: pl.DataFrame) -> pl.DataFrame:

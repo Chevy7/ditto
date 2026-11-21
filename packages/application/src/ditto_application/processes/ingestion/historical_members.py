@@ -11,6 +11,7 @@ import polars as pl
 from ditto_data.services.metadata_service import MetadataService
 
 from ditto_application.exceptions import AppBuilderError
+from ditto_application.published_membership import membership_overlaps_start
 
 FULL_A_SHARE_HISTORY = "csi_a_share"
 
@@ -48,17 +49,18 @@ def freeze_membership_intervals(
                 for iid in cast(list[int], legacy_ids)
             ]
     selected: list[dict[str, object]] = []
+    window_start = date.fromisoformat(start)
+    window_end = date.fromisoformat(end)
     for interval in intervals:
-        first, last = str(interval["effective_from"]), interval.get("effective_to")
-        date.fromisoformat(first)
-        if last is not None:
-            date.fromisoformat(str(last))
-        if first <= end and (last is None or str(last) > start):
+        first = str(interval["effective_from"])
+        if date.fromisoformat(first) <= window_end and membership_overlaps_start(
+            interval, window_start
+        ):
             selected.append(
                 {
                     "instrument_id": int(str(interval["instrument_id"])),
                     "effective_from": first,
-                    "effective_to": last,
+                    "effective_to": interval.get("effective_to"),
                     **{
                         key: interval[key]
                         for key in ("known_at", "effective_to_known_at")

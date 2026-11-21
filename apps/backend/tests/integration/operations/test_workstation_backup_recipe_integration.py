@@ -22,7 +22,6 @@ from ditto_application.processes.ingestion.eod_readiness import (
 from ditto_apps.jobs import close_session
 from ditto_apps.models.close_session import (
     CloseAdjustmentReceipt,
-    CloseMailReceipt,
     ClosePublicationReceipt,
     CloseReleaseVerification,
 )
@@ -1000,28 +999,18 @@ def _close_evidence_fixture(data_root, day, at):
     store.write(first.model_copy(update={"trade_date": day}))
     bad = old_day - timedelta(days=1)
     (root / f"{bad}.json").write_bytes(b'{"trade_date":')
-    mail = root / "mail" / old_day.isoformat() / "overdue.json"
-    mail.parent.mkdir(parents=True)
-    mail.write_text(
-        CloseMailReceipt(
-            event="overdue",
-            message_id="fixture",
-            checked_at=cutoff,
-            status="smtp_accepted",
-            gaps=("stock_daily",),
-        ).model_dump_json()
-    )
     witnesses = root / "verified-publications"
     witnesses.mkdir()
-    (witnesses / f"{stock}.json").write_text(
-        CloseReleaseVerification(
-            data_version_id=stock,
-            scope_key="csi_a_share",
-            trade_date=old_day,
-            verified_at=late,
-            objects=canonical.verify_objects(canonical.bind(stock)),
-        ).model_dump_json()
-    )
+    for scope, version in versions.items():
+        (witnesses / f"{version}.json").write_text(
+            CloseReleaseVerification(
+                data_version_id=version,
+                scope_key=scope,
+                trade_date=old_day,
+                verified_at=late,
+                objects=canonical.verify_objects(canonical.bind(version)),
+            ).model_dump_json()
+        )
     payload = BytesIO()
     pl.DataFrame(
         {
@@ -1154,6 +1143,7 @@ def test_close_evidence_and_recovery_queue_survive_restore(
     )
     assert reference["status"] == "WARN"
     assert reference["canonical_versions"] == 2
+    assert reference["unavailable_current_witnesses"] == []
     assert reference["unreadable_receipts"] == [f"{bad}.json"]
     recovered = restored / "operations/close-session"
     assert inspect_payload_tree(recovered).root_sha256 == before.root_sha256
@@ -1256,3 +1246,60 @@ def test_backup_refuses_close_claim_with_unregistered_canonical_archive(tmp_path
     assert recovered.open_days(day) == (day,)
     diagnostic = recovered.root / "recovery-errors" / f"{day}.json"
     assert missing in orjson.loads(diagnostic.read_bytes())["reason"]
+
+
+def test_backup_reports_missing_current_close_witness_even_with_historical_copy(
+    tmp_path,
+):
+    source = tmp_path / "source"
+    backup = tmp_path / "backup"
+    restored = tmp_path / "restored"
+    day = date(2026, 11, 20)
+    at = datetime(2026, 11, 19, 14, 10, tzinfo=UTC)
+    root, _, old_day = _close_evidence_fixture(source, day, at)
+    receipt = close_session.CloseSessionEvidence(root).read(old_day)
+    assert receipt is not None
+    version = receipt.etf_data_version_id
+    path = root / "verified-publications" / f"{version}.json"
+    previous = path.parent / "first" / path.name
+    previous.parent.mkdir()
+    path.rename(previous)
+
+    saved = backup_workstation_state(data_root=source, backup_dir=backup)
+    restore = restore_workstation_state(backup_dir=backup, data_root=restored)
+    assert (
+        restored / "operations/close-session" / previous.relative_to(root)
+    ).is_file()
+    verify = verify_workstation_state(data_root=restored)
+    entry = next(
+        row for row in verify["results"] if row["check"] == "retained_references"
+    )
+    assert entry["status"] == "WARN"
+    (unavailable,) = entry["unavailable_current_witnesses"]
+    assert unavailable["trade_date"] == old_day.isoformat()
+    assert unavailable["scope_key"] == "csi_etf_broad"
+    assert unavailable["data_version_id"] == version
+    assert "missing" in unavailable["reason"]
+    assert saved["close_evidence"]["unavailable_current_witnesses"] == [unavailable]
+    assert restore["close_evidence"]["unavailable_current_witnesses"] == [unavailable]
+
+
+def test_backup_checks_fuyao_original_referenced_only_by_deadline(tmp_path):
+    source = tmp_path / "source"
+    root, _, day = _close_evidence_fixture(
+        source, date(2026, 11, 20), datetime(2026, 11, 19, 14, 10, tzinfo=UTC)
+    )
+    (adjustment_path,) = (root / "adjustments" / day.isoformat()).glob("*.json")
+    adjustment = CloseAdjustmentReceipt.model_validate_json(
+        adjustment_path.read_bytes()
+    )
+    checkpoint_path = sorted((root / "deadlines" / day.isoformat()).glob("*.json"))[-1]
+    checkpoint = orjson.loads(checkpoint_path.read_bytes())
+    checkpoint["adjustment_reconciliation"] = adjustment.model_dump(mode="json")
+    checkpoint_path.write_bytes(orjson.dumps(checkpoint))
+    adjustment_path.unlink()
+    (original,) = (source / RETAINED_ADJUSTMENTS_PATH).glob("*.parquet")
+    original.unlink()
+
+    with pytest.raises(RecipeError, match="close Fuyao original missing"):
+        backup_workstation_state(data_root=source, backup_dir=tmp_path / "backup")
