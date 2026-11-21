@@ -712,6 +712,7 @@ class TestRetryRunHandler:
         assert args["strategy_version"] == "2"
         assert json.loads(args["config_json"]) == {
             "start_date": "2026-11-02",
+            "strategy_version": 2,
             "data_version_id": "a" * 64,
         }
 

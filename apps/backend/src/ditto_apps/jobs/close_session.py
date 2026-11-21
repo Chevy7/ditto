@@ -160,6 +160,21 @@ class CloseSessionEvidence:
             atomic_bytes_write(receipt.model_dump_json().encode(), path)
         return receipt
 
+    def recheck_publications_before(self, target: date) -> None:
+        """Discover older bad releases before scanning the durable repair queue."""
+        for path in sorted(self.root.glob("????-??-??.json")):
+            day = date.fromisoformat(path.stem)
+            if day >= target:
+                continue
+            try:
+                with self.lock(day, timeout=0):
+                    prior = self.read(day)
+                    if prior is not None and prior.status == "published":
+                        self.record_publication(prior, _recheck_publication(prior))
+            except LockAcquisitionError:
+                # The active publisher owns qualification for this business day.
+                continue
+
     def open_days(self, through: date) -> tuple[date, ...]:
         """List unresolved targets through the repair window."""
         receipts = {
@@ -597,6 +612,7 @@ def resume_close_sessions(
     try:
         target = resolve_previous_close(container, date.fromisoformat(scheduled_day))
         store = CloseSessionEvidence(close_operations_root(container))
+        store.recheck_publications_before(target)
         days = sorted({target, *store.open_days(through=target)})
     finally:
         container.close()
@@ -629,6 +645,8 @@ def run_close_deadline(scheduled_day: str, *, morning: bool) -> list[dict[str, o
     try:
         target = resolve_previous_close(container, day) if morning else day
         store = CloseSessionEvidence(close_operations_root(container))
+        if morning:
+            store.recheck_publications_before(target)
         days = (
             sorted({target, *store.open_days(through=target)}) if morning else [target]
         )

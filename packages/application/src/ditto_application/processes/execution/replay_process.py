@@ -172,8 +172,14 @@ class ReplayProcess:
                 raise AppProcessError(
                     "replay requires the original canonical data version"
                 )
+            frequency = report.get("rebalance_freq")
+            if frequency not in ("daily", "weekly", "monthly"):
+                raise AppProcessError(
+                    "replay requires the original effective frequency"
+                )
             config = replace(
                 config,
+                expected_rebalance_freq=frequency,
                 data_catalog_identities=(f"canonical:{version_id}",),
                 historical_reconstruction=inputs is not None
                 and inputs.metadata.get("purpose") == "historical_reconstruction",

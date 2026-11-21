@@ -274,7 +274,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 								{coverage.rebalance_freq && (
 									<p>
 										实际调仓频率 {coverage.rebalance_freq}
-										{coverage.decision_dates?.length ? ` · ${coverage.decision_dates.length} 个决策日` : ""}
+										{coverage.decision_dates?.length ? ` · ${coverage.decision_dates.length} 个计划决策日` : ""}
 									</p>
 								)}
 								{coverage.limitations?.map((limitation) => (

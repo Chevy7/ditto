@@ -251,6 +251,7 @@ class EngineLoop:
             else "{}"
         )
         self._last_checkpoint: BacktestCheckpoint | None = None
+        self._strategy_decision_dates: list[str] = []
         if (
             (self._portfolio_constructor is not None or self._risk_runtime is not None)
             and self._restore_runtime_state is not None
@@ -395,6 +396,7 @@ class EngineLoop:
                 failure_artifacts=self._failure_artifacts,
                 cancelled=cancelled,
                 last_checkpoint=self._last_checkpoint,
+                strategy_decision_dates=tuple(self._strategy_decision_dates),
             )
         )
 
@@ -801,6 +803,8 @@ class EngineLoop:
                 return False
             if self._on_step_complete is not None:
                 self._on_step_complete(type(step).__name__, elapsed, True)
+            if isinstance(step, StrategyStep) and ctx.target_portfolio is not None:
+                self._strategy_decision_dates.append(trade_date)
             self._enqueue_signal(step, ctx, delay)
 
         # 累积跨日结果

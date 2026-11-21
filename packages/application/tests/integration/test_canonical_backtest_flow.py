@@ -58,6 +58,7 @@ from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDa
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_strategy.alpha.pipeline import StrategyPipeline
+from ditto_strategy.alpha.specs import ExecutionSpec
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
@@ -343,6 +344,7 @@ def test_gap_isolated_to_held_account_and_its_actual_decision_window(tmp_path, r
                 asset_class="stock", template="stock_selection", universe="cn_stock"
             ),
             benchmark=None,
+            execution=ExecutionSpec(frequency="D"),
         )
 
         class Allocation:
@@ -1266,7 +1268,6 @@ def test_publication_real_trades_and_restart(
                     initial_cash=100_000,
                 )
             )
-            assert runtime.config.rebalance_freq == "monthly"
             service = BacktestService(
                 runtime.config,
                 runtime.pipeline,
@@ -1302,6 +1303,9 @@ def test_publication_real_trades_and_restart(
             )
             assert runtime.brokerage.get_account().positions
             assert runtime.brokerage.get_account().cash.available < 100_000
+        assert all(
+            report.strategy_decision_dates == ("2014-10-13",) for report in reports
+        )
         trades = [
             [
                 (

@@ -655,15 +655,21 @@ class RetryRunHandler:
             not in ("ordinary_backtest", "historical_reconstruction")
             or config.get("resume_from_run_id")
             or config.get("research_snapshot_id")
+            or "data_catalog_identities" in config
         ):
-            raise AppCommandError("Cannot rerun without fixed ordinary backtest inputs")
+            raise AppCommandError(
+                "Cannot rerun without a saved workbench request and fixed inputs"
+            )
         version_id = requested_data_version(original.metadata.get("data_version_id"))
         if version_id is None or config.get("data_version_id") not in (
             None,
             version_id,
         ):
             raise AppCommandError("Cannot rerun without the original canonical version")
+        if not record.strategy_version.isdecimal() or int(record.strategy_version) <= 0:
+            raise AppCommandError("Cannot rerun without the original strategy version")
         config["data_version_id"] = version_id
+        config["strategy_version"] = int(record.strategy_version)
         # A fresh run resolves the declared frequency against the same strategy.
         config.pop("rebalance_freq", None)
         return orjson.dumps(without_validated_mutation_receipt(config)).decode()
@@ -787,6 +793,7 @@ class ResumeRunHandler:
 
         config_data = _load_config_json(record.config_json)
         config_data["start_date"] = checkpoint.resume_from
+        config_data.pop("decision_dates", None)
         config_data["resume_from_run_id"] = run_id
         config_data["resume_checkpoint_trade_date"] = checkpoint.completed_trade_date
         config_data["resume_checkpoint_completed_days"] = checkpoint.completed_days

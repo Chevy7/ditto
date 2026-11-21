@@ -6,7 +6,11 @@ import polars as pl
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
 from ditto_data.catalog.snapshot_completion import canonical_write_identity
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
+from ditto_data.catalog.source_snapshot import (
+    ProviderSnapshot,
+    ProviderSnapshotReader,
+    request_parameters_hash,
+)
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
@@ -40,7 +44,15 @@ class FundShareCoverage:
             trade_date=day,
         )
         identity = canonical_write_identity(receipt) if receipt is not None else None
-        if receipt is None or identity is None or identity[1] != receipt.row_count:
+        if (
+            receipt is None
+            or identity is None
+            or identity[1] != receipt.row_count
+            or receipt.request_parameters_hash
+            != request_parameters_hash(
+                "etf_daily", source, receipt.request_start, receipt.request_end, None
+            )
+        ):
             raise ValueError("缺少完整的市场行情回执")
 
         target = date.fromisoformat(day)
@@ -150,7 +162,10 @@ class FundShareCoverage:
             stored = self._market.get_fund_share(day, day)
             if stored is None:
                 return "ETF coverage pending: share storage is unavailable"
-            return self.gap(stored, day, source=source)
+            gap = self.gap(stored, day, source=source)
+            if gap is not None and "行情分母待验" in gap:
+                return f"已存当日份额 {stored.height} 行。{gap}"
+            return gap
         except (OSError, ValueError, pl.exceptions.PolarsError):
             return "ETF coverage pending: target-day evidence is unreadable"
 

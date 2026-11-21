@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: b1acc434f2db2bf1c6cd31d8d9d52958d3ca2c905b0313d0fa3ffdd69334ab83
+ * Schema SHA-256: 2808f306c3d3c5094c76aade5e8f0c9fead009bbc93f39f860cb70317027016a
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -8318,7 +8318,10 @@ export interface components {
             aggregated_trade_stats?: components["schemas"]["AggregatedTradeStatsResponse"] | null;
             /** @description 绩效分析统计 */
             alpha_stats?: components["schemas"]["AlphaStatsResponse"] | null;
-            /** Decision Dates */
+            /**
+             * Decision Dates
+             * @description 冻结日历计划的决策日
+             */
             decision_dates?: string[] | null;
             dividend_statement?: components["schemas"]["DividendStatementResponse"] | null;
             /** @description 已保存的实际逐笔费用账单。旧报告缺失时不补算 */
@@ -8365,6 +8368,11 @@ export interface components {
              * @default
              */
             run_id: string;
+            /**
+             * Strategy Decision Dates
+             * @description 本段实际生成策略目标的日期
+             */
+            strategy_decision_dates?: string[] | null;
             /**
              * Strategy Promotion
              * @description 原报告中的策略版本、来源身份及成本证据。不代表批准

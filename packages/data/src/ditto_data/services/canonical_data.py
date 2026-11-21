@@ -19,7 +19,6 @@ from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
-from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
@@ -133,24 +132,6 @@ class BoundPublication:
 
     version_id: str
     manifest: PublicationManifest
-
-
-def _object_stat(stat: os.stat_result) -> tuple[int, int, int, int, int]:
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
-
-
-@lru_cache(maxsize=4096)
-def _verify_object_bytes(
-    path: Path, digest: str, identity: tuple[int, int, int, int, int]
-) -> None:
-    """Only remember a positive byte check for the same local file generation."""
-    with path.open("rb") as stream:
-        if (
-            _object_stat(os.fstat(stream.fileno())) != identity
-            or hashlib.file_digest(stream, "sha256").hexdigest() != digest
-            or _object_stat(os.fstat(stream.fileno())) != identity
-        ):
-            raise ValueError("canonical file integrity mismatch")
 
 
 @dataclass(frozen=True)
@@ -906,13 +887,12 @@ class CanonicalDataService:
         for digest, size in sorted(objects):
             source = self.root / "objects" / f"{digest}.parquet"
             try:
-                before = source.stat()
-                if before.st_size != size:
-                    raise ValueError("canonical file integrity mismatch")
-                identity = _object_stat(before)
-                _verify_object_bytes(source, digest, identity)
-                if _object_stat(source.stat()) != identity:
-                    raise ValueError("canonical file changed during verification")
+                with source.open("rb") as stream:
+                    if (
+                        os.fstat(stream.fileno()).st_size != size
+                        or hashlib.file_digest(stream, "sha256").hexdigest() != digest
+                    ):
+                        raise ValueError("canonical file integrity mismatch")
             except OSError as exc:
                 raise ValueError(
                     "canonical file integrity: unable to read partition"

@@ -10603,6 +10603,7 @@
                 "type": "null"
               }
             ],
+            "description": "冻结日历计划的决策日",
             "title": "Decision Dates"
           },
           "dividend_statement": {
@@ -10696,6 +10697,21 @@
             "default": "",
             "title": "Run Id",
             "type": "string"
+          },
+          "strategy_decision_dates": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "本段实际生成策略目标的日期",
+            "title": "Strategy Decision Dates"
           },
           "strategy_promotion": {
             "anyOf": [

@@ -82,7 +82,7 @@ def ordinary_rebalance_frequency(
     params = as_object_dict(record.spec_json.get("params"), field_name="params")
     if (
         execution.get("frequency") not in tuple(_REBALANCE_FREQUENCIES)
-        and "rebalance_freq" not in params
+        and params.get("rebalance_freq") not in _REBALANCE_FREQUENCIES.values()
     ):
         raise AppBuilderError(
             "ordinary backtest requires a supported declared rebalance frequency"

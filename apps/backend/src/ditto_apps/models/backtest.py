@@ -519,7 +519,12 @@ class BacktestReportResponse(BaseModel):
     rebalance_freq: str = Field(
         default="", description="已保存的引擎频率。空值表示待核验"
     )
-    decision_dates: list[str] | None = None
+    decision_dates: list[str] | None = Field(
+        default=None, description="冻结日历计划的决策日"
+    )
+    strategy_decision_dates: list[str] | None = Field(
+        default=None, description="本段实际生成策略目标的日期"
+    )
     financial_coverage: list[BacktestFinancialCoverage] | None = None
     nav_series: list[float] | None = Field(
         default=None, description="NAV series (float list)"

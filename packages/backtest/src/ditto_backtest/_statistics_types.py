@@ -215,3 +215,4 @@ class BacktestReport:
     pre_trade_log: tuple[PreTradeDecisionRecord, ...] = ()
     final_account_state: AccountView | None = None
     benchmark_series: tuple[tuple[str, float], ...] = ()
+    strategy_decision_dates: tuple[str, ...] | None = None

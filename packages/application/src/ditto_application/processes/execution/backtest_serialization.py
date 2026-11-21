@@ -171,6 +171,7 @@ def _serialize_json_data(
         "aggregated_trade_stats": dataclasses.asdict(report.aggregated_trade_stats),
         "alpha_stats": dataclasses.asdict(report.alpha_stats),
         "rebalance_freq": rebalance_freq,
+        "strategy_decision_dates": report.strategy_decision_dates,
         "nav_series": (
             [v for _, v in report.nav_series] if report.nav_series else None
         ),

@@ -275,6 +275,7 @@ class EngineResult:
     failure_artifacts: tuple[BacktestFailureArtifact, ...] = ()
     last_checkpoint: BacktestCheckpoint | None = None
     cancelled: bool = False
+    strategy_decision_dates: tuple[str, ...] = ()
 
 
 @dataclass

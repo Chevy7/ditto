@@ -251,7 +251,14 @@ def test_repair_carries_invalidated_scope_across_trading_days(
     store.write(original)
     store.record_cutoff(original, first + timedelta(minutes=5), first, ())
     time_machine.move_to(retry, tick=False)
+    visible = close_session.read_close_session(day)
+    assert visible.publication is not None
+    assert visible.publication.scope_issues == {
+        CLOSE_ETF_HISTORY: "VERSION_UNAVAILABLE"
+    }
+    assert store.read(day) == original
     for _ in range(2):
+        CloseSessionEvidence(tmp_path).recheck_publications_before(date(2026, 11, 23))
         blocked = run_close_session(day, repair_attempts=1)
         assert blocked.scope_issues == {CLOSE_ETF_HISTORY: "VERSION_UNAVAILABLE"}
         assert blocked.invalidated_at == retry

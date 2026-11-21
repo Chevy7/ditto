@@ -75,6 +75,12 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 		},
 	});
 	const request = query.data;
+	const canRerun =
+		run.status === "completed" &&
+		!run.parentRunId &&
+		request?.inputStatus === "ready" &&
+		!!request.dataVersionId &&
+		["historical_reconstruction", "limited_historical_research"].includes(request.purpose);
 	const summary = request?.participationSummary;
 	const selectedDate = participationDate || summary?.start || "";
 	const details = useQuery({
@@ -305,9 +311,13 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 						) : (
 							request.issuerNotices.length === 0 && <p>尚无已保存的冻结来源。</p>
 						)}
-						{recoverable ? (
+						{recoverable || canRerun ? (
 							<div className="space-y-2">
-								<p>补齐上方证据后，沿原证券池、策略版本、日期和资金创建新运行；本次请求与报告保留。</p>
+								<p>
+									{canRerun
+										? "使用原策略与固定数据版本创建一条新运行，原报告保留。"
+										: "补齐上方证据后，沿原证券池、策略版本、日期和资金创建新运行；本次请求与报告保留。"}
+								</p>
 								{savedRun ? (
 									<a className="underline" href={`/research/backtests/${encodeURIComponent(savedRun)}`}>
 										打开补证后的新运行
@@ -329,7 +339,7 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 											}
 										}}
 									>
-										{retry.isPending ? "正在恢复…" : "补证后沿原配置新建运行"}
+										{retry.isPending ? "正在提交…" : canRerun ? "用原版本重跑" : "补证后沿原配置新建运行"}
 									</Button>
 								)}
 								{retry.error ? <p role="alert">{retry.error.message}；再次点击将核对同一次恢复。</p> : null}

@@ -157,6 +157,7 @@ class EngineResultAssemblyContext:
     cancelled: bool
     failure_artifacts: list[BacktestFailureArtifact] | None = None
     last_checkpoint: BacktestCheckpoint | None = None
+    strategy_decision_dates: tuple[str, ...] = ()
 
 
 @traced("backtest.assemble_result")
@@ -177,6 +178,7 @@ def assemble_engine_result(
         failure_artifacts=tuple(ctx.failure_artifacts or ()),
         last_checkpoint=ctx.last_checkpoint,
         cancelled=ctx.cancelled,
+        strategy_decision_dates=ctx.strategy_decision_dates,
     )
 
 
