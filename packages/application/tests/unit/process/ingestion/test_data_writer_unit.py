@@ -834,6 +834,18 @@ def test_new_dataset_routes_dispatch_to_stores(
             "knowledge_date": [date(2026, 10, 1)],
         }
     )
+    if dataset == "fund_share":
+        frame = frame.with_columns(
+            pl.lit("510300.SH").alias("source_ticker"),
+            pl.lit("ETF").alias("fund_type"),
+            pl.lit(1.0).alias("fd_share"),
+        )
+        mock_metadata_service.instrument.resolve_instrument_ids_batch.return_value = {
+            "510300.SH": 101
+        }
+        mock_metadata_service.find_securities.return_value = pl.DataFrame(
+            {"instrument_id": [101], "list_date": ["2012-05-28"], "delist_date": [None]}
+        )
     result = data_writer.write_data(dataset, frame, "2026-09-30")
     calls = [
         (mock_capital_store, store_method),

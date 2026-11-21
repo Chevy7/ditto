@@ -537,7 +537,7 @@ def fund_share_repair_source(
         VALUES (6, '159916', 'XSHE', 'etf', '2026-11-20', 1)""")
     metadata_db.execute("""INSERT INTO instrument_mapping
         (instrument_id, source, source_ticker, effective_from, is_primary)
-        VALUES (6, 'tushare', '159916.SZ', '2026-11-20', 1)""")
+        VALUES (6, 'tushare', '159916.SZ', '2026-11-19', 1)""")
     metadata_db.commit()
     archive = SourceObservationArchive(tmp_path / "observations")
     observations = []
@@ -626,8 +626,14 @@ def test_fund_share_repair_waits_for_etf_coverage(
         bad_identity = coordinator.ingest_date(dataset, day, force=True)
         assert bad_identity.error == "WRITE_ERROR"
         assert "valid_etf_rows=1" in bad_identity.message
-        assert "unmapped_etf_rows=2" in bad_identity.message
-        assert "unknown_type_rows=1" in bad_identity.message
+        assert all(
+            count in bad_identity.message
+            for count in (
+                "unmapped_etf_rows=1",
+                "invalid_listing_rows=1",
+                "unknown_type_rows=1",
+            )
+        )
         assert all(
             item in bad_identity.message
             for item in ("562720.SH", "159916.SZ", "508100.SH", observations[3])
@@ -661,6 +667,35 @@ def test_fund_share_repair_waits_for_etf_coverage(
         assert len(observations) == 6
         assert runtime.store.read("market/etf/fund_share").equals(frame)
         assert len(ports.lifecycle_reader.list_complete(dataset_id=dataset)) == 2
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("wrong_ticker", [True, False])
+def test_fund_share_rejects_rows_outside_instrument_request(
+    tmp_path, service, fund_share_repair_source, wrong_ticker
+):
+    dataset, day, rows, _, _, market = fund_share_repair_source
+    source_ticker = "159916.SZ" if wrong_ticker else "159915.SZ"
+    response = rows.slice(3, 1).with_columns(
+        pl.lit(source_ticker).alias("ts_code"),
+        pl.lit("20261119" if wrong_ticker else "20261120").alias("trade_date"),
+    )
+    market.fetch_fund_share = ETFTushareAdapter(
+        _client=Mock(query=Mock(return_value=response))
+    ).fetch_fund_share
+    with _pipeline(
+        tmp_path, dataset, quality_checker=_quality_checker(dataset)
+    ) as runtime:
+        coordinator, _ = _coordinator(
+            runtime, _MarketSource(), service, market_fetcher=market
+        )
+        rejected = coordinator.ingest_by_instrument(
+            dataset,
+            InstrumentIngestParams(ticker="159915", start_date=day, end_date=day),
+        )
+        assert rejected.error == "FETCH_ERROR"
+        assert "outside the requested instrument or dates" in rejected.message
+        assert not runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset)
 
 
 @pytest.mark.parametrize(("ticker", "instrument_id"), [("600247", 1), ("000760", 2)])

@@ -1311,15 +1311,18 @@ class IngestionDataWriter:
             return _to_write_result(dataset, year, df, 0)
         enriched_df = self._enrich_fk_dataframe(df, dataset, source_ticker_col)
         etfs = self._metadata_service.find_securities(asset_class="etf", is_active=None)
-        valid = pl.lit(False)
+        registered_etf = pl.lit(False)
+        valid_listing = pl.lit(False)
         if not etfs.is_empty():
             listing = etfs.select(
                 "instrument_id",
+                pl.lit(True).alias("_registered_etf"),
                 pl.col("list_date").cast(pl.Date).alias("_listed"),
                 pl.col("delist_date").cast(pl.Date).alias("_delisted"),
             )
             enriched_df = enriched_df.join(listing, on="instrument_id", how="left")
-            valid = (
+            registered_etf = pl.col("_registered_etf").fill_null(False)
+            valid_listing = (
                 (pl.col("_listed") <= pl.col("trade_date"))
                 & (
                     pl.col("_delisted").is_null()
@@ -1327,7 +1330,7 @@ class IngestionDataWriter:
                 )
             ).fill_null(False)
         source_etf = (pl.col("fund_type") == "ETF").fill_null(False)
-        in_scope = valid & (source_etf | pl.col("fund_type").is_null())
+        in_scope = valid_listing & (source_etf | pl.col("fund_type").is_null())
         share = pl.col("fd_share")
         valid_share = (share.is_finite() & (share >= 0)).fill_null(False)
         rejected = enriched_df.filter(~(in_scope & valid_share))
@@ -1336,7 +1339,10 @@ class IngestionDataWriter:
                 source_etf & pl.col("instrument_id").is_null()
             ).height
             invalid_shares = rejected.filter(in_scope).height
-            unknown_types = rejected.height - unmapped - invalid_shares
+            invalid_listings = rejected.filter(registered_etf & ~valid_listing).height
+            unknown_types = (
+                rejected.height - unmapped - invalid_listings - invalid_shares
+            )
             valid_rows = df.height - rejected.height
             observations = ", ".join(source_observation_ids()) or "none"
             tickers = rejected["source_ticker"].unique().sort().head(8).to_list()
@@ -1344,6 +1350,7 @@ class IngestionDataWriter:
                 (
                     f"valid_etf_rows={valid_rows}",
                     f"unmapped_etf_rows={unmapped}",
+                    f"invalid_listing_rows={invalid_listings}",
                     f"unknown_type_rows={unknown_types}",
                     f"invalid_share_rows={invalid_shares}",
                     f"sample={tickers}",
@@ -1355,7 +1362,7 @@ class IngestionDataWriter:
                 field="source_ticker",
                 value=tickers,
             )
-        enriched_df = enriched_df.drop("_listed", "_delisted")
+        enriched_df = enriched_df.drop("_registered_etf", "_listed", "_delisted")
         rows_written = self._market_write_service.save_fund_share(
             df=enriched_df,
             year=year,

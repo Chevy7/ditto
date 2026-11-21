@@ -254,7 +254,10 @@ def _try_fetch_data_by_instrument(
     """按标的尝试获取数据，失败时返回 IngestionResult。"""
     try:
         frame = _fetch_by_dataset(fetchers, dataset_enum, source_ticker, params)
-        if dataset_enum is Dataset.STOCK_DAILY and not frame.is_empty():
+        if (
+            dataset_enum in (Dataset.STOCK_DAILY, Dataset.FUND_SHARE)
+            and not frame.is_empty()
+        ):
             in_scope = (pl.col("source_ticker") == source_ticker) & pl.col(
                 "trade_date"
             ).cast(pl.Date).is_between(
@@ -262,8 +265,9 @@ def _try_fetch_data_by_instrument(
                 date.fromisoformat(params.end_date),
             )
             if not frame.select(in_scope.fill_null(False).all()).item():
+                name = dataset.replace("_", " ")
                 raise SourceTransformationError(
-                    "stock daily response is outside the requested instrument or dates",
+                    f"{name} response is outside the requested instrument or dates",
                     source=source_name,
                     dataset=dataset,
                 )
