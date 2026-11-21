@@ -142,7 +142,7 @@ class CloseSessionEvidence:
         directory = self.root / "publications" / day.isoformat()
         return sorted(
             (
-                ClosePublicationReceipt.model_validate_json(path.read_bytes())
+                self._read_evidence(path, ClosePublicationReceipt)
                 for path in sorted(directory.glob("*.json"))
             ),
             key=lambda item: item.checked_at,
@@ -277,6 +277,7 @@ class CloseSessionEvidence:
         days = {
             *self._evidence_days(self.root.glob("????-??-??.json")),
             *self._evidence_days((self.root / "deadlines").glob("????-??-??")),
+            *self._evidence_days((self.root / "publications").glob("????-??-??")),
             *self._evidence_days(
                 (self.root / "recovery-errors").glob("????-??-??.json")
             ),
@@ -292,6 +293,7 @@ class CloseSessionEvidence:
             receipt = self.read(day)
             diagnostic = self._read_recovery_error(day)
             cutoffs = self.read_cutoffs(day)
+            self.publications(day)
         except CloseEvidenceError as error:
             self.record_recovery_error(day, error)
             return True
@@ -332,6 +334,8 @@ class CloseSessionEvidence:
         scheduled: datetime,
         checked: datetime,
         missing: tuple[str, ...],
+        *,
+        first_verified_at: datetime | None = None,
     ) -> None:
         """Keep the first recorded observation of a scheduled checkpoint."""
         filename = f"{scheduled.date().isoformat()}-{scheduled:%H%M}.json"
@@ -349,7 +353,14 @@ class CloseSessionEvidence:
             )
             times = tuple(
                 completed
-                for completed in (report.published_at, report.etf_published_at)
+                for completed in (
+                    report.published_at,
+                    report.etf_published_at,
+                    first_verified_at,
+                    report.recovered_at
+                    if report.invalidated_at and report.invalidated_at <= scheduled
+                    else None,
+                )
                 if completed is not None
             )
             if any(completed > scheduled for completed in times):
@@ -357,6 +368,7 @@ class CloseSessionEvidence:
             elif (
                 report.published_at
                 and report.etf_published_at
+                and first_verified_at is not None
                 and ready_at <= scheduled
             ):
                 status = "ready_by_deadline"
@@ -463,7 +475,13 @@ def _check_close_deadline(
                 checked_at=report.checked_at,
                 status="skipped" if report.status == "skipped" else "waiting",
             )
-        store.record_cutoff(observed, scheduled, report.checked_at, report.missing)
+        store.record_cutoff(
+            observed,
+            scheduled,
+            report.checked_at,
+            report.missing,
+            first_verified_at=_first_joint_verification(container, store, observed),
+        )
         if close_needs_followup(observed):
             _notify(
                 container,
@@ -473,6 +491,25 @@ def _check_close_deadline(
                 report.missing or (observed.reason or "CANONICAL_PUBLICATION",),
             )
         return observed
+
+
+def _first_joint_verification(
+    container: Container, store: CloseSessionEvidence, receipt: ClosePublicationReceipt
+) -> datetime | None:
+    versions = _published_versions(receipt)
+    if len(versions) != len(_CLOSE_SCOPES):
+        return None
+    verifications = CloseReleaseVerifications.from_container(container, store.root)
+    try:
+        proofs = tuple(
+            verifications.read_first(version, scope)
+            for scope, version in versions.items()
+        )
+    except (ValueError, OSError):
+        return None
+    if any(proof.trade_date != receipt.trade_date for proof in proofs):
+        return None
+    return max(proof.verified_at for proof in proofs)
 
 
 def _run_locked_close(
@@ -757,6 +794,7 @@ def _close_recovery_outcome(
 ) -> dict[str, object]:
     try:
         store.read_cutoffs(day)
+        store.publications(day)
         store.adjustments(day)
         receipt = run()
         if receipt.reason not in {"PUBLICATION_IN_PROGRESS", "CLOSE_ALREADY_RUNNING"}:

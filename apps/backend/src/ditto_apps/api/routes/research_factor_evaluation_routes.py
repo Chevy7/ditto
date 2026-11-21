@@ -92,17 +92,20 @@ def _to_detail_dto(
     view: FactorEvaluationRunDetailView,
 ) -> FactorEvaluationRunDetailResponse:
     """Project one saved run with its summary and stored series."""
+    stats = view.ic_summary
+    summary = ICSummaryResponse(
+        mean=stats.mean if stats.mean is not None else 0.0,
+        std=stats.std if stats.std is not None else 0.0,
+        icir=stats.icir if stats.icir is not None else 0.0,
+        t_stat=stats.t_stat if stats.t_stat is not None else 0.0,
+        p_value=stats.p_value if stats.p_value is not None else 1.0,
+        win_rate=stats.win_rate if stats.win_rate is not None else 0.0,
+        valid_days=stats.valid_days,
+    )
     return FactorEvaluationRunDetailResponse(
         **_to_summary_dto(view.summary).model_dump(exclude={"unavailable_reason"}),
-        ic_summary=ICSummaryResponse(
-            mean=view.ic_summary.mean,
-            std=view.ic_summary.std,
-            icir=view.ic_summary.icir,
-            t_stat=view.ic_summary.t_stat,
-            p_value=view.ic_summary.p_value,
-            win_rate=view.ic_summary.win_rate,
-            valid_days=view.ic_summary.valid_days,
-        ),
+        ic_summary=summary,
+        ic_statistics=summary if stats.valid_days != 0 else None,
         series=FactorEvaluationSeriesResponse(
             input_identity=FactorEvaluationInputResponse.model_validate(
                 view.series.input_identity

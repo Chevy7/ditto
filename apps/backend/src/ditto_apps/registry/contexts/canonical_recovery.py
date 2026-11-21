@@ -15,7 +15,7 @@ from ditto_application.processes.ingestion.historical_members import (
 )
 from ditto_application.published_history import PublishedHistoryScope
 from ditto_data.catalog.source_observation import SourceObservationArchive
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.services.canonical_data import CanonicalDataService, PublicationManifest
 from ditto_platform.foundation.util.io import atomic_bytes_write
 
 from ditto_apps.models.close_session import CloseReleaseVerification
@@ -47,6 +47,35 @@ def inspect_canonical_recovery(data_root: Path) -> dict[str, str]:
     )
 
 
+def verify_close_recovery_bindings(
+    data_root: Path,
+    claims: set[tuple[date, str, str]],
+    proofs: list[CloseReleaseVerification],
+) -> int:
+    """Match retained claims to the registered archive inspected by the recipe."""
+    canonical = CanonicalDataService(data_root / "canonical")
+    claims = claims | {
+        (proof.trade_date, proof.scope_key, proof.data_version_id) for proof in proofs
+    }
+    manifests = canonical.recovery_manifests({identity for _, _, identity in claims})
+    for day, scope, identity in sorted(claims):
+        if _close_manifest_target(manifests[identity], scope) != day:
+            raise ValueError(
+                f"close canonical version {identity} is for a different day"
+            )
+    for proof in proofs:
+        objects = {
+            part.sha256: part.size
+            for dataset in manifests[proof.data_version_id].datasets.values()
+            for part in dataset.files
+        }
+        if objects != proof.objects:
+            raise ValueError(
+                f"close witness objects differ from manifest {proof.data_version_id}"
+            )
+    return len(manifests)
+
+
 def prune_canonical_orphans(*, apply: bool) -> dict[str, object]:
     """Use the configured data root for the explicit maintenance command."""
     container = make_app_container()
@@ -76,10 +105,23 @@ def _verify_close_release(
     canonical: CanonicalDataService, version_id: str | None, scope_key: str
 ) -> CloseReleaseVerification:
     bound = canonical.bind(version_id, scope_key=scope_key)
-    scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
+    target = _close_manifest_target(bound.manifest, scope_key)
+    objects = canonical.verify_objects(bound)
+    return CloseReleaseVerification(
+        data_version_id=bound.version_id,
+        scope_key=scope_key,
+        trade_date=target,
+        verified_at=datetime.now(UTC),
+        objects=objects,
+    )
+
+
+def _close_manifest_target(manifest: PublicationManifest, scope_key: str) -> date:
+    if manifest.inputs.scope_key != scope_key:
+        raise ValueError("canonical release belongs to a different close scope")
+    scope = PublishedHistoryScope.model_validate(manifest.inputs.context)
     if not scope.execution_start <= scope.end:
         raise ValueError("canonical release has no executed session")
-    datasets = bound.manifest.datasets
     required = {
         "calendar",
         f"{scope.asset_class}_daily",
@@ -87,19 +129,12 @@ def _verify_close_release(
         "fund_adj" if scope.asset_class == "etf" else "adj_factor",
     }
     if any(
-        name not in datasets
-        or not datasets[name].files_for_window(scope.end, scope.end)
+        name not in manifest.datasets
+        or not manifest.datasets[name].files_for_window(scope.end, scope.end)
         for name in required
     ):
         raise ValueError("canonical release does not cover its target session")
-    objects = canonical.verify_objects(bound)
-    return CloseReleaseVerification(
-        data_version_id=bound.version_id,
-        scope_key=scope_key,
-        trade_date=scope.end,
-        verified_at=datetime.now(UTC),
-        objects=objects,
-    )
+    return scope.end
 
 
 class CloseReleaseVerifications:
@@ -145,6 +180,20 @@ class CloseReleaseVerifications:
         if proof.trade_date != day:
             raise ValueError("canonical release target differs from the close receipt")
         path = self._path(version_id)
+        first_path = self._first_path(version_id)
+        if not first_path.exists():
+            try:
+                previous = self._read_proof(path, version_id, scope_key)
+            except (ValueError, OSError):
+                previous = None
+            first = (
+                previous
+                if previous
+                and previous.trade_date == day
+                and previous.objects == proof.objects
+                else proof
+            )
+            atomic_bytes_write(first.model_dump_json().encode(), first_path)
         if archive_previous:
             try:
                 content = path.read_bytes()
@@ -158,12 +207,27 @@ class CloseReleaseVerifications:
         atomic_bytes_write(proof.model_dump_json().encode(), path)
         return proof
 
+    def _first_path(self, version_id: str) -> Path:
+        return self._directory / "first" / self._path(version_id).name
+
+    def read_first(self, version_id: str, scope_key: str) -> CloseReleaseVerification:
+        """Read the first retained witness without rewriting its observation time."""
+        first = self._first_path(version_id)
+        path = first if first.exists() else self._path(version_id)
+        return self._read_proof(path, version_id, scope_key)
+
     def read(self, version_id: str, scope_key: str) -> CloseReleaseVerification:
         """Return the exact witness after checking live revocation and presence."""
+        proof = self._read_proof(self._path(version_id), version_id, scope_key)
+        self._canonical.assert_archive_present(version_id, proof.objects)
+        return proof
+
+    @staticmethod
+    def _read_proof(
+        path: Path, version_id: str, scope_key: str
+    ) -> CloseReleaseVerification:
         try:
-            proof = CloseReleaseVerification.model_validate_json(
-                self._path(version_id).read_bytes()
-            )
+            proof = CloseReleaseVerification.model_validate_json(path.read_bytes())
         except FileNotFoundError as exc:
             raise ValueError("close archive verification receipt missing") from exc
         if (
@@ -172,5 +236,4 @@ class CloseReleaseVerifications:
             or proof.verified_at > datetime.now(UTC)
         ):
             raise ValueError("close archive verification receipt identity mismatch")
-        self._canonical.assert_archive_present(version_id, proof.objects)
         return proof

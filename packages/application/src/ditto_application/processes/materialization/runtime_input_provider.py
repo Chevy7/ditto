@@ -20,7 +20,7 @@ from ditto_features.materialization.provenance import (
 from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
 
-from ditto_application.exceptions import AppProcessError
+from ditto_application.exceptions import AppProcessError, AppQueryError
 from ditto_application.processes.materialization.dependencies import (
     classify_dependencies,
     join_frames,
@@ -32,6 +32,10 @@ from ditto_application.processes.materialization.types import DerivedInput, Inpu
 from ditto_application.published_history import (
     PublishedHistoryScope,
     visible_daily_facts,
+)
+from ditto_application.published_membership import (
+    active_member_keys,
+    membership_timeline,
 )
 
 
@@ -265,26 +269,12 @@ def _previous_session_free_float(
 
 def _dated_members(frame: pl.DataFrame, scope: PublishedHistoryScope) -> pl.DataFrame:
     """Select the frozen membership on each date before cross-section operators."""
-    if not scope.membership_intervals:
-        raise AppProcessError("cross-section materialization requires dated membership")
-    intervals = pl.DataFrame(scope.membership_intervals).with_columns(
-        pl.col("effective_from").cast(pl.Date),
-        pl.col("effective_to").cast(pl.Date),
-    )
-    active = (
-        frame.select("instrument_id", "trade_date")
-        .join(intervals, on="instrument_id")
-        .filter(
-            (pl.col("trade_date") >= pl.col("effective_from"))
-            & (
-                pl.col("effective_to").is_null()
-                | (pl.col("trade_date") < pl.col("effective_to"))
-            )
+    try:
+        active = active_member_keys(membership_timeline(scope), frame).with_columns(
+            pl.lit(True).alias("__ditto_member")
         )
-        .select("instrument_id", "trade_date")
-        .unique()
-        .with_columns(pl.lit(True).alias("__ditto_member"))
-    )
+    except AppQueryError as exc:
+        raise AppProcessError(str(exc), details=exc.details) from exc
     return frame.join(
         active, on=["instrument_id", "trade_date"], how="left"
     ).with_columns(pl.col("__ditto_member").fill_null(False))

@@ -47,6 +47,7 @@ from ditto_data.catalog import (
     DataSchemaFingerprint,
     default_dataset_metadata,
 )
+from ditto_data.catalog.dataset_spec import ETF_DAILY_MARKET_CLASSIFIED_DATES
 from ditto_data.catalog.provider_payload import (
     FilesystemProviderPayloadStore,
     ProviderPayloadArtifact,
@@ -467,7 +468,15 @@ def test_instrument_completion_preserves_market_day_evidence(tmp_path, dataset):
                     checksum=checksum,
                     canonical_asset=asset,
                     request_parameters_hash=checksum,
-                    response_metadata=(("source_ticker", ticker),) if ticker else (),
+                    response_metadata=(
+                        (("source_ticker", ticker),)
+                        if ticker
+                        else (
+                            ((ETF_DAILY_MARKET_CLASSIFIED_DATES, day),)
+                            if dataset == "etf_daily"
+                            else ()
+                        )
+                    ),
                     row_count=rows,
                     payload_retained=True,
                     payload_uri=f"{checksum}.parquet",

@@ -1995,8 +1995,15 @@ def test_rolling_revision_keeps_future_knowledge_on_every_dependent_value(
 
 
 @pytest.mark.pit
+@pytest.mark.parametrize(
+    ("observed", "ranks"),
+    [
+        ("2026-01-05", [0.5, 1.0]),
+        ("2026-01-06T07:00:01Z", [1.0]),
+    ],
+)
 def test_cross_section_masks_dated_members_without_truncating_their_price_history(
-    sqlite_client, tmp_path
+    sqlite_client, tmp_path, observed, ranks
 ):
     days = [date(2026, 1, d) for d in (2, 5, 6, 7)]
     frame = pl.DataFrame(
@@ -2008,7 +2015,12 @@ def test_cross_section_masks_dated_members_without_truncating_their_price_histor
     )
     membership = [
         {"instrument_id": 1, "effective_from": "2026-01-02", "effective_to": None},
-        {"instrument_id": 2, "effective_from": "2026-01-06", "effective_to": None},
+        {
+            "instrument_id": 2,
+            "effective_from": "2026-01-06",
+            "effective_to": None,
+            "known_at": observed,
+        },
     ]
     service, reader, _canonical, _catalog, _writer, request, _frame = (
         _canonical_materializer(
@@ -2024,9 +2036,12 @@ def test_cross_section_masks_dated_members_without_truncating_their_price_histor
     assert artifact.filter(
         (pl.col("instrument_id") == 2) & (pl.col("trade_date") < date(2026, 1, 6))
     ).is_empty()
-    assert artifact.filter(pl.col("trade_date") == date(2026, 1, 6)).sort(
-        "instrument_id"
-    )["value"].to_list() == [0.5, 1.0]
+    assert (
+        artifact.filter(pl.col("trade_date") == date(2026, 1, 6))
+        .sort("instrument_id")["value"]
+        .to_list()
+        == ranks
+    )
 
 
 def test_revocation_during_write_never_certifies_success(
@@ -2255,7 +2270,12 @@ def test_group_rank_uses_each_dates_frozen_members(
     )
     membership = [
         {"instrument_id": 1, "effective_from": "2026-01-02", "effective_to": None},
-        {"instrument_id": 2, "effective_from": "2026-01-06", "effective_to": None},
+        {
+            "instrument_id": 2,
+            "effective_from": "2026-01-06",
+            "effective_to": None,
+            "known_at": "2026-01-05",
+        },
     ]
     service, reader, _canonical, _catalog, _writer, request, _frame = (
         _canonical_materializer(
@@ -2395,6 +2415,7 @@ def test_nested_cross_section_uses_complete_history_before_grouping(
             "instrument_id": iid,
             "effective_from": "2026-01-06" if iid == 2 else "2026-01-02",
             "effective_to": None,
+            "known_at": "2026-01-05" if iid == 2 else None,
         }
         for iid in (1, 2, 3)
     ]

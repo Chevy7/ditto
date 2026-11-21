@@ -216,19 +216,23 @@ def run_backtest_flow(
     with create_strategy_bundle() as bundle:
         writer = bundle.run_writer
 
+        run_svc = bundle.run_service
+        if flow_run.run_count > 1 and run_svc is not None:
+            previous = run_svc.get_run(flow_request.run_id)
+            if (
+                previous is None
+                or previous.status != RunStatus.FAILED
+                or not previous.error_message.startswith(REPORT_WRITE_FAILURE)
+                or not run_svc.retry_failed(
+                    previous.run_id, config_json=previous.config_json
+                )
+                or not run_svc.mark_running(previous.run_id)
+            ):
+                raise RuntimeError(
+                    "Backtest report retry could not claim the original run"
+                )
+
         try:
-            run_svc = bundle.run_service
-            if flow_run.run_count > 1 and run_svc is not None:
-                previous = run_svc.get_run(flow_request.run_id)
-                if (
-                    previous is not None
-                    and previous.status == RunStatus.FAILED
-                    and previous.error_message.startswith(REPORT_WRITE_FAILURE)
-                    and not run_svc.retry_failed(
-                        previous.run_id, config_json=previous.config_json
-                    )
-                ):
-                    raise RuntimeError("Backtest report retry lost its run claim")
             options = BacktestServiceOptions(
                 run_service=bundle.run_service,
                 fee_model=fee_model,

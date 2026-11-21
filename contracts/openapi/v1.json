@@ -20493,8 +20493,20 @@
             "title": "Holding Period",
             "type": "integer"
           },
+          "ic_statistics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ICSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可计算 Rank IC 汇总。无有效交易日时为空。"
+          },
           "ic_summary": {
-            "$ref": "#/components/schemas/ICSummaryResponse"
+            "$ref": "#/components/schemas/ICSummaryResponse",
+            "description": "旧版兼容统计。可计算性和展示数值使用 ic_statistics。"
           },
           "input_identity": {
             "$ref": "#/components/schemas/FactorEvaluationInputResponse"
@@ -23103,59 +23115,24 @@
         "description": "IC time-series statistical summary saved with one evaluation run.",
         "properties": {
           "icir": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Icir"
+            "title": "Icir",
+            "type": "number"
           },
           "mean": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mean"
+            "title": "Mean",
+            "type": "number"
           },
           "p_value": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "P Value"
+            "title": "P Value",
+            "type": "number"
           },
           "std": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Std"
+            "title": "Std",
+            "type": "number"
           },
           "t_stat": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "T Stat"
+            "title": "T Stat",
+            "type": "number"
           },
           "valid_days": {
             "anyOf": [
@@ -23169,15 +23146,8 @@
             "title": "Valid Days"
           },
           "win_rate": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Win Rate"
+            "title": "Win Rate",
+            "type": "number"
           }
         },
         "required": [
@@ -38433,6 +38403,18 @@
             "schema": {
               "title": "Run Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "报告缺失时拒绝读取净值",
+            "in": "query",
+            "name": "require_report",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "报告缺失时拒绝读取净值",
+              "title": "Require Report",
+              "type": "boolean"
             }
           },
           {

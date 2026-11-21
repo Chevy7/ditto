@@ -167,6 +167,7 @@ def test_apps_registry_composition_allowances_are_owned_and_reasoned() -> None:
         {
             "ditto_data.catalog",
             "ditto_data.catalog.provider_payload",
+            "ditto_data.catalog.snapshot_reader",
             "ditto_data.config.data_store",
             "ditto_data.catalog.source_snapshot",
             "ditto_data.ingestion.partition_state",

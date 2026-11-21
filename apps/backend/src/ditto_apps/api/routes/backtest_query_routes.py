@@ -781,11 +781,15 @@ async def get_replay_evidence_summary(
 async def get_nav_series(
     run_id: str,
     facade: Annotated[BacktestQueryFacade, FromComponent()],
+    require_report: Annotated[
+        bool, Query(description="报告缺失时拒绝读取净值")
+    ] = False,
 ) -> APIResponse[list[NavPointResponse]]:
     """获取回测 NAV 序列."""
-    summary = await run_blocking(facade.get_run, run_id)
-    if summary is not None and summary.report_state == "missing":
-        raise NotFoundError(f"Report not found for run: {run_id}")
+    if require_report:
+        summary = await run_blocking(facade.get_run, run_id)
+        if summary is not None and summary.report_state == "missing":
+            raise NotFoundError(f"Report not found for run: {run_id}")
     nav_series = await run_blocking(facade.get_nav_series, run_id)
     return APIResponse(
         data=[NavPointResponse.model_validate(item) for item in nav_series]

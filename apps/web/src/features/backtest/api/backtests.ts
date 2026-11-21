@@ -456,7 +456,7 @@ export async function fetchBacktestReport(runId: string): Promise<BacktestReport
 
 export async function fetchBacktestNav(runId: string): Promise<BacktestNavPoint[]> {
 	const rows = await apiClient.get("/api/v1/backtests/runs/{run_id}/nav", {
-		params: { path: { run_id: runId } },
+		params: { path: { run_id: runId }, query: { require_report: true } },
 	});
 	return rows.map((row) => ({ tradeDate: row.trade_date, nav: row.nav }));
 }

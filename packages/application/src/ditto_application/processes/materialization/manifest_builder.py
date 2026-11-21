@@ -19,6 +19,7 @@ from ditto_platform.foundation.json_types import JsonDict
 
 from ditto_application.config import now_iso
 from ditto_application.processes.materialization.types import DerivedInput
+from ditto_application.published_membership import DECISION_MEMBERSHIP_VERSION
 from ditto_application.settings import ResearchExecutionSettings
 
 __all__ = ["build_manifest_record"]
@@ -38,6 +39,7 @@ def build_manifest_record(
     implementation: ResearchExecutionSettings | None = None,
 ) -> CompatibilityManifestRecord:
     """Build a persisted manifest record for publication safety."""
+    flags = _compile_flags_dict(compile_identity.global_compile_flags)
     manifest = CompatibilityManifest(
         runtime_code_version=implementation.code_version if implementation else None,
         environment_lock_hash=implementation.environment_lock_hash
@@ -50,10 +52,12 @@ def build_manifest_record(
         polars_version=compile_identity.polars_version,
         expr_serialization_format=compile_identity.expr_serialization_format,
         operator_fingerprint=compile_identity.operator_fingerprint,
-        global_compile_flags=_compile_flags_dict(compile_identity.global_compile_flags),
+        global_compile_flags=flags,
         calendar_id=spec.calendar,
         timezone="Asia/Shanghai",
-        time_semantics_version="time-v1",
+        time_semantics_version=DECISION_MEMBERSHIP_VERSION
+        if "membership_column" in flags
+        else "time-v1",
         source_snapshot_id=inputs.source_snapshot_id,
         source_snapshot_ids=inputs.source_snapshot_ids,
         knowledge_cutoff=knowledge_cutoff,

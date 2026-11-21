@@ -775,6 +775,22 @@ class CanonicalDataService:
                     _sync_directory(path.parent)
             return names
 
+    def recovery_manifests(
+        self, version_ids: set[str]
+    ) -> dict[str, PublicationManifest]:
+        """Read exact registered manifests for an offline recovery inspection."""
+        if not version_ids:
+            return {}
+        if not (self.root / "catalog.sqlite").is_file():
+            raise ValueError(f"canonical version {min(version_ids)} is not registered")
+        with self._reader() as connection:
+            registered = {
+                row[0] for row in connection.execute("SELECT id FROM versions")
+            }
+        if missing := version_ids - registered:
+            raise ValueError(f"canonical version {min(missing)} is not registered")
+        return {identity: self._manifest(identity) for identity in sorted(version_ids)}
+
     def inspect_current(
         self,
         *,

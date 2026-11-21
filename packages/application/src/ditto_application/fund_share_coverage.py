@@ -56,7 +56,7 @@ class FundShareCoverage:
                 "etf_daily", source, receipt.request_start, receipt.request_end, None
             )
         ):
-            raise ValueError("缺少完整的市场行情回执")
+            raise ValueError("缺少原始候选已分类的完整市场行情回执")
 
         target = date.fromisoformat(day)
         quotes = self._reader.read(receipt.snapshot_id).frame.filter(

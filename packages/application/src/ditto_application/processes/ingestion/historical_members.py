@@ -59,11 +59,11 @@ def freeze_membership_intervals(
                     "instrument_id": int(str(interval["instrument_id"])),
                     "effective_from": first,
                     "effective_to": last,
-                    **(
-                        {"known_at": interval["known_at"]}
-                        if "known_at" in interval
-                        else {}
-                    ),
+                    **{
+                        key: interval[key]
+                        for key in ("known_at", "effective_to_known_at")
+                        if key in interval
+                    },
                 }
             )
     if not selected:

@@ -269,12 +269,13 @@ def test_cutoff_includes_exact_close_and_excludes_future_label_and_signal(
 
 @pytest.mark.pit
 @pytest.mark.parametrize(
-    ("start", "end", "known_at", "expected"),
+    ("start", "end", "known_at", "exit_known_at", "expected"),
     [
-        ("2026-01-02", "2026-01-05", "2026-01-02", [1, 2]),
-        ("2026-01-09", None, "2026-01-02", [1, 2]),
-        ("2026-01-05", None, "2026-01-06", [1, 2]),
-        ("2026-01-05", None, "2026-01-05T06:59:59+00:00", [1, 2, 3]),
+        ("2026-01-02", "2026-01-05", "2026-01-02", "2026-01-02", [1, 2]),
+        ("2026-01-02", "2026-01-05", "2026-01-02", "2026-01-06", [1, 2, 3]),
+        ("2026-01-09", None, "2026-01-02", None, [1, 2]),
+        ("2026-01-05", None, "2026-01-06", None, [1, 2]),
+        ("2026-01-05", None, "2026-01-05T06:59:59+00:00", None, [1, 2, 3]),
     ],
 )
 def test_evaluation_uses_members_at_aligned_decision(
@@ -282,8 +283,9 @@ def test_evaluation_uses_members_at_aligned_decision(
     start: str,
     end: str | None,
     known_at: str,
+    exit_known_at: str | None,
     expected: list[int],
-):
+) -> None:
     canonical, bound = _published(
         tmp_path,
         third_member={
@@ -291,6 +293,7 @@ def test_evaluation_uses_members_at_aligned_decision(
             "effective_from": start,
             "effective_to": end,
             "known_at": known_at,
+            "effective_to_known_at": exit_known_at,
         },
     )
     frame = pl.concat(
@@ -314,3 +317,47 @@ def test_evaluation_uses_members_at_aligned_decision(
     assert rank_ic(service.factor_frame, labels)["ic"].item() == pytest.approx(
         1.0 if len(expected) == 2 else -0.5
     )
+
+
+def test_evaluation_refuses_an_unobserved_membership_exit(tmp_path: Path) -> None:
+    canonical, bound = _published(
+        tmp_path,
+        third_member={
+            "instrument_id": 3,
+            "effective_from": "2026-01-02",
+            "effective_to": "2026-01-05",
+            "known_at": "2026-01-01",
+        },
+    )
+    with pytest.raises(AppQueryError, match="entry or exit evidence") as refused:
+        ForwardReturnService(
+            canonical=canonical, publication=bound, factor_frame=_factor()
+        )
+    assert refused.value.details["reason"] == "MEMBERSHIP_EVIDENCE_MISSING"
+
+
+@pytest.mark.pit
+def test_cross_section_cannot_cross_a_membership_change(tmp_path: Path) -> None:
+    canonical, bound = _published(
+        tmp_path,
+        third_member={
+            "instrument_id": 3,
+            "effective_from": "2026-01-05",
+            "known_at": "2026-01-02",
+        },
+    )
+    with pytest.raises(AppQueryError, match="membership changed before"):
+        ForwardReturnService(
+            canonical=canonical,
+            publication=bound,
+            factor_frame=_factor(),
+            cross_section=True,
+        )
+    outside = ForwardReturnService(
+        canonical=canonical,
+        publication=bound,
+        factor_frame=_factor(),
+        cross_section=True,
+        decision_window=(date(2026, 1, 6), None),
+    )
+    assert outside.candidate_frame.height == 2

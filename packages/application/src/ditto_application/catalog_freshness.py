@@ -22,6 +22,7 @@ from ditto_data.catalog import (
     default_dataset_metadata,
 )
 from ditto_data.catalog.dataset_spec import (
+    ETF_DAILY_MARKET_CLASSIFIED_DATES,
     ETF_TRADE_IDENTITY_REQUIRED_DATASETS,
     MARKET_ONLY_INGESTION_LOG_DATASETS,
     expects_rows_for_market_request,
@@ -242,6 +243,18 @@ def covering_snapshots(
     return tuple(covering)
 
 
+def _market_scope_qualified(snapshot: ProviderSnapshot, trade_date: str) -> bool:
+    """Require the strengthened raw-market proof for current ETF quote use."""
+    return (
+        snapshot.dataset_id != "etf_daily"
+        or snapshot.source != "tushare"
+        or trade_date
+        in dict(snapshot.response_metadata)
+        .get(ETF_DAILY_MARKET_CLASSIFIED_DATES, "")
+        .split(",")
+    )
+
+
 def completed_covering_snapshot(
     snapshots: ProviderSnapshotReader,
     lifecycle: PartitionLifecycleReader,
@@ -265,7 +278,7 @@ def completed_covering_snapshot(
         lifecycle,
     )
     return max(
-        completed,
+        (item for item in completed if _market_scope_qualified(item, trade_date)),
         key=lambda item: (observed_at(item), item.snapshot_id),
         default=None,
     )
@@ -314,7 +327,11 @@ def source_coverage_evidence(
             sla_hours=sla_hours,
         )
     snapshot = max(
-        completed_snapshots(covering, lifecycle),
+        (
+            item
+            for item in completed_snapshots(covering, lifecycle)
+            if _market_scope_qualified(item, trade_date)
+        ),
         key=lambda item: (observed_at(item), item.snapshot_id),
         default=None,
     )
@@ -560,7 +577,8 @@ class PersistedIngestionEvidenceVerifier:
         ):
             return False
         return any(
-            canonical_write_identity(snapshot) == (checksum, row_count)
+            _market_scope_qualified(snapshot, trade_date)
+            and canonical_write_identity(snapshot) == (checksum, row_count)
             for snapshot in completed_snapshots(
                 covering_snapshots(
                     self.snapshots,

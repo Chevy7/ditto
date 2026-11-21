@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 091ae61976743346ded7b3e81f9de7c1423e04701c5619d84f56f813f02ff733
+ * Schema SHA-256: c70eb0eef8d43c44a6eb9ec4f086e33b98d2dcae318a606d6264f1c0123ae377
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -12836,6 +12836,9 @@ export interface components {
             factor_version: number;
             /** Holding Period */
             holding_period: number;
+            /** @description 可计算 Rank IC 汇总。无有效交易日时为空。 */
+            ic_statistics?: components["schemas"]["ICSummaryResponse"] | null;
+            /** @description 旧版兼容统计。可计算性和展示数值使用 ic_statistics。 */
             ic_summary: components["schemas"]["ICSummaryResponse"];
             input_identity: components["schemas"]["FactorEvaluationInputResponse"];
             /** Label Definition */
@@ -14100,19 +14103,19 @@ export interface components {
          */
         ICSummaryResponse: {
             /** Icir */
-            icir: number | null;
+            icir: number;
             /** Mean */
-            mean: number | null;
+            mean: number;
             /** P Value */
-            p_value: number | null;
+            p_value: number;
             /** Std */
-            std: number | null;
+            std: number;
             /** T Stat */
-            t_stat: number | null;
+            t_stat: number;
             /** Valid Days */
             valid_days?: number | null;
             /** Win Rate */
-            win_rate: number | null;
+            win_rate: number;
         };
         /**
          * ImpactModel
@@ -22123,7 +22126,10 @@ export interface operations {
     };
     backtests_get_nav_series: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 报告缺失时拒绝读取净值 */
+                require_report?: boolean;
+            };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
                 "X-Ditto-API-Contract-Version"?: "v1";

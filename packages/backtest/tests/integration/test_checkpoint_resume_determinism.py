@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from ditto_backtest.audit.collector import ExecutionAuditCollector
@@ -15,6 +17,7 @@ from ditto_backtest.engine import EngineLoop, EngineOptions
 from ditto_backtest.result import (
     BacktestAccountStateSnapshot,
     BacktestRuntimeStateSnapshot,
+    BacktestSettlementStateSnapshot,
 )
 from ditto_backtest.simulation import BrokerageModel
 from ditto_backtest.statistics import build_report
@@ -206,6 +209,7 @@ def _loop(
     account: Account | None = None,
     order_book: OrderBook | None = None,
     runtime: BacktestRuntimeStateSnapshot | None = None,
+    settlement: BacktestSettlementStateSnapshot | None = None,
     should_stop: Callable[[], bool] | None = None,
     end_date: str = _DAYS[-1],
     execution_delay: int = 1,
@@ -223,6 +227,8 @@ def _loop(
         order_book=order_book or OrderBook(journal=InMemoryOrderEventJournal()),
         model=BrokerageModel(fill_model=_HundredShareFillModel()),
     )
+    if settlement is not None:
+        brokerage.restore_settlement_state(settlement)
     clock = SimulatedClock(initial=datetime(2026, 3, 1, 15, 0))
     return EngineLoop(
         config=config,
@@ -361,7 +367,9 @@ def test_window_end_never_advances_target_execution(execution_delay: int) -> Non
 
 
 @pytest.mark.pit
-def test_completed_window_preserves_delayed_target_across_market_closure() -> None:
+def test_completed_window_preserves_delayed_target_across_market_closure(
+    tmp_path: Path,
+) -> None:
     first = _loop(
         start_date=_DAYS[0],
         end_date=_DAYS[0],
@@ -372,15 +380,44 @@ def test_completed_window_preserves_delayed_target_across_market_closure() -> No
     assert first.fills == ()
     checkpoint = first.last_checkpoint
     assert checkpoint is not None
-    assert checkpoint.account_state is not None
-    assert checkpoint.runtime_state is not None
-    runtime = BacktestRuntimeStateSnapshot.from_json(checkpoint.runtime_state.to_json())
+    assert not checkpoint.can_resume
+    path = tmp_path / "checkpoint.json"
+    path.write_text(
+        json.dumps(
+            {
+                "completed_trade_date": checkpoint.completed_trade_date,
+                "account": [
+                    checkpoint.account_state_json,
+                    checkpoint.account_state_hash,
+                ],
+                "settlement": [
+                    checkpoint.settlement_state_json,
+                    checkpoint.settlement_state_hash,
+                ],
+                "runtime": [
+                    checkpoint.runtime_state_json,
+                    checkpoint.runtime_state_hash,
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["completed_trade_date"] == _DAYS[0]
+    account = BacktestAccountStateSnapshot.from_json(saved["account"][0])
+    settlement = BacktestSettlementStateSnapshot.from_json(saved["settlement"][0])
+    runtime = BacktestRuntimeStateSnapshot.from_json(saved["runtime"][0])
+    assert account.state_hash == saved["account"][1]
+    assert settlement.state_hash == saved["settlement"][1]
+    assert runtime.state_hash == saved["runtime"][1]
     assert runtime.delayed_signals[0].due_session == _DAYS[2]
     resumed = _loop(
         start_date=_DAYS[1],
         run_id="resumed",
         execution_delay=2,
-        account=_account_from_snapshot(checkpoint.account_state),
+        account=_account_from_snapshot(account),
+        settlement=settlement,
         order_book=_order_book_from_runtime(runtime),
         runtime=runtime,
     ).run()

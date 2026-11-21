@@ -1401,6 +1401,16 @@ def test_factory_rejects_cross_field_settlement_account_drift() -> None:
             "research_resume_checkpoint_state_incomplete",
             id="incomplete-state",
         ),
+        pytest.param(
+            "completed",
+            "research_resume_checkpoint_identity_drift",
+            id="completed-fold",
+        ),
+        pytest.param(
+            "outside",
+            "research_resume_checkpoint_boundary_drift",
+            id="outside-frozen-fold",
+        ),
     ],
 )
 def test_factory_rejects_non_exact_parent_checkpoint(
@@ -1413,6 +1423,13 @@ def test_factory_rejects_non_exact_parent_checkpoint(
         resolved = None
     elif checkpoint == "wrong-parent":
         resolved = replace(_resumable_checkpoint(parent_audit), run_id="other-run")
+    elif checkpoint in {"completed", "outside"}:
+        resolved = replace(
+            _resumable_checkpoint(parent_audit),
+            completed_trade_date=_DATES[-1],
+            completed_days=len(_DATES),
+            resume_from=None if checkpoint == "completed" else "2026-01-06",
+        )
     else:
         resolved = replace(
             _resumable_checkpoint(parent_audit),

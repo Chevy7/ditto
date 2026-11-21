@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 __all__ = [
+    "ETF_DAILY_MARKET_CLASSIFIED_DATES",
+    "ETF_DAILY_MARKET_RAW_ROWS",
     "ETF_TRADE_IDENTITY_REQUIRED_DATASETS",
     "DatasetSpec",
     "expects_rows_for_market_request",
@@ -17,6 +19,8 @@ __all__ = [
 MARKET_ONLY_INGESTION_LOG_DATASETS = frozenset(
     {"etf_daily", "fund_adj", "etf_nav", "fund_portfolio", "fund_share"}
 )
+ETF_DAILY_MARKET_CLASSIFIED_DATES = "etf_market_classified_dates"
+ETF_DAILY_MARKET_RAW_ROWS = "etf_market_raw_rows"
 ETF_TRADE_IDENTITY_REQUIRED_DATASETS = frozenset({"etf_daily", "fund_adj"})
 
 # Full-market per-trading-day snapshots with whole-history coverage: every

@@ -45,6 +45,7 @@ from ditto_application.artifact_evidence import (
     ArtifactFileLayout,
     save_participation_file,
 )
+from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.strategy_input import (
     BacktestArtifactWriteOptions,
 )
@@ -213,12 +214,12 @@ def persist_artifact(
 
     if config.artifact_dir is None and config.evidence_layout is not None:
         if Path(ctx.run_id).name != ctx.run_id or ctx.run_id in {"", ".", ".."}:
-            raise ValueError("invalid backtest report run identity")
+            raise AppProcessError("invalid backtest report run identity")
         directory = config.evidence_layout.root / "backtest-reports" / ctx.run_id
         try:
             _publish_report_directory(directory, write, ctx.run_id)
         except (OSError, pl.exceptions.PolarsError) as exc:
-            raise OSError(f"{REPORT_WRITE_FAILURE}: {exc}") from exc
+            raise AppProcessError(f"{REPORT_WRITE_FAILURE}: {exc}") from exc
     else:
         output_dir = (
             Path(config.artifact_dir) / ctx.run_id if config.artifact_dir else None
@@ -283,7 +284,7 @@ def _publish_report_directory(
             not isinstance(report, dict)
             or cast("dict[str, object]", report).get("run_id") != run_id
         ):
-            raise ValueError("backtest report identity mismatch")
+            raise AppProcessError("backtest report identity mismatch")
         for path in files.values():
             if path.suffix == ".parquet":
                 pl.read_parquet_schema(path)
@@ -298,7 +299,9 @@ def _publish_report_directory(
                 sha256_file(path) != sha256_file(existing[path.name])
                 for path in files.values()
             ):
-                raise ValueError(f"Conflicting backtest report for {run_id}") from exc
+                raise AppProcessError(
+                    f"Conflicting backtest report for {run_id}"
+                ) from exc
 
 
 def _strategy_promotion_artifact(

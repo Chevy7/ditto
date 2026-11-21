@@ -10,7 +10,10 @@ from typing import ClassVar, Literal, cast
 from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_data.catalog.dataset_spec import ETF_TRADE_IDENTITY_REQUIRED_DATASETS
+from ditto_data.catalog.dataset_spec import (
+    ETF_DAILY_MARKET_RAW_ROWS,
+    ETF_TRADE_IDENTITY_REQUIRED_DATASETS,
+)
 from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.config.dataset_checksum import dataset_sort_keys
@@ -984,6 +987,8 @@ class IngestionDataWriter:
         ],
     ) -> WriteResult:
         """写入行情 K 线数据（stock/etf/index 共用）."""
+        if bars_dataset == "etf_daily":
+            df = df.drop(ETF_DAILY_MARKET_RAW_ROWS, strict=False)
         enriched_df = self._enrich_and_filter_fk_dataframe(
             df,
             dataset,

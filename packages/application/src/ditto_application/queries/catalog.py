@@ -352,6 +352,8 @@ class CatalogQueryFacade:
         )
         if coverage_gap is not None:
             status = "stale"
+        elif dataset_id == "etf_daily" and source == "tushare" and status == "stale":
+            coverage_gap = "ETF 行情市场回执的原始候选分类待验。"
         elif (
             dataset_id == "fund_share"
             and self._fund_share_gap is not None

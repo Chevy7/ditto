@@ -29,21 +29,26 @@ from ditto_platform.services.notification.config import NotificationSettings
 def close_verified_archive(monkeypatch):
     """Adapt the job's proof store to the unit fixtures' archive behavior."""
 
+    first = {}
+
     def record(version, scope, day, **_):
         _, target = close_session.latest_close_release(version, scope_key=scope)
         if target != day:
             raise ValueError("wrong target day")
-        return CloseReleaseVerification(
+        proof = CloseReleaseVerification(
             data_version_id=version,
             scope_key=scope,
             trade_date=day,
             verified_at=datetime.now(UTC),
             objects={"b" * 64: 1},
         )
+        first.setdefault((version, scope), proof)
+        return proof
 
     archive = Mock()
     archive.read.side_effect = ValueError("fixture has no pre-existing proof")
     archive.record.side_effect = record
+    archive.read_first.side_effect = lambda *args: first[args]
     monkeypatch.setattr(
         close_session.CloseReleaseVerifications, "from_container", lambda *_: archive
     )

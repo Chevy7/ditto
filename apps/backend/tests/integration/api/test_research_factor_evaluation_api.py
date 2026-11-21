@@ -486,7 +486,7 @@ def test_saved_constant_cross_section_records_unavailable_ic_and_group_counts(
         result["sample"]["candidate_count"] == result["sample"]["labeled_count"] == 12
     )
     assert result["ic_summary"]["valid_days"] == 0
-    assert result["ic_summary"]["mean"] is result["ic_summary"]["p_value"] is None
+    assert result["ic_statistics"] is None
     assert result["series"]["ic"] == [None, None]
     groups = result["series"]["gross_forward_returns"]["quantiles"]
     assert [sum(group["sample_counts"][i] for group in groups) for i in range(2)] == [

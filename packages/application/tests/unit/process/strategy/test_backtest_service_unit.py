@@ -2424,7 +2424,7 @@ def test_report_publication_survives_interruption_and_retry(
         raise OSError("interrupted report write")
 
     monkeypatch.setattr(strategy_input, "atomic_bytes_write", fail_write)
-    with pytest.raises(OSError, match="interrupted report write"):
+    with pytest.raises(AppProcessError, match="interrupted report write"):
         service.run()
     artifact_service.save_artifact.assert_not_called()
     durable = tmp_path / "strategy-artifacts" / "backtest-reports"

@@ -245,15 +245,16 @@ export function toFactorEvaluationRunDetail(value: RunDetailDTO): FactorEvaluati
 	if (Boolean(gross) !== Boolean(summary.sample) || (gross && gross.label_end_dates.length !== series.dates.length)) {
 		throw new Error("评价序列标签证据无效");
 	}
+	const statistics = value.ic_statistics === undefined ? value.ic_summary : value.ic_statistics;
 	return {
 		...summary,
 		icSummary: {
-			mean: value.ic_summary.mean,
-			std: value.ic_summary.std,
-			icir: value.ic_summary.icir,
-			tStat: value.ic_summary.t_stat,
-			pValue: value.ic_summary.p_value,
-			winRate: value.ic_summary.win_rate,
+			mean: statistics?.mean ?? null,
+			std: statistics?.std ?? null,
+			icir: statistics?.icir ?? null,
+			tStat: statistics?.t_stat ?? null,
+			pValue: statistics?.p_value ?? null,
+			winRate: statistics?.win_rate ?? null,
 			validDays: value.ic_summary.valid_days ?? null,
 		},
 		series: {

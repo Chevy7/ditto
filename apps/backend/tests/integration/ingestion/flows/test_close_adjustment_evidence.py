@@ -867,3 +867,42 @@ def _repair_verified_etf(
     assert orjson.loads(first_proof.read_bytes())[
         "verified_at"
     ] == _NOW.isoformat().replace("+00:00", "Z")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("timely", [True, False])
+def test_close_deadline_uses_first_qualifying_witness(
+    tmp_path, time_machine, close_publications, timely
+):
+    canonical, stock, etf = close_publications
+    deadline = _NOW + timedelta(minutes=35)
+    committed = deadline - timedelta(seconds=1)
+    checked = deadline + timedelta(seconds=1)
+    store = CloseSessionEvidence(tmp_path)
+    store.write(
+        ClosePublicationReceipt(
+            trade_date=_DAY,
+            checked_at=committed,
+            status="published",
+            data_version_id=stock,
+            etf_data_version_id=etf,
+            published_at=committed,
+            etf_published_at=committed,
+            factor_status="not_configured",
+        )
+    )
+    proofs = canonical_recovery.CloseReleaseVerifications(canonical, store.root)
+    if timely:
+        time_machine.move_to(committed, tick=False)
+        proofs.record(stock, FULL_A_SHARE_HISTORY, _DAY)
+        proofs.record(etf, CLOSE_ETF_HISTORY, _DAY)
+    time_machine.move_to(checked, tick=False)
+    close_session.run_close_session(_DAY, scheduled_cutoff=deadline)
+    (checkpoint,) = store.read_cutoffs(_DAY)
+    assert checkpoint.status == (
+        "ready_by_deadline" if timely else "published_after_deadline"
+    )
+    latest = proofs.read(etf, CLOSE_ETF_HISTORY)
+    assert latest.verified_at == checked
+    earliest = proofs.read_first(etf, CLOSE_ETF_HISTORY)
+    assert earliest.verified_at == (committed if timely else checked)

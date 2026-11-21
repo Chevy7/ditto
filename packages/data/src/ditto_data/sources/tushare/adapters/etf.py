@@ -7,6 +7,7 @@ from datetime import date, timedelta
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
 
+from ditto_data.catalog.dataset_spec import ETF_DAILY_MARKET_RAW_ROWS
 from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import SourceFetchError
@@ -243,8 +244,13 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 dataset="etf_daily",
             )
 
-        response = self._filter_non_etf_rows(response, trade_date=trade_date)
-        return TushareDataTransformer.transform_daily_ohlcv(response, "etf_daily")
+        raw_rows = response.height
+        classified = self._filter_non_etf_rows(response, trade_date=trade_date)
+        return TushareDataTransformer.transform_daily_ohlcv(
+            classified, "etf_daily"
+        ).with_columns(
+            pl.lit(raw_rows, dtype=pl.UInt32).alias(ETF_DAILY_MARKET_RAW_ROWS)
+        )
 
     def _filter_non_etf_rows(
         self, response: pl.DataFrame, *, trade_date: str | None = None

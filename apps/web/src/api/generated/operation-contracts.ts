@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 091ae61976743346ded7b3e81f9de7c1423e04701c5619d84f56f813f02ff733
+ * Schema SHA-256: c70eb0eef8d43c44a6eb9ec4f086e33b98d2dcae318a606d6264f1c0123ae377
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -2292,6 +2292,7 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["run_id"],
+      "query": ["require_report"],
     },
   },
   "get /api/v1/backtests/runs/{run_id}/participation": {

@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from typing import Literal
 from unittest.mock import Mock
 
 import orjson
@@ -889,12 +890,77 @@ def test_recovery_requires_the_end_notice_from_a_physical_issuer_row(tmp_path, d
         backup_workstation_state(data_root=source, backup_dir=tmp_path / "backup")
 
 
+def _publish_close_recovery_fixture(data_root, day, observed_at):
+    from ditto_application.published_history import PublishedHistoryScope
+    from ditto_data.services.canonical_data import (
+        CanonicalDataService,
+        CanonicalDataset,
+        PublicationInputs,
+    )
+
+    canonical = CanonicalDataService(data_root / "canonical")
+    versions = {}
+    scopes: tuple[tuple[str, Literal["stock", "etf"], str], ...] = (
+        ("csi_a_share", "stock", "adj_factor"),
+        ("csi_etf_broad", "etf", "fund_adj"),
+    )
+    for instrument, (scope_key, asset, adjustment) in enumerate(scopes, start=1):
+        scope = PublishedHistoryScope(
+            asset_class=asset,
+            source="tushare",
+            start=day,
+            end=day,
+            execution_start=day,
+            ticker_ids={},
+            benchmark_ids={},
+            members=(),
+            sample_pool={},
+            roster=[],
+            membership_intervals=[],
+            sources=[],
+            status_coverage={},
+            cash_dividends=(),
+            share_conversions=(),
+        )
+        data = CanonicalDataset(
+            pl.DataFrame(
+                {
+                    "trade_date": [day],
+                    "instrument_id": [instrument],
+                    "knowledge_date": [day],
+                    "source_snapshot_id": ["fixture"],
+                }
+            ),
+            "trade_date",
+            ("instrument_id", "trade_date"),
+        )
+        versions[scope_key] = canonical.publish(
+            dict.fromkeys(
+                ("calendar", f"{asset}_daily", f"{asset}_execution", adjustment), data
+            ),
+            PublicationInputs(
+                source_observations=("fixture",),
+                source_cutoff=observed_at,
+                mapping_hash="a" * 64,
+                rules_hash="b" * 64,
+                code_hash="c" * 64,
+                environment_hash="d" * 64,
+                limitations=(),
+                scope_key=scope_key,
+                context=scope.model_dump(mode="json"),
+            ),
+        )
+    return canonical, versions
+
+
 def _close_evidence_fixture(data_root, day, at):
     root = data_root / "operations" / "close-session"
     store = close_session.CloseSessionEvidence(root)
     cutoff = at.replace(minute=45)
     late = cutoff + timedelta(hours=2)
     old_day = day - timedelta(days=1)
+    canonical, versions = _publish_close_recovery_fixture(data_root, old_day, late)
+    stock, etf = versions["csi_a_share"], versions["csi_etf_broad"]
     first = ClosePublicationReceipt(
         trade_date=old_day,
         checked_at=at,
@@ -908,8 +974,8 @@ def _close_evidence_fixture(data_root, day, at):
             "checked_at": late,
             "published_at": late,
             "etf_published_at": late,
-            "data_version_id": "a" * 64,
-            "etf_data_version_id": "b" * 64,
+            "data_version_id": stock,
+            "etf_data_version_id": etf,
         }
     )
     blocked = published.model_copy(
@@ -925,7 +991,11 @@ def _close_evidence_fixture(data_root, day, at):
         published.model_copy(update={"recovered_at": late + timedelta(minutes=10)})
     )
     store.record_cutoff(
-        published, late + timedelta(hours=2), late + timedelta(hours=2), ()
+        published,
+        late + timedelta(hours=2),
+        late + timedelta(hours=2),
+        (),
+        first_verified_at=late,
     )
     store.write(first.model_copy(update={"trade_date": day}))
     bad = old_day - timedelta(days=1)
@@ -943,13 +1013,13 @@ def _close_evidence_fixture(data_root, day, at):
     )
     witnesses = root / "verified-publications"
     witnesses.mkdir()
-    (witnesses / ("a" * 64 + ".json")).write_text(
+    (witnesses / f"{stock}.json").write_text(
         CloseReleaseVerification(
-            data_version_id="a" * 64,
+            data_version_id=stock,
             scope_key="csi_a_share",
             trade_date=old_day,
             verified_at=late,
-            objects={"b" * 64: 1},
+            objects=canonical.verify_objects(canonical.bind(stock)),
         ).model_dump_json()
     )
     payload = BytesIO()
@@ -1077,7 +1147,14 @@ def test_close_evidence_and_recovery_queue_survive_restore(
     before = inspect_payload_tree(root)
     assert before.file_count == entry["file_count"] == 10
     restore_workstation_state(backup_dir=backup, data_root=restored)
-    assert verify_workstation_state(data_root=restored)["passed"]
+    verified = verify_workstation_state(data_root=restored)
+    assert verified["passed"]
+    reference = next(
+        row for row in verified["results"] if row["check"] == "retained_references"
+    )
+    assert reference["status"] == "WARN"
+    assert reference["canonical_versions"] == 2
+    assert reference["unreadable_receipts"] == [f"{bad}.json"]
     recovered = restored / "operations/close-session"
     assert inspect_payload_tree(recovered).root_sha256 == before.root_sha256
     reader = close_session.CloseSessionEvidence(recovered)
@@ -1142,3 +1219,40 @@ def test_legacy_backup_declares_missing_close_evidence(tmp_path):
         item["path"] == row["path"] and item["status"] == "WARN"
         for item in verify["results"]
     )
+
+
+def test_backup_refuses_close_claim_with_unregistered_canonical_archive(tmp_path):
+    source = tmp_path / "state"
+    store = close_session.CloseSessionEvidence(source / "operations/close-session")
+    day = date(2026, 11, 19)
+    at = datetime(2026, 11, 19, 14, 10, tzinfo=UTC)
+    store.archive_publication(
+        ClosePublicationReceipt(
+            trade_date=day,
+            status="published",
+            checked_at=at,
+            published_at=at,
+            data_version_id="a" * 64,
+        )
+    )
+    with pytest.raises(RecipeError, match=r"canonical version .*not registered"):
+        backup_workstation_state(data_root=source, backup_dir=tmp_path / "backup")
+    (archived,) = (store.root / "publications" / day.isoformat()).glob("*.json")
+    archived.write_bytes(b'{"trade_date":')
+    backup = tmp_path / "backup"
+    restored = tmp_path / "restored"
+    backup_workstation_state(data_root=source, backup_dir=backup)
+    restore_workstation_state(backup_dir=backup, data_root=restored)
+    missing = archived.relative_to(store.root).as_posix()
+    report = verify_workstation_state(data_root=restored)
+    assert report["passed"]
+    assert any(
+        row["status"] == "WARN" and row.get("unreadable_receipts") == [missing]
+        for row in report["results"]
+    )
+    recovered = close_session.CloseSessionEvidence(
+        restored / "operations/close-session"
+    )
+    assert recovered.open_days(day) == (day,)
+    diagnostic = recovered.root / "recovery-errors" / f"{day}.json"
+    assert missing in orjson.loads(diagnostic.read_bytes())["reason"]

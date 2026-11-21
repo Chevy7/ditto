@@ -25,6 +25,7 @@ from ditto_features.evaluation.series import (
 from ditto_features.services import DerivedArtifactReader
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.published_membership import DECISION_MEMBERSHIP_VERSION
 from ditto_application.queries.forward_return_service import ForwardReturnService
 
 __all__ = ["EvaluationOptions", "FactorEvaluationFacade"]
@@ -301,11 +302,31 @@ class FactorEvaluationFacade:
                 manifest_hash,
                 bound.manifest.inputs.limitations,
             )
+            flags = published.manifest.get("global_compile_flags")
+            cross_section = isinstance(flags, dict) and "membership_column" in flags
+            if (
+                cross_section
+                and published.manifest.get("time_semantics_version")
+                != DECISION_MEMBERSHIP_VERSION
+            ):
+                raise AppQueryError(
+                    "cross-sectional factor requires rebuilt membership evidence",
+                    details={"reason": "MEMBERSHIP_EVIDENCE_MISSING"},
+                )
             forward_returns = ForwardReturnService(
                 canonical=self._canonical,
                 publication=bound,
                 factor_frame=published.frame,
                 saved_diagnostics=saved_diagnostics,
+                cross_section=cross_section,
+                decision_window=(
+                    date.fromisoformat(options.start)
+                    if options.start is not None
+                    else None,
+                    date.fromisoformat(options.end)
+                    if options.end is not None
+                    else None,
+                ),
             )
             factor_df = (
                 forward_returns.candidate_frame

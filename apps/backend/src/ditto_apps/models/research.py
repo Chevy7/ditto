@@ -672,12 +672,12 @@ class ICSummaryResponse(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    mean: float | None
-    std: float | None
-    icir: float | None
-    t_stat: float | None
-    p_value: float | None
-    win_rate: float | None
+    mean: float
+    std: float
+    icir: float
+    t_stat: float
+    p_value: float
+    win_rate: float
     valid_days: int | None = None
 
 
@@ -732,7 +732,12 @@ class FactorEvaluationRunDetailResponse(BaseModel):
     n_dates: int
     created_at: datetime
     sample: FactorEvaluationSampleResponse | None = None
-    ic_summary: ICSummaryResponse
+    ic_summary: ICSummaryResponse = Field(
+        description="旧版兼容统计。可计算性和展示数值使用 ic_statistics。"
+    )
+    ic_statistics: ICSummaryResponse | None = Field(
+        default=None, description="可计算 Rank IC 汇总。无有效交易日时为空。"
+    )
     series: FactorEvaluationSeriesResponse
 
 

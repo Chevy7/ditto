@@ -23,11 +23,16 @@ import argparse
 import re
 import sqlite3
 import sys
+from datetime import date
 from hashlib import file_digest
 from pathlib import Path
 from typing import Any
 
 import orjson
+from ditto_application.processes.ingestion.advance_history import CLOSE_ETF_HISTORY
+from ditto_application.processes.ingestion.historical_members import (
+    FULL_A_SHARE_HISTORY,
+)
 from ditto_platform.foundation.storage.payload_backup import (
     PayloadBackupError,
     backup_payload_tree,
@@ -41,10 +46,16 @@ from ditto_platform.foundation.storage.sqlite_backup import (
     restore_database,
 )
 
-from ditto_apps.models.close_session import CloseAdjustmentReceipt
+from ditto_apps.models.close_session import (
+    CloseAdjustmentReceipt,
+    CloseDeadlineReceipt,
+    ClosePublicationReceipt,
+    CloseReleaseVerification,
+)
 from ditto_apps.registry.contexts.canonical_recovery import (
     canonical_backup_window,
     inspect_canonical_recovery,
+    verify_close_recovery_bindings,
 )
 from ditto_apps.registry.contexts.ingestion import CLOSE_SESSION_EVIDENCE_PATH
 from ditto_apps.registry.fuyao_dump import RETAINED_ADJUSTMENTS_PATH
@@ -204,25 +215,65 @@ def _validate_canonical(data_root: Path) -> dict[str, str]:
         ) from error
 
 
-def _validate_close_references(data_root: Path) -> int:
-    """Verify that each usable close adjustment observation retains its raw input."""
-    directory = data_root / CLOSE_SESSION_EVIDENCE_PATH / "adjustments"
+def _validate_close_references(data_root: Path) -> dict[str, Any]:
+    """Verify usable publication and adjustment evidence across the close archive."""
+    root = data_root / CLOSE_SESSION_EVIDENCE_PATH
+    claims: set[tuple[date, str, str]] = set()
+    proofs: list[CloseReleaseVerification] = []
     digests: set[str] = set()
-    for path in directory.glob("*/*.json"):
-        try:
-            receipt = CloseAdjustmentReceipt.model_validate_json(path.read_bytes())
-        except ValueError:
-            # Recovery preserves malformed receipts for the per-day diagnosis.
-            continue
-        except OSError as exc:
-            raise RecipeError(
-                f"unable to read close adjustment receipt: {path}"
-            ) from exc
-        if (
-            receipt.fuyao_sha256 is not None
-            and receipt.status != "secondary_unavailable"
-        ):
-            digests.add(receipt.fuyao_sha256)
+    unreadable: list[str] = []
+    for pattern, model in (
+        ("????-??-??.json", ClosePublicationReceipt),
+        ("publications/*/*.json", ClosePublicationReceipt),
+        ("deadlines/*/*.json", CloseDeadlineReceipt),
+        ("adjustments/*/*.json", CloseAdjustmentReceipt),
+        ("verified-publications/**/*.json", CloseReleaseVerification),
+    ):
+        for path in sorted(root.glob(pattern)):
+            try:
+                receipt = model.model_validate_json(path.read_bytes())
+            except ValueError:
+                # Keep the raw receipt, but do not claim its business state recovered.
+                unreadable.append(path.relative_to(root).as_posix())
+                continue
+            except OSError as exc:
+                raise RecipeError(f"unable to read close receipt: {path}") from exc
+            if isinstance(receipt, CloseDeadlineReceipt):
+                receipt = receipt.publication
+            if isinstance(receipt, ClosePublicationReceipt):
+                claims.update(_qualified_close_claims(receipt))
+            elif isinstance(receipt, CloseReleaseVerification):
+                proofs.append(receipt)
+            elif receipt.fuyao_sha256 and receipt.status != "secondary_unavailable":
+                digests.add(receipt.fuyao_sha256)
+    try:
+        versions = verify_close_recovery_bindings(data_root, claims, proofs)
+    except (ValueError, OSError, sqlite3.Error) as error:
+        raise RecipeError(f"close recovery binding insufficient: {error}") from error
+    _validate_fuyao_originals(data_root, digests)
+    return {
+        "canonical_versions": versions,
+        "fuyao_originals": len(digests),
+        "unreadable_receipts": unreadable,
+    }
+
+
+def _qualified_close_claims(
+    receipt: ClosePublicationReceipt,
+) -> set[tuple[date, str, str]]:
+    if receipt.status != "published" and not receipt.scope_issues:
+        return set()
+    return {
+        (receipt.trade_date, scope, version)
+        for scope, version in (
+            (FULL_A_SHARE_HISTORY, receipt.data_version_id),
+            (CLOSE_ETF_HISTORY, receipt.etf_data_version_id),
+        )
+        if version is not None and scope not in (receipt.scope_issues or {})
+    }
+
+
+def _validate_fuyao_originals(data_root: Path, digests: set[str]) -> None:
     for digest in sorted(digests):
         if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
             raise RecipeError(f"invalid close Fuyao reference: {digest}")
@@ -236,7 +287,6 @@ def _validate_close_references(data_root: Path) -> int:
             ) from exc
         if checksum != digest:
             raise RecipeError(f"close Fuyao original checksum mismatch: {relative}")
-    return len(digests)
 
 
 def _backup_stopped_state(
@@ -320,7 +370,7 @@ def restore_workstation_state(
     entries = _recovery_entries(manifest)
     _preflight(backup_dir, entries)
     _validate_canonical(backup_dir)
-    _validate_close_references(backup_dir)
+    close_evidence = _validate_close_references(backup_dir)
     if data_root.exists() and any(data_root.iterdir()):
         raise RecipeError(
             f"restore target must be empty: {data_root} "
@@ -348,7 +398,7 @@ def restore_workstation_state(
             raise RecipeError(f"unknown manifest entry kind: {entry.get('kind')!r}")
     data_root.mkdir(parents=True, exist_ok=True)
     (data_root / "restore-manifest.json").write_bytes(orjson.dumps(manifest))
-    return {"restored": restored}
+    return {"restored": restored, "close_evidence": close_evidence}
 
 
 def _restore_database_entry(
@@ -648,10 +698,14 @@ def verify_workstation_state(
 def _close_reference_verification(data_root: Path) -> dict[str, Any]:
     result = {"path": CLOSE_SESSION_EVIDENCE_PATH, "check": "retained_references"}
     try:
-        count = _validate_close_references(data_root)
+        coverage = _validate_close_references(data_root)
     except RecipeError as error:
         return {**result, "status": "FAIL", "error": str(error)}
-    return {**result, "status": "PASS" if count else "WARN", "references": count}
+    complete = bool(
+        (coverage["canonical_versions"] or coverage["fuyao_originals"])
+        and not coverage["unreadable_receipts"]
+    )
+    return {**result, "status": "PASS" if complete else "WARN", **coverage}
 
 
 def _canonical_verification(data_root: Path) -> dict[str, Any]:

@@ -14,6 +14,10 @@ from ditto_data.catalog import (
     DataSchemaFingerprint,
     default_dataset_metadata,
 )
+from ditto_data.catalog.dataset_spec import (
+    ETF_DAILY_MARKET_CLASSIFIED_DATES,
+    ETF_DAILY_MARKET_RAW_ROWS,
+)
 from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     schema_fingerprint,
@@ -135,6 +139,31 @@ def build_data_catalog_entry(
     )
 
 
+def _etf_market_classification(ctx: CatalogWriteContext) -> tuple[tuple[str, str], ...]:
+    if (
+        ctx.dataset != "etf_daily"
+        or ctx.source_name != "tushare"
+        or ctx.source_ticker is not None
+        or ctx.df.is_empty()
+        or ctx.df.schema.get(ETF_DAILY_MARKET_RAW_ROWS) != pl.UInt32
+    ):
+        return ()
+    raw = pl.col(ETF_DAILY_MARKET_RAW_ROWS)
+    days = ctx.df.group_by("trade_date").agg(
+        (
+            (raw.null_count() == 0) & (raw.n_unique() == 1) & (raw.min() >= pl.len())
+        ).alias("classified")
+    )
+    if not days["classified"].all() or days["trade_date"].null_count():
+        return ()
+    return (
+        (
+            ETF_DAILY_MARKET_CLASSIFIED_DATES,
+            ",".join(days["trade_date"].cast(pl.String).sort()),
+        ),
+    )
+
+
 def build_evidence_commit_request(
     ctx: CatalogWriteContext,
 ) -> EvidenceCommitRequest:
@@ -181,6 +210,7 @@ def build_evidence_commit_request(
                                 else "verified_empty_provider_observation"
                             ),
                         ),
+                        *_etf_market_classification(ctx),
                         # 数据集级 canonical asset 不再携带标的维度;按标的写入
                         # 仍把标的事实留在响应元数据里,行级 lineage 据此区分
                         # 标的专属窗口与全市场窗口。

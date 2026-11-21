@@ -87,6 +87,7 @@ def _assert_revocation_visible(client, canonical, version_id, artifacts, saved):
 
 
 def _assert_source_evidence(saved):
+    assert "participation" not in saved
     assert len(saved["sources"]) == 1
     assert {
         key: saved["sources"][0][key] for key in _PROVIDER_RECEIPT
@@ -96,6 +97,31 @@ def _assert_source_evidence(saved):
         key: saved["issuer_notices"][0][key] for key in _ISSUER_NOTICE
     } == _ISSUER_NOTICE
     assert "rows" not in saved["issuer_notices"][0]
+
+
+def _assert_completed_missing_report(
+    client: TestClient, runs: StrategyRunLifecycleStore
+) -> None:
+    run_id = "77ce20b4"
+    runs.create_run(
+        run_id,
+        "seed_stock_selection_rotation",
+        strategy_version="1",
+        config_json='{"start_date":"2014-01-02","end_date":"2026-10-16"}',
+    )
+    runs.mark_running(run_id)
+    runs.mark_completed(run_id)
+    run_url = f"/api/v1/backtests/runs/{run_id}"
+    detail = client.get(run_url).json()["data"]
+    assert detail["frequency_issue"] == "monthly"
+    assert detail["report_state"] == "missing"
+    listing = client.get("/api/v1/backtests/runs").json()["data"]
+    assert any(item == detail for item in listing)
+    legacy = client.get(f"{run_url}/nav")
+    assert legacy.status_code == 200
+    assert legacy.json()["data"] == []
+    updated = client.get(f"{run_url}/nav", params={"require_report": "true"})
+    assert updated.status_code == 404
 
 
 def test_saved_request_summary_and_verified_pages(tmp_path):
@@ -193,10 +219,10 @@ def test_saved_request_summary_and_verified_pages(tmp_path):
     setup_dishka(container, app)
     try:
         with TestClient(app, raise_server_exceptions=False) as client:
+            _assert_completed_missing_report(client, runs)
             summary_response = client.get("/api/v1/backtests/runs/bounded/request")
             assert summary_response.status_code == 200, summary_response.text
             saved = summary_response.json()["data"]
-            assert "participation" not in saved
             assert saved["participation_summary"]["rows"] == 203
             assert len(summary_response.content) < 2000
             _assert_source_evidence(saved)
