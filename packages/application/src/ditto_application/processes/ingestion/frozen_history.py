@@ -1451,20 +1451,29 @@ class FrozenHistoryProvider:
             f"{request.asset_class}_daily",
             replace(query, columns=("instrument_id", "trade_date", "knowledge_date")),
         )
-        execution = service.read(
-            bound,
-            f"{request.asset_class}_execution",
-            replace(
-                query, columns=("instrument_id", "trade_date", "volume", "is_suspended")
-            ),
+        execution_query = replace(
+            query, columns=("instrument_id", "trade_date", "volume", "is_suspended")
         )
+        execution = service.read(
+            bound, f"{request.asset_class}_execution", execution_query
+        )
+        datasets = self._published_datasets(request)
+        if "factor_precision_differences" in datasets:
+            execution = pl.concat(
+                [
+                    execution,
+                    service.read(
+                        bound, "factor_precision_differences", execution_query
+                    ),
+                ]
+            )
         halts = (
             service.read(bound, "issuer_suspensions", query).select(
                 "instrument_id",
                 pl.col("trade_date").cast(pl.String),
                 pl.col("knowledge_date").alias("halt_known_on"),
             )
-            if "issuer_suspensions" in self._published_datasets(request)
+            if "issuer_suspensions" in datasets
             else None
         )
         roster: list[dict[str, object]] = [
@@ -1499,11 +1508,21 @@ class FrozenHistoryProvider:
             if request.rank_available
             else pl.col("status") == "eligible"
         )
-        actual = actual.join(
-            execution.select("instrument_id", pl.col("trade_date").cast(pl.String)),
-            on=["trade_date", "instrument_id"],
-            how="semi",
-        )
+        keys = execution.select("instrument_id", pl.col("trade_date").cast(pl.String))
+        if request.rank_available and "execution_gaps" in self._published_datasets(
+            request
+        ):
+            gaps = service.read(bound, "execution_gaps", query).filter(
+                pl.col("execution_gap") != "unverified_price_limit"
+            )
+            # Realized execution gaps remain eligible for the earlier factor decision.
+            keys = pl.concat(
+                [
+                    keys,
+                    gaps.select("instrument_id", pl.col("trade_date").cast(pl.String)),
+                ]
+            )
+        actual = actual.join(keys, on=["trade_date", "instrument_id"], how="semi")
         return {
             day: set(securities)
             for day, securities in actual.group_by("trade_date")

@@ -209,6 +209,7 @@ class PublishCloseHistory:
             versions = {FULL_A_SHARE_HISTORY: stock, CLOSE_ETF_HISTORY: etf}
             for scope_key, version_id in versions.items():
                 bound = self._canonical.bind(version_id, scope_key=scope_key)
+                self._canonical.verify_objects(bound)
                 scope = PublishedHistoryScope.model_validate(
                     bound.manifest.inputs.context
                 )

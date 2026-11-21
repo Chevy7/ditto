@@ -921,6 +921,7 @@ def _assert_publication_preflight(builder, canonical, metadata, strategy, versio
         "visible_financials",
         "unusable_financials",
         "ineligible_financials",
+        "gap_financials",
     ],
 )
 def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
@@ -1058,6 +1059,8 @@ def _preflight_publication_fixture(canonical, bound, defect):
             frame = frame.drop(defect)
         if name == "calendar":
             frame = _preflight_calendar_fixture(frame, defect)
+        if defect == "gap_financials" and name == "stock_execution":
+            frame = frame.filter(pl.col("trade_date") != date(2014, 10, 15))
         if defect == "ineligible_financials" and name == "stock_daily":
             frame = frame.with_columns(
                 pl.lit(date(2014, 10, 14)).alias("knowledge_date")
@@ -1095,6 +1098,22 @@ def _preflight_publication_fixture(canonical, bound, defect):
                 ("instrument_id", "report_date", "knowledge_date"),
                 "publication",
             )
+    if defect == "gap_financials":
+        changed["execution_gaps"] = CanonicalDataset(
+            pl.DataFrame(
+                {
+                    "instrument_id": [1000001],
+                    "trade_date": [date(2014, 10, 15)],
+                    "execution_gap": ["missing_quote"],
+                    "source_snapshot_id": [
+                        bound.manifest.inputs.source_observations[0]
+                    ],
+                }
+            ),
+            "trade_date",
+            ("instrument_id", "trade_date"),
+            "execution",
+        )
     return changed
 
 

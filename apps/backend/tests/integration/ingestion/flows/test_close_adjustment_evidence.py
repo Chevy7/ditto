@@ -626,6 +626,9 @@ def test_close_rechecks_both_durable_releases_at_reentry_and_cutoff(
         )
         assert part.start.year == 2025
         (canonical.root / "objects" / f"{part.sha256}.parquet").write_bytes(b"damaged")
+        with pytest.raises(ValueError, match="canonical file integrity"):
+            publisher.run(_DAY.isoformat(), Mock(), on_publish=times)
+        times.assert_called_once_with({})
     time_machine.move_to(_NOW + timedelta(hours=1), tick=False)
     blocked = close_session.run_close_session(_DAY)
     assert blocked.status == "blocked"
