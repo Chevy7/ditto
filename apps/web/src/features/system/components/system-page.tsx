@@ -15,11 +15,12 @@ function today(): string {
 	return new Date().toISOString().slice(0, 10);
 }
 
-function formatTimestamp(value: string): string {
+function formatTimestamp(value: string, timeZone?: string): string {
 	const date = new Date(value);
 	return Number.isNaN(date.getTime())
 		? value
 		: new Intl.DateTimeFormat("zh-CN", {
+				...(timeZone ? { timeZone, second: "2-digit" as const } : {}),
 				month: "2-digit",
 				day: "2-digit",
 				hour: "2-digit",
@@ -130,6 +131,23 @@ function SourceHealthCard({
 								</div>
 							))}
 						</div>
+						{data?.fundShare && (
+							<section aria-label="ETF 市场份额" className="mt-3 space-y-1 text-xs">
+								<p>
+									ETF 市场份额 · {data.fundShare.freshness === "fresh" ? "已完成" : "待核验"}
+									{data.fundShare.rows != null && ` · 市场回执 ${data.fundShare.rows.toLocaleString()} 行`}
+								</p>
+								{data.fundShare.completedAt && (
+									<p>
+										完成于{" "}
+										<time dateTime={data.fundShare.completedAt}>
+											{formatTimestamp(data.fundShare.completedAt, "Asia/Shanghai")}
+										</time>
+									</p>
+								)}
+								{data.fundShare.gap && <p className="break-words">{data.fundShare.gap}</p>}
+							</section>
+						)}
 						<ul className="mt-3 space-y-2" aria-label="需要关注的来源健康项">
 							{data?.attentionItems.slice(0, 4).map((item) => (
 								<li
@@ -143,7 +161,6 @@ function SourceHealthCard({
 									<p className="mt-1 truncate font-data text-xs text-(--color-foreground-tertiary)">
 										{item.selectedSource} · {item.reasons.join(" · ") || item.status}
 									</p>
-									{item.coverageGap && <p className="mt-1 break-words text-xs">{item.coverageGap}</p>}
 								</li>
 							))}
 						</ul>

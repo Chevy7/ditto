@@ -12,7 +12,6 @@ export type SystemCatalogAsset = {
 
 export type SystemSourceHealthSummary = {
 	readonly attentionItems: readonly {
-		readonly coverageGap?: string | null | undefined;
 		readonly datasetId: string;
 		readonly reasons: readonly string[];
 		readonly selectedSource: string;
@@ -21,6 +20,12 @@ export type SystemSourceHealthSummary = {
 	}[];
 	readonly attentionRequiredCount: number;
 	readonly failoverCount: number;
+	readonly fundShare?: {
+		readonly freshness: string;
+		readonly completedAt: string | null;
+		readonly rows: number | null;
+		readonly gap: string | null;
+	} | null;
 	readonly noFallbackSourceCount: number;
 	readonly selectedSources: readonly { readonly count: number; readonly source: string }[];
 	readonly statusCounts: readonly { readonly count: number; readonly status: string }[];
@@ -62,10 +67,10 @@ export async function fetchSystemSourceHealth(scope: SystemOverviewScope): Promi
 	const response = await apiClient.get("/api/v1/ingestion/catalog/source-health/summary", {
 		params: { query: scopedQuery(scope) },
 	});
+	const shares = response.reports?.find((report) => report.dataset_id === "fund_share")?.selected_source_health;
 	return {
 		attentionItems: response.attention_required.map((item) => ({
 			datasetId: item.dataset_id,
-			coverageGap: item.selected_source_health?.coverage_gap,
 			reasons: item.attention_reasons ?? [],
 			selectedSource: item.selected_source,
 			severity: item.attention_severity,
@@ -73,6 +78,14 @@ export async function fetchSystemSourceHealth(scope: SystemOverviewScope): Promi
 		})),
 		attentionRequiredCount: response.attention_required.length,
 		failoverCount: response.failover_count,
+		fundShare: shares
+			? {
+					freshness: shares.freshness_status,
+					completedAt: shares.freshness_at ?? null,
+					rows: shares.row_count ?? null,
+					gap: shares.coverage_gap ?? null,
+				}
+			: null,
 		noFallbackSourceCount: response.no_fallback_source_count,
 		selectedSources: response.selected_source_counts.map((item) => ({ count: item.count, source: item.source })),
 		statusCounts: response.status_counts.map((item) => ({ count: item.count, status: item.status })),

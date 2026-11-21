@@ -57,9 +57,19 @@ describe("system overview API adapter", () => {
 								{
 									dataset_id: "fund_share",
 									selected_source: "tushare",
-									selected_source_health: { coverage_gap: "1720/1721 · 562720.SH" },
 									attention_severity: "high",
 									source_selection_status: "attention_required",
+								},
+							],
+							reports: [
+								{
+									dataset_id: "fund_share",
+									selected_source_health: {
+										freshness_status: "stale",
+										freshness_at: "2026-11-21T02:18:20Z",
+										row_count: 1721,
+										coverage_gap: "1720/1721 · 562720.SH",
+									},
 								},
 							],
 							failover_count: 1,
@@ -78,7 +88,13 @@ describe("system overview API adapter", () => {
 
 		await expect(fetchSystemCatalogAssets()).resolves.toMatchObject([{ rowCount: null }]);
 		await expect(fetchSystemSourceHealth(scope)).resolves.toMatchObject({
-			attentionItems: [{ reasons: [], coverageGap: "1720/1721 · 562720.SH" }],
+			attentionItems: [{ reasons: [] }],
+			fundShare: {
+				freshness: "stale",
+				completedAt: "2026-11-21T02:18:20Z",
+				rows: 1721,
+				gap: "1720/1721 · 562720.SH",
+			},
 		});
 	});
 });
