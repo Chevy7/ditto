@@ -1,30 +1,15 @@
-import { prepareHistory } from "./published-history";
+import {
+	expectMissingHistory,
+	openHistoricalBacktest,
+	prepareHistory,
+	submitPublishedBacktest,
+} from "./published-history";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
-if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
+if (!apiOrigin) throw new Error("isolated system origins are required");
 const preparation = { universe: "etf_history_fixture", asset_class: "etf", start: "2020-06-01", trading_from: "2020-08-21", end: "2020-08-26" } as const;
-
-async function submit(page: Page, kind = "market", cash = "1000000") {
-	await page.goto(`${webOrigin}/research/strategies/etf_history_${kind}_fixture`);
-	await page.getByRole("button", { name: "提交回测", exact: true }).click();
-	const form = page.getByRole("dialog", { name: "提交回测" });
-	await form.getByLabel("历史请求用途").selectOption("reconstruction");
-	await form.getByLabel("策略版本").selectOption("1");
-	await form.getByLabel("开始日期").fill("2020-08-21");
-	await form.getByLabel("结束日期").fill("2020-08-26");
-	await form.getByLabel("初始资金（元）").fill(cash);
-	const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
-	await expect(submitButton).toBeEnabled();
-	await submitButton.press("Enter");
-	const link = form.getByRole("link", { name: "查看本次回测" });
-	await expect(link).toBeVisible();
-	const id = (await link.getAttribute("href"))?.split("/").at(-1);
-	await link.click();
-	return id;
-}
 
 async function saved(page: Page, id: string | undefined, resource: string) {
 	const response = await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/${resource}`);
@@ -33,21 +18,13 @@ async function saved(page: Page, id: string | undefined, resource: string) {
 }
 
 test("six ETF categories refuse a missing historical declaration, recover and reread exact dated fills", async ({ page }) => {
-	const oldId = await submit(page);
-	await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
-	await page.reload();
+	const strategy = "etf_history_market_fixture";
+	const form = await openHistoricalBacktest(page, strategy, "2020-08-21", "2020-08-26", "1000000");
 	await prepareHistory(page, preparation, /missing\/ambiguous ETF rule.*2008006.*2020-08-21.*trading_category/);
-	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
-	const old = await saved(page, oldId, "request");
+	await expectMissingHistory(page, form, strategy);
 	expect((await page.request.post(`${apiOrigin}/system-fixture/etf-history/repair`)).ok()).toBe(true);
-	await prepareHistory(page, preparation);
-	await page.getByRole("button", { name: "补证后沿原配置新建运行" }).focus();
-	await page.keyboard.press("Enter");
-	const link = page.getByRole("link", { name: "打开补证后的新运行" });
-	await expect(link).toBeVisible();
-	const id = (await link.getAttribute("href"))?.split("/").at(-1);
-	expect(id).not.toBe(oldId);
-	await link.click();
+	const version = await prepareHistory(page, preparation);
+	const id = await submitPublishedBacktest(form, version);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
 	await page.reload();
 	await page.locator("summary").filter({ hasText: "请求与冻结来源" }).click();
@@ -63,7 +40,7 @@ test("six ETF categories refuse a missing historical declaration, recover and re
 		await expect(page.getByRole("row", { name: new RegExp(`${category}.*T\\+0`) })).toBeVisible();
 	}
 	const request = await saved(page, id, "request");
-	expect(old.members).toEqual([]);
+	expect(request.data_version_id).toBe(version);
 	expect(request.members).toHaveLength(6);
 	expect(request.start_date).toBe("2020-08-21");
 	expect(request.end_date).toBe("2020-08-26");
@@ -74,21 +51,22 @@ test("six ETF categories refuse a missing historical declaration, recover and re
 		expect(fills.some((f: { instrument_id: number; quantity: number }) => f.instrument_id === iid && f.quantity > 0)).toBe(true);
 	}
 	expect(fills.every((f: { stamp_duty: number; transfer_fee: number }) => f.stamp_duty === 0 && f.transfer_fee === 0)).toBe(true);
-	expect(await saved(page, oldId, "request")).toEqual(old);
 	const accessibility = await new AxeBuilder({ page }).analyze();
 	expect(accessibility.violations.filter((v) => ["critical", "serious"].includes(v.impact ?? ""))).toEqual([]);
 });
 
 test("ETF historical order ceilings and exchange close sessions reach saved rejection evidence", async ({ page }) => {
 	expect((await page.request.post(`${apiOrigin}/system-fixture/etf-history/repair`)).ok()).toBe(true);
-	await prepareHistory(page, preparation);
-	const huge = await submit(page, "market", "10000000000");
+	const version = await prepareHistory(page, preparation);
+	const marketForm = await openHistoricalBacktest(page, "etf_history_market_fixture", preparation.trading_from, preparation.end, "10000000000");
+	const huge = await submitPublishedBacktest(marketForm, version);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
 	const rejected = await saved(page, huge, "audit");
 	for (let iid = 2008001; iid <= 2008006; iid++) {
 		expect(rejected.some((r: { instrument_id: number; payload: { reason?: string } }) => r.instrument_id === iid && r.payload.reason === "order_quantity_exceeds_dated_maximum")).toBe(true);
 	}
-	const close = await submit(page, "market_on_close");
+	const closeForm = await openHistoricalBacktest(page, "etf_history_market_on_close_fixture", preparation.trading_from, preparation.end, "1000000");
+	const close = await submitPublishedBacktest(closeForm, version);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
 	await page.reload();
 	const audit = await saved(page, close, "audit");

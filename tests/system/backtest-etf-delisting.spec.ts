@@ -1,35 +1,18 @@
-import { participationRows, prepareHistory } from "./published-history";
+import {
+	expectMissingHistory,
+	openHistoricalBacktest,
+	participationRows,
+	prepareHistory,
+	submitPublishedBacktest,
+} from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
-if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
+if (!apiOrigin) throw new Error("isolated system origins are required");
 
 type Fill = { instrument_id: number; trade_date: string; direction: string; quantity: number; price: number };
-
-async function submit(page: Page, strategy: string, start: string, end: string, version?: string) {
-	await page.goto(`${webOrigin}/research/strategies/${strategy}`);
-	await page.getByRole("button", { name: "提交回测", exact: true }).click();
-	const form = page.getByRole("dialog", { name: "提交回测" });
-	await form.getByLabel("历史请求用途").selectOption("reconstruction");
-	await form.getByLabel("策略版本").selectOption("1");
-	await form.getByLabel("开始日期").fill(start);
-	await form.getByLabel("结束日期").fill(end);
-	await form.getByLabel("初始资金（元）").fill("1000000");
-	if (version) await form.getByLabel("规范数据版本（选填）").fill(version);
-	const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
-	await expect(submitButton).toBeEnabled();
-	await submitButton.press("Enter");
-	const link = form.getByRole("link", { name: "查看本次回测" });
-	await expect(link).toBeVisible();
-	const id = (await link.getAttribute("href"))?.split("/").at(-1);
-	if (!id) throw new Error("missing saved request");
-	await link.click();
-	await expect(page.getByTestId("backtest-detail-meta")).toContainText(/completed|failed/, { timeout: 60000 });
-	return id;
-}
 
 async function request(page: Page, id: string) {
 	return (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/request`)).json()).data;
@@ -58,8 +41,9 @@ test("a terminated ETF keeps its holding and equity across the frozen exit fact"
 	page.on("pageerror", error => errors.push(error.message));
 	const preparation = { universe: "etf_delisting_fixture", asset_class: "etf", start: "2015-06-01", trading_from: "2015-08-20", end: "2015-08-28" } as const;
 	const version = await prepareHistory(page, preparation);
-	const runId = await submit(page, "etf_delisting_fixture", "2015-08-20", "2015-08-28", version);
-	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed");
+	const form = await openHistoricalBacktest(page, preparation.universe, preparation.trading_from, preparation.end, "1000000");
+	const runId = await submitPublishedBacktest(form, version);
+	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
 
 	// The frozen exit fact is traceable in the saved daily participation.
 	const saved = await request(page, runId);
@@ -124,46 +108,21 @@ test("a terminated ETF keeps its holding and equity across the frozen exit fact"
 	expect(errors).toEqual([]);
 });
 
-test("a missing ETF exit fact fails closed and recovers through a new request identity", async ({ page }) => {
+test("a missing ETF exit fact blocks submission until its source is repaired", async ({ page }) => {
 	const errors: string[] = [];
 	page.on("pageerror", error => errors.push(error.message));
 	const preparation = { universe: "etf_delisting_exit_fact_fixture", asset_class: "etf", start: "2017-11-01", trading_from: "2018-02-09", end: "2018-02-14" } as const;
-	const failedId = await submit(page, "etf_delisting_exit_fact_fixture", "2018-02-09", "2018-02-14");
-	await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed");
-	const failed = await request(page, failedId);
-	await page.reload();
+	const form = await openHistoricalBacktest(page, preparation.universe, preparation.trading_from, preparation.end, "1000000");
 	await prepareHistory(page, preparation, /(?:lacks required quotes|missing backtest member\/date inputs).*2009271.*2018-02-14/);
-	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
+	await expectMissingHistory(page, form, preparation.universe);
 	await page.screenshot({ path: test.info().outputPath("etf-delisting-exit-fact-refused.png"), fullPage: true });
-
-	await page.request.post(`${apiOrigin}/system-fixture/etf-delisting/repair-exit-fact`);
-	await prepareHistory(page, preparation);
-
-	// The frozen roster keeps its missing exit fact: recovery is a new request
-	// from the normal entry, never a rewrite of the failed one. The saved
-	// submission draft locks the form on the previous run; the form's own
-	// reset control starts another run through real UI actions.
-	await page.goto(`${webOrigin}/research/strategies/etf_delisting_exit_fact_fixture`);
-	await page.getByRole("button", { name: "提交回测", exact: true }).click();
-	const form = page.getByRole("dialog", { name: "提交回测" });
-	await form.getByRole("button", { name: "开始另一回测" }).click();
-	await form.getByLabel("历史请求用途").selectOption("reconstruction");
-	await form.getByLabel("策略版本").selectOption("1");
-	await form.getByLabel("开始日期").fill("2018-02-09");
-	await form.getByLabel("结束日期").fill("2018-02-14");
-	await form.getByLabel("初始资金（元）").fill("1000000");
-	const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
-	await expect(submitButton).toBeEnabled();
-	await submitButton.press("Enter");
-	const link = form.getByRole("link", { name: "查看本次回测" });
-	await expect(link).toBeVisible();
-	const runId = (await link.getAttribute("href"))?.split("/").at(-1);
-	if (!runId) throw new Error("missing saved request");
-	await link.click();
+	expect((await page.request.post(`${apiOrigin}/system-fixture/etf-delisting/repair-exit-fact`)).ok()).toBe(true);
+	const version = await prepareHistory(page, preparation);
+	const runId = await submitPublishedBacktest(form, version);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
-	expect(runId).not.toBe(failedId);
 
 	const saved = await request(page, runId);
+	expect(saved.data_version_id).toBe(version);
 	const rows = await participationRows(page.request, apiOrigin, runId, saved.participation_summary);
 	const delistedDays = rows.filter(
 		(row: { instrument_id: number; status: string; execution_rule: string | null }) =>
@@ -187,6 +146,5 @@ test("a missing ETF exit fact fails closed and recovers through a new request id
 	);
 	expect(held.market_value).toBeCloseTo(held.quantity * 3.85, 6);
 
-	expect(await request(page, failedId)).toEqual(failed);
 	expect(errors).toEqual([]);
 });

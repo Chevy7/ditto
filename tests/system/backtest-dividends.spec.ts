@@ -1,4 +1,9 @@
-import { prepareHistory } from "./published-history";
+import {
+	expectMissingHistory,
+	openHistoricalBacktest,
+	prepareHistory,
+	submitPublishedBacktest,
+} from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
@@ -13,53 +18,16 @@ for (const asset of ["stock", "etf"]) {
 		test.setTimeout(90000);
         const preparation = { universe: etf ? "etf_dividends_fixture" : "historical_fees_fixture", asset_class: etf ? "etf" : "stock", start: "2014-01-01", trading_from: "2014-01-20", end: "2014-01-29" } as const;
 
-		await page.goto(
-			`/research/strategies/${etf ? "etf_dividends_fixture" : "historical_fees_fixture"}`,
-		);
-		await page.getByRole("button", { name: "提交回测", exact: true }).click();
-		const form = page.getByRole("dialog", { name: "提交回测" });
-		await form.getByLabel("历史请求用途").selectOption("reconstruction");
-		await form.getByLabel("策略版本").selectOption("1");
-		await form.getByLabel("开始日期").fill("2014-01-20");
-		await form.getByLabel("结束日期").fill("2014-01-29");
-		await form.getByLabel("初始资金（元）").fill("250000");
-		await form
-			.getByRole("button", { name: "提交回测", exact: true })
-			.press("Enter");
-		const link = form.getByRole("link", { name: "查看本次回测" });
-		await expect(link).toBeVisible();
-		await link.click();
-		await expect(page.getByTestId("backtest-detail-meta")).toContainText(
-			"failed",
-			{ timeout: 60000 },
-		);
-		const originalId = page.url().split("/").at(-1);
+		const form = await openHistoricalBacktest(page, preparation.universe, preparation.trading_from, preparation.end, "250000");
 		await prepareHistory(page, preparation, /unknown dividend implementation dates/);
-	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
-		await page.request.post(
-			`${apiOrigin}/system-fixture/${etf ? "etf-dividends" : "dividends"}/repair`,
-		);
-	await prepareHistory(page, preparation);
-		await page.reload();
-		const requestDisclosure = page
-			.locator("summary")
-			.filter({ hasText: "请求与冻结来源" });
-		await expect(requestDisclosure).toBeVisible();
-		if ((await requestDisclosure.locator("..").getAttribute("open")) === null)
-			await requestDisclosure.press("Enter");
-		await expect(
-			page.getByRole("button", { name: "补证后沿原配置新建运行" }),
-		).toBeVisible();
-		await page
-			.getByRole("button", { name: "补证后沿原配置新建运行" })
-			.press("Enter");
-		await page.getByRole("link", { name: "打开补证后的新运行" }).click();
-		await expect(page.getByTestId("backtest-detail-meta")).toContainText(
-			"completed",
-			{ timeout: 60000 },
-		);
-		const runId = page.url().split("/").at(-1);
-		expect(runId).not.toBe(originalId);
+		await expectMissingHistory(page, form, preparation.universe);
+		expect((await page.request.post(`${apiOrigin}/system-fixture/${etf ? "etf-dividends" : "dividends"}/repair`)).ok()).toBe(true);
+		const version = await prepareHistory(page, preparation);
+		const runId = await submitPublishedBacktest(form, version);
+		await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
+		const saved = await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${runId}/request`);
+		expect(saved.ok()).toBe(true);
+		expect((await saved.json()).data.data_version_id).toBe(version);
 		const report = (
 			await (
 				await page.request.get(
@@ -172,15 +140,6 @@ for (const asset of ["stock", "etf"]) {
 				).json()
 			).data,
 		).toEqual(report);
-		expect(
-			(
-				await (
-					await page.request.get(
-						`${apiOrigin}/api/v1/backtests/runs/${originalId}`,
-					)
-				).json()
-			).data.status,
-		).toBe("failed");
 		const accessibility = await new AxeBuilder({ page }).analyze();
 		expect(
 			accessibility.violations.filter((violation) =>

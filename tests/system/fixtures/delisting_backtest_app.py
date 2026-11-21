@@ -260,12 +260,13 @@ def _seed() -> None:
             "seed_stock_selection_rotation", 1
         )
         assert record is not None
-        for strategy_id, universe, name, order_type in (
+        for strategy_id, universe, name, order_type, frequency in (
             (
                 "delisting_fixture",
                 "delisting_fixture",
                 "退市持仓固定样例",
                 "market_on_close",
+                "D",
             ),
             (
                 "delisting_exit_fact_fixture",
@@ -274,6 +275,9 @@ def _seed() -> None:
                 # SSE had no closing auction before 2018-08-20; plain market
                 # orders were the supported intraday type in 2016 (#753).
                 "market",
+                # The single-member fixture makes its decision before exit.
+                # Later sessions still value the retained holding.
+                "M",
             ),
         ):
             spec = {
@@ -284,10 +288,14 @@ def _seed() -> None:
                 "signal_expressions": ["quality_roe"],
                 "signal_weights": [1.0],
             }
-            spec["params"] = {**spec["params"], "top_k": 1, "rebalance_freq": "daily"}
+            spec["params"] = {
+                **spec["params"],
+                "top_k": 1,
+                "rebalance_freq": "daily" if frequency == "D" else "monthly",
+            }
             spec["execution"] = {
                 **spec["execution"],
-                "frequency": "D",
+                "frequency": frequency,
                 "default_order_type": order_type,
             }
             governance = container.get(GovernanceService)

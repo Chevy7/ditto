@@ -29,9 +29,12 @@ from tests.system.fixtures.historical_backtest_app import (
 
 _PERIOD = ("2019-06-01", "2019-08-30")
 retain_empty_dividends(_PERIOD)
+_CONTROL_TICKER = "600000.SH"
 _STOCKS = (
     (1006881, "688001.SH", "2019-07-22"),
-    (1006882, "688008.SH", "2019-07-22"),
+    # Keep one seasoned member visible before the IPO. It supplies real
+    # candidate evidence through its quote and disclosure rows without trading.
+    (1006882, _CONTROL_TICKER, "1999-11-10"),
 )
 
 
@@ -99,8 +102,8 @@ def _seed() -> pl.DataFrame:
                     "low": price,
                     "close": price,
                     "pre_close": previous,
-                    "volume": 10000000.0,
-                    "amount": 1000000.0,
+                    "volume": 0.0 if ticker == _CONTROL_TICKER else 10000000.0,
+                    "amount": 0.0 if ticker == _CONTROL_TICKER else 1000000.0,
                 }
             )
             previous = price

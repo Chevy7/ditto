@@ -1,51 +1,64 @@
-import { prepareHistory } from "./published-history";
+import {
+	expectMissingHistory,
+	openHistoricalBacktest,
+	participationRows,
+	prepareHistory,
+	submitPublishedBacktest,
+} from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
-if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
+if (!apiOrigin) throw new Error("isolated system origins are required");
 const preparation = { universe: "chinext_fixture", asset_class: "stock", start: "2020-07-01", trading_from: "2020-08-20", end: "2020-10-14" } as const;
 
+async function repairHistory(page: Page) {
+	expect((await page.request.post(`${apiOrigin}/system-fixture/chinext/repair`)).ok()).toBe(true);
+	return prepareHistory(page, preparation);
+}
+
 async function submit(page: Page, start: string, end: string, kind = "market_on_close", cash = "250000") {
-	await page.goto(`${webOrigin}/research/strategies/chinext_${kind}_fixture`);
-	await page.getByRole("button", { name: "提交回测", exact: true }).click();
-	const form = page.getByRole("dialog", { name: "提交回测" });
-	await form.getByLabel("历史请求用途").selectOption("reconstruction");
-	await form.getByLabel("策略版本").selectOption("1");
-	await form.getByLabel("开始日期").fill(start);
-	await form.getByLabel("结束日期").fill(end);
-	await form.getByLabel("初始资金（元）").fill(cash);
-	const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
-	await expect(submitButton).toBeEnabled();
-	await submitButton.press("Enter");
-	const link = form.getByRole("link", { name: "查看本次回测" });
-	await expect(link).toBeVisible();
-	const id = (await link.getAttribute("href"))?.split("/").at(-1);
-	if (!id) throw new Error("missing persisted run");
-	await link.click();
-	return id;
+	const version = await repairHistory(page);
+	const form = await openHistoricalBacktest(page, `chinext_${kind}_fixture`, start, end, cash);
+	return submitPublishedBacktest(form, version);
 }
 
 test("ChiNext reform repairs stale 10% input, persists both rule epochs and exports actual fees", async ({ page }) => {
 	const errors: string[] = [];
 	page.on("pageerror", (error) => errors.push(error.message));
-	const originalId = await submit(page, "2020-08-20", "2020-08-28");
-	await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
-	await page.reload();
+	const strategy = "chinext_market_on_close_fixture";
+	const form = await openHistoricalBacktest(page, strategy, "2020-08-20", "2020-08-28", "250000");
+	await expectMissingHistory(page, form, strategy);
+	const refused = await page.request.post(`${apiOrigin}/api/v1/backtests/runs`, {
+		data: {
+			strategy_id: strategy, strategy_version: 1, historical_reconstruction: true,
+			start_date: "2020-08-20", end_date: "2020-08-28", initial_cash: 250000,
+		},
+	});
+	expect(refused.status()).toBe(422);
+	expect(await refused.json()).toMatchObject({
+		error_code: "BACKTEST_INPUT_REFUSED",
+		detail: expect.stringContaining("no completed canonical data; prepare data first"),
+	});
 	const disputedVersion = await prepareHistory(page, preparation);
-	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
+	const originalId = await submitPublishedBacktest(form, disputedVersion);
+	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
 	const original = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${originalId}/request`)).json()).data;
-	expect((await page.request.post(`${apiOrigin}/system-fixture/chinext/repair`)).ok()).toBe(true);
-	expect(await prepareHistory(page, preparation)).not.toBe(disputedVersion);
-	await page.getByRole("button", { name: "补证后沿原配置新建运行" }).focus();
-	await page.keyboard.press("Enter");
-	const next = page.getByRole("link", { name: "打开补证后的新运行" });
-	await expect(next).toBeVisible();
-	const id = (await next.getAttribute("href"))?.split("/").at(-1);
+	expect(original.data_version_id).toBe(disputedVersion);
+	const disputedRows = await participationRows(page.request, apiOrigin, originalId, original.participation_summary);
+	expect(disputedRows).toContainEqual(expect.objectContaining({
+		trade_date: "2020-08-24", instrument_id: 1003001, execution_gap: "unverified_price_limit",
+	}));
+	const disputedReport = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${originalId}/report`)).json()).data;
+	expect(disputedReport.fee_statement.fills).not.toContainEqual(expect.objectContaining({
+		trade_date: "2020-08-24", instrument_id: 1003001,
+	}));
+	const repairedVersion = await repairHistory(page);
+	expect(repairedVersion).not.toBe(disputedVersion);
+	const repaired = await openHistoricalBacktest(page, strategy, "2020-08-20", "2020-08-28", "250000", true);
+	const id = await submitPublishedBacktest(repaired, repairedVersion);
 	expect(id).not.toBe(originalId);
-	await next.click();
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
 	await page.reload();
 	await page.locator("summary").filter({ hasText: "请求与冻结来源" }).press("Enter");
@@ -57,6 +70,8 @@ test("ChiNext reform repairs stale 10% input, persists both rule epochs and expo
 	await dates.fill("2020-08-24");
 	await expect(dates).toBeFocused();
 	await expect(page.getByRole("row", { name: /300750.SZ.*2020-08-24.*涨跌幅 20%.*300000 股.*150000 股.*0.01 元.*T\+1/ })).toBeVisible();
+	const saved = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/request`)).json()).data;
+	expect(saved.data_version_id).toBe(repairedVersion);
 	const report = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/report`)).json()).data;
 	const fills = report.fee_statement.fills;
     expect(fills).toEqual(expect.arrayContaining([expect.objectContaining({ instrument_id: 1003001, trade_date: "2020-08-24", direction: "buy", price: 12.1 })]));

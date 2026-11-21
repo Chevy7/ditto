@@ -1,11 +1,16 @@
-import { participationRows, prepareHistory } from "./published-history";
+import {
+	expectMissingHistory,
+	openHistoricalBacktest,
+	participationRows,
+	prepareHistory,
+	submitPublishedBacktest,
+} from "./published-history";
 import AxeBuilder from "@axe-core/playwright";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
-const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
-if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
+if (!apiOrigin) throw new Error("isolated system origins are required");
 const preparation = { universe: "etf_decade_fixture", asset_class: "etf", start: "2013-01-01", trading_from: "2014-01-01", end: "2026-11-06" } as const;
 
 const START = "2014-01-01";
@@ -30,27 +35,9 @@ type YearlyRow = {
 };
 type NavPoint = { trade_date: string; nav: number };
 
-async function submitAwaiting(page: Page, strategy: string, timeout: number) {
-	await page.goto(`${webOrigin}/research/strategies/${strategy}`);
-	await page.getByRole("button", { name: "提交回测", exact: true }).click();
-	const form = page.getByRole("dialog", { name: "提交回测" });
-	await form.getByLabel("历史请求用途").selectOption("reconstruction");
-	await form.getByLabel("策略版本").selectOption("1");
-	await form.getByLabel("开始日期").fill(START);
-	await form.getByLabel("结束日期").fill(END);
-	await form.getByLabel("初始资金（元）").fill(CASH);
-	const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
-	await expect(submitButton).toBeEnabled();
-	await submitButton.press("Enter");
-	const link = form.getByRole("link", { name: "查看本次回测" });
-	await expect(link).toBeVisible();
-	const id = (await link.getAttribute("href"))?.split("/").at(-1);
-	if (!id) throw new Error("missing saved run link");
-	await link.click();
-	await expect(page.getByTestId("backtest-detail-meta")).toContainText(/completed|failed/, {
-		timeout,
-	});
-	return id;
+async function repairHistory(page: Page) {
+	expect((await page.request.post(`${apiOrigin}/system-fixture/decade/repair`)).ok()).toBe(true);
+	return prepareHistory(page, preparation);
 }
 
 async function request(page: Page, id: string) {
@@ -73,45 +60,26 @@ async function nav(page: Page, id: string) {
 	) as NavPoint[];
 }
 
-test("decade ETF rotation: failed freeze, repair, yearly table, lifecycle exits", async ({ page }) => {
+test("decade ETF rotation: missing inputs, repair, yearly table, lifecycle exits", async ({ page }) => {
 	test.setTimeout(900_000);
 	const errors: string[] = [];
 	page.on("pageerror", (error) => errors.push(error.message));
 
-	// 缺证冻结：首请求保留失败与冻结身份。
-	const originalId = await submitAwaiting(page, "etf_decade_rotation_fixture", 60_000);
-	await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed");
-	const original = await request(page, originalId);
-	expect(original.input_status).toBe("unrecorded");
-	expect(original.reason).toContain("prepare data first");
-	expect(original.members).toEqual([]);
-	await page.reload();
+	const strategy = "etf_decade_rotation_fixture";
+	const form = await openHistoricalBacktest(page, strategy, START, END, CASH);
 	await prepareHistory(page, preparation, /missing retained fund_adj/);
-	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
+	await expectMissingHistory(page, form, strategy);
 
-	// 补证后沿原配置新建运行：新身份、父运行可追溯。
-	expect((await page.request.post(`${apiOrigin}/system-fixture/decade/repair`)).ok()).toBe(true);
-	await prepareHistory(page, preparation);
-	await page.getByRole("button", { name: "补证后沿原配置新建运行" }).focus();
-	await page.keyboard.press("Enter");
-	const next = page.getByRole("link", { name: "打开补证后的新运行" });
-	await expect(next).toBeVisible();
-	const runId = (await next.getAttribute("href"))?.split("/").at(-1);
-	if (!runId) throw new Error("missing repaired run link");
-	expect(runId).not.toBe(originalId);
-	await next.click();
+	const version = await repairHistory(page);
+	const runId = await submitPublishedBacktest(form, version);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", {
 		timeout: 600_000,
 	});
 	const repaired = await report(page, runId);
-	const newRun = (
-		await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${runId}`)).json()
-	).data;
-	expect(newRun.parent_run_id).toBe(originalId);
-	expect((await request(page, originalId)).input_status).toBe("unrecorded");
 
 	// 生命周期参与：晚上市、退市与零成交会话如实入账。
 	const saved = await request(page, runId);
+	expect(saved.data_version_id).toBe(version);
 	expect(saved.members).toHaveLength(12);
 	const participation = await participationRows(page.request, apiOrigin, runId, saved.participation_summary);
 	const statusOf = (iid: number, day: string) =>
@@ -231,8 +199,11 @@ test("decade ETF trend: signal/equity/holding continuity across conversion, halt
 	const errors: string[] = [];
 	page.on("pageerror", (error) => errors.push(error.message));
 
-	const runId = await submitAwaiting(page, "etf_decade_trend_fixture", 600_000);
-	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed");
+	const version = await repairHistory(page);
+	const form = await openHistoricalBacktest(page, "etf_decade_trend_fixture", START, END, CASH);
+	const runId = await submitPublishedBacktest(form, version);
+	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 600_000 });
+	expect((await request(page, runId)).data_version_id).toBe(version);
 	const repaired = await report(page, runId);
 
 	// 净值逐会话连续：折算、停牌与限幅日不产生空洞、零值或虚构跳变。

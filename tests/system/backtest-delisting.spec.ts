@@ -1,34 +1,18 @@
-import { participationRows, prepareHistory } from "./published-history";
+import {
+	expectMissingHistory,
+	openHistoricalBacktest,
+	participationRows,
+	prepareHistory,
+	submitPublishedBacktest,
+} from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
-if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
+if (!apiOrigin) throw new Error("isolated system origins are required");
 
 type Fill = { instrument_id: number; trade_date: string; direction: string; quantity: number; price: number };
-
-async function submit(page: Page, strategy: string, start: string, end: string) {
-	await page.goto(`${webOrigin}/research/strategies/${strategy}`);
-	await page.getByRole("button", { name: "提交回测", exact: true }).click();
-	const form = page.getByRole("dialog", { name: "提交回测" });
-	await form.getByLabel("历史请求用途").selectOption("reconstruction");
-	await form.getByLabel("策略版本").selectOption("1");
-	await form.getByLabel("开始日期").fill(start);
-	await form.getByLabel("结束日期").fill(end);
-	await form.getByLabel("初始资金（元）").fill("1000000");
-	const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
-	await expect(submitButton).toBeEnabled();
-	await submitButton.press("Enter");
-	const link = form.getByRole("link", { name: "查看本次回测" });
-	await expect(link).toBeVisible();
-	const id = (await link.getAttribute("href"))?.split("/").at(-1);
-	if (!id) throw new Error("missing saved request");
-	await link.click();
-	await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
-	return id;
-}
 
 async function request(page: Page, id: string) {
 	return (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/request`)).json()).data;
@@ -54,26 +38,17 @@ test("delisted holding survives exit with evidenced anchor; missing final-status
 	const errors: string[] = [];
 	page.on("pageerror", error => errors.push(error.message));
 	const preparation = { universe: "delisting_fixture", asset_class: "stock", start: "2017-06-01", trading_from: "2017-07-03", end: "2017-07-10" } as const;
-	const failedId = await submit(page, "delisting_fixture", "2017-07-03", "2017-07-10");
-	const failed = await request(page, failedId);
-	await page.reload();
+	const form = await openHistoricalBacktest(page, preparation.universe, preparation.trading_from, preparation.end, "1000000");
 	await prepareHistory(page, preparation, /unknown stock status.*1005603.*2017-07/);
-	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
-
-	await page.request.post(`${apiOrigin}/system-fixture/delisting/repair-status`);
-	await prepareHistory(page, preparation);
-	await page.getByRole("button", { name: "补证后沿原配置新建运行" }).focus();
-	await page.keyboard.press("Enter");
-	const link = page.getByRole("link", { name: "打开补证后的新运行" });
-	await expect(link).toBeVisible();
-	const runId = (await link.getAttribute("href"))?.split("/").at(-1);
-	if (!runId) throw new Error("missing recovery identity");
-	await link.click();
+	await expectMissingHistory(page, form, preparation.universe);
+	expect((await page.request.post(`${apiOrigin}/system-fixture/delisting/repair-status`)).ok()).toBe(true);
+	const version = await prepareHistory(page, preparation);
+	const runId = await submitPublishedBacktest(form, version);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
-	expect(runId).not.toBe(failedId);
 
 	// The frozen exit fact is traceable in the saved daily participation.
 	const saved = await request(page, runId);
+	expect(saved.data_version_id).toBe(version);
 	const rows = await participationRows(page.request, apiOrigin, runId, saved.participation_summary);
 	const delistedDays = rows.filter(
 		(row: { instrument_id: number; status: string; execution_rule: string | null }) =>
@@ -127,50 +102,27 @@ test("delisted holding survives exit with evidenced anchor; missing final-status
 	expect(exported.request.participationSummary).toEqual((await request(page, runId)).participation_summary);
 	await page.keyboard.press("Escape");
 	await expect(page.getByRole("button", { name: "导出报告", exact: true })).toBeFocused();
-	expect(await request(page, failedId)).toEqual(failed);
 	expect((await new AxeBuilder({ page }).analyze()).violations.filter(v => ["critical", "serious"].includes(v.impact ?? ""))).toEqual([]);
 	expect(errors).toEqual([]);
 });
 
-test("a missing exit fact fails closed and recovers through a new request identity", async ({ page }) => {
+test("a missing exit fact blocks submission until its source is repaired", async ({ page }) => {
 	const errors: string[] = [];
 	page.on("pageerror", error => errors.push(error.message));
 	const preparation = { universe: "delisting_exit_fact_fixture", asset_class: "stock", start: "2016-04-01", trading_from: "2016-05-09", end: "2016-05-16" } as const;
-	const failedId = await submit(page, "delisting_exit_fact_fixture", "2016-05-09", "2016-05-16");
-	const failed = await request(page, failedId);
-	await page.reload();
+	const form = await openHistoricalBacktest(page, preparation.universe, preparation.trading_from, preparation.end, "1000000");
 	await prepareHistory(page, preparation, /stock_daily gap lacks a verified source pull.*1005762.*2016-05-13/);
-	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
+	await expectMissingHistory(page, form, preparation.universe);
 	await page.screenshot({ path: test.info().outputPath("delisting-exit-fact-refused.png"), fullPage: true });
-
-	await page.request.post(`${apiOrigin}/system-fixture/delisting/repair-exit-fact`);
-	await prepareHistory(page, preparation);
-
-	// The frozen roster keeps its missing exit fact: recovery is a new request
-	// from the normal entry, never a rewrite of the failed one. The saved
-	// submission draft locks the form on the previous run; the form's own
-	// reset control starts another run through real UI actions.
-	await page.goto(`${webOrigin}/research/strategies/delisting_exit_fact_fixture`);
-	await page.getByRole("button", { name: "提交回测", exact: true }).click();
-	const form = page.getByRole("dialog", { name: "提交回测" });
-	await form.getByRole("button", { name: "开始另一回测" }).click();
-	await form.getByLabel("历史请求用途").selectOption("reconstruction");
-	await form.getByLabel("策略版本").selectOption("1");
-	await form.getByLabel("开始日期").fill("2016-05-09");
-	await form.getByLabel("结束日期").fill("2016-05-16");
-	await form.getByLabel("初始资金（元）").fill("1000000");
-	const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
-	await expect(submitButton).toBeEnabled();
-	await submitButton.press("Enter");
-	const link = form.getByRole("link", { name: "查看本次回测" });
-	await expect(link).toBeVisible();
-	const runId = (await link.getAttribute("href"))?.split("/").at(-1);
-	if (!runId) throw new Error("missing saved request");
-	await link.click();
+	expect((await page.request.post(`${apiOrigin}/system-fixture/delisting/repair-exit-fact`)).ok()).toBe(true);
+	const version = await prepareHistory(page, preparation);
+	const runId = await submitPublishedBacktest(form, version);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
-	expect(runId).not.toBe(failedId);
 
 	const saved = await request(page, runId);
+	expect(saved).toMatchObject({
+		data_version_id: version, rebalance_freq: "monthly", decision_dates: ["2016-05-09"],
+	});
 	const rows = await participationRows(page.request, apiOrigin, runId, saved.participation_summary);
 	const delistedDays = rows.filter(
 		(row: { instrument_id: number; status: string; execution_rule: string | null }) =>
@@ -189,6 +141,5 @@ test("a missing exit fact fails closed and recovers through a new request identi
 	expect(held.quantity).toBe(entry.reduce((sum, fill) => sum + fill.quantity, 0));
 	expect(held.market_value).toBeCloseTo(held.quantity * 4.4, 6);
 
-	expect(await request(page, failedId)).toEqual(failed);
 	expect(errors).toEqual([]);
 });

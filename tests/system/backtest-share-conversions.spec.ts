@@ -1,4 +1,9 @@
-import { prepareHistory } from "./published-history";
+import {
+	expectMissingHistory,
+	openHistoricalBacktest,
+	prepareHistory,
+	submitPublishedBacktest,
+} from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
@@ -8,25 +13,6 @@ const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
 const preparation = { universe: "etf_share_conversions_fixture", asset_class: "etf", start: "2022-05-16", trading_from: "2022-07-01", end: "2022-07-08" } as const;
 const CONVERSION_ID = "2008941:2022-07-05";
-
-async function submit(page: Page, cash = "1950000") {
-	await page.goto(`${webOrigin}/research/strategies/etf_share_conversions_fixture`);
-	await page.getByRole("button", { name: "提交回测", exact: true }).click();
-	const form = page.getByRole("dialog", { name: "提交回测" });
-	await form.getByLabel("历史请求用途").selectOption("reconstruction");
-	await form.getByLabel("策略版本").selectOption("1");
-	await form.getByLabel("开始日期").fill("2022-07-01");
-	await form.getByLabel("结束日期").fill("2022-07-08");
-	await form.getByLabel("初始资金（元）").fill(cash);
-	const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
-	await expect(submitButton).toBeEnabled();
-	await submitButton.press("Enter");
-	const link = form.getByRole("link", { name: "查看本次回测" });
-	await expect(link).toBeVisible();
-	const id = (await link.getAttribute("href"))?.split("/").at(-1);
-	await link.click();
-	return id;
-}
 
 async function saved(page: Page, id: string | undefined, resource: string) {
 	const response = await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/${resource}`);
@@ -48,28 +34,14 @@ test("declared split rescales holdings, halts without fills and resumes at the n
 	page,
 }) => {
 	test.setTimeout(120000);
-	// 1. Without the retained declaration the split factor jump refuses to run.
-	const failedId = await submit(page);
-	await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
+	const strategy = "etf_share_conversions_fixture";
+	const form = await openHistoricalBacktest(page, strategy, "2022-07-01", "2022-07-08", "1950000");
 	await prepareHistory(page, preparation, /corporate action requires cash\/share accounting.*2008941.*2022-07-05/);
-	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
+	await expectMissingHistory(page, form, strategy);
 	await page.screenshot({ path: test.info().outputPath("conversion-refused.png"), fullPage: true });
-	// 2. Retain the maintainer declaration and rerun the identical request.
-	expect(
-		(await page.request.post(`${apiOrigin}/system-fixture/share-conversions/repair`)).ok(),
-	).toBe(true);
-	await prepareHistory(page, preparation);
-	await page.reload();
-	const requestDisclosure = page.locator("summary").filter({ hasText: "请求与冻结来源" });
-	await expect(requestDisclosure).toBeVisible();
-	if ((await requestDisclosure.locator("..").getAttribute("open")) === null)
-		await requestDisclosure.press("Enter");
-	await page.getByRole("button", { name: "补证后沿原配置新建运行" }).press("Enter");
-	const link = page.getByRole("link", { name: "打开补证后的新运行" });
-	await expect(link).toBeVisible();
-	const id = (await link.getAttribute("href"))?.split("/").at(-1);
-	expect(id).not.toBe(failedId);
-	await link.click();
+	expect((await page.request.post(`${apiOrigin}/system-fixture/share-conversions/repair`)).ok()).toBe(true);
+	const version = await prepareHistory(page, preparation);
+	const id = await submitPublishedBacktest(form, version);
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", {
 		timeout: 60000,
 	});
@@ -79,6 +51,7 @@ test("declared split rescales holdings, halts without fills and resumes at the n
 	await page.screenshot({ path: test.info().outputPath("conversion-completed.png"), fullPage: true });
 
 	const request = await saved(page, id, "request");
+	expect(request.data_version_id).toBe(version);
 	expect(
 		request.sources.some(
 			(s: { dataset: string; source: string; verified: boolean }) =>
@@ -191,6 +164,7 @@ test("declared split rescales holdings, halts without fills and resumes at the n
 			start_date: "2022-07-01",
 			end_date: "2022-07-08",
 			initial_cash: 1_950_000,
+			data_version_id: version,
 			historical_reconstruction: true,
 		},
 	});
@@ -243,11 +217,6 @@ test("declared split rescales holdings, halts without fills and resumes at the n
 			await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/report`)
 		).json()).data,
 	).toEqual(report);
-	expect(
-		(await (
-			await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${failedId}`)
-		).json()).data.status,
-	).toBe("failed");
 	const accessibility = await new AxeBuilder({ page }).analyze();
 	expect(
 		accessibility.violations.filter((v) => ["critical", "serious"].includes(v.impact ?? "")),

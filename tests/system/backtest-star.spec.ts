@@ -1,51 +1,49 @@
-import { participationRows, prepareHistory } from "./published-history";
+import {
+	expectMissingHistory,
+	openHistoricalBacktest,
+	participationRows,
+	prepareHistory,
+	submitPublishedBacktest,
+} from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
-if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
+if (!apiOrigin) throw new Error("isolated system origins are required");
 const preparation = { universe: "star_fixture", asset_class: "stock", start: "2019-06-01", trading_from: "2019-07-19", end: "2019-07-30" } as const;
 
+async function repairHistory(page: Page) {
+	expect((await page.request.post(`${apiOrigin}/system-fixture/star/repair`)).ok()).toBe(true);
+	return prepareHistory(page, preparation);
+}
+
 async function submit(page: Page, start: string, end: string, kind = "market_on_close", cash = "250123") {
-	await page.goto(`${webOrigin}/research/strategies/star_${kind}_fixture`);
-	await page.getByRole("button", { name: "提交回测", exact: true }).click();
-	const form = page.getByRole("dialog", { name: "提交回测" });
-	await form.getByLabel("历史请求用途").selectOption("reconstruction");
-	await form.getByLabel("策略版本").selectOption("1");
-	await form.getByLabel("开始日期").fill(start);
-	await form.getByLabel("结束日期").fill(end);
-	await form.getByLabel("初始资金（元）").fill(cash);
-	const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
-	await expect(submitButton).toBeEnabled();
-	await submitButton.press("Enter");
-	const link = form.getByRole("link", { name: "查看本次回测" });
-	await expect(link).toBeVisible();
-	const id = (await link.getAttribute("href"))?.split("/").at(-1);
-	if (!id) throw new Error("missing persisted run");
-	await link.click();
-	return id;
+	const version = await repairHistory(page);
+	const form = await openHistoricalBacktest(page, `star_${kind}_fixture`, start, end, cash);
+	return submitPublishedBacktest(form, version);
 }
 
 test("STAR opening rejects stale bands, recovers with a new snapshot and exports dated execution", async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    const originalId = await submit(page, "2019-07-19", "2019-07-30");
-    await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
-    await page.reload();
+    const strategy = "star_market_on_close_fixture";
+    const form = await openHistoricalBacktest(page, strategy, preparation.trading_from, preparation.end, "250123");
+    await expectMissingHistory(page, form, strategy);
     const disputedVersion = await prepareHistory(page, preparation);
-	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
+    const originalId = await submitPublishedBacktest(form, disputedVersion);
+    await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
     const original = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${originalId}/request`)).json()).data;
-    expect((await page.request.post(`${apiOrigin}/system-fixture/star/repair`)).ok()).toBe(true);
-	expect(await prepareHistory(page, preparation)).not.toBe(disputedVersion);
-    await page.getByRole("button", { name: "补证后沿原配置新建运行" }).focus();
-    await page.keyboard.press("Enter");
-    const next = page.getByRole("link", { name: "打开补证后的新运行" });
-    await expect(next).toBeVisible();
-    const id = (await next.getAttribute("href"))?.split("/").at(-1);
+    expect(original.data_version_id).toBe(disputedVersion);
+    const disputedRows = await participationRows(page.request, apiOrigin, originalId, original.participation_summary);
+    expect(disputedRows).toContainEqual(expect.objectContaining({
+        trade_date: "2019-07-29", instrument_id: 1006881, execution_gap: "unverified_price_limit",
+    }));
+    const repairedVersion = await repairHistory(page);
+    expect(repairedVersion).not.toBe(disputedVersion);
+    const repaired = await openHistoricalBacktest(page, strategy, preparation.trading_from, preparation.end, "250123", true);
+    const id = await submitPublishedBacktest(repaired, repairedVersion);
     expect(id).not.toBe(originalId);
-    await next.click();
     await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
     await page.reload();
     await page.locator("summary").filter({ hasText: "请求与冻结来源" }).press("Enter");
@@ -83,6 +81,7 @@ test("STAR opening rejects stale bands, recovers with a new snapshot and exports
     expect(exported.report.feeStatement.finalCash).toBe(report.fee_statement.final_cash);
     expect(exported.report.feeStatement.fills.length).toBe(fills.length);
     const saved = (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/request`)).json()).data;
+    expect(saved.data_version_id).toBe(repairedVersion);
     expect(exported.request.runId).toBe(id);
     expect(exported.request.frozenAt).toBe(saved.frozen_at);
     expect(exported.request.sources.map((row: { snapshotId: string }) => row.snapshotId)).toEqual(saved.sources.map((row: { snapshot_id: string }) => row.snapshot_id));

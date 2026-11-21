@@ -1,23 +1,16 @@
-import { prepareHistory } from "./published-history";
+import {
+	expectMissingHistory,
+	openHistoricalBacktest,
+	prepareHistory,
+	submitPublishedBacktest,
+} from "./published-history";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-const webOrigin = process.env["DITTO_SYSTEM_WEB_ORIGIN"];
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
-if (!webOrigin || !apiOrigin) throw new Error("isolated system origins are required");
+if (!apiOrigin) throw new Error("isolated system origins are required");
 const preparation = { universe: "status_fixture", asset_class: "stock", start: "2014-10-01", trading_from: "2014-10-20", end: "2014-10-24" } as const;
-
-async function retry(page: Page) {
-    await page.getByRole("button", { name: "补证后沿原配置新建运行" }).focus();
-    await page.keyboard.press("Enter");
-    const link = page.getByRole("link", { name: "打开补证后的新运行" });
-    await expect(link).toBeVisible();
-    const id = (await link.getAttribute("href"))?.split("/").at(-1);
-    if (!id) throw new Error("missing recovery identity");
-    await link.click();
-    return id;
-}
 
 async function request(page: Page, id: string) {
     return (await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/request`)).json()).data;
@@ -26,38 +19,20 @@ async function request(page: Page, id: string) {
 test("unknown state requires source repair; a verified quote gap can publish before halted holdings and ST facts are reconfirmed", async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
-    await page.goto(`${webOrigin}/research/strategies/status_fixture`);
-    await page.getByRole("button", { name: "提交回测", exact: true }).click();
-    const form = page.getByRole("dialog", { name: "提交回测" });
-    await form.getByLabel("历史请求用途").selectOption("reconstruction");
-    await form.getByLabel("策略版本").selectOption("1");
-    await form.getByLabel("开始日期").fill("2014-10-20");
-    await form.getByLabel("结束日期").fill("2014-10-24");
-    await form.getByLabel("初始资金（元）").fill("1000000");
-    const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
-    await expect(submitButton).toBeEnabled();
-    await submitButton.press("Enter");
-    const link = form.getByRole("link", { name: "查看本次回测" });
-    await expect(link).toBeVisible();
-    const originalId = (await link.getAttribute("href"))?.split("/").at(-1);
-    if (!originalId) throw new Error("missing saved request");
-    await link.click();
-    await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
-    await page.reload();
+    const form = await openHistoricalBacktest(page, preparation.universe, preparation.trading_from, preparation.end, "1000000");
     await prepareHistory(page, preparation, /unknown stock status.*1007561.*2014/);
-	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
-    const original = await request(page, originalId);
+    await expectMissingHistory(page, form, preparation.universe);
     expect((await page.request.post(`${apiOrigin}/system-fixture/status/repair-status`)).ok()).toBe(true);
-    const missingId = await retry(page);
-    expect(missingId).not.toBe(originalId);
-    await expect(page.getByTestId("backtest-detail-meta")).toContainText("failed", { timeout: 60000 });
-    await page.reload();
     const gapVersion = await prepareHistory(page, preparation);
-	await expect(page.getByText(/no completed canonical data; prepare data first/).first()).toBeVisible();
+    const missingId = await submitPublishedBacktest(form, gapVersion);
+    await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
     const missing = await request(page, missingId);
+    expect(missing.data_version_id).toBe(gapVersion);
     expect((await page.request.post(`${apiOrigin}/system-fixture/status/repair-quote`)).ok()).toBe(true);
-    expect(await prepareHistory(page, preparation)).not.toBe(gapVersion);
-    const id = await retry(page);
+    const repairedVersion = await prepareHistory(page, preparation);
+    expect(repairedVersion).not.toBe(gapVersion);
+    const repaired = await openHistoricalBacktest(page, preparation.universe, preparation.trading_from, preparation.end, "1000000", true);
+    const id = await submitPublishedBacktest(repaired, repairedVersion);
     expect(id).not.toBe(missingId);
     await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60000 });
     await page.reload();
@@ -85,7 +60,7 @@ test("unknown state requires source repair; a verified quote gap can publish bef
     const exported = JSON.parse(await readFile(path, "utf8"));
     expect(exported.request.runId).toBe(id);
     expect(exported.request.participationSummary).toEqual((await request(page, id)).participation_summary);
-    expect(await request(page, originalId)).toEqual(original);
+    expect((await request(page, id)).data_version_id).toBe(repairedVersion);
     expect(await request(page, missingId)).toEqual(missing);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "导出报告", exact: true })).toBeFocused();
