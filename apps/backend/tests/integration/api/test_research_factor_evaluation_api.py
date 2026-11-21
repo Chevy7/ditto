@@ -53,6 +53,7 @@ from packages.application.tests.published_materialization_support import (
 FACTOR_ID = "fx-momentum-20"
 EMPTY_FACTOR_ID = "fx-empty-window"
 WARMUP_FACTOR_ID = "fx-rolling-window"
+CONSTANT_FACTOR_ID = "fx-constant-cross-section"
 START_DATE = "2026-01-05"
 END_DATE = "2026-02-13"
 N_INSTRUMENTS = 6
@@ -160,6 +161,16 @@ def evaluation_runtime(
         version_id,
         factor_id=FACTOR_ID,
         expression="etf.close",
+        start=START_DATE,
+        end=END_DATE,
+    )
+    materialize_factor(
+        client,
+        root,
+        canonical,
+        version_id,
+        factor_id=CONSTANT_FACTOR_ID,
+        expression="etf.close - etf.close",
         start=START_DATE,
         end=END_DATE,
     )
@@ -455,3 +466,31 @@ def test_default_window_keeps_all_null_warmup_sessions_in_coverage(
     assert data["sample"]["null_value_count"] == 2 * N_INSTRUMENTS
     assert data["sample"]["valid_value_count"] == 27 * N_INSTRUMENTS
     assert data["sample"]["labeled_count"] == 22 * N_INSTRUMENTS
+
+
+def test_saved_constant_cross_section_records_unavailable_ic_and_group_counts(
+    web: TestClient,
+):
+    path = f"/api/v1/research/factors/{CONSTANT_FACTOR_ID}/evaluation-runs"
+    response = web.post(
+        path,
+        json=_body(end_date=_TRADING_DAYS[2].isoformat()),
+        headers={"Idempotency-Key": "constant-cross-section"},
+    )
+    assert response.status_code == 201, response.text
+    created = response.json()["data"]
+    saved = web.get(f"{path}/{created['run_id']}")
+    assert saved.status_code == 200, saved.text
+    result = saved.json()["data"]
+    assert (
+        result["sample"]["candidate_count"] == result["sample"]["labeled_count"] == 12
+    )
+    assert result["ic_summary"]["valid_days"] == 0
+    assert result["ic_summary"]["mean"] is result["ic_summary"]["p_value"] is None
+    assert result["series"]["ic"] == [None, None]
+    groups = result["series"]["gross_forward_returns"]["quantiles"]
+    assert [sum(group["sample_counts"][i] for group in groups) for i in range(2)] == [
+        6,
+        6,
+    ]
+    assert sum(group["sample_counts"] == [0, 0] for group in groups) == 4

@@ -18,6 +18,7 @@ from ditto_application.commands.backtest import (
     requested_data_version,
 )
 from ditto_application.config import DEFAULT_INITIAL_CASH
+from ditto_application.processes.execution.backtest_audit import REPORT_WRITE_FAILURE
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestServiceOptions,
@@ -30,6 +31,7 @@ from ditto_application.processes.execution.fee_override import (
 from ditto_application.queries.artifact_utils import compute_total_return
 from ditto_kernel.strategy import ImpactModel, RunStatus
 from prefect import flow
+from prefect.runtime import flow_run
 
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 
@@ -215,6 +217,18 @@ def run_backtest_flow(
         writer = bundle.run_writer
 
         try:
+            run_svc = bundle.run_service
+            if flow_run.run_count > 1 and run_svc is not None:
+                previous = run_svc.get_run(flow_request.run_id)
+                if (
+                    previous is not None
+                    and previous.status == RunStatus.FAILED
+                    and previous.error_message.startswith(REPORT_WRITE_FAILURE)
+                    and not run_svc.retry_failed(
+                        previous.run_id, config_json=previous.config_json
+                    )
+                ):
+                    raise RuntimeError("Backtest report retry lost its run claim")
             options = BacktestServiceOptions(
                 run_service=bundle.run_service,
                 fee_model=fee_model,
@@ -234,11 +248,10 @@ def run_backtest_flow(
 
             # 从 RunRecord 读取实际状态（service 内部可能已标记 cancelled）
             actual_status: str = RunStatus.COMPLETED
-            run_svc = bundle.run_service
             if run_svc is not None:
                 record = run_svc.get_run(flow_request.run_id)
-                if record is not None and record.status == RunStatus.CANCELLED:
-                    actual_status = RunStatus.CANCELLED
+                if record is not None and isinstance(record.status, str):
+                    actual_status = record.status
             elif writer is not None:
                 writer.update_status(
                     flow_request.run_id,

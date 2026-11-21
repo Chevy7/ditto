@@ -21,7 +21,6 @@ import uuid
 from collections import deque
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import timedelta
 from typing import cast, overload
 
 from ditto_execution.orders.model import Order
@@ -36,14 +35,17 @@ from ditto_execution.trade_builder import (
 from ditto_kernel import traced
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.synchronizer import TimeSlice
-from ditto_kernel.time_context import TimeContext
 from ditto_portfolio.accounting import AccountView, FillEvent
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle
 from loguru import logger
 
 from ditto_backtest.config import EngineConfig, EngineMode
-from ditto_backtest.data_feed import ProviderBackedDataFeed, Slice
+from ditto_backtest.data_feed import (
+    ExecutionCalendarFeed,
+    ProviderBackedDataFeed,
+    Slice,
+)
 from ditto_backtest.engine_runtime import (
     EngineRuntimeCapture,
     capture_runtime_state,
@@ -78,12 +80,10 @@ from ditto_backtest.result import (
     BacktestSettlementStateSnapshot,
     EngineResult,
 )
+from ditto_backtest.runtime_state import BacktestDelayedSignalSnapshot
 from ditto_backtest.steps import (
-    DailyContinuousRiskStep,
-    DataFetchStep,
     PlanningStep,
     PortfolioConstructionStep,
-    RiskScanStep,
     StepContext,
     StepResult,
     StrategyStep,
@@ -233,10 +233,9 @@ class EngineLoop:
             self._restore_runtime_state,
         )
         self._execution_delay = config.execution_delay
-        self._knowledge_lag_days = config.knowledge_lag_days
-        self._signal_queue: deque[TargetPortfolioLike] = deque()
-        self._restore_delayed_signals()
-        self._last_time_slice: TimeSlice | None = None
+        self._signal_queue: deque[tuple[TargetPortfolioLike, str | None]] = deque()
+        self._execution_calendar: tuple[str, ...] = ()
+        self._execution_day_index: dict[str, int] = {}
         self._rule_ref_collector = RuleRefCollector()
         self._trading_days: tuple[str, ...] = ()
         self._trading_day_index: dict[str, int] = {}
@@ -279,20 +278,56 @@ class EngineLoop:
         runtime_state = self._restore_runtime_state
         if runtime_state is None:
             return
-        for signal in sorted(
-            runtime_state.delayed_signals,
-            key=lambda item: item.queue_index,
-        ):
+        if not self._execution_delay or not self._execution_calendar:
+            return
+        for signal in runtime_state.delayed_signals:
+            due_session = signal.due_session
+            if signal.trade_date in self._execution_day_index:
+                resolved = self._delayed_due_session(signal.trade_date)
+                if (
+                    due_session is not None
+                    and resolved is not None
+                    and due_session != resolved
+                ):
+                    raise SimulationError(
+                        "delayed target differs from its original due session"
+                    )
+                due_session = due_session or resolved
+            elif due_session is None:
+                if (
+                    self._execution_delay == 1
+                    and signal.trade_date < self._execution_calendar[0]
+                ):
+                    # Legacy one-session checkpoints can predate the retained
+                    # calendar. The resume entry validates its next session.
+                    due_session = self._execution_calendar[0]
+                else:
+                    raise SimulationError(
+                        "delayed target lacks its original trading session"
+                    )
+            if (
+                due_session is not None
+                and self._execution_calendar[0]
+                <= due_session
+                <= self._execution_calendar[-1]
+                and due_session not in self._execution_day_index
+            ):
+                raise SimulationError(
+                    "delayed target due session is absent from the calendar"
+                )
             self._signal_queue.append(
-                TargetPortfolio(
-                    trade_date=signal.trade_date,
-                    strategy_id=signal.strategy_id,
-                    run_id=signal.run_id,
-                    positions={
-                        weight.instrument_id: weight.target_weight
-                        for weight in signal.positions
-                    },
-                    cash_target=signal.cash_target,
+                (
+                    TargetPortfolio(
+                        trade_date=signal.trade_date,
+                        strategy_id=signal.strategy_id,
+                        run_id=signal.run_id,
+                        positions={
+                            weight.instrument_id: weight.target_weight
+                            for weight in signal.positions
+                        },
+                        cash_target=signal.cash_target,
+                    ),
+                    due_session,
                 )
             )
 
@@ -358,13 +393,13 @@ class EngineLoop:
             if self._last_checkpoint is None:
                 raise SimulationError(valuation_failure.message)
             end = self._last_checkpoint.completed_trade_date
-        if not cancelled and valuation_failure is None:
-            self._flush_delayed_signals()
-
         account_view = self._brokerage.get_account()
         if not cancelled and valuation_failure is None:
             self._flush_open_trades()
-        self._refresh_final_checkpoint(account_view)
+        # Keep open matching state in delayed-run checkpoints. The report can
+        # show its open trades independently of the checkpoint used to continue.
+        if not self._execution_delay:
+            self._refresh_final_checkpoint(account_view)
 
         manifest = build_run_manifest(
             run_id=run_id,
@@ -405,6 +440,20 @@ class EngineLoop:
     def _build_trading_days(self) -> list[str]:
         """构建 trading_days 索引 — 用于 is_rebalance_day() 计算。"""
         days = self._data_feed.trading_days()
+        if self._execution_delay:
+            self._execution_calendar = (
+                self._data_feed.execution_calendar()
+                if isinstance(self._data_feed, ExecutionCalendarFeed)
+                else tuple(days)
+            )
+            self._execution_day_index = {
+                day: i for i, day in enumerate(self._execution_calendar)
+            }
+            if any(day not in self._execution_day_index for day in days):
+                raise SimulationError(
+                    "execution window is missing bound calendar sessions"
+                )
+            self._restore_delayed_signals()
         calendar_start = self._config.start_date
         if (
             self._restore_runtime_state is not None
@@ -413,9 +462,14 @@ class EngineLoop:
             calendar_start = self._restore_runtime_state.rebalance_calendar_start
         # Resumed runs retain their original frequency/fold phase. Fresh runs
         # still treat the configured start as the first rebalance boundary.
-        self._trading_days = tuple(d for d in days if d >= calendar_start)
+        calendar = self._execution_calendar or days
+        self._trading_days = tuple(
+            day for day in calendar if calendar_start <= day <= self._config.end_date
+        )
         self._trading_day_index = {d: i for i, d in enumerate(self._trading_days)}
-        return [d for d in self._trading_days if d >= self._config.start_date]
+        return [
+            d for d in days if self._config.start_date <= d <= self._config.end_date
+        ]
 
     def _disputed_registered_holdings(self, day: str) -> set[InstrumentId]:
         if not isinstance(self._data_feed, ProviderBackedDataFeed):
@@ -453,13 +507,15 @@ class EngineLoop:
         last_completed: str | None = None
 
         for time_slice in self._synchronizer.stream():
+            trade_date = time_slice.time_context.trade_date
+            if trade_date > self._config.end_date:
+                break
             self._synchronizer.clock().advance_to(
                 time_slice.time_context.decision_time,
             )
             if self._should_stop is not None and self._should_stop():
                 cancelled = True
                 break
-            trade_date = time_slice.time_context.trade_date
             missing = self._disputed_registered_holdings(trade_date)
             if time_slice.unavailable_marks:
                 missing.update(
@@ -487,7 +543,6 @@ class EngineLoop:
                         force=True,
                     )
                 break
-            self._last_time_slice = time_slice
             if not self._step(time_slice):
                 skipped.append(trade_date)
             else:
@@ -548,8 +603,8 @@ class EngineLoop:
             runtime_state=self._runtime_state_snapshot(),
         )
         self._last_checkpoint = checkpoint
-        # The last execution day is not durable until delayed-signal and open-
-        # trade terminal flushes finish. On a crash, the previously published
+        # The last execution day is not durable until terminal report and
+        # artifacts commit. On a crash, the previously published
         # checkpoint remains a resumable boundary and the last day is replayed.
         if self._on_checkpoint is not None and checkpoint.can_resume:
             self._on_checkpoint(checkpoint)
@@ -580,12 +635,6 @@ class EngineLoop:
 
         self._last_checkpoint = refreshed
 
-    def _flush_delayed_signals(self) -> None:
-        """Flush 延迟信号 — 回测结束时执行队列中剩余的延迟信号。"""
-        while self._execution_delay > 0 and self._signal_queue:
-            signal = self._signal_queue.popleft()
-            self._execute_delayed_signal(signal)
-
     def _flush_open_trades(self) -> None:
         """Flush 未平仓交易 — 回测结束时记录剩余开仓交易。"""
         if self._audit_collector is not None:
@@ -610,7 +659,14 @@ class EngineLoop:
         return capture_runtime_state(
             EngineRuntimeCapture(
                 pending_tickets=self._pending_order_tickets(),
-                delayed_signals=tuple(self._signal_queue),
+                delayed_signals=tuple(
+                    BacktestDelayedSignalSnapshot.from_signal(
+                        index,
+                        target,
+                        due_session=due_session,
+                    )
+                    for index, (target, due_session) in enumerate(self._signal_queue)
+                ),
                 strategy_context=self._strategy_context,
                 planner=self._planner,
                 brokerage=self._brokerage,
@@ -670,111 +726,12 @@ class EngineLoop:
             benchmark_close=slice_.benchmark_close,
         )
 
-    def _dequeue_delayed_signal(self, trade_date: str) -> TargetPortfolioLike | None:
-        """Count elapsed sessions even when intervening decisions are skipped."""
-        if not self._signal_queue:
-            return None
-        formed = getattr(self._signal_queue[0], "trade_date", None)
-        if formed not in self._trading_day_index:
-            # A one-session target already present in a restored checkpoint
-            # before the first retained session is due at the next open.
-            if (
-                self._execution_delay == 1
-                and isinstance(formed, str)
-                and formed < self._trading_days[0]
-            ):
-                return self._signal_queue.popleft()
-            raise SimulationError("delayed target lacks its original trading session")
-        elapsed = self._trading_day_index[trade_date] - self._trading_day_index[formed]
+    def _delayed_due_session(self, trade_date: str) -> str | None:
+        index = self._execution_day_index[trade_date] + self._execution_delay
         return (
-            self._signal_queue.popleft() if elapsed >= self._execution_delay else None
-        )
-
-    def _execute_delayed_signal(self, signal: TargetPortfolioLike) -> None:
-        """
-        对延迟信号执行 Planning -> PreTrade -> Execution 子链（尾部 flush）。
-
-        跳过 DataFetchStep / RiskScanStep / StrategyStep，
-        执行 PlanningStep -> PreTradeStep -> ExecutionStep -> AuditStep。
-        run() 驱动的尾部 flush 复用主循环最后一个 TimeSlice，避免重读
-        DataFeed 时混入 late-arriving market inputs。
-        """
-        last_date = self._trading_days[-1] if self._trading_days else ""
-        logger.warning(
-            "Flush: delayed signal on last_date={}",
-            last_date,
-        )
-
-        ctx = self._build_delayed_flush_context(last_date)
-        ctx.target_portfolio = signal
-        ctx.account_view = self._brokerage.get_account()
-        ctx.order_book = self._brokerage.get_order_book()
-
-        for step in self._steps:
-            if isinstance(
-                step,
-                (
-                    DataFetchStep,
-                    DailyContinuousRiskStep,
-                    RiskScanStep,
-                    StrategyStep,
-                    PortfolioConstructionStep,
-                ),
-            ):
-                continue
-            if isinstance(step, PlanningStep):
-                ctx.target_portfolio = signal
-                ctx.is_rebalance_day = True
-            result = step.execute(ctx)
-            if not result.success:
-                step_name = type(step).__name__
-                logger.warning("Flush step {} failed", step_name)
-                return
-
-        self._fills.extend(ctx.step_fills)
-        self._orders.extend(ctx.step_orders)
-
-    def _build_delayed_flush_context(self, last_date: str) -> StepContext:
-        """构造尾部 flush 上下文，优先复用最后一个 TimeSlice 的 PIT 输入。"""
-        time_slice = self._last_time_slice
-        if time_slice is not None:
-            tc = time_slice.time_context
-            slice_ = Slice(
-                trade_date=tc.trade_date,
-                step_time=tc.decision_time,
-                bars=time_slice.bars,
-                benchmark_close=time_slice.benchmark_close,
-                source_snapshot_ids=time_slice.source_snapshot_ids,
-                eligible_ids=time_slice.eligible_ids,
-                unavailable_marks=time_slice.unavailable_marks,
-            )
-            return StepContext(
-                time_context=tc,
-                is_rebalance_day=True,
-                bars=time_slice.bars,
-                source_snapshot_ids=time_slice.source_snapshot_ids,
-                slice_=slice_,
-            )
-
-        try:
-            slice_ = self._data_feed.get_slice(last_date)
-        except Exception:
-            logger.exception("Flush: unexpected error getting slice for {}", last_date)
-            raise
-
-        tc = TimeContext(
-            decision_time=slice_.step_time,
-            knowledge_date=(
-                slice_.step_time.date() - timedelta(days=self._knowledge_lag_days)
-            ),
-            trade_date=slice_.trade_date,
-        )
-        return StepContext(
-            time_context=tc,
-            is_rebalance_day=True,
-            bars=slice_.bars,
-            source_snapshot_ids=slice_.source_snapshot_ids,
-            slice_=slice_,
+            self._execution_calendar[index]
+            if index < len(self._execution_calendar)
+            else None
         )
 
     def _step(self, time_slice: TimeSlice) -> bool:
@@ -782,11 +739,10 @@ class EngineLoop:
         trade_date = time_slice.time_context.trade_date
         ctx = self._build_step_context(time_slice)
         delay = self._execution_delay
-        deferred_signal = self._dequeue_delayed_signal(trade_date)
 
         # 执行 Step chain
         for step in self._steps:
-            if self._process_delayed_signal(step, ctx, delay, deferred_signal):
+            if self._process_delayed_signal(step, ctx, delay):
                 continue
             t0 = time.monotonic()
             result = step.execute(ctx)
@@ -880,7 +836,12 @@ class EngineLoop:
         """execution_delay: 组合构造完成后将当日目标入队并清除。"""
         if delay > 0 and isinstance(step, PortfolioConstructionStep):
             if ctx.target_portfolio is not None:
-                self._signal_queue.append(ctx.target_portfolio)
+                self._signal_queue.append(
+                    (
+                        ctx.target_portfolio,
+                        self._delayed_due_session(ctx.time_context.trade_date),
+                    )
+                )
             ctx.target_portfolio = None
 
     def _process_delayed_signal(
@@ -888,14 +849,17 @@ class EngineLoop:
         step: TradingStep,
         ctx: StepContext,
         delay: int,
-        deferred_signal: TargetPortfolioLike | None,
     ) -> bool:
         """处理延迟信号逻辑 — 返回 True 表示应跳过当前 step。"""
         if delay <= 0 or not isinstance(step, PlanningStep):
             return False
-        if deferred_signal is None:
+        if not self._signal_queue:
             return True
-        ctx.target_portfolio = deferred_signal
+        target, due_session = self._signal_queue[0]
+        if due_session is None or due_session > ctx.time_context.trade_date:
+            return True
+        self._signal_queue.popleft()
+        ctx.target_portfolio = target
         ctx.is_rebalance_day = True
         return False
 

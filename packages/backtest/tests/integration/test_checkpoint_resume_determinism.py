@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 
+import pytest
 from ditto_backtest.audit.collector import ExecutionAuditCollector
 from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.config import EngineConfig
@@ -38,7 +41,7 @@ from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle
 
-_DAYS = ("2026-03-01", "2026-03-02", "2026-03-03")
+_DAYS = ("2026-03-06", "2026-03-09", "2026-03-10")
 _A = InstrumentId(1)
 _LOCKED_B = InstrumentId(2)
 _C = InstrumentId(3)
@@ -49,8 +52,14 @@ _EMPTY_PARAMETER_HASH = (
 
 
 class _ThreeDayFeed:
+    def __init__(self, end_date: str) -> None:
+        self._end_date = end_date
+
     def trading_days(self) -> list[str]:
-        return list(_DAYS)
+        return [day for day in self.execution_calendar() if day <= self._end_date]
+
+    def execution_calendar(self) -> tuple[str, ...]:
+        return _DAYS
 
     def get_slice(self, trade_date: str) -> Slice:
         bars = {
@@ -197,11 +206,17 @@ def _loop(
     account: Account | None = None,
     order_book: OrderBook | None = None,
     runtime: BacktestRuntimeStateSnapshot | None = None,
-    should_stop: object | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    end_date: str = _DAYS[-1],
+    execution_delay: int = 1,
     audit_collector: ExecutionAuditCollector | None = None,
 ) -> EngineLoop:
-    config = _config(start_date=start_date, run_id=run_id)
-    feed = _ThreeDayFeed()
+    config = replace(
+        _config(start_date=start_date, run_id=run_id),
+        end_date=end_date,
+        execution_delay=execution_delay,
+    )
+    feed = _ThreeDayFeed(end_date)
     brokerage = BacktestBrokerage(
         account=account
         or Account(cash=CashBook(available=100_000.0, settled=100_000.0, frozen=0.0)),
@@ -224,7 +239,7 @@ def _loop(
         options=EngineOptions(
             audit_collector=audit_collector or ExecutionAuditCollector(),
             restore_runtime_state=runtime,
-            should_stop=should_stop,  # type: ignore[arg-type]
+            should_stop=should_stop,
         ),
     )
 
@@ -291,12 +306,12 @@ def test_uninterrupted_equals_checkpoint_resume_with_all_runtime_state() -> None
     assert parent.orders + resumed.orders == uninterrupted.orders
     assert parent.fills + resumed.fills == uninterrupted.fills
     assert resumed.account_view == uninterrupted.account_view
-    assert [order.client_id.value for order in resumed.orders] == ["plan-order-4"]
-    assert [fill.fill_id for fill in resumed.fills] == ["fill-2", "fill-3"]
+    assert resumed.orders == ()
+    assert [fill.fill_id for fill in resumed.fills] == ["fill-2"]
     # The resumed-day pipeline targets B but never recreates its day-one lock;
     # only restored checkpoint state can keep B out of the generated orders.
     assert all(order.instrument_id != _LOCKED_B for order in resumed.orders)
-    assert any(order.instrument_id == _C for order in resumed.orders)
+    assert all(fill.instrument_id != _C for fill in resumed.fills)
     assert resumed.last_checkpoint is not None
     assert uninterrupted.last_checkpoint is not None
     resumed_runtime = resumed.last_checkpoint.runtime_state
@@ -306,12 +321,13 @@ def test_uninterrupted_equals_checkpoint_resume_with_all_runtime_state() -> None
     assert resumed_runtime.strategy_context.risk_locks[0].instrument_id == _LOCKED_B
     assert resumed_runtime.trade_builder_state == full_runtime.trade_builder_state
     assert resumed_runtime.trade_builder_state is not None
-    assert resumed_runtime.trade_builder_state.counter == 3
-    assert resumed_runtime.trade_builder_state.fifo_open_entries == ()
+    assert resumed_runtime.trade_builder_state.counter == 2
+    assert len(resumed_runtime.trade_builder_state.fifo_open_entries) == 2
+    assert resumed_runtime.delayed_signals[0].trade_date == _DAYS[-1]
+    assert resumed_runtime.delayed_signals[0].due_session is None
     assert [trade.trade_id for trade in resumed_audit.get_closed_trades()] == [
         "trade-1",
         "trade-2",
-        "trade-3",
     ]
     assert build_report(
         resumed_audit,
@@ -320,3 +336,56 @@ def test_uninterrupted_equals_checkpoint_resume_with_all_runtime_state() -> None
         uninterrupted_audit,
         run_id="logical-run",
     )
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("execution_delay", [0, 1, 2])
+def test_window_end_never_advances_target_execution(execution_delay: int) -> None:
+    result = _loop(
+        start_date=_DAYS[0], run_id="full", execution_delay=execution_delay
+    ).run()
+
+    fill_dates = [fill.event_time.date().isoformat() for fill in result.fills]
+    assert fill_dates[0] == _DAYS[execution_delay]
+    assert set(fill_dates).issubset(_DAYS[execution_delay:])
+    assert any(order.instrument_id == _C for order in result.orders) is (
+        execution_delay == 0
+    )
+    assert all(fill.fee == 5.0 for fill in result.fills)
+    assert result.last_checkpoint is not None
+    runtime = result.last_checkpoint.runtime_state
+    assert runtime is not None
+    assert [target.trade_date for target in runtime.delayed_signals] == list(
+        _DAYS[len(_DAYS) - execution_delay :]
+    )
+
+
+@pytest.mark.pit
+def test_completed_window_preserves_delayed_target_across_market_closure() -> None:
+    first = _loop(
+        start_date=_DAYS[0],
+        end_date=_DAYS[0],
+        run_id="first",
+        execution_delay=2,
+    ).run()
+    assert first.orders == ()
+    assert first.fills == ()
+    checkpoint = first.last_checkpoint
+    assert checkpoint is not None
+    assert checkpoint.account_state is not None
+    assert checkpoint.runtime_state is not None
+    runtime = BacktestRuntimeStateSnapshot.from_json(checkpoint.runtime_state.to_json())
+    assert runtime.delayed_signals[0].due_session == _DAYS[2]
+    resumed = _loop(
+        start_date=_DAYS[1],
+        run_id="resumed",
+        execution_delay=2,
+        account=_account_from_snapshot(checkpoint.account_state),
+        order_book=_order_book_from_runtime(runtime),
+        runtime=runtime,
+    ).run()
+    full = _loop(start_date=_DAYS[0], run_id="full", execution_delay=2).run()
+    assert [fill.event_time.date().isoformat() for fill in resumed.fills] == [_DAYS[2]]
+    assert first.orders + resumed.orders == full.orders
+    assert first.fills + resumed.fills == full.fills
+    assert resumed.account_view == full.account_view

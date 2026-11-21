@@ -12,7 +12,7 @@ import { ContextActions } from "@/providers";
 import { fetchBacktestReport, fetchBacktestRequest } from "../api/backtests";
 import { useBacktestReport, useBacktestRun } from "../hooks";
 import { comparisonLifetime, useBacktestComparison } from "../hooks/use-backtest-comparison";
-import { legacyBacktestUsage } from "../types";
+import { backtestReportNotice, legacyBacktestUsage } from "../types";
 import { BacktestAuditView } from "./backtest-audit-view";
 import { BacktestDividends } from "./backtest-dividends";
 import { BacktestFeeStatementView } from "./backtest-fee-statement";
@@ -66,7 +66,8 @@ export function BacktestPage() {
 	const { id } = useParams({ strict: false }) as { id?: string };
 	const runId = id ?? "";
 	const runQuery = useBacktestRun(runId);
-	const reportQuery = useBacktestReport(runQuery.data?.status === "completed" ? runId : "");
+	const hasReport = runQuery.data?.status === "completed" && runQuery.data.reportState !== "missing";
+	const reportQuery = useBacktestReport(hasReport ? runId : "");
 	const { runIds: compareIds, error: compareError, setIncluded } = useBacktestComparison();
 	const [compareNotice, setCompareNotice] = useState("");
 	const [tab, setTab] = useState<BacktestTab>("overview");
@@ -165,6 +166,7 @@ export function BacktestPage() {
 				</div>
 			</ShellHeaderExtension>
 			<BacktestUsage report={report} />
+			{backtestReportNotice(run) && <p className="px-4 py-2 text-xs">{backtestReportNotice(run)}</p>}
 			<BacktestRequestPanel key={run.runId} run={run} />
 			<div className="px-4 py-1 text-xs text-(--color-foreground-tertiary)">
 				{comparisonLifetime}
@@ -192,10 +194,15 @@ export function BacktestPage() {
 									{run.completedDays}/{run.totalDays || "—"} DAYS
 								</span>
 							</div>
-							{run.status === "completed" ? (
+							{hasReport ? (
 								<BacktestKpiStrip jobId={runId} />
 							) : (
-								<p className="px-4 py-2 text-xs">{run.errorMessage || "运行尚未完成；请求与输入状态见上方。"}</p>
+								<p className="px-4 py-2 text-xs">
+									{run.errorMessage ||
+										(run.reportState === "missing"
+											? "原报告不可用，查看请求与冻结来源。"
+											: "运行尚未完成；请求与输入状态见上方。")}
+								</p>
 							)}
 						</div>
 					}
@@ -220,10 +227,12 @@ export function BacktestPage() {
 							<TabsContent value="overview" className="m-0 h-full min-h-0 overflow-y-auto">
 								<WorkbenchPanel title="净值证据" description="策略与基准资源独立加载；基准缺失不会改写策略净值。">
 									<div data-info-level="l1" data-info-unit="backtest-overview">
-										{run.status === "completed" ? (
+										{hasReport ? (
 											<BacktestOverview jobId={runId} />
 										) : (
-											<p>本次运行尚无完成的净值报告。</p>
+											<p>
+												{run.reportState === "missing" ? "原报告缺失，净值不可用。" : "本次运行尚无完成的净值报告。"}
+											</p>
 										)}
 									</div>
 								</WorkbenchPanel>
@@ -234,7 +243,11 @@ export function BacktestPage() {
 									description="仅展示已发布 report 的元数据、Alpha 与成交汇总；年度行为服务端读取时按日历年度派生，本页不重算。"
 								>
 									<div data-info-level="l1" data-info-unit="backtest-returns" className="flex flex-col gap-3">
-										<BacktestReturnsView jobId={runId} />
+										{run.reportState === "missing" ? (
+											<p>原报告缺失，收益统计不可用。</p>
+										) : (
+											<BacktestReturnsView jobId={runId} />
+										)}
 										{reportQuery.data ? (
 											<BacktestYearlyTable
 												jobId={runId}

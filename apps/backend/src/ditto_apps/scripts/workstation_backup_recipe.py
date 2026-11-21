@@ -23,6 +23,7 @@ import argparse
 import re
 import sqlite3
 import sys
+from hashlib import file_digest
 from pathlib import Path
 from typing import Any
 
@@ -40,10 +41,13 @@ from ditto_platform.foundation.storage.sqlite_backup import (
     restore_database,
 )
 
+from ditto_apps.models.close_session import CloseAdjustmentReceipt
 from ditto_apps.registry.contexts.canonical_recovery import (
     canonical_backup_window,
     inspect_canonical_recovery,
 )
+from ditto_apps.registry.contexts.ingestion import CLOSE_SESSION_EVIDENCE_PATH
+from ditto_apps.registry.fuyao_dump import RETAINED_ADJUSTMENTS_PATH
 
 __all__ = [
     "EVIDENCE_TREES",
@@ -71,6 +75,13 @@ RECIPE_DATABASES: tuple[str, ...] = (
     "agent/agent-shadow/decision-opinion.sqlite",
 )
 
+_BACKUP_SCHEMA = "ditto.workstation-backup-recipe.v4"
+_LEGACY_SCHEMA = "ditto.workstation-backup-recipe.v3"
+_CLOSE_EVIDENCE_TREES: tuple[tuple[str, str], ...] = (
+    (CLOSE_SESSION_EVIDENCE_PATH, "收盘发布、截止与补偿记录未留存"),
+    (RETAINED_ADJUSTMENTS_PATH, "Fuyao 对账原件未留存"),
+)
+
 # 证据树（#630）：备份时存在则必须带内容身份恢复；缺失不阻断当前
 # 状态恢复，但按树记录对应历史显式不可重放。
 EVIDENCE_TREES: tuple[tuple[str, str], ...] = (
@@ -86,6 +97,7 @@ EVIDENCE_TREES: tuple[tuple[str, str], ...] = (
         "provider_payloads",
         "provider payload 留存缺失: 当前状态可恢复, 历史对账/审计锚不可重放",
     ),
+    *_CLOSE_EVIDENCE_TREES,
 )
 
 # 每库一条必须可读的业务事实检查（不只检查库能打开/行数相同）。
@@ -176,6 +188,7 @@ def backup_workstation_state(*, data_root: Path, backup_dir: Path) -> dict[str, 
     try:
         with canonical_backup_window(data_root):
             _validate_canonical(data_root)
+            _validate_close_references(data_root)
             return _backup_stopped_state(data_root=data_root, backup_dir=backup_dir)
     except ValueError as error:
         raise RecipeError(str(error)) from error
@@ -189,6 +202,41 @@ def _validate_canonical(data_root: Path) -> dict[str, str]:
         raise RecipeError(
             f"canonical current data is not recoverable: {error}"
         ) from error
+
+
+def _validate_close_references(data_root: Path) -> int:
+    """Verify that each usable close adjustment observation retains its raw input."""
+    directory = data_root / CLOSE_SESSION_EVIDENCE_PATH / "adjustments"
+    digests: set[str] = set()
+    for path in directory.glob("*/*.json"):
+        try:
+            receipt = CloseAdjustmentReceipt.model_validate_json(path.read_bytes())
+        except ValueError:
+            # Recovery preserves malformed receipts for the per-day diagnosis.
+            continue
+        except OSError as exc:
+            raise RecipeError(
+                f"unable to read close adjustment receipt: {path}"
+            ) from exc
+        if (
+            receipt.fuyao_sha256 is not None
+            and receipt.status != "secondary_unavailable"
+        ):
+            digests.add(receipt.fuyao_sha256)
+    for digest in sorted(digests):
+        if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            raise RecipeError(f"invalid close Fuyao reference: {digest}")
+        relative = f"{RETAINED_ADJUSTMENTS_PATH}/{digest}.parquet"
+        try:
+            with (data_root / relative).open("rb") as stream:
+                checksum = file_digest(stream, "sha256").hexdigest()
+        except OSError as exc:
+            raise RecipeError(
+                f"required close Fuyao original missing: {relative}"
+            ) from exc
+        if checksum != digest:
+            raise RecipeError(f"close Fuyao original checksum mismatch: {relative}")
+    return len(digests)
 
 
 def _backup_stopped_state(
@@ -244,7 +292,7 @@ def _backup_stopped_state(
                 }
             )
         manifest = {
-            "schema": "ditto.workstation-backup-recipe.v3",
+            "schema": _BACKUP_SCHEMA,
             "data_root": str(data_root),
             "entries": entries,
         }
@@ -269,9 +317,10 @@ def restore_workstation_state(
     if not manifest_path.is_file():
         raise RecipeError(f"manifest missing: {manifest_path}")
     manifest = _read_manifest(manifest_path)
-    entries = manifest["entries"]
+    entries = _recovery_entries(manifest)
     _preflight(backup_dir, entries)
     _validate_canonical(backup_dir)
+    _validate_close_references(backup_dir)
     if data_root.exists() and any(data_root.iterdir()):
         raise RecipeError(
             f"restore target must be empty: {data_root} "
@@ -334,7 +383,7 @@ def _restore_tree_entry(
     target: Path,
 ) -> dict[str, Any]:
     """恢复一个证据树；缺失时按树记录不可重放声明."""
-    note = _evidence_tree_note(str(entry.get("path")))
+    note = entry.get("note") or _evidence_tree_note(str(entry.get("path")))
     if entry.get("present") is False or not source.exists():
         return {"path": entry["path"], "restored": False, "note": note}
     restore_payload_tree(source, target)
@@ -354,17 +403,22 @@ def _read_manifest(path: Path) -> dict[str, Any]:
         manifest = orjson.loads(path.read_bytes())
     except (OSError, orjson.JSONDecodeError) as exc:
         raise RecipeError(f"invalid manifest: {path}") from exc
-    if (
-        not isinstance(manifest, dict)
-        or manifest.get("schema") != "ditto.workstation-backup-recipe.v3"
+    if not isinstance(manifest, dict) or manifest.get("schema") not in (
+        _BACKUP_SCHEMA,
+        _LEGACY_SCHEMA,
     ):
         raise RecipeError("unsupported backup manifest schema")
     entries = manifest.get("entries")
     if not isinstance(entries, list):
         raise RecipeError("manifest has no entries")
+    trees = (
+        set(EVIDENCE_TREES) - set(_CLOSE_EVIDENCE_TREES)
+        if manifest["schema"] == _LEGACY_SCHEMA
+        else EVIDENCE_TREES
+    )
     expected = {
         **dict.fromkeys(RECIPE_DATABASES, "database"),
-        **dict.fromkeys((path for path, _ in EVIDENCE_TREES), "evidence_tree"),
+        **dict.fromkeys((relative for relative, _ in trees), "evidence_tree"),
     }
     seen: set[str] = set()
     for entry in entries:
@@ -381,12 +435,27 @@ def _read_manifest(path: Path) -> dict[str, Any]:
             raise RecipeError(f"incorrect manifest kind: {relative}")
         seen.add(relative)
         _validate_entry_identity(entry, relative)
-    required_paths = set(RECIPE_DATABASES) | {path for path, _ in EVIDENCE_TREES}
-    if not required_paths.issubset(seen):
-        # v3 备份恒写全部条目；缺失条目＝manifest 被裁剪，恢复清单
+    if expected.keys() != seen:
+        # 每版恒写对应清单的全部条目；缺失条目＝manifest 被裁剪，恢复清单
         # 不得随之静默收窄。
         raise RecipeError("required manifest entry missing")
     return manifest
+
+
+def _recovery_entries(manifest: dict[str, Any]) -> list[dict[str, Any]]:
+    """Describe the historical v3 boundary without claiming missing evidence."""
+    entries = list(manifest["entries"])
+    if manifest["schema"] == _LEGACY_SCHEMA:
+        entries.extend(
+            {
+                "kind": "evidence_tree",
+                "path": path,
+                "present": False,
+                "note": f"v3 未纳入恢复清单: {note}",
+            }
+            for path, note in _CLOSE_EVIDENCE_TREES
+        )
+    return entries
 
 
 def _validate_entry_identity(entry: dict[str, Any], relative: str) -> None:
@@ -448,7 +517,11 @@ def _verify_backup_tree(source: Path, entry: dict[str, Any], relative: str) -> N
         # manifest 记 present:true 而目录丢失＝备份媒体缺对象，
         # 不得冒充「源从未有此树」的不可重放声明。
         raise RecipeError(f"required backup missing: {relative}")
-    if inspect_payload_tree(source).root_sha256 != entry.get("sha256"):
+    report = inspect_payload_tree(source)
+    if (report.root_sha256, report.file_count) != (
+        entry.get("sha256"),
+        entry.get("file_count"),
+    ):
         raise RecipeError(f"backup identity mismatch: {relative}")
 
 
@@ -483,13 +556,12 @@ def verify_workstation_state(
     manifest_entries: list[dict[str, Any]] = []
     manifest_path = data_root / "restore-manifest.json"
     if manifest_path.exists():
-        manifest_entries = _read_manifest(manifest_path)["entries"]
+        manifest_entries = _recovery_entries(_read_manifest(manifest_path))
         expected = {
             entry["path"]: entry
             for entry in manifest_entries
             if entry["kind"] == "database" and entry.get("present") is not False
         }
-    failed = False
     for relative in RECIPE_DATABASES:
         database = data_root / relative
         missing = _missing_database_result(
@@ -497,13 +569,11 @@ def verify_workstation_state(
         )
         if missing is not None:
             results.append(missing)
-            failed = failed or missing["status"] == "FAIL"
             continue
         try:
             report = inspect_database(database)
         except SQLiteBackupError:
             results.append({"path": relative, "check": "integrity", "status": "FAIL"})
-            failed = True
             continue
         if relative in expected:
             matches = report.logical_sha256 == expected[relative]["logical_sha256"]
@@ -514,7 +584,6 @@ def verify_workstation_state(
                     "status": "PASS" if matches else "FAIL",
                 }
             )
-            failed = failed or not matches
         results.append(
             {
                 "path": relative,
@@ -542,7 +611,6 @@ def verify_workstation_state(
                     **({"note": "该域未初始化(无此表)"} if missing_table else {}),
                 }
             )
-            failed = failed or not missing_table
             continue
         if count is None:
             results.append(
@@ -553,7 +621,6 @@ def verify_workstation_state(
                     "error": "query returned no row",
                 }
             )
-            failed = True
             continue
         status = "PASS" if count > 0 else "WARN"
         results.append(
@@ -569,13 +636,22 @@ def verify_workstation_state(
     # 存在且内容哈希与备份一致（复用备份侧同一树校验能力）；present=false
     # 按恢复承诺显式报告不可重放。此前 verify 只核对数据库，恢复后
     # payload 树丢失/损坏仍通过（#653 恢复验证漏检反例）。
-    tree_results = _verify_evidence_trees(data_root, manifest_entries)
-    failed = failed or any(row["status"] == "FAIL" for row in tree_results)
-    results.extend(tree_results)
-    canonical_result = _canonical_verification(data_root)
-    results.append(canonical_result)
-    failed = failed or canonical_result["status"] == "FAIL"
-    return {"results": results, "passed": not failed}
+    results.extend(_verify_evidence_trees(data_root, manifest_entries))
+    results.append(_canonical_verification(data_root))
+    results.append(_close_reference_verification(data_root))
+    return {
+        "results": results,
+        "passed": all(row["status"] != "FAIL" for row in results),
+    }
+
+
+def _close_reference_verification(data_root: Path) -> dict[str, Any]:
+    result = {"path": CLOSE_SESSION_EVIDENCE_PATH, "check": "retained_references"}
+    try:
+        count = _validate_close_references(data_root)
+    except RecipeError as error:
+        return {**result, "status": "FAIL", "error": str(error)}
+    return {**result, "status": "PASS" if count else "WARN", "references": count}
 
 
 def _canonical_verification(data_root: Path) -> dict[str, Any]:
@@ -613,7 +689,7 @@ def _verify_evidence_trees(
                     "path": relative,
                     "check": "tree_present",
                     "status": "WARN",
-                    "note": _evidence_tree_note(relative),
+                    "note": entry.get("note") or _evidence_tree_note(relative),
                 }
             )
             continue
@@ -621,11 +697,14 @@ def _verify_evidence_trees(
             rows.append({"path": relative, "check": "tree_present", "status": "FAIL"})
             continue
         try:
-            root_sha256 = inspect_payload_tree(tree).root_sha256
+            report = inspect_payload_tree(tree)
         except PayloadBackupError:
             rows.append({"path": relative, "check": "tree_hash", "status": "FAIL"})
             continue
-        matches = root_sha256 == entry.get("sha256")
+        matches = (report.root_sha256, report.file_count) == (
+            entry.get("sha256"),
+            entry.get("file_count"),
+        )
         rows.append(
             {
                 "path": relative,

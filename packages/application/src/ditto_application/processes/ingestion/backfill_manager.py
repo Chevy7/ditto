@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
+from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import (
     PartitionLifecycleReader,
     PartitionLifecycleStatus,
@@ -69,6 +70,7 @@ class BackfillManager:
         *,
         snapshot_reader: ProviderSnapshotReader | None = None,
         lifecycle_reader: PartitionLifecycleReader | None = None,
+        fund_share_qualifies: Callable[[ProviderSnapshot, str], bool] | None = None,
     ) -> None:
         """
         初始化 BackfillManager。
@@ -80,6 +82,7 @@ class BackfillManager:
             snapshot_reader: provider snapshot 读端口,与 lifecycle_reader 一起
                 构成空洞发现的完成事实。
             lifecycle_reader: 分区生命周期读端口。
+            fund_share_qualifies: 基金份额市场回执与现行值的资格判断。
 
         """
         self._coordinator = coordinator
@@ -89,6 +92,7 @@ class BackfillManager:
         )
         self._snapshot_reader = snapshot_reader
         self._lifecycle_reader = lifecycle_reader
+        self._fund_share_qualifies = fund_share_qualifies
 
     def backfill_range(
         self,
@@ -419,18 +423,24 @@ class BackfillManager:
         """
         if self._snapshot_reader is None or self._lifecycle_reader is None:
             return set()
-        return {
-            day
-            for day in expected_dates
-            if completed_covering_snapshot(
+        evidenced_dates: set[str] = set()
+        for day in expected_dates:
+            snapshot = completed_covering_snapshot(
                 self._snapshot_reader,
                 self._lifecycle_reader,
                 dataset=dataset,
                 source=source,
                 trade_date=day,
             )
-            is not None
-        }
+            if snapshot is not None and (
+                dataset != "fund_share"
+                or (
+                    self._fund_share_qualifies is not None
+                    and self._fund_share_qualifies(snapshot, day)
+                )
+            ):
+                evidenced_dates.add(day)
+        return evidenced_dates
 
     def _execute_backfill(
         self,

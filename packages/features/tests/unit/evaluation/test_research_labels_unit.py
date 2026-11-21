@@ -148,3 +148,30 @@ def test_short_calendar_fail_closed() -> None:
 
 def test_holding_sessions_constant_matches_spec() -> None:
     assert HOLDING_SESSIONS_V1 == 5
+
+
+@pytest.mark.parametrize(
+    ("entry_open", "entry_adj_factor", "exit_close", "exit_adj_factor"),
+    [
+        (11.0, 1.0, float("nan"), 1.0),
+        (11.0, 1.0, float("inf"), 1.0),
+        (11.0, 1.0, 1e308, 10.0),
+        (1e308, 10.0, 15.5, 1.0),
+        (1e-300, 1.0, 1e308, 1.0),
+    ],
+)
+def test_invalid_path_values_cannot_become_mature(
+    entry_open: float,
+    entry_adj_factor: float,
+    exit_close: float,
+    exit_adj_factor: float,
+) -> None:
+    rows = _full_instrument("A")
+    rows[1] = ("A", 1, entry_open, 11.5, entry_adj_factor, True, True)
+    rows[5] = ("A", 5, 15.0, exit_close, exit_adj_factor, True, True)
+    labels = build_forward_return_labels(_price_frame(rows), SESSIONS).frame
+    invalid, healthy = labels.to_dicts()[:2]
+    assert invalid["status"] == LABEL_STATUS_PATH_INCOMPLETE
+    assert invalid["label_value"] is None
+    assert healthy["status"] == LABEL_STATUS_MATURE
+    assert healthy["label_value"] == pytest.approx(16.5 / 12.0 - 1.0)

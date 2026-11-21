@@ -470,19 +470,27 @@ class ResearchDataFeed(ResearchDataFeedVerificationMixin):
                 **first,
             )
 
+    def _open_sessions(self) -> pl.Series:
+        calendar = self._frames.calendar.frame
+        return (
+            calendar.filter(pl.col("is_open"))
+            .select(_iso_date_expr(calendar, "trade_date"))
+            .to_series()
+        )
+
+    def execution_calendar(self) -> tuple[str, ...]:
+        """Return all exact open sessions in the frozen calendar artifact."""
+        return tuple(self._open_sessions().sort().to_list())
+
     def trading_days(self) -> list[str]:
         """Return the exact open sessions bounded to this fold."""
-        calendar = self._frames.calendar.frame
-        normalized = calendar.select(
-            _iso_date_expr(calendar, "trade_date").alias("trade_date"),
-            "is_open",
-        )
-        return sorted(
-            normalized.filter(
-                pl.col("is_open")
-                & (pl.col("trade_date") >= self._start_date)
-                & (pl.col("trade_date") <= self._end_date),
-            )["trade_date"].to_list(),
+        sessions = self._open_sessions()
+        return (
+            sessions.filter(
+                (sessions >= self._start_date) & (sessions <= self._end_date)
+            )
+            .sort()
+            .to_list()
         )
 
     def _validate_execution_sessions(self) -> None:

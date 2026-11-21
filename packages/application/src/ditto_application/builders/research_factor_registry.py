@@ -17,7 +17,10 @@ from ditto_features.expression.contracts import (
     CompiledDerivedExpression,
     CompileIdentity,
 )
-from ditto_features.factors.factor_specs import ALL_FACTOR_SPECS
+from ditto_features.factors.factor_registry import (
+    ALL_FACTOR_SPECS,
+    BUILTIN_FACTOR_VERSIONS,
+)
 from ditto_features.factors.spec import FactorContext, FactorSpec
 
 from ditto_application.exceptions import AppBuilderError
@@ -462,7 +465,7 @@ class ResearchFactorRegistry:
         builtins = tuple(
             ResearchFactorRegistration(
                 factor_id=factor_id,
-                version=1,
+                version=BUILTIN_FACTOR_VERSIONS.get(factor_id, 1),
                 spec=spec,
             )
             for factor_id, spec in sorted(ALL_FACTOR_SPECS.items())

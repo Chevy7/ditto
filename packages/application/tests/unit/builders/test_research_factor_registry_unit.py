@@ -17,7 +17,7 @@ from ditto_features.factors.factor_specs import ALL_FACTOR_SPECS
 from ditto_features.factors.spec import FactorContext, FactorSpec
 
 
-def test_default_registry_copies_all_specs_into_immutable_v1_registrations() -> None:
+def test_default_registry_copies_all_specs_into_immutable_registrations() -> None:
     """Default research registrations are detached, immutable code snapshots."""
     from ditto_application.builders.research_factor_registry import (
         ResearchFactorRegistry,
@@ -30,7 +30,7 @@ def test_default_registry_copies_all_specs_into_immutable_v1_registrations() -> 
     for factor_id, source_spec in ALL_FACTOR_SPECS.items():
         registration = registry.registrations[factor_id]
         assert registration.factor_id == factor_id
-        assert registration.version == 1
+        assert registration.version == (2 if factor_id == "value_pe" else 1)
         assert registration.spec == source_spec
         assert registration.spec is not source_spec
         assert len(registration.spec_hash) == 64

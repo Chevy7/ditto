@@ -23103,28 +23103,81 @@
         "description": "IC time-series statistical summary saved with one evaluation run.",
         "properties": {
           "icir": {
-            "title": "Icir",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icir"
           },
           "mean": {
-            "title": "Mean",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean"
           },
           "p_value": {
-            "title": "P Value",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P Value"
           },
           "std": {
-            "title": "Std",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Std"
           },
           "t_stat": {
-            "title": "T Stat",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "T Stat"
+          },
+          "valid_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid Days"
           },
           "win_rate": {
-            "title": "Win Rate",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate"
           }
         },
         "required": [
@@ -28782,6 +28835,20 @@
             },
             "title": "Returns",
             "type": "array"
+          },
+          "sample_counts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Counts"
           }
         },
         "required": [
@@ -30136,6 +30203,18 @@
             "title": "Error Message",
             "type": "string"
           },
+          "frequency_issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "已由订单审计证实错配的原声明频率",
+            "title": "Frequency Issue"
+          },
           "mode": {
             "default": "backtest",
             "description": "运行模式",
@@ -30153,6 +30232,23 @@
             "description": "运行进度百分比",
             "title": "Progress Pct",
             "type": "number"
+          },
+          "report_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "available",
+                  "missing",
+                  "no_trades"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "已完成运行的报告状态",
+            "title": "Report State"
           },
           "run_id": {
             "description": "运行唯一标识",

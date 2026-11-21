@@ -653,7 +653,9 @@ class TestFactorIdResolution:
         """已知因子 ID 解析为 ALL_FACTOR_SPECS 中的真实表达式."""
         bridge = FactorBridge()
         assert bridge._resolve_expression("quality_roe") == "roe"
-        assert bridge._resolve_expression("value_pe") == "-pe_ratio"
+        assert bridge._resolve_expression("value_pe") == (
+            "price_yield(fundamentals.earnings_per_share, market.close)"
+        )
 
     def test_momentum_factor_id_resolves_to_ts_expression(self) -> None:
         """momentum_1m 解析为时序表达式（纯市场数据，无需基本面列）."""
@@ -677,8 +679,10 @@ class TestFactorIdResolution:
         assert len(result.expressions) == 3
         # quality_roe → "roe" → dependencies 含 roe 列
         assert "roe" in result.expressions[0].analysis.dependencies
-        # value_pe → "-pe_ratio" → dependencies 含 pe_ratio 列
-        assert "pe_ratio" in result.expressions[1].analysis.dependencies
+        assert set(result.expressions[1].analysis.dependencies) == {
+            "fundamentals.earnings_per_share",
+            "market.close",
+        }
         # momentum_1m → ts_pct_change(market.close, 20) → dependencies 含 market.close
         assert "market.close" in result.expressions[2].analysis.dependencies
 

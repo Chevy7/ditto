@@ -4,6 +4,9 @@ description: "股票日 K 线数据质量检查规则"
 
 # 技术类：结构约束（写入时强制阻断）
 technical:
+  - rule: required_columns
+    columns: [source_ticker, trade_date, open, high, low, close, volume, amount]
+
   - rule: not_null
     columns: [source_ticker, trade_date, open, high, low, close, volume, amount]
     message: "必填字段不能为空"

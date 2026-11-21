@@ -141,6 +141,7 @@ P0_OPERATOR_SPECS: dict[str, OperatorSpec] = {
     "sqrt": _operator("sqrt", min_args=1, max_args=1),
     "sign": _operator("sign", min_args=1, max_args=1),
     "power": _operator("power", min_args=2, max_args=2),
+    "price_yield": _operator("price_yield", min_args=2, max_args=2),
     "max2": _operator("max2", min_args=2, max_args=2),
     "min2": _operator("min2", min_args=2, max_args=2),
     "round": _operator("round", min_args=2, max_args=2, int_literal_positions=(1,)),

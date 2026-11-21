@@ -8,7 +8,7 @@ import { CatalogLayout, Panel, PanelBody, PanelHeader } from "@/features/shell";
 import { useBacktestRuns } from "../hooks";
 import { comparisonLifetime, useBacktestComparison } from "../hooks/use-backtest-comparison";
 import { MAX_COMPARE_RUNS } from "../lib/multi-run-mapping";
-import { type BacktestRun, isBacktestInProgress } from "../types";
+import { type BacktestRun, backtestReportNotice, isBacktestInProgress } from "../types";
 import { BacktestCompareOverlay } from "./backtest-overlays";
 
 const compareAction = [{ id: "compare", label: "回测对比" }] as const;
@@ -46,6 +46,7 @@ function RunSummary({ run }: { readonly run: BacktestRun }) {
 				</div>
 				<StatusBadge label={run.status} variant={statusVariant(run.status)} size="sm" />
 			</div>
+			{backtestReportNotice(run) && <p className="text-xs">{backtestReportNotice(run)}</p>}
 			<dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-2 border-y border-(--color-border-subtle) py-3 text-xs">
 				<dt className="text-(--color-foreground-tertiary)">Progress</dt>
 				<dd className="font-data text-(--color-foreground)">{run.progressPct}%</dd>
@@ -249,6 +250,9 @@ export function BacktestListPage({
 													</span>
 													<span className="min-w-0 truncate font-data text-(--color-foreground-secondary)">
 														{run.strategyId} · v{run.strategyVersion || "—"}
+														{backtestReportNotice(run) && (
+															<span className="block truncate text-xs">{backtestReportNotice(run)}</span>
+														)}
 													</span>
 													<StatusBadge label={run.status} variant={statusVariant(run.status)} size="sm" />
 													<span className="font-data text-(--color-foreground-secondary)">{run.progressPct}%</span>

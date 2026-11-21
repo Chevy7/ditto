@@ -647,6 +647,7 @@ export function FactorEvaluationWorkbench({
 							<div className="min-w-0 overflow-x-auto" data-info-level="l3" data-info-unit="factor-run-summary">
 								<p className="text-xs text-(--color-foreground-secondary)">
 									Rank IC 有效交易日 {activeMetrics.icDays}
+									{activeMetrics.icDays === 0 ? " · IC 不可计算" : ""}
 									{detail.sample && detail.holdingPeriod > 1 ? " · 持有期可能重叠，展示描述性统计。" : ""}
 								</p>
 								<table className="w-full min-w-2xl border-collapse text-xs" data-testid="factor-run-ic-summary">

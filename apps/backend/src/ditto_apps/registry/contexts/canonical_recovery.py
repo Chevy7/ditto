@@ -6,6 +6,7 @@ import re
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
+from hashlib import sha256
 from pathlib import Path
 
 from dishka import AsyncContainer, Container
@@ -132,13 +133,29 @@ class CloseReleaseVerifications:
         return self._directory / f"{version_id}.json"
 
     def record(
-        self, version_id: str, scope_key: str, day: date
+        self,
+        version_id: str,
+        scope_key: str,
+        day: date,
+        *,
+        archive_previous: bool = False,
     ) -> CloseReleaseVerification:
         """Verify the retained bytes before saving a publication witness."""
         proof = _verify_close_release(self._canonical, version_id, scope_key)
         if proof.trade_date != day:
             raise ValueError("canonical release target differs from the close receipt")
-        atomic_bytes_write(proof.model_dump_json().encode(), self._path(version_id))
+        path = self._path(version_id)
+        if archive_previous:
+            try:
+                content = path.read_bytes()
+            except FileNotFoundError:
+                pass
+            else:
+                history = self._directory / "history" / version_id
+                history_path = history / f"{sha256(content).hexdigest()}.json"
+                if not history_path.exists():
+                    atomic_bytes_write(content, history_path)
+        atomic_bytes_write(proof.model_dump_json().encode(), path)
         return proof
 
     def read(self, version_id: str, scope_key: str) -> CloseReleaseVerification:

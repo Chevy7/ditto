@@ -130,6 +130,8 @@ def to_run_response(summary: RunSummary) -> RunResponse:
         current_step=summary.current_step,
         completed_days=summary.completed_days,
         total_days=summary.total_days,
+        report_state=summary.report_state,
+        frequency_issue=summary.frequency_issue,
     )
 
 
@@ -781,6 +783,9 @@ async def get_nav_series(
     facade: Annotated[BacktestQueryFacade, FromComponent()],
 ) -> APIResponse[list[NavPointResponse]]:
     """获取回测 NAV 序列."""
+    summary = await run_blocking(facade.get_run, run_id)
+    if summary is not None and summary.report_state == "missing":
+        raise NotFoundError(f"Report not found for run: {run_id}")
     nav_series = await run_blocking(facade.get_nav_series, run_id)
     return APIResponse(
         data=[NavPointResponse.model_validate(item) for item in nav_series]

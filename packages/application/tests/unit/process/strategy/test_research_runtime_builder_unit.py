@@ -1028,7 +1028,17 @@ def test_every_default_seed_builds_with_exact_registered_factor_bindings(
         tuple(item.derived_id for item in runtime.compiled_expressions.expressions)
         == spec.signal_expressions
     )
-    assert all(item.version == 1 for item in runtime.used_factor_bindings)
+    expected_versions = tuple(
+        2 if factor_id == "value_pe" else 1 for factor_id in spec.signal_expressions
+    )
+    assert (
+        tuple(item.version for item in runtime.used_factor_bindings)
+        == expected_versions
+    )
+    assert (
+        tuple(item.version for item in runtime.compiled_expressions.expressions)
+        == expected_versions
+    )
 
 
 @pytest.mark.parametrize(

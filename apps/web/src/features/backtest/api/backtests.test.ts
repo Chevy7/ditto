@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mockBacktestReport, mockBacktestRuns } from "@/mocks/fixtures/backtest";
 import { capturedRequest, requestPath } from "@/test/request";
+import { backtestReportNotice } from "../types";
 import type { BacktestReportResponse, RunResponse } from "./backtests";
 import {
 	fetchBacktestAudit,
@@ -423,4 +424,19 @@ it("preserves other statistics when undefined optional ratios are omitted by HTT
 	);
 	const report = await fetchBacktestReport("bt-001");
 	expect(report.tradeStats).toMatchObject({ totalTrades: 3, profitFactor: null, avgWinLossRatio: null });
+});
+
+it("distinguishes audit-confirmed frequency mismatch, missing reports and zero fills", () => {
+	const [saved] = mockBacktestRuns;
+	const entry = saved as RunResponse;
+	expect(
+		backtestReportNotice(
+			mapBacktestRun({
+				...entry,
+				report_state: "missing",
+				frequency_issue: "monthly",
+			}),
+		),
+	).toBe("已证实调仓频率错配（原声明月频） · 原报告缺失");
+	expect(backtestReportNotice(mapBacktestRun({ ...entry, report_state: "no_trades" }))).toBe("报告完整，无成交");
 });

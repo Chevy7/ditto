@@ -5,8 +5,11 @@ dataset: fund_share
 description: "fund_share 数据质量检查规则"
 
 technical:
+  - rule: required_columns
+    columns: [source_ticker, trade_date, knowledge_date, fd_share]
+
   - rule: not_null
-    columns: [source_ticker, trade_date, knowledge_date]
+    columns: [source_ticker, trade_date, knowledge_date, fd_share]
     message: "必填字段不能为空"
 
   - rule: unique

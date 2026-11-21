@@ -1488,8 +1488,10 @@ class TestCooperativeCancellation:
         # _build_step_context 不再调用 data_feed.get_slice()（直接从 TimeSlice 构建）
         assert wired.data_feed.get_slice.call_count == 0
 
-    def test_final_day_checkpoint_is_published_only_after_terminal_flush(self) -> None:
-        """A crash before tail flush leaves the prior resumable boundary durable."""
+    def test_crash_during_terminal_open_trade_preview_keeps_previous_checkpoint(
+        self,
+    ) -> None:
+        """A terminal report failure leaves the prior resumable boundary durable."""
         checkpoints: list[BacktestCheckpoint] = []
         wired = _make_wired_engine_loop(
             on_checkpoint=checkpoints.append,
@@ -1499,7 +1501,7 @@ class TestCooperativeCancellation:
         def _crash_before_flush() -> None:
             raise RuntimeError("crash-before-terminal-flush")
 
-        wired.loop._flush_delayed_signals = _crash_before_flush  # type: ignore[method-assign]
+        wired.loop._flush_open_trades = _crash_before_flush  # type: ignore[method-assign]
 
         with pytest.raises(RuntimeError, match="crash-before-terminal-flush"):
             wired.loop.run()
@@ -1706,7 +1708,7 @@ class TestCooperativeCancellation:
 class TestExecutionDelay:
     """execution_delay 信号延迟执行测试."""
 
-    def test_terminal_fills_recompute_real_dividend_registration(self):
+    def test_due_last_session_fills_contribute_to_dividend_registration(self):
         from ditto_backtest.brokerage import BacktestBrokerage
         from ditto_backtest.simulation import BrokerageModel
         from ditto_execution.orders.book import OrderBook
@@ -1786,10 +1788,10 @@ class TestExecutionDelay:
             options=EngineOptions(),
         )
         result = loop.run()
-        assert len(result.fills) == 3
+        assert len(result.fills) == 2
         view = account.get_view()
-        assert view.positions[InstrumentId(1)].quantity == 300
-        assert sum(right.quantity for right in view.dividends.rights) == 300
+        assert view.positions[InstrumentId(1)].quantity == 200
+        assert sum(right.quantity for right in view.dividends.rights) == 200
         assert result.last_checkpoint is not None
         assert result.last_checkpoint.account_state is not None
         assert result.last_checkpoint.account_state.dividends == view.dividends
@@ -1814,7 +1816,9 @@ class TestExecutionDelay:
         if targets is not None:
             pipeline.run.side_effect = targets
         else:
-            pipeline.run.return_value = _make_target()
+            pipeline.run.side_effect = lambda _context, bundle: _make_target(
+                bundle.trade_date
+            )
 
         order = _make_order()
         planner = Mock()
@@ -1872,32 +1876,18 @@ class TestExecutionDelay:
         assert wired.pipeline.run.call_count == 3
         assert wired.brokerage.place_order.call_count == 3
 
-    def test_delay_1_first_day_no_execution(self) -> None:
-        """execution_delay=1: 首日信号入队延迟，尾部 flush → 3 天 3 次执行。"""
-        loop, pipeline, _planner, brokerage = self._make_delay_loop(
-            execution_delay=1,
-        )
+    def test_delay_1_signal_executes_on_next_session(self) -> None:
+        targets = [_make_target(day) for day in DAYS]
+        loop, pipeline, planner, brokerage = self._make_delay_loop(targets=targets)
+
         loop.run()
 
-        # pipeline 每天都生成信号 (3 天 3 次)
         assert pipeline.run.call_count == 3
-        # 首日信号入队，Day 1 执行；Day 1 信号 Day 2 执行；Day 2 信号 flush → 3 次
-        assert brokerage.place_order.call_count == 3
-
-    def test_delay_1_signal_executed_next_day(self) -> None:
-        """execution_delay=1: Day 0 的信号在 Day 1 执行（planner 收到延迟信号）。"""
-        targets = [_make_target(d) for d in DAYS]
-        loop, _pipeline, planner, _brokerage = self._make_delay_loop(
-            execution_delay=1,
-            targets=targets,
-        )
-        loop.run()
-
-        # Day 1 执行 Day 0 信号, Day 2 执行 Day 1 信号, flush 执行 Day 2 信号 → 3 次
-        assert planner.plan.call_count == 3
-        # 验证 planner 第一次调用收到的是 Day 0 的 target
-        first_call_target = planner.plan.call_args_list[0][1]["target"]
-        assert first_call_target is targets[0]
+        assert brokerage.place_order.call_count == 2
+        assert [
+            (call.kwargs["target"], call.kwargs["trade_date"])
+            for call in planner.plan.call_args_list
+        ] == list(zip(targets[:-1], DAYS[1:], strict=True))
 
     def test_missing_factor_decision_does_not_postpone_previous_target(
         self, monkeypatch
@@ -2002,20 +1992,8 @@ class TestExecutionDelay:
             == restore_state.trade_builder_state
         )
 
-    def test_delay_1_trailing_signal_flushed(self) -> None:
-        """execution_delay=1: 回测结束后尾部信号被 flush 执行。"""
-        loop, pipeline, planner, brokerage = self._make_delay_loop(
-            execution_delay=1,
-        )
-        loop.run()
-
-        # 3 天每天生成信号，尾部 flush 确保 Day 2 信号被执行
-        assert pipeline.run.call_count == 3
-        assert brokerage.place_order.call_count == 3
-        assert planner.plan.call_count == 3
-
-    def test_final_checkpoint_includes_trailing_flush_orders(self) -> None:
-        """最终 checkpoint 应反映 tail flush 追加后的订单数量。"""
+    def test_final_checkpoint_preserves_incomplete_delayed_queue(self) -> None:
+        """The result checkpoint keeps targets without later verified sessions."""
         checkpoints: list[BacktestCheckpoint] = []
         loop, _pipeline, _planner, _brokerage = self._make_delay_loop(
             execution_delay=1,
@@ -2027,6 +2005,11 @@ class TestExecutionDelay:
         assert result.last_checkpoint is not None
         assert result.last_checkpoint.resume_from is None
         assert result.last_checkpoint.order_count == len(result.orders)
+        runtime = result.last_checkpoint.runtime_state
+        assert runtime is not None
+        assert len(runtime.delayed_signals) == 1
+        assert runtime.delayed_signals[0].trade_date == DAYS[-1]
+        assert runtime.delayed_signals[0].due_session is None
         assert checkpoints[-1].can_resume is True
         assert checkpoints[-1].completed_trade_date == DAYS[-2]
 
@@ -2057,7 +2040,7 @@ class TestExecutionDelay:
         assert durable.resume_from == DAYS[-1]
         assert durable.runtime_state is not None
         assert [item.trade_date for item in durable.runtime_state.delayed_signals] == [
-            DAYS[0]
+            DAYS[1]
         ]
         assert result.last_checkpoint == durable
 
@@ -2070,7 +2053,7 @@ class TestExecutionDelay:
 
         assert result.skipped_dates == ()
 
-    def test_delay_1_flush_runs_audit_step(self) -> None:
+    def test_delay_1_records_one_audit_snapshot_per_session(self) -> None:
         """execution_delay=1: flush 阶段应执行 AuditStep，记录审计数据."""
         from ditto_backtest.audit.collector import ExecutionAuditCollector
         from ditto_backtest.audit.state import ExecutionAuditStateSnapshot
@@ -2128,237 +2111,7 @@ class TestExecutionDelay:
         )
         loop.run()
 
-        # 3 normal days + 1 flush = 4 record_account_view calls
         call_dates = [
             call[0][0] for call in audit_collector.record_account_view.call_args_list
         ]
-        assert len(call_dates) == 4
-        assert call_dates[-1] == DAYS[-1]
-
-    def test_flush_propagates_unexpected_error(self) -> None:
-        """flush 延迟信号时，get_slice 异常应向上传播而非被静默吞掉."""
-        targets = [_make_target()]
-        loop, _pipeline, _planner, _brokerage = self._make_delay_loop(
-            execution_delay=1,
-            targets=targets,
-        )
-        loop._data_feed.get_slice = Mock(
-            side_effect=RuntimeError("unexpected DB error")
-        )
-
-        with pytest.raises(RuntimeError, match="unexpected DB error"):
-            loop._execute_delayed_signal(_make_target())
-
-    def test_flush_uses_configured_knowledge_lag_days(self) -> None:
-        """flush 阶段的 knowledge_date 使用 config.knowledge_lag_days."""
-        from datetime import timedelta
-
-        from ditto_backtest.steps import StepResult
-
-        config = replace(
-            _make_config(),
-            execution_delay=1,
-            knowledge_lag_days=3,
-        )
-        data_feed = Mock()
-        data_feed.trading_days.return_value = DAYS
-        data_feed.get_slice.side_effect = _make_slice
-
-        pipeline = Mock()
-        pipeline.run.return_value = _make_target()
-
-        planner = Mock()
-        order = _make_order()
-        plan = Mock(
-            plan_id="plan-001",
-            trade_date="2026-03-01",
-            orders=(order,),
-            estimated_turnover=0.0,
-            estimated_cost=0.0,
-            blocked_orders=(),
-        )
-        planner.plan.return_value = plan
-
-        brokerage = Mock()
-        brokerage.get_account.return_value = _make_account_view()
-        brokerage.process_pending.return_value = ()
-
-        pre_trade_check = Mock()
-        pre_trade_check.check_order.return_value = OrderCheckResult(
-            decision=Decision.ACCEPT,
-            order_id="order-001",
-        )
-        fee_model = Mock()
-        fee_model.estimate.return_value = 5.0
-
-        clock = _make_clock()
-        loop = EngineLoop(
-            config=config,
-            pipeline=pipeline,
-            planner=planner,
-            brokerage=brokerage,
-            pre_trade_check=pre_trade_check,
-            data_feed=data_feed,
-            synchronizer=_make_synchronizer(data_feed, config, clock),
-            options=EngineOptions(fee_model=fee_model),
-        )
-
-        # Capture StepContext from flush step execution
-        captured_ctxs: list[object] = []
-
-        def _capturing_execute(ctx: object) -> StepResult:
-            captured_ctxs.append(ctx)
-            return StepResult.ok()
-
-        mock_step = Mock()
-        mock_step.execute = _capturing_execute
-        loop._steps = (mock_step,)
-
-        loop._execute_delayed_signal(_make_target())
-
-        # flush 应产生至少一个 StepContext
-        assert len(captured_ctxs) >= 1
-        ctx = captured_ctxs[0]
-        tc = ctx.time_context  # type: ignore[attr-defined]
-
-        # _make_slice 的 step_time = datetime(2026, 3, 1, 15, 0)
-        # knowledge_lag_days=3 → knowledge_date = 2026-02-26
-        expected_knowledge = tc.decision_time.date() - timedelta(days=3)
-        assert tc.knowledge_date == expected_knowledge
-
-    def test_flush_carries_order_book(self) -> None:
-        """flush 阶段的 StepContext 应携带 order_book."""
-        from ditto_backtest.steps import StepResult
-
-        config = replace(
-            _make_config(),
-            execution_delay=1,
-        )
-        data_feed = Mock()
-        data_feed.trading_days.return_value = DAYS
-        data_feed.get_slice.side_effect = _make_slice
-
-        planner = Mock()
-        plan = Mock(
-            plan_id="plan-001",
-            trade_date="2026-03-01",
-            orders=(),
-            estimated_turnover=0.0,
-            estimated_cost=0.0,
-            blocked_orders=(),
-        )
-        planner.plan.return_value = plan
-
-        brokerage = Mock()
-        brokerage.get_account.return_value = _make_account_view()
-        brokerage.process_pending.return_value = ()
-        mock_order_book = Mock()
-        brokerage.get_order_book.return_value = mock_order_book
-
-        pre_trade_check = Mock()
-        pre_trade_check.check_order.return_value = OrderCheckResult(
-            decision=Decision.ACCEPT,
-            order_id="order-001",
-        )
-        fee_model = Mock()
-        fee_model.estimate.return_value = 5.0
-
-        clock = _make_clock()
-        loop = EngineLoop(
-            config=config,
-            pipeline=Mock(),
-            planner=planner,
-            brokerage=brokerage,
-            pre_trade_check=pre_trade_check,
-            data_feed=data_feed,
-            synchronizer=_make_synchronizer(data_feed, config, clock),
-            options=EngineOptions(fee_model=fee_model),
-        )
-
-        captured_ctxs: list[object] = []
-
-        def _capturing_execute(ctx: object) -> StepResult:
-            captured_ctxs.append(ctx)
-            return StepResult.ok()
-
-        mock_step = Mock()
-        mock_step.execute = _capturing_execute
-        loop._steps = (mock_step,)
-
-        loop._execute_delayed_signal(_make_target())
-
-        assert len(captured_ctxs) >= 1
-        ctx = captured_ctxs[0]
-        assert ctx.order_book is mock_order_book  # type: ignore[attr-defined]
-
-    def test_flush_uses_last_timeslice_bars_not_second_slice_read(self) -> None:
-        """尾部 flush 不得从第二次 get_slice 读取污染 bar."""
-        config = replace(
-            _make_config(),
-            start_date="2026-03-01",
-            end_date="2026-03-01",
-            execution_delay=1,
-        )
-        iid = InstrumentId(1)
-        frozen_bar = _make_snapshot(iid=InstrumentId(1), close=10.0)
-        polluted_bar = _make_snapshot(iid=InstrumentId(1), close=99.0)
-
-        data_feed = Mock()
-        data_feed.trading_days.return_value = ["2026-03-01"]
-        data_feed.get_slice.return_value = Slice(
-            trade_date="2026-03-01",
-            step_time=datetime(2026, 3, 1, 15, 0),
-            bars={iid: polluted_bar},
-            benchmark_close=9999.0,
-        )
-
-        pipeline = Mock()
-        pipeline.run.return_value = _make_target()
-
-        planner = Mock()
-        planner.plan.return_value = Mock(
-            plan_id="plan-001",
-            trade_date="2026-03-01",
-            orders=(),
-            estimated_turnover=0.0,
-            estimated_cost=0.0,
-            blocked_orders=(),
-        )
-
-        brokerage = Mock()
-        brokerage.get_account.return_value = _make_account_view()
-        brokerage.get_order_book.return_value = Mock()
-        brokerage.process_pending.return_value = ()
-
-        tc = TimeContext(
-            decision_time=datetime(2026, 3, 1, 15, 0),
-            knowledge_date=datetime(2026, 2, 28).date(),
-            trade_date="2026-03-01",
-        )
-        sync = Mock(spec=Synchronizer)
-        sync.clock.return_value = _make_clock()
-        sync.stream.return_value = iter(
-            [
-                TimeSlice(
-                    time_context=tc,
-                    bars={iid: frozen_bar},
-                    benchmark_close=3000.0,
-                ),
-            ],
-        )
-
-        loop = EngineLoop(
-            config=config,
-            pipeline=pipeline,
-            planner=planner,
-            brokerage=brokerage,
-            pre_trade_check=Mock(),
-            data_feed=data_feed,
-            synchronizer=sync,
-            options=EngineOptions(fee_model=Mock()),
-        )
-
-        loop.run()
-
-        flush_input = brokerage.process_pending.call_args_list[-1].args[0]
-        assert flush_input.bars[iid].close == 10.0
+        assert call_dates == DAYS

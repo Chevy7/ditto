@@ -223,7 +223,9 @@ class FactorEvaluationFacade:
                         ),
                         quantiles=tuple(
                             QuantileForwardReturns(
-                                quantile=i, returns=tuple(quantiles[f"q_{i}"].to_list())
+                                quantile=i,
+                                returns=tuple(quantiles[f"q_{i}"].to_list()),
+                                sample_counts=tuple(quantiles[f"n_{i}"].to_list()),
                             )
                             for i in range(1, series.n_quantiles + 1)
                         ),
@@ -319,6 +321,11 @@ class FactorEvaluationFacade:
                     pl.col("trade_date") <= pl.lit(options.end).cast(pl.Date)
                 )
         except (DerivedError, AppQueryError, ValueError) as exc:
+            if (
+                isinstance(exc, AppQueryError)
+                and exc.details.get("reason") == "MEMBERSHIP_EVIDENCE_MISSING"
+            ):
+                raise
             raise AppQueryError(
                 f"因子 artifact 读取被拒绝: factor_id={factor_id} "
                 + f"version={resolved_version}: {exc}",

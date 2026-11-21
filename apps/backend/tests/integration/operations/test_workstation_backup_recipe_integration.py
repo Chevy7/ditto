@@ -5,9 +5,30 @@ from __future__ import annotations
 import shutil
 import sqlite3
 from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
+from unittest.mock import Mock
 
+import orjson
+import polars as pl
 import pytest
+from ditto_application.processes.ingestion.eod_readiness import (
+    EodDatasetReadiness,
+    EodReadinessReport,
+)
+from ditto_apps.jobs import close_session
+from ditto_apps.models.close_session import (
+    CloseAdjustmentReceipt,
+    CloseMailReceipt,
+    ClosePublicationReceipt,
+    CloseReleaseVerification,
+)
+from ditto_apps.registry.fuyao_dump import (
+    RETAINED_ADJUSTMENTS_PATH,
+    read_retained_adjustment_events,
+)
 from ditto_apps.scripts.workstation_backup_recipe import (
     RecipeError,
     backup_workstation_state,
@@ -15,6 +36,8 @@ from ditto_apps.scripts.workstation_backup_recipe import (
     restore_workstation_state,
     verify_workstation_state,
 )
+from ditto_data.sources.fuyao.client import date_to_ms
+from ditto_platform.foundation.storage.payload_backup import inspect_payload_tree
 
 pytestmark = pytest.mark.integration
 
@@ -864,3 +887,258 @@ def test_recovery_requires_the_end_notice_from_a_physical_issuer_row(tmp_path, d
     CanonicalDataService(source / "canonical").publish({dataset: data}, inputs)
     with pytest.raises(RecipeError, match="boundary evidence missing"):
         backup_workstation_state(data_root=source, backup_dir=tmp_path / "backup")
+
+
+def _close_evidence_fixture(data_root, day, at):
+    root = data_root / "operations" / "close-session"
+    store = close_session.CloseSessionEvidence(root)
+    cutoff = at.replace(minute=45)
+    late = cutoff + timedelta(hours=2)
+    old_day = day - timedelta(days=1)
+    first = ClosePublicationReceipt(
+        trade_date=old_day,
+        checked_at=at,
+        status="waiting",
+        factor_status="not_configured",
+    )
+    store.record_cutoff(first, cutoff, cutoff, ("stock_daily",))
+    published = first.model_copy(
+        update={
+            "status": "published",
+            "checked_at": late,
+            "published_at": late,
+            "etf_published_at": late,
+            "data_version_id": "a" * 64,
+            "etf_data_version_id": "b" * 64,
+        }
+    )
+    blocked = published.model_copy(
+        update={
+            "status": "blocked",
+            "invalidated_at": late + timedelta(minutes=5),
+            "scope_issues": {"csi_etf_broad": "VERSION_UNAVAILABLE"},
+        }
+    )
+    store.archive_publication(published)
+    store.archive_publication(blocked)
+    store.write(
+        published.model_copy(update={"recovered_at": late + timedelta(minutes=10)})
+    )
+    store.record_cutoff(
+        published, late + timedelta(hours=2), late + timedelta(hours=2), ()
+    )
+    store.write(first.model_copy(update={"trade_date": day}))
+    bad = old_day - timedelta(days=1)
+    (root / f"{bad}.json").write_bytes(b'{"trade_date":')
+    mail = root / "mail" / old_day.isoformat() / "overdue.json"
+    mail.parent.mkdir(parents=True)
+    mail.write_text(
+        CloseMailReceipt(
+            event="overdue",
+            message_id="fixture",
+            checked_at=cutoff,
+            status="smtp_accepted",
+            gaps=("stock_daily",),
+        ).model_dump_json()
+    )
+    witnesses = root / "verified-publications"
+    witnesses.mkdir()
+    (witnesses / ("a" * 64 + ".json")).write_text(
+        CloseReleaseVerification(
+            data_version_id="a" * 64,
+            scope_key="csi_a_share",
+            trade_date=old_day,
+            verified_at=late,
+            objects={"b" * 64: 1},
+        ).model_dump_json()
+    )
+    payload = BytesIO()
+    pl.DataFrame(
+        {
+            "thscode": ["600001.SH"],
+            "ex_date_ms": [date_to_ms(old_day)],
+            "currency": ["CNY"],
+            "dividend_per_share": [0.25],
+            "per_share_bonus": [0.0],
+            "allotment_ratio": [0.0],
+            "allotment_price": [0.0],
+        }
+    ).write_parquet(payload)
+    raw = payload.getvalue()
+    digest = sha256(raw).hexdigest()
+    retained = data_root / RETAINED_ADJUSTMENTS_PATH / f"{digest}.parquet"
+    retained.parent.mkdir(parents=True)
+    retained.write_bytes(raw)
+    adjustment = root / "adjustments" / old_day.isoformat() / "observation.json"
+    adjustment.parent.mkdir(parents=True)
+    adjustment.write_text(
+        CloseAdjustmentReceipt(
+            trade_date=old_day,
+            status="consistent",
+            rule_version="fixture",
+            primary_window_start=old_day - timedelta(days=30),
+            primary_cutoff=late,
+            fuyao_sha256=digest,
+            fuyao_observed_at=late,
+            completed_at=late,
+        ).model_dump_json()
+    )
+    return root, bad, old_day
+
+
+def _assert_restored_close_queue(monkeypatch, time_machine, root, bad, pending, start):
+    target = pending + timedelta(days=3)
+    monkeypatch.setattr(close_session, "make_app_container", Mock())
+    monkeypatch.setattr(close_session, "close_operations_root", lambda _: root)
+    monkeypatch.setattr(close_session, "resolve_previous_close", lambda *_: target)
+    monkeypatch.setattr(
+        close_session, "repair_missing_close_inputs", Mock(return_value=False)
+    )
+    monkeypatch.setattr(close_session, "_notify", Mock())
+    historical = pending - timedelta(days=1)
+    monkeypatch.setattr(
+        close_session,
+        "publish_close_history",
+        Mock(side_effect=AssertionError("need source evidence")),
+    )
+    monkeypatch.setattr(
+        close_session,
+        "latest_close_release",
+        lambda version=None, **_: (version or "a" * 64, historical),
+    )
+    verifier = Mock()
+    verifier.verify.side_effect = lambda trade_date, **_: EodReadinessReport(
+        trade_date,
+        "open",
+        datetime.now(UTC),
+        (EodDatasetReadiness("stock_daily", reason="TARGET_ROWS_MISSING"),),
+        (),
+    )
+    monkeypatch.setattr(
+        close_session, "build_eod_readiness_verifier", lambda _: verifier
+    )
+
+    def resume():
+        return close_session.resume_close_sessions(
+            (target + timedelta(days=1)).isoformat(), max_attempts=1
+        )
+
+    def morning():
+        return close_session.run_close_deadline(
+            (target + timedelta(days=1)).isoformat(), morning=True
+        )
+
+    time_machine.move_to(start - timedelta(hours=5, minutes=30), tick=False)
+    repair = resume()
+    time_machine.move_to(start, tick=False)
+    cutoff = morning()
+    for outcomes in (repair, cutoff):
+        observed = {item["trade_date"]: item for item in outcomes}
+        assert observed[bad.isoformat()]["status"] == "blocked"
+        reason = observed[bad.isoformat()]["reason"]
+        assert isinstance(reason, str)
+        assert "CLOSE_EVIDENCE_INVALID" in reason
+        assert f"{bad}.json" in reason
+        assert {pending.isoformat(), target.isoformat()} <= observed.keys()
+    store = close_session.CloseSessionEvidence(root)
+    assert store.read_cutoffs(target)[0].publication.trade_date == target
+    evidence = root / "recovery-errors" / f"{bad}.json"
+    original = evidence.read_bytes()
+    assert resume()[0]["trade_date"] == bad.isoformat()
+    assert evidence.read_bytes() == original
+    store.write(
+        ClosePublicationReceipt(
+            trade_date=bad,
+            checked_at=start,
+            status="skipped",
+            factor_status="not_configured",
+        )
+    )
+    assert bad.isoformat() in {item["trade_date"] for item in morning()}
+    assert orjson.loads(evidence.read_bytes())["recovered_at"] is not None
+    assert bad not in store.open_days(target)
+
+
+def test_close_evidence_and_recovery_queue_survive_restore(
+    tmp_path, monkeypatch, time_machine
+):
+    source, backup, restored = (
+        tmp_path / name for name in ("source", "backup", "restored")
+    )
+    day = date(2026, 11, 20)
+    at = datetime(2026, 11, 19, 14, 10, tzinfo=UTC)
+    root, bad, old_day = _close_evidence_fixture(source, day, at)
+    manifest = backup_workstation_state(data_root=source, backup_dir=backup)
+    entry = next(
+        item
+        for item in manifest["entries"]
+        if item["path"] == "operations/close-session"
+    )
+    before = inspect_payload_tree(root)
+    assert before.file_count == entry["file_count"] == 10
+    restore_workstation_state(backup_dir=backup, data_root=restored)
+    assert verify_workstation_state(data_root=restored)["passed"]
+    recovered = restored / "operations/close-session"
+    assert inspect_payload_tree(recovered).root_sha256 == before.root_sha256
+    reader = close_session.CloseSessionEvidence(recovered)
+    assert [rec.status for rec in reader.read_cutoffs(old_day)] == [
+        "open_at_check",
+        "ready_by_deadline",
+    ]
+    recovered_publication = reader.read(old_day)
+    assert recovered_publication is not None
+    assert recovered_publication.recovered_at is not None
+    (adjustment,) = reader.adjustments(old_day)
+    assert adjustment.fuyao_sha256 is not None
+    assert read_retained_adjustment_events(restored, adjustment.fuyao_sha256, old_day)[
+        "dividend_per_share"
+    ].to_list() == [0.25]
+    assert {rec.status for rec in reader.publications(old_day)} == {
+        "published",
+        "blocked",
+    }
+    _assert_restored_close_queue(
+        monkeypatch,
+        time_machine,
+        recovered,
+        bad,
+        day,
+        datetime(2026, 11, 23, 23, 30, tzinfo=UTC),
+    )
+    raw = next((source / "fuyao/dumps/adjustment-factors/retained").glob("*.parquet"))
+    raw.unlink()
+    with pytest.raises(RecipeError, match="close Fuyao original missing"):
+        backup_workstation_state(data_root=source, backup_dir=tmp_path / "incomplete")
+    (backup / "operations/close-session" / f"{old_day}.json").unlink()
+    with pytest.raises(RecipeError, match="backup identity mismatch"):
+        restore_workstation_state(backup_dir=backup, data_root=tmp_path / "refuse")
+
+
+def test_legacy_backup_declares_missing_close_evidence(tmp_path):
+    source, backup, restored = (
+        tmp_path / name for name in ("source", "backup", "restored")
+    )
+    source.mkdir()
+    manifest = backup_workstation_state(data_root=source, backup_dir=backup)
+    manifest["schema"] = "ditto.workstation-backup-recipe.v3"
+    manifest["entries"] = [
+        entry
+        for entry in manifest["entries"]
+        if entry["path"]
+        not in {"operations/close-session", "fuyao/dumps/adjustment-factors/retained"}
+    ]
+    (backup / "manifest.json").write_bytes(orjson.dumps(manifest))
+    report = restore_workstation_state(backup_dir=backup, data_root=restored)
+    row = next(
+        item
+        for item in report["restored"]
+        if item["path"] == "operations/close-session"
+    )
+    assert row["restored"] is False
+    assert "v3" in row["note"]
+    verify = verify_workstation_state(data_root=restored)
+    assert verify["passed"]
+    assert any(
+        item["path"] == row["path"] and item["status"] == "WARN"
+        for item in verify["results"]
+    )

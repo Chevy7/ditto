@@ -21,7 +21,7 @@ from ditto_data.services.metadata_service import MetadataService
 from ditto_application.exceptions import AppProcessError
 
 LOOKBACK_DAYS = 40
-RULE_VERSION = "adj-factor-tushare-fuyao-v3"
+RULE_VERSION = "adj-factor-tushare-fuyao-v4"
 
 type AdjustmentStatus = Literal["consistent", "partial", "conflict", "pending"]
 

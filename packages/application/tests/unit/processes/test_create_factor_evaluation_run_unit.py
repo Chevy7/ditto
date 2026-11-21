@@ -163,6 +163,7 @@ def test_create_evaluates_and_saves_honest_artifact(
     assert record.provenance.evaluation_period == ("2026-01-01", "2026-01-03")
     assert record.n_dates == 3
     # summary 来自真实生产者（ic_summary of series.ic）
+    assert record.ic_summary is not None
     assert record.ic_summary.mean == pytest.approx(0.4)
     assert record.ic_summary.win_rate == pytest.approx(1.0)
     stored = store.get(record.run_id)

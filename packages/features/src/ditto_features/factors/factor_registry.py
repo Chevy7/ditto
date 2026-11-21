@@ -20,6 +20,7 @@ from ditto_features.factors.volatility import VOLATILITIES
 
 __all__ = [  # noqa: RUF022 -- 分组常量按合并顺序展示
     "ALL_FACTOR_SPECS",
+    "BUILTIN_FACTOR_VERSIONS",
     "FACTOR_GROUP_LABELS",
     "FACTOR_GROUPS",
 ]
@@ -56,6 +57,8 @@ FACTOR_GROUP_LABELS: Mapping[str, str] = {
     "growth": "成长",
     "alternative": "另类",
 }
+
+BUILTIN_FACTOR_VERSIONS: Mapping[str, int] = {"value_pe": 2}
 
 ALL_FACTOR_SPECS: dict[str, FactorSpec] = {
     **PRIMITIVES,

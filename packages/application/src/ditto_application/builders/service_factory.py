@@ -1573,6 +1573,7 @@ class BacktestRuntimeBuilder:
             require_source_snapshot_lineage=True,
             participation=participation,
             monthly_execution=partitioned,
+            execution_calendar_end=history_request.calendar_end,
             disputed_cash_records=disputed_cash,
             restored_benchmark_closes=(
                 partial(historical_provider.restored_benchmark_closes, benchmark_id)

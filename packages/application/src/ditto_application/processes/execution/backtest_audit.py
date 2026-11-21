@@ -7,12 +7,16 @@
 
 from __future__ import annotations
 
+import errno
+import tempfile
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
+import orjson
 import polars as pl
 from ditto_backtest.config import (
     validate_canonical_sha256,
@@ -30,6 +34,7 @@ from ditto_execution.audit.models import (
 )
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import logger
+from ditto_platform.foundation.util.io import sha256_file
 from ditto_strategy.alpha.parameters import EffectiveParameter
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
@@ -45,12 +50,16 @@ from ditto_application.processes.execution.strategy_input import (
 )
 
 __all__ = [
+    "REPORT_WRITE_FAILURE",
     "ArtifactPersistConfig",
     "ArtifactPersistContext",
     "persist_artifact",
     "persist_audit",
     "resolve_run_id",
 ]
+
+
+REPORT_WRITE_FAILURE = "Backtest report write interrupted"
 
 
 @dataclass(frozen=True)
@@ -81,6 +90,7 @@ class ArtifactPersistConfig:
     research_snapshot_id: str | None
     research_snapshot_manifest_hash: str | None
     artifact_dir: str | None = None
+    evidence_layout: ArtifactFileLayout | None = None
     display_map: dict[InstrumentId, str] | None = None
     benchmark_id: InstrumentId | None = None
     code_version: str = ""
@@ -184,35 +194,50 @@ def persist_artifact(
         config: 持久化配置（策略信息、服务、输出设置）。
 
     """
-    # 始终将产物序列化到磁盘
-    output_dir: Path | None = None
-    if config.artifact_dir is not None:
-        output_dir = Path(config.artifact_dir) / ctx.run_id
-
     strategy_promotion = _strategy_promotion_artifact(ctx, config)
-    artifacts_map = config.write_fn(
-        ctx.report,
-        output_dir=output_dir,
-        manifest=ctx.manifest,
-        display_map=config.display_map,
-        options=BacktestArtifactWriteOptions(
-            rebalance_freq=config.rebalance_freq,
-            resume_provenance=ctx.resume_provenance,
-            strategy_promotion=strategy_promotion,
-            fee_statement=ctx.fee_statement,
-        ),
+    options = BacktestArtifactWriteOptions(
+        rebalance_freq=config.rebalance_freq,
+        resume_provenance=ctx.resume_provenance,
+        strategy_promotion=strategy_promotion,
+        fee_statement=ctx.fee_statement,
     )
-    # file_path 存储目录路径，匹配读取侧 _build_path 契约（Path(base) / filename）
-    # 从返回值推导实际目录（artifact_dir=None 时内部解析到系统临时目录）
-    if not artifacts_map:
-        return
-    resolved_dir = next(iter(artifacts_map.values())).parent
-    file_path = str(resolved_dir)
+
+    def write(directory: Path | None) -> dict[str, Path]:
+        return config.write_fn(
+            ctx.report,
+            output_dir=directory,
+            manifest=ctx.manifest,
+            display_map=config.display_map,
+            options=options,
+        )
+
+    if config.artifact_dir is None and config.evidence_layout is not None:
+        if Path(ctx.run_id).name != ctx.run_id or ctx.run_id in {"", ".", ".."}:
+            raise ValueError("invalid backtest report run identity")
+        directory = config.evidence_layout.root / "backtest-reports" / ctx.run_id
+        try:
+            _publish_report_directory(directory, write, ctx.run_id)
+        except (OSError, pl.exceptions.PolarsError) as exc:
+            raise OSError(f"{REPORT_WRITE_FAILURE}: {exc}") from exc
+    else:
+        output_dir = (
+            Path(config.artifact_dir) / ctx.run_id if config.artifact_dir else None
+        )
+        artifacts_map = write(output_dir)
+        if not artifacts_map:
+            return
+        directory = next(iter(artifacts_map.values())).parent
+    file_path = str(directory)
 
     metadata: dict[str, object] = {
         "initial_cash": config.initial_cash,
         "final_nav": ctx.report.final_nav,
         "total_trades": ctx.report.aggregated_trade_stats.total_trades,
+        **(
+            {"fill_count": len(ctx.report.fill_log)}
+            if config.evidence_layout is not None
+            else {}
+        ),
         "sharpe_ratio": ctx.report.alpha_stats.sharpe_ratio,
         "max_drawdown": ctx.report.alpha_stats.max_drawdown,
         "period_start": ctx.report.period[0],
@@ -241,6 +266,39 @@ def persist_artifact(
         created_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
     config.artifact_service.save_artifact(artifact)
+
+
+def _publish_report_directory(
+    destination: Path, write: Callable[[Path], dict[str, Path]], run_id: str
+) -> None:
+    """Expose the report and its tables as one complete immutable directory."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix=".report-", dir=destination.parent
+    ) as stage:
+        staging = Path(stage) / "report"
+        files = write(staging)
+        report = orjson.loads(files["backtest_report"].read_bytes())
+        if (
+            not isinstance(report, dict)
+            or cast("dict[str, object]", report).get("run_id") != run_id
+        ):
+            raise ValueError("backtest report identity mismatch")
+        for path in files.values():
+            if path.suffix == ".parquet":
+                pl.read_parquet_schema(path)
+        try:
+            staging.rename(destination)
+        except OSError as exc:
+            if exc.errno not in {errno.EEXIST, errno.ENOTEMPTY}:
+                raise
+            # If indexing was interrupted, an identical retry can finish it.
+            existing = {path.name: path for path in destination.iterdir()}
+            if set(existing) != {path.name for path in files.values()} or any(
+                sha256_file(path) != sha256_file(existing[path.name])
+                for path in files.values()
+            ):
+                raise ValueError(f"Conflicting backtest report for {run_id}") from exc
 
 
 def _strategy_promotion_artifact(

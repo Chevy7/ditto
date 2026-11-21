@@ -28,6 +28,7 @@ __all__ = [
     "QUOTE_PRICE_COLUMNS",
     "ClassificationSnapshotFn",
     "DataFeed",
+    "ExecutionCalendarFeed",
     "FeedInputRequirements",
     "FundamentalSnapshotFn",
     "ProviderBackedDataFeed",
@@ -80,6 +81,7 @@ class SnapshotProviders:
         default_factory=dict
     )
     monthly_execution: bool = False
+    execution_calendar_end: str | None = None
     restored_benchmark_closes: Callable[[Sequence[str]], dict[str, float]] | None = None
 
 
@@ -204,6 +206,15 @@ class DataFeed(Protocol):
         PIT 行业查询（industry_mapping）由 application 层闭包提供。
         sector_id 供 stock_sector_rotation 结构列校验与因子中性化使用。
         """
+        ...
+
+
+@runtime_checkable
+class ExecutionCalendarFeed(Protocol):
+    """Attested open sessions may extend beyond the priced execution window."""
+
+    def execution_calendar(self) -> tuple[str, ...]:
+        """Return ordered open sessions from the bound input calendar."""
         ...
 
 
@@ -818,6 +829,14 @@ class ProviderBackedDataFeed:
         else:
             self._trading_days_cache = []
         return self._trading_days_cache
+
+    def execution_calendar(self) -> tuple[str, ...]:
+        """Read through the verified calendar horizon without fetching future bars."""
+        end = self._snapshots.execution_calendar_end
+        if end is None:
+            return tuple(self.trading_days())
+        schedule = self._provider.get_schedule(self._start_date, end)
+        return tuple(sorted(schedule["trade_date"].cast(pl.String).to_list()))
 
     def get_slice(self, date: str) -> Slice:
         """Build Slice for the given date from pre-loaded bar data."""

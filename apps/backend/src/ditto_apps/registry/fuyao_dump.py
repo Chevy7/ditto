@@ -38,6 +38,9 @@ _DUMP_KEYS: dict[DumpKind, tuple[str, ...]] = {
 }
 
 
+RETAINED_ADJUSTMENTS_PATH = "fuyao/dumps/adjustment-factors/retained"
+
+
 class FuyaoSourceUnconfiguredError(RuntimeError):
     """fuyao 源未配置（FUYAO_API_KEY 缺失）：显式失败，调用方各自决定降级形态."""
 
@@ -155,7 +158,7 @@ def download_fuyao_dump(kind: DumpKind) -> FuyaoDumpDownload:
             if kind == "adjustment-factors":
                 content = staging.read_bytes()
                 digest = sha256(content).hexdigest()
-                retained = dest.parent / "retained" / f"{digest}.parquet"
+                retained = data_root / RETAINED_ADJUSTMENTS_PATH / f"{digest}.parquet"
                 if not retained.exists():
                     atomic_bytes_write(content, retained)
                 if sha256(retained.read_bytes()).hexdigest() != digest:
@@ -183,14 +186,7 @@ def read_retained_adjustment_events(
     """Verify and decode the same bytes, independently of the mutable daily name."""
     if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
         raise ValueError("invalid fuyao dump digest")
-    path = (
-        data_root
-        / "fuyao"
-        / "dumps"
-        / "adjustment-factors"
-        / "retained"
-        / f"{digest}.parquet"
-    )
+    path = data_root / RETAINED_ADJUSTMENTS_PATH / f"{digest}.parquet"
     content = path.read_bytes()
     if sha256(content).hexdigest() != digest:
         raise ValueError("fuyao retained dump checksum mismatch")

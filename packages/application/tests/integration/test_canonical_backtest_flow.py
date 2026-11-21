@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import orjson
@@ -38,6 +39,7 @@ from ditto_backtest.data_feed import (
     SnapshotProviders,
 )
 from ditto_backtest.participation import apply_market_participation, daily_participation
+from ditto_backtest.statistics import BacktestReport
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
@@ -59,6 +61,9 @@ from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.alpha.specs import ExecutionSpec
+from ditto_strategy.storage.sqlite.services.backtest_artifact_reader import (
+    BacktestArtifactReader,
+)
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
@@ -812,11 +817,13 @@ def _assert_bad_execution_preserves_current(
     assert canonical.bind(scope_key="cn_stock").version_id == version_id
 
 
-def _assert_saved_input_evidence(root, run_id, artifacts, canonical, version_id):
+def _assert_saved_input_evidence(run_id, artifacts, canonical, version_id):
     evidence = artifacts.get_artifact(f"{run_id}:historical_inputs")
     assert evidence is not None
     assert evidence.metadata["data_version_id"] == version_id
-    saved = orjson.loads((root / run_id / run_id / "backtest_report.json").read_bytes())
+    report = artifacts.get_artifact(f"artifact-{run_id}")
+    assert report is not None
+    saved = orjson.loads((Path(report.file_path) / "backtest_report.json").read_bytes())
     label = " ".join(saved["usage_context"]["limitations"])
     assert "按冻结成员区间逐日筛选" in label
     assert "起始日固定池" not in label
@@ -1305,7 +1312,7 @@ def test_publication_real_trades_and_restart(
                     slippage_model=runtime.slippage_model,
                     rule_provider=runtime.rule_provider,
                     artifact_service=artifacts,
-                    artifact_dir=str(tmp_path / run_id),
+                    evidence_layout=ArtifactFileLayout(tmp_path / "strategy-artifacts"),
                     display_map=runtime.display_map,
                     compiled_expressions=runtime.compiled_expressions,
                     validate_inputs=runtime.validate_inputs,
@@ -1323,9 +1330,7 @@ def test_publication_real_trades_and_restart(
             reports.append(service.run())
             if run_id == "first":
                 _publish_corrected_prices(canonical, version_id)
-            _assert_saved_input_evidence(
-                tmp_path, run_id, artifacts, canonical, version_id
-            )
+            _assert_saved_input_evidence(run_id, artifacts, canonical, version_id)
             assert runtime.brokerage.get_account().positions
             assert runtime.brokerage.get_account().cash.available < 100_000
         assert all(
@@ -1349,12 +1354,38 @@ def test_publication_real_trades_and_restart(
         ]
         assert trades[0] == trades[1]
         assert reports[0].final_account_state == reports[1].final_account_state
-        assert reports[0].nav_series == reports[1].nav_series
+        _assert_durable_run_files(pool, artifact_writer, tmp_path, reports)
         _assert_public_replay_keeps_version(
             pool, tmp_path, metadata, builder, canonical, artifacts, version_id
         )
     finally:
         pool.close()
+
+
+def _assert_durable_run_files(
+    pool: SQLitePool,
+    writer: SQLiteStrategyArtifactWriter,
+    root: Path,
+    reports: list[BacktestReport],
+) -> None:
+    report = reports[0]
+    assert report.nav_series == reports[1].nav_series
+    reopened = StrategyArtifactService(
+        SQLiteStrategyArtifactReader(pool), writer
+    ).get_artifact(f"artifact-{report.run_id}")
+    assert reopened is not None
+    directory = root / "strategy-artifacts" / "backtest-reports" / report.run_id
+    assert Path(reopened.file_path) == directory
+    reader = BacktestArtifactReader()
+    saved_report = reader.read_json(str(directory / "backtest_report.json"))
+    assert saved_report is not None
+    assert saved_report["final_nav"] == report.final_nav
+    nav = reader.read_parquet(str(directory / "nav.parquet"))
+    fills = reader.read_parquet(str(directory / "fill_log.parquet"))
+    assert nav is not None
+    assert nav["nav"].to_list() == [value for _, value in report.nav_series]
+    assert fills is not None
+    assert fills.height == len(report.fill_log) > 0
 
 
 @pytest.mark.integration

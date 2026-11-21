@@ -99,9 +99,28 @@ def gross_quantile_series(
         for quantile in range(1, n_quantiles + 1)
         if f"q_{quantile}" not in wide.columns
     ]
-    return dates.join(
-        wide.with_columns(missing), on="trade_date", how="left", maintain_order="left"
-    ).with_columns((pl.col(f"q_{n_quantiles}") - pl.col("q_1")).alias("spread"))
+    counts = returns.pivot(on="quantile", index="trade_date", values="count")
+    counts = counts.rename(
+        {name: f"n_{name}" for name in counts.columns if name != "trade_date"}
+    )
+    return (
+        dates.join(
+            wide.with_columns(missing),
+            on="trade_date",
+            how="left",
+            maintain_order="left",
+        )
+        .join(counts, on="trade_date", how="left", maintain_order="left")
+        .with_columns(
+            (pl.col(f"q_{n_quantiles}") - pl.col("q_1")).alias("spread"),
+            *(
+                (
+                    pl.col(name).fill_null(0) if name in counts.columns else pl.lit(0)
+                ).alias(name)
+                for name in (f"n_{group}" for group in range(1, n_quantiles + 1))
+            ),
+        )
+    )
 
 
 def quantile_nav_series(

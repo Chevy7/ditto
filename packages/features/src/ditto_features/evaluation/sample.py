@@ -1,7 +1,7 @@
 """Evidence for the actual security-session sample and gross forward returns."""
 
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -47,6 +47,7 @@ class QuantileForwardReturns(BaseModel):
 
     quantile: int = Field(ge=1)
     returns: tuple[float | None, ...]
+    sample_counts: tuple[Annotated[int, Field(ge=0)], ...] | None = None
 
 
 class GrossForwardReturns(BaseModel):

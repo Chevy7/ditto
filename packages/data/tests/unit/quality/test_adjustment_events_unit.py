@@ -156,6 +156,24 @@ class TestDeriveEventAdjustmentRatios:
         assert result["adjustment_ratio"][0] == pytest.approx(12.0 / 11.0)
         assert result["event_kind"][0] == "allotment"
 
+    @pytest.mark.parametrize("price", [-2.0, float("nan"), float("inf")])
+    def test_invalid_allotment_price_underivable(self, price: float) -> None:
+        result = derive_event_adjustment_ratios(
+            _events([(1, None, None, 0.1, price)]), _closes([(1, 10.0)])
+        )
+
+        assert result["event_kind"][0] == "allotment"
+        assert result["underivable_reason"][0] == "invalid_allotment_price"
+        assert result["adjustment_ratio"][0] is None
+
+    def test_negative_bonus_remains_comparable(self) -> None:
+        result = derive_event_adjustment_ratios(
+            _events([(1, None, -0.2, None, None)]), _closes([(1, 10.0)])
+        )
+
+        assert result["event_kind"][0] == "bonus"
+        assert result["adjustment_ratio"][0] == pytest.approx(0.8)
+
     def test_complex_ex_rights_event(self) -> None:
         # 复合除权例：分红 1 元 + 每股送 0.2
         events = _events([(1, 1.0, 0.2, None, None)])

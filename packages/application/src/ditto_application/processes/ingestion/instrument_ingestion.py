@@ -256,11 +256,24 @@ def _try_fetch_data_by_instrument(
     try:
         frame = _fetch_by_dataset(fetchers, dataset_enum, source_ticker, params)
         if (
-            dataset_enum in (Dataset.STOCK_DAILY, Dataset.FUND_SHARE)
+            dataset_enum
+            in {
+                Dataset.STOCK_DAILY,
+                Dataset.ETF_DAILY,
+                Dataset.FUND_ADJ,
+                Dataset.ETF_NAV,
+                Dataset.ETF_DIVIDEND,
+                Dataset.FUND_SHARE,
+            }
             and not frame.is_empty()
         ):
+            day_column = (
+                "knowledge_date"
+                if dataset_enum is Dataset.ETF_DIVIDEND
+                else "trade_date"
+            )
             in_scope = (pl.col("source_ticker") == source_ticker) & pl.col(
-                "trade_date"
+                day_column
             ).cast(pl.Date).is_between(
                 date.fromisoformat(params.start_date),
                 date.fromisoformat(params.end_date),

@@ -54,7 +54,7 @@ from ditto_platform.foundation.storage.sqlite_backup import (
 
 from ditto_apps.cli.utils.output import output_json_dict, output_json_dicts
 from ditto_apps.jobs.close_run_evidence import close_run_evidence
-from ditto_apps.jobs.close_session import refresh_close_verifications
+from ditto_apps.jobs.close_session import CloseScope, refresh_close_verifications
 from ditto_apps.jobs.eod_evidence import run_eod_readiness_verification
 from ditto_apps.jobs.flows.eod import run_eod_pipeline
 from ditto_apps.jobs.flows.repair import run_sparse_pit_reattestation
@@ -207,6 +207,9 @@ def verify_eod(
 @app.command("verify-close-receipt")
 def verify_close_receipt(
     trade_date: str = typer.Option(..., "--date", help="核验原业务日 YYYY-MM-DD"),
+    scope: list[CloseScope] | None = typer.Option(
+        None, "--scope", help="核验范围 (可重复), 默认核验 A 股与 ETF"
+    ),
 ) -> None:
     """Fully verify the close receipt's published versions and save observations."""
     try:
@@ -215,11 +218,28 @@ def verify_close_receipt(
         raise typer.BadParameter(
             "请使用有效交易日 YYYY-MM-DD", param_hint="--date"
         ) from exc
-    verified = refresh_close_verifications(day)
-    output_json_dict(
-        {scope: timestamp.isoformat() for scope, timestamp in verified.items()}
+    outcome = (
+        refresh_close_verifications(
+            day,
+            scopes=tuple(dict.fromkeys(scope)),
+        )
+        if scope
+        else refresh_close_verifications(day)
     )
-    if not verified:
+    output_json_dict(
+        {
+            "trade_date": outcome.trade_date.isoformat(),
+            "status": outcome.status,
+            "requested_scopes": [scope.value for scope in outcome.requested_scopes],
+            "verified_at": {
+                key: timestamp.isoformat()
+                for key, timestamp in outcome.verified_at.items()
+            },
+            "scope_issues": outcome.scope_issues,
+            "scope_issue_details": outcome.scope_issue_details,
+        }
+    )
+    if outcome.scope_issues:
         raise typer.Exit(1)
 
 

@@ -1362,7 +1362,13 @@ class FrozenHistoryProvider:
             "income_statement": (
                 ("net_profit", bool(fields & {"roe", "net_margin"}), False),
                 ("revenue", "net_margin" in fields, True),
-                ("eps", bool(fields & {"eps", "pe_ratio"}), "pe_ratio" in fields),
+                (
+                    "eps",
+                    bool(
+                        fields & {"eps", "pe_ratio", "fundamentals.earnings_per_share"}
+                    ),
+                    "pe_ratio" in fields,
+                ),
             ),
             "balance_sheet": (("net_assets", "roe" in fields, True),),
         }

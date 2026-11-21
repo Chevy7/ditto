@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import date
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import orjson
 import polars as pl
@@ -49,7 +50,12 @@ class ForwardReturnService:
         ).with_columns(pl.col("trade_date").str.to_date())
         self.asset_class: Literal["stock", "etf"] = self._scope.asset_class
         self._factor_frame = factor_frame
-        self.candidate_frame = self._align_candidates(factor_frame)
+        self._membership = _membership_frame(self._scope)
+        aligned = self._align_cross_sections(factor_frame)
+        self._aligned_dates = aligned.select(
+            pl.col("effective_date").alias("trade_date")
+        ).unique()
+        self.candidate_frame = self._select_decision_members(aligned)
         self.factor_frame = self.candidate_frame.filter(
             pl.col("value").is_finite()
         ).drop("effective_date")
@@ -57,12 +63,12 @@ class ForwardReturnService:
     def align_factor(self, frame: pl.DataFrame) -> pl.DataFrame:
         """Return finite factor values at their first usable decision close."""
         return (
-            self._align_candidates(frame)
+            self._select_decision_members(self._align_cross_sections(frame))
             .filter(pl.col("value").is_finite())
             .drop("effective_date")
         )
 
-    def _align_candidates(self, frame: pl.DataFrame) -> pl.DataFrame:
+    def _align_cross_sections(self, frame: pl.DataFrame) -> pl.DataFrame:
         """
         Move each complete cross-section to its first usable session close.
 
@@ -73,7 +79,9 @@ class ForwardReturnService:
         dtype = frame.schema.get("availability_time")
         if not isinstance(dtype, pl.Datetime) or dtype.time_zone is None:
             raise AppQueryError("factor availability requires an aware timestamp")
-        frame = frame.with_columns(pl.col("trade_date").cast(pl.Date))
+        frame = frame.with_columns(
+            pl.col("trade_date").cast(pl.Date), pl.col("instrument_id").cast(pl.Int64)
+        )
         if frame["availability_time"].null_count():
             raise AppQueryError("factor availability must be complete")
         sessions = self._schedule.select(
@@ -112,13 +120,35 @@ class ForwardReturnService:
             .sort("decision_date")
             .filter(pl.col("trade_date") == pl.col("trade_date").cum_max())
         )
-        result = (
+        return (
             frame.join(mapping.select("trade_date", "decision_date"), on="trade_date")
             .rename({"trade_date": "effective_date", "decision_date": "trade_date"})
             .sort(["trade_date", "instrument_id"])
         )
+
+    def _select_decision_members(self, aligned: pl.DataFrame) -> pl.DataFrame:
+        """Apply half-open membership at each aligned session close."""
+        active = (
+            aligned.select("instrument_id", "trade_date")
+            .join(self._membership, on="instrument_id")
+            .filter(
+                (pl.col("effective_from") <= pl.col("trade_date"))
+                & (
+                    pl.col("effective_to").is_null()
+                    | (pl.col("trade_date") < pl.col("effective_to"))
+                )
+                & (pl.col("known_at").is_null() | (pl.col("known_at") <= _close_time()))
+            )
+            .select("instrument_id", "trade_date")
+            .unique()
+        )
         self._canonical.assert_usable(self._publication.version_id)
-        return result
+        return aligned.join(
+            active,
+            on=["instrument_id", "trade_date"],
+            how="semi",
+            maintain_order="left",
+        )
 
     def label_sessions(self, holding_period: int) -> pl.DataFrame:
         """D and D+H exact closes within the publication's information cutoff."""
@@ -170,9 +200,7 @@ class ForwardReturnService:
             self._factor_frame.with_columns(pl.col("trade_date").cast(pl.Date))
             .filter(pl.col("trade_date").is_between(first, last))
             .join(
-                self.candidate_frame.select(
-                    pl.col("effective_date").alias("trade_date")
-                ).unique(),
+                self._aligned_dates,
                 on="trade_date",
                 how="anti",
             )
@@ -292,3 +320,75 @@ def _close_time() -> pl.Expr:
         pl.col("trade_date").cast(pl.Datetime).dt.replace_time_zone("Asia/Shanghai")
         + pl.duration(hours=15)
     ).dt.convert_time_zone("UTC")
+
+
+def _membership_frame(scope: PublishedHistoryScope) -> pl.DataFrame:
+    """Read the membership dates and any observation time from the bound version."""
+    details = {"reason": "MEMBERSHIP_EVIDENCE_MISSING"}
+    if not scope.membership_intervals:
+        raise AppQueryError(
+            "canonical decision membership evidence is missing", details=details
+        )
+    rows: list[tuple[int, date, date | None, datetime | None]] = []
+    for row in scope.membership_intervals:
+        try:
+            instrument = int(str(row["instrument_id"]))
+            first = date.fromisoformat(str(row["effective_from"]))
+            raw_end = row.get("effective_to")
+            last = date.fromisoformat(str(raw_end)) if raw_end is not None else None
+            observed = row.get("known_at")
+            if observed is None and scope.sample_pool.get("universe_type") in (
+                "index",
+                "sector",
+            ):
+                raise AppQueryError(
+                    "canonical decision membership lacks a disclosure time",
+                    details=details,
+                )
+            known_at = (
+                _membership_known_at(str(observed)) if observed is not None else None
+            )
+            if instrument <= 0 or (last is not None and first >= last):
+                raise ValueError("invalid membership interval")
+        except (KeyError, ValueError) as exc:
+            raise AppQueryError(
+                "canonical decision membership evidence is invalid"
+            ) from exc
+        rows.append((instrument, first, last, known_at))
+    roster_ids: set[int] = set()
+    for row in scope.roster:
+        instrument = row.get("instrument_id")
+        if type(instrument) is not int:
+            raise AppQueryError(
+                "canonical decision membership evidence is invalid", details=details
+            )
+        roster_ids.add(instrument)
+    if not roster_ids or not roster_ids.issubset({row[0] for row in rows}):
+        raise AppQueryError(
+            "canonical decision membership evidence is incomplete", details=details
+        )
+    return pl.DataFrame(
+        rows,
+        schema={
+            "instrument_id": pl.Int64,
+            "effective_from": pl.Date,
+            "effective_to": pl.Date,
+            "known_at": pl.Datetime(time_zone="UTC"),
+        },
+        orient="row",
+    )
+
+
+def _membership_known_at(value: str) -> datetime:
+    """A dated disclosure without an hour is usable after that local date."""
+    try:
+        day = date.fromisoformat(value)
+    except ValueError:
+        timestamp = datetime.fromisoformat(value)
+    else:
+        return datetime.combine(
+            day + timedelta(days=1), time.min, ZoneInfo("Asia/Shanghai")
+        ).astimezone(UTC)
+    if timestamp.tzinfo is None:
+        raise ValueError("membership disclosure timestamp must be timezone aware")
+    return timestamp.astimezone(UTC)

@@ -49,8 +49,17 @@ FACTOR_EVALUATION_LABEL_DEFINITION_V3 = (
     "factor-evaluation.label.available_cross_section.close_to_close.v3"
 )
 
+FACTOR_EVALUATION_LABEL_DEFINITION_V4 = (
+    "factor-evaluation.label.decision_membership.close_to_close.v4"
+)
 _LEGACY_SCHEMA_VERSION = 2
 _DIAGNOSTIC_SCHEMA_VERSION = 3
+_DECISION_MEMBERSHIP_SCHEMA_VERSION = 4
+_LABEL_DEFINITIONS = {
+    _LEGACY_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V2,
+    _DIAGNOSTIC_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V3,
+    _DECISION_MEMBERSHIP_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V4,
+}
 _RUN_ID_PREFIX = "factor-evaluation:sha256:"
 _MONTHS_PER_YEAR = 12
 
@@ -149,7 +158,7 @@ class FactorEvaluationRunRecord:
     quantile_nav: tuple[QuantileNavPath, ...]
     ls_nav: tuple[float | None, ...]
     monthly_ic: tuple[MonthlyIcObservation, ...]
-    ic_summary: ICSummary
+    ic_summary: ICSummary | None
     created_at: datetime
     schema_version: int = field(default=_LEGACY_SCHEMA_VERSION)
     sample: FactorEvaluationSample | None = None
@@ -157,9 +166,9 @@ class FactorEvaluationRunRecord:
 
     def __post_init__(self) -> None:
         """Fail closed on partial identity or inconsistent series shapes."""
-        if type(self.schema_version) is not int or self.schema_version not in (
-            _LEGACY_SCHEMA_VERSION,
-            _DIAGNOSTIC_SCHEMA_VERSION,
+        if (
+            type(self.schema_version) is not int
+            or self.schema_version not in _LABEL_DEFINITIONS
         ):
             raise ValueError("unsupported factor evaluation run schema_version")
         if type(self.provenance) is not R3FactorDiagnosticsProvenance:
@@ -176,17 +185,12 @@ class FactorEvaluationRunRecord:
         _bounded_int(self.rolling_ir_window, field_name="rolling_ir_window", minimum=2)
         if type(self.input_identity) is not FactorEvaluationInput:
             raise ValueError("factor evaluation requires actual input identity")
-        expected_label = (
-            FACTOR_EVALUATION_LABEL_DEFINITION_V3
-            if self.schema_version == _DIAGNOSTIC_SCHEMA_VERSION
-            else FACTOR_EVALUATION_LABEL_DEFINITION_V2
-        )
+        expected_label = _LABEL_DEFINITIONS[self.schema_version]
         if self.label_definition != expected_label:
             raise ValueError("unsupported factor evaluation label definition")
         self._validate_series_shapes()
         self._validate_diagnostics()
-        if type(self.ic_summary) is not ICSummary:
-            raise ValueError("ic_summary must be an ICSummary")
+        self._validate_ic_summary()
         monthly = self.monthly_ic
         if type(monthly) is not tuple or any(
             type(cell) is not MonthlyIcObservation for cell in monthly
@@ -195,6 +199,15 @@ class FactorEvaluationRunRecord:
         if type(self.created_at) is not datetime or self.created_at.tzinfo is None:
             raise ValueError("created_at must be a timezone-aware datetime")
         object.__setattr__(self, "created_at", self.created_at.astimezone(UTC))
+
+    def _validate_ic_summary(self) -> None:
+        if self.schema_version == _DECISION_MEMBERSHIP_SCHEMA_VERSION and not any(
+            value is not None for value in self.ic
+        ):
+            if self.ic_summary is not None:
+                raise ValueError("undefined IC must not have a statistical summary")
+        elif type(self.ic_summary) is not ICSummary:
+            raise ValueError("ic_summary must be an ICSummary")
 
     def _validate_series_shapes(self) -> None:
         """Align every series column onto the shared IC trade-date axis."""
@@ -243,6 +256,24 @@ class FactorEvaluationRunRecord:
             )
         ):
             raise ValueError("factor evaluation diagnostics axes are inconsistent")
+
+        if self.schema_version == _DECISION_MEMBERSHIP_SCHEMA_VERSION:
+            for column in gross.quantiles:
+                counts = column.sample_counts
+                if (
+                    counts is None
+                    or len(counts) != axis_length
+                    or any(
+                        (count == 0) != (value is None)
+                        for count, value in zip(counts, column.returns, strict=True)
+                    )
+                ):
+                    raise ValueError("quantile sample counts are inconsistent")
+            if (
+                sum(sum(column.sample_counts or ()) for column in gross.quantiles)
+                != sample.labeled_count
+            ):
+                raise ValueError("quantile sample counts differ from labeled sample")
 
     def _validate_quantile_paths(self, axis_length: int) -> None:
         """Require complete, unique, ordered quantile NAV paths."""
@@ -305,7 +336,20 @@ class FactorEvaluationRunRecord:
             )
             for row in series.monthly_ic.to_dicts()
         )
-        diagnostic = series.sample is not None
+        gross = series.gross_forward_returns
+        schema_version = _LEGACY_SCHEMA_VERSION
+        if series.sample is not None:
+            schema_version = _DIAGNOSTIC_SCHEMA_VERSION
+            if gross is not None and all(
+                column.sample_counts is not None for column in gross.quantiles
+            ):
+                schema_version = _DECISION_MEMBERSHIP_SCHEMA_VERSION
+        ic_summary = ic_summary_value
+        if (
+            schema_version == _DECISION_MEMBERSHIP_SCHEMA_VERSION
+            and not series.ic["ic"].is_finite().fill_null(False).any()
+        ):
+            ic_summary = None
         return cls(
             provenance=provenance,
             input_identity=series.input_identity,
@@ -314,11 +358,7 @@ class FactorEvaluationRunRecord:
             holding_period=series.holding_period,
             n_quantiles=series.n_quantiles,
             rolling_ir_window=rolling_ir_window,
-            label_definition=(
-                FACTOR_EVALUATION_LABEL_DEFINITION_V3
-                if diagnostic
-                else FACTOR_EVALUATION_LABEL_DEFINITION_V2
-            ),
+            label_definition=_LABEL_DEFINITIONS[schema_version],
             n_dates=series.n_dates,
             dates=dates,
             ic=tuple(
@@ -335,11 +375,9 @@ class FactorEvaluationRunRecord:
                 for value in series.ls_nav["ls_nav"].to_list()
             ),
             monthly_ic=monthly,
-            ic_summary=ic_summary_value,
+            ic_summary=ic_summary,
             created_at=created_at,
-            schema_version=_DIAGNOSTIC_SCHEMA_VERSION
-            if diagnostic
-            else _LEGACY_SCHEMA_VERSION,
+            schema_version=schema_version,
             sample=series.sample,
             gross_forward_returns=series.gross_forward_returns,
         )
@@ -391,7 +429,7 @@ class FactorEvaluationRunRecord:
             **(
                 {
                     "gross_forward_returns": self.gross_forward_returns.model_dump(
-                        mode="json"
+                        mode="json", exclude_none=True
                     )
                 }
                 if self.gross_forward_returns is not None
@@ -416,14 +454,9 @@ class FactorEvaluationRunRecord:
                 }
                 for cell in self.monthly_ic
             ],
-            "ic_summary": {
-                "mean": self.ic_summary.mean,
-                "std": self.ic_summary.std,
-                "icir": self.ic_summary.icir,
-                "t_stat": self.ic_summary.t_stat,
-                "p_value": self.ic_summary.p_value,
-                "win_rate": self.ic_summary.win_rate,
-            },
+            "ic_summary": asdict(self.ic_summary)
+            if self.ic_summary is not None
+            else None,
         }
 
     @classmethod
@@ -435,7 +468,7 @@ class FactorEvaluationRunRecord:
         try:
             provenance_data = cast("dict[str, object]", data["provenance"])
             return_definition = cast("dict[str, object]", data["return_definition"])
-            summary = cast("dict[str, object]", data["ic_summary"])
+            summary = cast("dict[str, object] | None", data["ic_summary"])
             evaluation_period = cast(
                 "list[object]", provenance_data["evaluation_period"]
             )
@@ -506,7 +539,9 @@ class FactorEvaluationRunRecord:
                     t_stat=float(cast("float", summary["t_stat"])),
                     p_value=float(cast("float", summary["p_value"])),
                     win_rate=float(cast("float", summary["win_rate"])),
-                ),
+                )
+                if summary is not None
+                else None,
                 created_at=datetime.fromisoformat(str(data["created_at"])),
                 schema_version=int(cast("int", data["schema_version"])),
                 sample=FactorEvaluationSample.model_validate(data["sample"])

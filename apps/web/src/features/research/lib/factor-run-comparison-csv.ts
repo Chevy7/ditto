@@ -25,10 +25,11 @@ export type FactorRunMetricsRow = {
 export function factorRunMetricsRow(detail: FactorEvaluationRunDetail): FactorRunMetricsRow {
 	const ends = detail.series.grossForwardReturns?.labelEndDates;
 	const { sample, icSummary } = detail;
-	const icDays = detail.series.ic.filter((value) => value !== null).length;
-	const decimals = (value: number, available: boolean): string => (available ? value.toFixed(4) : "—");
+	const icDays = icSummary.validDays ?? detail.series.ic.filter((value) => value !== null).length;
+	const decimals = (value: number | null, available: boolean): string =>
+		available && value !== null ? value.toFixed(4) : "—";
 	const hasIc = !sample || icDays > 0;
-	const hasVariation = !sample || (icDays > 1 && icSummary.std > 0);
+	const hasVariation = !sample || (icDays > 1 && (icSummary.std ?? 0) > 0);
 	return {
 		runId: detail.runId,
 		dataLimitations: detail.inputIdentity.dataLimitations.join("; "),
@@ -131,6 +132,7 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 	const { series, sample } = detail;
 	const gross = series.grossForwardReturns;
 	if (!gross || !sample) return "";
+	const countedGroups = gross.quantiles.filter(({ sampleCounts }) => sampleCounts != null);
 	const header = [
 		"trade_date",
 		"label_end_date",
@@ -138,6 +140,7 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 		"rolling_ir",
 		...gross.quantiles.map(({ quantile }) => `q_${quantile}_gross_forward_return`),
 		"gross_forward_spread",
+		...countedGroups.map(({ quantile }) => `q_${quantile}_sample_count`),
 		"run_id",
 		"factor_run_id",
 		"factor_manifest_hash",
@@ -171,6 +174,7 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 			series.rollingIr[i],
 			...gross.quantiles.map(({ returns }) => returns[i]),
 			gross.spread[i],
+			...countedGroups.map(({ sampleCounts }) => sampleCounts?.[i]),
 			detail.runId,
 			detail.inputIdentity.factorRunId,
 			detail.inputIdentity.factorManifestHash,

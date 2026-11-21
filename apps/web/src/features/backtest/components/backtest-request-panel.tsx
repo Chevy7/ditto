@@ -41,7 +41,7 @@ const statuses: Readonly<Record<string, string>> = {
 
 export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 	const recoverable = run.status === "failed" || run.status === "cancelled";
-	const [open, setOpen] = useState(recoverable);
+	const [open, setOpen] = useState(recoverable || run.reportState === "missing");
 	const [storageError, setStorageError] = useState("");
 	const [participationDate, setParticipationDate] = useState("");
 	const [showParticipation, setShowParticipation] = useState(false);
@@ -306,6 +306,7 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 						) : (
 							request.issuerNotices.length === 0 && <p>尚无已保存的冻结来源。</p>
 						)}
+						{run.reportState === "missing" && !canRerun && <p>原运行缺少可用于原样重跑的固定输入。</p>}
 						{recoverable || canRerun ? (
 							<div className="space-y-2">
 								<p>

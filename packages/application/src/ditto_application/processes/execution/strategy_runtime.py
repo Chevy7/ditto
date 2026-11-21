@@ -41,7 +41,9 @@ def financial_dependencies(compiled: CompiledExpressions | None) -> tuple[str, .
         return ("income_statement", "balance_sheet")
     return (
         ("income_statement",)
-        if columns.intersection({"eps", "net_margin", "pe_ratio"})
+        if columns.intersection(
+            {"eps", "net_margin", "pe_ratio", "fundamentals.earnings_per_share"}
+        )
         else ()
     )
 

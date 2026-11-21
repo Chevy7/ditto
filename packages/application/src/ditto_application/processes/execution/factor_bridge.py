@@ -29,7 +29,10 @@ from ditto_features.expression.contracts import (
 )
 from ditto_features.expression.diagnostics import ExpressionCompileError
 from ditto_features.expression.lexer import tokenize
-from ditto_features.factors.factor_specs import ALL_FACTOR_SPECS
+from ditto_features.factors.factor_registry import (
+    ALL_FACTOR_SPECS,
+    BUILTIN_FACTOR_VERSIONS,
+)
 from ditto_features.factors.spec import FactorSpec
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
 from ditto_strategy.alpha.selection_evidence import (
@@ -397,7 +400,12 @@ class FactorBridge:
         self._factor_versions: Mapping[str, int] = (
             factor_versions
             if factor_versions is not None
-            else dict.fromkeys(self._registry, 1)
+            else {
+                name: BUILTIN_FACTOR_VERSIONS.get(name, 1)
+                if factor_registry is None
+                else 1
+                for name in self._registry
+            }
         )
         self._require_registered_factor_ids = require_registered_factor_ids
 
@@ -494,7 +502,7 @@ class FactorBridge:
         expr_or_id: str,
     ) -> tuple[str | None, int]:
         if not self._require_registered_factor_ids:
-            return None, 1
+            return None, self._factor_versions.get(expr_or_id, 1)
         version = self._factor_versions.get(expr_or_id)
         if type(version) is not int or version <= 0:
             raise AppProcessError(

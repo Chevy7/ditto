@@ -623,6 +623,8 @@ def _audit(
     binding: StrategyExecutionBinding,
     snapshot: ResearchSnapshotBinding,
     backtest: BacktestExecutionConfigBinding,
+    *,
+    execution_delay_sessions: int = 0,
 ) -> ResearchExecutionAudit:
     semantics = ResearchExecutionSemantics(
         experiment_id="experiment-1",
@@ -646,7 +648,7 @@ def _audit(
         embargo_sessions=2,
         seed=42,
         knowledge_lag_days=1,
-        execution_delay_sessions=0,
+        execution_delay_sessions=execution_delay_sessions,
         baseline_registry_manifest_hash=_sha("6"),
         baseline_plan=None,
         policy=default_stock_execution_policy(),
@@ -777,6 +779,7 @@ def _fixture(
     *,
     rules: VerifiedInstrumentRulesArtifact | None = None,
     checkpoint_store: _CheckpointStore | None = None,
+    execution_delay_sessions: int = 0,
 ) -> tuple[
     FrozenAuditResearchBacktestFactory,
     ResearchExecutionAudit,
@@ -804,7 +807,12 @@ def _fixture(
     builder = _Builder(delegate=runtime_builder)
     loader = _Loader(frames, rules)
     checkpoints = checkpoint_store or _CheckpointStore()
-    audit = _audit(binding, snapshot, _backtest(snapshot, rules))
+    audit = _audit(
+        binding,
+        snapshot,
+        _backtest(snapshot, rules),
+        execution_delay_sessions=execution_delay_sessions,
+    )
     return (
         FrozenAuditResearchBacktestFactory(
             strategy_reader=reader,
@@ -1092,6 +1100,44 @@ def test_factory_publishes_only_resumable_strategy_checkpoints() -> None:
         audit.backtest_run_id,
     ]
     assert checkpoints.saved[-1].resume_from == _DATES[-1]
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("execution_delay_sessions", [1, 2])
+def test_strict_fold_executes_only_targets_due_in_its_frozen_window(
+    execution_delay_sessions: int,
+) -> None:
+    checkpoints = _CheckpointStore()
+    factory, audit, *_ = _fixture(
+        checkpoint_store=checkpoints,
+        execution_delay_sessions=execution_delay_sessions,
+    )
+
+    report = factory.build(audit, external_should_stop=_never_stop).service.run()
+    state = BacktestRuntimeStateSnapshot.from_json(
+        checkpoints.saved[-1].runtime_state_json,
+    )
+    assert state.delayed_signals[0].trade_date == _DATES[0]
+    assert state.delayed_signals[0].due_session == (
+        _DATES[1] if execution_delay_sessions == 1 else None
+    )
+
+    if execution_delay_sessions == 1:
+        assert report.fill_log
+        assert {fill.event_time.date().isoformat() for fill in report.fill_log} == {
+            _DATES[1]
+        }
+        assert report.alpha_stats.total_fees > 0.0
+    else:
+        assert report.fill_log == ()
+        assert report.alpha_stats.total_fees == 0.0
+
+    restored = factory.build(
+        _resume_audit(audit),
+        external_should_stop=_never_stop,
+    ).service.run()
+    assert restored.fill_log == report.fill_log
+    assert restored.alpha_stats.total_fees == report.alpha_stats.total_fees
 
 
 def test_factory_resumes_exact_parent_checkpoint_with_full_runtime_state() -> None:

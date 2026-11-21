@@ -890,7 +890,7 @@ def test_factor_evidence_freezes_every_versioned_code_registration() -> None:
     assert {
         "momentum_1m@1",
         "quality_roe@1",
-        "value_pe@1",
+        "value_pe@2",
         "volatility_factor@1",
     }.issubset(evidence)
     assert all(item.artifact_kind == "factor" for item in evidence.values())

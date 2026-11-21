@@ -38,6 +38,8 @@ type UnderivableReason = Literal[
     "empty_event",
     "missing_prev_close",
     "missing_allotment_price",
+    "invalid_allotment_price",
+    "non_finite_adjustment_ratio",
     "non_positive_reference_price",
 ]
 
@@ -153,7 +155,7 @@ def derive_event_adjustment_ratios(
     bonus = pl.col("per_share_bonus").fill_null(0.0)
     allotment = pl.col("allotment_ratio").fill_null(0.0)
     has_dividend = dividend > 0
-    has_bonus = bonus > 0
+    has_bonus = bonus != 0
     has_allotment = allotment > 0
     kind = (
         pl.when(
@@ -174,25 +176,36 @@ def derive_event_adjustment_ratios(
     closes = prev_closes.select("instrument_id", "prev_close")
     # 配股价按 0 参与公式：allotment>0 且缺价已由 reason 前置判为不可推导，
     # ratio 被守卫置 null；否则 0×null 的空值传播会污染无关事件的参考价。
-    allotment_price = pl.col("allotment_price").fill_null(0.0)
+    raw_allotment_price = pl.col("allotment_price")
+    allotment_price = (
+        pl.when(has_allotment).then(raw_allotment_price.fill_null(0.0)).otherwise(0.0)
+    )
     reference_price = (
         pl.col("prev_close") - dividend + allotment * allotment_price
     ) / (1.0 + bonus + allotment)
+    calculated_ratio = pl.col("prev_close") / reference_price
     reason = (
         pl.when(kind == pl.lit("empty"))
         .then(pl.lit("empty_event"))
         .when(pl.col("prev_close").is_null())
         .then(pl.lit("missing_prev_close"))
-        .when(has_allotment & pl.col("allotment_price").is_null())
+        .when(has_allotment & raw_allotment_price.is_null())
         .then(pl.lit("missing_allotment_price"))
+        .when(
+            has_allotment
+            & (~raw_allotment_price.is_finite() | (raw_allotment_price <= 0))
+        )
+        .then(pl.lit("invalid_allotment_price"))
         .when((reference_price.is_not_null()) & (reference_price <= 0))
         .then(pl.lit("non_positive_reference_price"))
+        .when(~reference_price.is_finite() | ~calculated_ratio.is_finite())
+        .then(pl.lit("non_finite_adjustment_ratio"))
         .otherwise(None)
         .cast(pl.String)
     )
     ratio = (
         pl.when(reason.is_null() & reference_price.is_not_null())
-        .then(pl.col("prev_close") / reference_price)
+        .then(calculated_ratio)
         .otherwise(None)
     )
 

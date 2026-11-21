@@ -118,6 +118,8 @@ def _make_minimal_service(
     audit_service: MagicMock | None = None,
     artifact_service: MagicMock | None = None,
     data_feed: MagicMock | None = None,
+    *,
+    options: BacktestServiceOptions | None = None,
 ) -> BacktestService:
     """创建最小 BacktestService 实例（所有依赖均为 mock）。"""
     if config is None:
@@ -131,7 +133,7 @@ def _make_minimal_service(
     if data_feed is None:
         mock_data_feed.get_history.return_value = _visible_factor_history()
 
-    options = BacktestServiceOptions(
+    options = options or BacktestServiceOptions(
         audit_service=audit_service,
         artifact_service=artifact_service,
     )
@@ -2396,3 +2398,45 @@ class TestBacktestStepMetricsCallback:
         assert options.on_step_complete is not None
         options.on_step_complete("DelayedSignalStep", 0.125, True)
         options.on_step_complete("DelayedSignalStep", 0.125, False)
+
+
+def test_report_publication_survives_interruption_and_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ditto_application.artifact_evidence import ArtifactFileLayout
+    from ditto_application.processes.execution import strategy_input
+
+    mock_engine = MagicMock(return_value=_make_engine_result(run_id="durable-run"))
+    monkeypatch.setattr(EngineLoop, "run", mock_engine)
+    artifact_service = MagicMock()
+    options = BacktestServiceOptions(
+        artifact_service=artifact_service,
+        evidence_layout=ArtifactFileLayout(tmp_path / "strategy-artifacts"),
+    )
+    service = _make_minimal_service(
+        config=_make_service_config(strategy_id="momentum-etf", run_id="durable-run"),
+        options=options,
+    )
+    original_write = strategy_input.atomic_bytes_write
+
+    def fail_write(data: bytes, path: Path) -> None:
+        original_write(data, path)
+        raise OSError("interrupted report write")
+
+    monkeypatch.setattr(strategy_input, "atomic_bytes_write", fail_write)
+    with pytest.raises(OSError, match="interrupted report write"):
+        service.run()
+    artifact_service.save_artifact.assert_not_called()
+    durable = tmp_path / "strategy-artifacts" / "backtest-reports"
+    assert not list(durable.glob("**/backtest_report.json"))
+
+    monkeypatch.setattr(strategy_input, "atomic_bytes_write", original_write)
+    service.run()
+    record = artifact_service.save_artifact.call_args.args[0]
+    assert Path(record.file_path) == durable / "durable-run"
+    assert (Path(record.file_path) / "backtest_report.json").is_file()
+    assert len(list(durable.iterdir())) == 1
+    service.run()
+    assert (
+        artifact_service.save_artifact.call_args.args[0].file_path == record.file_path
+    )

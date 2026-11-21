@@ -36,7 +36,11 @@ export type FactorEvaluationSeries = {
 	}>;
 	readonly grossForwardReturns: {
 		readonly labelEndDates: readonly string[];
-		readonly quantiles: ReadonlyArray<{ readonly quantile: number; readonly returns: EvaluationValues }>;
+		readonly quantiles: ReadonlyArray<{
+			readonly quantile: number;
+			readonly returns: EvaluationValues;
+			readonly sampleCounts?: readonly number[] | null;
+		}>;
 		readonly spread: EvaluationValues;
 		readonly instruments: readonly string[];
 	} | null;
@@ -44,12 +48,13 @@ export type FactorEvaluationSeries = {
 
 export type FactorEvaluationRunDetail = FactorEvaluationRunSummary & {
 	readonly icSummary: {
-		readonly mean: number;
-		readonly std: number;
-		readonly icir: number;
-		readonly tStat: number;
-		readonly pValue: number;
-		readonly winRate: number;
+		readonly mean: number | null;
+		readonly std: number | null;
+		readonly icir: number | null;
+		readonly tStat: number | null;
+		readonly pValue: number | null;
+		readonly winRate: number | null;
+		readonly validDays?: number | null;
 	};
 	readonly series: FactorEvaluationSeries;
 };
@@ -249,6 +254,7 @@ export function toFactorEvaluationRunDetail(value: RunDetailDTO): FactorEvaluati
 			tStat: value.ic_summary.t_stat,
 			pValue: value.ic_summary.p_value,
 			winRate: value.ic_summary.win_rate,
+			validDays: value.ic_summary.valid_days ?? null,
 		},
 		series: {
 			nQuantiles: series.n_quantiles,
@@ -262,7 +268,11 @@ export function toFactorEvaluationRunDetail(value: RunDetailDTO): FactorEvaluati
 			grossForwardReturns: gross
 				? {
 						labelEndDates: gross.label_end_dates,
-						quantiles: gross.quantiles,
+						quantiles: gross.quantiles.map(({ quantile, returns, sample_counts }) => ({
+							quantile,
+							returns,
+							sampleCounts: sample_counts ?? null,
+						})),
 						spread: gross.spread,
 						instruments: gross.instruments,
 					}

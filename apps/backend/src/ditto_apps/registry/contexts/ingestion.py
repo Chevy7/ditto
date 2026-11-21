@@ -11,6 +11,7 @@ from dishka import AsyncContainer, Container
 from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifier
 from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.exceptions import AppBuilderError
+from ditto_application.fund_share_coverage import FundShareCoverage
 from ditto_application.processes.ingestion.advance_history import PublishCloseHistory
 from ditto_application.processes.ingestion.backfill_manager import BackfillManager
 from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
@@ -164,6 +165,7 @@ def create_ingestion_bundle(
         catalog_reader = container.get(DataCatalogReader)
         catalog_writer = container.get(DataCatalogWriter)
         provider_payload_writer = container.get(ProviderPayloadWriter)
+        provider_payload_reader = container.get(ProviderPayloadReader)
         snapshot_reader = container.get(ProviderSnapshotReader)
         lifecycle_reader = container.get(PartitionLifecycleReader)
         evidence_committer = container.get(IngestionEvidenceCommitter)
@@ -201,7 +203,7 @@ def create_ingestion_bundle(
                     catalog_writer=catalog_writer,
                     evidence_committer=evidence_committer,
                     provider_payload_writer=provider_payload_writer,
-                    provider_payload_reader=container.get(ProviderPayloadReader),
+                    provider_payload_reader=provider_payload_reader,
                     snapshot_reader=snapshot_reader,
                     lifecycle_reader=lifecycle_reader,
                 ),
@@ -214,6 +216,13 @@ def create_ingestion_bundle(
                 bootstrap_planner=container.get(BootstrapPlanner),
                 snapshot_reader=snapshot_reader,
                 lifecycle_reader=lifecycle_reader,
+                fund_share_qualifies=FundShareCoverage(
+                    market_service,
+                    metadata_service,
+                    snapshot_reader,
+                    lifecycle_reader,
+                    provider_payload_reader,
+                ).qualifies,
             )
             retry_manager = RetryManager(
                 coordinator=coordinator,
@@ -370,8 +379,11 @@ async def close_receipt_context(container: AsyncContainer) -> CloseReceiptContex
     )
 
 
+CLOSE_SESSION_EVIDENCE_PATH = "operations/close-session"
+
+
 def _close_operations_path(settings: DataStoreSettings) -> Path:
-    return settings.data_root / "operations" / "close-session"
+    return settings.data_root / CLOSE_SESSION_EVIDENCE_PATH
 
 
 def close_operations_root(container: Container) -> Path:

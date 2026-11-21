@@ -167,6 +167,20 @@ class TestFundDailyUniverseIntersection:
         assert result["source_ticker"].to_list() == [_ETF, _ETF_2]
         assert _LOF not in result["source_ticker"].to_list()
 
+    def test_market_quotes_reject_unclassified_exchange_codes(self, mocker) -> None:
+        daily = _fund_daily_response()
+
+        def query(**kwargs):
+            if kwargs["api_name"] == "fund_daily":
+                return daily
+            return _etf_basic_response().head(1)
+
+        client = mocker.Mock()
+        client.query.side_effect = query
+
+        with pytest.raises(SourceFetchError, match=r"159915[.]SZ"):
+            ETFTushareAdapter(_client=client).fetch_etf_daily(trade_date="2024-03-29")
+
     def test_universe_cached_across_fetches(self, mocker) -> None:
         def fund_daily(**kw):
             # #585 日期守卫：罐头响应的 trade_date 须与请求日一致。
@@ -380,11 +394,17 @@ class TestFundShareAdapter:
         adapter = ETFTushareAdapter(_client=client)
         rows = pl.DataFrame(
             {
-                "ts_code": ["180101.SZ", "181001.SZ", "159915.SZ", "199999.SZ"],
-                "trade_date": ["20261119"] * 4,
-                "fd_share": [1.0, 2.0, 3.0, 4.0],
-                "fund_type": [None, None, "ETF", None],
-                "market": ["SZ"] * 4,
+                "ts_code": [
+                    "180101.SZ",
+                    "181001.SZ",
+                    "159915.SZ",
+                    "199999.SZ",
+                    "027944.OF",
+                ],
+                "trade_date": ["20261119"] * 5,
+                "fd_share": [1.0, 2.0, 3.0, 4.0, 5.0],
+                "fund_type": [None, None, "ETF", None, None],
+                "market": ["SZ"] * 4 + ["O"],
             }
         )
         client.query.side_effect = [rows.head(2), rows]

@@ -138,7 +138,7 @@ class EngineConfig:
         parameter_overrides: 参数覆盖列表
         rebalance_freq: 调仓频率 (daily / weekly / monthly)
         engine_version: 引擎版本号 (用于 manifest/diff 追踪)
-        execution_delay: 信号延迟执行天数 (T+N)，尾部信号自动 flush
+        execution_delay: 信号延迟执行交易日数 (T+N)，未到期目标保留在检查点
         knowledge_lag_days: 知识延迟天数
             （PIT 语义：knowledge_date = decision_date - lag）
 

@@ -101,6 +101,7 @@ def _to_detail_dto(
             t_stat=view.ic_summary.t_stat,
             p_value=view.ic_summary.p_value,
             win_rate=view.ic_summary.win_rate,
+            valid_days=view.ic_summary.valid_days,
         ),
         series=FactorEvaluationSeriesResponse(
             input_identity=FactorEvaluationInputResponse.model_validate(

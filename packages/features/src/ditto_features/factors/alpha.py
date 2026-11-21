@@ -27,9 +27,9 @@ ALPHAS: dict[str, FactorSpec] = {
     ),
     "value_pe": FactorSpec(
         id="value_pe",
-        expression="-pe_ratio",
-        dependencies=("pe_ratio",),
-        description="Value factor based on inverse PE ratio",
+        expression="price_yield(fundamentals.earnings_per_share, market.close)",
+        dependencies=("fundamentals.earnings_per_share", "market.close"),
+        description="Earnings yield (EPS divided by a finite positive price)",
     ),
     "value_pb": FactorSpec(
         id="value_pb",

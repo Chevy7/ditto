@@ -8,6 +8,8 @@ import pytest
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.forward_return_service import ForwardReturnService
 from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_features.evaluation.metrics.ic_computation import rank_ic
+from ditto_platform.foundation.json_types import JsonValue
 from packages.application.tests.published_materialization_support import (
     publish_market_inputs,
 )
@@ -21,6 +23,7 @@ def _published(
     late_exit: bool = False,
     cutoff: datetime | None = None,
     future_close: float = 88.0,
+    third_member: dict[str, JsonValue] | None = None,
 ):
     canonical = CanonicalDataService(tmp_path / "canonical")
     days = [date(2026, 1, d) for d in (2, 5, 6, 7, 8, 9, 12)]
@@ -31,6 +34,27 @@ def _published(
             "close": [10.0, 20.0, 22.0, future_close, 110.0, 121.0, 242.0] * 2,
         }
     )
+    if third_member is not None:
+        bars = pl.concat(
+            [
+                bars.with_columns(
+                    pl.when(
+                        (pl.col("instrument_id") == 2)
+                        & (pl.col("trade_date") == days[2])
+                    )
+                    .then(24.0)
+                    .otherwise(pl.col("close"))
+                    .alias("close")
+                ),
+                pl.DataFrame(
+                    {
+                        "instrument_id": [3] * len(days),
+                        "trade_date": days,
+                        "close": [10.0, 20.0, 18.0, 25.0, 25.0, 25.0, 25.0],
+                    }
+                ),
+            ]
+        )
     if missing_session:
         bars = bars.filter(pl.col("trade_date") != date(2026, 1, 6))
     calendar = pl.DataFrame(
@@ -66,6 +90,17 @@ def _published(
             "adj_factor" if asset_class == "stock" else "fund_adj": factors,
         },
         asset_class=asset_class,
+        membership=(
+            [
+                *[
+                    {"instrument_id": iid, "effective_from": "2026-01-02"}
+                    for iid in (1, 2)
+                ],
+                third_member,
+            ]
+            if third_member is not None
+            else None
+        ),
         source_cutoff=cutoff or datetime(2027, 1, 1, tzinfo=UTC),
     )
     return canonical, canonical.bind(identity)
@@ -230,3 +265,52 @@ def test_cutoff_includes_exact_close_and_excludes_future_label_and_signal(
         assert sample.labeled_count == 2
         assert sample.nonfinite_value_count == 1
         assert sample.unaligned_count == 2
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("start", "end", "known_at", "expected"),
+    [
+        ("2026-01-02", "2026-01-05", "2026-01-02", [1, 2]),
+        ("2026-01-09", None, "2026-01-02", [1, 2]),
+        ("2026-01-05", None, "2026-01-06", [1, 2]),
+        ("2026-01-05", None, "2026-01-05T06:59:59+00:00", [1, 2, 3]),
+    ],
+)
+def test_evaluation_uses_members_at_aligned_decision(
+    tmp_path: Path,
+    start: str,
+    end: str | None,
+    known_at: str,
+    expected: list[int],
+):
+    canonical, bound = _published(
+        tmp_path,
+        third_member={
+            "instrument_id": 3,
+            "effective_from": start,
+            "effective_to": end,
+            "known_at": known_at,
+        },
+    )
+    frame = pl.concat(
+        [
+            _factor(),
+            _factor()
+            .head(1)
+            .with_columns(
+                pl.lit(3, dtype=pl.Int64).alias("instrument_id"),
+                pl.lit(3.0).alias("value"),
+            ),
+        ]
+    )
+    service = ForwardReturnService(
+        canonical=canonical, publication=bound, factor_frame=frame
+    )
+    labels = service.compute("stock", "2026-01-05", "2026-01-05", 1)
+    sample, _ = service.sample("2026-01-05", "2026-01-05", 1)
+    assert sample.candidate_count == sample.labeled_count == len(expected)
+    assert labels["instrument_id"].to_list() == expected
+    assert rank_ic(service.factor_frame, labels)["ic"].item() == pytest.approx(
+        1.0 if len(expected) == 2 else -0.5
+    )

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 19119fd5d6cf7e7ad55763d50a9d35623fb98da0f37b6a41cc724268c3e54dd3
+ * Schema SHA-256: 091ae61976743346ded7b3e81f9de7c1423e04701c5619d84f56f813f02ff733
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -14100,17 +14100,19 @@ export interface components {
          */
         ICSummaryResponse: {
             /** Icir */
-            icir: number;
+            icir: number | null;
             /** Mean */
-            mean: number;
+            mean: number | null;
             /** P Value */
-            p_value: number;
+            p_value: number | null;
             /** Std */
-            std: number;
+            std: number | null;
             /** T Stat */
-            t_stat: number;
+            t_stat: number | null;
+            /** Valid Days */
+            valid_days?: number | null;
             /** Win Rate */
-            win_rate: number;
+            win_rate: number | null;
         };
         /**
          * ImpactModel
@@ -16696,6 +16698,8 @@ export interface components {
             quantile: number;
             /** Returns */
             returns: (number | null)[];
+            /** Sample Counts */
+            sample_counts?: number[] | null;
         };
         /**
          * QuantileNavColumn
@@ -17423,6 +17427,11 @@ export interface components {
              */
             error_message: string;
             /**
+             * Frequency Issue
+             * @description 已由订单审计证实错配的原声明频率
+             */
+            frequency_issue?: string | null;
+            /**
              * Mode
              * @description 运行模式
              * @default backtest
@@ -17440,6 +17449,11 @@ export interface components {
              * @default 0
              */
             progress_pct: number;
+            /**
+             * Report State
+             * @description 已完成运行的报告状态
+             */
+            report_state?: ("available" | "missing" | "no_trades") | null;
             /**
              * Run Id
              * @description 运行唯一标识

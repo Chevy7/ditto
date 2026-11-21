@@ -13,6 +13,20 @@ export interface BacktestRun {
 	readonly currentStep: string;
 	readonly completedDays: number;
 	readonly totalDays: number;
+	readonly reportState?: "available" | "missing" | "no_trades" | null;
+	readonly frequencyIssue?: string | null;
+}
+
+export function backtestReportNotice(run: BacktestRun): string {
+	const frequency =
+		run.frequencyIssue === "monthly" ? "月频" : run.frequencyIssue === "weekly" ? "周频" : run.frequencyIssue;
+	return [
+		frequency && `已证实调仓频率错配（原声明${frequency}）`,
+		run.reportState === "missing" && "原报告缺失",
+		run.reportState === "no_trades" && "报告完整，无成交",
+	]
+		.filter(Boolean)
+		.join(" · ");
 }
 
 export function isBacktestInProgress(status: string | undefined): boolean {

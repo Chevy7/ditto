@@ -591,7 +591,78 @@ class TestFactorBundleFundamentalInjection:
         assert bundle.signal_values is not None
 
         assert compiled.input_labels == ("quality_roe", "value_pe")
-        # quality_roe→roe, value_pe→-pe_ratio 两因子都能计算
+        # quality_roe and value_pe both use the PIT financial projection.
         assert bundle.signal_values.height == 3
         values = bundle.signal_values["signal_value"].to_list()
         assert all(isinstance(v, float) for v in values)
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("require_registered_factor_ids", [False, True])
+def test_value_pe_ranks_visible_earnings_yield(
+    require_registered_factor_ids: bool,
+) -> None:
+    bridge = FactorBridge(require_registered_factor_ids=require_registered_factor_ids)
+    compiled = bridge.compile_and_validate(("value_pe",), (1.0,))
+    data_feed = MagicMock()
+    data_feed.get_history.return_value = _visible_history().with_columns(
+        pl.lit(10.0).alias("close"),
+    )
+    data_feed.get_fundamental_snapshot.return_value = pl.DataFrame(
+        {"instrument_id": [1, 2, 3], "eps": [1.0, -0.01, 2.0]},
+    )
+    ctx = _make_step_context("2024-01-02", _make_slice_with_bars())
+
+    bundle = build_factor_bundle(
+        ctx=ctx,
+        strategy_id="stock_value",
+        run_id="run-1",
+        bridge=bridge,
+        compiled=compiled,
+        data_feed=data_feed,
+        lookback_days=1,
+    )
+
+    data_feed.get_fundamental_snapshot.assert_called_once_with(
+        [1, 2, 3], date(2024, 1, 1)
+    )
+    assert bundle.signal_values is not None
+    ranked = bundle.signal_values.sort("signal_value", descending=True)
+    assert ranked["instrument_id"].to_list() == [3, 1, 2]
+    assert ranked["factor_0"].to_list() == pytest.approx([0.2, 0.1, -0.001])
+    assert compiled.expressions[0].version == 2
+
+
+def test_value_pe_rejects_invalid_earnings_or_price_and_keeps_zero_earnings() -> None:
+    bridge = FactorBridge(require_registered_factor_ids=True)
+    compiled = bridge.compile_and_validate(("value_pe",), (1.0,))
+    signals = bridge.compute_signals(
+        pl.DataFrame(
+            {
+                "instrument_id": list(range(1, 9)),
+                "earnings_per_share": [
+                    0.0,
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0,
+                    float("nan"),
+                    float("inf"),
+                    None,
+                ],
+                "close": [
+                    10.0,
+                    0.0,
+                    -10.0,
+                    float("inf"),
+                    float("nan"),
+                    10.0,
+                    10.0,
+                    10.0,
+                ],
+            }
+        ),
+        compiled,
+    )
+    assert signals["factor_0"].to_list() == [0.0, *([None] * 7)]
+    assert signals["signal_value"].to_list() == [1.0, *([None] * 7)]

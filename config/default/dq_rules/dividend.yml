@@ -4,6 +4,9 @@ description: "分红数据质量检查规则"
 
 # 技术类: 技术校验（写入时强制阻断）
 technical:
+  - rule: required_columns
+    columns: [source_ticker, knowledge_date, ex_dividend_date, dividend_per_share, div_proc, report_date, implementation_date]
+
   - rule: not_null
     columns: [source_ticker, knowledge_date]
     message: "源代码和公告日不能为空；预案阶段除权日允许为空"

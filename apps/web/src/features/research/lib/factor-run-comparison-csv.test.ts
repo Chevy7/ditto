@@ -197,3 +197,27 @@ it("retains the full source manifest once in a full-window series CSV", () => {
 	expect(rows.slice(count).every((row) => row.split(",")[typeColumn] === "source_observation")).toBe(true);
 	expect(new Blob([csv]).size).toBeLessThan(4_000_000);
 });
+
+it("keeps missing IC empty and exports measured quantile sample counts", () => {
+	const original = toFactorEvaluationRunDetail(detail(0, 2));
+	const dates = original.series.dates;
+	const saved: FactorEvaluationRunDetail = {
+		...original,
+		sample: summary().sample ?? null,
+		icSummary: { ...original.icSummary, mean: null, pValue: null, validDays: 0 },
+		series: {
+			...original.series,
+			ic: dates.map(() => null),
+			grossForwardReturns: {
+				labelEndDates: ["2026-01-08", "2026-01-09"],
+				quantiles: [{ quantile: 1, returns: [0, 0], sampleCounts: [2, 3] }],
+				spread: [null, null],
+				instruments: ["1", "2", "3"],
+			},
+		},
+	};
+	expect(factorRunMetricsRow(saved).icMean).toBe("—");
+	expect(factorRunMetricsRow(saved).pValue).toBe("—");
+	const [header, row] = toFactorRunSeriesCsv(saved).split("\r\n");
+	expect(row?.split(",")[header?.split(",").indexOf("q_1_sample_count") ?? -1]).toBe("2");
+});

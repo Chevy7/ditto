@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import orjson
 from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
-from ditto_strategy.models import ArtifactKind
+from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.storage.sqlite.services.backtest_artifact_reader import (
     BacktestArtifactReaderProtocol,
@@ -66,6 +66,8 @@ class RunSummary:
     completed_days: int = 0
     total_days: int = 0
     config_json: str = ""
+    report_state: Literal["available", "missing", "no_trades"] | None = None
+    frequency_issue: str | None = None
 
 
 @dataclass(frozen=True)
@@ -106,6 +108,54 @@ def to_run_summary(record: StrategyRunRecord) -> RunSummary:
 
 
 _REPORT_FILENAME = "backtest_report.json"
+# Audit-confirmed records in docs/evidence/734-local-handoff/local-077-evidence.md.
+# Match the original strategy version and window as well as the run ID.
+_LEGACY_FREQUENCY_MISMATCHES = {
+    "77ce20b4": (
+        "seed_stock_selection_rotation",
+        "2014-01-02",
+        "2026-10-16",
+        "monthly",
+    ),
+    "8ee0de7e": (
+        "seed_stock_selection_rotation",
+        "2014-01-02",
+        "2026-10-16",
+        "monthly",
+    ),
+    "issue711-limited-20261108": (
+        "seed_stock_selection_rotation",
+        "2026-10-01",
+        "2026-11-06",
+        "monthly",
+    ),
+    "3390c20d": ("ordinary_stock_acceptance", "2026-10-08", "2026-11-06", "monthly"),
+    "59531074": ("seed_etf_industry_rotation", "2026-10-08", "2026-11-06", "monthly"),
+    "3802d0ca": ("seed_etf_trend_swing", "2026-10-08", "2026-11-06", "weekly"),
+}
+
+
+def _legacy_frequency_issue(record: StrategyRunRecord) -> str | None:
+    evidence = _LEGACY_FREQUENCY_MISMATCHES.get(record.run_id)
+    if evidence is None or record.strategy_version != "1":
+        return None
+    strategy, start, end, frequency = evidence
+    if record.strategy_id != strategy:
+        return None
+    try:
+        request = orjson.loads(record.config_json)
+    except orjson.JSONDecodeError:
+        return None
+    if not isinstance(request, dict):
+        return None
+    fields = cast("dict[str, object]", request)
+    return (
+        frequency
+        if (fields.get("start_date"), fields.get("end_date")) == (start, end)
+        else None
+    )
+
+
 _REPLAY_PROOF_FILENAME = "replay_proof.json"
 
 
@@ -178,12 +228,46 @@ class BacktestQueryFacade:
             limit=limit,
             offset=offset,
         )
-        return [to_run_summary(r) for r in records]
+        reports = {
+            artifact.run_id: artifact
+            for artifact in self._artifact_service.list_artifacts()
+            if artifact.artifact_type is ArtifactKind.BACKTEST_REPORT
+        }
+        return [
+            self._summarize(record, reports.get(record.run_id)) for record in records
+        ]
 
     def get_run(self, run_id: str) -> RunSummary | None:
         """获取单个运行记录."""
         record = self._run_model.get_run(run_id)
-        return to_run_summary(record) if record is not None else None
+        if record is None:
+            return None
+        report = (
+            find_artifact(self._artifact_service, run_id, ArtifactKind.BACKTEST_REPORT)
+            if record.status == "completed"
+            else None
+        )
+        return self._summarize(record, report)
+
+    def _summarize(
+        self, record: StrategyRunRecord, report: StrategyArtifactRecord | None
+    ) -> RunSummary:
+        summary = to_run_summary(record)
+        if record.status != "completed":
+            return summary
+        state: Literal["available", "missing", "no_trades"] = "available"
+        if report is None or not self._artifact_reader.exists(
+            _build_path(report.file_path, _REPORT_FILENAME)
+        ):
+            state = "missing"
+        elif (
+            report.metadata.get("fill_count") == 0
+            and report.metadata.get("total_trades") == 0
+        ):
+            state = "no_trades"
+        return replace(
+            summary, report_state=state, frequency_issue=_legacy_frequency_issue(record)
+        )
 
     def get_request(self, run_id: str) -> dict[str, object] | None:
         """Read a saved request and immutable preflight without rerunning."""

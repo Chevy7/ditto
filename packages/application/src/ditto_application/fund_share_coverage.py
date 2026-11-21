@@ -4,7 +4,10 @@ from datetime import date
 
 import polars as pl
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
-from ditto_data.catalog.snapshot_completion import canonical_write_identity
+from ditto_data.catalog.snapshot_completion import (
+    canonical_write_identity,
+    completed_snapshots,
+)
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
@@ -15,7 +18,7 @@ from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 
-from ditto_application.catalog_freshness import completed_covering_snapshot
+from ditto_application.catalog_freshness import completed_covering_snapshot, observed_at
 
 
 class FundShareCoverage:
@@ -35,7 +38,7 @@ class FundShareCoverage:
         self._lifecycle = lifecycle
         self._reader = SnapshotReadService(snapshots, payloads, lifecycle)
 
-    def _quoted_ids(self, source: str, day: str) -> set[int]:
+    def _quoted_ids(self, source: str, day: str) -> tuple[set[int], str]:
         receipt = completed_covering_snapshot(
             self._snapshots,
             self._lifecycle,
@@ -86,46 +89,66 @@ class FundShareCoverage:
             or expected != set(stored["instrument_id"])
         ):
             raise ValueError("已存行情、市场回执与有效 ETF 身份不一致")
-        return expected
+        return expected, receipt.snapshot_id
 
     def gap(self, frame: pl.DataFrame, day: str, *, source: str) -> str | None:
         """Return a qualification gap while allowing verified rows to remain stored."""
         try:
-            expected = self._quoted_ids(source, day)
+            expected, _ = self._quoted_ids(source, day)
         except (OSError, ValueError, pl.exceptions.PolarsError) as exc:
             return f"{day} ETF 行情分母待验: {exc}"
-        return self._share_gap(frame, day, source, expected)
+        provided = self._share_rows(frame, day, source)
+        if gap := self._share_gap(provided, day, source, expected):
+            return gap
+        stored = self._market.get_fund_share(day, day)
+        if stored is None or self._values(provided) != self._values(
+            self._share_rows(stored, day, source), provided
+        ):
+            return f"{day} ETF coverage pending: response and stored values differ"
+        return None
 
-    def _share_gap(
-        self, frame: pl.DataFrame, day: str, source: str, expected: set[int]
-    ) -> str | None:
+    @staticmethod
+    def _values(
+        rows: pl.DataFrame, covered: pl.DataFrame | None = None
+    ) -> set[tuple[int, date, float]]:
+        if covered is not None:
+            rows = rows.filter(
+                pl.col("instrument_id").is_in(set(covered["instrument_id"]))
+            )
+        return set(rows.iter_rows())
+
+    def _share_rows(self, frame: pl.DataFrame, day: str, source: str) -> pl.DataFrame:
         if frame.is_empty():
-            return f"{day} ETF coverage pending: 0/{len(expected)} quoted ETF shares"
+            return pl.DataFrame(
+                schema={
+                    "instrument_id": pl.Int64,
+                    "knowledge_date": pl.Date,
+                    "fd_share": pl.Float64,
+                }
+            )
         shares = frame.filter(
             (pl.col("trade_date").cast(pl.Date) == date.fromisoformat(day))
             & pl.col("fd_share").is_finite()
             & (pl.col("fd_share") >= 0)
-        )
+        ).with_columns(pl.col("knowledge_date").cast(pl.Date))
         if "fund_type" in shares:
             shares = shares.filter((pl.col("fund_type") == "ETF").fill_null(True))
-        if "instrument_id" in shares:
-            rows = shares.select("instrument_id", "fd_share")
-        else:
+        if "instrument_id" not in shares:
             mapping = self._metadata.instrument.resolve_instrument_ids_batch(
                 identifiers=shares["source_ticker"].unique().to_list(),
                 source=source,
                 asof=day,
             )
-            rows = shares.select(
+            shares = shares.with_columns(
                 pl.col("source_ticker")
-                .replace_strict(
-                    mapping,
-                    default=None,
-                    return_dtype=pl.Int64,
-                )
-                .alias("instrument_id"),
-                "fd_share",
+                .replace_strict(mapping, default=None, return_dtype=pl.Int64)
+                .alias("instrument_id")
             )
+        return shares.select("instrument_id", "knowledge_date", "fd_share")
+
+    def _share_gap(
+        self, rows: pl.DataFrame, day: str, source: str, expected: set[int]
+    ) -> str | None:
         actual = expected.intersection(rows["instrument_id"])
         conflicts = (
             rows.filter(pl.col("instrument_id").is_in(expected))
@@ -162,26 +185,121 @@ class FundShareCoverage:
             stored = self._market.get_fund_share(day, day)
             if stored is None:
                 return "ETF coverage pending: share storage is unavailable"
-            gap = self.gap(stored, day, source=source)
-            if gap is not None and "行情分母待验" in gap:
-                return f"已存当日份额 {stored.height} 行。{gap}"
-            return gap
+            try:
+                expected, quotes_id = self._quoted_ids(source, day)
+            except (OSError, ValueError, pl.exceptions.PolarsError) as exc:
+                return f"已存当日份额 {stored.height} 行。{day} ETF 行情分母待验: {exc}"
+            current = self._share_rows(stored, day, source)
+            if gap := self._share_gap(current, day, source, expected):
+                return gap
+            return self._market_value_gap(source, day, current, quotes_id)
         except (OSError, ValueError, pl.exceptions.PolarsError):
             return "ETF coverage pending: target-day evidence is unreadable"
 
-    def qualifies(self, snapshot: ProviderSnapshot, day: str) -> bool:
-        """Requalify an exact market response and the current stored day."""
-        try:
-            identity = canonical_write_identity(snapshot)
-            if identity is None or identity[1] != snapshot.row_count:
-                return False
-            stored = self._market.get_fund_share(day, day)
-            if stored is None or stored.is_empty():
-                return False
-            expected = self._quoted_ids(snapshot.source, day)
-            return all(
-                self._share_gap(frame, day, snapshot.source, expected) is None
-                for frame in (self._reader.read(snapshot.snapshot_id).frame, stored)
+    def _market_value_gap(
+        self,
+        source: str,
+        day: str,
+        current: pl.DataFrame,
+        quotes_id: str,
+    ) -> str | None:
+        snapshot = completed_covering_snapshot(
+            self._snapshots,
+            self._lifecycle,
+            dataset="fund_share",
+            source=source,
+            trade_date=day,
+        )
+        if snapshot is None:
+            return None
+        market = self._market_rows(snapshot, day)
+        if market is None:
+            return "ETF coverage pending: invalid market receipt scope"
+        current_values, market_values = (
+            self._values(current, market),
+            self._values(market),
+        )
+        if current_values == market_values:
+            return None
+        added = current_values - market_values
+        revisions = self._targeted_revisions(snapshot, day, added) if added else ()
+        identified = ", ".join(revisions) if revisions else "无可核验定点修订"
+        return (
+            f"{day} ETF 份额与市场回执 {snapshot.snapshot_id} 不一致。"
+            f"行情分母: {quotes_id}。已核对定点修订: {identified}。市场范围待复核。"
+        )
+
+    def _market_rows(self, snapshot: ProviderSnapshot, day: str) -> pl.DataFrame | None:
+        identity = canonical_write_identity(snapshot)
+        if (
+            snapshot.dataset_id != "fund_share"
+            or not snapshot.market_wide
+            or not snapshot.request_start <= day <= snapshot.request_end
+            or snapshot.request_parameters_hash
+            != request_parameters_hash(
+                "fund_share",
+                snapshot.source,
+                snapshot.request_start,
+                snapshot.request_end,
+                None,
             )
+            or identity is None
+            or identity[1] != snapshot.row_count
+        ):
+            return None
+        return self._share_rows(
+            self._reader.read(snapshot.snapshot_id).frame, day, snapshot.source
+        )
+
+    def _targeted_revisions(
+        self, market: ProviderSnapshot, day: str, values: set[tuple[int, date, float]]
+    ) -> tuple[str, ...]:
+        candidates = self._snapshots.list_snapshots(
+            dataset_id="fund_share",
+            source=market.source,
+            covering_date=date.fromisoformat(day),
+        )
+        revisions: set[str] = set()
+        for candidate in completed_snapshots(candidates, self._lifecycle):
+            scope = candidate.source_ticker_scope
+            identity = canonical_write_identity(candidate)
+            if (
+                len(scope) != 1
+                or observed_at(candidate) < observed_at(market)
+                or identity is None
+                or identity[1] != candidate.row_count
+            ):
+                continue
+            ticker = next(iter(scope))
+            if candidate.request_parameters_hash != request_parameters_hash(
+                "fund_share",
+                candidate.source,
+                candidate.request_start,
+                candidate.request_end,
+                ticker,
+            ):
+                continue
+            frame = self._reader.read(candidate.snapshot_id).frame
+            if not frame.select(
+                pl.col("source_ticker").eq(ticker).fill_null(False).all()
+            ).item():
+                continue
+            rows = self._share_rows(frame, day, market.source)
+            if values.intersection(self._values(rows)):
+                revisions.add(candidate.snapshot_id)
+        return tuple(sorted(revisions))
+
+    def qualifies(self, snapshot: ProviderSnapshot, day: str) -> bool:
+        """Bind complete market evidence to the exact share values currently read."""
+        try:
+            market = self._market_rows(snapshot, day)
+            stored = self._market.get_fund_share(day, day)
+            if market is None or stored is None or stored.is_empty():
+                return False
+            expected, _ = self._quoted_ids(snapshot.source, day)
+            current = self._share_rows(stored, day, snapshot.source)
+            return self._share_gap(
+                market, day, snapshot.source, expected
+            ) is None and self._values(market) == self._values(current, market)
         except (OSError, ValueError, pl.exceptions.PolarsError):
             return False

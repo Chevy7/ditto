@@ -560,6 +560,7 @@ class QuantileForwardReturnsResponse(BaseModel):
 
     quantile: int
     returns: list[float | None]
+    sample_counts: list[int] | None = None
 
 
 class GrossForwardReturnsResponse(BaseModel):
@@ -671,12 +672,13 @@ class ICSummaryResponse(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    mean: float
-    std: float
-    icir: float
-    t_stat: float
-    p_value: float
-    win_rate: float
+    mean: float | None
+    std: float | None
+    icir: float | None
+    t_stat: float | None
+    p_value: float | None
+    win_rate: float | None
+    valid_days: int | None = None
 
 
 class FactorEvaluationRunSummaryResponse(BaseModel):

@@ -99,12 +99,13 @@ class FactorEvaluationRunSeriesView:
 class IcSummaryView:
     """IC time-series statistical summary saved with one run."""
 
-    mean: float
-    std: float
-    icir: float
-    t_stat: float
-    p_value: float
-    win_rate: float
+    mean: float | None
+    std: float | None
+    icir: float | None
+    t_stat: float | None
+    p_value: float | None
+    win_rate: float | None
+    valid_days: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,15 +150,17 @@ def to_factor_evaluation_run_detail(
 ) -> FactorEvaluationRunDetailView:
     """Project one saved run with its summary and complete saved series."""
     summary = to_factor_evaluation_run_summary(record)
+    statistics = record.ic_summary
     return FactorEvaluationRunDetailView(
         summary=summary,
         ic_summary=IcSummaryView(
-            mean=record.ic_summary.mean,
-            std=record.ic_summary.std,
-            icir=record.ic_summary.icir,
-            t_stat=record.ic_summary.t_stat,
-            p_value=record.ic_summary.p_value,
-            win_rate=record.ic_summary.win_rate,
+            mean=statistics.mean if statistics is not None else None,
+            std=statistics.std if statistics is not None else None,
+            icir=statistics.icir if statistics is not None else None,
+            t_stat=statistics.t_stat if statistics is not None else None,
+            p_value=statistics.p_value if statistics is not None else None,
+            win_rate=statistics.win_rate if statistics is not None else None,
+            valid_days=sum(value is not None for value in record.ic),
         ),
         series=FactorEvaluationRunSeriesView(
             factor_id=summary.factor_id,

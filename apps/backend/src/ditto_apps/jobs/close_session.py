@@ -3,8 +3,9 @@
 import os
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, time
+from enum import StrEnum
 from functools import cache, partial
 from hashlib import sha256
 from pathlib import Path
@@ -26,6 +27,7 @@ from ditto_platform.foundation.concurrency.filelock import (
 from ditto_platform.foundation.util.io import atomic_bytes_write
 from ditto_platform.services.notification.config import NotificationSettings
 from ditto_platform.services.notification.template import TemplateEngine
+from pydantic import BaseModel
 
 from ditto_apps.jobs.close_mail import notify_close_session, read_close_mail
 from ditto_apps.models.close_session import (
@@ -62,6 +64,20 @@ from ditto_apps.registry.contexts.materialization import create_materialization_
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
+class CloseScope(StrEnum):
+    """The scopes of the nightly close publication."""
+
+    A_SHARE = FULL_A_SHARE_HISTORY
+    ETF = CLOSE_ETF_HISTORY
+
+
+_CLOSE_SCOPES = tuple(CloseScope)
+
+
+class CloseEvidenceError(ValueError):
+    """The evidence file for a business day could not be read."""
+
+
 class CloseSessionEvidence:
     """Persist the current outcome and the original cutoff observations."""
 
@@ -78,14 +94,29 @@ class CloseSessionEvidence:
         ):
             yield
 
+    def _read_evidence[M: BaseModel](self, path: Path, model: type[M]) -> M:
+        try:
+            return model.model_validate_json(path.read_bytes())
+        except FileNotFoundError:
+            raise
+        except (OSError, ValueError) as exc:
+            raise CloseEvidenceError(
+                f"CLOSE_EVIDENCE_INVALID {path.relative_to(self.root)}: {exc}"
+            ) from exc
+
     def read(self, day: date) -> ClosePublicationReceipt | None:
         """Read the most recent outcome for the original business day."""
+        path = self.root / f"{day.isoformat()}.json"
         try:
-            return ClosePublicationReceipt.model_validate_json(
-                (self.root / f"{day.isoformat()}.json").read_bytes()
-            )
+            receipt = self._read_evidence(path, ClosePublicationReceipt)
         except FileNotFoundError:
             return None
+        if receipt.trade_date != day:
+            raise CloseEvidenceError(
+                f"CLOSE_EVIDENCE_INVALID {path.name}: "
+                + f"recorded date {receipt.trade_date}"
+            )
+        return receipt
 
     def write(self, receipt: ClosePublicationReceipt) -> None:
         """Atomically replace the current receipt."""
@@ -142,7 +173,7 @@ class CloseSessionEvidence:
         directory = self.root / "adjustments" / day.isoformat()
         return sorted(
             (
-                CloseAdjustmentReceipt.model_validate_json(path.read_bytes())
+                self._read_evidence(path, CloseAdjustmentReceipt)
                 for path in directory.glob("*.json")
             ),
             key=lambda item: item.completed_at,
@@ -166,10 +197,68 @@ class CloseSessionEvidence:
             atomic_bytes_write(receipt.model_dump_json().encode(), path)
         return receipt
 
+    def _recovery_path(self, day: date) -> Path:
+        return self.root / "recovery-errors" / f"{day.isoformat()}.json"
+
+    def _read_recovery_error(self, day: date) -> ClosePublicationReceipt | None:
+        try:
+            return self._read_evidence(
+                self._recovery_path(day), ClosePublicationReceipt
+            )
+        except FileNotFoundError:
+            return None
+
+    def record_recovery_error(
+        self, day: date, error: CloseEvidenceError
+    ) -> ClosePublicationReceipt:
+        """Keep one active report per damaged business day and preserve its source."""
+        path = self._recovery_path(day)
+        with self.lock(day, lane="recovery"):
+            try:
+                prior = self._read_recovery_error(day)
+            except CloseEvidenceError:
+                prior = None
+            reason = str(error)
+            if (
+                prior is not None
+                and prior.recovered_at is None
+                and prior.reason == reason
+            ):
+                return prior
+            report = ClosePublicationReceipt(
+                trade_date=day,
+                checked_at=datetime.now(UTC),
+                status="blocked",
+                reason=reason,
+            )
+            atomic_bytes_write(report.model_dump_json().encode(), path)
+        logger.warning("Close recovery evidence invalid", trade_date=day, reason=reason)
+        return report
+
+    def resolve_recovery_error(self, day: date) -> None:
+        """Keep the diagnostic with its resolution after the day can be processed."""
+        path = self._recovery_path(day)
+        if not path.exists():
+            return
+        with self.lock(day, lane="recovery"):
+            prior = self._read_recovery_error(day)
+            if prior is not None and prior.recovered_at is None:
+                resolved = prior.model_copy(update={"recovered_at": datetime.now(UTC)})
+                atomic_bytes_write(resolved.model_dump_json().encode(), path)
+
+    def _evidence_days(self, paths: Iterator[Path]) -> Iterator[date]:
+        for path in paths:
+            try:
+                yield date.fromisoformat(path.stem)
+            except ValueError:
+                logger.warning(
+                    "Close evidence date is invalid",
+                    path=str(path.relative_to(self.root)),
+                )
+
     def recheck_publications_before(self, target: date) -> None:
         """Discover older bad releases before scanning the durable repair queue."""
-        for path in sorted(self.root.glob("????-??-??.json")):
-            day = date.fromisoformat(path.stem)
+        for day in sorted(self._evidence_days(self.root.glob("????-??-??.json"))):
             if day >= target:
                 continue
             try:
@@ -177,48 +266,65 @@ class CloseSessionEvidence:
                     prior = self.read(day)
                     if prior is not None and prior.status == "published":
                         self.record_publication(prior, _recheck_publication(prior))
+            except CloseEvidenceError as error:
+                self.record_recovery_error(day, error)
             except LockAcquisitionError:
                 # The active publisher owns qualification for this business day.
                 continue
 
     def open_days(self, through: date) -> tuple[date, ...]:
-        """List unresolved targets through the repair window."""
-        receipts = {
-            receipt.trade_date: receipt
-            for receipt in (
-                ClosePublicationReceipt.model_validate_json(path.read_bytes())
-                for path in self.root.glob("????-??-??.json")
-            )
+        """List unresolved or damaged targets through the repair window."""
+        days = {
+            *self._evidence_days(self.root.glob("????-??-??.json")),
+            *self._evidence_days((self.root / "deadlines").glob("????-??-??")),
+            *self._evidence_days(
+                (self.root / "recovery-errors").glob("????-??-??.json")
+            ),
         }
-        open_days = {
+        return tuple(
             day
-            for day, receipt in receipts.items()
-            if day <= through and close_needs_followup(receipt)
-        }
-        for directory in (self.root / "deadlines").glob("????-??-??"):
-            day = date.fromisoformat(directory.name)
-            if day <= through and any(
+            for day in sorted(days)
+            if day <= through and self._day_needs_followup(day)
+        )
+
+    def _day_needs_followup(self, day: date) -> bool:
+        try:
+            receipt = self.read(day)
+            diagnostic = self._read_recovery_error(day)
+            cutoffs = self.read_cutoffs(day)
+        except CloseEvidenceError as error:
+            self.record_recovery_error(day, error)
+            return True
+        return (
+            (receipt is not None and close_needs_followup(receipt))
+            or (diagnostic is not None and diagnostic.recovered_at is None)
+            or any(
                 close_needs_followup(cutoff.publication)
                 and (
-                    day not in receipts
+                    receipt is None
                     or (
                         cutoff.publication.scope_issues
                         and cutoff.publication.invalidated_at is not None
-                        and cutoff.publication.invalidated_at > receipts[day].checked_at
+                        and cutoff.publication.invalidated_at > receipt.checked_at
                     )
                 )
-                for cutoff in self.read_cutoffs(day)
-            ):
-                open_days.add(day)
-        return tuple(sorted(open_days))
+                for cutoff in cutoffs
+            )
+        )
 
     def read_cutoffs(self, day: date) -> list[CloseDeadlineReceipt]:
         """Return the initial outcome of each scheduled checkpoint."""
         directory = self.root / "deadlines" / day.isoformat()
-        return [
-            CloseDeadlineReceipt.model_validate_json(path.read_bytes())
-            for path in sorted(directory.glob("*.json"))
-        ]
+        cutoffs: list[CloseDeadlineReceipt] = []
+        for path in sorted(directory.glob("*.json")):
+            cutoff = self._read_evidence(path, CloseDeadlineReceipt)
+            if cutoff.publication.trade_date != day:
+                raise CloseEvidenceError(
+                    f"CLOSE_EVIDENCE_INVALID {path.relative_to(self.root)}: "
+                    + f"recorded date {cutoff.publication.trade_date}"
+                )
+            cutoffs.append(cutoff)
+        return cutoffs
 
     def record_cutoff(
         self,
@@ -342,12 +448,11 @@ def _check_close_deadline(
         try:
             with store.lock(day, timeout=0):
                 prior = store.read(day)
-                observed = (
-                    _recheck_publication(prior, recover=True)
-                    if prior is not None
-                    else None
-                )
-                if observed is not None:
+                observed = None
+                if prior is not None:
+                    observed, _ = _record_release_verifications(
+                        container, store, prior, force=True
+                    )
                     store.record_publication(prior, observed)
         except LockAcquisitionError:
             prior = store.read(day)
@@ -381,10 +486,9 @@ def _run_locked_close(
     verifier = build_eod_readiness_verifier(container)
     report = verifier.verify(trade_date=day, retry=False)
     original = store.read(day)
-    prior = (
-        _recheck_publication(original, recover=True) if original is not None else None
-    )
-    if prior is not None:
+    prior = None
+    if original is not None:
+        prior, _ = _record_release_verifications(container, store, original, force=True)
         store.record_publication(original, prior)
     if repair_attempts is not None and (prior is None or prior.data_version_id is None):
         release = (
@@ -399,8 +503,9 @@ def _run_locked_close(
     receipt = _advance_session(
         report.status, day, prior, reconcile_publication=reconcile_publication
     )
+    if receipt.status == "published" and receipt is not prior:
+        receipt, _ = _record_release_verifications(container, store, receipt)
     store.record_publication(prior, receipt)
-    _record_release_verifications(container, store, receipt)
     if receipt.status == "published" and receipt.factor_status in {
         "waiting",
         "blocked",
@@ -623,21 +728,42 @@ def resume_close_sessions(
         days = sorted({target, *store.open_days(through=target)})
     finally:
         container.close()
-    outcomes: list[dict[str, object]] = []
-    for day in days:
-        with nightly_close_guard(day) as acquired:
-            receipt = (
-                run_close_session(day, repair_attempts=max_attempts)
-                if acquired
-                else ClosePublicationReceipt(
-                    trade_date=day,
-                    checked_at=datetime.now(UTC),
-                    status="waiting",
-                    reason="CLOSE_ALREADY_RUNNING",
-                )
+    return [
+        _close_recovery_outcome(
+            store, day, partial(_run_nightly_repair, day, max_attempts)
+        )
+        for day in days
+    ]
+
+
+def _run_nightly_repair(day: date, max_attempts: int) -> ClosePublicationReceipt:
+    with nightly_close_guard(day) as acquired:
+        return (
+            run_close_session(day, repair_attempts=max_attempts)
+            if acquired
+            else ClosePublicationReceipt(
+                trade_date=day,
+                checked_at=datetime.now(UTC),
+                status="waiting",
+                reason="CLOSE_ALREADY_RUNNING",
             )
-            outcomes.append(receipt.model_dump(mode="json"))
-    return outcomes
+        )
+
+
+def _close_recovery_outcome(
+    store: CloseSessionEvidence,
+    day: date,
+    run: Callable[[], ClosePublicationReceipt],
+) -> dict[str, object]:
+    try:
+        store.read_cutoffs(day)
+        store.adjustments(day)
+        receipt = run()
+        if receipt.reason not in {"PUBLICATION_IN_PROGRESS", "CLOSE_ALREADY_RUNNING"}:
+            store.resolve_recovery_error(day)
+    except CloseEvidenceError as error:
+        receipt = store.record_recovery_error(day, error)
+    return receipt.model_dump(mode="json")
 
 
 def run_close_deadline(scheduled_day: str, *, morning: bool) -> list[dict[str, object]]:
@@ -660,7 +786,9 @@ def run_close_deadline(scheduled_day: str, *, morning: bool) -> list[dict[str, o
     finally:
         container.close()
     return [
-        run_close_session(item, scheduled_cutoff=scheduled).model_dump(mode="json")
+        _close_recovery_outcome(
+            store, item, partial(run_close_session, item, scheduled_cutoff=scheduled)
+        )
         for item in days
     ]
 
@@ -750,22 +878,56 @@ def _published_versions(receipt: ClosePublicationReceipt) -> dict[str, str]:
     }
 
 
+@dataclass(frozen=True, slots=True)
+class CloseVerificationOutcome:
+    """Exact observations for the requested scopes of one business day."""
+
+    trade_date: date
+    requested_scopes: tuple[CloseScope, ...]
+    verified_at: dict[str, datetime]
+    scope_issues: dict[str, str]
+    scope_issue_details: dict[str, str]
+
+    @property
+    def status(self) -> str:
+        """Distinguish complete observations from partial and failed requests."""
+        if not self.verified_at:
+            return "failed"
+        return "partial" if self.scope_issues else "verified"
+
+
 def _record_release_verifications(
     container: Container,
     store: CloseSessionEvidence,
     receipt: ClosePublicationReceipt,
     *,
+    scopes: tuple[CloseScope, ...] = _CLOSE_SCOPES,
     force: bool = False,
-) -> dict[str, datetime]:
-    versions = _published_versions(receipt)
-    if not versions:
-        return {}
-    verifications = CloseReleaseVerifications.from_container(container, store.root)
+) -> tuple[ClosePublicationReceipt, CloseVerificationOutcome]:
+    eligible = receipt.status == "published" or bool(receipt.scope_issues)
+    versions = {
+        FULL_A_SHARE_HISTORY: receipt.data_version_id if eligible else None,
+        CLOSE_ETF_HISTORY: receipt.etf_data_version_id if eligible else None,
+    }
+    previous_issues = receipt.scope_issues or {}
+    previous_details = receipt.scope_issue_details or {}
     verified_at: dict[str, datetime] = {}
-    for scope, version in versions.items():
+    issues: dict[str, str] = {}
+    details: dict[str, str] = {}
+    verifications = (
+        CloseReleaseVerifications.from_container(container, store.root)
+        if any(versions[scope] is not None for scope in scopes)
+        else None
+    )
+    for requested in scopes:
+        scope = requested.value
+        version = versions[scope]
+        if version is None or verifications is None:
+            issues[scope] = "SCOPE_RECEIPT_MISSING"
+            continue
         try:
             proof = None
-            if not force:
+            if not force and scope not in previous_issues:
                 try:
                     proof = verifications.read(version, scope)
                 except (OSError, ValueError):
@@ -775,28 +937,65 @@ def _record_release_verifications(
                 or proof.trade_date != receipt.trade_date
                 or (receipt.recovered_at and proof.verified_at < receipt.recovered_at)
             ):
-                proof = verifications.record(version, scope, receipt.trade_date)
+                proof = verifications.record(
+                    version,
+                    scope,
+                    receipt.trade_date,
+                    archive_previous=scope in previous_issues,
+                )
             verified_at[scope] = proof.verified_at
         except (OSError, ValueError) as error:
+            issues[scope] = "VERSION_UNAVAILABLE"
+            details[scope] = str(error)
             logger.warning(
                 "Close archive verification receipt unavailable",
                 trade_date=receipt.trade_date.isoformat(),
                 scope=scope,
+                data_version_id=version,
                 reason=str(error),
             )
-    return verified_at
+
+    def qualification(
+        _: date, scope: str, version: str | None, __: CloseReleaseReference | None
+    ) -> ScopeIssue:
+        if scope in scopes:
+            return issues.get(scope), details.get(scope)
+        if version is None:
+            return "SCOPE_RECEIPT_MISSING", None
+        return previous_issues.get(scope), previous_details.get(scope)
+
+    return (
+        _recheck_publication(receipt, recover=True, check_scope=qualification),
+        CloseVerificationOutcome(
+            receipt.trade_date, scopes, verified_at, issues, details
+        ),
+    )
 
 
-def refresh_close_verifications(day: date) -> dict[str, datetime]:
-    """Fully verify the exact published scopes and record a dated witness."""
+def refresh_close_verifications(
+    day: date, *, scopes: tuple[CloseScope, ...] = _CLOSE_SCOPES
+) -> CloseVerificationOutcome:
+    """Fully verify the requested scopes and persist their updated qualification."""
     container = make_app_container()
     try:
         store = CloseSessionEvidence(close_operations_root(container))
         with store.lock(day):
             receipt = store.read(day)
             if receipt is None or receipt.trade_date != day:
-                return {}
-            return _record_release_verifications(container, store, receipt, force=True)
+                return CloseVerificationOutcome(
+                    day,
+                    scopes,
+                    {},
+                    dict.fromkeys(
+                        (scope.value for scope in scopes), "SCOPE_RECEIPT_MISSING"
+                    ),
+                    {},
+                )
+            checked, result = _record_release_verifications(
+                container, store, receipt, scopes=scopes, force=True
+            )
+            store.record_publication(receipt, checked)
+            return result
     finally:
         container.close()
 
@@ -909,13 +1108,19 @@ def _recheck_publication(
         return receipt
     issues: dict[str, str] = {}
     details: dict[str, str] = {}
+    previous_issues = receipt.scope_issues or {}
+    previous_details = receipt.scope_issue_details or {}
     for scope, version, current in (
         (FULL_A_SHARE_HISTORY, receipt.data_version_id, stock_release),
         (CLOSE_ETF_HISTORY, receipt.etf_data_version_id, etf_release),
     ):
-        issue, detail = (check_scope or _scope_issue)(
-            receipt.trade_date, scope, version, current
-        )
+        if not recover and scope in previous_issues:
+            issue = previous_issues[scope]
+            detail = previous_details.get(scope)
+        else:
+            issue, detail = (check_scope or _scope_issue)(
+                receipt.trade_date, scope, version, current
+            )
         if issue is not None:
             issues[scope] = issue
         if detail is not None:
@@ -993,9 +1198,14 @@ def _read_release_reference(
         )
     except (ValueError, OSError):
         return None
-    receipt = store.read(through)
+    try:
+        receipt = store.read(through)
+    except CloseEvidenceError:
+        return None
     published_at = None
     if receipt is not None and receipt.trade_date == through:
+        if scope_key in (receipt.scope_issues or {}):
+            return None
         if scope_key == FULL_A_SHARE_HISTORY and receipt.data_version_id == version:
             published_at = receipt.published_at
         if scope_key == CLOSE_ETF_HISTORY and receipt.etf_data_version_id == version:

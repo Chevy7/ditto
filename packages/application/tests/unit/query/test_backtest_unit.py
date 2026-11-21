@@ -35,6 +35,7 @@ def _make_run_summary(
         run_id=run_id,
         strategy_id=strategy_id,
         status=status,
+        report_state="missing" if status == "completed" else None,
     )
 
 
@@ -1024,3 +1025,35 @@ def _inject_market(
     """把 mock market facade 注入已构造的 BacktestQueryFacade."""
     facade.__dict__["_market"] = market
     return facade
+
+
+def test_legacy_frequency_issue_is_independent_of_report_availability() -> None:
+    old = replace(
+        _make_run_record("77ce20b4", "seed_stock_selection_rotation"),
+        strategy_version="1",
+        config_json='{"start_date":"2014-01-02","end_date":"2026-10-16","rebalance_freq":"daily"}',
+    )
+    current = _make_run_record("current")
+    run_model = MagicMock()
+    run_model.list_runs.return_value = [old, current]
+    run_model.get_run.return_value = old
+    artifacts = MagicMock()
+    artifacts.list_artifacts.return_value = [
+        _make_artifact_record(old.run_id, "/legacy"),
+        replace(
+            _make_artifact_record(current.run_id, "/current"),
+            metadata={"total_trades": 0, "fill_count": 0},
+        ),
+    ]
+    reader = MagicMock()
+    reader.exists.side_effect = lambda path: path == "/current/backtest_report.json"
+    facade = _make_facade(
+        run_model=run_model, artifact_service=artifacts, artifact_reader=reader
+    )
+
+    legacy, no_trades = facade.list_runs()
+    assert legacy.report_state == "missing"
+    assert legacy.frequency_issue == "monthly"
+    assert facade.get_run(old.run_id) == legacy
+    assert no_trades.report_state == "no_trades"
+    assert no_trades.frequency_issue is None

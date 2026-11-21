@@ -107,6 +107,8 @@ export function mapBacktestRun(dto: RunResponse): BacktestRun {
 		currentStep: dto.current_step,
 		completedDays: dto.completed_days,
 		totalDays: dto.total_days,
+		...(dto.report_state ? { reportState: dto.report_state } : {}),
+		...(dto.frequency_issue ? { frequencyIssue: dto.frequency_issue } : {}),
 	};
 }
 

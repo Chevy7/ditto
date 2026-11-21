@@ -286,7 +286,7 @@ class BacktestServiceOptions:
         post_trade_guard: PostTrade 风控扫描器
         audit_service: 审计日志持久化服务
         artifact_service: 策略产物持久化服务
-        artifact_dir: 回测产物序列化输出目录 (None = 使用默认临时目录)
+        artifact_dir: 显式报告目录覆盖；默认使用注入的持久证据目录
         run_service: 策略运行生命周期服务 (None = 跳过生命周期管理)
         checkpoint_writer: 策略运行 checkpoint 写入端口 (None = 跳过恢复点持久化)
         checkpoint_interval_days: 构造可恢复 checkpoint 的完成交易日间隔
@@ -755,8 +755,8 @@ class BacktestService:
         engine_result: EngineResult,
     ) -> None:
         """持久化审计/产物 + 更新运行状态。"""
-        self._persist_audit(run_id, report)
         self._persist_artifact(run_id, report, manifest=engine_result.manifest)
+        self._persist_audit(run_id, report)
         self._record_lineage(run_id, manifest=engine_result.manifest)
 
         for failure in engine_result.failure_artifacts:
@@ -863,6 +863,7 @@ class BacktestService:
                     self._config.research_snapshot_manifest_hash
                 ),
                 artifact_dir=self._options.artifact_dir,
+                evidence_layout=self._options.evidence_layout,
                 display_map=self._options.display_map,
                 benchmark_id=self._config.benchmark_id,
                 code_version=self._config.code_version,

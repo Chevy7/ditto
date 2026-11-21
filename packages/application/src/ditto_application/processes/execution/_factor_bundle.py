@@ -324,6 +324,14 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
         trade_date=ctx.time_context.trade_date,
     )
 
+    if "earnings_per_share" not in market_data.columns and any(
+        "fundamentals.earnings_per_share" in expression.analysis.dependencies
+        for expression in compiled.expressions
+    ):
+        market_data = market_data.with_columns(
+            pl.lit(None, dtype=pl.Float64).alias("earnings_per_share")
+        )
+
     incomplete = (
         data_feed.incomplete_history(
             history_df, ctx.time_context.knowledge_date.isoformat(), instrument_ids
@@ -416,6 +424,8 @@ def _enrich_with_fundamentals(
 
     history_rows = market_data.filter(~today_mask)
     today_rows = today_rows.join(fundamental_df, on="instrument_id", how="left")
+    if "eps" in today_rows.columns and "earnings_per_share" not in today_rows.columns:
+        today_rows = today_rows.with_columns(pl.col("eps").alias("earnings_per_share"))
     if "eps" in today_rows.columns and "close" in today_rows.columns:
         today_rows = today_rows.with_columns(
             pl.when(pl.col("eps") != 0)

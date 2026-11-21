@@ -74,6 +74,12 @@ class RunResponse(BaseModel):
     current_step: str = Field(default="", description="当前步骤描述")
     completed_days: int = Field(default=0, description="已完成交易日数")
     total_days: int = Field(default=0, description="总交易日数")
+    report_state: Literal["available", "missing", "no_trades"] | None = Field(
+        default=None, description="已完成运行的报告状态"
+    )
+    frequency_issue: str | None = Field(
+        default=None, description="已由订单审计证实错配的原声明频率"
+    )
 
     model_config = ConfigDict(strict=True, extra="ignore")
 

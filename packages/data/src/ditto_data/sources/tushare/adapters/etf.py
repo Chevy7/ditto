@@ -41,6 +41,37 @@ def _yyyymmdd_range(ts_start: str, ts_end: str) -> list[str]:
     return days
 
 
+def _reit_codes(ticker: pl.Expr, compact_day: str) -> pl.Expr:
+    """Check known trading ranges from the Shanghai and Shenzhen exchanges."""
+    return (
+        (
+            (compact_day >= "20210621")
+            & ticker.is_between(pl.lit("508000.SH"), pl.lit("508099.SH"))
+        )
+        | (
+            (compact_day >= "20260618")
+            & ticker.is_between(pl.lit("508600.SH"), pl.lit("508799.SH"))
+        )
+        | (
+            (compact_day >= "20210621")
+            & ticker.is_between(pl.lit("180101.SZ"), pl.lit("180999.SZ"))
+        )
+        | (
+            (compact_day >= "20260903")
+            & ticker.is_between(pl.lit("181001.SZ"), pl.lit("181999.SZ"))
+        )
+    ) & ticker.str.contains(r"^[0-9]{6}\.(SH|SZ)$")
+
+
+def _non_etf_quotes(ticker: pl.Expr, trade_date: str) -> pl.Expr:
+    # SSE 2026 code allocation guide and SZSE LOF business guide.
+    lof_or_closed_end = ticker.str.contains(
+        r"^(50[012][0-9]{3}|5058[0-9]{2}|5060[0-9]{2})\.SH$|^16[0-9]{4}\.SZ$"
+    )
+    otc = ticker.str.contains(r"^[A-Z0-9]+\.OF$")
+    return lof_or_closed_end | otc | _reit_codes(ticker, trade_date.replace("-", ""))
+
+
 class ETFTushareAdapter(BaseTushareAdapter):
     """
     ETF Tushare 适配器.
@@ -212,32 +243,57 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 dataset="etf_daily",
             )
 
-            response = self._filter_non_etf_rows(response)
-            return TushareDataTransformer.transform_daily_ohlcv(
-                response,
-                "etf_daily",
-            )
+        response = self._filter_non_etf_rows(response, trade_date=trade_date)
+        return TushareDataTransformer.transform_daily_ohlcv(response, "etf_daily")
 
-    def _filter_non_etf_rows(self, response: pl.DataFrame) -> pl.DataFrame:
+    def _filter_non_etf_rows(
+        self, response: pl.DataFrame, *, trade_date: str | None = None
+    ) -> pl.DataFrame:
         """
         Intersect fund_daily rows with the etf_basic universe (#513).
 
-        fund_daily 全市场拉取混入 LOF 等非 ETF 品种（#1891），不过滤会
-        以 source_ticker 落入 etf_daily。被过滤行数记录 WARNING，不静默。
+        交易日行情要求能解释原始响应的每一行，其他接口沿用名单交集。
         """
         if response.is_empty():
             return response
         universe = self._load_etf_universe()
-        kept = response.filter(pl.col("ts_code").is_in(universe))
-        dropped = response.height - kept.height
-        if dropped:
-            dropped_codes = sorted(set(response["ts_code"].to_list()) - universe)
-            logger.warning(
-                "fund_daily returned non-ETF rows, dropped",
-                event="tushare_etf_daily_non_etf_dropped",
-                dropped_rows=dropped,
-                dropped_codes=dropped_codes[:20],
-                dropped_code_count=len(dropped_codes),
+        ticker = pl.col("ts_code")
+        is_etf = ticker.is_in(universe).fill_null(False)
+        kept = response.filter(is_etf)
+        if trade_date is None:
+            if dropped := response.height - kept.height:
+                logger.warning(
+                    "Fund response returned rows outside the ETF roster",
+                    event="tushare_etf_daily_non_etf_dropped",
+                    dropped_rows=dropped,
+                )
+            return kept
+
+        excluded = ~is_etf & _non_etf_quotes(ticker, trade_date).fill_null(False)
+        unresolved = response.filter(~(is_etf | excluded))
+        observations = source_observation_ids()
+        logger.info(
+            "ETF daily market response scope",
+            event="tushare_etf_daily_market_scope",
+            trade_date=trade_date,
+            raw_rows=response.height,
+            etf_rows=kept.height,
+            out_of_scope_rows=response.height - kept.height - unresolved.height,
+            unresolved_rows=unresolved.height,
+            source_observations=observations,
+        )
+        if not unresolved.is_empty():
+            # Discard the cached roster so the next repair can observe additions.
+            self._etf_universe = None
+            codes = unresolved["ts_code"].unique().sort().head(20).to_list()
+            raise SourceFetchError(
+                message=(
+                    f"{trade_date} ETF coverage pending: {response.height} raw rows, "
+                    f"{kept.height} ETF rows, {unresolved.height} unresolved rows "
+                    f"({codes}). Source observations: "
+                    f"{', '.join(observations) or 'none'}"
+                ),
+                source="tushare",
             )
         return kept
 
@@ -626,33 +682,16 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 response, "fund_share", FUND_SHARE_MAPPING
             )
         if market_day is not None and not result.is_empty():
-            # Exchange code-allocation guides and first listing dates for each segment.
             ticker = pl.col("source_ticker")
-            compact_day = market_day.replace("-", "")
-            sh_reit = (
-                (compact_day >= "20210621")
-                & ticker.is_between(pl.lit("508000.SH"), pl.lit("508099.SH"))
-            ) | (
-                (compact_day >= "20260618")
-                & ticker.is_between(pl.lit("508600.SH"), pl.lit("508799.SH"))
+            market = pl.col("exchange")
+            reit = _reit_codes(ticker, market_day.replace("-", "")) & (
+                ((market == "SH") & ticker.str.ends_with(".SH"))
+                | ((market == "SZ") & ticker.str.ends_with(".SZ"))
             )
-            sz_reit = (
-                (compact_day >= "20210621")
-                & ticker.is_between(pl.lit("180101.SZ"), pl.lit("180999.SZ"))
-            ) | (
-                (compact_day >= "20260903")
-                & ticker.is_between(pl.lit("181001.SZ"), pl.lit("181999.SZ"))
-            )
-            known_reit = (
-                ticker.str.contains(r"^[0-9]{6}\.(SH|SZ)$")
-                & (pl.col("fund_type") != "ETF").fill_null(True)
-                & (
-                    ((pl.col("exchange") == "SH") & sh_reit)
-                    | ((pl.col("exchange") == "SZ") & sz_reit)
-                )
-            )
+            otc = (market == "O") & ticker.str.contains(r"^[A-Z0-9]+\.OF$")
+            out_of_scope = (reit | otc) & (pl.col("fund_type") != "ETF").fill_null(True)
             source_rows = result.height
-            result = result.filter(~known_reit.fill_null(False))
+            result = result.filter(~out_of_scope.fill_null(False))
             excluded = source_rows - result.height
             if excluded:
                 observations = source_observation_ids()
@@ -668,7 +707,7 @@ class ETFTushareAdapter(BaseTushareAdapter):
                     raise SourceFetchError(
                         message=(
                             "ETF coverage pending: received only "
-                            f"{excluded} out-of-scope REIT rows. "
+                            f"{excluded} out-of-scope REIT or OTC rows. "
                             f"Source observations: {', '.join(observations) or 'none'}"
                         ),
                         source="tushare",

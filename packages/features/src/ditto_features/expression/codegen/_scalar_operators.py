@@ -27,10 +27,21 @@ _SCALAR_UNARY_OPERATORS: dict[str, Callable[[pl.Expr], pl.Expr]] = {
     "sqrt": lambda expr: expr.sqrt(),
 }
 
+
+def _price_yield(value_per_share: pl.Expr, price: pl.Expr) -> pl.Expr:
+    ratio = value_per_share / price
+    return (
+        pl.when(price.is_finite() & (price > 0) & ratio.is_finite())
+        .then(ratio)
+        .otherwise(None)
+    )
+
+
 _SCALAR_BINARY_OPERATORS: dict[str, Callable[[pl.Expr, pl.Expr], pl.Expr]] = {
     "max2": pl.max_horizontal,
     "min2": pl.min_horizontal,
     "power": lambda left, right: left.pow(right),
+    "price_yield": _price_yield,
 }
 
 

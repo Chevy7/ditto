@@ -25,9 +25,33 @@ from ditto_apps.registry.contexts import ingestion
 from ditto_platform.services.notification.config import NotificationSettings
 
 
+@pytest.fixture
+def close_verified_archive(monkeypatch):
+    """Adapt the job's proof store to the unit fixtures' archive behavior."""
+
+    def record(version, scope, day, **_):
+        _, target = close_session.latest_close_release(version, scope_key=scope)
+        if target != day:
+            raise ValueError("wrong target day")
+        return CloseReleaseVerification(
+            data_version_id=version,
+            scope_key=scope,
+            trade_date=day,
+            verified_at=datetime.now(UTC),
+            objects={"b" * 64: 1},
+        )
+
+    archive = Mock()
+    archive.read.side_effect = ValueError("fixture has no pre-existing proof")
+    archive.record.side_effect = record
+    monkeypatch.setattr(
+        close_session.CloseReleaseVerifications, "from_container", lambda *_: archive
+    )
+
+
 @pytest.mark.parametrize("repaired_inline", [True, False])
 def test_open_cutoff_remains_after_original_day_is_published(
-    tmp_path, monkeypatch, time_machine, repaired_inline
+    tmp_path, monkeypatch, time_machine, repaired_inline, close_verified_archive
 ):
     day = date(2026, 11, 19)
     deadline = datetime(2026, 11, 19, 14, 45, tzinfo=UTC)
@@ -153,7 +177,7 @@ def test_open_cutoff_remains_after_original_day_is_published(
 
 
 def test_manual_close_reconciles_a_legacy_receipt_without_inventing_release_time(
-    tmp_path, monkeypatch, time_machine
+    tmp_path, monkeypatch, time_machine, close_verified_archive
 ):
     day = date(2026, 11, 19)
     cutoff = datetime(2026, 11, 19, 14, 45, tzinfo=UTC)
@@ -212,7 +236,7 @@ def test_manual_close_reconciles_a_legacy_receipt_without_inventing_release_time
 
 @pytest.mark.parametrize("failure", ["revoked", "file missing", "digest mismatch"])
 def test_repair_carries_invalidated_scope_across_trading_days(
-    tmp_path, monkeypatch, time_machine, failure
+    tmp_path, monkeypatch, time_machine, failure, close_verified_archive
 ):
     day = date(2026, 11, 20)
     first = datetime(2026, 11, 20, 14, 40, tzinfo=UTC)

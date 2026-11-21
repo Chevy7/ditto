@@ -5,11 +5,14 @@ from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
+import orjson
 import polars as pl
 import pytest
 import yaml
+from dishka import make_async_container
+from dishka.integrations.fastapi import setup_dishka
 from ditto_application.processes.ingestion.advance_history import (
     CLOSE_ETF_HISTORY,
     PublishCloseHistory,
@@ -22,7 +25,11 @@ from ditto_application.processes.quality.adjustment_reconciliation import (
     AdjustmentReconciler,
 )
 from ditto_application.published_history import PublishedHistoryScope
+from ditto_apps.api.routes import ingestion as ingestion_routes
+from ditto_apps.cli.commands import ops
 from ditto_apps.jobs import close_session
+from ditto_apps.jobs.close_session import CloseSessionEvidence
+from ditto_apps.jobs.flows.history_publication import closed_a_share_history_flow
 from ditto_apps.jobs.tasks import dq_reconcile
 from ditto_apps.models.close_session import (
     ClosePublicationReceipt,
@@ -52,6 +59,9 @@ from ditto_data.services.canonical_data import (
 )
 from ditto_data.sources.fuyao.client import date_to_ms
 from ditto_platform.foundation import SQLiteClient, SQLitePool
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
 
 _DAY = date(2026, 11, 19)
 _EARLIER = _DAY - timedelta(days=1)
@@ -173,7 +183,11 @@ class Sources:
 
 
 def _retain_dump(
-    root: Path, rows: list[tuple[str, date, float]], at: datetime
+    root: Path,
+    rows: list[tuple[str, date, float]],
+    at: datetime,
+    *,
+    rights_prices: tuple[float | None, ...] = (),
 ) -> dict[str, object]:
     frame = pl.DataFrame(
         {
@@ -182,8 +196,10 @@ def _retain_dump(
             "currency": ["CNY"] * len(rows),
             "dividend_per_share": [item[2] for item in rows],
             "per_share_bonus": [0.0] * len(rows),
-            "allotment_ratio": [0.0] * len(rows),
-            "allotment_price": [0.0] * len(rows),
+            "allotment_ratio": [0.1 if rights_prices else 0.0] * len(rows),
+            "allotment_price": list(rights_prices)
+            if rights_prices
+            else [0.0] * len(rows),
         }
     )
     buffer = BytesIO()
@@ -390,6 +406,72 @@ def test_original_day_retains_first_conflict_and_late_recovery(
 
 
 @pytest.mark.pit
+def test_close_rejects_invalid_rights_prices_even_when_primary_would_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, time_machine
+) -> None:
+    time_machine.move_to(_NOW, tick=False)
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        sources = Sources(tmp_path, SQLiteClient(pool))
+        tickers = _CODES[:4]
+        # Without the allotment-price guard the negative price would match.
+        for dataset, field, rows in (
+            (
+                "adj_factor",
+                "adj_factor",
+                [(ticker, _EARLIER, 10.0) for ticker in tickers]
+                + [
+                    (tickers[0], _DAY, 110.0 / 9.8),
+                    (tickers[1], _DAY, 11.0),
+                    (tickers[2], _DAY, 11.0),
+                    (tickers[3], _DAY, 110.0 / 10.2),
+                ],
+            ),
+            ("stock_daily", "close", [(ticker, _EARLIER, 10.0) for ticker in tickers]),
+        ):
+            sources.snapshot(dataset, field, rows, _NOW)
+        sources.retain(
+            "calendar",
+            pl.DataFrame({"trade_date": [_EARLIER], "is_open": [True]}),
+            _NOW,
+        )
+        _wire_close(monkeypatch, tmp_path, sources.reader)
+        dump = _retain_dump(
+            tmp_path,
+            [(ticker, _DAY, 0.0) for ticker in tickers],
+            _NOW,
+            rights_prices=(-2.0, None, float("inf"), 2.0),
+        )
+
+        result = dq_reconcile.run_close_dq_reconcile(_DAY.isoformat(), dump)
+        assert (result["status"], result["paired"], result["comparable"]) == (
+            "partial",
+            4,
+            1,
+        )
+        assert result["within_tolerance"] == 1
+        assert {(row["ticker"], row["reason"]) for row in result["findings"]} == {
+            (tickers[0], "invalid_allotment_price"),
+            (tickers[1], "missing_allotment_price"),
+            (tickers[2], "invalid_allotment_price"),
+        }
+        later = _NOW + timedelta(minutes=1)
+        time_machine.move_to(later, tick=False)
+        repeated = dq_reconcile.run_close_dq_reconcile(
+            _DAY.isoformat(), dump | {"observed_at": later.isoformat()}
+        )
+        assert repeated["findings"] == result["findings"]
+        report = close_session.read_close_session(_DAY)
+        assert report.first_adjustment_reconciliation is not None
+        assert report.adjustment_reconciliation is not None
+        assert report.first_adjustment_reconciliation.fuyao_observed_at == _NOW
+        assert report.adjustment_reconciliation.fuyao_observed_at == later
+        assert report.first_adjustment_reconciliation.fuyao_sha256 == dump["sha256"]
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.pit
 @pytest.mark.parametrize(
     ("prior_session", "comparable"),
     [
@@ -517,11 +599,9 @@ def _assert_legacy_publication(report, store, publication):
     }
 
 
-@pytest.mark.integration
-@pytest.mark.parametrize("damage", ["revoked", "corrupt"])
-def test_close_rechecks_both_durable_releases_at_reentry_and_cutoff(
-    tmp_path, monkeypatch, time_machine, damage
-):
+@pytest.fixture
+def close_publications(tmp_path, monkeypatch):
+    """Two different fixed versions for the same isolated business day."""
     canonical = CanonicalDataService(tmp_path / "canonical")
     container = Mock()
     container.get.return_value = canonical
@@ -594,7 +674,16 @@ def test_close_rechecks_both_durable_releases_at_reentry_and_cutoff(
     with canonical.publication_batch():
         stock = publish(FULL_A_SHARE_HISTORY, "stock", 1)
         etf = publish(CLOSE_ETF_HISTORY, "etf", 2)
-    store = close_session.CloseSessionEvidence(tmp_path)
+    return canonical, stock, etf
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("damage", ["revoked", "corrupt"])
+def test_close_rechecks_both_durable_releases_at_reentry_and_cutoff(
+    tmp_path, time_machine, damage, close_publications
+):
+    canonical, stock, etf = close_publications
+    store = CloseSessionEvidence(tmp_path)
     receipt = ClosePublicationReceipt(
         trade_date=_DAY,
         checked_at=_NOW,
@@ -649,3 +738,132 @@ def test_close_rechecks_both_durable_releases_at_reentry_and_cutoff(
     assert recovered_view.last_available_release is not None
     assert recovered_view.last_available_release.data_version_id == stock
     assert recovered_view.last_available_etf_release is None
+
+
+@pytest.fixture
+def close_receipt_view(tmp_path, monkeypatch, close_publications):
+    """Read the exact API payload consumed by the homepage."""
+    canonical, _, _ = close_publications
+    context = Mock()
+    context.root = tmp_path
+    context.verifier = close_session.build_eod_readiness_verifier(Mock())
+    context.verifications = canonical_recovery.CloseReleaseVerifications(
+        canonical, tmp_path
+    )
+    context.margin.return_value = {"status": "missing"}
+    monkeypatch.setattr(
+        ingestion_routes, "close_receipt_context", AsyncMock(return_value=context)
+    )
+    app = FastAPI()
+    setup_dishka(container=make_async_container(), app=app)
+    app.include_router(ingestion_routes.router, prefix="/api/v1")
+    with TestClient(app) as client:
+
+        def view():
+            response = client.get(
+                "/api/v1/ingestion/close-readiness",
+                params={"trade_date": _DAY.isoformat(), "view": "receipt"},
+            )
+            assert response.status_code == 200, response.text
+            return CloseReadinessResponse.model_validate(response.json()["data"])
+
+        yield view
+
+
+@pytest.mark.integration
+def test_close_worker_and_cli_keep_scope_verification_evidence(
+    tmp_path, monkeypatch, time_machine, close_publications, close_receipt_view
+):
+    canonical, stock, etf = close_publications
+    versions = {FULL_A_SHARE_HISTORY: stock, CLOSE_ETF_HISTORY: etf}
+
+    def publish(day, *, on_publish):
+        assert day == _DAY.isoformat()
+        on_publish(dict.fromkeys(versions, _NOW))
+        return versions
+
+    monkeypatch.setattr(close_session, "publish_close_history", publish)
+    monkeypatch.setattr(
+        close_session,
+        "_finish_factors",
+        lambda receipt: receipt.model_copy(update={"factor_status": "not_configured"}),
+    )
+    time_machine.move_to(_NOW, tick=False)
+    store = close_session.CloseSessionEvidence(tmp_path)
+    assert store.read(_DAY) is None
+    assert closed_a_share_history_flow.fn(_DAY.isoformat())["status"] == "published"
+
+    view = close_receipt_view
+    original = view()
+    assert original.publication is not None
+    assert original.publication.status == "published"
+    assert original.scope_verified_at == dict.fromkeys(versions, _NOW)
+    assert original.last_available_release.data_version_id == stock
+    assert original.last_available_etf_release.data_version_id == etf
+
+    part = canonical.bind(etf).manifest.datasets["etf_daily"].files[0]
+    path = canonical.root / "objects" / f"{part.sha256}.parquet"
+    raw = path.read_bytes()
+    path.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+    assert path.stat().st_size == len(raw)
+    retry_at = _NOW + timedelta(hours=1)
+    time_machine.move_to(retry_at, tick=False)
+    args = ["verify-close-receipt", "--date", _DAY.isoformat()]
+    runner = CliRunner()
+    result = runner.invoke(ops.app, args)
+    assert result.exit_code == 1, result.output
+    observed = orjson.loads(result.output)
+    assert observed["status"] == "partial"
+    assert set(observed["requested_scopes"]) == versions.keys()
+    assert observed["scope_issues"] == {CLOSE_ETF_HISTORY: "VERSION_UNAVAILABLE"}
+    invalidated = view()
+    assert invalidated.publication is not None
+    assert invalidated.publication.scope_issues == {
+        CLOSE_ETF_HISTORY: "VERSION_UNAVAILABLE"
+    }
+    assert invalidated.publication.invalidated_at == retry_at
+    assert invalidated.publication_history == [original.publication]
+    assert invalidated.last_available_release.data_version_id == stock
+    assert invalidated.last_available_etf_release is None
+    assert CloseSessionEvidence(tmp_path).open_days(_DAY + timedelta(days=1)) == (_DAY,)
+    assert runner.invoke(ops.app, args).exit_code == 1
+    assert (
+        runner.invoke(ops.app, [*args, "--scope", FULL_A_SHARE_HISTORY]).exit_code == 0
+    )
+    assert view().publication_history == invalidated.publication_history
+
+    _repair_verified_etf(
+        path,
+        raw,
+        view,
+        retry_at,
+        runner,
+        args,
+        time_machine,
+        original,
+        invalidated,
+        store,
+    )
+
+
+def _repair_verified_etf(
+    path, raw, view, retry_at, runner, args, time_machine, original, invalidated, store
+):
+    path.write_bytes(raw)
+    assert view().publication.status == "blocked"
+    time_machine.move_to(retry_at + timedelta(hours=1), tick=False)
+    assert runner.invoke(ops.app, [*args, "--scope", CLOSE_ETF_HISTORY]).exit_code == 0
+    repaired = view()
+    assert repaired.publication.status == "published"
+    assert repaired.publication.etf_published_at == _NOW
+    assert repaired.publication.recovered_at == retry_at + timedelta(hours=1)
+    assert repaired.publication_history == [
+        original.publication,
+        invalidated.publication,
+    ]
+    assert not store.open_days(_DAY + timedelta(days=1))
+    history = store.root / "verified-publications" / "history"
+    (first_proof,) = history.glob("*/*.json")
+    assert orjson.loads(first_proof.read_bytes())[
+        "verified_at"
+    ] == _NOW.isoformat().replace("+00:00", "Z")

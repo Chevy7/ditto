@@ -157,6 +157,8 @@ def _validate_label_frame(frame: pl.DataFrame) -> None:
         mature_rows.get_column("mature_at_epoch_us").null_count() != 0
     ):
         raise _labels_error("label_frame_maturity_missing")
+    if not mature_rows.get_column("label_value").is_finite().all():
+        raise _labels_error("label_frame_nonfinite_value")
 
 
 def _require_price_frame(prices: pl.DataFrame) -> pl.DataFrame:
@@ -177,13 +179,11 @@ def _require_price_frame(prices: pl.DataFrame) -> pl.DataFrame:
     if duplicate_keys:
         raise _labels_error("price_frame_duplicate_instrument_session")
     positive = prices.select(
-        (
-            (pl.col("open") > 0.0)
-            & (pl.col("close") > 0.0)
-            & (pl.col("adj_factor") > 0.0)
-            & pl.col("open").is_not_null()
-            & pl.col("close").is_not_null()
-            & pl.col("adj_factor").is_not_null()
+        pl.all_horizontal(
+            (pl.col(column).is_finite().not_() | (pl.col(column) > 0.0)).fill_null(
+                False
+            )
+            for column in ("open", "close", "adj_factor")
         ).all()
     ).item()
     if positive is not True:
@@ -291,18 +291,15 @@ def build_forward_return_labels(
         )
     )
 
-    entry_present = (
-        pl.col("entry_session").is_not_null()
-        & pl.col("entry_open").is_not_null()
-        & pl.col("entry_adj_factor").is_not_null()
-    )
-    exit_present = (
-        pl.col("exit_session").is_not_null()
-        & pl.col("exit_close").is_not_null()
-        & pl.col("exit_adj_factor").is_not_null()
-    )
+    entry_value = pl.col("entry_open") * pl.col("entry_adj_factor")
+    exit_value = pl.col("exit_close") * pl.col("exit_adj_factor")
+    label_value = exit_value / entry_value - 1.0
+    priced_path = pl.all_horizontal(
+        value.is_finite().fill_null(False) & (value > 0.0).fill_null(False)
+        for value in (entry_value, exit_value)
+    ) & label_value.is_finite().fill_null(False)
     labels = decisions.with_columns(
-        pl.when(~entry_present | ~exit_present)
+        pl.when(~priced_path)
         .then(pl.lit(LABEL_STATUS_PATH_INCOMPLETE))
         .when(pl.col("entry_buy_fillable").ne_missing(True))
         .then(pl.lit(LABEL_STATUS_UNFILLABLE_ENTRY))
@@ -310,11 +307,7 @@ def build_forward_return_labels(
         .then(pl.lit(LABEL_STATUS_UNFILLABLE_EXIT))
         .otherwise(pl.lit(LABEL_STATUS_MATURE))
         .alias("status"),
-        (
-            (pl.col("exit_close") * pl.col("exit_adj_factor"))
-            / (pl.col("entry_open") * pl.col("entry_adj_factor"))
-            - 1.0
-        ).alias("label_value"),
+        label_value.alias("label_value"),
     )
     # Only mature rows carry a label value; excluded samples stay visible with
     # their interval, status, and (when known) exit knowledge time.

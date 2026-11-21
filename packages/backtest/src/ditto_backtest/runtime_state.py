@@ -199,12 +199,19 @@ class BacktestDelayedSignalSnapshot:
     run_id: str
     cash_target: float
     positions: tuple[BacktestTargetWeightSnapshot, ...] = ()
+    due_session: str | None = None
 
     def __post_init__(self) -> None:
         """Validate ordering identity and all delayed signal values."""
         if type(self.queue_index) is not int or self.queue_index < 0:
             raise ValueError("checkpoint delayed queue index must be non-negative")
         require_iso_date("trade_date", self.trade_date)
+        if self.due_session is not None:
+            require_iso_date("due_session", self.due_session)
+            if self.due_session <= self.trade_date:
+                raise ValueError(
+                    "delayed target must be due after its formation session"
+                )
         finite_float(self.cash_target, "cash_target")
         _require_unique_instruments(
             "delayed_signal.positions",
@@ -216,6 +223,8 @@ class BacktestDelayedSignalSnapshot:
         cls,
         queue_index: int,
         signal: object,
+        *,
+        due_session: str | None = None,
     ) -> BacktestDelayedSignalSnapshot:
         """Convert TargetPortfolio-like signal into deterministic data."""
         return cls(
@@ -225,6 +234,7 @@ class BacktestDelayedSignalSnapshot:
             run_id=str(getattr(signal, "run_id", "")),
             cash_target=float(getattr(signal, "cash_target", 0.0)),
             positions=_snapshot_target_weights(getattr(signal, "positions", {})),
+            due_session=due_session,
         )
 
     def to_payload(self) -> dict[str, object]:
@@ -236,6 +246,11 @@ class BacktestDelayedSignalSnapshot:
             "run_id": self.run_id,
             "strategy_id": self.strategy_id,
             "trade_date": self.trade_date,
+            **(
+                {"due_session": self.due_session}
+                if self.due_session is not None
+                else {}
+            ),
         }
 
     @classmethod
@@ -257,11 +272,15 @@ class BacktestDelayedSignalSnapshot:
                     "run_id",
                     "strategy_id",
                     "trade_date",
+                    *(("due_session",) if "due_session" in data else ()),
                 ),
             )
         return cls(
             queue_index=payload_int(data, "queue_index"),
             trade_date=payload_str(data, "trade_date"),
+            due_session=payload_str(data, "due_session")
+            if "due_session" in data
+            else None,
             strategy_id=payload_str(data, "strategy_id"),
             run_id=payload_str(data, "run_id"),
             cash_target=payload_float(data, "cash_target"),
@@ -504,7 +523,9 @@ class BacktestRuntimeStateSnapshot:
         return cls(
             pending_orders=_snapshot_pending_orders(state.pending_tickets),
             delayed_signals=tuple(
-                BacktestDelayedSignalSnapshot.from_signal(index, signal)
+                signal
+                if isinstance(signal, BacktestDelayedSignalSnapshot)
+                else BacktestDelayedSignalSnapshot.from_signal(index, signal)
                 for index, signal in enumerate(state.delayed_signals)
             ),
             strategy_context=(
