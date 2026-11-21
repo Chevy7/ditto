@@ -188,6 +188,13 @@ def build_evidence_commit_request(
                             if ctx.source_ticker is not None
                             else ()
                         ),
+                        # Scope disambiguates identical empty payloads while
+                        # keeping already retained receipt identities readable.
+                        *(
+                            (("identity_scope", "source_ticker"),)
+                            if ctx.source_ticker is not None and payload_row_count == 0
+                            else ()
+                        ),
                     )
                 )
             ),

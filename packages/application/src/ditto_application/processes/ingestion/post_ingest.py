@@ -984,6 +984,7 @@ def prepare_payload_write(
                     request_end or trade_date,
                     dataset_schema_version(payload.dataset_id),
                     payload.checksum,
+                    source_ticker=source_ticker if payload.row_count == 0 else None,
                 ),
             )
         )

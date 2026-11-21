@@ -25,6 +25,8 @@ from ditto_application.processes.quality.coverage_audit import (
     dataset_asset_class,
 )
 from ditto_application.processes.quality.patrol import QualityPatrolService
+from ditto_application.published_history import BacktestPublicationRequest
+from ditto_application.queries.backtest import BacktestHistoricalCoverageQuery
 from ditto_application.queries.evaluation import (
     EvaluationOptions,
     FactorEvaluationFacade,
@@ -36,6 +38,7 @@ from ditto_application.queries.ingestion_status import (
     summarize_status_by_maturity,
 )
 from ditto_application.queries.market import MarketQueryFacade
+from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_kernel.exceptions import DittoError
 from ditto_platform.foundation.storage.sqlite_backup import (
     SQLiteBackupError,
@@ -192,6 +195,73 @@ def verify_eod(
     result = run_eod_readiness_verification(trade_date, retry=not no_retry)
     output_json_dict(result)
     if result.get("status") == "incomplete":
+        raise typer.Exit(1)
+
+
+@app.command("verify-publications")
+def verify_publications(
+    trade_date: str = typer.Option(..., "--date", help="核验交易日 YYYY-MM-DD"),
+    strategy: list[str] | None = typer.Option(
+        None, "--strategy", help="指定在用策略 (可重复)。默认核验全部在用策略"
+    ),
+) -> None:
+    """Check the session using the backtest submission publication gate."""
+    try:
+        day = date.fromisoformat(trade_date)
+    except ValueError as exc:
+        raise typer.BadParameter(
+            "请使用有效交易日 YYYY-MM-DD", param_hint="--date"
+        ) from exc
+    container = make_app_container()
+    try:
+        catalog = container.get(StrategyQueryFacade)
+        query = container.get(BacktestHistoricalCoverageQuery)
+        strategy_ids = strategy or [spec.strategy_id for spec in catalog.list_specs()]
+        checks: list[dict[str, object]] = []
+        for strategy_id in dict.fromkeys(strategy_ids):
+            active = catalog.get_active_published(strategy_id)
+            if active is None:
+                if strategy:
+                    checks.append(
+                        {
+                            "strategy_id": strategy_id,
+                            "eligible": False,
+                            "reason": "NO_ACTIVE_STRATEGY",
+                        }
+                    )
+                continue
+            row: dict[str, object] = {
+                "strategy_id": strategy_id,
+                "strategy_version": active.version,
+            }
+            try:
+                coverage = query.read(
+                    BacktestPublicationRequest(
+                        strategy_id, active.version, start_date=day, end_date=day
+                    )
+                )
+            except (AppError, ValueError) as exc:
+                row.update(eligible=False, reason=str(exc))
+            else:
+                row.update(
+                    eligible=coverage.eligible,
+                    reason=coverage.reason,
+                    scope_key=coverage.scope_key,
+                    data_version_id=coverage.data_version_id,
+                    missing_datasets=coverage.missing_datasets,
+                )
+            checks.append(row)
+    finally:
+        container.close()
+    ready = bool(checks) and all(row["eligible"] is True for row in checks)
+    output_json_dict(
+        {
+            "trade_date": day.isoformat(),
+            "status": "ready" if ready else "blocked",
+            "strategies": checks,
+        }
+    )
+    if not ready:
         raise typer.Exit(1)
 
 

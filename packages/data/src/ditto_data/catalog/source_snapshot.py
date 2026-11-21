@@ -226,6 +226,7 @@ class ProviderSnapshot:
 
     def expected_snapshot_id(self) -> str:
         """Return the identity mandated by the R2 provider snapshot contract."""
+        metadata = dict(self.response_metadata)
         return snapshot_identity(
             self.dataset_id,
             self.source,
@@ -233,6 +234,9 @@ class ProviderSnapshot:
             self.request_end,
             self.schema_version,
             self.checksum,
+            source_ticker=metadata.get("source_ticker")
+            if metadata.get("identity_scope") == "source_ticker"
+            else None,
         )
 
 
@@ -262,18 +266,14 @@ def snapshot_identity(
     request_end: str,
     schema_version: str,
     checksum: str,
+    *,
+    source_ticker: str | None = None,
 ) -> str:
     """Derive the deterministic provider snapshot identity before creation."""
-    payload = orjson.dumps(
-        [
-            dataset_id,
-            source,
-            request_start,
-            request_end,
-            schema_version,
-            checksum,
-        ]
-    )
+    fields = [dataset_id, source, request_start, request_end, schema_version, checksum]
+    if source_ticker is not None:
+        fields.append(source_ticker)
+    payload = orjson.dumps(fields)
     digest = hashlib.sha256(payload).hexdigest()
     return f"snapshot:{source}:{dataset_id}:sha256:{digest}"
 

@@ -133,9 +133,14 @@ def _collect_results_isolated(
     for future, dataset in pairs:
         try:
             payload = future.result()
+            actual_dataset = payload.get("dataset")
+            actual_day = payload.get("trade_date")
+            actual = (actual_dataset, actual_day)
+            if actual != (dataset, trade_date):
+                raise ValueError(f"Ingestion result identity mismatch: {actual!r}")
         except Exception as exc:
             payload = _crashed_ingestion_result(dataset, trade_date, exc)
-        results[cast(str, payload.get("dataset", dataset))] = payload
+        results[dataset] = payload
     return results
 
 

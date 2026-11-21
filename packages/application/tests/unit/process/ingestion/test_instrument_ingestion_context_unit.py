@@ -435,30 +435,39 @@ def test_empty_distribution_history_retains_exact_readable_source(tmp_path, mock
     checker = mocker.Mock(spec=QualityCheckerProtocol)
     checker.handle.return_value = (frame, False)
     payloads = FilesystemProviderPayloadStore(tmp_path)
-    result = _process_fetched_data_by_instrument(
-        frame,
-        dataset,
-        "159915.SZ",
-        InstrumentIngestParams(
-            instrument_id=2001567, start_date="2014-01-01", end_date="2014-12-31"
-        ),
-        ctx=InstrumentPostIngestContext(
-            result_handler=IngestionResultHandler(None, "tushare"),
-            data_writer=writer,
-            source_name="tushare",
-            quality_checker=checker,
-            evidence_committer=committer,
-            provider_payload_writer=payloads,
-        ),
+    ctx = InstrumentPostIngestContext(
+        result_handler=IngestionResultHandler(None, "tushare"),
+        data_writer=writer,
+        source_name="tushare",
+        quality_checker=checker,
+        evidence_committer=committer,
+        provider_payload_writer=payloads,
     )
-    assert result.status == "success"
-    snapshot = committer.commit.call_args.args[0].provider_snapshot
-    assert snapshot.payload_retained
-    intent = committer.prepare_payload_write.call_args.args[0]
+    snapshots = []
+    for ticker in ("159915.SZ", "510050.SH", "159915.SZ"):
+        result = _process_fetched_data_by_instrument(
+            frame,
+            dataset,
+            ticker,
+            InstrumentIngestParams(
+                ticker=ticker, start_date="2014-01-01", end_date="2014-12-31"
+            ),
+            ctx=ctx,
+        )
+        assert result.status == "success"
+        snapshot = committer.commit.call_args.args[0].provider_snapshot
+        intent = committer.prepare_payload_write.call_args.args[0]
+        assert snapshot.payload_retained
+        assert snapshot.source_ticker_scope == frozenset({ticker})
+        assert snapshot.snapshot_id == intent.snapshot_id
+        snapshots.append(snapshot)
+
     restored = payloads.read_payload(intent.payload)
     assert restored.is_empty()
     assert restored.schema == frame.schema
-    assert snapshot.source_ticker_scope == frozenset({"159915.SZ"})
+    assert snapshots[0].checksum == snapshots[1].checksum
+    assert snapshots[0].snapshot_id != snapshots[1].snapshot_id
+    assert snapshots[0].snapshot_id == snapshots[2].snapshot_id
 
 
 def test_empty_stock_dividend_history_retains_exact_readable_source(tmp_path, mocker):

@@ -3,18 +3,25 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
 import orjson
 import pytest
-from ditto_application.exceptions import AppQueryError
+from ditto_application.contracts import StrategySpecInfo
+from ditto_application.exceptions import AppBuilderError, AppQueryError
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
+from ditto_application.published_history import (
+    BacktestPublicationCoverage,
+    BacktestPublicationRequest,
+)
+from ditto_application.queries.backtest import BacktestHistoricalCoverageQuery
 from ditto_application.queries.evaluation import EvaluationOptions
+from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_apps.cli.main import app
 from ditto_features.derived_types import MaterializationProfile
 from ditto_features.evaluation.report import (
@@ -978,3 +985,52 @@ class TestReconcileCommand:
             )
             # 门禁通过(进入容器装配阶段, 组装失败即说明未被门禁拒绝)
             assert "暂不支持" not in result.output
+
+
+def test_verify_publications_checks_active_consumers_and_exits_on_gaps(
+    runner: CliRunner, mocker: MockerFixture
+) -> None:
+    day = date(2026, 11, 20)
+    active = [
+        StrategySpecInfo("finance", "Finance", {}, version=2),
+        StrategySpecInfo("etf", "ETF", {}, version=1),
+    ]
+    catalog = mocker.Mock(spec=StrategyQueryFacade)
+    catalog.list_specs.return_value = [*active, StrategySpecInfo("draft", "Draft", {})]
+    catalog.get_active_published.side_effect = {s.strategy_id: s for s in active}.get
+    coverage = mocker.Mock(spec=BacktestHistoricalCoverageQuery)
+    coverage.read.side_effect = [
+        BacktestPublicationCoverage(
+            "a" * 64,
+            "csi_a_share",
+            day,
+            day,
+            reason="required inputs are missing",
+            missing_datasets=("balance_sheet",),
+        ),
+        AppBuilderError("no ETF publication"),
+    ]
+    container = mocker.Mock()
+    container.get.side_effect = {
+        StrategyQueryFacade: catalog,
+        BacktestHistoricalCoverageQuery: coverage,
+    }.get
+    mocker.patch(
+        "ditto_apps.cli.commands.ops.make_app_container", return_value=container
+    )
+    result = runner.invoke(
+        app, ["ops", "verify-publications", "--date", day.isoformat()]
+    )
+    assert result.exit_code == 1
+    payload = orjson.loads(result.stdout)
+    assert payload["status"] == "blocked"
+    assert [item["strategy_id"] for item in payload["strategies"]] == ["finance", "etf"]
+    assert payload["strategies"][0]["missing_datasets"] == ["balance_sheet"]
+    assert payload["strategies"][1]["reason"] == "no ETF publication"
+    assert [call.args[0] for call in coverage.read.call_args_list] == [
+        BacktestPublicationRequest(
+            s.strategy_id, s.version, start_date=day, end_date=day
+        )
+        for s in active
+    ]
+    container.close.assert_called_once()

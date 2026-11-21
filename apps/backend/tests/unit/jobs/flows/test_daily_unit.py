@@ -208,6 +208,7 @@ def test_collect_results_isolated_converts_crashed_future(
     ok_future = mocker.Mock()
     ok_future.result.return_value = {
         "dataset": "etf_daily",
+        "trade_date": "2026-11-13",
         "status": "success",
     }
     crashed_future = mocker.Mock()
@@ -221,6 +222,37 @@ def test_collect_results_isolated_converts_crashed_future(
     assert degraded["status"] == "failed"
     assert degraded["error"] == "UNKNOWN_ERROR"
     assert "TimeoutError" in str(degraded["message"])
+
+
+@pytest.mark.parametrize(
+    ("returned_dataset", "returned_day"),
+    [("stock_daily", "2026-11-20"), ("income_statement", "2026-11-19")],
+)
+def test_ingestion_result_cannot_satisfy_another_job(
+    mocker: MockerFixture, returned_dataset: str, returned_day: str
+) -> None:
+    original = {
+        "dataset": "stock_daily",
+        "trade_date": "2026-11-20",
+        "status": "success",
+        "row_count": 5573,
+    }
+    valid = mocker.Mock()
+    valid.result.return_value = original
+    stale = mocker.Mock()
+    stale.result.return_value = {
+        "dataset": returned_dataset,
+        "trade_date": returned_day,
+        "status": "success",
+    }
+    results = daily_module._collect_results_isolated(
+        [(valid, "stock_daily"), (stale, "income_statement")],
+        trade_date="2026-11-20",
+    )
+    assert results["stock_daily"] == original
+    assert results["income_statement"]["status"] == "failed"
+    assert results["income_statement"]["trade_date"] == "2026-11-20"
+    assert "mismatch" in str(results["income_statement"]["message"])
 
 
 def test_sync_runner_ingests_only_explicit_dependency_closed_scope(
@@ -775,10 +807,10 @@ class TestDailyIngestionFlowT0Execution:
         )
         mock_task = mocker.Mock()
         mock_future = mocker.Mock()
-        mock_future.result.return_value = {
-            "dataset": "calendar",
-            "status": "success",
-        }
+        mock_future.result.side_effect = [
+            {"dataset": dataset.value, "trade_date": "2024-01-02", "status": "success"}
+            for dataset in (Dataset.CALENDAR, Dataset.STOCK_BASIC)
+        ]
         mock_task.submit.return_value = mock_future
         mock_create_task.return_value = mock_task
 
@@ -841,6 +873,7 @@ class TestDailyIngestionFlowT1Execution:
         mock_future = mocker.Mock()
         mock_future.result.return_value = {
             "dataset": "adj_factor",
+            "trade_date": "2024-01-02",
             "status": "success",
         }
         mock_task.submit.return_value = mock_future
@@ -875,6 +908,7 @@ class TestDailyIngestionFlowT1Execution:
         mock_future = mocker.Mock()
         mock_future.result.return_value = {
             "dataset": "fund_adj",
+            "trade_date": "2024-01-02",
             "status": "success",
         }
         mock_task.submit.return_value = mock_future
@@ -905,10 +939,10 @@ class TestDailyIngestionFlowT1Execution:
         )
         mock_task = mocker.Mock()
         mock_future = mocker.Mock()
-        mock_future.result.return_value = {
-            "dataset": "stock_daily",
-            "status": "success",
-        }
+        mock_future.result.side_effect = [
+            {"dataset": dataset.value, "trade_date": "2024-01-02", "status": "success"}
+            for dataset in (Dataset.STOCK_DAILY, Dataset.ETF_DAILY)
+        ]
         mock_task.submit.return_value = mock_future
         mock_t1_bars.return_value = mock_task
 
@@ -948,6 +982,7 @@ class TestDailyIngestionFlowT1Execution:
         t0_future = mocker.Mock()
         t0_future.result.return_value = {
             "dataset": "calendar",
+            "trade_date": "2024-01-02",
             "status": "success",
         }
         mock_t0_task.submit.return_value = t0_future
@@ -957,6 +992,7 @@ class TestDailyIngestionFlowT1Execution:
         t1_bars_future = mocker.Mock()
         t1_bars_future.result.return_value = {
             "dataset": "stock_daily",
+            "trade_date": "2024-01-02",
             "status": "success",
         }
         mock_t1_bars_task.submit.return_value = t1_bars_future
@@ -966,6 +1002,7 @@ class TestDailyIngestionFlowT1Execution:
         t1_adj_future = mocker.Mock()
         t1_adj_future.result.return_value = {
             "dataset": "adj_factor",
+            "trade_date": "2024-01-02",
             "status": "success",
         }
         mock_t1_adj_task.submit.return_value = t1_adj_future
@@ -1143,7 +1180,7 @@ class TestDailyIngestionFlowResultAggregation:
         )
         mocker.patch(
             "ditto_apps.jobs.flows.daily.get_parallel_datasets",
-            return_value=[[MockDataset("success")]],
+            return_value=[[MockDataset("test", "success")]],
         )
         mock_factory = mocker.patch(
             "ditto_apps.jobs.flows.daily.create_ingest_task_t1_bars"
@@ -1152,6 +1189,7 @@ class TestDailyIngestionFlowResultAggregation:
         mock_future = mocker.Mock()
         mock_future.result.return_value = {
             "dataset": "test",
+            "trade_date": "2024-01-02",
             "status": "success",
         }
         mock_task.submit.return_value = mock_future
@@ -1175,7 +1213,7 @@ class TestDailyIngestionFlowResultAggregation:
         )
         mocker.patch(
             "ditto_apps.jobs.flows.daily.get_parallel_datasets",
-            return_value=[[MockDataset("failed")]],
+            return_value=[[MockDataset("test", "failed")]],
         )
         mock_factory = mocker.patch(
             "ditto_apps.jobs.flows.daily.create_ingest_task_t1_bars"
@@ -1184,6 +1222,7 @@ class TestDailyIngestionFlowResultAggregation:
         mock_future = mocker.Mock()
         mock_future.result.return_value = {
             "dataset": "test",
+            "trade_date": "2024-01-02",
             "status": "failed",
         }
         mock_task.submit.return_value = mock_future
@@ -1213,7 +1252,7 @@ class TestDailyIngestionFlowResultAggregation:
         )
         mocker.patch(
             "ditto_apps.jobs.flows.daily.get_parallel_datasets",
-            return_value=[[MockDataset("skipped")]],
+            return_value=[[MockDataset("test", "skipped")]],
         )
         mock_factory = mocker.patch(
             "ditto_apps.jobs.flows.daily.create_ingest_task_t1_bars"
@@ -1222,6 +1261,7 @@ class TestDailyIngestionFlowResultAggregation:
         mock_future = mocker.Mock()
         mock_future.result.return_value = {
             "dataset": "test",
+            "trade_date": "2024-01-02",
             "status": "skipped",
         }
         mock_task.submit.return_value = mock_future
@@ -1246,8 +1286,8 @@ class TestDailyIngestionFlowResultAggregation:
         mocker.patch(
             "ditto_apps.jobs.flows.daily.get_parallel_datasets",
             return_value=[
-                [MockDataset("success"), MockDataset("failed")],
-                [MockDataset("skipped")],
+                [MockDataset("test1", "success"), MockDataset("test2", "failed")],
+                [MockDataset("test3", "skipped")],
             ],
         )
         mock_factory = mocker.patch(
@@ -1256,9 +1296,14 @@ class TestDailyIngestionFlowResultAggregation:
         mock_task = mocker.Mock()
         mock_future = mocker.Mock()
         mock_future.result.side_effect = [
-            {"dataset": "test1", "status": "success"},
-            {"dataset": "test2", "status": "failed", "error": "RATE_LIMIT"},
-            {"dataset": "test3", "status": "skipped"},
+            {"dataset": "test1", "trade_date": "2024-01-02", "status": "success"},
+            {
+                "dataset": "test2",
+                "trade_date": "2024-01-02",
+                "status": "failed",
+                "error": "RATE_LIMIT",
+            },
+            {"dataset": "test3", "trade_date": "2024-01-02", "status": "skipped"},
         ]
         mock_task.submit.return_value = mock_future
         mock_factory.return_value = mock_task
@@ -1294,14 +1339,14 @@ class TestDailyIngestionBusinessFailurePropagation:
         )
         mocker.patch(
             "ditto_apps.jobs.flows.daily.get_parallel_datasets",
-            return_value=[[MockDataset("failed")]],
+            return_value=[[MockDataset(str(result_payload["dataset"]), "failed")]],
         )
         mock_factory = mocker.patch(
             "ditto_apps.jobs.flows.daily.create_ingest_task_t1_bars"
         )
         mock_task = mocker.Mock()
         mock_future = mocker.Mock()
-        mock_future.result.return_value = result_payload
+        mock_future.result.return_value = {**result_payload, "trade_date": "2026-10-29"}
         mock_task.submit.return_value = mock_future
         mock_factory.return_value = mock_task
 
@@ -1486,7 +1531,8 @@ class TestDailyIngestionFlowReturnValue:
 class MockDataset:
     """Mock dataset for testing."""
 
-    def __init__(self, status: str):
+    def __init__(self, value: str, status: str):
+        self.value = value
         self.status_value = status
         self.name = f"mock_{status}"
 
