@@ -873,6 +873,31 @@ class CanonicalDataService:
                 _verify_issuer_status_inputs(dataset, selected, inputs)
             yield _project(scan, definition.date_column, query)
 
+    def verify_objects(self, bound: BoundPublication) -> None:
+        """Check all retained bytes when reporting availability without opening rows."""
+        self.assert_usable(bound.version_id)
+        if _digest(_encode(bound.manifest)) != bound.version_id:
+            raise ValueError("canonical bound manifest integrity mismatch")
+        objects = {
+            (part.sha256, part.size)
+            for dataset in bound.manifest.datasets.values()
+            for part in dataset.files
+        }
+        for digest, size in sorted(objects):
+            source = self.root / "objects" / f"{digest}.parquet"
+            try:
+                with source.open("rb") as stream:
+                    if (
+                        os.fstat(stream.fileno()).st_size != size
+                        or hashlib.file_digest(stream, "sha256").hexdigest() != digest
+                    ):
+                        raise ValueError("canonical file integrity mismatch")
+            except OSError as exc:
+                raise ValueError(
+                    "canonical file integrity: unable to read partition"
+                ) from exc
+        self.assert_usable(bound.version_id)
+
     def verify_readable(
         self,
         bound: BoundPublication,

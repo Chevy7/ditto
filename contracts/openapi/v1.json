@@ -12101,6 +12101,18 @@
       "CatalogSourceHealthResponse": {
         "description": "DataCatalog source-level freshness evidence.",
         "properties": {
+          "coverage_gap": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "目标业务日实际 ETF 份额覆盖与缺项",
+            "title": "Coverage Gap"
+          },
           "freshness_at": {
             "anyOf": [
               {

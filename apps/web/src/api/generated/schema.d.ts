@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: af90a98e513fb26e56386e37c825b4e4aceef40e124b82b3b9ead4931eadb453
+ * Schema SHA-256: eaed39287c9f7294918bacc6fe4621de7a1fd11b21434be70aa22e209f148596
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9132,6 +9132,11 @@ export interface components {
          * @description DataCatalog source-level freshness evidence.
          */
         CatalogSourceHealthResponse: {
+            /**
+             * Coverage Gap
+             * @description 目标业务日实际 ETF 份额覆盖与缺项
+             */
+            coverage_gap?: string | null;
             /**
              * Freshness At
              * @description Catalog freshness 时间

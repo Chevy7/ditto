@@ -55,8 +55,9 @@ describe("system overview API adapter", () => {
 						data: {
 							attention_required: [
 								{
-									dataset_id: "stock_daily",
+									dataset_id: "fund_share",
 									selected_source: "tushare",
+									selected_source_health: { coverage_gap: "1720/1721 · 562720.SH" },
 									attention_severity: "high",
 									source_selection_status: "attention_required",
 								},
@@ -76,6 +77,8 @@ describe("system overview API adapter", () => {
 		const scope = { datasetIds: ["stock_daily"], tradeDate: "2026-08-30" } as const;
 
 		await expect(fetchSystemCatalogAssets()).resolves.toMatchObject([{ rowCount: null }]);
-		await expect(fetchSystemSourceHealth(scope)).resolves.toMatchObject({ attentionItems: [{ reasons: [] }] });
+		await expect(fetchSystemSourceHealth(scope)).resolves.toMatchObject({
+			attentionItems: [{ reasons: [], coverageGap: "1720/1721 · 562720.SH" }],
+		});
 	});
 });

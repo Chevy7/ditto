@@ -920,6 +920,7 @@ def _assert_publication_preflight(builder, canonical, metadata, strategy, versio
         "future_financials",
         "visible_financials",
         "unusable_financials",
+        "ineligible_financials",
     ],
 )
 def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
@@ -953,48 +954,7 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
             )
         )
         bound = canonical.bind(scope_key="cn_stock")
-        changed = {}
-        for name, definition in bound.manifest.datasets.items():
-            frame = canonical.read(bound, name)
-            if defect in {"limit_up", "close"} and name == "stock_execution":
-                frame = frame.drop(defect)
-            if name == "calendar":
-                frame = _preflight_calendar_fixture(frame, defect)
-            changed[name] = CanonicalDataset(
-                frame,
-                definition.date_column,
-                definition.key_columns,
-                definition.time_semantics,
-            )
-        if defect.endswith("_financials"):
-            known = (
-                date(2014, 10, 14)
-                if defect == "future_financials"
-                else date(2014, 10, 12)
-            )
-            for name, values in (
-                ("income_statement", {"net_profit": [2.0], "eps": [1.0]}),
-                (
-                    "balance_sheet",
-                    {"net_assets": [0.0 if defect == "unusable_financials" else 10.0]},
-                ),
-            ):
-                changed[name] = CanonicalDataset(
-                    pl.DataFrame(
-                        {
-                            "instrument_id": [1000001],
-                            "report_date": [date(2014, 6, 30)],
-                            "source_snapshot_id": [
-                                bound.manifest.inputs.source_observations[0]
-                            ],
-                            "knowledge_date": [known],
-                            **values,
-                        }
-                    ),
-                    "knowledge_date",
-                    ("instrument_id", "report_date", "knowledge_date"),
-                    "publication",
-                )
+        changed = _preflight_publication_fixture(canonical, bound, defect)
         version_id = canonical.publish(changed, bound.manifest.inputs)
         spec = replace(
             runtime_support._make_strategy_spec(
@@ -1048,7 +1008,11 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
             assert not coverage.eligible
             assert coverage.missing_datasets == ("balance_sheet", "income_statement")
             assert "规范数据缺少必需数据表" in (coverage.reason or "")
-        elif defect in {"future_financials", "unusable_financials"}:
+        elif defect in {
+            "future_financials",
+            "unusable_financials",
+            "ineligible_financials",
+        }:
             assert not coverage.eligible
             assert coverage.reason is not None
             assert "2014-10-12" in coverage.reason
@@ -1064,8 +1028,74 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect):
             assert coverage.reason.startswith(str(error.value))
         else:
             assert coverage.eligible, coverage.reason
+        if defect == "visible_financials":
+            part = (
+                canonical.bind(version_id)
+                .manifest.datasets["income_statement"]
+                .files[0]
+            )
+            (canonical.root / "objects" / f"{part.sha256}.parquet").write_bytes(
+                b"corrupt"
+            )
+            assert not preflight.read(
+                BacktestPublicationRequest(
+                    spec.strategy_id,
+                    1,
+                    version_id,
+                    date(2014, 10, 13),
+                    date(2014, 10, 17),
+                )
+            ).eligible
     finally:
         pool.close()
+
+
+def _preflight_publication_fixture(canonical, bound, defect):
+    changed = {}
+    for name, definition in bound.manifest.datasets.items():
+        frame = canonical.read(bound, name)
+        if defect in {"limit_up", "close"} and name == "stock_execution":
+            frame = frame.drop(defect)
+        if name == "calendar":
+            frame = _preflight_calendar_fixture(frame, defect)
+        if defect == "ineligible_financials" and name == "stock_daily":
+            frame = frame.with_columns(
+                pl.lit(date(2014, 10, 14)).alias("knowledge_date")
+            )
+        changed[name] = CanonicalDataset(
+            frame,
+            definition.date_column,
+            definition.key_columns,
+            definition.time_semantics,
+        )
+    if defect.endswith("_financials"):
+        known = (
+            date(2014, 10, 14) if defect == "future_financials" else date(2014, 10, 12)
+        )
+        for name, values in (
+            ("income_statement", {"net_profit": [2.0], "eps": [1.0]}),
+            (
+                "balance_sheet",
+                {"net_assets": [0.0 if defect == "unusable_financials" else 10.0]},
+            ),
+        ):
+            changed[name] = CanonicalDataset(
+                pl.DataFrame(
+                    {
+                        "instrument_id": [1000001],
+                        "report_date": [date(2014, 6, 30)],
+                        "source_snapshot_id": [
+                            bound.manifest.inputs.source_observations[0]
+                        ],
+                        "knowledge_date": [known],
+                        **values,
+                    }
+                ),
+                "knowledge_date",
+                ("instrument_id", "report_date", "knowledge_date"),
+                "publication",
+            )
+    return changed
 
 
 def _preflight_calendar_fixture(frame: pl.DataFrame, defect: str) -> pl.DataFrame:

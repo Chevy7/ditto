@@ -18,6 +18,7 @@ from typing import Literal, Self, cast
 import orjson
 import polars as pl
 from ditto_backtest.data_feed import QUOTE_PRICE_COLUMNS, validate_quote_prices
+from ditto_backtest.participation import apply_market_participation, daily_participation
 from ditto_backtest.provenance import aggregate_source_snapshot_id
 from ditto_data.catalog.issuer_notice import (
     SUSPENSION_NOTICE_DATASETS,
@@ -75,6 +76,7 @@ from ditto_data.services.warmup_suspensions import disclosed_warmup_suspensions
 from ditto_data.sources.etf_share_conversions import (
     ETF_SHARE_CONVERSION_RETAINED_REQUIRED_COLUMNS,
 )
+from ditto_execution.reality.ordinary_equity import cash_stock_board
 from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.accounting.conversions import (
@@ -371,6 +373,8 @@ class HistoryFreezeRequest:
     financial_decisions: tuple[str, ...] = ()
     knowledge_lag_days: int = 0
     financial_fields: frozenset[str] = frozenset()
+    financial_lookback: int = 0
+    rank_available: bool = False
 
 
 class FrozenHistoryProvider:
@@ -1332,14 +1336,17 @@ class FrozenHistoryProvider:
                 "published data does not cover requested identities; prepare data first"
             )
         if request.financial_decisions:
-            self._validate_financial_coverage(request)
+            service, bound = self._publication
+            self._validate_financial_coverage(request, service, bound)
         return requested
 
-    def _validate_financial_coverage(self, request: HistoryFreezeRequest) -> None:
+    def _validate_financial_coverage(
+        self,
+        request: HistoryFreezeRequest,
+        service: CanonicalDataService,
+        bound: BoundPublication,
+    ) -> None:
         """Prove a common eligible member has the required inputs at each decision."""
-        if self._publication is None:
-            raise AppBuilderError("canonical scope is not bound")
-        service, bound = self._publication
         fields = request.financial_fields
         requirements = {
             "income_statement": (
@@ -1352,13 +1359,14 @@ class FrozenHistoryProvider:
         end = date.fromisoformat(request.end)
         ids = set(request.ticker_ids.values())
         frames = {
-            name: service.read(
+            name: service.scan_verified(
                 bound, name, CanonicalRead(end=end, instrument_ids=tuple(sorted(ids)))
-            )
+            ).collect()
             for name in request.financial_datasets
             if bound.manifest.datasets[name].files_for_window(None, end)
         }
         lag = timedelta(days=request.knowledge_lag_days)
+        visible_by_day: list[tuple[str, date, set[int]]] = []
         for day in request.financial_decisions:
             cutoff = date.fromisoformat(day) - lag
             members = {
@@ -1411,6 +1419,97 @@ class FrozenHistoryProvider:
                     f"财务输入缺证, 决策日 {day}, 信息截止 {cutoff}。"
                     + "。".join(reasons)
                 )
+            visible_by_day.append((day, cutoff, common))
+        if not visible_by_day:
+            return
+
+        actual = self._financial_candidate_keys(request, service, bound)
+        for day, cutoff, ready in visible_by_day:
+            if actual.get(day, set()).isdisjoint(ready):
+                raise AppBuilderError(
+                    f"财务输入缺证, 决策日 {day}, 信息截止 {cutoff}。"
+                    + ", ".join(request.financial_datasets)
+                    + " 无共同覆盖的可参与证券。"
+                )
+
+    def _financial_candidate_keys(
+        self,
+        request: HistoryFreezeRequest,
+        service: CanonicalDataService,
+        bound: BoundPublication,
+    ) -> dict[str, set[int]]:
+        """Use the engine's dated listing, quote warmup and halt selection rules."""
+        ids = frozenset(request.ticker_ids.values())
+        days = self.get_schedule(request.start, request.end)["trade_date"].to_list()
+        query = CanonicalRead(
+            start=date.fromisoformat(request.start),
+            end=date.fromisoformat(request.end),
+            instrument_ids=tuple(sorted(ids)),
+        )
+        daily = service.read(
+            bound,
+            f"{request.asset_class}_daily",
+            replace(query, columns=("instrument_id", "trade_date", "knowledge_date")),
+        )
+        execution = service.read(
+            bound,
+            f"{request.asset_class}_execution",
+            replace(
+                query, columns=("instrument_id", "trade_date", "volume", "is_suspended")
+            ),
+        )
+        halts = (
+            service.read(bound, "issuer_suspensions", query).select(
+                "instrument_id",
+                pl.col("trade_date").cast(pl.String),
+                pl.col("knowledge_date").alias("halt_known_on"),
+            )
+            if "issuer_suspensions" in self._published_datasets(request)
+            else None
+        )
+        roster: list[dict[str, object]] = [
+            dict(row) for row in self.roster if int(str(row["instrument_id"])) in ids
+        ]
+        ipo_scope = (
+            frozenset(self.freeze_etf_reference()["instrument_id"])
+            if request.asset_class == "etf"
+            else frozenset(
+                int(str(row["instrument_id"]))
+                for row in roster
+                if cash_stock_board(
+                    str(row["asset_class"]), str(row["exchange"]), str(row["ticker"])
+                )
+            )
+        )
+        grid = daily_participation(
+            roster,
+            days,
+            warmup_days=request.financial_lookback,
+            knowledge_lag_days=request.knowledge_lag_days,
+            ipo_covered_ids=ipo_scope,
+        ).filter(pl.col("trade_date").is_in(request.financial_decisions))
+        actual = apply_market_participation(
+            grid,
+            execution,
+            daily,
+            announced_halts=halts,
+            knowledge_lag_days=request.knowledge_lag_days,
+        ).filter(
+            pl.col("factor_candidate")
+            if request.rank_available
+            else pl.col("status") == "eligible"
+        )
+        actual = actual.join(
+            execution.select("instrument_id", pl.col("trade_date").cast(pl.String)),
+            on=["trade_date", "instrument_id"],
+            how="semi",
+        )
+        return {
+            day: set(securities)
+            for day, securities in actual.group_by("trade_date")
+            .agg("instrument_id")
+            .iter_rows()
+        }
 
     def missing_published_datasets(
         self, request: HistoryFreezeRequest
@@ -1496,7 +1595,11 @@ class FrozenHistoryProvider:
         )
         for dataset, query in self._published_reads(request, requested):
             try:
-                reader = service.read if dataset in _FINANCIAL_DATASETS else read
+                reader = (
+                    service.scan_verified
+                    if request.financial_decisions and dataset in _FINANCIAL_DATASETS
+                    else read
+                )
                 self._frames[dataset] = reader(bound, dataset, query)
             except ValueError as exc:
                 raise AppBuilderError(str(exc)) from exc

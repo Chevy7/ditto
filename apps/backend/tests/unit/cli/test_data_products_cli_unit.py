@@ -43,7 +43,7 @@ def test_manual_close_respects_shared_evidence_gate(
     payload = orjson.loads(result.output)
     assert payload["status"] == ("completed" if published else "waiting")
     assert payload["data_version_id"] == (version if published else None)
-    gate.assert_called_once_with(day)
+    gate.assert_called_once_with(day, reconcile_publication=True)
 
 
 @pytest.mark.unit

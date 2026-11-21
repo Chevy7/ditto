@@ -183,6 +183,10 @@ class CatalogSourceHealthResponse(BaseModel):
     )
 
     model_config = ConfigDict(strict=True, extra="ignore")
+    coverage_gap: str | None = Field(
+        default=None,
+        description="目标业务日实际 ETF 份额覆盖与缺项",
+    )
 
 
 class CatalogSourceHealthReportResponse(BaseModel):

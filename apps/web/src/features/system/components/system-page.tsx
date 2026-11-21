@@ -143,6 +143,7 @@ function SourceHealthCard({
 									<p className="mt-1 truncate font-data text-xs text-(--color-foreground-tertiary)">
 										{item.selectedSource} · {item.reasons.join(" · ") || item.status}
 									</p>
+									{item.coverageGap && <p className="mt-1 break-words text-xs">{item.coverageGap}</p>}
 								</li>
 							))}
 						</ul>

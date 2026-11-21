@@ -28,6 +28,7 @@ from ditto_application.processes.ingestion.evidence_commit import (
     EvidenceCommitPorts,
     EvidenceCommitRequest,
     IngestionEvidenceCommitter,
+    PartitionWriteIntent,
 )
 from ditto_application.processes.ingestion.list_date_inference import (
     ListDateInferenceService,
@@ -475,7 +476,11 @@ def test_instrument_completion_preserves_market_day_evidence(tmp_path, dataset):
             )
             return replace(
                 original,
-                chunk_id=f"{dataset}:{ticker or 'market'}",
+                chunk_id=(
+                    f"partition:tushare:{dataset}:{ticker}:{day}:{day}"
+                    if ticker
+                    else f"partition:tushare:{dataset}:{day}:{day}"
+                ),
                 dataset_id=dataset,
                 provider_snapshot=snapshot,
                 catalog_entry=replace(
@@ -499,6 +504,17 @@ def test_instrument_completion_preserves_market_day_evidence(tmp_path, dataset):
         instrument = request("562720.SH")
         assert committer.commit(instrument).completed
         assert committer.commit(instrument).completed
+        committer.prepare_payload_write(
+            PartitionWriteIntent(
+                instrument.chunk_id,
+                day,
+                day,
+                FilesystemProviderPayloadStore(tmp_path).retain_payload(
+                    dataset_id=dataset, source="tushare", payload=_bars().head(1)
+                ),
+            )
+        )
+        assert runtime.ports.lifecycle_reader.list_incomplete(dataset_id=dataset)
         assert runtime.logs.get_log(dataset, "tushare", day) == before
         verifier = PersistedIngestionEvidenceVerifier(
             runtime.ports.snapshot_reader,

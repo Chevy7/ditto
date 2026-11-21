@@ -34,6 +34,8 @@ def fund_share_coverage_gap(
     if not expected:
         return f"{day} ETF coverage pending: no quoted ETF with valid listing identity"
 
+    if frame.is_empty():
+        return f"{day} ETF coverage pending: 0/{len(expected)} quoted ETF shares"
     shares = frame.filter(
         (pl.col("trade_date").cast(pl.Date) == target)
         & pl.col("fd_share").is_finite()
@@ -58,6 +60,21 @@ def fund_share_coverage_gap(
         f"{day} ETF coverage pending: {len(actual)}/{len(expected)} quoted ETF shares"
         + f", missing {', '.join(sorted(labels))}"
     )
+
+
+def stored_fund_share_coverage_gap(
+    source: str, day: str, *, market: MarketService, metadata: MetadataService
+) -> str | None:
+    """Report the current stored day even when historical market proof is inadequate."""
+    try:
+        stored = market.get_fund_share(day, day)
+        if stored is None:
+            return "ETF coverage pending: share storage is unavailable"
+        return fund_share_coverage_gap(
+            stored, day, source=source, market=market, metadata=metadata
+        )
+    except (OSError, ValueError, pl.exceptions.PolarsError):
+        return "ETF coverage pending: target-day evidence is unreadable"
 
 
 def fund_share_snapshot_qualifies(

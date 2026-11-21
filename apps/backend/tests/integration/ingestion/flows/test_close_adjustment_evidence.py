@@ -10,7 +10,10 @@ from unittest.mock import Mock
 import polars as pl
 import pytest
 import yaml
-from ditto_application.processes.ingestion.advance_history import CLOSE_ETF_HISTORY
+from ditto_application.processes.ingestion.advance_history import (
+    CLOSE_ETF_HISTORY,
+    PublishCloseHistory,
+)
 from ditto_application.processes.ingestion.eod_readiness import EodReadinessReport
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
@@ -537,12 +540,13 @@ def test_close_rechecks_both_durable_releases_at_reentry_and_cutoff(
     monkeypatch.setattr(close_session, "_notify", Mock())
 
     def publish(scope_key, asset, iid):
+        past = _DAY.replace(year=2025)
         frame = pl.DataFrame(
             {
-                "instrument_id": [iid],
-                "trade_date": [_DAY],
-                "source_snapshot_id": ["fixture"],
-                "knowledge_date": [_DAY],
+                "instrument_id": [iid, iid],
+                "trade_date": [past, _DAY],
+                "source_snapshot_id": ["fixture", "fixture"],
+                "knowledge_date": [past, _DAY],
             },
         )
         scope = PublishedHistoryScope(
@@ -603,12 +607,24 @@ def test_close_rechecks_both_durable_releases_at_reentry_and_cutoff(
     )
     store.write(receipt)
     assert close_session.read_close_session(_DAY).publication == receipt
+    publisher = PublishCloseHistory(
+        canonical, Mock(run=Mock(return_value=stock)), Mock(), Mock(), Mock()
+    )
+    times = Mock()
+    assert publisher.run(_DAY.isoformat(), Mock(), on_publish=times) == {
+        FULL_A_SHARE_HISTORY: stock,
+        CLOSE_ETF_HISTORY: etf,
+    }
+    times.assert_called_once_with({})
 
     if damage == "revoked":
         canonical.revoke(etf, "fixture")
     else:
         bound = canonical.bind(etf)
-        part = bound.manifest.datasets["etf_daily"].files[0]
+        part = min(
+            bound.manifest.datasets["etf_daily"].files, key=lambda file: file.start
+        )
+        assert part.start.year == 2025
         (canonical.root / "objects" / f"{part.sha256}.parquet").write_bytes(b"damaged")
     time_machine.move_to(_NOW + timedelta(hours=1), tick=False)
     blocked = close_session.run_close_session(_DAY)

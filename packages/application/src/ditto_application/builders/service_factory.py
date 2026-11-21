@@ -1338,6 +1338,8 @@ class BacktestRuntimeBuilder:
                 and is_rebalance_day(day, config.rebalance_freq, days, day_index)
             ),
             knowledge_lag_days=config.knowledge_lag_days,
+            financial_lookback=_compute_max_lookback(runtime.compiled_expressions),
+            rank_available=runtime.compiled_expressions is not None,
             financial_fields=frozenset(
                 field
                 for expression in (

@@ -36,7 +36,10 @@ from ditto_features.storage.sqlite.evaluation_run_store import (
 )
 from ditto_features.technical_analysis.service import TechnicalAnalysisService
 
-from ditto_application.fund_share_coverage import fund_share_snapshot_qualifies
+from ditto_application.fund_share_coverage import (
+    fund_share_snapshot_qualifies,
+    stored_fund_share_coverage_gap,
+)
 from ditto_application.processes.research.create_factor_evaluation_run import (
     CreateFactorEvaluationRun,
 )
@@ -323,6 +326,9 @@ class AppMarketQueryProvider(Provider):
             data_catalog_reader=data_catalog_reader,
             snapshot_reader=snapshots,
             lifecycle_reader=lifecycle,
+            fund_share_gap=partial(
+                stored_fund_share_coverage_gap, market=market, metadata=metadata
+            ),
             fund_share_qualifies=partial(
                 fund_share_snapshot_qualifies,
                 reader=SnapshotReadService(snapshots, payloads, lifecycle),

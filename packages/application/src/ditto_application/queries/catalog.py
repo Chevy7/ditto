@@ -117,11 +117,13 @@ class CatalogQueryFacade:
         snapshot_reader: ProviderSnapshotReader | None = None,
         lifecycle_reader: PartitionLifecycleReader | None = None,
         fund_share_qualifies: Callable[[ProviderSnapshot, str], bool] | None = None,
+        fund_share_gap: Callable[[str, str], str | None] | None = None,
     ) -> None:
         self._data_catalog_reader = data_catalog_reader
         self._snapshot_reader = snapshot_reader
         self._lifecycle_reader = lifecycle_reader
         self._fund_share_qualifies = fund_share_qualifies
+        self._fund_share_gap = fund_share_gap
 
     def list_assets(
         self,
@@ -343,6 +345,19 @@ class CatalogQueryFacade:
                 or not self._fund_share_qualifies(snapshot, trade_date)
             ):
                 status = "stale"
+        coverage_gap = (
+            self._fund_share_gap(source, trade_date)
+            if dataset_id == "fund_share" and self._fund_share_gap is not None
+            else None
+        )
+        if coverage_gap is not None:
+            status = "stale"
+        elif (
+            dataset_id == "fund_share"
+            and self._fund_share_gap is not None
+            and status != "fresh"
+        ):
+            coverage_gap = "报价 ETF 的已存份额已覆盖。市场范围完成回执待核验。"
         return CatalogSourceHealth(
             source=source,
             supported=True,
@@ -356,6 +371,7 @@ class CatalogQueryFacade:
                 else None
             ),
             row_count=row_count,
+            coverage_gap=coverage_gap,
         )
 
 

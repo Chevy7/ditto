@@ -34,6 +34,7 @@ class CatalogSourceHealth:
     storage_uri: str | None = None
     schema_hash: str | None = None
     row_count: int | None = None
+    coverage_gap: str | None = None
 
 
 @dataclass(frozen=True)

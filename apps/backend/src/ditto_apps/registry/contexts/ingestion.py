@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import cast
 
@@ -254,7 +254,7 @@ def create_ingestion_bundle(
 
 
 def publish_close_history(
-    trade_date: str, *, on_publish: Callable[[datetime], None]
+    trade_date: str, *, on_publish: Callable[[dict[str, datetime]], None]
 ) -> dict[str, str]:
     """Prepare both close scopes and qualify exact versions before their release."""
     container = make_app_container()
@@ -295,10 +295,9 @@ def publish_close_history(
                 ]
                 raise AppBuilderError("策略发布预检阻断。 " + " | ".join(failures))
 
-        versions = close.run(trade_date, qualify)
+        versions = close.run(trade_date, qualify, on_publish=on_publish)
         if not versions:
             return versions
-        on_publish(datetime.now(UTC))
         logger.info(
             "Close publication pair committed",
             event="close_publication_pair_committed",

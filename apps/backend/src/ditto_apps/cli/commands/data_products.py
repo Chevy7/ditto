@@ -58,7 +58,9 @@ def prepare_history(
 def publish_closed_history(trade_date: str = typer.Option(..., "--date")) -> None:
     """Recheck the target day and extend the close release when qualified."""
     try:
-        receipt = run_close_session(date.fromisoformat(trade_date))
+        receipt = run_close_session(
+            date.fromisoformat(trade_date), reconcile_publication=True
+        )
     except (AppBuilderError, AppProcessError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error

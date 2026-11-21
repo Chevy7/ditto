@@ -88,6 +88,18 @@ class CloseSessionEvidence:
             self.root / f"{receipt.trade_date.isoformat()}.json",
         )
 
+    def archive_publication(self, receipt: ClosePublicationReceipt) -> None:
+        """Retain the superseded receipt and its original observation."""
+        content = receipt.model_dump_json().encode()
+        path = (
+            self.root
+            / "publications"
+            / receipt.trade_date.isoformat()
+            / f"{sha256(content).hexdigest()}.json"
+        )
+        if not path.exists():
+            atomic_bytes_write(content, path)
+
     def adjustments(self, day: date) -> list[CloseAdjustmentReceipt]:
         """Read completed observations for the original business day in time order."""
         directory = self.root / "adjustments" / day.isoformat()
@@ -173,16 +185,21 @@ class CloseSessionEvidence:
                 if report.factor_status == "complete"
                 else report.checked_at
             )
-            if report.published_at is None or report.etf_published_at is None:
-                status = "unknown_at_deadline"
+            times = tuple(
+                completed
+                for completed in (report.published_at, report.etf_published_at)
+                if completed is not None
+            )
+            if any(completed > scheduled for completed in times):
+                status = "published_after_deadline"
+            elif (
+                report.published_at
+                and report.etf_published_at
+                and ready_at <= scheduled
+            ):
+                status = "ready_by_deadline"
             else:
-                published_at = max(report.published_at, report.etf_published_at)
-                if published_at > scheduled:
-                    status = "published_after_deadline"
-                elif max(ready_at, published_at) <= scheduled:
-                    status = "ready_by_deadline"
-                else:
-                    status = "unknown_at_deadline"
+                status = "unknown_at_deadline"
         observation = CloseDeadlineReceipt(
             scheduled_at=scheduled,
             checked_at=checked,
@@ -228,6 +245,7 @@ def run_close_session(
     *,
     scheduled_cutoff: datetime | None = None,
     repair_attempts: int | None = None,
+    reconcile_publication: bool = False,
 ) -> ClosePublicationReceipt:
     """Consume completed receipts and run the existing publisher when qualified."""
     container = make_app_container()
@@ -237,7 +255,13 @@ def run_close_session(
             return _check_close_deadline(container, store, day, scheduled_cutoff)
         try:
             with store.lock(day):
-                return _run_locked_close(container, store, day, repair_attempts)
+                return _run_locked_close(
+                    container,
+                    store,
+                    day,
+                    repair_attempts,
+                    reconcile_publication=reconcile_publication,
+                )
         except LockAcquisitionError:
             prior = store.read(day)
             if prior is not None:
@@ -282,6 +306,8 @@ def _run_locked_close(
     store: CloseSessionEvidence,
     day: date,
     repair_attempts: int | None,
+    *,
+    reconcile_publication: bool,
 ) -> ClosePublicationReceipt:
     verifier = build_eod_readiness_verifier(container)
     report = verifier.verify(trade_date=day, retry=False)
@@ -296,9 +322,13 @@ def _run_locked_close(
             report = verifier.verify(trade_date=day, retry=False)
     if repair_attempts is not None:
         _reconcile_after_repair(container, store, day)
-    receipt = _advance_session(report.status, day, prior)
-    # A present-day availability failure cannot rewrite the historical observation.
+    receipt = _advance_session(
+        report.status, day, prior, reconcile_publication=reconcile_publication
+    )
     if prior is None or prior.status != "published":
+        store.write(receipt)
+    elif receipt.status == "published" and receipt != prior:
+        store.archive_publication(prior)
         store.write(receipt)
     if receipt.status == "published" and receipt.factor_status in {
         "waiting",
@@ -382,11 +412,21 @@ def close_needs_followup(receipt: ClosePublicationReceipt) -> bool:
 
 
 def _advance_session(
-    status: str, day: date, prior: ClosePublicationReceipt | None
+    status: str,
+    day: date,
+    prior: ClosePublicationReceipt | None,
+    *,
+    reconcile_publication: bool,
 ) -> ClosePublicationReceipt:
     now = datetime.now(UTC)
     if prior is not None and prior.data_version_id is not None:
-        return _recheck_publication(prior)
+        checked = _recheck_publication(prior)
+        if (
+            not reconcile_publication
+            or checked.status == "published"
+            or status != "ready"
+        ):
+            return checked
     if status == "skipped":
         state = "skipped"
         reason = None
@@ -395,10 +435,10 @@ def _advance_session(
         reason = "REQUIRED_INPUTS_PENDING"
     else:
         started = perf_counter()
-        publication_times: list[datetime] = []
+        publication_times: dict[str, datetime] = {}
         try:
             versions = publish_close_history(
-                day.isoformat(), on_publish=publication_times.append
+                day.isoformat(), on_publish=publication_times.update
             )
         except (AppError, ValueError, OSError) as error:
             return ClosePublicationReceipt(
@@ -410,15 +450,26 @@ def _advance_session(
             )
         if versions:
             checked = datetime.now(UTC)
-            completed_at = next(iter(publication_times), None)
+            stock = versions[FULL_A_SHARE_HISTORY]
+            etf = versions[CLOSE_ETF_HISTORY]
             return ClosePublicationReceipt(
                 trade_date=day,
                 checked_at=checked,
                 status="published",
-                data_version_id=versions[FULL_A_SHARE_HISTORY],
-                etf_data_version_id=versions[CLOSE_ETF_HISTORY],
-                published_at=completed_at,
-                etf_published_at=completed_at,
+                data_version_id=stock,
+                etf_data_version_id=etf,
+                published_at=publication_times.get(FULL_A_SHARE_HISTORY)
+                or (
+                    prior.published_at
+                    if prior and prior.data_version_id == stock
+                    else None
+                ),
+                etf_published_at=publication_times.get(CLOSE_ETF_HISTORY)
+                or (
+                    prior.etf_published_at
+                    if prior and prior.etf_data_version_id == etf
+                    else None
+                ),
                 publication_seconds=perf_counter() - started,
             )
         state = "skipped"

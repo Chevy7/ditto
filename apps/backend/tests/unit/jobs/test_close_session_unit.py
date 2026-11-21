@@ -49,7 +49,9 @@ def test_open_cutoff_remains_after_original_day_is_published(
     )
 
     def publish(_, *, on_publish):
-        on_publish(datetime.now(UTC))
+        on_publish(
+            dict.fromkeys((FULL_A_SHARE_HISTORY, CLOSE_ETF_HISTORY), datetime.now(UTC))
+        )
         return {FULL_A_SHARE_HISTORY: "a" * 64, CLOSE_ETF_HISTORY: "e" * 64}
 
     advance = Mock(side_effect=publish)
@@ -147,6 +149,65 @@ def test_open_cutoff_remains_after_original_day_is_published(
     (cutoff,) = store.read_cutoffs(day)
     assert cutoff.status == "open_at_check"
     assert cutoff.missing == ("stock_daily",)
+
+
+def test_manual_close_reconciles_a_legacy_receipt_without_inventing_release_time(
+    tmp_path, monkeypatch, time_machine
+):
+    day = date(2026, 11, 19)
+    cutoff = datetime(2026, 11, 19, 14, 45, tzinfo=UTC)
+    later = cutoff + timedelta(hours=1)
+    container = Mock()
+    monkeypatch.setattr(close_session, "make_app_container", lambda: container)
+    monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
+    monkeypatch.setattr(close_session, "_notify", Mock())
+    verifier = Mock()
+    verifier.verify.return_value = EodReadinessReport(day, "open", later, (), ())
+    monkeypatch.setattr(
+        close_session, "build_eod_readiness_verifier", lambda _: verifier
+    )
+    monkeypatch.setattr(
+        close_session, "latest_close_release", lambda version, **_: (version, day)
+    )
+    monkeypatch.setattr(
+        close_session,
+        "_finish_factors",
+        lambda receipt: receipt.model_copy(update={"factor_status": "not_configured"}),
+    )
+    publish = Mock(
+        return_value={FULL_A_SHARE_HISTORY: "a" * 64, CLOSE_ETF_HISTORY: "e" * 64}
+    )
+    monkeypatch.setattr(close_session, "publish_close_history", publish)
+    store = CloseSessionEvidence(tmp_path)
+    legacy = ClosePublicationReceipt(
+        trade_date=day,
+        checked_at=cutoff,
+        status="published",
+        data_version_id="a" * 64,
+        published_at=cutoff,
+        factor_status="not_configured",
+    )
+    store.write(legacy)
+    time_machine.move_to(later, tick=False)
+    initial = run_close_session(day, scheduled_cutoff=cutoff)
+    assert initial.status == "blocked"
+    assert initial.scope_issues == {CLOSE_ETF_HISTORY: "SCOPE_RECEIPT_MISSING"}
+    publish.assert_not_called()
+
+    reconciled = run_close_session(day, reconcile_publication=True)
+    assert reconciled.status == "published"
+    assert reconciled.published_at == cutoff
+    assert reconciled.etf_data_version_id == "e" * 64
+    assert reconciled.etf_published_at is None
+    publish.assert_called_once()
+    (archive,) = (tmp_path / "publications" / day.isoformat()).glob("*.json")
+    assert ClosePublicationReceipt.model_validate_json(archive.read_bytes()) == legacy
+    (original_cutoff,) = store.read_cutoffs(day)
+    assert original_cutoff.publication == initial
+    later_cutoff = later + timedelta(hours=1)
+    time_machine.move_to(later_cutoff, tick=False)
+    run_close_session(day, scheduled_cutoff=later_cutoff)
+    assert store.read_cutoffs(day)[1].status == "unknown_at_deadline"
 
 
 def test_overnight_fallback_leaves_active_close_to_its_owner(tmp_path, monkeypatch):

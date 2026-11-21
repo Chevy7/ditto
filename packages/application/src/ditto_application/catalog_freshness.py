@@ -23,6 +23,7 @@ from ditto_data.catalog import (
 )
 from ditto_data.catalog.dataset_spec import (
     ETF_TRADE_IDENTITY_REQUIRED_DATASETS,
+    MARKET_ONLY_INGESTION_LOG_DATASETS,
     expects_rows_for_market_request,
 )
 from ditto_data.catalog.snapshot_completion import (
@@ -170,6 +171,18 @@ def observed_at(snapshot: ProviderSnapshot) -> datetime:
     return snapshot.created_at
 
 
+_INSTRUMENT_DATE_PARTS = 3  # source ticker, start, end for direct repairs
+
+
+def _instrument_partition(chunk_id: str, source: str, dataset: str) -> bool:
+    original = chunk_id.split(":revision:", 1)[0]
+    return ":instrument:" in original or (
+        original.startswith(f"partition:{source}:{dataset}:")
+        and len(original.removeprefix(f"partition:{source}:{dataset}:").split(":"))
+        == _INSTRUMENT_DATE_PARTS
+    )
+
+
 def has_pending_date(
     lifecycle: PartitionLifecycleReader,
     *,
@@ -180,6 +193,10 @@ def has_pending_date(
     """A market-wide request must repair any overlapping write from its source."""
     return any(
         item.request_start <= trade_date <= item.request_end
+        and (
+            dataset not in MARKET_ONLY_INGESTION_LOG_DATASETS
+            or not _instrument_partition(item.chunk_id, source, dataset)
+        )
         for item in lifecycle.list_incomplete(dataset_id=dataset, source=source)
     )
 

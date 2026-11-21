@@ -187,10 +187,19 @@ class PublishCloseHistory:
         return tuple(gaps)
 
     def run(
-        self, trade_date: str, verify: Callable[[dict[str, str]], None]
+        self,
+        trade_date: str,
+        verify: Callable[[dict[str, str]], None],
+        *,
+        on_publish: Callable[[dict[str, datetime]], None] | None = None,
     ) -> dict[str, str]:
         """Keep both predecessors visible until all scoped checks complete."""
         with self._canonical.publication_batch():
+            predecessors = {
+                scope: prior.version_id
+                for scope in (FULL_A_SHARE_HISTORY, CLOSE_ETF_HISTORY)
+                if (prior := self._canonical.current_for_preparation(scope)) is not None
+            }
             stock = self._advance.run(
                 trade_date, include_fundamentals=True, include_valuation=True
             )
@@ -208,6 +217,15 @@ class PublishCloseHistory:
                         f"{scope_key} has no exact release for {trade_date}"
                     )
             verify(versions)
+        if on_publish is not None:
+            committed_at = datetime.now(UTC)
+            on_publish(
+                {
+                    scope: committed_at
+                    for scope, version in versions.items()
+                    if predecessors.get(scope) != version
+                }
+            )
         return versions
 
     def _prepare_etf(self, trade_date: str, stock: str) -> str:

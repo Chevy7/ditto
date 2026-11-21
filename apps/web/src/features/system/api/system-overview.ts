@@ -12,6 +12,7 @@ export type SystemCatalogAsset = {
 
 export type SystemSourceHealthSummary = {
 	readonly attentionItems: readonly {
+		readonly coverageGap?: string | null | undefined;
 		readonly datasetId: string;
 		readonly reasons: readonly string[];
 		readonly selectedSource: string;
@@ -64,6 +65,7 @@ export async function fetchSystemSourceHealth(scope: SystemOverviewScope): Promi
 	return {
 		attentionItems: response.attention_required.map((item) => ({
 			datasetId: item.dataset_id,
+			coverageGap: item.selected_source_health?.coverage_gap,
 			reasons: item.attention_reasons ?? [],
 			selectedSource: item.selected_source,
 			severity: item.attention_severity,
