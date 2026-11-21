@@ -76,6 +76,13 @@ class RuntimeDerivedInputProvider:
                 self._canonical.read(bound, contract.catalog_dataset_id, query),
                 bound.manifest.inputs.source_cutoff,
             )
+            if contract.catalog_dataset_id == "valuation_metrics":
+                calendar = self._canonical.read(
+                    bound,
+                    "calendar",
+                    CanonicalRead(start=scope.start, end=end),
+                )
+                raw = _previous_session_free_float(raw, calendar)
             adj = AdjType(resolve_adj_type(context.spec))
             if (
                 contract.catalog_dataset_id in {"stock_daily", "etf_daily"}
@@ -217,6 +224,43 @@ class RuntimeDerivedInputProvider:
         return pl.concat(frames, how="diagonal_relaxed").filter(
             pl.col("trade_date").is_between(start, end)
         ), identities
+
+
+def _previous_session_free_float(
+    valuation: pl.DataFrame, calendar: pl.DataFrame
+) -> pl.DataFrame:
+    """Use only the previous open session's shares visible at each signal close."""
+    sessions = (
+        calendar.filter(pl.col("is_open") == 1)
+        .select("trade_date")
+        .sort("trade_date")
+        .with_columns(pl.col("trade_date").shift(1).alias("valuation_date"))
+    )
+    decision_close = (
+        (pl.col("trade_date").cast(pl.Datetime) + pl.duration(hours=15))
+        .dt.replace_time_zone("Asia/Shanghai")
+        .dt.convert_time_zone("UTC")
+    )
+    keys = ["instrument_id", "trade_date"]
+    eligible = (
+        valuation.rename({"trade_date": "valuation_date"})
+        .join(sessions, on="valuation_date")
+        .filter(
+            (pl.col("availability_time") <= decision_close)
+            & (pl.col("effective_from") <= pl.col("trade_date"))
+            & (
+                pl.col("effective_to").is_null()
+                | (pl.col("effective_to") > pl.col("trade_date"))
+            )
+        )
+        .filter(
+            pl.col("availability_time") == pl.col("availability_time").max().over(keys)
+        )
+        .unique(subset=[*keys, "free_float_shares"], maintain_order=True)
+    )
+    if eligible.select(keys).is_duplicated().any():
+        raise AppProcessError("ambiguous free-float valuation at the decision cutoff")
+    return eligible
 
 
 def _dated_members(frame: pl.DataFrame, scope: PublishedHistoryScope) -> pl.DataFrame:

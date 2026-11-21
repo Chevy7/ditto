@@ -624,3 +624,45 @@ def test_issuer_only_execution_status_requires_registered_dated_originals(
     for read in (service.read, service.scan_verified):
         with pytest.raises(ValueError, match="issuer status"):
             read(bound, "stock_execution", CanonicalRead(columns=("close",)))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("fail", [False, True])
+def test_publication_batch_qualifies_new_ids_before_either_pointer_is_public(
+    tmp_path, fail
+):
+    service = CanonicalDataService(tmp_path)
+    observer = CanonicalDataService(tmp_path)
+    scopes = ("stock_scope", "etf_scope")
+    inputs = {
+        scope: _inputs().model_copy(update={"scope_key": scope}) for scope in scopes
+    }
+    previous = {
+        scope: service.publish({"quotes": _dataset()}, inputs[scope])
+        for scope in scopes
+    }
+
+    def prepare_and_verify():
+        with service.publication_batch():
+            candidate = {
+                scope: service.publish({"quotes": _dataset(42.0)}, inputs[scope])
+                for scope in scopes
+            }
+            for scope, version_id in candidate.items():
+                assert service.bind(scope_key=scope).version_id == version_id
+                assert observer.bind(scope_key=scope).version_id == previous[scope]
+                with pytest.raises(ValueError, match="not completed"):
+                    observer.bind(version_id)
+            if fail:
+                raise ValueError("strategy preflight rejected the batch")
+            return candidate
+
+    if fail:
+        with pytest.raises(ValueError, match="preflight rejected"):
+            prepare_and_verify()
+        expected = previous
+    else:
+        expected = prepare_and_verify()
+    assert {
+        scope: observer.bind(scope_key=scope).version_id for scope in scopes
+    } == expected

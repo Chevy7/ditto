@@ -70,6 +70,7 @@ class HistoryPreparationRequest:
     include_classification: bool = False
     benchmark: dict[str, InstrumentId] | None = None
     restricted_suspension_valuation: bool = False
+    include_valuation: bool = False
 
 
 class PrepareCanonicalHistory:
@@ -414,6 +415,10 @@ class PrepareCanonicalHistory:
             )
         )
         ticker_ids = self._execution_scope(provider, request.universe, ticker_ids)
+        if request.include_valuation:
+            if request.asset_class != "stock":
+                raise AppBuilderError("free-float valuation requires an A-share scope")
+            provider.freeze_free_float_shares(ticker_ids, request.start, request.end)
         trading_days = provider.get_schedule(request.start, request.end)[
             "trade_date"
         ].to_list()

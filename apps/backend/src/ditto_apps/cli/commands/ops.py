@@ -25,7 +25,6 @@ from ditto_application.processes.quality.coverage_audit import (
     dataset_asset_class,
 )
 from ditto_application.processes.quality.patrol import QualityPatrolService
-from ditto_application.published_history import BacktestPublicationRequest
 from ditto_application.queries.backtest import BacktestHistoricalCoverageQuery
 from ditto_application.queries.evaluation import (
     EvaluationOptions,
@@ -38,6 +37,12 @@ from ditto_application.queries.ingestion_status import (
     summarize_status_by_maturity,
 )
 from ditto_application.queries.market import MarketQueryFacade
+from ditto_application.queries.publication_verification import (
+    publications_ready,
+)
+from ditto_application.queries.publication_verification import (
+    verify_publications as check_publications,
+)
 from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_kernel.exceptions import DittoError
 from ditto_platform.foundation.storage.sqlite_backup import (
@@ -214,46 +219,15 @@ def verify_publications(
         ) from exc
     container = make_app_container()
     try:
-        catalog = container.get(StrategyQueryFacade)
-        query = container.get(BacktestHistoricalCoverageQuery)
-        strategy_ids = strategy or [spec.strategy_id for spec in catalog.list_specs()]
-        checks: list[dict[str, object]] = []
-        for strategy_id in dict.fromkeys(strategy_ids):
-            active = catalog.get_active_published(strategy_id)
-            if active is None:
-                if strategy:
-                    checks.append(
-                        {
-                            "strategy_id": strategy_id,
-                            "eligible": False,
-                            "reason": "NO_ACTIVE_STRATEGY",
-                        }
-                    )
-                continue
-            row: dict[str, object] = {
-                "strategy_id": strategy_id,
-                "strategy_version": active.version,
-            }
-            try:
-                coverage = query.read(
-                    BacktestPublicationRequest(
-                        strategy_id, active.version, start_date=day, end_date=day
-                    )
-                )
-            except (AppError, ValueError) as exc:
-                row.update(eligible=False, reason=str(exc))
-            else:
-                row.update(
-                    eligible=coverage.eligible,
-                    reason=coverage.reason,
-                    scope_key=coverage.scope_key,
-                    data_version_id=coverage.data_version_id,
-                    missing_datasets=coverage.missing_datasets,
-                )
-            checks.append(row)
+        checks = check_publications(
+            container.get(StrategyQueryFacade),
+            container.get(BacktestHistoricalCoverageQuery),
+            day,
+            strategy_ids=strategy or (),
+        )
     finally:
         container.close()
-    ready = bool(checks) and all(row["eligible"] is True for row in checks)
+    ready = publications_ready(checks)
     output_json_dict(
         {
             "trade_date": day.isoformat(),

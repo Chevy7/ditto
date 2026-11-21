@@ -2,14 +2,15 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import cast
 
 from dishka import Container
 from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifier
 from ditto_application.commands.quality_check import CheckDataQualityHandler
-from ditto_application.processes.ingestion.advance_history import AdvanceAShareHistory
+from ditto_application.exceptions import AppBuilderError
+from ditto_application.processes.ingestion.advance_history import PublishCloseHistory
 from ditto_application.processes.ingestion.backfill_manager import BackfillManager
 from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
 from ditto_application.processes.ingestion.coordinator_factory import (
@@ -25,6 +26,9 @@ from ditto_application.processes.ingestion.eod_readiness import (
 from ditto_application.processes.ingestion.evidence_commit import (
     IngestionEvidenceCommitter,
 )
+from ditto_application.processes.ingestion.historical_members import (
+    FULL_A_SHARE_HISTORY,
+)
 from ditto_application.processes.ingestion.published_refresh import (
     SHANGHAI,
     MarginReadinessQuery,
@@ -34,8 +38,14 @@ from ditto_application.processes.ingestion.retry_manager import RetryManager
 from ditto_application.processes.ingestion.sparse_recovery import (
     SparsePITReattestationProcess,
 )
+from ditto_application.queries.backtest import BacktestHistoricalCoverageQuery
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.provider_snapshot import ProviderSnapshotQuery
+from ditto_application.queries.publication_verification import (
+    publications_ready,
+    verify_publications,
+)
+from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_data.catalog import (
     DataCatalogReader,
     DataCatalogWriter,
@@ -249,12 +259,56 @@ def create_ingestion_bundle(
 def advance_closed_a_share_history(
     trade_date: str, *, on_publish: Callable[[datetime], None]
 ) -> str | None:
-    """Extend the price and execution release from completed receipts."""
+    """Prepare both close scopes and qualify exact versions before their release."""
     container = make_app_container()
     try:
-        return container.get(AdvanceAShareHistory).run(
-            trade_date, include_fundamentals=False, on_publish=on_publish
+        close = container.get(PublishCloseHistory)
+        if gaps := close.missing_etf_dividend_tails(trade_date):
+            with create_ingestion_bundle(
+                source="tushare", _container=container
+            ) as bundle:
+                for gap in gaps:
+                    result = bundle.coordinator.ingest_by_instrument(
+                        "etf_dividend", gap
+                    )
+                    if result.status != "success":
+                        raise AppBuilderError(
+                            f"ETF 分红覆盖待补 {gap.instrument_id} "
+                            + f"{gap.start_date}..{gap.end_date}: {result.message}"
+                        )
+
+        def qualify(versions: dict[str, str]) -> None:
+            checks = verify_publications(
+                container.get(StrategyQueryFacade),
+                container.get(BacktestHistoricalCoverageQuery),
+                date.fromisoformat(trade_date),
+                versions=versions,
+            )
+            if not publications_ready(checks):
+                logger.warning(
+                    "Close strategy qualification blocked",
+                    event="close_strategy_qualification_blocked",
+                    trade_date=trade_date,
+                    checks=checks,
+                )
+                failures = [
+                    f"{row.get('strategy_id', row.get('scope_key'))}: {row['reason']}"
+                    for row in checks
+                    if row["eligible"] is not True
+                ]
+                raise AppBuilderError("策略发布预检阻断。 " + " | ".join(failures))
+
+        versions = close.run(trade_date, qualify)
+        if not versions:
+            return None
+        on_publish(datetime.now(UTC))
+        logger.info(
+            "Close publication pair committed",
+            event="close_publication_pair_committed",
+            trade_date=trade_date,
+            data_versions=versions,
         )
+        return versions[FULL_A_SHARE_HISTORY]
     finally:
         container.close()
 

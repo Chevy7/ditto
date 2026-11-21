@@ -714,6 +714,8 @@ class FrozenHistoryProvider:
                 if name in _FINANCIAL_DATASETS
                 else ("instrument_id", "field", "effective_from")
                 if name == "etf_reference"
+                else ("instrument_id", "trade_date", "source_snapshot_id")
+                if name == "valuation_metrics"
                 else (
                     ("trade_date",)
                     if name == "calendar"
@@ -2772,6 +2774,50 @@ class FrozenHistoryProvider:
             self.sources.append(evidence)
             return evidence
         return previous
+
+    def freeze_free_float_shares(
+        self, ticker_ids: dict[str, InstrumentId], start: str, end: str
+    ) -> None:
+        """Keep each verified daily valuation revision with its receipt time."""
+        frames: list[pl.DataFrame] = []
+        for snapshot in self._list_sources(
+            dataset_id="valuation_metrics", source=self._source
+        ):
+            if (
+                snapshot.schema_version != "capital.valuation_metrics.v2"
+                or snapshot.snapshot_id not in self._completed_ids
+                or not snapshot.payload_retained
+                or snapshot.request_end < start
+                or snapshot.request_start > end
+            ):
+                continue
+            frame = self._read_verified_snapshot(snapshot).filter(
+                pl.col("source_ticker").is_in(list(ticker_ids))
+                & pl.col("trade_date").is_between(
+                    date.fromisoformat(start), date.fromisoformat(end)
+                )
+                & pl.col("free_float_shares").is_finite()
+                & (pl.col("free_float_shares") > 0)
+            )
+            if frame.is_empty():
+                continue
+            frames.append(
+                frame.select(
+                    pl.col("source_ticker")
+                    .replace_strict(ticker_ids, return_dtype=pl.Int64)
+                    .alias("instrument_id"),
+                    "trade_date",
+                    "knowledge_date",
+                    "effective_from",
+                    "effective_to",
+                    "free_float_shares",
+                    pl.lit(snapshot.created_at).alias("available_at"),
+                    pl.lit(snapshot.snapshot_id).alias("source_snapshot_id"),
+                )
+            )
+        if not frames:
+            raise AppBuilderError("no completed free-float valuation inputs")
+        self._frames["valuation_metrics"] = pl.concat(frames)
 
     def _read_verified_snapshot(self, snapshot: ProviderSnapshot) -> pl.DataFrame:
         """Share the completion/checksum gate and source record for retained inputs."""

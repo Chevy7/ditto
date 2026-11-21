@@ -162,6 +162,13 @@ _DATASET_CONTRACTS: dict[str, _DatasetContractTemplate] = {
         columns=_MARKET_DATASET_COLUMNS["market.stock_status"],
         schema_version="market.stock_status.v1",
     ),
+    "capital.valuation_metrics": _DatasetContractTemplate(
+        ref="capital.valuation_metrics",
+        catalog_dataset_id="valuation_metrics",
+        catalog_namespace="capital",
+        columns=("free_float_shares",),
+        schema_version="capital.valuation_metrics.v2",
+    ),
     "etf.daily": _DatasetContractTemplate(
         ref="etf.daily",
         catalog_dataset_id="etf_daily",
@@ -174,6 +181,13 @@ _DATASET_CONTRACTS: dict[str, _DatasetContractTemplate] = {
 
 def resolve_dependency(dependency: str) -> ResolvedDependency | None:
     """Resolve one analysis dependency to its durable and runtime metadata."""
+    if dependency == "fundamentals.free_float_shares":
+        return ResolvedDependency(
+            source=dependency,
+            kind="dataset",
+            ref="capital.valuation_metrics",
+            column="free_float_shares",
+        )
     if dependency.startswith("market."):
         ref, column = resolve_market_dependency(dependency)
         return ResolvedDependency(
@@ -296,7 +310,10 @@ def classify_dependencies(
         if resolved.kind == "derived":
             derived_dependencies.append(resolved.ref)
             continue
-        if resolved.ref.startswith("market."):
+        if (
+            resolved.ref.startswith("market.")
+            or resolved.ref == "capital.valuation_metrics"
+        ):
             if resolved.column is None:
                 raise NotImplementedError(f"Unsupported dependency={dependency}")
             market_dependencies[resolved.ref].add(resolved.column)

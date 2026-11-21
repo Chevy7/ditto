@@ -15,7 +15,8 @@ import shutil
 import sqlite3
 from collections import OrderedDict
 from collections.abc import Callable, Generator, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from io import BytesIO
@@ -228,9 +229,15 @@ class CanonicalDataService:
             OrderedDict()
         )
         self._cache_lock = Lock()
+        self._uncommitted: ContextVar[sqlite3.Connection | None] = ContextVar(
+            "canonical_publication_batch", default=None
+        )
 
     @contextmanager
     def _reader(self) -> Generator[sqlite3.Connection]:
+        if (connection := self._uncommitted.get()) is not None:
+            yield connection
+            return
         try:
             connection = sqlite3.connect(
                 f"{(self.root / 'catalog.sqlite').as_uri()}?mode=ro", uri=True
@@ -253,6 +260,23 @@ class CanonicalDataService:
                 raise ValueError("canonical publication already in progress") from exc
             yield
 
+    @contextmanager
+    def publication_batch(self) -> Generator[None]:
+        """Commit all prepared pointers only after synchronous qualification."""
+        if self._uncommitted.get() is not None:
+            raise ValueError("canonical publication batch cannot be nested")
+        with self.maintenance():
+            self._initialize_catalog()
+            with closing(sqlite3.connect(self.root / "catalog.sqlite")) as connection:
+                token = self._uncommitted.set(connection)
+                try:
+                    with connection:
+                        connection.execute("BEGIN IMMEDIATE")
+                        yield
+                finally:
+                    self._uncommitted.reset(token)
+            _sync_directory(self.root)
+
     def publish(
         self, datasets: Mapping[str, CanonicalDataset], inputs: PublicationInputs
     ) -> str:
@@ -272,8 +296,7 @@ class CanonicalDataService:
         on_publish: Callable[[datetime], None] | None = None,
     ) -> str:
         """Publish under one lock and report the registration time of a new version."""
-        with self.maintenance():
-            self._initialize_catalog()
+        with self._publication_lock(requests_timestamp=on_publish is not None):
             prepared = build()
             if isinstance(prepared, BoundPublication):
                 bound = self.bind(prepared.version_id, historical_valuation=True)
@@ -366,6 +389,17 @@ class CanonicalDataService:
                 if registered and on_publish is not None:
                     on_publish(datetime.now(UTC))
                 return version_id
+
+    @contextmanager
+    def _publication_lock(self, *, requests_timestamp: bool) -> Generator[None]:
+        if self._uncommitted.get() is not None:
+            if requests_timestamp:
+                raise ValueError("publication time is only recorded after batch commit")
+            yield
+        else:
+            with self.maintenance():
+                self._initialize_catalog()
+                yield
 
     def _write_dataset(
         self,
@@ -510,26 +544,31 @@ class CanonicalDataService:
         scope_key: str,
         source_versions: set[str],
     ) -> bool:
-        connection = sqlite3.connect(self.root / "catalog.sqlite")
-        try:
-            with connection:
-                registered = (
-                    connection.execute(
-                        "INSERT OR IGNORE INTO versions(id, build_fingerprint) "
-                        + "VALUES (?, ?)",
-                        (version_id, fingerprint),
-                    ).rowcount
-                    == 1
-                )
-                self._assert_versions(connection, {version_id, *source_versions})
+        with self._registration_writer() as connection:
+            registered = (
                 connection.execute(
-                    "INSERT OR REPLACE INTO current VALUES (?, ?)",
-                    (scope_key, version_id),
-                )
-        finally:
-            connection.close()
-        _sync_directory(self.root)
+                    "INSERT OR IGNORE INTO versions(id, build_fingerprint) "
+                    + "VALUES (?, ?)",
+                    (version_id, fingerprint),
+                ).rowcount
+                == 1
+            )
+            self._assert_versions(connection, {version_id, *source_versions})
+            connection.execute(
+                "INSERT OR REPLACE INTO current VALUES (?, ?)",
+                (scope_key, version_id),
+            )
         return registered
+
+    @contextmanager
+    def _registration_writer(self) -> Generator[sqlite3.Connection]:
+        if (connection := self._uncommitted.get()) is not None:
+            yield connection
+            return
+        with closing(sqlite3.connect(self.root / "catalog.sqlite")) as connection:
+            with connection:
+                yield connection
+        _sync_directory(self.root)
 
     def assert_usable(self, version_id: str, *other_versions: str) -> None:
         """Qualify related results together against a single SQLite read snapshot."""

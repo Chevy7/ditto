@@ -4,19 +4,26 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.instrument import InstrumentIngestParams
 
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
+    freeze_membership_intervals,
+    freeze_roster,
 )
 from ditto_application.processes.ingestion.prepare_history import (
     HistoryPreparationRequest,
     PrepareCanonicalHistory,
 )
 from ditto_application.published_history import PublishedHistoryScope
+
+_CLOSE_ETF_SCOPE = "csi_etf_broad"
+_ETF_INITIAL_WARMUP = timedelta(days=400)
 
 
 class AdvanceAShareHistory:
@@ -37,6 +44,7 @@ class AdvanceAShareHistory:
         trade_date: str,
         *,
         include_fundamentals: bool | None = None,
+        include_valuation: bool = False,
         on_publish: Callable[[datetime], None] | None = None,
     ) -> str | None:
         """Return an exact version only after the requested session is published."""
@@ -53,21 +61,34 @@ class AdvanceAShareHistory:
             raise AppProcessError(
                 "the current A-share release is not a Tushare stock history"
             )
-        if day <= scope.end:
-            if day < scope.execution_start:
-                raise AppProcessError(
-                    f"session outside published execution history: {trade_date}"
-                )
+        statements = {"income_statement", "balance_sheet"}
+        published = previous.manifest.datasets.keys()
+        fundamentals = (
+            statements <= published
+            if include_fundamentals is None
+            else include_fundamentals
+        )
+        required: set[str] = set(statements) if fundamentals else set()
+        if include_valuation:
+            required.add("valuation_metrics")
+        if day < scope.execution_start:
+            raise AppProcessError(
+                f"session outside published execution history: {trade_date}"
+            )
+        if day <= scope.end and required <= published:
             return previous.version_id
-
-        start = (scope.end + timedelta(days=1)).isoformat()
-        sessions = tuple(self._metadata.list_trading_days(start, trade_date))
-        fundamentals = include_fundamentals
-        if fundamentals is None:
-            fundamentals = {
-                "income_statement",
-                "balance_sheet",
-            } <= previous.manifest.datasets.keys()
+        if day < scope.end:
+            raise AppProcessError("cannot replace a newer A-share publication")
+        extending = day > scope.end
+        sessions = (
+            tuple(
+                self._metadata.list_trading_days(
+                    (scope.end + timedelta(days=1)).isoformat(), trade_date
+                )
+            )
+            if extending
+            else ()
+        )
         return self._prepare.run(
             HistoryPreparationRequest(
                 universe=FULL_A_SHARE_HISTORY,
@@ -76,12 +97,13 @@ class AdvanceAShareHistory:
                 end=trade_date,
                 trading_from=scope.execution_start.isoformat(),
                 include_fundamentals=fundamentals,
+                include_valuation=include_valuation,
                 include_classification="industry_mapping" in previous.manifest.datasets,
                 benchmark={
                     code: InstrumentId(iid) for code, iid in scope.benchmark_ids.items()
                 },
             ),
-            advance_from=previous.version_id,
+            advance_from=previous.version_id if extending else None,
             required_sessions=sessions,
             on_publish=on_publish,
         )
@@ -94,3 +116,120 @@ class AdvanceAShareHistory:
         if observed.is_empty():
             raise AppProcessError(f"missing trading calendar evidence: {trade_date}")
         return calendar.is_trading_day(trade_date)
+
+
+class PublishCloseHistory:
+    """Install A-share and ETF pointers together after exact strategy qualification."""
+
+    def __init__(
+        self,
+        canonical: CanonicalDataService,
+        advance: AdvanceAShareHistory,
+        prepare: PrepareCanonicalHistory,
+        metadata: MetadataService,
+        snapshots: SnapshotReadService,
+    ) -> None:
+        self._canonical = canonical
+        self._advance = advance
+        self._prepare = prepare
+        self._metadata = metadata
+        self._snapshots = snapshots
+
+    def missing_etf_dividend_tails(
+        self, trade_date: str
+    ) -> tuple[InstrumentIngestParams, ...]:
+        """Refresh only the unobserved tail of the actual publishing roster."""
+        day = date.fromisoformat(trade_date)
+        try:
+            previous = self._canonical.bind(scope_key=_CLOSE_ETF_SCOPE)
+        except ValueError:
+            start = (day - _ETF_INITIAL_WARMUP).isoformat()
+        else:
+            start = PublishedHistoryScope.model_validate(
+                previous.manifest.inputs.context
+            ).start.isoformat()
+        intervals = freeze_membership_intervals(
+            self._metadata, _CLOSE_ETF_SCOPE, start=start, end=trade_date
+        )
+        cutoff = datetime.now(UTC)
+        candidates = tuple(
+            snapshot
+            for snapshot in self._snapshots.list_snapshots(
+                dataset_id="etf_dividend", source="tushare"
+            )
+            if snapshot.created_at <= cutoff and snapshot.payload_retained
+        )
+        complete = self._snapshots.completed_ids(candidates, cutoff)
+        last: dict[str, str] = {}
+        for snapshot in candidates:
+            if snapshot.snapshot_id not in complete:
+                continue
+            for ticker in snapshot.source_ticker_scope:
+                last[ticker] = max(last.get(ticker, ""), snapshot.request_end)
+        gaps: list[InstrumentIngestParams] = []
+        for row in freeze_roster(
+            self._metadata, intervals, start=start, source="tushare"
+        ):
+            ticker = str(row["source_ticker"])
+            first = (
+                date.fromisoformat(last[ticker]) + timedelta(days=1)
+                if ticker in last
+                else date.fromisoformat(str(row["list_date"]))
+            )
+            if first <= day:
+                gaps.append(
+                    InstrumentIngestParams(
+                        instrument_id=InstrumentId(int(str(row["instrument_id"]))),
+                        start_date=first.isoformat(),
+                        end_date=trade_date,
+                    )
+                )
+        return tuple(gaps)
+
+    def run(
+        self, trade_date: str, verify: Callable[[dict[str, str]], None]
+    ) -> dict[str, str]:
+        """Keep both predecessors visible until all scoped checks complete."""
+        with self._canonical.publication_batch():
+            stock = self._advance.run(
+                trade_date, include_fundamentals=True, include_valuation=True
+            )
+            if stock is None:
+                return {}
+            etf = self._prepare_etf(trade_date, stock)
+            versions = {FULL_A_SHARE_HISTORY: stock, _CLOSE_ETF_SCOPE: etf}
+            verify(versions)
+        return versions
+
+    def _prepare_etf(self, trade_date: str, stock: str) -> str:
+        day = date.fromisoformat(trade_date)
+        previous = self._canonical.current_for_preparation(_CLOSE_ETF_SCOPE)
+        if previous is not None:
+            scope = PublishedHistoryScope.model_validate(
+                previous.manifest.inputs.context
+            )
+            if scope.asset_class != "etf" or scope.source != "tushare":
+                raise AppProcessError(
+                    "the current ETF release is not a Tushare history"
+                )
+            if day <= scope.end:
+                return previous.version_id
+            start, trading_from = scope.start, scope.execution_start
+        else:
+            scope = PublishedHistoryScope.model_validate(
+                self._canonical.bind(stock).manifest.inputs.context
+            )
+            start, trading_from = day - _ETF_INITIAL_WARMUP, day
+        benchmark = scope.benchmark_ids.get("000300.SH")
+        if benchmark is None:
+            raise AppProcessError("close ETF publication lacks the CSI 300 benchmark")
+        return self._prepare.run(
+            HistoryPreparationRequest(
+                universe=_CLOSE_ETF_SCOPE,
+                asset_class="etf",
+                start=start.isoformat(),
+                end=trade_date,
+                trading_from=trading_from.isoformat(),
+                benchmark={"000300.SH": InstrumentId(benchmark)},
+            )
+        )
