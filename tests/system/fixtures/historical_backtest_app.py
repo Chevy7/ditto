@@ -5,6 +5,7 @@ Only this isolated fixture can install the missing adjustment payload.
 """
 
 import os
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
@@ -29,6 +30,10 @@ from ditto_data.sources.reference_config import EtfReferenceConfigSource
 from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
 from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
+from ditto_strategy.governance.service import GovernanceService
+from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+    StrategyCatalogService,
+)
 from fastapi import HTTPException
 
 from tests.system.fixtures.backtest_nav_app import app
@@ -246,6 +251,20 @@ def _seed_history() -> None:
         "calendar",
         pl.DataFrame({"trade_date": dates, "is_open": dates.dt.weekday() <= 5}),
     )
+
+    container = make_app_container()
+    try:
+        catalog = container.get(StrategyCatalogService)
+        original = catalog.get_spec("seed_etf_industry_rotation", 1)
+        assert original is not None
+        container.get(GovernanceService).create_draft(
+            strategy_id=original.strategy_id,
+            version=2,
+            spec_record=replace(original, version=2, parent_version=1),
+            created_at="2026-11-09T00:00:00Z",
+        )
+    finally:
+        container.close()
 
 
 _seed_history()

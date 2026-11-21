@@ -42,7 +42,9 @@ test("ordinary request requires explicit preparation and recovers a real engine 
 	await page.getByRole("button", { name: "提交回测", exact: true }).click();
 	const form = page.getByRole("dialog", { name: "提交回测" });
 	await form.getByLabel("历史请求用途").selectOption("reconstruction");
-	await form.getByLabel("策略版本").selectOption("1");
+	const versions = form.getByLabel("策略版本");
+	await expect(versions).toHaveValue("2");
+	await versions.selectOption("1");
 	await form.getByLabel("开始日期").fill("2014-10-13");
 	await form.getByLabel("结束日期").fill("2014-11-07");
 	await form.getByLabel("初始资金（元）").fill("250000");
@@ -62,32 +64,49 @@ test("ordinary request requires explicit preparation and recovers a real engine 
 	await form.getByRole("button", { name: "重新核对覆盖范围" }).click();
 	await expect(firstSubmit).toBeEnabled();
 	const runsEndpoint = "**/api/v1/backtests/runs";
-	let originalId: string | undefined;
+	await expect(form.getByText("实际调仓频率 monthly · 2 个计划决策日")).toBeVisible();
+	const submissions: { key: string | undefined; body: unknown; runId: string }[] = [];
 	await page.route(runsEndpoint, async (route) => {
-		if (route.request().method() !== "POST") return route.continue();
+		const request = route.request();
+		if (request.method() !== "POST") return route.continue();
 		const response = await route.fetch();
 		expect(response.status()).toBe(202);
-		originalId = (await response.json()).data.run_id;
-		await route.abort("failed");
+		submissions.push({
+			key: request.headers()["idempotency-key"],
+			body: request.postDataJSON(),
+			runId: (await response.json()).data.run_id,
+		});
+		if (submissions.length === 1) return route.abort("failed");
+		return route.fulfill({ response });
 	});
 	await firstSubmit.focus();
 	await page.keyboard.press("Enter");
 	await expect(form.getByRole("alert")).toBeVisible();
-	expect(originalId).toBeTruthy();
-	await page.unroute(runsEndpoint);
+	expect(submissions).toHaveLength(1);
 	await page.reload();
 	await page.getByRole("button", { name: "提交回测", exact: true }).click();
+	await expect(versions).toHaveValue("1");
 	await expect(form.getByLabel("初始资金（元）")).toHaveValue("250000");
 	await firstSubmit.focus();
 	await page.keyboard.press("Enter");
 	const next = form.getByRole("link", { name: "查看本次回测" });
-	await expect(next).toHaveAttribute("href", `/research/backtests/${originalId}`);
-	const newId = originalId;
+	const newId = submissions[0]?.runId;
+	await expect(next).toHaveAttribute("href", `/research/backtests/${newId}`);
+	expect(submissions).toHaveLength(2);
+	expect(submissions[0]?.key).toBeTruthy();
+	expect(submissions[0]?.body).toMatchObject({
+		strategy_id: "seed_etf_industry_rotation",
+		strategy_version: 1,
+		historical_reconstruction: true,
+		data_version_id: (await prepared.json()).data_version_id,
+	});
+	expect(submissions[1]).toEqual(submissions[0]);
 	await next.click();
 	await expect(page.getByTestId("backtest-detail-meta")).toContainText(
 		"completed",
 		{ timeout: 60000 },
 	);
+	await expect(page.getByTestId("backtest-detail-meta")).toContainText("v1");
 	await page.reload();
 	const disclosure = page
 		.locator("summary")
@@ -108,6 +127,8 @@ test("ordinary request requires explicit preparation and recovers a real engine 
 		start_date: "2014-10-13",
 		end_date: "2014-11-07",
 		initial_cash: 250000,
+		rebalance_freq: "monthly",
+		decision_dates: ["2014-10-13", "2014-11-03"],
 		members: expect.arrayContaining(["510300.SH", "510500.SH", "510050.SH"]),
 	});
 	expect(saved.participation).toBeUndefined();
@@ -162,6 +183,11 @@ test("ordinary request requires explicit preparation and recovers a real engine 
 	).toBe(false);
 	expect((await nav.json()).data.length).toBeGreaterThan(0);
 	const savedReport = (await report.json()).data;
+	expect(savedReport).toMatchObject({
+		rebalance_freq: saved.rebalance_freq,
+		decision_dates: saved.decision_dates,
+		strategy_decision_dates: saved.decision_dates,
+	});
 	expect(savedReport.aggregated_trade_stats.total_trades).toBeGreaterThan(0);
 	expect(savedReport.fee_statement.fills.length).toBeGreaterThan(0);
 	for (const fill of savedReport.fee_statement.fills) {
