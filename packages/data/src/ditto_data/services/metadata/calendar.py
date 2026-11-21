@@ -9,11 +9,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
-from typing import Any, Literal
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_platform.foundation import SQLiteClient, traced
+from ditto_platform.foundation import traced
 
 from ditto_data.storage.metadata.calendar import CalendarReader, CalendarWriter
 
@@ -28,43 +28,6 @@ def previous_session_from_flags(
         if opened is None or opened:
             return day, bool(opened)
     return first, False
-
-
-class CalendarSessionQuery:
-    """Read session evidence for a bounded window from the retained calendar."""
-
-    def __init__(self, client: SQLiteClient) -> None:
-        self._client = client
-
-    def _open_flags(self, start: str, end: str) -> dict[str, bool | None]:
-        rows = self._client.fetchall(
-            """SELECT trade_date, is_open FROM trading_calendar
-               WHERE trade_date BETWEEN ? AND ?""",
-            [start, end],
-        )
-        return {
-            str(row["trade_date"]): None
-            if row["is_open"] is None
-            else bool(row["is_open"])
-            for row in rows
-        }
-
-    def calendar_status(self, day: str) -> Literal["open", "closed", "missing"]:
-        """Distinguish a recorded closure from a missing calendar row."""
-        opened = self._open_flags(day, day).get(day)
-        if opened is None:
-            return "missing"
-        return "open" if opened else "closed"
-
-    def previous_session_or_gap(self, before: date) -> tuple[date, bool]:
-        """Resolve the prior session using at most 31 retained dates."""
-        first = before - timedelta(days=1)
-        return previous_session_from_flags(
-            first,
-            self._open_flags(
-                (first - timedelta(days=30)).isoformat(), first.isoformat()
-            ),
-        )
 
 
 def publication_calendar_boundary(

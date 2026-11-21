@@ -9,8 +9,11 @@ from dishka import Provider, Scope, provide
 from ditto_platform.foundation import DataCache, SQLiteClient
 
 from ditto_data.runtime.instrument_id_allocator import InstrumentIdAllocator
-from ditto_data.services.metadata.calendar import CalendarSessionQuery
-from ditto_data.services.metadata_service import MetadataService, MetadataServiceDeps
+from ditto_data.services.metadata_service import (
+    CalendarSessionQuery,
+    MetadataService,
+    MetadataServiceDeps,
+)
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.storage.capital.index_composition import IndexCompositionReader
 from ditto_data.storage.market.stock.status import (

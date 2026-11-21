@@ -64,8 +64,7 @@ from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.services.macro_service import MacroService
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.market_write_service import MarketWriteService
-from ditto_data.services.metadata.calendar import CalendarSessionQuery
-from ditto_data.services.metadata_service import MetadataService
+from ditto_data.services.metadata_service import CalendarSessionQuery, MetadataService
 from ditto_data.services.source_accessor import SourceAccessor
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.fred.indicators import FRED_INDICATORS

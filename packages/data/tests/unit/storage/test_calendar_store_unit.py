@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 from ditto_data.errors import TradingDateNotFoundError
-from ditto_data.services.metadata.calendar import CalendarSessionQuery
+from ditto_data.services.metadata_service import CalendarSessionQuery
 from ditto_data.storage.metadata.calendar import CalendarReader, CalendarWriter
 from ditto_platform.foundation import DataCache, SQLiteClient
 from pytest_mock import MockerFixture

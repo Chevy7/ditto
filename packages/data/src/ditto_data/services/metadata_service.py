@@ -13,15 +13,17 @@ CQRS 架构：使用 Reader 处理查询，Writer 处理写入。
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import cast, overload
+from datetime import date, timedelta
+from typing import Literal, cast, overload
 
 import polars as pl
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import SQLiteClient, logger
 
 from ditto_data.models.metadata import InstrumentRegistration
 from ditto_data.runtime.instrument_id_allocator import InstrumentIdAllocator
 from ditto_data.services.metadata.calendar import (
     CalendarService,
+    previous_session_from_flags,
 )
 from ditto_data.services.metadata.instrument import (
     InstrumentService,
@@ -56,7 +58,44 @@ from ditto_data.storage.metadata.universe import (
     UniverseWriter,
 )
 
-__all__ = ["MetadataService", "MetadataServiceDeps"]
+__all__ = ["CalendarSessionQuery", "MetadataService", "MetadataServiceDeps"]
+
+
+class CalendarSessionQuery:
+    """Read session evidence for a bounded window from the retained calendar."""
+
+    def __init__(self, client: SQLiteClient) -> None:
+        self._client = client
+
+    def _open_flags(self, start: str, end: str) -> dict[str, bool | None]:
+        rows = self._client.fetchall(
+            """SELECT trade_date, is_open FROM trading_calendar
+               WHERE trade_date BETWEEN ? AND ?""",
+            [start, end],
+        )
+        return {
+            str(row["trade_date"]): None
+            if row["is_open"] is None
+            else bool(row["is_open"])
+            for row in rows
+        }
+
+    def calendar_status(self, day: str) -> Literal["open", "closed", "missing"]:
+        """Distinguish a recorded closure from a missing calendar row."""
+        opened = self._open_flags(day, day).get(day)
+        if opened is None:
+            return "missing"
+        return "open" if opened else "closed"
+
+    def previous_session_or_gap(self, before: date) -> tuple[date, bool]:
+        """Resolve the prior session using at most 31 retained dates."""
+        first = before - timedelta(days=1)
+        return previous_session_from_flags(
+            first,
+            self._open_flags(
+                (first - timedelta(days=30)).isoformat(), first.isoformat()
+            ),
+        )
 
 
 @dataclass(frozen=True)
