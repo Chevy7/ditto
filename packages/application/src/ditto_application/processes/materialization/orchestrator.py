@@ -80,6 +80,7 @@ from ditto_application.processes.materialization.types import (
     hydrate_spec,
     prepare_input_frame,
 )
+from ditto_application.published_membership import decision_close
 from ditto_application.settings import ResearchExecutionSettings
 
 __all__ = [
@@ -289,45 +290,24 @@ def _checkpoint_rows(
 # ===========================================================================
 
 
-def _propagate_availability(
-    frame: pl.DataFrame,
-    spec: DerivedSpec,
-    plan: DerivedExecutionPlan,
-    *,
-    lookback_uses_cross_section: bool,
-) -> pl.DataFrame:
-    """Conservatively retain knowledge of every possible dependent observation."""
-    if "availability_time" not in frame.columns:
-        return frame
-    available = pl.col("availability_time")
-    if plan.lookback > 0:
-        frame = frame.sort([*spec.effective_time_keys, *spec.entity_keys])
-        frame = frame.with_columns(
-            available.cum_max().over(list(spec.entity_keys)).alias("availability_time")
-        )
-    if plan.requires_full_day:
-        if "__ditto_member" in frame.columns:
-            available = pl.when(pl.col("__ditto_member")).then(available)
-        available = available.max().over(list(spec.effective_time_keys))
-        if lookback_uses_cross_section:
-            # Only a window over a cross-section consumes earlier cohort outputs.
-            available = available.cum_max()
-        frame = frame.with_columns(available.alias("availability_time"))
-    return frame
-
-
 def _evaluate_window(
     compiled: CompiledDerivedExpression,
     frame: pl.DataFrame,
-    spec: DerivedSpec,
-    plan: DerivedExecutionPlan,
+    *,
+    canonical: bool,
 ) -> pl.DataFrame:
-    result = _propagate_availability(
-        compiled.evaluate(frame),
-        spec,
-        plan,
-        lookback_uses_cross_section=compiled.analysis.lookback_uses_cross_section,
-    )
+    if compiled.availability_steps:
+        result = compiled.evaluate_with_availability(
+            frame, availability_column="availability_time"
+        )
+        if canonical:
+            result = result.with_columns(
+                pl.max_horizontal(decision_close(), "availability_time").alias(
+                    "availability_time"
+                )
+            )
+    else:
+        result = compiled.evaluate(frame)
     if "__ditto_member" in result.columns:
         return result.filter(pl.col("__ditto_member")).drop("__ditto_member")
     return result
@@ -511,10 +491,17 @@ class DerivedMaterializationOrchestrator:
             effective_request = _request_with_source_snapshot(
                 effective_request, loaded.source_snapshot_id
             )
-            if loaded.data_version_id is not None and plan.requires_full_day:
+            canonical = loaded.data_version_id is not None
+            has_availability = "availability_time" in loaded.frame.columns
+            if has_availability or (canonical and plan.requires_full_day):
                 compiled = self._compile_cache_service.get_or_compile(
                     spec,
-                    membership_column="__ditto_member",
+                    membership_column="__ditto_member"
+                    if canonical and plan.requires_full_day
+                    else None,
+                    availability_column="availability_time"
+                    if has_availability
+                    else None,
                     force_recompile=request.force_recompile,
                 )
             prepared_frame = prepare_input_frame(
@@ -546,7 +533,7 @@ class DerivedMaterializationOrchestrator:
             )
             if retained is None:
                 materialized_frame = _evaluate_window(
-                    compiled, prepared_frame, spec, plan
+                    compiled, prepared_frame, canonical=canonical
                 )
             else:
                 previous, materialized_frame = retained
@@ -560,7 +547,7 @@ class DerivedMaterializationOrchestrator:
                 )
                 remaining = prepared_frame.filter(requested & ~covered)
                 if not remaining.is_empty():
-                    fresh = _evaluate_window(compiled, remaining, spec, plan)
+                    fresh = _evaluate_window(compiled, remaining, canonical=canonical)
                     materialized_frame = pl.concat([materialized_frame, fresh]).sort(
                         [*spec.entity_keys, *spec.effective_time_keys]
                     )

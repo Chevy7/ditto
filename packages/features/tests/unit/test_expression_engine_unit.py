@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import date
+from datetime import UTC, date, datetime
 
 import polars as pl
 import pytest
@@ -24,6 +24,36 @@ from ditto_features.materialization import (
 def _is_non_finite(v: object) -> bool:
     """Return True if *v* is a non-finite (NaN or Inf) float."""
     return isinstance(v, float) and (math.isnan(v) or math.isinf(v))
+
+
+@pytest.mark.pit
+def test_clock_program_keeps_original_group_value_when_writing_output() -> None:
+    observed = datetime(2026, 1, 5, 7, tzinfo=UTC)
+    late = datetime(2026, 1, 8, 16, tzinfo=UTC)
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1, 1, 2, 2],
+            "trade_date": [date(2026, 1, 2), date(2026, 1, 5)] * 2,
+            "sample": [10.0, 20.0, 30.0, 40.0],
+            "value": [1, 1, 1, 1],
+            "availability_time": [observed, observed, late, observed],
+        }
+    )
+    spec = DerivedSpec(
+        id="research.original_group_value",
+        version=1,
+        role=DerivedRole.FEATURE,
+        materialization_profile=MaterializationProfile.DERIVE,
+        expression="group_rank(ts_delay(sample, 1), value)",
+    )
+    compiled = ExpressionCompiler().compile(
+        spec, availability_column="availability_time"
+    )
+    result = compiled.evaluate_with_availability(
+        frame, availability_column="availability_time"
+    ).filter(pl.col("trade_date") == date(2026, 1, 5))
+    assert result["value"].to_list() == [0.5, 1.0]
+    assert result["availability_time"].to_list() == [late, late]
 
 
 def _sample_frame() -> pl.DataFrame:

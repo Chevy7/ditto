@@ -33,7 +33,6 @@ class Analysis:
     scope: str
     output_schema: tuple[str, ...] = ("value",)
     warnings: tuple[AnalysisWarning, ...] = ()
-    lookback_uses_cross_section: bool = False
 
 
 @dataclass(frozen=True)
@@ -61,28 +60,54 @@ class CompiledDerivedExpression:
     steps: tuple[pl.Expr, ...]
     analysis: Analysis
     compile_identity: CompileIdentity
+    availability_steps: tuple[pl.Expr, ...] = ()
 
     def evaluate(self, frame: pl.DataFrame, output: str = "value") -> pl.DataFrame:
         """Evaluate native Polars steps in order without exposing temporary columns."""
         return evaluate_expression_steps(frame, self.steps, output=output)
 
+    def evaluate_with_availability(
+        self, frame: pl.DataFrame, *, availability_column: str
+    ) -> pl.DataFrame:
+        """Read the original input columns from both programs before overwriting."""
+        outputs = ("value", availability_column)
+        frame, value_temporaries = _stage_expression_steps(frame, self.steps, outputs)
+        frame, clock_temporaries = _stage_expression_steps(
+            frame, self.availability_steps, outputs
+        )
+        return frame.with_columns(
+            self.steps[-1].alias("value"),
+            self.availability_steps[-1].alias(availability_column),
+        ).drop(*value_temporaries, *clock_temporaries)
+
     def serialize(self) -> bytes:
         """Bind every executable step, including intermediate window calculations."""
-        return serialize_expression_steps(self.steps)
+        values = serialize_expression_steps(self.steps)
+        if type(self.availability_steps) is tuple and not self.availability_steps:
+            return values
+        availability = serialize_expression_steps(self.availability_steps)
+        return len(values).to_bytes(8, "big") + values + availability
 
 
 def evaluate_expression_steps(
     frame: pl.DataFrame, steps: tuple[pl.Expr, ...], *, output: str = "value"
 ) -> pl.DataFrame:
     """Materialize inner windows before evaluating a surrounding window."""
+    frame, names = _stage_expression_steps(frame, steps, (output,))
+    return frame.with_columns(steps[-1].alias(output)).drop(names)
+
+
+def _stage_expression_steps(
+    frame: pl.DataFrame, steps: tuple[pl.Expr, ...], outputs: tuple[str, ...]
+) -> tuple[pl.DataFrame, list[str]]:
     if not steps:
         raise ValueError("expression program has no steps")
     names = [step.meta.output_name() for step in steps[:-1]]
-    if set(names).intersection(frame.columns) or output in names:
+    if set(names).intersection((*frame.columns, *outputs)):
         raise ValueError("expression temporary column conflicts with input")
     for step in steps[:-1]:
         frame = frame.with_columns(step)
-    return frame.with_columns(steps[-1].alias(output)).drop(names)
+    return frame, names
 
 
 def serialize_expression_steps(steps: tuple[pl.Expr, ...]) -> bytes:

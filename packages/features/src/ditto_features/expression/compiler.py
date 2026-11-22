@@ -54,6 +54,7 @@ def compute_compile_cache_key(
     spec: DerivedSpec,
     *,
     membership_column: str | None = None,
+    availability_column: str | None = None,
 ) -> tuple[str, Analysis, CompileIdentity, ExpressionNode]:
     """
     Compute the cache key for a spec without performing codegen.
@@ -94,6 +95,8 @@ def compute_compile_cache_key(
     flags = ("grain=1d", "entity_key=instrument_id")
     if membership_column is not None:
         flags += (f"membership_column={membership_column}",)
+    if availability_column is not None:
+        flags += (f"operator_availability_v1={availability_column}",)
     compiler_fingerprint = _hash_payload(
         {
             "engine_codegen_version": _CODEGEN_VERSION,
@@ -130,10 +133,13 @@ class ExpressionCompiler:
         *,
         ast: ExpressionNode | None = None,
         membership_column: str | None = None,
+        availability_column: str | None = None,
     ) -> CompiledDerivedExpression:
         """Compile one spec into a Polars expression and compile identity."""
         _cache_key, analysis, compile_identity, parsed_ast = compute_compile_cache_key(
-            spec, membership_column=membership_column
+            spec,
+            membership_column=membership_column,
+            availability_column=availability_column,
         )
 
         ast_to_use = ast if ast is not None else parsed_ast
@@ -151,6 +157,17 @@ class ExpressionCompiler:
             steps=steps,
             analysis=analysis,
             compile_identity=compile_identity,
+            availability_steps=(
+                compile_expression(
+                    ast_to_use,
+                    spec,
+                    source=spec.expression,
+                    membership_column=membership_column,
+                    availability_column=availability_column,
+                )
+                if availability_column is not None
+                else ()
+            ),
         )
 
     def _enforce_limits(

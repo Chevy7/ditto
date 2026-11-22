@@ -2002,6 +2002,9 @@ def test_rolling_revision_keeps_future_knowledge_on_every_dependent_value(
         artifact.filter(pl.col("trade_date") == date(2026, 1, 6))["value"].item()
         == 505.5
     )
+    recovered = artifact.filter(pl.col("trade_date") == date(2026, 1, 7))
+    assert recovered["value"].item() == 13.5
+    assert recovered["availability_time"].item() == datetime(2026, 1, 7, 16, tzinfo=UTC)
 
     assert reader.read_frame(
         derived_id=request.derived_id, version=1, as_of="2026-01-07"
@@ -2553,13 +2556,15 @@ def test_qualified_incremental_evaluation_reuses_only_proven_days(
     )
     service.materialize(replace(request, request_end="2026-01-06"))
     evaluated = []
-    original = CompiledDerivedExpression.evaluate
+    original = CompiledDerivedExpression.evaluate_with_availability
 
-    def observe(program, frame):
+    def observe(program, frame, *, availability_column):
         evaluated.append(frame["trade_date"].dt.day().to_list())
-        return original(program, frame)
+        return original(program, frame, availability_column=availability_column)
 
-    monkeypatch.setattr(CompiledDerivedExpression, "evaluate", observe)
+    monkeypatch.setattr(
+        CompiledDerivedExpression, "evaluate_with_availability", observe
+    )
     incremental = replace(request, mode=DerivedRunMode.INCREMENTAL)
     changed = service.materialize(incremental)
     assert evaluated == [extended_days]
@@ -2782,14 +2787,15 @@ def test_automatic_close_blocks_one_finite_value_in_the_fixed_pool(
 
 @pytest.mark.pit
 @pytest.mark.parametrize(
-    ("expression", "expected_hours"),
+    ("expression", "january_6"),
     [
         ("cs_rank(ts_mean(market.close, 2))", "2026-01-06 07:00:00"),
         ("ts_mean(cs_rank(market.close), 2)", "2026-01-08 16:00:00"),
+        ("ts_ema(cs_rank(market.close), 1)", "2026-01-06 07:00:00"),
     ],
 )
 def test_rolling_only_waits_for_earlier_sections_it_actually_uses(
-    sqlite_client, tmp_path, expression, expected_hours
+    sqlite_client, tmp_path, expression, january_6
 ):
     days = [date(2026, 1, day) for day in (2, 5, 6, 7)]
     frames = pl.DataFrame(
@@ -2819,11 +2825,53 @@ def test_rolling_only_waits_for_earlier_sections_it_actually_uses(
         frame=frames,
     )
     run = service.materialize(request)
+    result = reader.read_run_frame(request.derived_id, 1, run.run_id)
+    for day, ready_at in zip(days[2:], (january_6, "2026-01-07 07:00:00"), strict=True):
+        actual = result.filter(pl.col("trade_date") == day)
+        assert actual["instrument_id"].to_list() == [1, 2]
+        assert (
+            actual["availability_time"].dt.strftime("%F %T").to_list() == [ready_at] * 2
+        )
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("expression", "late_day", "result_day", "expected"),
+    [
+        ("cs_rank(ts_mean(market.close, 2))", 6, 6, [1 / 3, 2 / 3, 1.0]),
+        ("group_rank(market.close, ts_delay(market.close, 1))", 5, 6, [1.0] * 3),
+        ("ts_delay(market.close, 2)", 6, 7, [100.0, 200.0, 300.0]),
+    ],
+)
+def test_materialized_clock_waits_for_rows_and_group_assignments(
+    sqlite_client, tmp_path, expression, late_day, result_day, expected
+):
+    days = [date(2026, 1, d) for d in (2, 5, 6, 7)]
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1] * 4 + [2] * 4 + [3] * 4,
+            "trade_date": days * 3,
+            "close": [100.0] * 4 + [200.0] * 4 + [300.0] * 4,
+        }
+    ).with_columns(
+        pl.when(
+            (pl.col("instrument_id") == 3) & (pl.col("trade_date").dt.day() == late_day)
+        )
+        .then(pl.lit(date(2026, 1, 9)))
+        .otherwise(pl.col("trade_date"))
+        .alias("knowledge_date")
+    )
+    service, reader, _, _, _, request, _ = _canonical_materializer(
+        sqlite_client, tmp_path, expression, frame=frame
+    )
+    run = service.materialize(request)
     actual = reader.read_run_frame(request.derived_id, 1, run.run_id).filter(
-        pl.col("trade_date") == days[2]
+        pl.col("trade_date") == date(2026, 1, result_day)
     )
-    assert actual["instrument_id"].to_list() == [1, 2]
-    assert (
-        actual["availability_time"].dt.strftime("%F %T").to_list()
-        == [expected_hours] * 2
-    )
+    assert actual["value"].to_list() == expected
+    clock = actual["availability_time"].to_list()
+    delayed = datetime(2026, 1, 8, 16, tzinfo=UTC)
+    expected_clocks = [delayed] * 3
+    if expression.startswith("ts_delay"):
+        expected_clocks[:2] = [datetime(2026, 1, 7, 7, tzinfo=UTC)] * 2
+    assert clock == expected_clocks

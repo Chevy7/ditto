@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 
 import polars as pl
@@ -22,6 +22,7 @@ from ditto_features.expression.ast import (
     UnaryOpNode,
 )
 from ditto_features.expression.codegen._builders import compile_call
+from ditto_features.expression.codegen._helpers import read_window_at
 from ditto_features.expression.diagnostics import Span, make_compile_error
 from ditto_features.expression.registry import (
     P0_OPERATOR_SPECS,
@@ -41,6 +42,7 @@ class _CodegenContext:
     steps: list[pl.Expr]
     temporary_prefix: str
     membership_column: str | None = None
+    availability_column: str | None = None
 
 
 _BINARY_OPERATORS: dict[str, BinaryOperation] = {
@@ -65,6 +67,7 @@ def compile_expression(
     *,
     source: str,
     membership_column: str | None = None,
+    availability_column: str | None = None,
 ) -> tuple[pl.Expr, ...]:
     """Compile a native sequence, staging nested windows before their parents."""
     context = _CodegenContext(
@@ -72,11 +75,15 @@ def compile_expression(
         entity_keys=list(spec.entity_keys),
         time_keys=list(spec.effective_time_keys),
         membership_column=membership_column,
+        availability_column=availability_column,
         steps=[],
         temporary_prefix="__ditto_expr_"
-        + sha256(f"{spec.id}:{spec.version}:{source}".encode()).hexdigest()[:16],
+        + sha256(f"{spec.id}:{spec.version}:{source}".encode()).hexdigest()[:16]
+        + ("_clock" if availability_column is not None else ""),
     )
     result = _build_expression(expression, context)
+    if availability_column is not None:
+        result = pl.max_horizontal(result, pl.col(availability_column))
     return (*context.steps, result)
 
 
@@ -109,6 +116,13 @@ def _compile_literal_or_reference(
     """
     if isinstance(node, UnaryOpNode | BinaryOpNode | CallNode):
         return None
+    if context.availability_column is not None:
+        anchor = pl.col(context.availability_column)
+        return (
+            pl.when(pl.lit(False)).then(anchor)
+            if isinstance(node, NumberNode | StringNode)
+            else anchor
+        )
 
     col_name: str | None = None
     match node:
@@ -130,6 +144,8 @@ def _compile_literal_or_reference(
 
 def _compile_unary_node(node: UnaryOpNode, context: _CodegenContext) -> pl.Expr:
     operand = _build_expression(node.operand, context)
+    if context.availability_column is not None:
+        return operand
     if node.operator == "-":
         return -operand
     if node.operator == "not":
@@ -145,6 +161,8 @@ def _compile_unary_node(node: UnaryOpNode, context: _CodegenContext) -> pl.Expr:
 def _compile_binary_node(node: BinaryOpNode, context: _CodegenContext) -> pl.Expr:
     left_expr = _build_expression(node.left, context)
     right_expr = _build_expression(node.right, context)
+    if context.availability_column is not None:
+        return pl.max_horizontal(left_expr, right_expr)
     return _compile_binary(
         node.operator,
         left_expr,
@@ -161,18 +179,16 @@ def _compile_call_node(node: CallNode, context: _CodegenContext) -> pl.Expr:
         source=context.source,
         span=node.span,
     )
-    arguments: list[pl.Expr] = []
-    for argument in node.arguments:
-        compiled = _build_expression(argument, context)
-        if node.name.startswith(("ts_", "cs_", "group_")) and _contains_window(
-            argument
-        ):
-            name = f"{context.temporary_prefix}_{len(context.steps)}"
-            context.steps.append(compiled.alias(name))
-            compiled = pl.col(name)
-        arguments.append(compiled)
-    compiled_args = tuple(arguments)
+    window = node.name.startswith(("ts_", "cs_", "group_"))
+    compiled_args = tuple(
+        _compile_argument(argument, context, stage_window=window)
+        for argument in node.arguments
+    )
     eligible = pl.col(context.membership_column) if context.membership_column else None
+    if context.availability_column is not None:
+        return _compile_availability_call(
+            node, compiled_args, eligible, pl.col(context.availability_column), context
+        )
     return compile_call(
         node=node,
         arguments=compiled_args,
@@ -180,6 +196,80 @@ def _compile_call_node(node: CallNode, context: _CodegenContext) -> pl.Expr:
         entity_keys=context.entity_keys,
         time_keys=context.time_keys,
         source=context.source,
+    )
+
+
+def _compile_argument(
+    argument: ExpressionNode, context: _CodegenContext, *, stage_window: bool
+) -> pl.Expr:
+    compiled = _build_expression(argument, context)
+    if stage_window and _contains_window(argument):
+        name = f"{context.temporary_prefix}_{len(context.steps)}"
+        context.steps.append(compiled.alias(name))
+        return pl.col(name)
+    return compiled
+
+
+def _compile_availability_call(
+    node: CallNode,
+    arguments: tuple[pl.Expr, ...],
+    eligible: pl.Expr | None,
+    row_clock: pl.Expr,
+    context: _CodegenContext,
+) -> pl.Expr:
+    """Propagate the input clocks in the same order as the value program."""
+    name = node.name
+    if name.startswith("ts_"):
+        return _window_availability(node, arguments, row_clock, context)
+    if name.startswith(("cs_", "group_")):
+        return _section_availability(node, arguments, eligible, row_clock, context)
+    return pl.max_horizontal(*arguments)
+
+
+def _window_availability(
+    node: CallNode,
+    arguments: tuple[pl.Expr, ...],
+    row_clock: pl.Expr,
+    context: _CodegenContext,
+) -> pl.Expr:
+    index = P0_OPERATOR_SPECS[node.name].int_literal_positions[0]
+    period = read_window_at(node.arguments, index, source=context.source)
+    anchor = pl.max_horizontal(*arguments[:index])
+    entity = context.entity_keys
+    if node.name in {"ts_delay", "ts_delta", "ts_pct_change"}:
+        # Intervening rows can change which observation the lag selects.
+        position = row_clock.shift(1).rolling_max(period, min_samples=1).over(entity)
+        lagged = pl.max_horizontal(anchor.shift(period).over(entity), position)
+        return lagged if node.name == "ts_delay" else pl.max_horizontal(anchor, lagged)
+    shifted = pl.max_horizontal(anchor, row_clock).shift(1)
+    if node.name == "ts_ema" and period > 1:
+        return shifted.cum_max().forward_fill().over(entity)
+    return shifted.rolling_max(period, min_samples=1).over(entity)
+
+
+def _section_availability(
+    node: CallNode,
+    arguments: tuple[pl.Expr, ...],
+    eligible: pl.Expr | None,
+    row_clock: pl.Expr,
+    context: _CodegenContext,
+) -> pl.Expr:
+    time_keys = [pl.col(key) for key in context.time_keys]
+    member = eligible if eligible is not None else pl.lit(True)
+    # Physical rows set the eligible sample even for a historical operand.
+    value_clock = pl.when(member).then(pl.max_horizontal(arguments[0], row_clock))
+    if not node.name.startswith("group_"):
+        return pl.when(member).then(value_clock.max().over(time_keys))
+    group_key = _compile_argument(
+        node.arguments[1], replace(context, availability_column=None), stage_window=True
+    )
+    # A late classification could put a member in any group on that date.
+    assignment_clock = pl.when(member).then(pl.max_horizontal(arguments[1], row_clock))
+    return pl.when(member).then(
+        pl.max_horizontal(
+            value_clock.max().over([*time_keys, group_key]),
+            assignment_clock.max().over(time_keys),
+        )
     )
 
 
