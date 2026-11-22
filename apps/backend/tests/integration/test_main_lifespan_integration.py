@@ -13,6 +13,7 @@ from ditto_platform.foundation import (
     Environment,
     ObservabilitySettings,
     Settings,
+    SQLitePool,
     SystemSettings,
 )
 from fastapi import FastAPI
@@ -53,6 +54,7 @@ class TestLifespanContainerSettings:
                 self.runtime_paths.config_root.mkdir()
                 self.runtime_paths.state_root.mkdir()
                 self.observability_started = False
+                self.pool_initialized = False
                 self.closed = False
 
             async def get(self, dependency_type):
@@ -67,6 +69,10 @@ class TestLifespanContainerSettings:
                     return self.settings
                 if dependency_type is RuntimePaths:
                     return self.runtime_paths
+                if dependency_type is SQLitePool:
+                    assert not test_app.state.runtime_initialized
+                    self.pool_initialized = True
+                    return object()
                 raise AssertionError(f"Unexpected dependency: {dependency_type!r}")
 
             async def close(self) -> None:
@@ -85,7 +91,8 @@ class TestLifespanContainerSettings:
         test_app.state.dishka_container = container
 
         async with main_module.lifespan(test_app):
-            pass
+            assert container.pool_initialized
+            assert test_app.state.runtime_initialized
 
         assert container.coordinator.data_root == tmp_path / "container-root"
         assert test_app.state.settings is container.settings

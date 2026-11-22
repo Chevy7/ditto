@@ -23,6 +23,7 @@ from ditto_platform.foundation import (
     InitScope,
     Metrics,
     Settings,
+    SQLitePool,
     get_environment,
     logger,
 )
@@ -166,6 +167,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             generated_contract_sha256=canonical_contract_sha256(),
             production=app.state.settings.is_production,
         )
+        # Complete schema validation before reporting readiness.
+        await typed_container.get(SQLitePool)
         app.state.runtime_initialized = True
 
         yield

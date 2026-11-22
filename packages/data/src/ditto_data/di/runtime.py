@@ -104,9 +104,11 @@ class RuntimeProvider(Provider):
             validate_schema_shape=True,
             schema_drift_allowlist=frozenset({"strategy_run"}),
         )
-        pool.init_schema()
-        yield pool
-        pool.close()
+        try:
+            pool.init_schema()
+            yield pool
+        finally:
+            pool.close()
 
     @provide
     def sqlite_client(self, sqlite_pool: SQLitePool) -> SQLiteClient:
