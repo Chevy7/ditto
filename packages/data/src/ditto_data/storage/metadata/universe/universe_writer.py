@@ -2,9 +2,34 @@
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
 from typing import Any
 
 from ditto_platform.foundation import DataCache, SQLiteClient, logger, traced
+
+type _Observation = tuple[str, str]
+
+
+def _observation(
+    known_at: object, source: object, local: _Observation | None
+) -> _Observation | None:
+    if known_at is None and source is None:
+        return local
+    if (
+        not isinstance(known_at, str)
+        or not isinstance(source, str)
+        or not source.strip()
+    ):
+        raise ValueError("membership observation requires both time and source")
+    try:
+        return date.fromisoformat(known_at).isoformat(), source
+    except ValueError:
+        timestamp = datetime.fromisoformat(known_at)
+        if timestamp.tzinfo is None:
+            raise ValueError(
+                "membership observation requires an aware timestamp"
+            ) from None
+        return timestamp.astimezone(UTC).isoformat(), source
 
 
 class UniverseWriter:
@@ -226,27 +251,7 @@ class UniverseWriter:
                 [universe_id, name, description, universe_type, source_ref],
             )
             if records:
-                params_list: list[list[Any] | tuple[Any, ...]] = [
-                    (
-                        universe_id,
-                        record.get("instrument_id"),
-                        record.get("effective_from"),
-                        record.get("effective_to"),
-                        record.get("weight", 1.0),
-                        record.get("source"),
-                        record.get("source_ticker"),
-                    )
-                    for record in records
-                ]
-                self._client.executemany(
-                    """INSERT INTO universe_constituent
-                    (
-                        universe_id, instrument_id, effective_from, effective_to,
-                        weight, source, source_ticker
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    params_list,
-                )
+                self._insert_constituents(universe_id, records, local=None)
             self._client.commit()
         except Exception:
             self._client.rollback()
@@ -296,30 +301,22 @@ class UniverseWriter:
             record_count=len(records),
         )
 
-        # 准备批量插入参数
-        params_list: list[list[Any] | tuple[Any, ...]] = []
-        for record in records:
-            params = (
-                universe_id,
-                record.get("instrument_id"),
-                record.get("effective_from"),
-                record.get("effective_to"),
-                record.get("weight", 1.0),
-                record.get("source"),
-                record.get("source_ticker"),
+        self._client.execute("BEGIN IMMEDIATE")
+        try:
+            kind = self._client.fetchval(
+                "SELECT universe_type FROM universe WHERE universe_id = ?",
+                [universe_id],
             )
-            params_list.append(params)
-
-        self._client.executemany(
-            """INSERT INTO universe_constituent
-            (
-                universe_id, instrument_id, effective_from, effective_to,
-                weight, source, source_ticker
+            local = (
+                (datetime.now(UTC).isoformat(), "local:universe")
+                if kind in ("custom", "index", "sector")
+                else None
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            params_list,
-        )
-        self._client.commit()
+            self._insert_constituents(universe_id, records, local=local)
+            self._client.commit()
+        except Exception:
+            self._client.rollback()
+            raise
 
         # 失效缓存
         self._cache.invalidate_pattern("universe:constituents:*")
@@ -339,42 +336,28 @@ class UniverseWriter:
         universe_id: str,
         instrument_id: int,
         effective_date: str,
+        *,
+        known_at: str | None = None,
+        known_at_source: str | None = None,
     ) -> None:
-        """
-        通过设置 effective_to 日期移除成分股。
-
-        Args:
-            universe_id: 证券域标识符
-            instrument_id: 要移除的证券 ID
-            effective_date: 成分股失效日期
-
-        """
-        logger.info(
-            "Removing constituent from universe",
-            event="universe_remove_constituent_start",
-            universe_id=universe_id,
-            instrument_id=instrument_id,
-            effective_date=effective_date,
-        )
-
-        # 更新活跃记录的 effective_to
-        self._client.execute(
-            """UPDATE universe_constituent
-            SET effective_to = ?
-            WHERE universe_id = ? AND instrument_id = ? AND effective_to IS NULL""",
-            [effective_date, universe_id, instrument_id],
-        )
-        self._client.commit()
-
-        # 失效缓存
+        """Close open intervals and preserve when that exit became knowable."""
+        effective_date = date.fromisoformat(effective_date).isoformat()
+        self._client.execute("BEGIN IMMEDIATE")
+        try:
+            observed = _observation(known_at, known_at_source, None) or (
+                datetime.now(UTC).isoformat(),
+                "local:universe",
+            )
+            rows = self._open_constituents(universe_id, instrument_id)
+            for row in rows:
+                if row["effective_from"] > effective_date:
+                    raise ValueError("membership exit predates entry")
+                self._close_constituent(universe_id, row, effective_date, observed)
+            self._client.commit()
+        except Exception:
+            self._client.rollback()
+            raise
         self._cache.invalidate_pattern("universe:constituents:*")
-
-        logger.info(
-            "Constituent removed successfully",
-            event="universe_remove_constituent_complete",
-            universe_id=universe_id,
-            instrument_id=instrument_id,
-        )
 
     @traced("data.universe_replace_constituents")
     def replace_constituents(
@@ -382,83 +365,134 @@ class UniverseWriter:
         universe_id: str,
         records: list[dict[str, Any]],
         effective_date: str,
+        *,
+        observation_source: str = "local:universe",
     ) -> int:
-        """
-        原子替换标的池所有当前成分股.
-
-        在事务中：
-        1. 关闭所有当前成分（SET effective_to = effective_date）
-        2. 批量插入新成分
-
-        Args:
-            universe_id: 标的池 ID.
-            records: 新成分列表，每条需包含 instrument_id 和 effective_from.
-            effective_date: 当前成分的失效日期.
-
-        Returns:
-            新增的成分数量.
-
-        """
+        """Apply a dated roster and retain the original observation of every change."""
         if not records:
             return 0
 
-        logger.info(
-            "Replacing universe constituents",
-            event="universe_replace_constituents_start",
-            universe_id=universe_id,
-            record_count=len(records),
-            effective_date=effective_date,
-        )
+        if not observation_source.strip():
+            raise ValueError("membership observation source is required")
+        effective_date = date.fromisoformat(effective_date).isoformat()
+        requested = {record["instrument_id"]: record for record in records}
+        if len(requested) != len(records):
+            raise ValueError("duplicate member in universe replacement")
+        self._client.execute("BEGIN IMMEDIATE")
+        try:
+            observed = datetime.now(UTC).isoformat(), observation_source
+            open_rows = self._open_constituents(universe_id)
+            current = {row["instrument_id"]: row for row in open_rows}
+            if len(current) != len(open_rows):
+                raise ValueError("overlapping open membership intervals")
+            for instrument_id in current.keys() - requested.keys():
+                row = current[instrument_id]
+                # Pending members can be cancelled before their effective entry.
+                end = max(effective_date, row["effective_from"])
+                self._close_constituent(universe_id, row, end, observed)
+            additions = [
+                {"effective_from": effective_date, **record}
+                for instrument_id, record in requested.items()
+                if instrument_id not in current
+            ]
+            if additions:
+                self._insert_constituents(universe_id, additions, local=observed)
+            self._client.commit()
+        except Exception:
+            self._client.rollback()
+            raise
+        self._cache.invalidate_pattern("universe:constituents:*")
+        return len(records)
 
-        # 重放安全:同 effective_from 起的行先删(它们会被整组重建),更早的
-        # 开放行关闭到重放日前一天;否则同 (universe, instrument, from) 撞
-        # UNIQUE 且关闭区间与新区间重叠。
-        self._client.execute(
-            """DELETE FROM universe_constituent
-            WHERE universe_id = ? AND effective_from >= ?""",
-            [universe_id, effective_date],
-        )
-        self._client.execute(
-            """UPDATE universe_constituent
-            SET effective_to = date(?, '-1 day')
-            WHERE universe_id = ? AND effective_to IS NULL""",
-            [effective_date, universe_id],
-        )
-
-        # 批量插入新成分
-        params_list: list[list[Any] | tuple[Any, ...]] = []
+    def _insert_constituents(
+        self,
+        universe_id: str,
+        records: list[dict[str, Any]],
+        *,
+        local: _Observation | None,
+    ) -> None:
+        rows: list[list[Any] | tuple[Any, ...]] = []
+        evidence: list[list[Any] | tuple[Any, ...]] = []
         for record in records:
-            params = (
-                universe_id,
-                record.get("instrument_id"),
-                record.get("effective_from"),
-                record.get("effective_to"),
-                record.get("weight", 1.0),
-                record.get("source"),
-                record.get("source_ticker"),
+            start = date.fromisoformat(str(record["effective_from"])).isoformat()
+            raw_end = record.get("effective_to")
+            end = (
+                date.fromisoformat(str(raw_end)).isoformat()
+                if raw_end is not None
+                else None
             )
-            params_list.append(params)
-
+            if end is not None and end < start:
+                raise ValueError("membership exit predates entry")
+            key = universe_id, record["instrument_id"], start
+            rows.append(
+                (
+                    *key,
+                    end,
+                    record.get("weight", 1.0),
+                    record.get("source"),
+                    record.get("source_ticker"),
+                )
+            )
+            entry = _observation(
+                record.get("known_at"), record.get("known_at_source"), local
+            )
+            exit_ = _observation(
+                record.get("effective_to_known_at"),
+                record.get("effective_to_known_at_source"),
+                local if end is not None else None,
+            )
+            if exit_ is not None and end is None:
+                raise ValueError("membership exit observation has no effective exit")
+            if entry is not None or exit_ is not None:
+                evidence.append(
+                    (*key, *(entry or (None, None)), *(exit_ or (None, None)))
+                )
         self._client.executemany(
-            """INSERT INTO universe_constituent
-            (
+            """INSERT INTO universe_constituent (
                 universe_id, instrument_id, effective_from, effective_to,
                 weight, source, source_ticker
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            rows,
+        )
+        if evidence:
+            self._client.executemany(
+                """INSERT INTO universe_membership_observation (
+                    universe_id, instrument_id, effective_from, known_at,
+                    known_at_source, effective_to_known_at, effective_to_known_at_source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                evidence,
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            params_list,
+
+    def _open_constituents(
+        self, universe_id: str, instrument_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        return self._client.fetchall(
+            """SELECT instrument_id, effective_from FROM universe_constituent
+            WHERE universe_id = ? AND effective_to IS NULL
+                AND (? IS NULL OR instrument_id = ?)""",
+            [universe_id, instrument_id, instrument_id],
         )
 
-        self._client.commit()
-
-        # 失效缓存
-        self._cache.invalidate_pattern("universe:constituents:*")
-
-        logger.info(
-            "Constituents replaced successfully",
-            event="universe_replace_constituents_complete",
-            universe_id=universe_id,
-            count=len(records),
+    def _close_constituent(
+        self,
+        universe_id: str,
+        row: dict[str, Any],
+        effective_date: str,
+        observed: _Observation,
+    ) -> None:
+        key = universe_id, row["instrument_id"], row["effective_from"]
+        self._client.execute(
+            """UPDATE universe_constituent SET effective_to = ?
+            WHERE universe_id = ? AND instrument_id = ? AND effective_from = ?""",
+            (effective_date, *key),
         )
-
-        return len(records)
+        self._client.execute(
+            """INSERT INTO universe_membership_observation (
+                universe_id, instrument_id, effective_from,
+                effective_to_known_at, effective_to_known_at_source
+            ) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (universe_id, instrument_id, effective_from) DO UPDATE SET
+                effective_to_known_at = excluded.effective_to_known_at,
+                effective_to_known_at_source = excluded.effective_to_known_at_source""",
+            (*key, *observed),
+        )

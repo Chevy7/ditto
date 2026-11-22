@@ -25,10 +25,12 @@ from ditto_strategy.storage.sqlite.strategy_governance_store import (
     SQLiteStrategyGovernanceStore,
 )
 
+from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.service_factory import BacktestRuntimeBuilder
 from ditto_application.queries.authoring_preview import AuthoringPreviewFacade
 from ditto_application.queries.backtest import (
     BacktestHistoricalCoverageQuery,
+    BacktestQueryEvidence,
     BacktestQueryFacade,
 )
 from ditto_application.queries.backtest_trade import BacktestTradeQueryFacade
@@ -58,16 +60,10 @@ class AppStrategyQueryProvider(Provider):
     def backtest_trade_query_facade(
         self,
         artifact_service: StrategyArtifactService,
+        evidence_layout: ArtifactFileLayout,
     ) -> BacktestTradeQueryFacade:
         """回测成交查询 facade."""
-        return BacktestTradeQueryFacade(artifact_service=artifact_service)
-
-    @provide
-    def backtest_artifact_reader(
-        self,
-    ) -> BacktestArtifactReader:
-        """回测产物文件读取服务 — 封装 JSON/Parquet 文件 I/O."""
-        return BacktestArtifactReader()
+        return BacktestTradeQueryFacade(artifact_service, evidence_layout)
 
     @provide
     def run_read_model(
@@ -142,9 +138,9 @@ class AppStrategyQueryProvider(Provider):
         run_model: RunReadModel,
         audit_service: ExecutionAuditService,
         artifact_service: StrategyArtifactService,
-        artifact_reader: BacktestArtifactReader,
         market: MarketQueryFacade,
         canonical_data: CanonicalDataService,
+        evidence_layout: ArtifactFileLayout,
     ) -> BacktestQueryFacade:
         """回测统一查询门面."""
         return BacktestQueryFacade(
@@ -152,9 +148,9 @@ class AppStrategyQueryProvider(Provider):
             run_model=run_model,
             audit_service=audit_service,
             artifact_service=artifact_service,
-            artifact_reader=artifact_reader,
+            artifact_reader=BacktestArtifactReader(),
             market=market,
-            canonical_data=canonical_data,
+            evidence=BacktestQueryEvidence(canonical_data, evidence_layout),
         )
 
     @provide

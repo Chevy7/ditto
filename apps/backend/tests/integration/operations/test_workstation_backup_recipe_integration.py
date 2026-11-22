@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import multiprocessing
+import os
 import shutil
 import sqlite3
-from dataclasses import replace
+from contextlib import contextmanager
+from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -15,16 +19,35 @@ from unittest.mock import Mock
 import orjson
 import polars as pl
 import pytest
+from ditto_application.artifact_evidence import ArtifactFileLayout
+from ditto_application.exceptions import AppProcessError
+from ditto_application.processes.execution.backtest_audit import (
+    ArtifactPersistConfig,
+    ArtifactPersistContext,
+    persist_artifact,
+    recover_backtest_report,
+)
+from ditto_application.processes.execution.strategy_input import (
+    write_backtest_artifacts,
+)
 from ditto_application.processes.ingestion.eod_readiness import (
     EodDatasetReadiness,
     EodReadinessReport,
 )
+from ditto_application.queries.backtest import (
+    BacktestQueryEvidence,
+    BacktestQueryFacade,
+)
+from ditto_application.queries.backtest_trade import BacktestTradeQueryFacade
+from ditto_application.queries.run import RunReadModel
 from ditto_apps.jobs import close_session
+from ditto_apps.jobs.flows import backtest as jobs
 from ditto_apps.models.close_session import (
     CloseAdjustmentReceipt,
     ClosePublicationReceipt,
     CloseReleaseVerification,
 )
+from ditto_apps.registry.contexts.bundle import StrategyBundle
 from ditto_apps.registry.fuyao_dump import (
     RETAINED_ADJUSTMENTS_PATH,
     read_retained_adjustment_events,
@@ -36,8 +59,35 @@ from ditto_apps.scripts.workstation_backup_recipe import (
     restore_workstation_state,
     verify_workstation_state,
 )
+from ditto_backtest.audit import ExecutionAuditCollector
+from ditto_backtest.statistics import build_report
 from ditto_data.sources.fuyao.client import date_to_ms
+from ditto_execution.audit.execution_audit_service import ExecutionAuditService
+from ditto_execution.trade_builder import TradeRecord
+from ditto_kernel.identity import InstrumentId
+from ditto_kernel.order import OrderSide
+from ditto_platform.foundation import SQLitePool
 from ditto_platform.foundation.storage.payload_backup import inspect_payload_tree
+from ditto_strategy.alpha.parameters import canonical_parameter_hash
+from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from ditto_strategy.storage.sqlite.services.backtest_artifact_reader import (
+    BacktestArtifactReader,
+)
+from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
+from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+    StrategyRunLifecycleStore,
+)
+from ditto_strategy.storage.sqlite.strategy_artifact_store import (
+    SQLiteStrategyArtifactReader,
+    SQLiteStrategyArtifactWriter,
+)
+from ditto_strategy.storage.sqlite.strategy_run_store import (
+    SQLiteStrategyRunReader,
+    SQLiteStrategyRunWriter,
+)
+from time_machine import travel
 
 pytestmark = pytest.mark.integration
 
@@ -903,52 +953,55 @@ def _publish_close_recovery_fixture(data_root, day, observed_at):
         ("csi_a_share", "stock", "adj_factor"),
         ("csi_etf_broad", "etf", "fund_adj"),
     )
-    for instrument, (scope_key, asset, adjustment) in enumerate(scopes, start=1):
-        scope = PublishedHistoryScope(
-            asset_class=asset,
-            source="tushare",
-            start=day,
-            end=day,
-            execution_start=day,
-            ticker_ids={},
-            benchmark_ids={},
-            members=(),
-            sample_pool={},
-            roster=[],
-            membership_intervals=[],
-            sources=[],
-            status_coverage={},
-            cash_dividends=(),
-            share_conversions=(),
-        )
-        data = CanonicalDataset(
-            pl.DataFrame(
-                {
-                    "trade_date": [day],
-                    "instrument_id": [instrument],
-                    "knowledge_date": [day],
-                    "source_snapshot_id": ["fixture"],
-                }
-            ),
-            "trade_date",
-            ("instrument_id", "trade_date"),
-        )
-        versions[scope_key] = canonical.publish(
-            dict.fromkeys(
-                ("calendar", f"{asset}_daily", f"{asset}_execution", adjustment), data
-            ),
-            PublicationInputs(
-                source_observations=("fixture",),
-                source_cutoff=observed_at,
-                mapping_hash="a" * 64,
-                rules_hash="b" * 64,
-                code_hash="c" * 64,
-                environment_hash="d" * 64,
-                limitations=(),
-                scope_key=scope_key,
-                context=scope.model_dump(mode="json"),
-            ),
-        )
+    with travel(observed_at, tick=False), canonical.publication_batch():
+        for instrument, (scope_key, asset, adjustment) in enumerate(scopes, start=1):
+            scope = PublishedHistoryScope(
+                asset_class=asset,
+                source="tushare",
+                start=day,
+                end=day,
+                execution_start=day,
+                ticker_ids={},
+                benchmark_ids={},
+                members=(),
+                sample_pool={},
+                roster=[],
+                membership_intervals=[],
+                sources=[],
+                status_coverage={},
+                cash_dividends=(),
+                share_conversions=(),
+            )
+            data = CanonicalDataset(
+                pl.DataFrame(
+                    {
+                        "trade_date": [day],
+                        "instrument_id": [instrument],
+                        "knowledge_date": [day],
+                        "source_snapshot_id": ["fixture"],
+                    }
+                ),
+                "trade_date",
+                ("instrument_id", "trade_date"),
+            )
+            versions[scope_key] = canonical.publish(
+                dict.fromkeys(
+                    ("calendar", f"{asset}_daily", f"{asset}_execution", adjustment),
+                    data,
+                ),
+                PublicationInputs(
+                    source_observations=("fixture",),
+                    source_cutoff=observed_at,
+                    mapping_hash="a" * 64,
+                    rules_hash="b" * 64,
+                    code_hash="c" * 64,
+                    environment_hash="d" * 64,
+                    limitations=(),
+                    scope_key=scope_key,
+                    context=scope.model_dump(mode="json"),
+                ),
+            )
+        canonical.register_release(day, versions, {})
     return canonical, versions
 
 
@@ -1046,8 +1099,13 @@ def _close_evidence_fixture(data_root, day, at):
 
 
 def _assert_restored_close_queue(monkeypatch, time_machine, root, bad, pending, start):
+    from ditto_data.services.canonical_data import CanonicalDataService
+
     target = pending + timedelta(days=3)
-    monkeypatch.setattr(close_session, "make_app_container", Mock())
+    container = Mock()
+    canonical = CanonicalDataService(root.parents[1] / "canonical")
+    container.get.return_value = canonical
+    monkeypatch.setattr(close_session, "make_app_container", lambda: container)
     monkeypatch.setattr(close_session, "close_operations_root", lambda _: root)
     monkeypatch.setattr(close_session, "resolve_previous_close", lambda *_: target)
     monkeypatch.setattr(
@@ -1155,6 +1213,24 @@ def test_close_evidence_and_recovery_queue_survive_restore(
     recovered_publication = reader.read(old_day)
     assert recovered_publication is not None
     assert recovered_publication.recovered_at is not None
+    from ditto_data.services.canonical_data import CanonicalDataService
+
+    registrations = CanonicalDataService(restored / "canonical").release_registrations(
+        old_day
+    )
+    assert {
+        scope: (entry.version_id, entry.registered_at)
+        for scope, entry in registrations.items()
+    } == {
+        "csi_a_share": (
+            recovered_publication.data_version_id,
+            recovered_publication.published_at,
+        ),
+        "csi_etf_broad": (
+            recovered_publication.etf_data_version_id,
+            recovered_publication.etf_published_at,
+        ),
+    }
     (adjustment,) = reader.adjustments(old_day)
     assert adjustment.fuyao_sha256 is not None
     assert read_retained_adjustment_events(restored, adjustment.fuyao_sha256, old_day)[
@@ -1303,3 +1379,259 @@ def test_backup_checks_fuyao_original_referenced_only_by_deadline(tmp_path):
 
     with pytest.raises(RecipeError, match="close Fuyao original missing"):
         backup_workstation_state(data_root=source, backup_dir=tmp_path / "backup")
+
+
+def _install_backtest_report_and_exit(root: Path, request_hash: str) -> None:
+    """Interrupt an actual completed file install immediately before SQLite indexing."""
+    request_json = '{"data_version_id":"' + "a" * 64 + '"}'
+    report = build_report(
+        ExecutionAuditCollector(), "restored-report", initial_cash=1_000
+    )
+    report = replace(
+        report,
+        period=("2026-01-05", "2026-01-06"),
+        final_nav=1_100,
+        nav_series=(("2026-01-05", 1_000), ("2026-01-06", 1_100)),
+        trade_log=(
+            TradeRecord(
+                trade_id="trade-1",
+                instrument_id=InstrumentId(1),
+                direction=OrderSide.BUY,
+                entry_date="2026-01-05",
+                exit_date="2026-01-06",
+                entry_price=10.0,
+                exit_price=11.0,
+                quantity=100,
+                gross_pnl=100.0,
+                fees=0.0,
+                net_pnl=100.0,
+                holding_days=1,
+                return_pct=10.0,
+                entry_order_ids=("buy",),
+                exit_order_ids=("sell",),
+            ),
+        ),
+        aggregated_trade_stats=replace(report.aggregated_trade_stats, total_trades=1),
+    )
+    artifacts = Mock()
+    artifacts.save_artifact.side_effect = lambda _: os._exit(73)
+    persist_artifact(
+        ArtifactPersistContext(
+            run_id=report.run_id,
+            report=report,
+            request_hash=request_hash,
+            run_config_hash=sha256(request_json.encode()).hexdigest(),
+        ),
+        ArtifactPersistConfig(
+            strategy_id="restored-strategy",
+            strategy_version="1",
+            initial_cash=1_000,
+            rebalance_freq="daily",
+            artifact_service=artifacts,
+            write_fn=write_backtest_artifacts,
+            base_spec_hash="b" * 64,
+            spec_hash="b" * 64,
+            parameter_hash=canonical_parameter_hash(()),
+            effective_parameters=(),
+            research_snapshot_id=None,
+            research_snapshot_manifest_hash=None,
+            data_catalog_identities=("canonical:" + "a" * 64,),
+            evidence_layout=ArtifactFileLayout(root / "strategy-artifacts"),
+        ),
+    )
+
+
+def test_backtest_report_recovers_at_job_retry_then_reads_after_root_is_offline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "original"
+    restored = tmp_path / "restored"
+    _seed_non_empty_root(root)
+    layout = ArtifactFileLayout(root / "strategy-artifacts")
+    run_id = "restored-report"
+    request = jobs.BacktestFlowRequest(
+        run_id=run_id,
+        strategy_id="restored-strategy",
+        strategy_version=1,
+        start_date="2026-01-05",
+        end_date="2026-01-06",
+        initial_cash=1000,
+        data_version_id="a" * 64,
+    )
+    digest = sha256(
+        orjson.dumps(asdict(request), option=orjson.OPT_SORT_KEYS)
+    ).hexdigest()
+
+    original_pool = SQLitePool(str(root / "metadata/metadata.sqlite"))
+    try:
+        run_writer = SQLiteStrategyRunWriter(original_pool)
+        run_writer.init_schema()
+        run_service = StrategyRunLifecycleStore(
+            SQLiteStrategyRunReader(original_pool), run_writer
+        )
+        run_service.create_run(
+            run_id,
+            request.strategy_id,
+            "1",
+            mode="backtest",
+            config_json='{"data_version_id":"' + "a" * 64 + '"}',
+        )
+        assert run_service.mark_running(run_id)
+        writer = SQLiteStrategyArtifactWriter(original_pool)
+        writer.init_schema()
+    finally:
+        original_pool.close()
+
+    worker = multiprocessing.get_context("spawn").Process(
+        target=_install_backtest_report_and_exit, args=(root, digest)
+    )
+    worker.start()
+    worker.join(timeout=60)
+    if worker.is_alive():
+        worker.kill()
+        worker.join()
+        pytest.fail("interrupted report worker did not exit")
+    assert worker.exitcode == 73
+    installed = layout.report_dir(run_id)
+    original_bytes = {path.name: path.read_bytes() for path in installed.iterdir()}
+    creation_time = orjson.loads(original_bytes[".completion.json"])["created_at"]
+    recovered = _recover_and_seed_backtest_history(root, request, monkeypatch)
+    assert recovered.created_at == creation_time
+    assert {
+        path.name: path.read_bytes() for path in installed.iterdir()
+    } == original_bytes
+
+    backup = tmp_path / "backup"
+    backup_workstation_state(data_root=root, backup_dir=backup)
+    restore_workstation_state(data_root=restored, backup_dir=backup)
+    root.rename(tmp_path / "offline")
+    assert not root.exists()
+    verification = verify_workstation_state(data_root=restored)
+    assert verification["passed"]
+    assert any(
+        row.get("run_id") == run_id
+        and row["check"] == "backtest_report_bindings"
+        and row["status"] == "PASS"
+        for row in verification["results"]
+    )
+
+    _assert_restored_backtest_product_readback(restored, run_id)
+
+
+def _recover_and_seed_backtest_history(
+    root: Path,
+    request: jobs.BacktestFlowRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> StrategyArtifactRecord:
+    run_id = request.run_id
+    layout = ArtifactFileLayout(root / "strategy-artifacts")
+    restarted_pool = SQLitePool(str(root / "metadata/metadata.sqlite"))
+    try:
+        run_writer = SQLiteStrategyRunWriter(restarted_pool)
+        runs = StrategyRunLifecycleStore(
+            SQLiteStrategyRunReader(restarted_pool), run_writer
+        )
+        reader = SQLiteStrategyArtifactReader(restarted_pool)
+        artifacts = StrategyArtifactService(
+            reader, SQLiteStrategyArtifactWriter(restarted_pool)
+        )
+        assert artifacts.get_artifact(f"artifact-{run_id}") is None
+        facade = Mock()
+
+        @contextmanager
+        def bundle():
+            yield StrategyBundle(
+                strategy_facade=facade,
+                run_service=runs,
+                run_writer=run_writer,
+                recover_report=partial(
+                    recover_backtest_report, layout, artifacts, runs
+                ),
+            )
+
+        monkeypatch.setattr(jobs, "create_strategy_bundle", bundle)
+        with pytest.raises(AppProcessError, match="Conflicting backtest report"):
+            jobs.run_backtest_flow.fn(replace(request, initial_cash=2_000))
+        for _ in range(2):
+            restored_run = jobs.run_backtest_flow.fn(request)
+            assert restored_run["status"] == "completed"
+            assert restored_run["total_return"] == pytest.approx(0.1)
+        facade.run_backtest_from_catalog.assert_not_called()
+        record = artifacts.get_artifact(f"artifact-{run_id}")
+        assert record is not None
+        assert reader.list_for_runs((run_id,), ArtifactKind.BACKTEST_REPORT) == [record]
+
+        for index in range(40):
+            other = f"historical-{index:02}"
+            runs.create_run(other, request.strategy_id, "1", mode="backtest")
+            assert runs.mark_running(other)
+            assert runs.mark_completed(other)
+            if index < 39:
+                artifacts.save_artifact(
+                    StrategyArtifactRecord(
+                        artifact_id=f"artifact-{other}",
+                        strategy_id=request.strategy_id,
+                        run_id=other,
+                        artifact_type=ArtifactKind.BACKTEST_REPORT,
+                        file_path=f"/unavailable/{other}",
+                    )
+                )
+        return record
+    finally:
+        restarted_pool.close()
+
+
+def _assert_restored_backtest_product_readback(restored: Path, run_id: str) -> None:
+    restored_pool = SQLitePool(str(restored / "metadata/metadata.sqlite"))
+    try:
+        restored_layout = ArtifactFileLayout(restored / "strategy-artifacts")
+        restored_artifacts = StrategyArtifactService(
+            SQLiteStrategyArtifactReader(restored_pool),
+            SQLiteStrategyArtifactWriter(restored_pool),
+        )
+        trades = BacktestTradeQueryFacade(restored_artifacts, restored_layout)
+        facade = BacktestQueryFacade(
+            trades,
+            RunReadModel(
+                StrategyRunLifecycleStore(
+                    SQLiteStrategyRunReader(restored_pool),
+                    SQLiteStrategyRunWriter(restored_pool),
+                )
+            ),
+            ExecutionAuditService(restored_pool),
+            restored_artifacts,
+            BacktestArtifactReader(),
+            evidence=BacktestQueryEvidence(artifacts=restored_layout),
+        )
+        saved = facade.get_report(run_id)
+        assert saved is not None
+        assert saved["final_nav"] == 1_100
+        assert saved["strategy_promotion"]["data_catalog_identities"] == [
+            "canonical:" + "a" * 64
+        ]
+        assert facade.get_nav_series(run_id) == [
+            {"trade_date": "2026-01-05", "nav": 1_000},
+            {"trade_date": "2026-01-06", "nav": 1_100},
+        ]
+        assert [
+            (trade.instrument_id, trade.pnl)
+            for trade in facade.get_trades(run_id=run_id)
+        ] == [(1, 100)]
+        assert (summary := facade.get_run(run_id)) is not None
+        assert summary.report_state == "available"
+        sql: list[str] = []
+        restored_pool.get_connection().set_trace_callback(sql.append)
+        page = facade.list_runs(limit=2)
+        artifact_reads = [
+            statement for statement in sql if "FROM strategy_artifact" in statement
+        ]
+        assert len(page) == 2
+        assert len(artifact_reads) == 1
+        assert all(f'"{row.run_id}"' in artifact_reads[0] for row in page)
+        assert "historical-00" not in artifact_reads[0] or any(
+            row.run_id == "historical-00" for row in page
+        )
+        assert any(row.report_state == "missing" for row in page)
+    finally:
+        restored_pool.close()

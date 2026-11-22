@@ -11,8 +11,28 @@ import { type SystemOverlayId, SystemOverlays, systemActions } from "./system-ov
 
 const ASSET_VISIBLE_LIMIT = 8;
 
+type SourceHealthState =
+	| { kind: "loading" | "unmeasured" }
+	| { kind: "unavailable"; error: Error | null }
+	| { kind: "previous" | "measured"; data: SystemSourceHealthSummary };
+
+function sourceHealthLabel(state: SourceHealthState): string {
+	switch (state.kind) {
+		case "loading":
+			return "加载中";
+		case "unmeasured":
+			return "未测";
+		case "unavailable":
+			return "不可用";
+		case "previous":
+			return "切日查询中";
+		case "measured":
+			return state.data.attentionRequiredCount > 0 ? "attention" : "healthy";
+	}
+}
+
 function today(): string {
-	return new Date().toISOString().slice(0, 10);
+	return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", dateStyle: "short" }).format(new Date());
 }
 
 function formatTimestamp(value: string, timeZone?: string): string {
@@ -41,40 +61,33 @@ function severityVariant(value: string): "critical" | "warning" | "idle" {
 
 function SystemHealthStrip({
 	assetCount,
-	isLoading,
-	sourceHealth,
+	state,
 }: {
-	readonly assetCount: number;
-	readonly isLoading: boolean;
-	readonly sourceHealth: SystemSourceHealthSummary | undefined;
+	readonly assetCount: number | undefined;
+	readonly state: SourceHealthState;
 }) {
-	if (isLoading) {
-		return (
-			<div className="grid h-9 grid-cols-3 items-center gap-3 px-4" role="status" aria-label="正在加载平台治理摘要">
-				{["assets", "attention", "failover"].map((key) => (
-					<LoadingSkeleton key={key} variant="metric" />
-				))}
-			</div>
-		);
-	}
+	const sourceHealth = state.kind === "measured" ? state.data : undefined;
+	const unavailable = sourceHealthLabel(state);
 
 	const metrics = [
-		{ label: "Catalog assets", value: assetCount, tone: "text-(--color-accent)" },
+		{ label: "Catalog assets", value: assetCount ?? "—", tone: "text-(--color-accent)" },
 		{
 			label: "需要关注",
-			value: sourceHealth?.attentionRequiredCount ?? 0,
-			tone:
-				(sourceHealth?.attentionRequiredCount ?? 0) > 0
+			value: sourceHealth?.attentionRequiredCount ?? unavailable,
+			tone: sourceHealth
+				? sourceHealth.attentionRequiredCount > 0
 					? "text-(--color-risk-warning-fg)"
-					: "text-(--color-system-healthy-fg)",
+					: "text-(--color-system-healthy-fg)"
+				: "text-(--color-foreground-secondary)",
 		},
 		{
 			label: "自动切源",
-			value: sourceHealth?.failoverCount ?? 0,
-			tone:
-				(sourceHealth?.failoverCount ?? 0) > 0
+			value: sourceHealth?.failoverCount ?? unavailable,
+			tone: sourceHealth
+				? sourceHealth.failoverCount > 0
 					? "text-(--color-system-degraded-fg)"
-					: "text-(--color-system-healthy-fg)",
+					: "text-(--color-system-healthy-fg)"
+				: "text-(--color-foreground-secondary)",
 		},
 	] as const;
 
@@ -93,37 +106,46 @@ function SystemHealthStrip({
 	);
 }
 
-function SourceHealthCard({
-	data,
-	error,
-}: {
-	readonly data: SystemSourceHealthSummary | undefined;
-	readonly error: Error | null;
-}) {
+function SourceHealthCard({ state }: { readonly state: SourceHealthState }) {
+	const data = state.kind === "measured" || state.kind === "previous" ? state.data : undefined;
+	const variant =
+		state.kind === "unavailable"
+			? "critical"
+			: state.kind === "measured"
+				? state.data.attentionRequiredCount > 0
+					? "warning"
+					: "healthy"
+				: "idle";
 	return (
 		<Panel data-info-level="l2" data-info-unit="source-health">
 			<PanelHeader
 				title="Source health"
 				count={data?.totalReports}
-				actions={
-					<StatusBadge
-						label={error ? "unavailable" : (data?.attentionRequiredCount ?? 0) > 0 ? "attention" : "healthy"}
-						variant={error ? "critical" : (data?.attentionRequiredCount ?? 0) > 0 ? "warning" : "healthy"}
-						size="sm"
-					/>
-				}
+				actions={<StatusBadge label={sourceHealthLabel(state)} variant={variant} size="sm" />}
 			/>
 			<PanelBody className="p-3">
-				{error ? (
+				{state.kind === "unavailable" && state.error && (
 					<p role="alert" className="text-xs text-(--color-risk-critical-fg)">
-						{errorMessage(error)}
+						{errorMessage(state.error)}
 					</p>
-				) : (
+				)}
+				{state.kind === "loading" && (
+					<div role="status">
+						<p className="text-xs">来源健康加载中</p>
+						<LoadingSkeleton variant="metric" />
+					</div>
+				)}
+				{state.kind === "unmeasured" && <p className="text-xs">尚无来源健康查询范围</p>}
+				{data && (
 					<>
+						<p className="mb-2 text-xs text-(--color-foreground-secondary)">
+							{state.kind === "previous" ? "上次证据" : "证据日期"} ·{" "}
+							<time dateTime={data.tradeDate}>{data.tradeDate}</time>
+						</p>
 						<div className="grid grid-cols-2 gap-2 text-center">
 							{[
-								["attention", data?.attentionRequiredCount ?? 0],
-								["no fallback", data?.noFallbackSourceCount ?? 0],
+								["attention", data.attentionRequiredCount],
+								["no fallback", data.noFallbackSourceCount],
 							].map(([label, value]) => (
 								<div key={label} className="rounded-(--radius-sm) bg-(--color-surface-strip) p-2">
 									<strong className="block font-data text-base">{value}</strong>
@@ -131,7 +153,7 @@ function SourceHealthCard({
 								</div>
 							))}
 						</div>
-						{data?.fundShare && (
+						{data.fundShare && (
 							<section aria-label="ETF 市场份额" className="mt-3 space-y-1 text-xs">
 								<p>
 									ETF 市场份额 · {data.fundShare.freshness === "fresh" ? "已完成" : "待核验"}
@@ -149,7 +171,7 @@ function SourceHealthCard({
 							</section>
 						)}
 						<ul className="mt-3 space-y-2" aria-label="需要关注的来源健康项">
-							{data?.attentionItems.slice(0, 4).map((item) => (
+							{data.attentionItems.slice(0, 4).map((item) => (
 								<li
 									key={`${item.datasetId}-${item.selectedSource}`}
 									className="rounded-(--radius-sm) border border-(--color-border-subtle) p-2"
@@ -176,29 +198,35 @@ export function SystemPage() {
 	const [activeOverlay, setActiveOverlay] = useState<SystemOverlayId | null>(null);
 	const overview = useSystemOverview(tradeDate);
 	const assets = overview.assets.data ?? [];
-	const overviewQueries = [overview.sourceHealth];
-	const isOverviewLoading = overviewQueries.some((query) => query.isLoading);
-	const isRefreshing = [overview.assets, ...overviewQueries].some(
-		(query) => query.isFetching && query.data !== undefined,
-	);
-	const focusedTask = overview.sourceHealth.data?.attentionItems[0];
+	const { sourceHealth } = overview;
+	let health: SourceHealthState = { kind: "unmeasured" };
+	if (sourceHealth.isError || overview.assets.isError) {
+		health = { kind: "unavailable", error: sourceHealth.error };
+	} else if (overview.assets.isLoading) {
+		health = { kind: "loading" };
+	} else if (overview.datasetIds.length > 0 && tradeDate) {
+		if (sourceHealth.data) {
+			health = {
+				kind: sourceHealth.isPlaceholderData || sourceHealth.data.tradeDate !== tradeDate ? "previous" : "measured",
+				data: sourceHealth.data,
+			};
+		} else if (sourceHealth.isFetching) {
+			health = { kind: "loading" };
+		}
+	}
+	const isRefreshing = [overview.assets, sourceHealth].some((query) => query.isFetching && query.data !== undefined);
+	const focusedTask = health.kind === "measured" ? health.data.attentionItems[0] : undefined;
 
 	function refresh(): void {
 		void overview.assets.refetch();
-		for (const query of overviewQueries) void query.refetch();
+		if (overview.datasetIds.length > 0 && tradeDate) void sourceHealth.refetch();
 	}
 
 	return (
 		<>
 			<OpsConsoleLayout
 				className="pb-(--height-status-bar) [&_[data-slot='detail']]:border-l [&_[data-slot='detail']]:border-(--color-border-subtle) [&_[data-slot='detail']]:bg-(--color-surface-1) [&_[data-slot='health']]:border-b [&_[data-slot='health']]:border-(--color-border-subtle) [&_[data-slot='health']]:bg-(--color-surface-strip)"
-				health={
-					<SystemHealthStrip
-						assetCount={assets.length}
-						isLoading={overview.assets.isLoading || isOverviewLoading}
-						sourceHealth={overview.sourceHealth.data}
-					/>
-				}
+				health={<SystemHealthStrip assetCount={overview.assets.data?.length} state={health} />}
 				main={
 					<main className="flex h-full min-h-0 flex-col" aria-label="平台治理总览">
 						<div className="flex min-h-11 flex-wrap items-center gap-3 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-2">
@@ -314,7 +342,7 @@ export function SystemPage() {
 						className="flex h-full flex-col gap-(--section-gap) overflow-y-auto p-(--density-panel-padding)"
 						aria-label="治理证据"
 					>
-						<SourceHealthCard data={overview.sourceHealth.data} error={overview.sourceHealth.error} />
+						<SourceHealthCard state={health} />
 					</aside>
 				}
 			/>

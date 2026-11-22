@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 import pytest
 from ditto_application.exceptions import AppQueryError
@@ -17,6 +18,7 @@ from ditto_data.catalog import (
     DataSchemaFingerprint,
     InMemoryDataCatalog,
 )
+from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from packages.application.tests.unit.process.ingestion import (
     snapshot_evidence_support as _evidence_support,
 )
@@ -408,6 +410,90 @@ class TestCatalogQueryFacadeSourceHealthSummary:
         assert summary.reports[0].fallback_sources == ("fred",)
         assert summary.reports[1].failover_from_default is False
         assert summary.reports[1].fallback_sources == ()
+
+    def test_scoped_summary_matches_single_reports_with_bounded_evidence_reads(
+        self,
+    ) -> None:
+        from ditto_platform.foundation import SQLiteClient
+
+        datasets = ("stock_daily", "macro_indicators", "etf_daily", "fund_share")
+        dates = ("2024-12-27", "2024-12-30")
+        sources = ("tushare", "fred")
+        root = "partition:tushare:stock_daily:2024-12-27:2024-12-27"
+        with _evidence_support.evidence_stores() as stores:
+            for dataset, source, day, checksum, complete, chunk in (
+                ("stock_daily", "tushare", dates[0], "a", False, root),
+                ("stock_daily", "tushare", dates[0], "b", True, f"{root}:revision:1"),
+                ("stock_daily", "tushare", dates[1], "c", False, f"{root}:revision:2"),
+                ("macro_indicators", "fred", dates[0], "d", True, None),
+                ("etf_daily", "tushare", dates[0], "e", True, None),
+                ("fund_share", "tushare", dates[0], "f", True, None),
+            ):
+                _evidence_support.commit_snapshot(
+                    stores,
+                    dataset=dataset,
+                    source=source,
+                    request_start=day,
+                    request_end=day,
+                    checksum=checksum * 32,
+                    row_count=40,
+                    schema_version=f"{dataset}.v1",
+                    complete=complete,
+                    chunk_id=chunk,
+                )
+
+            def make_facade(
+                health_reader: SourceHealthEvidenceReader | None = None,
+            ) -> CatalogQueryFacade:
+                return CatalogQueryFacade(
+                    InMemoryDataCatalog(),
+                    snapshot_reader=stores.snapshots,
+                    lifecycle_reader=stores.lifecycle,
+                    source_health_reader=health_reader,
+                    fund_share_qualifies=lambda _snapshot, _day: False,
+                    fund_share_gap=lambda _source, day: (
+                        "ETF 行情分母待验" if day == dates[0] else None
+                    ),
+                )
+
+            reference_facade = make_facade()
+            facade = make_facade(
+                partial(stores.snapshots.read_source_health, lifecycle=stores.lifecycle)
+            )
+            reference = tuple(
+                reference_facade.get_source_health_report(
+                    dataset_id=dataset, trade_date=day, available_sources=sources
+                )
+                for dataset in datasets
+                for day in dates
+            )
+            queries: list[str] = []
+            connection = SQLiteClient(stores.pool).conn
+            connection.set_trace_callback(queries.append)
+            try:
+                summary = facade.get_source_health_summary(
+                    dataset_ids=datasets, trade_dates=dates, available_sources=sources
+                )
+            finally:
+                connection.set_trace_callback(None)
+
+        assert summary.reports == reference
+        assert [
+            (report.selected_source, report.selected_freshness_status)
+            for report in reference
+        ] == [
+            ("tushare", "fresh"),
+            ("tushare", "stale"),
+            ("fred", "fresh"),
+            ("tushare", "missing"),
+            ("tushare", "stale"),
+            ("tushare", "missing"),
+            ("tushare", "stale"),
+            ("tushare", "missing"),
+        ]
+        assert reference[6].selected_source_health.coverage_gap == "ETF 行情分母待验"
+        assert sum("ingestion_partition_events" in query for query in queries) == 1
+        assert sum("provider_snapshots" in query for query in queries) == 1
 
     def test_summary_surfaces_blocked_source_selection_context(self) -> None:
         facade = CatalogQueryFacade(InMemoryDataCatalog())

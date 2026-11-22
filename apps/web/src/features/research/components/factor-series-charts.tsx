@@ -59,15 +59,26 @@ export function FactorSeriesCharts({
 				<p>
 					{detail.nDates} 个因子评估日 · {series.dates.length} 个有标签交易日 · {returnDefinition}
 				</p>
+				{detail.correctsRunId && (
+					<p>
+						重算原报告 <IdentityText value={detail.correctsRunId} />
+					</p>
+				)}
+				{sample?.eligibleCount == null && <p>历史截面口径可能受池外迟到数据影响，合格分母和整行缺失未知。</p>}
+
 				{sample && gross ? (
 					<>
 						<p>
-							{sample.scopeKey} · {sample.instrumentCount} 只证券 · 候选 {sample.candidateCount} 个证券日
+							{sample.scopeKey} · {sample.instrumentCount} 只证券 · 已观测 {sample.candidateCount} 个证券日
 							{" · "}有限值 {sample.validValueCount} · 有成熟标签 {sample.labeledCount}
 						</p>
 						<p>
-							未成熟标签 {sample.validValueCount - sample.labeledCount} · 缺值 {sample.nullValueCount}
+							未成熟标签 {sample.immatureLabelCount ?? sample.validValueCount - sample.labeledCount} · 缺值{" "}
+							{sample.nullValueCount}
 							{" · "}非有限值 {sample.nonfiniteValueCount} · 未进入可用截面 {sample.unalignedCount}
+						</p>
+						<p>
+							合格 {sample.eligibleCount ?? "未知"} 个证券日 · 整行缺失 {sample.missingRowCount ?? "未知"}
 						</p>
 						<details>
 							<summary>查看样本和来源</summary>

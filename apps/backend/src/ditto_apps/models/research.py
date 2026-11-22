@@ -551,6 +551,9 @@ class FactorEvaluationSampleResponse(BaseModel):
     null_value_count: int
     nonfinite_value_count: int
     unaligned_count: int
+    eligible_count: int | None = None
+    missing_row_count: int | None = None
+    immature_label_count: int | None = None
 
 
 class QuantileForwardReturnsResponse(BaseModel):
@@ -642,6 +645,9 @@ class CreateFactorEvaluationRunBody(BaseModel):
     version: int | None = Field(
         default=None, ge=1, description="衍生 artifact 版本(缺省解析离线版本)"
     )
+    corrects_run_id: str | None = Field(
+        default=None, pattern=r"^factor-evaluation:sha256:[a-f0-9]{64}$"
+    )
     start_date: date | None = Field(default=None, description="评估起始日(含)")
     end_date: date | None = Field(default=None, description="评估结束日(含)")
     holding_period: int = Field(
@@ -702,6 +708,7 @@ class FactorEvaluationRunSummaryResponse(BaseModel):
     universe: str
     cost_bps: float
     label_definition: str
+    corrects_run_id: str | None = None
     n_dates: int
     created_at: datetime
     sample: FactorEvaluationSampleResponse | None = None
@@ -729,6 +736,7 @@ class FactorEvaluationRunDetailResponse(BaseModel):
     universe: str
     cost_bps: float
     label_definition: str
+    corrects_run_id: str | None = None
     n_dates: int
     created_at: datetime
     sample: FactorEvaluationSampleResponse | None = None

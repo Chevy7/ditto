@@ -38,6 +38,7 @@ def _make_bundle(
     mock_bundle.strategy_facade = facade
     mock_bundle.run_service = run_service
     mock_bundle.run_writer = run_writer
+    mock_bundle.recover_report = None
 
     mock_ctx = Mock()
     mock_ctx.__enter__ = Mock(return_value=mock_bundle)

@@ -8,13 +8,15 @@
 from __future__ import annotations
 
 import errno
+import hashlib
+import sqlite3
 import tempfile
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import Protocol, cast
 
 import orjson
 import polars as pl
@@ -33,13 +35,15 @@ from ditto_execution.audit.models import (
     RiskScanPayload,
 )
 from ditto_kernel.identity import InstrumentId
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import atomic_bytes_write, logger
 from ditto_platform.foundation.util.io import sha256_file
 from ditto_strategy.alpha.parameters import EffectiveParameter
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
+from pydantic import BaseModel, ConfigDict
 
 from ditto_application.artifact_evidence import (
     ArtifactFileLayout,
@@ -49,6 +53,7 @@ from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.strategy_input import (
     BacktestArtifactWriteOptions,
 )
+from ditto_application.processes.execution.strategy_types import RunLifecycleService
 
 __all__ = [
     "REPORT_WRITE_FAILURE",
@@ -72,6 +77,9 @@ class ArtifactPersistContext:
     manifest: RunManifest | None = None
     resume_provenance: Mapping[str, object] | None = None
     fee_statement: Mapping[str, object] | None = None
+    request_hash: str = ""
+    run_config_hash: str = ""
+    can_complete: bool = True
 
 
 @dataclass(frozen=True)
@@ -212,23 +220,17 @@ def persist_artifact(
             options=options,
         )
 
-    if config.artifact_dir is None and config.evidence_layout is not None:
-        if Path(ctx.run_id).name != ctx.run_id or ctx.run_id in {"", ".", ".."}:
-            raise AppProcessError("invalid backtest report run identity")
-        directory = config.evidence_layout.root / "backtest-reports" / ctx.run_id
-        try:
-            _publish_report_directory(directory, write, ctx.run_id)
-        except (OSError, pl.exceptions.PolarsError) as exc:
-            raise AppProcessError(f"{REPORT_WRITE_FAILURE}: {exc}") from exc
-    else:
+    layout = config.evidence_layout if config.artifact_dir is None else None
+    if layout is None:
         output_dir = (
             Path(config.artifact_dir) / ctx.run_id if config.artifact_dir else None
         )
-        artifacts_map = write(output_dir)
-        if not artifacts_map:
+        outputs = write(output_dir)
+        if not outputs:
             return
-        directory = next(iter(artifacts_map.values())).parent
-    file_path = str(directory)
+        directory = next(iter(outputs.values())).parent
+    else:
+        directory = layout.report_dir(ctx.run_id)
 
     metadata: dict[str, object] = {
         "initial_cash": config.initial_cash,
@@ -257,22 +259,115 @@ def persist_artifact(
     }
     metadata.update(_resume_artifact_metadata(ctx.resume_provenance))
 
-    artifact = StrategyArtifactRecord(
-        artifact_id=f"artifact-{ctx.run_id}",
-        strategy_id=config.strategy_id,
-        run_id=ctx.run_id,
-        artifact_type=ArtifactKind.BACKTEST_REPORT,
-        file_path=file_path,
-        metadata=metadata,
-        created_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    created_at = datetime.now(UTC).isoformat()
+    if layout is not None:
+        try:
+            package = _publish_report_directory(
+                directory,
+                write,
+                ReportInstallation(
+                    run_id=ctx.run_id,
+                    strategy_id=config.strategy_id,
+                    request_hash=ctx.request_hash,
+                    run_config_hash=ctx.run_config_hash,
+                    created_at=created_at,
+                    can_complete=ctx.can_complete,
+                    metadata=metadata,
+                    files={},
+                ),
+            )
+            config.artifact_service.save_artifact(package.artifact())
+        except (OSError, sqlite3.Error, pl.exceptions.PolarsError) as exc:
+            raise AppProcessError(f"{REPORT_WRITE_FAILURE}: {exc}") from exc
+        return
+
+    config.artifact_service.save_artifact(
+        StrategyArtifactRecord(
+            artifact_id=f"artifact-{ctx.run_id}",
+            strategy_id=config.strategy_id,
+            run_id=ctx.run_id,
+            artifact_type=ArtifactKind.BACKTEST_REPORT,
+            file_path=str(directory),
+            metadata=metadata,
+            created_at=created_at,
+        )
     )
-    config.artifact_service.save_artifact(artifact)
+
+
+_INSTALLATION_FILE = ".completion.json"
+
+
+class ReportInstallation(BaseModel):
+    """Durable registration input installed alongside the report bytes."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    run_id: str
+    strategy_id: str
+    request_hash: str
+    run_config_hash: str
+    created_at: str
+    can_complete: bool
+    metadata: dict[str, object]
+    files: dict[str, str]
+
+    def artifact(self) -> StrategyArtifactRecord:
+        """Index the original package under the configured managed root."""
+        return StrategyArtifactRecord(
+            artifact_id=f"artifact-{self.run_id}",
+            strategy_id=self.strategy_id,
+            run_id=self.run_id,
+            artifact_type=ArtifactKind.BACKTEST_REPORT,
+            file_path=str(Path("backtest-reports") / self.run_id),
+            metadata={**self.metadata, "report_files": self.files},
+            created_at=self.created_at,
+        )
+
+
+def _read_installation(directory: Path) -> ReportInstallation:
+    package = ReportInstallation.model_validate_json(
+        (directory / _INSTALLATION_FILE).read_bytes()
+    )
+    if (
+        "backtest_report.json" not in package.files
+        or {path.name for path in directory.iterdir()}
+        != {_INSTALLATION_FILE, *package.files}
+        or any(
+            Path(name).name != name
+            or (path := directory / name).is_symlink()
+            or not path.is_file()
+            or sha256_file(path) != checksum
+            for name, checksum in package.files.items()
+        )
+    ):
+        raise AppProcessError(
+            "backtest report installation has missing or changed files"
+        )
+    return package
+
+
+def _stable_report_files(
+    directory: Path, package: ReportInstallation
+) -> dict[str, str]:
+    """Discard only the generated manifest timestamp when comparing reruns."""
+    payloads = dict(package.files)
+    if "manifest.json" in payloads:
+        manifest = cast(
+            dict[str, object], orjson.loads((directory / "manifest.json").read_bytes())
+        )
+        manifest.pop("created_at", None)
+        payloads["manifest.json"] = hashlib.sha256(
+            orjson.dumps(manifest, option=orjson.OPT_SORT_KEYS)
+        ).hexdigest()
+    return payloads
 
 
 def _publish_report_directory(
-    destination: Path, write: Callable[[Path], dict[str, Path]], run_id: str
-) -> None:
-    """Expose the report and its tables as one complete immutable directory."""
+    destination: Path,
+    write: Callable[[Path], dict[str, Path]],
+    package: ReportInstallation,
+) -> ReportInstallation:
+    """Expose the report, its tables and registration input in one rename."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
         prefix=".report-", dir=destination.parent
@@ -282,26 +377,129 @@ def _publish_report_directory(
         report = orjson.loads(files["backtest_report"].read_bytes())
         if (
             not isinstance(report, dict)
-            or cast("dict[str, object]", report).get("run_id") != run_id
+            or cast(dict[str, object], report).get("run_id") != package.run_id
         ):
             raise AppProcessError("backtest report identity mismatch")
         for path in files.values():
             if path.suffix == ".parquet":
                 pl.read_parquet_schema(path)
+        package = package.model_copy(
+            update={
+                "files": {path.name: sha256_file(path) for path in files.values()},
+            }
+        )
+        atomic_bytes_write(
+            package.model_dump_json().encode(), staging / _INSTALLATION_FILE
+        )
         try:
             staging.rename(destination)
         except OSError as exc:
             if exc.errno not in {errno.EEXIST, errno.ENOTEMPTY}:
                 raise
-            # If indexing was interrupted, an identical retry can finish it.
-            existing = {path.name: path for path in destination.iterdir()}
-            if set(existing) != {path.name for path in files.values()} or any(
-                sha256_file(path) != sha256_file(existing[path.name])
-                for path in files.values()
+            if not (destination / _INSTALLATION_FILE).is_file():
+                raise AppProcessError(
+                    f"Conflicting backtest report for {package.run_id}"
+                    + ": missing registration evidence"
+                ) from exc
+            previous = _read_installation(destination)
+            if previous.model_dump(
+                mode="json", exclude={"created_at", "files"}
+            ) != package.model_dump(
+                mode="json", exclude={"created_at", "files"}
+            ) or _stable_report_files(destination, previous) != _stable_report_files(
+                staging, package
             ):
                 raise AppProcessError(
-                    f"Conflicting backtest report for {run_id}"
+                    f"Conflicting backtest report for {package.run_id}"
                 ) from exc
+            return previous
+        return package
+
+
+class BacktestReportRecovery(Protocol):
+    """Reclaim an installed job report and return its original cash and NAV."""
+
+    def __call__(
+        self, run_id: str, request_hash: str, /
+    ) -> tuple[float, float] | None: ...
+
+
+def recover_backtest_report(
+    layout: ArtifactFileLayout,
+    artifacts: StrategyArtifactService,
+    runs: RunLifecycleService,
+    run_id: str,
+    request_hash: str,
+) -> tuple[float, float] | None:
+    """Finish a previously installed report without rebuilding inputs or trading."""
+    directory = layout.report_dir(run_id)
+    if not directory.exists():
+        return None
+    if not (directory / _INSTALLATION_FILE).is_file():
+        # A recorded old report can still be read. An unregistered old install
+        # lacks the durable request identity needed to claim it.
+        return None
+    package = _read_installation(directory)
+    run = runs.get_run(run_id)
+    if run is None or not _matches_installed_run(package, run, request_hash):
+        raise AppProcessError(f"Conflicting backtest report for {run_id}")
+    if not package.can_complete or run.status == "cancelled":
+        raise AppProcessError(f"Backtest report cannot complete run {run_id}")
+    totals = _installed_totals(package)
+    current = _claim_report_completion(runs, run)
+    try:
+        artifacts.save_artifact(package.artifact())
+        if current.status != "completed" and not runs.mark_completed(run_id):
+            latest = runs.get_run(run_id)
+            if latest is None or latest.status != "completed":
+                raise AppProcessError(
+                    f"Backtest report run could not complete: {run_id}"
+                )
+    except (OSError, sqlite3.Error) as exc:
+        raise AppProcessError(f"{REPORT_WRITE_FAILURE}: {exc}") from exc
+    return totals
+
+
+def _installed_totals(package: ReportInstallation) -> tuple[float, float]:
+    initial_cash = package.metadata.get("initial_cash")
+    final_nav = package.metadata.get("final_nav")
+    if not isinstance(initial_cash, (int, float)) or not isinstance(
+        final_nav, (int, float)
+    ):
+        raise AppProcessError("installed backtest report has invalid return inputs")
+    return initial_cash, final_nav
+
+
+def _matches_installed_run(
+    package: ReportInstallation,
+    run: StrategyRunRecord,
+    request_hash: str,
+) -> bool:
+    return (
+        package.run_id == run.run_id
+        and package.strategy_id == run.strategy_id
+        and bool(request_hash)
+        and package.request_hash == request_hash
+        and package.run_config_hash
+        == hashlib.sha256(run.config_json.encode()).hexdigest()
+    )
+
+
+def _claim_report_completion(
+    runs: RunLifecycleService,
+    run: StrategyRunRecord,
+) -> StrategyRunRecord:
+    if run.status == "failed":
+        if not run.error_message.startswith(REPORT_WRITE_FAILURE):
+            raise AppProcessError(
+                f"Backtest report run is not recoverable: {run.run_id}"
+            )
+        if runs.retry_failed(run.run_id, config_json=run.config_json):
+            runs.mark_running(run.run_id)
+    current = runs.get_run(run.run_id)
+    if current is None or current.status not in ("running", "completed"):
+        raise AppProcessError(f"Backtest report retry could not claim {run.run_id}")
+    return current
 
 
 def _strategy_promotion_artifact(
@@ -504,7 +702,7 @@ def persist_daily_participation(
             strategy_id=strategy_id,
             run_id=run_id,
             artifact_type=ArtifactKind.DAILY_PARTICIPATION,
-            file_path=str(directory),
+            file_path=str(directory.relative_to(evidence_layout.root)),
             metadata={
                 "evidence_files": {
                     "participation": save_participation_file(

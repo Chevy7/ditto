@@ -114,6 +114,7 @@ def commit_snapshot(
     source_ticker: str | None = None,
     partition_keys: tuple[str, ...] = (),
     complete: bool = True,
+    chunk_id: str | None = None,
 ) -> ProviderSnapshot:
     """Append one snapshot and drive its lifecycle to COMPLETE (or stop short)."""
     observed = observed_at or datetime(2026, 7, 1, 9, tzinfo=UTC)
@@ -154,7 +155,9 @@ def commit_snapshot(
     stores.snapshots.append_snapshot(snapshot)
     # The observation ledger is attached on read; return the durable form.
     persisted = stores.snapshots.get_snapshot(snapshot.snapshot_id)
-    chunk = f"unit:{dataset}:{source}:{request_start}:{request_end}:{checksum}"
+    chunk = (
+        chunk_id or f"unit:{dataset}:{source}:{request_start}:{request_end}:{checksum}"
+    )
     if stores.lifecycle.get_checkpoint(chunk) is not None:
         assert persisted is not None
         return persisted

@@ -30,6 +30,7 @@ export type SystemSourceHealthSummary = {
 	readonly selectedSources: readonly { readonly count: number; readonly source: string }[];
 	readonly statusCounts: readonly { readonly count: number; readonly status: string }[];
 	readonly totalReports: number;
+	readonly tradeDate: string;
 };
 
 export type SystemOverviewScope = {
@@ -90,5 +91,6 @@ export async function fetchSystemSourceHealth(scope: SystemOverviewScope): Promi
 		selectedSources: response.selected_source_counts.map((item) => ({ count: item.count, source: item.source })),
 		statusCounts: response.status_counts.map((item) => ({ count: item.count, status: item.status })),
 		totalReports: response.total_reports,
+		tradeDate: response.trade_dates?.[0] ?? scope.tradeDate,
 	};
 }

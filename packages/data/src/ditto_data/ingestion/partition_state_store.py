@@ -7,6 +7,7 @@ from datetime import datetime
 from itertools import pairwise
 from typing import Any
 
+import orjson
 from ditto_platform.foundation import SQLiteClient
 
 from ditto_data.ingestion.partition_state import (
@@ -226,8 +227,18 @@ class SQLitePartitionLifecycleStore:
         *,
         dataset_id: str | None = None,
         source: str | None = None,
+        scoped_keys: tuple[tuple[str, str], ...] | None = None,
+        trade_dates: tuple[str, ...] | None = None,
     ) -> tuple[PartitionCheckpoint, ...]:
         """List active unfinished revisions; superseded attempts remain in the audit."""
+        keys_json = (
+            orjson.dumps(scoped_keys).decode() if scoped_keys is not None else None
+        )
+        dates_json = (
+            orjson.dumps(trade_dates).decode() if trade_dates is not None else None
+        )
+        # The current revision can be COMPLETE or outside today's requested window.
+        # Determine it before filtering status and request scope.
         rows = self._client.fetchall(
             """
             WITH latest_events AS (
@@ -244,6 +255,13 @@ class SQLitePartitionLifecycleStore:
             WHERE c.status != ?
               AND (? IS NULL OR c.dataset_id = ?)
               AND (? IS NULL OR c.source = ?)
+              AND (? IS NULL OR (c.dataset_id, c.source) IN (
+                  SELECT value ->> 0, value ->> 1 FROM json_each(?)
+              ))
+              AND (? IS NULL OR EXISTS (
+                  SELECT 1 FROM json_each(?) AS dates
+                  WHERE c.request_start <= dates.value AND c.request_end >= dates.value
+              ))
             ORDER BY c.request_start, c.request_end, c.chunk_id
             """,
             [
@@ -252,6 +270,28 @@ class SQLitePartitionLifecycleStore:
                 dataset_id,
                 source,
                 source,
+                keys_json,
+                keys_json,
+                dates_json,
+                dates_json,
+            ],
+        )
+        return tuple(checkpoint_from_row(row) for row in rows)
+
+    def list_complete_for_snapshots(
+        self, snapshot_ids: tuple[str, ...]
+    ) -> tuple[PartitionCheckpoint, ...]:
+        """Read immutable completion receipts using the exact evidence IDs."""
+        if not snapshot_ids:
+            return ()
+        rows = self._client.fetchall(
+            """SELECT c.* FROM ingestion_partition_checkpoints c
+               WHERE c.complete_evidence_id IN (SELECT value FROM json_each(?))
+                 AND c.status = ?
+               ORDER BY c.request_start, c.request_end, c.chunk_id""",
+            [
+                orjson.dumps(snapshot_ids).decode(),
+                PartitionLifecycleStatus.COMPLETE.value,
             ],
         )
         return tuple(checkpoint_from_row(row) for row in rows)

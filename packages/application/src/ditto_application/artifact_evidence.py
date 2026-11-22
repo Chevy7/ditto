@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import cast
 
@@ -22,7 +22,7 @@ import orjson
 import polars as pl
 from ditto_platform.foundation import atomic_bytes_write, atomic_write
 from ditto_platform.foundation.util.io import sha256_file
-from ditto_strategy.models import StrategyArtifactRecord
+from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.runs.models import StrategyRunRecord
 
 from ditto_application.exceptions import AppBuilderError
@@ -50,6 +50,138 @@ class ArtifactFileLayout:
     def artifact_dir(self, run_id: str, artifact: str) -> Path:
         """Per-artifact 证据目录；run_id 身份隔离并发运行."""
         return self.root / run_id / artifact
+
+    def report_dir(self, run_id: str) -> Path:
+        """The managed ordinary report directory."""
+        if Path(run_id).name != run_id or run_id in {"", ".", ".."}:
+            raise ValueError("invalid backtest report run identity")
+        return self.root / "backtest-reports" / run_id
+
+    def resolve(self, record: StrategyArtifactRecord) -> StrategyArtifactRecord | None:
+        """Resolve a managed identity under this workstation's state root."""
+        kind = record.artifact_type
+        if not record.file_path or kind not in (
+            ArtifactKind.BACKTEST_REPORT,
+            ArtifactKind.HISTORICAL_INPUTS,
+            ArtifactKind.DAILY_PARTICIPATION,
+        ):
+            return record
+        run_id = record.run_id
+        if Path(run_id).name != run_id or run_id in {"", ".", ".."}:
+            return None
+        relative = (
+            Path("backtest-reports") / run_id
+            if kind is ArtifactKind.BACKTEST_REPORT
+            else Path(run_id) / kind.value
+        )
+        stored = Path(record.file_path)
+        expected = self.root / relative
+        manifest = self.root.parent / "restore-manifest.json"
+        anchors = (expected.absolute(), relative)
+        if stored not in anchors and stored.is_absolute() and not manifest.exists():
+            # Explicit artifact_dir stays available on the originating workstation.
+            return record if not stored.is_relative_to(self.root.absolute()) else None
+        if stored not in anchors and stored not in {
+            source / self.root.name / relative
+            for source in restored_state_roots(manifest)
+        }:
+            return None
+        current = expected.resolve()
+        return (
+            replace(record, file_path=str(current))
+            if current.is_relative_to(self.root.resolve())
+            else None
+        )
+
+
+def restored_state_roots(manifest: Path) -> tuple[Path, ...]:
+    """Recover legacy managed-path anchors recorded by the backup recipe."""
+    try:
+        value = orjson.loads(manifest.read_bytes())
+    except (OSError, orjson.JSONDecodeError):
+        return ()
+    if not isinstance(value, dict):
+        return ()
+    fields = cast(dict[str, object], value)
+    entries = fields.get("entries")
+    if not isinstance(entries, list) or not any(
+        isinstance(entry, dict)
+        and cast(dict[str, object], entry).get("path") == "strategy-artifacts"
+        and cast(dict[str, object], entry).get("present") is True
+        for entry in cast(list[object], entries)
+    ):
+        return ()
+    previous = fields.get("prior_state_roots")
+    roots = [fields.get("data_root")]
+    if isinstance(previous, list):
+        roots.extend(cast(list[object], previous))
+    return tuple(
+        Path(root)
+        for root in roots
+        if isinstance(root, str)
+        and Path(root).is_absolute()
+        and ".." not in Path(root).parts
+    )
+
+
+def resolve_artifact(
+    record: StrategyArtifactRecord | None,
+    layout: ArtifactFileLayout | None,
+) -> StrategyArtifactRecord | None:
+    """Resolve configured workstation paths, keeping explicit standalone callers."""
+    return (
+        layout.resolve(record) if record is not None and layout is not None else record
+    )
+
+
+def backtest_report_file(
+    record: StrategyArtifactRecord,
+    name: str,
+    *,
+    verify: bool = True,
+) -> Path | None:
+    """Resolve one file and check its installed digest when the index has one."""
+    path = Path(record.file_path) / name
+    files = record.metadata.get("report_files")
+    if files is None:
+        return path
+    if not isinstance(files, dict) or path.is_symlink() or not path.is_file():
+        return None
+    digest = cast(dict[str, object], files).get(name)
+    if not isinstance(digest, str):
+        return None
+    try:
+        return path if not verify or sha256_file(path) == digest else None
+    except OSError:
+        return None
+
+
+def verify_backtest_report_files(
+    layout: ArtifactFileLayout,
+    run_id: str,
+    file_path: str,
+    files: Mapping[str, object],
+) -> bool:
+    """Check a registered installation at the exact location the product reads."""
+    record = layout.resolve(
+        StrategyArtifactRecord(
+            artifact_id=f"artifact-{run_id}",
+            strategy_id="",
+            run_id=run_id,
+            artifact_type=ArtifactKind.BACKTEST_REPORT,
+            file_path=file_path,
+            metadata={"report_files": dict(files)} if files else {},
+        )
+    )
+    if record is None:
+        return False
+    known_files = files or {"backtest_report.json": None}
+    return "backtest_report.json" in known_files and all(
+        Path(name).name == name
+        and (path := backtest_report_file(record, name)) is not None
+        and path.is_file()
+        for name in known_files
+    )
 
 
 def save_historical_inputs_files(

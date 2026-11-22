@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 import polars as pl
 from ditto_strategy.models import ArtifactKind
@@ -11,6 +10,11 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
+from ditto_application.artifact_evidence import (
+    ArtifactFileLayout,
+    backtest_report_file,
+    resolve_artifact,
+)
 from ditto_application.queries.artifact_utils import find_artifact
 
 __all__ = ["BacktestTradeQueryFacade", "TradeRecord"]
@@ -64,8 +68,13 @@ class BacktestTradeQueryFacade:
     读取 trade_log.parquet 并返回结构化 DataFrame.
     """
 
-    def __init__(self, artifact_service: StrategyArtifactService) -> None:
+    def __init__(
+        self,
+        artifact_service: StrategyArtifactService,
+        evidence_layout: ArtifactFileLayout | None = None,
+    ) -> None:
         self._service = artifact_service
+        self._evidence_layout = evidence_layout
 
     def query_trades(
         self,
@@ -90,12 +99,15 @@ class BacktestTradeQueryFacade:
             TradeRecord 列表，找不到时返回空列表
 
         """
-        record = find_artifact(self._service, run_id, ArtifactKind.BACKTEST_REPORT)
+        record = resolve_artifact(
+            find_artifact(self._service, run_id, ArtifactKind.BACKTEST_REPORT),
+            self._evidence_layout,
+        )
         if record is None:
             return []
 
-        parquet_path = Path(record.file_path) / _TRADE_LOG_FILENAME
-        if not parquet_path.exists():
+        parquet_path = backtest_report_file(record, _TRADE_LOG_FILENAME)
+        if parquet_path is None or not parquet_path.exists():
             return []
 
         df = pl.read_parquet(parquet_path)

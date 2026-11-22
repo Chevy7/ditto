@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
+from time import perf_counter
 from zoneinfo import ZoneInfo
 
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
@@ -9,6 +10,7 @@ from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.instrument import InstrumentIngestParams
+from ditto_platform.foundation import logger
 
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.historical_members import (
@@ -200,6 +202,7 @@ class PublishCloseHistory:
                 for scope in (FULL_A_SHARE_HISTORY, CLOSE_ETF_HISTORY)
                 if (prior := self._canonical.current_for_preparation(scope)) is not None
             }
+            preparing = perf_counter()
             stock = self._advance.run(
                 trade_date, include_fundamentals=True, include_valuation=True
             )
@@ -207,6 +210,7 @@ class PublishCloseHistory:
                 return {}
             etf = self._prepare_etf(trade_date, stock)
             versions = {FULL_A_SHARE_HISTORY: stock, CLOSE_ETF_HISTORY: etf}
+            qualifying = perf_counter()
             for scope_key, version_id in versions.items():
                 bound = self._canonical.bind(version_id, scope_key=scope_key)
                 self._canonical.verify_objects(bound)
@@ -218,13 +222,24 @@ class PublishCloseHistory:
                         f"{scope_key} has no exact release for {trade_date}"
                     )
             verify(versions)
+            registering = perf_counter()
+            registration = self._canonical.register_release(
+                date.fromisoformat(trade_date), versions, predecessors
+            )
+        logger.info(
+            "Close publication stages completed",
+            event="close_publication_stages_completed",
+            trade_date=trade_date,
+            preparation_seconds=qualifying - preparing,
+            qualification_seconds=registering - qualifying,
+            registration_and_commit_seconds=perf_counter() - registering,
+        )
         if on_publish is not None:
-            committed_at = datetime.now(UTC)
             on_publish(
                 {
-                    scope: committed_at
-                    for scope, version in versions.items()
-                    if predecessors.get(scope) != version
+                    scope: fact.registered_at
+                    for scope, fact in registration.items()
+                    if fact.registered_at is not None
                 }
             )
         return versions

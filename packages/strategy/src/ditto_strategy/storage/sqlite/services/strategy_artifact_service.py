@@ -6,7 +6,7 @@ from typing import Protocol, runtime_checkable
 
 import orjson
 
-from ditto_strategy.models import StrategyArtifactRecord
+from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 
 __all__ = [
     "StrategyArtifactReaderProtocol",
@@ -30,6 +30,15 @@ class StrategyArtifactReaderProtocol(Protocol):
     def list_by_strategy(self, strategy_id: str) -> list[StrategyArtifactRecord]:
         """按策略 ID 列出产物."""
         ...
+
+
+@runtime_checkable
+class _RunArtifactReader(Protocol):
+    def list_for_runs(
+        self,
+        run_ids: tuple[str, ...],
+        artifact_type: ArtifactKind | None,
+    ) -> list[StrategyArtifactRecord]: ...
 
 
 @runtime_checkable
@@ -105,6 +114,24 @@ class StrategyArtifactService:
     def list_artifacts(self) -> list[StrategyArtifactRecord]:
         """列出所有策略产物."""
         return self._reader.list_all()
+
+    def list_for_runs(
+        self,
+        run_ids: tuple[str, ...],
+        artifact_type: ArtifactKind | None = None,
+    ) -> list[StrategyArtifactRecord]:
+        """Read page-scoped evidence, with compatibility for legacy read adapters."""
+        if not run_ids:
+            return []
+        if isinstance(self._reader, _RunArtifactReader):
+            return self._reader.list_for_runs(run_ids, artifact_type)
+        ids = set(run_ids)
+        return [
+            row
+            for row in self._reader.list_all()
+            if row.run_id in ids
+            and (artifact_type is None or row.artifact_type is artifact_type)
+        ]
 
     def list_by_strategy(self, strategy_id: str) -> list[StrategyArtifactRecord]:
         """按策略 ID 列出产物."""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from dishka import Provider, Scope, provide
@@ -49,8 +50,12 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
+from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+    StrategyRunLifecycleStore,
+)
 
 from ditto_application.agent_campaign_contracts import AutonomousCampaignCommandPort
+from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.published_baseline_runtime_builder import (
     PublishedBaselineRuntimeBuilder,
 )
@@ -69,6 +74,10 @@ from ditto_application.builders.research_validation_authority_source import (
 from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifier
 from ditto_application.commands.experiments import ExperimentControlNotifier
 from ditto_application.commands.strategy_governance import ReviewPacketReader
+from ditto_application.processes.execution.backtest_audit import (
+    BacktestReportRecovery,
+    recover_backtest_report,
+)
 from ditto_application.processes.execution.factor_bridge import FactorBridge
 from ditto_application.processes.execution.manual_sizing import (
     AShareTradeDateResolver,
@@ -648,12 +657,23 @@ class AppProcessProvider(Provider):
         )
 
     @provide
+    def backtest_report_recovery(
+        self,
+        evidence_layout: ArtifactFileLayout,
+        artifact_service: StrategyArtifactService,
+        runs: StrategyRunLifecycleStore,
+    ) -> BacktestReportRecovery:
+        """Bind recoverable completion to the shared strategy stores."""
+        return partial(recover_backtest_report, evidence_layout, artifact_service, runs)
+
+    @provide
     def replay_process(
         self,
         strategy_facade: StrategyFacade,
         artifact_service: StrategyArtifactService,
         run_model: RunReadModel,
         verified_artifact_reader: VerifiedReplayArtifactReader,
+        evidence_layout: ArtifactFileLayout,
     ) -> ReplayProcess:
         """回测重放流程."""
         return ReplayProcess(
@@ -661,6 +681,7 @@ class AppProcessProvider(Provider):
             artifact_service=artifact_service,
             run_model=run_model,
             verified_artifact_reader=verified_artifact_reader,
+            evidence_layout=evidence_layout,
         )
 
     @provide

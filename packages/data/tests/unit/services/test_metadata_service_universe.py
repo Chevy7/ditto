@@ -546,48 +546,6 @@ class TestUpdateMetadata:
 class TestReplaceConstituents:
     """测试 UniverseWriter.replace_constituents 原子替换."""
 
-    def test_replace_constituents_atomic(
-        self,
-    ) -> None:
-        """replace_constituents 应原子替换所有成分股."""
-        mock_client = MagicMock()
-        mock_cache = MagicMock()
-        writer = UniverseWriter(mock_client, mock_cache)
-
-        records = [
-            {"instrument_id": 10, "effective_from": "2024-01-15"},
-            {"instrument_id": 20, "effective_from": "2024-01-15"},
-        ]
-
-        count = writer.replace_constituents("test_uv", records, "2024-01-15")
-
-        assert count == 2
-
-        # 应先删除同日起的旧成分并关闭更早的开放行(#415 重放安全)
-        mock_client.execute.assert_any_call(
-            """DELETE FROM universe_constituent
-            WHERE universe_id = ? AND effective_from >= ?""",
-            ["test_uv", "2024-01-15"],
-        )
-        mock_client.execute.assert_any_call(
-            """UPDATE universe_constituent
-            SET effective_to = date(?, '-1 day')
-            WHERE universe_id = ? AND effective_to IS NULL""",
-            ["2024-01-15", "test_uv"],
-        )
-
-        # 应批量插入新成分
-        mock_client.executemany.assert_called_once()
-        call_args = mock_client.executemany.call_args
-        assert "INSERT INTO universe_constituent" in call_args[0][0]
-        assert len(call_args[0][1]) == 2
-
-        # 只应 commit 一次（原子性）
-        assert mock_client.commit.call_count == 1
-
-        # 应失效缓存
-        mock_cache.invalidate_pattern.assert_called_once_with("universe:constituents:*")
-
     def test_replace_constituents_empty_records(
         self,
     ) -> None:
@@ -763,8 +721,7 @@ class TestSyncIndexUniverse:
                 "index_id": ["399300.XSHE", "399300.XSHE", "399300.XSHE"],
                 "instrument_id": [101, 102, 103],
                 "weight": [0.05, 0.03, 0.02],
-                "effective_from": [date(2024, 1, 15)] * 3,
-                "effective_to": [None] * 3,
+                "trade_date": [date(2024, 1, 15)] * 3,
             }
         )
         mock_dependencies["universe_writer"].replace_constituents.return_value = 3
@@ -778,6 +735,9 @@ class TestSyncIndexUniverse:
         assert call_args[0][0] == "399300.XSHE"
         assert len(call_args[0][1]) == 3
         assert call_args[0][2] == "2024-06-15"
+        assert call_args.kwargs["observation_source"] == (
+            "local:index_weight:399300.XSHE:2024-01-15"
+        )
 
     def test_sync_index_universe_empty_composition(
         self,

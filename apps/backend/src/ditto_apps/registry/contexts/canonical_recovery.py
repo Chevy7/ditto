@@ -15,7 +15,11 @@ from ditto_application.processes.ingestion.historical_members import (
 )
 from ditto_application.published_history import PublishedHistoryScope
 from ditto_data.catalog.source_observation import SourceObservationArchive
-from ditto_data.services.canonical_data import CanonicalDataService, PublicationManifest
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    PublicationManifest,
+    PublicationRegistration,
+)
 from ditto_platform.foundation.util.io import atomic_bytes_write
 
 from ditto_apps.models.close_session import CloseReleaseVerification
@@ -185,6 +189,14 @@ class CloseReleaseVerifications:
     def current_versions(self) -> dict[str, str]:
         """Read the currently registered version IDs for all scopes."""
         return self._canonical.current_version_ids()
+
+    def registrations(self, day: date) -> dict[str, PublicationRegistration]:
+        """Read the close pair's original durable catalog facts."""
+        return self._canonical.release_registrations(day)
+
+    def registered_days(self, through: date) -> tuple[date, ...]:
+        """Discover interrupted releases with no filesystem receipt."""
+        return self._canonical.registered_release_days(through)
 
     def _path(self, version_id: str) -> Path:
         if re.fullmatch(r"[a-f0-9]{64}", version_id) is None:

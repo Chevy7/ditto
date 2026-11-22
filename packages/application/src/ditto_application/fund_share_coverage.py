@@ -46,6 +46,11 @@ class FundShareCoverage:
             source=source,
             trade_date=day,
         )
+        return self._verified_quoted_ids(receipt, source, day)
+
+    def _verified_quoted_ids(
+        self, receipt: ProviderSnapshot | None, source: str, day: str
+    ) -> tuple[set[int], str]:
         identity = canonical_write_identity(receipt) if receipt is not None else None
         if (
             receipt is None
@@ -179,42 +184,68 @@ class FundShareCoverage:
             + (f", conflicts {labels(conflicts)}" if conflicts else "")
         )
 
-    def stored_gap(self, source: str, day: str) -> str | None:
-        """Report physical shares separately from market completion evidence."""
+    def catalog_coverage(
+        self,
+        snapshot: ProviderSnapshot | None,
+        quoted_snapshot: ProviderSnapshot | None,
+        source: str,
+        day: str,
+    ) -> tuple[bool, str | None]:
+        """Check physical shares against the report’s selected market receipts."""
         try:
             stored = self._market.get_fund_share(day, day)
             if stored is None:
-                return "ETF coverage pending: share storage is unavailable"
+                return False, "ETF coverage pending: share storage is unavailable"
             try:
-                expected, quotes_id = self._quoted_ids(source, day)
+                expected, quotes_id = self._verified_quoted_ids(
+                    quoted_snapshot, source, day
+                )
             except (OSError, ValueError, pl.exceptions.PolarsError) as exc:
-                return f"已存当日份额 {stored.height} 行。{day} ETF 行情分母待验: {exc}"
+                return (
+                    False,
+                    f"已存当日份额 {stored.height} 行。{day} ETF 行情分母待验: {exc}",
+                )
             current = self._share_rows(stored, day, source)
             if gap := self._share_gap(current, day, source, expected):
-                return gap
-            return self._market_value_gap(source, day, current, quotes_id)
+                return False, gap
+            market = self._market_rows(snapshot, day) if snapshot is not None else None
+            if market is None or snapshot is None:
+                gap = "ETF coverage pending: invalid market receipt scope"
+                return False, gap if snapshot is not None else None
+            gap = self._market_value_gap(snapshot, day, current, market, quotes_id)
+            return (
+                gap is None and self._share_gap(market, day, source, expected) is None,
+                gap,
+            )
         except (OSError, ValueError, pl.exceptions.PolarsError):
-            return "ETF coverage pending: target-day evidence is unreadable"
+            return False, "ETF coverage pending: target-day evidence is unreadable"
 
-    def _market_value_gap(
-        self,
-        source: str,
-        day: str,
-        current: pl.DataFrame,
-        quotes_id: str,
-    ) -> str | None:
-        snapshot = completed_covering_snapshot(
+    def stored_gap(self, source: str, day: str) -> str | None:
+        """Report physical shares separately from market completion evidence."""
+        market = completed_covering_snapshot(
             self._snapshots,
             self._lifecycle,
             dataset="fund_share",
             source=source,
             trade_date=day,
         )
-        if snapshot is None:
-            return None
-        market = self._market_rows(snapshot, day)
-        if market is None:
-            return "ETF coverage pending: invalid market receipt scope"
+        quotes = completed_covering_snapshot(
+            self._snapshots,
+            self._lifecycle,
+            dataset="etf_daily",
+            source=source,
+            trade_date=day,
+        )
+        return self.catalog_coverage(market, quotes, source, day)[1]
+
+    def _market_value_gap(
+        self,
+        snapshot: ProviderSnapshot,
+        day: str,
+        current: pl.DataFrame,
+        market: pl.DataFrame,
+        quotes_id: str,
+    ) -> str | None:
         current_values, market_values = (
             self._values(current, market),
             self._values(market),

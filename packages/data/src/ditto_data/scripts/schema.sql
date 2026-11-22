@@ -232,6 +232,24 @@ CREATE TABLE IF NOT EXISTS universe_constituent (
     FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
 );
 
+-- New observations attach to the original interval without backfilling legacy rows.
+CREATE TABLE IF NOT EXISTS universe_membership_observation (
+    universe_id TEXT NOT NULL,
+    instrument_id INTEGER NOT NULL,
+    effective_from DATE NOT NULL,
+    known_at TEXT,
+    known_at_source TEXT,
+    effective_to_known_at TEXT,
+    effective_to_known_at_source TEXT,
+    PRIMARY KEY (universe_id, instrument_id, effective_from),
+    FOREIGN KEY (universe_id, instrument_id, effective_from)
+        REFERENCES universe_constituent(universe_id, instrument_id, effective_from)
+        ON DELETE CASCADE,
+    CHECK ((known_at IS NULL) = (known_at_source IS NULL)),
+    CHECK ((effective_to_known_at IS NULL) = (effective_to_known_at_source IS NULL)),
+    CHECK (known_at IS NOT NULL OR effective_to_known_at IS NOT NULL)
+);
+
 -- 证券名称变更历史
 -- source/observed_at 构成可知时间三元组（生效时间=changed_date，可知时间=
 -- observed_at 即 provider published_at 或观察时刻，来源=source）；
@@ -315,6 +333,8 @@ CREATE INDEX IF NOT EXISTS idx_artifact_strategy_id
     ON strategy_artifact(strategy_id);
 CREATE INDEX IF NOT EXISTS idx_artifact_status
     ON strategy_artifact(status);
+CREATE INDEX IF NOT EXISTS idx_artifact_run_kind
+    ON strategy_artifact(run_id, artifact_type, created_at DESC);
 
 -- 策略运行控制面
 CREATE TABLE IF NOT EXISTS strategy_run (

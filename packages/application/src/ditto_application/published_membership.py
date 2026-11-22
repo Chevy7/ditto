@@ -11,7 +11,7 @@ from ditto_application.exceptions import AppQueryError
 from ditto_application.published_history import PublishedHistoryScope
 
 _MEMBERSHIP_MISSING = {"reason": "MEMBERSHIP_EVIDENCE_MISSING"}
-DECISION_MEMBERSHIP_VERSION = "time-v2-decision-membership"
+DECISION_MEMBERSHIP_VERSION = "time-v3-decision-membership"
 
 
 def decision_close(column: str = "trade_date") -> pl.Expr:
@@ -63,8 +63,13 @@ def membership_timeline(scope: PublishedHistoryScope) -> pl.DataFrame:
             first = date.fromisoformat(str(interval["effective_from"]))
             raw_end = interval.get("effective_to")
             last = date.fromisoformat(str(raw_end)) if raw_end is not None else None
-            if instrument <= 0 or (last is not None and first >= last):
+            if instrument <= 0 or (last is not None and first > last):
                 raise ValueError("invalid membership interval")
+            if first == last and (
+                interval.get("known_at") is None
+                or interval.get("effective_to_known_at") is None
+            ):
+                raise ValueError("same-day membership requires both observations")
             listing = roster.get(instrument, {})
             fixed_roster = not dynamic and first <= scope.start and last is None
             entry = _transition(
@@ -128,18 +133,31 @@ def membership_overlaps_start(interval: Mapping[str, object], start: date) -> bo
     return effective_end > start or interval.get("known_at") is not None
 
 
-def active_member_keys(timeline: pl.DataFrame, frame: pl.DataFrame) -> pl.DataFrame:
-    """Select active members at each requested close on half-open intervals."""
-    return (
-        frame.select("instrument_id", "trade_date")
-        .join(timeline, on="instrument_id")
-        .filter(
-            (pl.col("membership_entry") <= decision_close())
-            & (
-                pl.col("membership_exit").is_null()
-                | (decision_close() < pl.col("membership_exit"))
-            )
+def member_at(decision_time: pl.Expr) -> pl.Expr:
+    """Membership includes an observed entry and excludes an observed exit."""
+    return (pl.col("membership_entry") <= decision_time) & (
+        pl.col("membership_exit").is_null()
+        | (decision_time < pl.col("membership_exit"))
+    )
+
+
+def active_member_keys(
+    timeline: pl.DataFrame,
+    frame: pl.DataFrame | None = None,
+    *,
+    sessions: pl.DataFrame | None = None,
+) -> pl.DataFrame:
+    """Select known members for observed keys or for every requested session."""
+    if frame is not None:
+        candidates = frame.select("instrument_id", "trade_date").join(
+            timeline, on="instrument_id"
         )
+    elif sessions is not None:
+        candidates = sessions.select("trade_date").unique().join(timeline, how="cross")
+    else:
+        raise ValueError("membership requires candidate keys or decision sessions")
+    return (
+        candidates.filter(member_at(decision_close()))
         .select("instrument_id", "trade_date")
         .unique()
     )

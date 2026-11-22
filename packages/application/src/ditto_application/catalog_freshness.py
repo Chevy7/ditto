@@ -8,6 +8,7 @@ catalog 只保留数据集级描述行。本模块是这两类事实的应用层
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -30,13 +31,18 @@ from ditto_data.catalog.dataset_spec import (
 from ditto_data.catalog.snapshot_completion import (
     canonical_write_identity,
     completed_snapshots,
+    is_completed_checkpoint,
 )
+from ditto_data.catalog.source_health_evidence import SourceHealthFacts
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
     report_period_gaps_for_snapshot,
 )
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.ingestion.partition_state import (
+    PartitionCheckpoint,
+    PartitionLifecycleReader,
+)
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
 
 from ditto_application.exceptions import AppQueryError
@@ -65,9 +71,11 @@ __all__ = [
     "observed_at",
     "observed_snapshot_ids",
     "select_ingestion_source",
+    "select_source_from_coverage",
     "snapshot_asof_evidence",
     "snapshot_repair_priority",
     "source_coverage_evidence",
+    "source_coverage_for_scope",
     "visible_completed_snapshots",
 ]
 
@@ -116,6 +124,7 @@ class SourceCoverageEvidence:
     status: CatalogFreshnessStatus
     sla_hours: int | None
     snapshot: ProviderSnapshot | None = None
+    completed_at: datetime | None = None
 
 
 def assess_catalog_freshness(
@@ -193,12 +202,15 @@ def has_pending_date(
 ) -> bool:
     """A market-wide request must repair any overlapping write from its source."""
     return any(
-        item.request_start <= trade_date <= item.request_end
-        and (
-            dataset not in MARKET_ONLY_INGESTION_LOG_DATASETS
-            or not _instrument_partition(item.chunk_id, source, dataset)
-        )
+        _pending_for_date(item, trade_date)
         for item in lifecycle.list_incomplete(dataset_id=dataset, source=source)
+    )
+
+
+def _pending_for_date(item: PartitionCheckpoint, trade_date: str) -> bool:
+    return item.request_start <= trade_date <= item.request_end and (
+        item.dataset_id not in MARKET_ONLY_INGESTION_LOG_DATASETS
+        or not _instrument_partition(item.chunk_id, item.source, item.dataset_id)
     )
 
 
@@ -213,11 +225,28 @@ def covering_snapshots(
     target = _parse_iso_date(trade_date)
     if target is None:
         return ()
+    return _market_snapshots(
+        snapshots.list_snapshots(
+            dataset_id=dataset, source=source, covering_date=target
+        ),
+        dataset=dataset,
+        trade_date=trade_date,
+    )
+
+
+def _market_snapshots(
+    candidates: tuple[ProviderSnapshot, ...], *, dataset: str, trade_date: str
+) -> tuple[ProviderSnapshot, ...]:
+    target = _parse_iso_date(trade_date)
+    if target is None:
+        return ()
     requires_rows = expects_rows_for_market_request(dataset, trade_date)
     covering: list[ProviderSnapshot] = []
-    for snapshot in snapshots.list_snapshots(
-        dataset_id=dataset, source=source, covering_date=target
-    ):
+    for snapshot in candidates:
+        start = _parse_iso_date(snapshot.request_start)
+        end = _parse_iso_date(snapshot.request_end)
+        if start is None or end is None or not start <= target <= end:
+            continue
         written = canonical_write_identity(snapshot)
         if (
             snapshot.ambiguous_dividend_day
@@ -234,10 +263,6 @@ def covering_snapshots(
                 and written[1] != snapshot.row_count
             )
         ):
-            continue
-        start = _parse_iso_date(snapshot.request_start)
-        end = _parse_iso_date(snapshot.request_end)
-        if start is None or end is None or not start <= target <= end:
             continue
         covering.append(snapshot)
     return tuple(covering)
@@ -308,45 +333,93 @@ def source_coverage_evidence(
             status="not_applicable",
             sla_hours=None,
         )
-    covering = covering_snapshots(
-        snapshots,
-        dataset=dataset,
-        source=source,
-        trade_date=trade_date,
-    )
     if has_pending_date(
         lifecycle, dataset=dataset, source=source, trade_date=trade_date
     ):
-        return SourceCoverageEvidence(
-            source=source, status="stale", sla_hours=sla_hours
-        )
+        return SourceCoverageEvidence(source, "stale", sla_hours)
+    covering = covering_snapshots(
+        snapshots, dataset=dataset, source=source, trade_date=trade_date
+    )
+    completed = _completion_times(
+        covering, lifecycle.list_complete(dataset_id=dataset) if covering else ()
+    )
+    return _assess_source_coverage(source, trade_date, sla_hours, covering, completed)
+
+
+def _completion_times(
+    snapshots: tuple[ProviderSnapshot, ...],
+    checkpoints: tuple[PartitionCheckpoint, ...],
+) -> dict[str, datetime]:
+    """Use the first receipt attesting the exact persisted content."""
+    snapshots_by_id = {snapshot.snapshot_id: snapshot for snapshot in snapshots}
+    completed: dict[str, datetime] = {}
+    for item in checkpoints:
+        evidence_id = item.complete_evidence_id
+        if evidence_id is None or evidence_id not in snapshots_by_id:
+            continue
+        if is_completed_checkpoint(item, snapshots_by_id[evidence_id], None):
+            completed[evidence_id] = min(
+                completed.get(evidence_id, item.updated_at), item.updated_at
+            )
+    return completed
+
+
+def _assess_source_coverage(
+    source: str,
+    trade_date: str,
+    sla_hours: int,
+    covering: tuple[ProviderSnapshot, ...],
+    completed: Mapping[str, datetime],
+) -> SourceCoverageEvidence:
     if not covering:
-        return SourceCoverageEvidence(
-            source=source,
-            status="missing",
-            sla_hours=sla_hours,
-        )
+        return SourceCoverageEvidence(source, "missing", sla_hours)
     snapshot = max(
         (
             item
-            for item in completed_snapshots(covering, lifecycle)
-            if _market_scope_qualified(item, trade_date)
+            for item in covering
+            if item.snapshot_id in completed
+            and _market_scope_qualified(item, trade_date)
         ),
         key=lambda item: (observed_at(item), item.snapshot_id),
         default=None,
     )
     if snapshot is None:
-        return SourceCoverageEvidence(
-            source=source,
-            status="stale",
-            sla_hours=sla_hours,
-        )
+        return SourceCoverageEvidence(source, "stale", sla_hours)
     return SourceCoverageEvidence(
-        source=source,
-        status="fresh",
-        sla_hours=sla_hours,
-        snapshot=snapshot,
+        source, "fresh", sla_hours, snapshot, completed[snapshot.snapshot_id]
     )
+
+
+def source_coverage_for_scope(
+    facts: SourceHealthFacts,
+    keys: tuple[tuple[str, str], ...],
+    trade_dates: tuple[str, ...],
+) -> dict[tuple[str, str, str], SourceCoverageEvidence]:
+    """Assess all request keys from one set of scoped storage facts."""
+    pending: dict[tuple[str, str], list[PartitionCheckpoint]] = defaultdict(list)
+    snapshots: dict[tuple[str, str], list[ProviderSnapshot]] = defaultdict(list)
+    for item in facts.pending:
+        pending[item.dataset_id, item.source].append(item)
+    for item in facts.snapshots:
+        snapshots[item.dataset_id, item.source].append(item)
+    completed = _completion_times(facts.snapshots, facts.completions)
+    assessments: dict[tuple[str, str, str], SourceCoverageEvidence] = {}
+    for dataset, source in keys:
+        metadata = default_dataset_metadata().get(dataset)
+        sla_hours = metadata.freshness_sla_hours if metadata is not None else None
+        observed = tuple(snapshots[dataset, source])
+        for day in trade_dates:
+            if sla_hours is None:
+                evidence = SourceCoverageEvidence(source, "not_applicable", None)
+            elif any(_pending_for_date(item, day) for item in pending[dataset, source]):
+                evidence = SourceCoverageEvidence(source, "stale", sla_hours)
+            else:
+                covering = _market_snapshots(observed, dataset=dataset, trade_date=day)
+                evidence = _assess_source_coverage(
+                    source, day, sla_hours, covering, completed
+                )
+            assessments[dataset, source, day] = evidence
+    return assessments
 
 
 def snapshot_request_scope(snapshot: ProviderSnapshot) -> tuple[str, str, str]:
@@ -701,22 +774,22 @@ def select_ingestion_source(
         return default_source
 
     assessments = tuple(
-        (
-            source,
-            source_coverage_evidence(
-                snapshots,
-                lifecycle,
-                dataset=dataset,
-                source=source,
-                trade_date=trade_date,
-            ),
+        source_coverage_evidence(
+            snapshots, lifecycle, dataset=dataset, source=source, trade_date=trade_date
         )
         for source in candidates
     )
+    return select_source_from_coverage(assessments, default_source)
+
+
+def select_source_from_coverage(
+    assessments: tuple[SourceCoverageEvidence, ...], default_source: str
+) -> str:
+    """Prefer completed sources, then sources eligible for a new ingestion."""
     for status in ("fresh", "missing", "stale", "not_applicable"):
-        for source, assessment in assessments:
+        for assessment in assessments:
             if assessment.status == status:
-                return source
+                return assessment.source
     return default_source
 
 

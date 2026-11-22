@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadReader,
     ProviderPayloadWriter,
 )
+from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshotReader,
     ProviderSnapshotWriter,
@@ -203,6 +205,18 @@ class RuntimeProvider(Provider):
     ) -> PartitionLifecycleReader:
         """Partition lifecycle read port."""
         return partition_lifecycle_store
+
+    @provide
+    def source_health_evidence_reader(
+        self,
+        provider_snapshot_store: SQLiteProviderSnapshotStore,
+        partition_lifecycle_store: SQLitePartitionLifecycleStore,
+    ) -> SourceHealthEvidenceReader:
+        """Source coverage facts read from one metadata database snapshot."""
+        return partial(
+            provider_snapshot_store.read_source_health,
+            lifecycle=partition_lifecycle_store,
+        )
 
     @provide
     def data_lineage_store(self, sqlite_client: SQLiteClient) -> SQLiteDataLineage:

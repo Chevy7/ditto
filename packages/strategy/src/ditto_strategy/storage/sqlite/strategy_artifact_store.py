@@ -47,6 +47,11 @@ _CREATE_INDEX_STATUS = (
     "CREATE INDEX IF NOT EXISTS idx_artifact_status ON strategy_artifact(status);"
 )
 
+_CREATE_INDEX_RUN_KIND = (
+    "CREATE INDEX IF NOT EXISTS idx_artifact_run_kind "
+    "ON strategy_artifact(run_id, artifact_type, created_at DESC);"
+)
+
 _INSERT_IF_ABSENT_SQL = """
 INSERT OR IGNORE INTO strategy_artifact (
     artifact_id, strategy_id, run_id, artifact_type,
@@ -155,7 +160,10 @@ class SQLiteStrategyArtifactWriter:
         """Create strategy_artifact table and indexes (idempotent)."""
         conn = self._pool.get_connection()
         conn.executescript(
-            _CREATE_TABLE + _CREATE_INDEX_STRATEGY_ID + _CREATE_INDEX_STATUS,
+            _CREATE_TABLE
+            + _CREATE_INDEX_STRATEGY_ID
+            + _CREATE_INDEX_STATUS
+            + _CREATE_INDEX_RUN_KIND,
         )
         self._pool.commit()
         logger.debug(
@@ -369,4 +377,24 @@ class SQLiteStrategyArtifactReader:
         """List all artifacts for a given strategy_id, ordered by created_at DESC."""
         conn = self._pool.get_connection()
         rows = conn.execute(_LIST_BY_STRATEGY_SQL, (strategy_id,)).fetchall()
+        return [_row_to_record(row) for row in rows]
+
+    @traced("store.artifact_reader.list_for_runs")
+    def list_for_runs(
+        self,
+        run_ids: tuple[str, ...],
+        artifact_type: ArtifactKind | None,
+    ) -> list[StrategyArtifactRecord]:
+        """Read only the requested run keys, retaining legacy report IDs."""
+        if not run_ids:
+            return []
+        keys = orjson.dumps(run_ids).decode()
+        conn = self._pool.get_connection()
+        rows = conn.execute(
+            """SELECT * FROM strategy_artifact
+               WHERE run_id IN (SELECT value FROM json_each(?))
+               AND (? IS NULL OR artifact_type = ?)
+               ORDER BY created_at DESC, artifact_id""",
+            (keys, artifact_type, artifact_type),
+        )
         return [_row_to_record(row) for row in rows]

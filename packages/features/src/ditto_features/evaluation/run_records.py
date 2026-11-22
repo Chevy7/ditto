@@ -11,6 +11,7 @@ payload is the artifact.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from typing import cast
@@ -52,13 +53,18 @@ FACTOR_EVALUATION_LABEL_DEFINITION_V3 = (
 FACTOR_EVALUATION_LABEL_DEFINITION_V4 = (
     "factor-evaluation.label.decision_membership.close_to_close.v4"
 )
+FACTOR_EVALUATION_LABEL_DEFINITION_V5 = (
+    "factor-evaluation.label.eligible_decision_section.close_to_close.v5"
+)
 _LEGACY_SCHEMA_VERSION = 2
 _DIAGNOSTIC_SCHEMA_VERSION = 3
 _DECISION_MEMBERSHIP_SCHEMA_VERSION = 4
+_ELIGIBILITY_SCHEMA_VERSION = 5
 _LABEL_DEFINITIONS = {
     _LEGACY_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V2,
     _DIAGNOSTIC_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V3,
     _DECISION_MEMBERSHIP_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V4,
+    _ELIGIBILITY_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V5,
 }
 _RUN_ID_PREFIX = "factor-evaluation:sha256:"
 _MONTHS_PER_YEAR = 12
@@ -163,6 +169,7 @@ class FactorEvaluationRunRecord:
     schema_version: int = field(default=_LEGACY_SCHEMA_VERSION)
     sample: FactorEvaluationSample | None = None
     gross_forward_returns: GrossForwardReturns | None = None
+    corrects_run_id: str | None = None
 
     def __post_init__(self) -> None:
         """Fail closed on partial identity or inconsistent series shapes."""
@@ -188,6 +195,11 @@ class FactorEvaluationRunRecord:
         expected_label = _LABEL_DEFINITIONS[self.schema_version]
         if self.label_definition != expected_label:
             raise ValueError("unsupported factor evaluation label definition")
+        if self.corrects_run_id is not None and (
+            self.schema_version != _ELIGIBILITY_SCHEMA_VERSION
+            or not re.fullmatch(f"{_RUN_ID_PREFIX}[a-f0-9]{{64}}", self.corrects_run_id)
+        ):
+            raise ValueError("invalid factor evaluation correction identity")
         self._validate_series_shapes()
         self._validate_diagnostics()
         self._validate_ic_summary()
@@ -201,7 +213,7 @@ class FactorEvaluationRunRecord:
         object.__setattr__(self, "created_at", self.created_at.astimezone(UTC))
 
     def _validate_ic_summary(self) -> None:
-        if self.schema_version == _DECISION_MEMBERSHIP_SCHEMA_VERSION and not any(
+        if self.schema_version >= _DECISION_MEMBERSHIP_SCHEMA_VERSION and not any(
             value is not None for value in self.ic
         ):
             if self.ic_summary is not None:
@@ -257,7 +269,13 @@ class FactorEvaluationRunRecord:
         ):
             raise ValueError("factor evaluation diagnostics axes are inconsistent")
 
-        if self.schema_version == _DECISION_MEMBERSHIP_SCHEMA_VERSION:
+        if (self.schema_version == _ELIGIBILITY_SCHEMA_VERSION) != (
+            sample.eligible_count is not None
+        ):
+            raise ValueError(
+                "factor evaluation coverage differs from its interpretation"
+            )
+        if self.schema_version >= _DECISION_MEMBERSHIP_SCHEMA_VERSION:
             for column in gross.quantiles:
                 counts = column.sample_counts
                 if (
@@ -343,10 +361,14 @@ class FactorEvaluationRunRecord:
             if gross is not None and all(
                 column.sample_counts is not None for column in gross.quantiles
             ):
-                schema_version = _DECISION_MEMBERSHIP_SCHEMA_VERSION
+                schema_version = (
+                    _ELIGIBILITY_SCHEMA_VERSION
+                    if series.sample.eligible_count is not None
+                    else _DECISION_MEMBERSHIP_SCHEMA_VERSION
+                )
         ic_summary = ic_summary_value
         if (
-            schema_version == _DECISION_MEMBERSHIP_SCHEMA_VERSION
+            schema_version >= _DECISION_MEMBERSHIP_SCHEMA_VERSION
             and not series.ic["ic"].is_finite().fill_null(False).any()
         ):
             ic_summary = None
@@ -405,7 +427,12 @@ class FactorEvaluationRunRecord:
         return {
             "schema_version": self.schema_version,
             **(
-                {"sample": self.sample.model_dump(mode="json")}
+                {"corrects_run_id": self.corrects_run_id}
+                if self.corrects_run_id is not None
+                else {}
+            ),
+            **(
+                {"sample": self.sample.model_dump(mode="json", exclude_none=True)}
                 if self.sample is not None
                 else {}
             ),
@@ -544,6 +571,11 @@ class FactorEvaluationRunRecord:
                 else None,
                 created_at=datetime.fromisoformat(str(data["created_at"])),
                 schema_version=int(cast("int", data["schema_version"])),
+                corrects_run_id=_text(
+                    data["corrects_run_id"], field_name="corrected run"
+                )
+                if "corrects_run_id" in data
+                else None,
                 sample=FactorEvaluationSample.model_validate(data["sample"])
                 if "sample" in data
                 else None,

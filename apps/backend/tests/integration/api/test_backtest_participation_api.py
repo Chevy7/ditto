@@ -9,7 +9,10 @@ import polars as pl
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
 from ditto_application.artifact_evidence import save_participation_file
-from ditto_application.queries.backtest import BacktestQueryFacade
+from ditto_application.queries.backtest import (
+    BacktestQueryEvidence,
+    BacktestQueryFacade,
+)
 from ditto_application.queries.backtest_trade import BacktestTradeQueryFacade
 from ditto_application.queries.run import RunReadModel
 from ditto_apps.api.routes.backtest_query_routes import router
@@ -202,7 +205,7 @@ def test_saved_request_summary_and_verified_pages(tmp_path):
         ExecutionAuditService(pool),
         artifacts,
         BacktestArtifactReader(),
-        canonical_data=canonical,
+        evidence=BacktestQueryEvidence(canonical=canonical),
     )
 
     class QueryProvider(Provider):

@@ -2433,8 +2433,8 @@ def test_report_publication_survives_interruption_and_retry(
     monkeypatch.setattr(strategy_input, "atomic_bytes_write", original_write)
     service.run()
     record = artifact_service.save_artifact.call_args.args[0]
-    assert Path(record.file_path) == durable / "durable-run"
-    assert (Path(record.file_path) / "backtest_report.json").is_file()
+    assert Path(record.file_path) == Path("backtest-reports", "durable-run")
+    assert (durable / "durable-run" / "backtest_report.json").is_file()
     assert len(list(durable.iterdir())) == 1
     service.run()
     assert (

@@ -246,9 +246,15 @@ class UniverseService:
         if df.is_empty():
             return 0
 
-        records = df.select("instrument_id", "effective_from").to_dicts()
+        # Index weights identify a locally read monthly observation, not the
+        # provider's constituent-change publication or effective time.
+        observed_day = df["trade_date"].item(0)
+        records = df.select("instrument_id", "weight").to_dicts()
         return self._universe_writer.replace_constituents(
-            index_code, records, str(asof_date)
+            index_code,
+            records,
+            asof_date.isoformat(),
+            observation_source=f"local:index_weight:{index_code}:{observed_day}",
         )
 
     # ============ Universe CRUD ============
@@ -261,6 +267,24 @@ class UniverseService:
     ) -> int:
         """批量添加成分股行（含 PIT effective_from/effective_to 区间）."""
         return self._universe_writer.add_constituents(universe_id, records)
+
+    def remove_constituent(
+        self,
+        universe_id: str,
+        instrument_id: int,
+        effective_date: str,
+        *,
+        known_at: str | None = None,
+        known_at_source: str | None = None,
+    ) -> None:
+        """Record a removal using local observation or supplied publication evidence."""
+        self._universe_writer.remove_constituent(
+            universe_id,
+            instrument_id,
+            effective_date,
+            known_at=known_at,
+            known_at_source=known_at_source,
+        )
 
     @traced("metadata.universe.create_universe")
     def create_universe(

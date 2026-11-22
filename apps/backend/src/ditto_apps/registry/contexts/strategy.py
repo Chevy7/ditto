@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
+from ditto_application.processes.execution.backtest_audit import BacktestReportRecovery
 from ditto_application.processes.execution.manual_sizing import (
     AShareTradeDateResolver,
     ManualSizingContextBuilder,
@@ -102,10 +103,12 @@ def create_strategy_bundle() -> Generator[StrategyBundle]:
     try:
         catalog_service = container.get(StrategyCatalogService)
         governance = container.get(GovernanceService)
+        runs = container.get(StrategyRunLifecycleStore)
         yield StrategyBundle(
             strategy_facade=container.get(StrategyFacade),
             catalog_service=catalog_service,
-            run_service=container.get(StrategyRunLifecycleStore),
+            run_service=runs,
+            recover_report=container.get(BacktestReportRecovery),
             run_writer=container.get(StrategyRunWriterProtocol),
             signal_package_publisher=container.get(SignalPackagePublisher),
             sizing_context_builder=container.get(ManualSizingContextBuilder),

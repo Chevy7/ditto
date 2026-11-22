@@ -8,9 +8,15 @@ from ditto_data.errors import IdentifierNotFoundError
 from ditto_data.services.metadata_service import MetadataService, MetadataServiceDeps
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.tushare.transformer import TushareExchangeTransformer
+from ditto_data.storage.capital.index_composition.index_composition_reader import (
+    IndexCompositionReader,
+)
+from ditto_data.storage.capital.specs import INDEX_COMPOSITION_SPEC
 from ditto_data.storage.metadata.instrument import InstrumentReader
+from ditto_data.storage.metadata.universe.universe_reader import UniverseReader
+from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
 from ditto_kernel import AmbiguousTickerError
-from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation import DataCache, SQLiteClient
 
 
 @pytest.fixture
@@ -44,14 +50,27 @@ def make_historical_metadata(sqlite_client: SQLiteClient) -> MetadataService:
         ],
     )
     sqlite_client.commit()
+    cache = DataCache(enable_metrics=False)
     return MetadataService(
         MetadataServiceDeps(
             **{
                 field.name: MagicMock()
                 for field in fields(MetadataServiceDeps)
-                if field.name not in {"instrument_reader", "exchange_transformers"}
+                if field.name
+                not in {
+                    "instrument_reader",
+                    "exchange_transformers",
+                    "universe_reader",
+                    "universe_writer",
+                    "index_composition_reader",
+                }
             },
             instrument_reader=InstrumentReader(sqlite_client),
+            universe_reader=UniverseReader(sqlite_client, cache),
+            universe_writer=UniverseWriter(sqlite_client, cache),
+            index_composition_reader=IndexCompositionReader(
+                INDEX_COMPOSITION_SPEC, sqlite_client
+            ),
             exchange_transformers=ExchangeTransformers(
                 tushare=TushareExchangeTransformer()
             ),

@@ -21,8 +21,11 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
 )
 
 from ditto_application.artifact_evidence import (
+    ArtifactFileLayout,
+    backtest_report_file,
     participation_page,
     participation_summary,
+    resolve_artifact,
     workbench_rerun_pin,
 )
 from ditto_application.exceptions import AppQueryError
@@ -180,6 +183,14 @@ class BacktestHistoricalCoverageQuery:
         return self._qualify_publication(request)
 
 
+@dataclass(frozen=True)
+class BacktestQueryEvidence:
+    """Runtime roots for canonical and saved backtest evidence."""
+
+    canonical: CanonicalDataService | None = None
+    artifacts: ArtifactFileLayout | None = None
+
+
 class BacktestQueryFacade:
     """
     回测查询编排 facade -- 统一回测结果、成交、审计查询.
@@ -195,7 +206,7 @@ class BacktestQueryFacade:
         artifact_service: StrategyArtifactService,
         artifact_reader: BacktestArtifactReaderProtocol,
         market: MarketQueryFacade | None = None,
-        canonical_data: CanonicalDataService | None = None,
+        evidence: BacktestQueryEvidence = BacktestQueryEvidence(),
     ) -> None:
         self._trade_facade = trade_facade
         self._run_model = run_model
@@ -203,7 +214,8 @@ class BacktestQueryFacade:
         self._artifact_service = artifact_service
         self._artifact_reader = artifact_reader
         self._market = market
-        self._canonical_data = canonical_data
+        self._canonical_data = evidence.canonical
+        self._evidence_layout = evidence.artifacts
 
     # ------------------------------------------------------------------
     # 运行记录查询
@@ -228,11 +240,14 @@ class BacktestQueryFacade:
             limit=limit,
             offset=offset,
         )
-        reports = {
-            artifact.run_id: artifact
-            for artifact in self._artifact_service.list_artifacts()
-            if artifact.artifact_type is ArtifactKind.BACKTEST_REPORT
-        }
+        reports: dict[str, StrategyArtifactRecord] = {}
+        page_ids = tuple(
+            record.run_id for record in records if record.status == "completed"
+        )
+        for artifact in self._artifact_service.list_for_runs(
+            page_ids, ArtifactKind.BACKTEST_REPORT
+        ):
+            reports.setdefault(artifact.run_id, artifact)
         return [
             self._summarize(record, reports.get(record.run_id)) for record in records
         ]
@@ -255,9 +270,17 @@ class BacktestQueryFacade:
         summary = to_run_summary(record)
         if record.status != "completed":
             return summary
+        report = resolve_artifact(report, self._evidence_layout)
         state: Literal["available", "missing", "no_trades"] = "available"
-        if report is None or not self._artifact_reader.exists(
-            _build_path(report.file_path, _REPORT_FILENAME)
+        path = (
+            backtest_report_file(report, _REPORT_FILENAME, verify=False)
+            if report
+            else None
+        )
+        if (
+            report is None
+            or path is None
+            or not self._artifact_reader.exists(str(path))
         ):
             state = "missing"
         elif (
@@ -304,7 +327,9 @@ class BacktestQueryFacade:
         participation = self._artifact_service.get_artifact(
             f"{run_id}:daily_participation"
         )
-        participation_record = participation or evidence
+        participation_record = resolve_artifact(
+            participation or evidence, self._evidence_layout
+        )
         purpose = (
             "historical_reconstruction" if historical else "limited_historical_research"
         )
@@ -362,6 +387,7 @@ class BacktestQueryFacade:
         record = self._artifact_service.get_artifact(f"{run_id}:daily_participation")
         if record is None:
             record = self._artifact_service.get_artifact(f"{run_id}:historical_inputs")
+        record = resolve_artifact(record, self._evidence_layout)
         if record is None:
             raise AppQueryError("participation evidence is unavailable")
         return participation_page(
@@ -426,20 +452,22 @@ class BacktestQueryFacade:
             return None
 
         artifacts = self._artifact_service.list_artifacts()
-        record = next(
-            (
-                item
-                for item in artifacts
-                if item.run_id == run_id
-                and item.artifact_type is ArtifactKind.BACKTEST_REPORT
+        record = resolve_artifact(
+            next(
+                (
+                    item
+                    for item in artifacts
+                    if item.run_id == run_id
+                    and item.artifact_type is ArtifactKind.BACKTEST_REPORT
+                ),
+                None,
             ),
-            None,
+            self._evidence_layout,
         )
         if record is None:
             return None
-
-        report_path = _build_path(record.file_path, _REPORT_FILENAME)
-        report = self._artifact_reader.read_json(report_path)
+        path = backtest_report_file(record, _REPORT_FILENAME)
+        report = self._artifact_reader.read_json(str(path)) if path else None
         if report is None:
             return None
         inputs = next(
@@ -468,18 +496,19 @@ class BacktestQueryFacade:
         run = self._run_model.get_run(run_id)
         if run is None:
             return []
-        record = find_artifact(
-            self._artifact_service,
-            run_id,
-            ArtifactKind.BACKTEST_REPORT,
+        record = resolve_artifact(
+            find_artifact(self._artifact_service, run_id, ArtifactKind.BACKTEST_REPORT),
+            self._evidence_layout,
         )
         if record is None:
             return []
-        nav_frame = self._artifact_reader.read_parquet(
-            _build_path(record.file_path, "nav.parquet"),
+        nav_path = backtest_report_file(record, "nav.parquet")
+        report_path = backtest_report_file(record, _REPORT_FILENAME)
+        nav_frame = (
+            self._artifact_reader.read_parquet(str(nav_path)) if nav_path else None
         )
-        report = self._artifact_reader.read_json(
-            _build_path(record.file_path, _REPORT_FILENAME),
+        report = (
+            self._artifact_reader.read_json(str(report_path)) if report_path else None
         )
         if nav_frame is None or nav_frame.is_empty():
             return []
@@ -567,16 +596,15 @@ class BacktestQueryFacade:
 
     def get_nav_series(self, run_id: str) -> list[dict[str, object]]:
         """获取回测 NAV 序列 (从 nav.parquet)."""
-        record = find_artifact(
-            self._artifact_service,
-            run_id,
-            ArtifactKind.BACKTEST_REPORT,
+        record = resolve_artifact(
+            find_artifact(self._artifact_service, run_id, ArtifactKind.BACKTEST_REPORT),
+            self._evidence_layout,
         )
         if record is None:
             return []
 
-        nav_path = _build_path(record.file_path, "nav.parquet")
-        df = self._artifact_reader.read_parquet(nav_path)
+        nav_path = backtest_report_file(record, "nav.parquet")
+        df = self._artifact_reader.read_parquet(str(nav_path)) if nav_path else None
         return df.to_dicts() if df is not None else []
 
     # ------------------------------------------------------------------

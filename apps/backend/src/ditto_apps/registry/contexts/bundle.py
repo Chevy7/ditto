@@ -12,6 +12,7 @@ from ditto_application.commands.experiments import (
     RetryExperimentFoldHandler,
 )
 from ditto_application.commands.research_dataset_export import ResearchDatasetExport
+from ditto_application.processes.execution.backtest_audit import BacktestReportRecovery
 from ditto_application.processes.execution.manual_sizing import (
     AShareTradeDateResolver,
     ManualSizingContextBuilder,
@@ -99,6 +100,7 @@ class StrategyBundle:
     catalog_service: StrategyCatalogReader | None = None
     run_service: RunLifecycleService | None = None
     run_writer: StrategyRunStatusWriter | None = None
+    recover_report: BacktestReportRecovery | None = None
     signal_package_publisher: SignalPackagePublisher | None = None
     sizing_context_builder: ManualSizingContextBuilder | None = None
     trade_date_resolver: AShareTradeDateResolver | None = None

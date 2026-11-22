@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: c70eb0eef8d43c44a6eb9ec4f086e33b98d2dcae318a606d6264f1c0123ae377
+ * Schema SHA-256: 1eb2e1e8aea0321a219741342fa69e99a295506d225b17166cca3a66d51a844d
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -10076,6 +10076,8 @@ export interface components {
              * @description 人工快照标签
              */
             catalog_snapshot_id?: string | null;
+            /** Corrects Run Id */
+            corrects_run_id?: string | null;
             /**
              * Cost Bps
              * @description 历史请求兼容字段 (不参与毛收益计算)
@@ -12821,6 +12823,8 @@ export interface components {
             asset_class: "stock" | "etf";
             /** Catalog Snapshot Id */
             catalog_snapshot_id: string;
+            /** Corrects Run Id */
+            corrects_run_id?: string | null;
             /** Cost Bps */
             cost_bps: number;
             /**
@@ -12883,6 +12887,8 @@ export interface components {
             asset_class: "stock" | "etf";
             /** Catalog Snapshot Id */
             catalog_snapshot_id: string;
+            /** Corrects Run Id */
+            corrects_run_id?: string | null;
             /** Cost Bps */
             cost_bps: number;
             /**
@@ -12937,6 +12943,10 @@ export interface components {
             asset_class: "stock" | "etf";
             /** Candidate Count */
             candidate_count: number;
+            /** Eligible Count */
+            eligible_count?: number | null;
+            /** Immature Label Count */
+            immature_label_count?: number | null;
             /** Instrument Count */
             instrument_count: number;
             /**
@@ -12946,6 +12956,8 @@ export interface components {
             knowledge_cutoff: string;
             /** Labeled Count */
             labeled_count: number;
+            /** Missing Row Count */
+            missing_row_count?: number | null;
             /** Nonfinite Value Count */
             nonfinite_value_count: number;
             /** Null Value Count */

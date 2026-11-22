@@ -29,7 +29,7 @@ describe("SystemPage info-level annotations", () => {
 	it("annotates the primary evidence unit", async () => {
 		render(<SystemPage />, { wrapper: createWrapper() });
 
-		await screen.findByText("Catalog assets");
+		await screen.findByRole("table", { name: "Catalog assets" });
 
 		const l1Units = document.querySelectorAll("[data-info-level='l1']");
 		const l1UnitNames = Array.from(l1Units).map((el) => el.getAttribute("data-info-unit"));

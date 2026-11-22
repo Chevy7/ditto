@@ -14090,6 +14090,18 @@
             "description": "人工快照标签",
             "title": "Catalog Snapshot Id"
           },
+          "corrects_run_id": {
+            "anyOf": [
+              {
+                "pattern": "^factor-evaluation:sha256:[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corrects Run Id"
+          },
           "cost_bps": {
             "default": 0.0,
             "description": "历史请求兼容字段 (不参与毛收益计算)",
@@ -20468,6 +20480,17 @@
             "title": "Catalog Snapshot Id",
             "type": "string"
           },
+          "corrects_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corrects Run Id"
+          },
           "cost_bps": {
             "title": "Cost Bps",
             "type": "number"
@@ -20608,6 +20631,17 @@
             "title": "Catalog Snapshot Id",
             "type": "string"
           },
+          "corrects_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corrects Run Id"
+          },
           "cost_bps": {
             "title": "Cost Bps",
             "type": "number"
@@ -20730,6 +20764,28 @@
             "title": "Candidate Count",
             "type": "integer"
           },
+          "eligible_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eligible Count"
+          },
+          "immature_label_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Immature Label Count"
+          },
           "instrument_count": {
             "title": "Instrument Count",
             "type": "integer"
@@ -20742,6 +20798,17 @@
           "labeled_count": {
             "title": "Labeled Count",
             "type": "integer"
+          },
+          "missing_row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Row Count"
           },
           "nonfinite_value_count": {
             "title": "Nonfinite Value Count",

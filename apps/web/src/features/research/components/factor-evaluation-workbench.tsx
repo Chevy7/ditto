@@ -48,10 +48,12 @@ function formatApiError(error: Error): string {
 function EvaluationRunCreateForm({
 	factorId,
 	scope,
+	runs,
 	onDone,
 }: {
 	readonly factorId: string;
 	readonly scope: FactorDiagnosticsScope | null;
+	readonly runs: readonly FactorEvaluationRunSummary[];
 	readonly onDone: (runId: string) => void;
 }) {
 	const create = useCreateFactorEvaluationRun(factorId);
@@ -89,6 +91,7 @@ function EvaluationRunCreateForm({
 		const startDate = String(data.get("startDate") ?? "").trim();
 		const endDate = String(data.get("endDate") ?? "").trim();
 		const note = String(data.get("note") ?? "").trim();
+		const original = String(data.get("correctsRunId") ?? "");
 		const request: FactorEvaluationRunCreateRequest = {
 			...(startDate ? { startDate } : {}),
 			...(endDate ? { endDate } : {}),
@@ -97,6 +100,7 @@ function EvaluationRunCreateForm({
 			rollingIrWindow: Number(data.get("rollingIrWindow")),
 			assetClass: data.get("assetClass") === "stock" ? "stock" : "etf",
 			...(note ? { universe: note } : {}),
+			...(original ? { correctsRunId: original } : {}),
 		};
 		const key =
 			create.variables && JSON.stringify(create.variables.request) === JSON.stringify(request)
@@ -154,6 +158,19 @@ function EvaluationRunCreateForm({
 					<span>人工备注（可选）</span>
 					<input name="note" className={FORM_INPUT_CLASS} />
 				</label>
+				{runs.length > 0 && (
+					<label className="flex flex-col gap-1">
+						<span>关联原评价（可选）</span>
+						<select name="correctsRunId" className={FORM_INPUT_CLASS}>
+							<option value="">请选择</option>
+							{runs.map((run) => (
+								<option key={run.runId} value={run.runId}>
+									{run.periodStart} 至 {run.periodEnd} · {shortIdentity(run.runId)}
+								</option>
+							))}
+						</select>
+					</label>
+				)}
 			</div>
 			{create.error ? (
 				<div
@@ -525,6 +542,7 @@ export function FactorEvaluationWorkbench({
 				<EvaluationRunCreateForm
 					factorId={factorId}
 					scope={scope}
+					runs={runs}
 					onDone={(runId) => {
 						setSelectedRunId(runId);
 						setShowCreate(false);

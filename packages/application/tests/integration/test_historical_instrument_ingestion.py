@@ -2,6 +2,7 @@
 
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import cast
 from unittest.mock import Mock
 
 import polars as pl
@@ -14,9 +15,14 @@ from ditto_application.exceptions import AppProcessError
 from ditto_application.fund_share_coverage import FundShareCoverage
 from ditto_application.processes.ingestion.backfill_manager import BackfillManager
 from ditto_application.processes.ingestion.data_writer import IngestionDataWriter
+from ditto_application.processes.ingestion.historical_members import (
+    freeze_membership_intervals,
+    freeze_roster,
+)
 from ditto_application.processes.ingestion.retry_manager import RetryManager
 from ditto_application.providers_selection import completed_snapshot_index
 from ditto_application.queries.catalog import CatalogQueryFacade
+from ditto_application.queries.forward_return_service import ForwardReturnService
 from ditto_application.queries.snapshot_readiness import (
     FieldRequirement,
     SnapshotReadinessQuery,
@@ -31,6 +37,7 @@ from ditto_data.errors import SourceRateLimitError
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.quality import QualityEngine
 from ditto_data.quality.spec import DatasetRules, DQSpec
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.deps import FundamentalWriters
 from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.sources.protocols import FundamentalFetcher, MarketFetcher
@@ -62,10 +69,14 @@ from ditto_data.storage.fundamental.specs import (
 )
 from ditto_kernel.instrument import InstrumentIngestParams
 from ditto_platform.foundation import OnDuplicate, SQLiteClient, SQLitePool
+from ditto_platform.foundation.json_types import JsonValue
 from packages.application.tests.integration.test_ingestion_evidence_recovery import (
     _coordinator,
     _MarketSource,
     _pipeline,
+)
+from packages.application.tests.published_materialization_support import (
+    publish_market_inputs,
 )
 from packages.data.tests.integration.test_historical_identifier import (
     make_historical_metadata,
@@ -1333,3 +1344,167 @@ def test_historical_disclosures_use_announcement_identity(
         record["instrument_id"]
         for record in metadata_db.fetchall(f"SELECT instrument_id FROM {dataset}")
     ) == [1, 4]
+
+
+@pytest.mark.pit
+def test_same_day_membership_exit_is_known_only_after_the_first_close(
+    tmp_path, service, time_machine
+) -> None:
+    pool = service.universe
+    pool.create_universe("sector-evidence", "Sector", universe_type="sector")
+    time_machine.move_to("2026-01-05T14:59:59+08:00", tick=False)
+    members = [{"instrument_id": iid, "effective_from": "2026-01-05"} for iid in (3, 4)]
+    pool.add_constituents("sector-evidence", members)
+
+    time_machine.move_to("2026-01-05T15:00:01+08:00", tick=False)
+    pool.replace_constituents("sector-evidence", members[1:], "2026-01-05")
+    retained = pool.get_constituent_history("sector-evidence")
+    assert [row["instrument_id"] for row in retained] == [3, 4]
+    assert retained[0]["effective_to"] == "2026-01-05"
+
+    # Replaying the roster does not move the original entry/exit observations.
+    time_machine.move_to("2026-01-06T16:00:00+08:00", tick=False)
+    pool.replace_constituents("sector-evidence", members[1:], "2026-01-05")
+    assert pool.get_constituent_history("sector-evidence") == retained
+
+    intervals = freeze_membership_intervals(
+        service, "sector-evidence", start="2026-01-05", end="2026-01-07"
+    )
+    roster = list(
+        freeze_roster(service, intervals, start="2026-01-05", source="tushare")
+    )
+    by_id = {row["instrument_id"]: row for row in roster}
+    assert by_id[3]["known_at"] == "2026-01-05T06:59:59+00:00"
+    assert by_id[3]["effective_to_known_at"] == "2026-01-05T07:00:01+00:00"
+    assert by_id[3]["known_at_source"] == by_id[3]["effective_to_known_at_source"]
+    assert str(by_id[3]["known_at_source"]).startswith("local:")
+
+    dates = [date(2026, 1, day) for day in (5, 6, 7)]
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    label_cutoff = datetime(2026, 1, 8, tzinfo=UTC)
+    identity = publish_market_inputs(
+        canonical,
+        {
+            "calendar": pl.DataFrame({"trade_date": dates, "is_open": [1, 1, 1]}),
+            "stock_daily": pl.DataFrame(
+                {
+                    "trade_date": dates * 2,
+                    "instrument_id": [3] * 3 + [4] * 3,
+                    "close": [10.0, 11.0, 12.0, 10.0, 12.0, 15.0],
+                    "knowledge_date": dates * 2,
+                }
+            ),
+        },
+        membership=cast(list[dict[str, JsonValue]], intervals),
+        scope_key="sector-evidence",
+        source_cutoff=label_cutoff,
+    )
+    factor = pl.DataFrame(
+        {
+            "instrument_id": [3, 4, 3, 4],
+            "trade_date": [dates[0]] * 2 + [dates[1]] * 2,
+            "value": [1.0, 2.0, 900.0, 2.0],
+            "availability_time": [
+                datetime(2026, 1, day, 6, tzinfo=UTC) for day in (5, 5, 6, 6)
+            ],
+        }
+    )
+    evaluation = ForwardReturnService(
+        canonical=canonical, publication=canonical.bind(identity), factor_frame=factor
+    )
+    assert evaluation.factor_frame.select("trade_date", "instrument_id").rows() == [
+        (dates[0], 3),
+        (dates[0], 4),
+        (dates[1], 4),
+    ]
+    assert evaluation.compute("stock", "2026-01-05", "2026-01-06", 1)[
+        "forward_return"
+    ].to_list() == pytest.approx([0.1, 0.2, 0.25])
+
+
+@pytest.mark.pit
+def test_index_sync_records_only_actual_local_observations(
+    service, metadata_db, time_machine
+) -> None:
+    universe_id = "000300.SH"
+    pool = service.universe
+    pool.create_universe(universe_id, "Test index", universe_type="index")
+    metadata_db.executemany(
+        "INSERT INTO index_weight (index_id, instrument_id, trade_date, weight) "
+        "VALUES (?, ?, ?, ?)",
+        [
+            (universe_id, iid, day, 1.0)
+            for iid, day in ((3, "2026-01-05"), (4, "2026-01-06"))
+        ],
+    )
+    metadata_db.commit()
+
+    time_machine.move_to("2026-01-05T14:30:00+08:00", tick=False)
+    assert pool.sync_index_universe(universe_id, date(2026, 1, 5)) == 1
+    time_machine.move_to("2026-01-07T10:00:00+08:00", tick=False)
+    assert pool.sync_index_universe(universe_id, date(2026, 1, 6)) == 1
+
+    pool.remove_constituent(
+        universe_id,
+        4,
+        "2026-01-08",
+        known_at="2026-01-07T09:30:00+08:00",
+        known_at_source="provider:retained-notice",
+    )
+    by_id = {
+        row["instrument_id"]: row
+        for row in freeze_membership_intervals(
+            service, universe_id, start="2026-01-06", end="2026-01-08"
+        )
+    }
+    assert by_id[3]["effective_to"] == "2026-01-06"
+    assert by_id[3]["effective_to_known_at"] == "2026-01-07T02:00:00+00:00"
+    assert by_id[3]["known_at_source"] == "local:index_weight:000300.SH:2026-01-05"
+    assert by_id[3]["effective_to_known_at_source"] == (
+        "local:index_weight:000300.SH:2026-01-06"
+    )
+    assert by_id[4]["known_at"] == "2026-01-07T02:00:00+00:00"
+    assert by_id[4]["effective_to_known_at"] == "2026-01-07T01:30:00+00:00"
+    assert by_id[4]["effective_to_known_at_source"] == "provider:retained-notice"
+
+
+@pytest.mark.pit
+def test_legacy_membership_schema_upgrade_keeps_unproved_exit_unknown(
+    tmp_path: Path,
+) -> None:
+    schema = (
+        Path(__file__).parents[4] / "packages/data/src/ditto_data/scripts/schema.sql"
+    )
+    db_path = tmp_path / "legacy-metadata.sqlite"
+    old_pool = SQLitePool(str(db_path), schema_path=schema)
+    old_pool.init_schema()
+    try:
+        client = SQLiteClient(old_pool)
+        service = make_historical_metadata(client)
+        service.universe.create_universe(
+            "legacy-sector", "Legacy", universe_type="sector"
+        )
+        client.execute("DROP TABLE universe_membership_observation")
+        client.execute(
+            "INSERT INTO universe_constituent "
+            "(universe_id,instrument_id,effective_from,effective_to,created_at) "
+            "VALUES ('legacy-sector',3,'2026-01-05','2026-01-06','2026-01-05 06:00:00')"
+        )
+        client.commit()
+    finally:
+        old_pool.close()
+    upgraded = SQLitePool(str(db_path), schema_path=schema, validate_schema_shape=True)
+    upgraded.init_schema()
+    try:
+        client = SQLiteClient(upgraded)
+        retained = client.fetchall(
+            "SELECT instrument_id, effective_from, effective_to, created_at "
+            "FROM universe_constituent WHERE universe_id='legacy-sector'"
+        )
+        assert retained[0]["effective_to"] == "2026-01-06"
+        assert retained[0]["created_at"] == "2026-01-05 06:00:00"
+        assert (
+            client.fetchval("SELECT COUNT(*) FROM universe_membership_observation") == 0
+        )
+    finally:
+        upgraded.close()

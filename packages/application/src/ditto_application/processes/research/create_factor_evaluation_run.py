@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from ditto_data.services.canonical_data import CanonicalDataService
@@ -52,6 +52,7 @@ class CreateFactorEvaluationRunRequest:
     universe: str = ""
     cost_bps: float = 0.0
     idempotency: MutationIdempotency | None = None
+    corrects_run_id: str | None = None
 
 
 class CreateFactorEvaluationRun:
@@ -87,6 +88,7 @@ class CreateFactorEvaluationRun:
             replayed = self._replay(request.idempotency)
             if replayed is not None:
                 return replayed
+        self._validate_correction_target(factor_id, request.corrects_run_id)
         series = self._facade.evaluate_series(
             factor_id,
             request.version,
@@ -145,6 +147,8 @@ class CreateFactorEvaluationRun:
                 ic_summary_value=ic_summary(series.ic),
                 created_at=self._clock(),
             )
+            if request.corrects_run_id is not None:
+                record = replace(record, corrects_run_id=request.corrects_run_id)
         except ValueError as exc:
             raise AppCommandError(
                 f"评价运行身份不完整: {exc}",
@@ -192,6 +196,20 @@ class CreateFactorEvaluationRun:
                     "factor_id": factor_id,
                 },
             ) from exc
+
+    def _validate_correction_target(
+        self,
+        factor_id: str,
+        corrects_run_id: str | None,
+    ) -> None:
+        if corrects_run_id is None:
+            return
+        original = self._store.get(corrects_run_id)
+        if original is None or original.provenance.factor_id != factor_id:
+            raise AppCommandError(
+                "找不到该因子的原评价运行",
+                details={"code": "EVALUATION_CORRECTION_TARGET_INVALID"},
+            )
 
     def _replay(
         self,

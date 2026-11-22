@@ -1099,7 +1099,7 @@ class BacktestRuntimeBuilder:
                     strategy_id=config.strategy_id,
                     run_id=config.run_id,
                     artifact_type=ArtifactKind.HISTORICAL_INPUTS,
-                    file_path=str(evidence_directory),
+                    file_path=str(evidence_directory.relative_to(evidence_layout.root)),
                     metadata=evidence,
                     created_at=historical.frozen_at.isoformat(),
                 )
@@ -1924,6 +1924,7 @@ class StrategyServiceFactory:
             restore_runtime_state=options.restore_runtime_state,
             frozen_inputs_release=options.frozen_inputs_release,
             validate_inputs=options.validate_inputs,
+            report_request_hash=options.report_request_hash,
         )
 
     @staticmethod

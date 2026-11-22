@@ -93,11 +93,27 @@ class UniverseReader:
 
     def get_constituent_history(self, universe_id: str) -> list[dict[str, Any]]:
         """Read all intervals for conflict checks, never PIT selection."""
-        return self._client.fetchall(
-            """SELECT * FROM universe_constituent WHERE universe_id = ?
-            ORDER BY instrument_id, effective_from""",
+        rows = self._client.fetchall(
+            """SELECT members.*, evidence.known_at, evidence.known_at_source,
+                      evidence.effective_to_known_at,
+                      evidence.effective_to_known_at_source
+            FROM universe_constituent AS members
+            LEFT JOIN universe_membership_observation AS evidence
+                USING (universe_id, instrument_id, effective_from)
+            WHERE members.universe_id = ?
+            ORDER BY members.instrument_id, members.effective_from""",
             [universe_id],
         )
+        for row in rows:
+            for key in (
+                "known_at",
+                "known_at_source",
+                "effective_to_known_at",
+                "effective_to_known_at_source",
+            ):
+                if row[key] is None:
+                    del row[key]
+        return rows
 
     def get_constituents(
         self,

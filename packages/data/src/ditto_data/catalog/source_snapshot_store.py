@@ -23,9 +23,13 @@ from ditto_data.catalog.snapshot_completion import (
     attests_empty_ticker_response,
     is_completed_checkpoint,
 )
+from ditto_data.catalog.source_health_evidence import SourceHealthFacts
 from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
-from ditto_data.ingestion.partition_state_store import checkpoint_from_row
+from ditto_data.ingestion.partition_state_store import (
+    SQLitePartitionLifecycleStore,
+    checkpoint_from_row,
+)
 from ditto_data.storage.base.sqlite_helpers import (
     partition_keys_from_json,
     partition_keys_json,
@@ -445,6 +449,8 @@ class SQLiteProviderSnapshotStore:
         canonical_asset: DataAssetRef | None = None,
         covering_date: date | None = None,
         dataset_ids: tuple[str, ...] | None = None,
+        scoped_keys: tuple[tuple[str, str], ...] | None = None,
+        trade_dates: tuple[str, ...] | None = None,
     ) -> tuple[ProviderSnapshot, ...]:
         """List snapshots filtered by identity and inclusive request date."""
         canonical_namespace = (
@@ -462,6 +468,12 @@ class SQLiteProviderSnapshotStore:
         selected = (
             orjson.dumps(dataset_ids).decode() if dataset_ids is not None else None
         )
+        keys_json = (
+            orjson.dumps(scoped_keys).decode() if scoped_keys is not None else None
+        )
+        dates_json = (
+            orjson.dumps(trade_dates).decode() if trade_dates is not None else None
+        )
         # SQLite can prune ordered ISO dates. Python still interprets historical
         # ISO variants and retains the inclusive bounds on the returned rows.
         query = """
@@ -474,6 +486,18 @@ class SQLiteProviderSnapshotStore:
             WHERE (? IS NULL OR dataset_id = ?)
               AND (? IS NULL OR dataset_id IN (SELECT value FROM json_each(?)))
               AND (? IS NULL OR source = ?)
+              AND (? IS NULL OR (dataset_id, source) IN (
+                  SELECT value ->> 0, value ->> 1 FROM json_each(?)
+              ))
+              AND (
+                  ? IS NULL
+                  OR request_start NOT GLOB '????-??-??'
+                  OR request_end NOT GLOB '????-??-??'
+                  OR EXISTS (
+                      SELECT 1 FROM json_each(?) AS dates
+                      WHERE request_start <= dates.value AND request_end >= dates.value
+                  )
+              )
               AND (
                     ? IS NULL
                     OR (
@@ -496,6 +520,10 @@ class SQLiteProviderSnapshotStore:
             selected,
             source,
             source,
+            keys_json,
+            keys_json,
+            dates_json,
+            dates_json,
             canonical_namespace,
             canonical_namespace,
             canonical_dataset_id,
@@ -530,6 +558,43 @@ class SQLiteProviderSnapshotStore:
             <= covering_date
             <= date.fromisoformat(snapshot.request_end)
         )
+
+    def read_source_health(
+        self,
+        keys: tuple[tuple[str, str], ...],
+        trade_dates: tuple[str, ...],
+        *,
+        lifecycle: SQLitePartitionLifecycleStore,
+    ) -> SourceHealthFacts:
+        """Read scoped observations, current revisions and exact receipts together."""
+        if not keys or not trade_dates:
+            return SourceHealthFacts((), (), ())
+        connection = self._client.conn
+        owns_transaction = not connection.in_transaction
+        if owns_transaction:
+            connection.execute("BEGIN")
+        try:
+            # Normalize ISO variants for snapshot coverage while preserving the
+            # lifecycle reader's historical comparisons against the requested strings.
+            normalized_days: list[str] = []
+            for day in trade_dates:
+                try:
+                    normalized_days.append(date.fromisoformat(day).isoformat())
+                except ValueError:
+                    continue
+            snapshots = self.list_snapshots(
+                scoped_keys=keys, trade_dates=tuple(normalized_days)
+            )
+            pending = lifecycle.list_incomplete(
+                scoped_keys=keys, trade_dates=trade_dates
+            )
+            completions = lifecycle.list_complete_for_snapshots(
+                tuple(item.snapshot_id for item in snapshots)
+            )
+            return SourceHealthFacts(snapshots, pending, completions)
+        finally:
+            if owns_transaction:
+                connection.rollback()
 
 
 def _snapshot_from_row(

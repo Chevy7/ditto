@@ -212,6 +212,7 @@ def test_source_coverage_evidence_uses_completed_snapshots_only() -> None:
             status="fresh",
             sla_hours=36,
             snapshot=tushare.snapshot,
+            completed_at=datetime(2026, 7, 1, 9, tzinfo=UTC),
         )
         assert tushare.snapshot is not None
         assert tushare.snapshot.row_count == 5

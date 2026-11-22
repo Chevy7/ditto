@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from hashlib import sha256
 from typing import cast
 
+import orjson
 from ditto_application.commands.backtest import (
     CostConfig,
     parse_candidate_parameters,
@@ -171,6 +173,9 @@ def run_backtest_flow(
 
     """
     flow_request = _normalize_flow_request(request, wire_params)
+    request_hash = sha256(
+        orjson.dumps(asdict(flow_request), option=orjson.OPT_SORT_KEYS)
+    ).hexdigest()
     cost_cfg = _deserialize_cost_config(flow_request.cost_config)
     fee_model = build_fee_model(cost_cfg) if cost_cfg is not None else None
     slippage_model = build_slippage_model(cost_cfg) if cost_cfg is not None else None
@@ -217,6 +222,21 @@ def run_backtest_flow(
         writer = bundle.run_writer
 
         run_svc = bundle.run_service
+        recover_report = bundle.recover_report
+        recovered = (
+            recover_report(flow_request.run_id, request_hash)
+            if recover_report
+            else None
+        )
+        if recovered is not None:
+            initial_cash, final_nav = recovered
+            return {
+                "run_id": flow_request.run_id,
+                "status": RunStatus.COMPLETED.value,
+                "total_return": compute_total_return(
+                    initial_cash=initial_cash, final_nav=final_nav
+                ),
+            }
         if flow_run.run_count > 1 and run_svc is not None:
             previous = run_svc.get_run(flow_request.run_id)
             if (
@@ -238,6 +258,7 @@ def run_backtest_flow(
                 fee_model=fee_model,
                 slippage_model=slippage_model,
                 allow_experimental_data=flow_request.allow_experimental_data,
+                report_request_hash=request_hash,
             )
 
             report = bundle.strategy_facade.run_backtest_from_catalog(

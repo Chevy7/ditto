@@ -10,6 +10,7 @@ from ditto_analysis.research.artifact_service import ResearchArtifactService
 from ditto_analysis.research.catalog_service import ResearchCatalogService
 from ditto_data.catalog import DataCatalogReader
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
+from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.data_store import DataStoreSettings
@@ -313,6 +314,7 @@ class AppMarketQueryProvider(Provider):
         snapshots: ProviderSnapshotReader,
         lifecycle: PartitionLifecycleReader,
         payloads: ProviderPayloadReader,
+        source_health_reader: SourceHealthEvidenceReader,
         market: MarketService,
         metadata: MetadataService,
     ) -> CatalogQueryFacade:
@@ -322,8 +324,8 @@ class AppMarketQueryProvider(Provider):
             data_catalog_reader=data_catalog_reader,
             snapshot_reader=snapshots,
             lifecycle_reader=lifecycle,
-            fund_share_gap=coverage.stored_gap,
-            fund_share_qualifies=coverage.qualifies,
+            source_health_reader=source_health_reader,
+            fund_share_assess=coverage.catalog_coverage,
         )
 
     @provide

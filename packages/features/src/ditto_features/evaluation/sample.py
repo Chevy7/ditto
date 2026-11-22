@@ -24,6 +24,9 @@ class FactorEvaluationSample(BaseModel):
     null_value_count: int = Field(ge=0)
     nonfinite_value_count: int = Field(ge=0)
     unaligned_count: int = Field(ge=0)
+    eligible_count: int | None = Field(default=None, ge=0)
+    missing_row_count: int | None = Field(default=None, ge=0)
+    immature_label_count: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def validate_counts(self) -> "FactorEvaluationSample":
@@ -37,6 +40,19 @@ class FactorEvaluationSample(BaseModel):
             or self.instrument_count > self.candidate_count
         ):
             raise ValueError("inconsistent factor evaluation sample counts")
+        counts = (
+            self.eligible_count,
+            self.missing_row_count,
+            self.immature_label_count,
+        )
+        if counts != (None, None, None):
+            eligible, missing, immature = counts
+            if (
+                missing is None
+                or eligible != self.candidate_count + missing
+                or immature != self.valid_value_count - self.labeled_count
+            ):
+                raise ValueError("inconsistent decision membership coverage")
         return self
 
 

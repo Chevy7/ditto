@@ -21,6 +21,7 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
+from ditto_application.artifact_evidence import ArtifactFileLayout, resolve_artifact
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution._replay_artifact_reservation import (
@@ -112,11 +113,13 @@ class ReplayProcess:
         run_model: ReplayRunConfigReader | None = None,
         *,
         verified_artifact_reader: VerifiedReplayArtifactReader | None = None,
+        evidence_layout: ArtifactFileLayout | None = None,
     ) -> None:
         self._facade = strategy_facade
         self._artifact_service = artifact_service
         self._run_model = run_model
         self._verified_artifact_reader = verified_artifact_reader
+        self._evidence_layout = evidence_layout
 
     def replay(self, original_run_id: str) -> ReplayResult:
         """Replay ``original_run_id`` without mutating its artifacts."""
@@ -140,7 +143,8 @@ class ReplayProcess:
             ArtifactKind.BACKTEST_REPORT,
         )
         if indexed_target is not None:
-            indexed_dir = Path(indexed_target.file_path)
+            resolved_target = resolve_artifact(indexed_target, self._evidence_layout)
+            indexed_dir = Path((resolved_target or indexed_target).file_path)
             same_dir = indexed_dir.resolve() == artifact_dir.resolve()
             raise AppProcessError(
                 "Replay artifact target is already indexed",
@@ -288,6 +292,7 @@ class ReplayProcess:
             run_id,
             ArtifactKind.BACKTEST_REPORT,
         )
+        record = resolve_artifact(record, self._evidence_layout)
         if record is None:
             msg = f"Artifact directory not found for run: {run_id}"
             raise FileNotFoundError(msg)

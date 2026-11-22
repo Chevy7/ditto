@@ -24,10 +24,12 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Lock
+from time import perf_counter
 from typing import Annotated, Literal, cast
 
 import orjson
 import polars as pl
+from ditto_platform.foundation import logger
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 from ditto_data.catalog.issuer_notice import (
@@ -133,6 +135,19 @@ class BoundPublication:
 
     version_id: str
     manifest: PublicationManifest
+
+
+@dataclass(frozen=True, slots=True)
+class PublicationRegistration:
+    """A fixed scope in a committed business-date release batch."""
+
+    version_id: str
+    registered_at: datetime | None
+
+    def __post_init__(self) -> None:
+        """Reject a receipt without an absolute observed timestamp."""
+        if self.registered_at is not None and self.registered_at.utcoffset() is None:
+            raise ValueError("canonical release registration timestamp must be aware")
 
 
 @dataclass(frozen=True)
@@ -278,17 +293,30 @@ class CanonicalDataService:
         """Commit all prepared pointers only after synchronous qualification."""
         if self._uncommitted.get() is not None:
             raise ValueError("canonical publication batch cannot be nested")
+        acquiring = perf_counter()
         with self.maintenance():
+            file_lock_seconds = perf_counter() - acquiring
             self._initialize_catalog()
             with closing(sqlite3.connect(self.root / "catalog.sqlite")) as connection:
                 token = self._uncommitted.set(connection)
                 try:
+                    acquiring = perf_counter()
                     with connection:
                         connection.execute("BEGIN IMMEDIATE")
+                        transaction_wait_seconds = perf_counter() - acquiring
                         yield
+                        committing = perf_counter()
+                    commit_seconds = perf_counter() - committing
                 finally:
                     self._uncommitted.reset(token)
             _sync_directory(self.root)
+            logger.info(
+                "Canonical publication batch committed",
+                event="canonical_publication_batch_committed",
+                file_lock_seconds=file_lock_seconds,
+                transaction_wait_seconds=transaction_wait_seconds,
+                commit_seconds=commit_seconds,
+            )
 
     def publish(
         self, datasets: Mapping[str, CanonicalDataset], inputs: PublicationInputs
@@ -395,6 +423,14 @@ class CanonicalDataService:
                 version_id = _digest(payload)
                 _install(
                     staging, self.root / "versions" / f"{version_id}.json", payload
+                )
+                logger.info(
+                    "Canonical publication staging complete",
+                    event="canonical_publication_staging_complete",
+                    scope_key=inputs.scope_key,
+                    staged_file_bytes=sum(
+                        path.stat().st_size for path in staging.iterdir()
+                    ),
                 )
                 registered = self._register(
                     version_id, fingerprint, inputs.scope_key, source_versions
@@ -546,6 +582,16 @@ class CanonicalDataService:
                     + "(scope_key TEXT PRIMARY KEY, "
                     + "version_id TEXT NOT NULL REFERENCES versions(id))"
                 )
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS release_registrations (
+                        business_date TEXT NOT NULL,
+                        batch_id INTEGER NOT NULL,
+                        scope_key TEXT NOT NULL,
+                        version_id TEXT NOT NULL REFERENCES versions(id),
+                        registered_at TEXT,
+                        PRIMARY KEY (business_date, batch_id, scope_key)
+                    )"""
+                )
         finally:
             connection.close()
         _sync_directory(self.root)
@@ -582,6 +628,126 @@ class CanonicalDataService:
             with connection:
                 yield connection
         _sync_directory(self.root)
+
+    def register_release(
+        self,
+        day: date,
+        versions: Mapping[str, str],
+        predecessors: Mapping[str, str],
+    ) -> dict[str, PublicationRegistration]:
+        """Record an exact qualified batch in the transaction changing its pointers."""
+        connection = self._uncommitted.get()
+        if connection is None or not versions:
+            raise ValueError("release registration requires a publication batch")
+        current = self.current_version_ids()
+        if any(current.get(scope) != version for scope, version in versions.items()):
+            raise ValueError("release registration differs from the pending pointers")
+        prior_batch, prior = self._release_registration(connection, day)
+        changed = {
+            scope
+            for scope, version in versions.items()
+            if predecessors.get(scope) != version
+        }
+        if (
+            not changed
+            and {scope: entry.version_id for scope, entry in prior.items()} == versions
+        ):
+            return prior
+
+        registered_at = datetime.now(UTC)
+        registrations: dict[str, PublicationRegistration] = {}
+        for scope, version in versions.items():
+            previous = prior.get(scope)
+            when = (
+                registered_at
+                if scope in changed
+                else previous.registered_at
+                if previous and previous.version_id == version
+                else None
+            )
+            registrations[scope] = PublicationRegistration(version, when)
+        connection.executemany(
+            """INSERT INTO release_registrations
+               (business_date, batch_id, scope_key, version_id, registered_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (
+                (
+                    day.isoformat(),
+                    prior_batch + 1,
+                    scope,
+                    registration.version_id,
+                    registration.registered_at.isoformat()
+                    if registration.registered_at
+                    else None,
+                )
+                for scope, registration in registrations.items()
+            ),
+        )
+        return registrations
+
+    @staticmethod
+    def _has_release_registrations(connection: sqlite3.Connection) -> bool:
+        return (
+            connection.execute(
+                """SELECT 1 FROM sqlite_schema
+                   WHERE type='table' AND name='release_registrations'"""
+            ).fetchone()
+            is not None
+        )
+
+    @staticmethod
+    def _release_registration(
+        connection: sqlite3.Connection,
+        day: date,
+    ) -> tuple[int, dict[str, PublicationRegistration]]:
+        target = day.isoformat()
+        rows = cast(
+            list[tuple[int, str, str, str | None]],
+            connection.execute(
+                """SELECT batch_id, scope_key, version_id, registered_at
+                   FROM release_registrations
+                   WHERE business_date = ? AND batch_id = (
+                       SELECT max(batch_id) FROM release_registrations
+                       WHERE business_date = ?
+                   )""",
+                (target, target),
+            ).fetchall(),
+        )
+        return (
+            rows[0][0] if rows else 0,
+            {
+                scope: PublicationRegistration(
+                    version, datetime.fromisoformat(at) if at else None
+                )
+                for _, scope, version, at in rows
+            },
+        )
+
+    def release_registrations(self, day: date) -> dict[str, PublicationRegistration]:
+        """Reopen the latest exact batch for a day with original time evidence."""
+        if not (self.root / "catalog.sqlite").is_file():
+            return {}
+        with self._reader() as connection:
+            if not self._has_release_registrations(connection):
+                return {}
+            return self._release_registration(connection, day)[1]
+
+    def registered_release_days(self, through: date) -> tuple[date, ...]:
+        """Find registered targets even when a workflow receipt was never written."""
+        if not (self.root / "catalog.sqlite").is_file():
+            return ()
+        with self._reader() as connection:
+            if not self._has_release_registrations(connection):
+                return ()
+            rows = cast(
+                list[tuple[str]],
+                connection.execute(
+                    """SELECT DISTINCT business_date FROM release_registrations
+                       WHERE business_date <= ? ORDER BY business_date""",
+                    (through.isoformat(),),
+                ).fetchall(),
+            )
+            return tuple(date.fromisoformat(day) for (day,) in rows)
 
     def assert_usable(self, version_id: str, *other_versions: str) -> None:
         """Qualify related results together against a single SQLite read snapshot."""
@@ -804,6 +970,17 @@ class CanonicalDataService:
             registered = {
                 row[0] for row in connection.execute("SELECT id FROM versions")
             }
+            releases = (
+                cast(
+                    list[tuple[str, str, str, str | None]],
+                    connection.execute(
+                        """SELECT business_date, scope_key, version_id, registered_at
+                           FROM release_registrations"""
+                    ).fetchall(),
+                )
+                if self._has_release_registrations(connection)
+                else []
+            )
         current = dict(rows)
         if set(current.values()) - registered:
             raise ValueError("canonical current version is not registered")
@@ -817,6 +994,18 @@ class CanonicalDataService:
             for scope, identity in current.items()
         ):
             raise ValueError("canonical current scope mismatch")
+        for day, scope, identity, registered_at in releases:
+            manifest = manifests.get(identity)
+            if (
+                manifest is None
+                or manifest.inputs.scope_key != scope
+                or manifest.inputs.context.get("end") != day
+                or (
+                    registered_at is not None
+                    and datetime.fromisoformat(registered_at).utcoffset() is None
+                )
+            ):
+                raise ValueError("canonical release registration identity mismatch")
         notices = self._verify_registered_files(
             manifests, set(current.values()) if evidence_root is not None else set()
         )

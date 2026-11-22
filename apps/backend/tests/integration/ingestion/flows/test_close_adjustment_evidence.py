@@ -1,5 +1,7 @@
 """Drive the actual close task, retained artifacts and readiness API projection."""
 
+import multiprocessing
+import os
 from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
@@ -61,6 +63,7 @@ from ditto_data.sources.fuyao.client import date_to_ms
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from time_machine import travel
 from typer.testing import CliRunner
 
 _DAY = date(2026, 11, 19)
@@ -242,6 +245,7 @@ def _wire_close(
     container = Mock()
     container.get.side_effect = {
         Path: tmp_path,
+        CanonicalDataService: CanonicalDataService(tmp_path / "canonical"),
         AdjustmentReconciler: AdjustmentReconciler(reader, engine, metadata),
     }.__getitem__
     monkeypatch.setattr(
@@ -599,6 +603,57 @@ def _assert_legacy_publication(report, store, publication):
     }
 
 
+def _publish_fixture_scope(canonical, scope_key, asset, iid):
+    past = _DAY.replace(year=2025)
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [iid, iid],
+            "trade_date": [past, _DAY],
+            "source_snapshot_id": ["fixture", "fixture"],
+            "knowledge_date": [past, _DAY],
+        },
+    )
+    scope = PublishedHistoryScope(
+        asset_class=asset,
+        source="tushare",
+        start=_DAY,
+        end=_DAY,
+        execution_start=_DAY,
+        ticker_ids={},
+        benchmark_ids={"000300.SH": 3},
+        members=(),
+        sample_pool={},
+        roster=[],
+        membership_intervals=[],
+        sources=[],
+        status_coverage={},
+        cash_dividends=(),
+        share_conversions=(),
+    )
+    return canonical.publish(
+        {
+            name: CanonicalDataset(frame, "trade_date", ("instrument_id", "trade_date"))
+            for name in (
+                "calendar",
+                f"{asset}_daily",
+                f"{asset}_execution",
+                "fund_adj" if asset == "etf" else "adj_factor",
+            )
+        },
+        PublicationInputs(
+            source_observations=("fixture",),
+            source_cutoff=_NOW,
+            mapping_hash="a" * 64,
+            rules_hash="b" * 64,
+            code_hash="c" * 64,
+            environment_hash="d" * 64,
+            limitations=(),
+            scope_key=scope_key,
+            context=scope.model_dump(mode="json"),
+        ),
+    )
+
+
 @pytest.fixture
 def close_publications(tmp_path, monkeypatch):
     """Two different fixed versions for the same isolated business day."""
@@ -619,61 +674,9 @@ def close_publications(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(close_session, "_notify", Mock())
 
-    def publish(scope_key, asset, iid):
-        past = _DAY.replace(year=2025)
-        frame = pl.DataFrame(
-            {
-                "instrument_id": [iid, iid],
-                "trade_date": [past, _DAY],
-                "source_snapshot_id": ["fixture", "fixture"],
-                "knowledge_date": [past, _DAY],
-            },
-        )
-        scope = PublishedHistoryScope(
-            asset_class=asset,
-            source="tushare",
-            start=_DAY,
-            end=_DAY,
-            execution_start=_DAY,
-            ticker_ids={},
-            benchmark_ids={},
-            members=(),
-            sample_pool={},
-            roster=[],
-            membership_intervals=[],
-            sources=[],
-            status_coverage={},
-            cash_dividends=(),
-            share_conversions=(),
-        )
-        return canonical.publish(
-            {
-                name: CanonicalDataset(
-                    frame, "trade_date", ("instrument_id", "trade_date")
-                )
-                for name in (
-                    "calendar",
-                    f"{asset}_daily",
-                    f"{asset}_execution",
-                    "fund_adj" if asset == "etf" else "adj_factor",
-                )
-            },
-            PublicationInputs(
-                source_observations=("fixture",),
-                source_cutoff=_NOW,
-                mapping_hash="a" * 64,
-                rules_hash="b" * 64,
-                code_hash="c" * 64,
-                environment_hash="d" * 64,
-                limitations=(),
-                scope_key=scope_key,
-                context=scope.model_dump(mode="json"),
-            ),
-        )
-
     with canonical.publication_batch():
-        stock = publish(FULL_A_SHARE_HISTORY, "stock", 1)
-        etf = publish(CLOSE_ETF_HISTORY, "etf", 2)
+        stock = _publish_fixture_scope(canonical, FULL_A_SHARE_HISTORY, "stock", 1)
+        etf = _publish_fixture_scope(canonical, CLOSE_ETF_HISTORY, "etf", 2)
     return canonical, stock, etf
 
 
@@ -906,3 +909,122 @@ def test_close_deadline_uses_first_qualifying_witness(
     assert latest.verified_at == checked
     earliest = proofs.read_first(etf, CLOSE_ETF_HISTORY)
     assert earliest.verified_at == (committed if timely else checked)
+
+
+def _exit_after_close_commit(root: Path) -> None:
+    with travel(_NOW, tick=False):
+        canonical = CanonicalDataService(root)
+        publish_stock = Mock(
+            side_effect=lambda *_, **__: _publish_fixture_scope(
+                canonical, FULL_A_SHARE_HISTORY, "stock", 1
+            )
+        )
+        publish_etf = Mock(
+            side_effect=lambda *_: _publish_fixture_scope(
+                canonical, CLOSE_ETF_HISTORY, "etf", 2
+            )
+        )
+        publisher = PublishCloseHistory(
+            canonical, Mock(run=publish_stock), Mock(run=publish_etf), Mock(), Mock()
+        )
+        publisher.run(_DAY.isoformat(), Mock(), on_publish=lambda _: os._exit(73))
+
+
+@pytest.fixture
+def crashed_close_catalog(tmp_path):
+    root = tmp_path / "canonical"
+    worker = multiprocessing.get_context("spawn").Process(
+        target=_exit_after_close_commit, args=(root,)
+    )
+    worker.start()
+    worker.join(timeout=30)
+    if worker.is_alive():
+        worker.terminate()
+        worker.join()
+    assert worker.exitcode == 73
+
+    return CanonicalDataService(root)
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_close_restores_committed_pair_after_worker_exits(
+    tmp_path, monkeypatch, time_machine, crashed_close_catalog
+):
+    restarted = crashed_close_catalog
+    assert restarted.registered_release_days(_DAY - timedelta(days=1)) == ()
+    assert restarted.registered_release_days(_DAY) == (_DAY,)
+    registrations = restarted.release_registrations(_DAY)
+    stock = restarted.bind(scope_key=FULL_A_SHARE_HISTORY).version_id
+    etf = restarted.bind(scope_key=CLOSE_ETF_HISTORY).version_id
+    store = CloseSessionEvidence(tmp_path / "receipts")
+    assert store.read(_DAY) is None
+    container = Mock()
+    container.get.return_value = restarted
+    monkeypatch.setattr(close_session, "make_app_container", lambda: container)
+    monkeypatch.setattr(close_session, "close_operations_root", lambda _: store.root)
+    monkeypatch.setattr(
+        close_session, "read_close_margin", lambda *_: {"status": "calendar_missing"}
+    )
+    deadline = _NOW + timedelta(minutes=35)
+    observed = deadline + timedelta(seconds=1)
+    time_machine.move_to(observed, tick=False)
+    verifier = Mock()
+    verifier.verify.return_value = EodReadinessReport(_DAY, "open", observed, (), ())
+    monkeypatch.setattr(
+        close_session, "build_eod_readiness_verifier", lambda _: verifier
+    )
+    publish = Mock(side_effect=AssertionError("recovery must use the committed pair"))
+    monkeypatch.setattr(close_session, "publish_close_history", publish)
+    monkeypatch.setattr(close_session, "_notify", Mock())
+    monkeypatch.setattr(
+        close_session,
+        "_finish_factors",
+        lambda receipt: receipt.model_copy(update={"factor_status": "not_configured"}),
+    )
+
+    context = _assert_registration_only_view(store, verifier, restarted)
+
+    recovered = close_session.run_close_session(_DAY)
+    assert recovered.status == "published"
+    assert (recovered.data_version_id, recovered.etf_data_version_id) == (stock, etf)
+    assert recovered.published_at == recovered.etf_published_at == _NOW
+    proofs = canonical_recovery.CloseReleaseVerifications(restarted, store.root)
+    assert proofs.read_first(stock, FULL_A_SHARE_HISTORY).verified_at == observed
+    assert proofs.read_first(etf, CLOSE_ETF_HISTORY).verified_at == observed
+    close_session.run_close_session(_DAY, scheduled_cutoff=deadline)
+    (recorded_cutoff,) = store.read_cutoffs(_DAY)
+    assert recorded_cutoff.status == "published_after_deadline"
+
+    time_machine.move_to(observed + timedelta(hours=1), tick=False)
+    assert close_session.run_close_session(_DAY) == recovered
+    assert store.read_cutoffs(_DAY) == [recorded_cutoff]
+    assert proofs.read_first(stock, FULL_A_SHARE_HISTORY).verified_at == observed
+    assert proofs.read_first(etf, CLOSE_ETF_HISTORY).verified_at == observed
+    assert restarted.release_registrations(_DAY) == registrations
+    view = close_session.read_close_session(_DAY, receipts=context)
+    assert view.last_available_release is not None
+    assert view.last_available_release.published_at == _NOW
+    assert view.last_available_etf_release is not None
+    assert view.last_available_etf_release.published_at == _NOW
+    publish.assert_not_called()
+
+
+def _assert_registration_only_view(store, verifier, restarted):
+    context = Mock()
+    context.root = store.root
+    context.verifier = verifier
+    context.verifications = canonical_recovery.CloseReleaseVerifications(
+        restarted, store.root
+    )
+    context.margin.return_value = {"status": "missing"}
+    unverified = close_session.read_close_session(_DAY, receipts=context)
+    assert unverified.publication is not None
+    assert unverified.publication.published_at == _NOW
+    assert unverified.publication.invalidated_at is None
+    assert unverified.scope_verified_at == {}
+    assert unverified.last_available_release is None
+    assert unverified.last_available_etf_release is None
+    assert store.read(_DAY) is None
+
+    return context

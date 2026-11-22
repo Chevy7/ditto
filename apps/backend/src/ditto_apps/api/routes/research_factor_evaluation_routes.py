@@ -79,6 +79,7 @@ def _to_summary_dto(
         universe=view.universe,
         cost_bps=view.cost_bps,
         label_definition=view.label_definition,
+        corrects_run_id=view.corrects_run_id,
         n_dates=view.n_dates,
         created_at=view.created_at,
         unavailable_reason=view.unavailable_reason,
@@ -165,7 +166,12 @@ async def create_factor_evaluation_run(
             raw_key=idempotency_key,
             request_payload={
                 "factor_id": factor_id,
-                **body.model_dump(mode="json"),
+                **body.model_dump(
+                    mode="json",
+                    exclude={"corrects_run_id"}
+                    if body.corrects_run_id is None
+                    else None,
+                ),
             },
         )
     except AppCommandError as exc:
@@ -188,6 +194,7 @@ async def create_factor_evaluation_run(
                 universe=body.universe or "",
                 cost_bps=body.cost_bps,
                 idempotency=idempotency,
+                corrects_run_id=body.corrects_run_id,
             ),
         )
     except AppCommandError as exc:

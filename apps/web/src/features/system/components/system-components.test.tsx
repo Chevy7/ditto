@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HttpResponse, http } from "msw";
+import { delay, HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { aiHandlers } from "@/mocks/handlers/ai";
@@ -69,6 +69,55 @@ describe("System route page contract handoffs", () => {
 		await expect(screen.findByText("Catalog API 不可用")).resolves.toBeInTheDocument();
 		await expect(screen.findByRole("alert")).resolves.toHaveTextContent("catalog unavailable");
 		expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+	});
+
+	it("distinguishes loading, dated evidence, failure, and measured zero counts", async () => {
+		const firstDay = "2026-08-30";
+		const failedDay = "2026-08-31";
+		let release: () => void = () => undefined;
+		const responsePending = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		server.use(
+			http.get("/api/v1/ingestion/catalog/source-health/summary", async ({ request }) => {
+				const scope = new URL(request.url).searchParams;
+				const day = scope.get("trade_dates") ?? "";
+				await responsePending;
+				if (day === failedDay) {
+					await delay(20);
+					return HttpResponse.json({ detail: "source health timed out" }, { status: 504 });
+				}
+				return HttpResponse.json({
+					data: {
+						dataset_ids: scope.getAll("dataset_ids"),
+						trade_dates: [day],
+						attention_required: [],
+						failover_count: 0,
+						no_fallback_source_count: 0,
+						reports: [],
+						selected_source_counts: [],
+						status_counts: [],
+						total_reports: 2,
+					},
+				});
+			}),
+		);
+		render(<SystemPage />, { wrapper: createWrapper() });
+		const date = screen.getByLabelText("交易日");
+		fireEvent.change(date, { target: { value: firstDay } });
+		await screen.findByText("来源健康加载中");
+		release();
+		const attention = (await screen.findByText("需要关注")).parentElement;
+		expect(attention).not.toBeNull();
+		await expect(within(attention as HTMLElement).findByText("0")).resolves.toBeInTheDocument();
+		fireEvent.change(date, { target: { value: failedDay } });
+		await expect(screen.findByText("上次证据 ·")).resolves.toBeInTheDocument();
+		expect(screen.getByText(firstDay, { selector: "time" })).toBeInTheDocument();
+		await expect(screen.findByRole("alert")).resolves.toHaveTextContent("source health timed out");
+		expect(screen.queryByText("healthy")).not.toBeInTheDocument();
+		expect(within(attention as HTMLElement).queryByText("0")).not.toBeInTheDocument();
+		fireEvent.change(date, { target: { value: "" } });
+		await expect(screen.findByText("尚无来源健康查询范围")).resolves.toBeInTheDocument();
 	});
 
 	it("renders System Settings from server-reported runtime capabilities", async () => {

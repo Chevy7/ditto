@@ -621,6 +621,7 @@ class TestAppProviderStructure:
             artifact_service=strategy_artifacts,
             run_model=MagicMock(),
             verified_artifact_reader=verified_reader,
+            evidence_layout=MagicMock(),
         )
 
         assert isinstance(verified_reader, IndexedResearchReplayArtifactReader)
@@ -748,6 +749,7 @@ class TestAppProviderStructure:
             snapshots=snapshots,
             lifecycle=lifecycle,
             payloads=MagicMock(),
+            source_health_reader=MagicMock(),
             market=MagicMock(),
             metadata=MagicMock(),
         )

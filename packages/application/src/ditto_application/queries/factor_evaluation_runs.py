@@ -53,6 +53,7 @@ class FactorEvaluationRunSummaryView:
     created_at: datetime
     sample: FactorEvaluationSample | None = None
     unavailable_reason: str | None = None
+    corrects_run_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +143,7 @@ def to_factor_evaluation_run_summary(
         created_at=record.created_at,
         sample=record.sample if unavailable_reason is None else None,
         unavailable_reason=unavailable_reason,
+        corrects_run_id=record.corrects_run_id,
     )
 
 

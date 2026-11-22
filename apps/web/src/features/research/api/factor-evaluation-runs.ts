@@ -17,6 +17,9 @@ export type FactorEvaluationSample = {
 	readonly nullValueCount: number;
 	readonly nonfiniteValueCount: number;
 	readonly unalignedCount: number;
+	readonly eligibleCount?: number | null;
+	readonly missingRowCount?: number | null;
+	readonly immatureLabelCount?: number | null;
 };
 
 type EvaluationValues = ReadonlyArray<number | null>;
@@ -85,6 +88,7 @@ export type FactorEvaluationRunSummary = {
 	readonly universe: string;
 	readonly costBps: number;
 	readonly labelDefinition: string;
+	readonly correctsRunId?: string | null;
 	readonly nDates: number;
 	readonly createdAt: string;
 	readonly sample?: FactorEvaluationSample | null;
@@ -93,6 +97,7 @@ export type FactorEvaluationRunSummary = {
 
 export type FactorEvaluationRunCreateRequest = {
 	readonly version?: number;
+	readonly correctsRunId?: string;
 	readonly startDate?: string;
 	readonly endDate?: string;
 	readonly holdingPeriod?: number;
@@ -152,6 +157,9 @@ function toSample(value: RunSummaryDTO): FactorEvaluationSample | null {
 		nullValueCount: sample.null_value_count,
 		nonfiniteValueCount: sample.nonfinite_value_count,
 		unalignedCount: sample.unaligned_count,
+		eligibleCount: sample.eligible_count ?? null,
+		missingRowCount: sample.missing_row_count ?? null,
+		immatureLabelCount: sample.immature_label_count ?? null,
 	};
 }
 
@@ -173,6 +181,7 @@ function toSummary(value: RunSummaryDTO): FactorEvaluationRunSummary {
 		universe: value.universe,
 		costBps: value.cost_bps,
 		labelDefinition: value.label_definition,
+		correctsRunId: value.corrects_run_id ?? null,
 		nDates: value.n_dates,
 		createdAt: value.created_at,
 		sample: toSample(value),
@@ -191,6 +200,7 @@ export async function createFactorEvaluationRun(
 ): Promise<FactorEvaluationRunSummary> {
 	const body: CreateRunBody = {
 		...(request.version !== undefined ? { version: request.version } : {}),
+		...(request.correctsRunId ? { corrects_run_id: request.correctsRunId } : {}),
 		...(request.startDate !== undefined ? { start_date: request.startDate } : {}),
 		...(request.endDate !== undefined ? { end_date: request.endDate } : {}),
 		holding_period: request.holdingPeriod ?? 5,

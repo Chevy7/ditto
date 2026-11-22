@@ -63,7 +63,12 @@ def freeze_membership_intervals(
                     "effective_to": interval.get("effective_to"),
                     **{
                         key: interval[key]
-                        for key in ("known_at", "effective_to_known_at")
+                        for key in (
+                            "known_at",
+                            "known_at_source",
+                            "effective_to_known_at",
+                            "effective_to_known_at_source",
+                        )
                         if key in interval
                     },
                 }
@@ -84,11 +89,12 @@ def _membership_history(
     if detail and detail.get("universe_type") in ("index", "sector"):
         for interval in intervals:
             observed = interval.get("created_at")
-            if observed is not None:
+            if interval.get("known_at") is None and observed is not None:
                 timestamp = datetime.fromisoformat(str(observed))
                 if timestamp.tzinfo is None:
                     timestamp = timestamp.replace(tzinfo=UTC)
-                interval.setdefault("known_at", timestamp.isoformat())
+                interval["known_at"] = timestamp.isoformat()
+                interval["known_at_source"] = "local:legacy_constituent_created_at"
     return intervals
 
 
@@ -177,7 +183,14 @@ def _validated_roster(rows: list[dict[str, object]]) -> list[dict[str, object]]:
                 "asset_class",
             )
         )
-        if first >= last or (iid in identities and identities[iid] != identity):
+        empty_without_evidence = first == last and (
+            row.get("known_at") is None or row.get("effective_to_known_at") is None
+        )
+        if (
+            first > last
+            or empty_without_evidence
+            or (iid in identities and identities[iid] != identity)
+        ):
             raise AppBuilderError(f"conflicting frozen membership identity: {iid}")
         identities[iid] = identity
         intervals.setdefault(iid, []).append((first, last))

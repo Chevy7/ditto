@@ -712,6 +712,7 @@ def test_publication_batch_qualifies_new_ids_before_either_pointer_is_public(
     service = CanonicalDataService(tmp_path)
     observer = CanonicalDataService(tmp_path)
     scopes = ("stock_scope", "etf_scope")
+    day = date(2026, 11, 19)
     inputs = {
         scope: _inputs().model_copy(update={"scope_key": scope}) for scope in scopes
     }
@@ -731,12 +732,17 @@ def test_publication_batch_qualifies_new_ids_before_either_pointer_is_public(
                 assert observer.bind(scope_key=scope).version_id == previous[scope]
                 with pytest.raises(ValueError, match="not completed"):
                     observer.bind(version_id)
+            registration = service.register_release(day, candidate, previous)
+            assert {
+                scope: entry.version_id for scope, entry in registration.items()
+            } == candidate
+            assert observer.release_registrations(day) == {}
             if fail:
-                raise ValueError("strategy preflight rejected the batch")
+                raise ValueError("batch interrupted before commit")
             return candidate
 
     if fail:
-        with pytest.raises(ValueError, match="preflight rejected"):
+        with pytest.raises(ValueError, match="batch interrupted"):
             prepare_and_verify()
         expected = previous
     else:
@@ -744,3 +750,7 @@ def test_publication_batch_qualifies_new_ids_before_either_pointer_is_public(
     assert {
         scope: observer.bind(scope_key=scope).version_id for scope in scopes
     } == expected
+    assert {
+        scope: entry.version_id
+        for scope, entry in observer.release_registrations(day).items()
+    } == ({} if fail else expected)

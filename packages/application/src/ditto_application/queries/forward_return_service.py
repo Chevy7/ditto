@@ -28,6 +28,7 @@ from ditto_application.published_membership import (
     active_member_keys,
     assert_aligned_membership,
     decision_close,
+    member_at,
     membership_timeline,
 )
 
@@ -100,30 +101,63 @@ class ForwardReturnService:
         ).filter(
             pl.col("decision_time") <= self._publication.manifest.inputs.source_cutoff
         )
-        ready = (
-            frame.group_by("trade_date")
-            .agg(
-                pl.col("availability_time")
-                .max()
-                .dt.convert_time_zone("UTC")
-                .alias("ready")
-            )
-            .with_columns(
-                pl.max_horizontal(
-                    "ready", decision_close() - pl.duration(hours=15)
-                ).alias("ready")
-            )
-        )
-        mapping = (
-            ready.sort("ready")
+        pending = (
+            frame.select("trade_date")
+            .unique()
+            .sort("trade_date")
             .join_asof(
-                sessions.sort("decision_time"),
-                left_on="ready",
-                right_on="decision_time",
+                sessions.sort("decision_date"),
+                left_on="trade_date",
+                right_on="decision_date",
                 strategy="forward",
-                allow_exact_matches=False,
             )
             .drop_nulls("decision_date")
+        )
+        rows = frame.select(
+            "trade_date",
+            "instrument_id",
+            pl.col("availability_time")
+            .dt.convert_time_zone("UTC")
+            .dt.cast_time_unit("us"),
+        ).join(self._membership, on="instrument_id")
+        accepted: list[pl.DataFrame] = []
+        ordered_sessions = sessions.sort("decision_time")
+        while not pending.is_empty():
+            eligible = rows.join(
+                pending.select("trade_date", "decision_time"), on="trade_date"
+            ).filter(member_at(pl.col("decision_time")))
+            blockers = (
+                eligible.filter(pl.col("availability_time") >= pl.col("decision_time"))
+                .group_by("trade_date")
+                .agg(
+                    pl.min_horizontal(
+                        pl.col("availability_time") + pl.duration(microseconds=1),
+                        "membership_exit",
+                    )
+                    .max()
+                    .alias("ready")
+                )
+            )
+            accepted.append(
+                pending.join(
+                    eligible.select("trade_date"), on="trade_date", how="semi"
+                ).join(blockers, on="trade_date", how="anti")
+            )
+            # Every current blocker must either be usable or have left. Recheck
+            # the destination, where new arrivals can impose a later cutoff.
+            pending = (
+                blockers.sort("ready")
+                .join_asof(
+                    ordered_sessions,
+                    left_on="ready",
+                    right_on="decision_time",
+                    strategy="forward",
+                )
+                .drop_nulls("decision_date")
+                .select("trade_date", "decision_date", "decision_time")
+            )
+        mapping = (
+            (pl.concat(accepted) if accepted else pending)
             .filter(
                 pl.col("trade_date") == pl.col("trade_date").max().over("decision_date")
             )
@@ -131,12 +165,15 @@ class ForwardReturnService:
             .filter(pl.col("trade_date") == pl.col("trade_date").cum_max())
         )
         if self._cross_section:
-            assert_aligned_membership(
-                self._membership,
-                mapping.filter(
-                    pl.col("decision_date").is_between(*self._decision_window)
-                ),
+            requested = mapping.filter(
+                pl.col("decision_date").is_between(*self._decision_window)
             )
+            assert_aligned_membership(self._membership, requested)
+            if requested.filter(pl.col("decision_date") != pl.col("trade_date")).height:
+                raise AppQueryError(
+                    "cross-sectional factor needs recomputation at decision time",
+                    details={"reason": "MEMBERSHIP_EVIDENCE_MISSING"},
+                )
         return (
             frame.join(mapping.select("trade_date", "decision_date"), on="trade_date")
             .rename({"trade_date": "effective_date", "decision_date": "trade_date"})
@@ -200,16 +237,21 @@ class ForwardReturnService:
         labeled = candidates.filter(
             pl.col("finite") & pl.col("exit_date").is_not_null()
         )
+        original = self._factor_frame.select(
+            pl.col("trade_date").cast(pl.Date),
+            pl.col("instrument_id").cast(pl.Int64),
+        ).filter(pl.col("trade_date").is_between(first, last))
         unaligned = (
-            self._factor_frame.with_columns(pl.col("trade_date").cast(pl.Date))
-            .filter(pl.col("trade_date").is_between(first, last))
-            .join(
-                self._aligned_dates,
-                on="trade_date",
-                how="anti",
-            )
+            active_member_keys(self._membership, original)
+            .join(self._aligned_dates, on="trade_date", how="anti")
             .height
         )
+        eligible = active_member_keys(
+            self._membership,
+            sessions=self.candidate_frame.select("trade_date").filter(
+                pl.col("trade_date").is_between(first, last)
+            ),
+        ).height
         inputs = self._publication.manifest.inputs
         return FactorEvaluationSample(
             asset_class=self.asset_class,
@@ -225,6 +267,9 @@ class ForwardReturnService:
             null_value_count=missing,
             nonfinite_value_count=candidates.height - finite - missing,
             unaligned_count=unaligned,
+            eligible_count=eligible,
+            missing_row_count=eligible - candidates.height,
+            immature_label_count=finite - labeled.height,
         ), tuple(sorted(tickers.get(iid, str(iid)) for iid in ids))
 
     def compute(

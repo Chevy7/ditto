@@ -325,6 +325,7 @@ class BacktestServiceOptions:
     risk_runtime: BacktestRiskRuntime | None = None
     frozen_inputs_release: Callable[[], None] | None = None
     validate_inputs: Callable[[], None] | None = None
+    report_request_hash: str = ""
 
 
 def _assert_resume_hash(*, label: str, expected: str, actual: str) -> None:
@@ -755,20 +756,33 @@ class BacktestService:
         engine_result: EngineResult,
     ) -> None:
         """持久化审计/产物 + 更新运行状态。"""
-        self._persist_artifact(run_id, report, manifest=engine_result.manifest)
+        valuation_failure = next(
+            (
+                failure
+                for failure in engine_result.failure_artifacts
+                if failure.failure_code == "held_valuation_missing"
+            ),
+            None,
+        )
+        # A recoverable installation is the last filesystem step. Its
+        # presence proves audit and lineage were already written.
         self._persist_audit(run_id, report)
         self._record_lineage(run_id, manifest=engine_result.manifest)
+        self._persist_artifact(
+            run_id,
+            report,
+            manifest=engine_result.manifest,
+            can_complete=not engine_result.cancelled and valuation_failure is None,
+        )
 
-        for failure in engine_result.failure_artifacts:
-            if failure.failure_code == "held_valuation_missing":
-                # The report and checkpoint already contain the last reliable account.
-                raise AppProcessError(
-                    failure.message,
-                    details={
-                        "reason": failure.failure_code,
-                        "trade_date": failure.trade_date,
-                    },
-                )
+        if valuation_failure is not None:
+            raise AppProcessError(
+                valuation_failure.message,
+                details={
+                    "reason": valuation_failure.failure_code,
+                    "trade_date": valuation_failure.trade_date,
+                },
+            )
 
         run_svc = self._options.run_service
         if run_svc is not None:
@@ -828,16 +842,28 @@ class BacktestService:
         run_id: str,
         report: BacktestReport,
         manifest: RunManifest | None = None,
+        *,
+        can_complete: bool,
     ) -> None:
         """持久化回测报告到磁盘 + StrategyArtifactService。"""
         if self._options.artifact_service is None:
             return
+        request_hash = self._options.report_request_hash
+        runs = self._options.run_service
+        run = runs.get_run(run_id) if request_hash and runs else None
+        if request_hash and run is None:
+            raise AppProcessError("backtest report has no durable run identity")
         persist_artifact(
             ArtifactPersistContext(
                 run_id=run_id,
                 report=report,
                 manifest=manifest,
                 resume_provenance=resume_provenance(self._config),
+                request_hash=request_hash,
+                run_config_hash=sha256(run.config_json.encode()).hexdigest()
+                if run
+                else "",
+                can_complete=can_complete,
                 fee_statement=build_fee_statement(
                     report,
                     self._options.rule_provider,

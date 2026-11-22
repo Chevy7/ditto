@@ -54,6 +54,7 @@ FACTOR_ID = "fx-momentum-20"
 EMPTY_FACTOR_ID = "fx-empty-window"
 WARMUP_FACTOR_ID = "fx-rolling-window"
 CONSTANT_FACTOR_ID = "fx-constant-cross-section"
+MISSING_ROW_FACTOR_ID = "fx-missing-row"
 START_DATE = "2026-01-05"
 END_DATE = "2026-02-13"
 N_INSTRUMENTS = 6
@@ -181,6 +182,24 @@ def evaluation_runtime(
         version_id,
         factor_id=WARMUP_FACTOR_ID,
         expression="ts_mean(etf.close, 2)",
+        start=START_DATE,
+        end=END_DATE,
+    )
+
+    sparse_bars = bars.filter(
+        (pl.col("instrument_id") != INSTRUMENT_IDS[-1])
+        | (pl.col("trade_date") != _TRADING_DAYS[0])
+    )
+    sparse_version = publish_market_inputs(
+        canonical, {"etf_daily": sparse_bars, "calendar": calendar}, asset_class="etf"
+    )
+    materialize_factor(
+        client,
+        root,
+        canonical,
+        sparse_version,
+        factor_id=MISSING_ROW_FACTOR_ID,
+        expression="etf.close",
         start=START_DATE,
         end=END_DATE,
     )
@@ -321,8 +340,13 @@ def test_http_withdrawal_isolates_one_run_and_refuses_its_detail_and_replay(
     old = created.json()["data"]
     old_version = old["input_identity"]["data_version_id"]
     new_version = republish()
-    created = web.post(path, json=_body(), headers={"Idempotency-Key": "key-corrected"})
+    created = web.post(
+        path,
+        json=_body(corrects_run_id=old["run_id"]),
+        headers={"Idempotency-Key": "key-corrected"},
+    )
     assert created.status_code == 201, created.text
+    assert created.json()["data"]["corrects_run_id"] == old["run_id"]
     current = created.json()["data"]
     assert current["input_identity"]["data_version_id"] == new_version != old_version
 
@@ -494,3 +518,31 @@ def test_saved_constant_cross_section_records_unavailable_ic_and_group_counts(
         6,
     ]
     assert sum(group["sample_counts"] == [0, 0] for group in groups) == 4
+
+
+def test_http_reports_missing_member_row_at_the_saved_decision(web: TestClient) -> None:
+    decision = _TRADING_DAYS[1].isoformat()
+    path = f"/api/v1/research/factors/{MISSING_ROW_FACTOR_ID}/evaluation-runs"
+    response = web.post(
+        path,
+        json=_body(start_date=decision, end_date=decision, holding_period=1),
+        headers={"Idempotency-Key": "missing-member-row"},
+    )
+    assert response.status_code == 201, response.text
+    saved = response.json()["data"]
+    assert saved["label_definition"].endswith(".v5")
+    assert saved["sample"]["candidate_count"] == 5
+    assert saved["sample"]["eligible_count"] == 6
+    assert saved["sample"]["missing_row_count"] == 1
+    reopened = web.get(f"{path}/{saved['run_id']}")
+    assert reopened.status_code == 200, reopened.text
+    detail = reopened.json()["data"]
+    assert detail["sample"] == saved["sample"]
+    assert detail["series"]["dates"] == [decision]
+    assert (
+        sum(
+            group["sample_counts"][0]
+            for group in detail["series"]["gross_forward_returns"]["quantiles"]
+        )
+        == 5
+    )

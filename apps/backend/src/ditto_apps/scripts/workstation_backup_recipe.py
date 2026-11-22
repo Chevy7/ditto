@@ -24,12 +24,18 @@ import re
 import sqlite3
 import sys
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import date
 from hashlib import file_digest
 from pathlib import Path
 from typing import Any
 
 import orjson
+from ditto_application.artifact_evidence import (
+    ArtifactFileLayout,
+    restored_state_roots,
+    verify_backtest_report_files,
+)
 from ditto_application.processes.ingestion.advance_history import CLOSE_ETF_HISTORY
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
@@ -386,6 +392,10 @@ def _backup_stopped_state(
         manifest = {
             "schema": _BACKUP_SCHEMA,
             "data_root": str(data_root),
+            "prior_state_roots": [
+                str(path)
+                for path in restored_state_roots(data_root / "restore-manifest.json")
+            ],
             "entries": entries,
             "close_evidence": close_evidence,
         }
@@ -730,11 +740,69 @@ def verify_workstation_state(
     # 按恢复承诺显式报告不可重放。此前 verify 只核对数据库，恢复后
     # payload 树丢失/损坏仍通过（#653 恢复验证漏检反例）。
     results.extend(_verify_evidence_trees(data_root, manifest_entries))
+    results.extend(_verify_backtest_report_bindings(data_root))
     results.append(_canonical_verification(data_root))
     results.append(_close_reference_verification(data_root))
     return {
         "results": results,
         "passed": all(row["status"] != "FAIL" for row in results),
+    }
+
+
+def _verify_backtest_report_bindings(data_root: Path) -> list[dict[str, Any]]:
+    """Verify relocatable report bindings using the same locator as the product."""
+    database = data_root / "metadata/metadata.sqlite"
+    if not database.is_file():
+        return []
+    layout = ArtifactFileLayout(data_root / "strategy-artifacts")
+    try:
+        with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as conn:
+            if (
+                conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name = 'strategy_artifact'"
+                ).fetchone()
+                is None
+            ):
+                return []
+            rows = conn.execute(
+                """SELECT run_id, file_path, metadata FROM strategy_artifact
+                WHERE artifact_type = 'backtest_report'"""
+            ).fetchall()
+    except sqlite3.Error as error:
+        return [
+            {"check": "backtest_report_bindings", "status": "FAIL", "error": str(error)}
+        ]
+    return [
+        _report_binding_result(layout, run_id, file_path, raw)
+        for run_id, file_path, raw in rows
+    ]
+
+
+def _report_binding_result(
+    layout: ArtifactFileLayout,
+    run_id: str,
+    file_path: str,
+    raw: str,
+) -> dict[str, Any]:
+    result = {
+        "path": "strategy-artifacts",
+        "run_id": run_id,
+        "check": "backtest_report_bindings",
+    }
+    try:
+        metadata = orjson.loads(raw)
+        files = metadata.get("report_files") if isinstance(metadata, dict) else None
+        if files is not None and not isinstance(files, dict):
+            raise RecipeError("invalid managed report digest map")
+        readable = verify_backtest_report_files(layout, run_id, file_path, files or {})
+    except (ValueError, OSError, RecipeError) as error:
+        return {**result, "status": "FAIL", "error": str(error)}
+    if readable:
+        return {**result, "status": "PASS"}
+    return {
+        **result,
+        "status": "FAIL" if files is not None else "WARN",
+        "note": "已登记的回测报告无法在当前受管根读回",
     }
 
 

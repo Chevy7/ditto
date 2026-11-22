@@ -88,7 +88,8 @@ def _make_facade(
         ),
         run_model=run_model or MagicMock(spec=["list_runs", "get_run"]),
         audit_service=audit_service or MagicMock(spec=["query"]),
-        artifact_service=artifact_service or MagicMock(spec=["list_artifacts"]),
+        artifact_service=artifact_service
+        or MagicMock(spec=["list_artifacts", "list_for_runs"]),
         artifact_reader=artifact_reader
         or MagicMock(spec=["read_json", "read_parquet", "exists"]),
     )
@@ -1051,7 +1052,11 @@ def test_legacy_frequency_issue_is_independent_of_report_availability() -> None:
         run_model=run_model, artifact_service=artifacts, artifact_reader=reader
     )
 
+    artifacts.list_for_runs.return_value = artifacts.list_artifacts.return_value
     legacy, no_trades = facade.list_runs()
+    artifacts.list_for_runs.assert_called_once_with(
+        (old.run_id, current.run_id), ArtifactKind.BACKTEST_REPORT
+    )
     assert legacy.report_state == "missing"
     assert legacy.frequency_issue == "monthly"
     assert facade.get_run(old.run_id) == legacy

@@ -361,3 +361,41 @@ def test_cross_section_cannot_cross_a_membership_change(tmp_path: Path) -> None:
         decision_window=(date(2026, 1, 6), None),
     )
     assert outside.candidate_frame.height == 2
+
+
+@pytest.mark.pit
+def test_future_member_cannot_delay_decision_and_missing_row_counts(tmp_path: Path):
+    canonical, bound = _published(
+        tmp_path,
+        third_member={
+            "instrument_id": 3,
+            "effective_from": "2026-01-09",
+            "known_at": "2026-01-02",
+        },
+    )
+    frame = _factor()
+    sentinel = frame.head(1).with_columns(
+        pl.lit(3, dtype=pl.Int64).alias("instrument_id"),
+        pl.lit(1e9).alias("value"),
+        pl.lit(datetime(2026, 1, 6, 8, tzinfo=UTC)).alias("availability_time"),
+    )
+    baseline = ForwardReturnService(
+        canonical=canonical, publication=bound, factor_frame=frame
+    )
+    polluted = ForwardReturnService(
+        canonical=canonical,
+        publication=bound,
+        factor_frame=pl.concat([frame, sentinel]),
+    )
+    assert baseline.factor_frame.equals(polluted.factor_frame)
+    labels = polluted.compute("stock", "2026-01-05", "2026-01-05", 1)
+    assert labels["forward_return"].to_list() == pytest.approx([0.1, 0.2])
+    assert rank_ic(polluted.factor_frame, labels)["ic"].item() == pytest.approx(1.0)
+
+    missing = ForwardReturnService(
+        canonical=canonical, publication=bound, factor_frame=frame.tail(1)
+    )
+    sample, _ = missing.sample("2026-01-05", "2026-01-05", 1)
+    assert sample.candidate_count == 1
+    assert sample.eligible_count == 2
+    assert sample.missing_row_count == 1

@@ -2,7 +2,7 @@
 
 from datetime import UTC, date, datetime
 from pathlib import Path
-from unittest.mock import MagicMock
+from sqlite3 import IntegrityError
 
 import polars as pl
 import pytest
@@ -15,6 +15,9 @@ from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleS
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from packages.application.tests.integration.historical_universe_support import (
     retain_history,
+)
+from packages.data.tests.integration.test_historical_identifier import (
+    make_historical_metadata,
 )
 
 _AS_OF = date(2026, 9, 30)
@@ -153,55 +156,30 @@ def _sources(master_id: str, status_id: str):
 
 
 @pytest.mark.integration
-def test_universe_replace_constituents_replays_same_effective_date(tmp_path) -> None:
-    """#415: replaying a member update on the same date must not hit UNIQUE."""
-    from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
-
-    pool = SQLitePool(tmp_path / "universe.sqlite")
+def test_universe_roster_replacement_replays_and_rolls_back(tmp_path: Path) -> None:
+    """A replay preserves history and a failed replacement preserves the roster."""
+    schema = (
+        Path(__file__).parents[4] / "packages/data/src/ditto_data/scripts/schema.sql"
+    )
+    pool = SQLitePool(str(tmp_path / "universe.sqlite"), schema_path=schema)
+    pool.init_schema()
     try:
-        client = SQLiteClient(pool)
-        client.execute(
-            """CREATE TABLE universe (
-                universe_id TEXT PRIMARY KEY,
-                name TEXT,
-                description TEXT,
-                universe_type TEXT,
-                source_ref TEXT
-            )"""
-        )
-        client.execute(
-            """CREATE TABLE universe_constituent (
-                universe_id TEXT,
-                instrument_id INTEGER,
-                effective_from TEXT,
-                effective_to TEXT,
-                weight REAL,
-                source TEXT,
-                source_ticker TEXT,
-                PRIMARY KEY (universe_id, instrument_id, effective_from)
-            )"""
-        )
-        client.commit()
-        client.execute(
-            """INSERT INTO universe (universe_id, name, description,
-               universe_type, source_ref) VALUES ('u1', 'Test', NULL, 'custom', NULL)"""
-        )
-        client.commit()
-        writer = UniverseWriter(client, MagicMock())
+        universe = make_historical_metadata(SQLiteClient(pool)).universe
+        universe.create_universe("u1", "Test")
         records = [
-            {"instrument_id": 10, "effective_from": "2026-09-30"},
-            {"instrument_id": 20, "effective_from": "2026-09-30"},
+            {"instrument_id": iid, "effective_from": "2026-09-30"} for iid in (3, 4)
         ]
-        writer.replace_constituents("u1", records, "2026-09-30")
-        # Same-date replay with a different roster replaces instead of failing.
-        writer.replace_constituents("u1", [records[0]], "2026-09-30")
-        rows = client.execute(
-            """SELECT instrument_id, effective_to FROM universe_constituent
-            WHERE universe_id = 'u1' ORDER BY instrument_id"""
-        ).fetchall()
-        assert [row[0] for row in rows] == [10]
-        # Same-date replay replaces the day's rows outright: the surviving row
-        # is open-ended, and no UNIQUE conflict was raised.
-        assert rows[0][1] is None
+        universe.replace_constituents("u1", records, "2026-09-30")
+        universe.replace_constituents("u1", records[:1], "2026-09-30")
+        retained = universe.get_constituent_history("u1")
+        assert universe.get_universe("u1") == [3]
+        assert retained[1]["effective_to"] == "2026-09-30"
+        assert retained[1]["effective_to_known_at"] is not None
+        universe.replace_constituents("u1", records[:1], "2026-09-30")
+        assert universe.get_constituent_history("u1") == retained
+        with pytest.raises(IntegrityError, match="FOREIGN KEY"):
+            universe.replace_constituents("u1", [{"instrument_id": 1000}], "2026-10-01")
+        assert universe.get_universe("u1") == [3]
+        assert universe.get_constituent_history("u1") == retained
     finally:
-        pool.close_all()
+        pool.close()

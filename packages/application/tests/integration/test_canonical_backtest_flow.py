@@ -426,6 +426,7 @@ def test_gap_isolated_to_held_account_and_its_actual_decision_window(tmp_path, r
                     assert not report.fill_log
                 assert report.nav_series[-1][0] == "2014-10-20"
                 _assert_gap_decisions(
+                    layout,
                     artifacts,
                     run_id,
                     "unverified_price_limit"
@@ -491,14 +492,19 @@ def _assert_unsettled_exposure(account, iid, reason):
 
 
 def _assert_gap_decisions(
-    artifacts: StrategyArtifactService, run_id: str, reason: str
+    layout: ArtifactFileLayout,
+    artifacts: StrategyArtifactService,
+    run_id: str,
+    reason: str,
 ) -> None:
     from ditto_application.artifact_evidence import (
         participation_page,
         participation_summary,
     )
 
-    record = artifacts.get_artifact(f"{run_id}:daily_participation")
+    stored = artifacts.get_artifact(f"{run_id}:daily_participation")
+    assert stored is not None
+    record = layout.resolve(stored)
     assert record is not None
     identity = participation_summary(record)["identity"]
     assert isinstance(identity, str)
@@ -817,13 +823,17 @@ def _assert_bad_execution_preserves_current(
     assert canonical.bind(scope_key="cn_stock").version_id == version_id
 
 
-def _assert_saved_input_evidence(run_id, artifacts, canonical, version_id):
+def _assert_saved_input_evidence(run_id, artifacts, canonical, version_id, root):
     evidence = artifacts.get_artifact(f"{run_id}:historical_inputs")
     assert evidence is not None
     assert evidence.metadata["data_version_id"] == version_id
     report = artifacts.get_artifact(f"artifact-{run_id}")
     assert report is not None
-    saved = orjson.loads((Path(report.file_path) / "backtest_report.json").read_bytes())
+    resolved = ArtifactFileLayout(root / "strategy-artifacts").resolve(report)
+    assert resolved is not None
+    saved = orjson.loads(
+        (Path(resolved.file_path) / "backtest_report.json").read_bytes()
+    )
     label = " ".join(saved["usage_context"]["limitations"])
     assert "按冻结成员区间逐日筛选" in label
     assert "起始日固定池" not in label
@@ -867,7 +877,11 @@ def _assert_public_replay_keeps_version(
             evidence_layout=ArtifactFileLayout(root / "evidence"),
         ),
     )
-    replay = ReplayProcess(StrategyFacade(factory=factory), artifacts).replay("first")
+    replay = ReplayProcess(
+        StrategyFacade(factory=factory),
+        artifacts,
+        evidence_layout=ArtifactFileLayout(root / "strategy-artifacts"),
+    ).replay("first")
     assert replay.validation.is_reproducible
     assert replay.validation.fill_match is True
     assert replay.validation.account_state_match is True
@@ -1330,7 +1344,9 @@ def test_publication_real_trades_and_restart(
             reports.append(service.run())
             if run_id == "first":
                 _publish_corrected_prices(canonical, version_id)
-            _assert_saved_input_evidence(run_id, artifacts, canonical, version_id)
+            _assert_saved_input_evidence(
+                run_id, artifacts, canonical, version_id, tmp_path
+            )
             assert runtime.brokerage.get_account().positions
             assert runtime.brokerage.get_account().cash.available < 100_000
         assert all(
@@ -1375,7 +1391,7 @@ def _assert_durable_run_files(
     ).get_artifact(f"artifact-{report.run_id}")
     assert reopened is not None
     directory = root / "strategy-artifacts" / "backtest-reports" / report.run_id
-    assert Path(reopened.file_path) == directory
+    assert root / "strategy-artifacts" / reopened.file_path == directory
     reader = BacktestArtifactReader()
     saved_report = reader.read_json(str(directory / "backtest_report.json"))
     assert saved_report is not None
@@ -1517,9 +1533,9 @@ def test_published_industry_reaches_real_neutralization(tmp_path, industry):
             assert record is not None
             assert record.metadata["input_status"] == "blocked"
             if industry == "future":
-                from pathlib import Path
-
-                rows = pl.read_parquet(Path(record.file_path) / "participation.parquet")
+                rows = pl.read_parquet(
+                    tmp_path / "evidence" / record.file_path / "participation.parquet"
+                )
                 assert rows.height > 0
                 assert rows["execution_rule"].null_count() == 0
             return

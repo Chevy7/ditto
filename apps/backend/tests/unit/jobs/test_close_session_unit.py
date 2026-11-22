@@ -25,6 +25,16 @@ from ditto_apps.registry.contexts import ingestion
 from ditto_platform.services.notification.config import NotificationSettings
 
 
+@pytest.fixture(autouse=True)
+def empty_release_registrations(monkeypatch):
+    monkeypatch.setattr(
+        close_session.CloseReleaseVerifications, "registrations", lambda *_: {}
+    )
+    monkeypatch.setattr(
+        close_session.CloseReleaseVerifications, "registered_days", lambda *_: ()
+    )
+
+
 @pytest.fixture
 def close_verified_archive(monkeypatch):
     """Adapt the job's proof store to the unit fixtures' archive behavior."""
@@ -46,6 +56,7 @@ def close_verified_archive(monkeypatch):
         return proof
 
     archive = Mock()
+    archive.registrations.return_value = {}
     archive.read.side_effect = ValueError("fixture has no pre-existing proof")
     archive.record.side_effect = record
     archive.read_first.side_effect = lambda *args: first[args]
