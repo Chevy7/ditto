@@ -67,6 +67,7 @@ def _make_history_df(
                     "high": close * 1.01,
                     "low": close * 0.98,
                     "close": close,
+                    "raw_close": close,
                     "volume": 1_000_000.0,
                 },
             )

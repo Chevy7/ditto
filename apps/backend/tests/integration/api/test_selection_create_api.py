@@ -245,6 +245,7 @@ async def _assert_client_facts_refused(client):
 
 async def _assert_historical_scope(client, bound):
     body = orjson.loads(orjson.dumps(asdict(bound)))
+    body["universe_sources"].pop("registry_member_ids")
     historical = await client.post(
         f"/api/v1/universes/{bound.universe_sources.universe_id}/history",
         json={
