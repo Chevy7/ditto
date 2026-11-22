@@ -16,8 +16,8 @@ class UniverseReader:
     提供：
     - get_universe() - 获取单个证券域定义
     - list_universes() - 列出所有证券域
-    - get_constituents() - 获取成分股（支持 PIT）
-    - get_constituent_instrument_ids() - 获取成分股 ID 列表（支持 PIT）
+    - get_constituents() - 获取成分股（业务生效日期）
+    - get_constituent_instrument_ids() - 获取成分股 ID 列表（业务生效日期）
 
     Attributes:
         _client: SQLite 客户端，用于数据库访问
@@ -128,11 +128,11 @@ class UniverseReader:
         asof: str | None = None,
     ) -> pl.DataFrame:
         """
-        获取证券域成分股（PIT 安全）。
+        按业务生效日期查询当前留存的区间。
 
         Args:
             universe_id: 证券域 ID
-            asof: Point-in-Time 日期，None 表示当前
+            asof: 业务生效日期，None 表示当前开放区间
 
         Returns:
             包含成分股数据的 DataFrame
@@ -195,7 +195,7 @@ class UniverseReader:
 
         Args:
             universe_id: 证券域 ID
-            asof: Point-in-Time 日期，None 表示当前
+            asof: 业务生效日期，None 表示当前开放区间
 
         Returns:
             instrument_id 列表

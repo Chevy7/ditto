@@ -416,3 +416,55 @@ def test_coverage_keeps_a_session_with_no_artifact_rows(tmp_path: Path):
     assert sample.candidate_count == 4
     assert sample.eligible_count == 6
     assert sample.missing_row_count == 2
+
+
+@pytest.mark.pit
+def test_member_count_matches_distinct_keys_after_late_exit_and_reentry(tmp_path):
+    from ditto_application.published_history import PublishedHistoryScope
+    from ditto_application.published_membership import (
+        active_member_keys,
+        eligible_member_count,
+        membership_timeline,
+    )
+
+    _, bound = _published(tmp_path)
+    scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
+    first = {
+        "instrument_id": 1,
+        "effective_from": "2026-01-05",
+        "known_at": "2026-01-02",
+        "effective_to": "2026-01-06",
+        "effective_to_known_at": "2026-01-06T15:00:01+08:00",
+    }
+    reentry = {
+        "instrument_id": 1,
+        "effective_from": "2026-01-06",
+        "known_at": "2026-01-06T15:00:00+08:00",
+        "effective_to": "2026-01-08",
+        "effective_to_known_at": "2026-01-07",
+    }
+    scope = scope.model_copy(
+        update={
+            "membership_intervals": [
+                first,
+                first,
+                reentry,
+                {
+                    "instrument_id": 2,
+                    "effective_from": "2026-01-09",
+                    "known_at": "2026-01-08",
+                },
+            ],
+            "sample_pool": {"universe_type": "sector"},
+        }
+    )
+    dates = [date(2026, 1, day) for day in (2, 5, 6, 7, 8, 9)]
+    timeline = membership_timeline(scope)
+    sessions = pl.DataFrame({"trade_date": [*dates, dates[-1]]})
+    expected = [(1, dates[1]), (1, dates[2]), (1, dates[3]), (2, dates[5])]
+    assert (
+        active_member_keys(timeline, sessions=sessions).sort("trade_date").rows()
+        == expected
+    )
+    assert eligible_member_count(timeline, sessions) == len(expected)
+    assert eligible_member_count(timeline, sessions.head(1)) == 0

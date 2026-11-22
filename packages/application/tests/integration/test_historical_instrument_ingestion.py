@@ -20,7 +20,10 @@ from ditto_application.processes.ingestion.historical_members import (
     freeze_roster,
 )
 from ditto_application.processes.ingestion.retry_manager import RetryManager
-from ditto_application.providers_selection import completed_snapshot_index
+from ditto_application.providers_selection import (
+    _index_universe_discovery,
+    completed_snapshot_index,
+)
 from ditto_application.queries.catalog import CatalogQueryFacade
 from ditto_application.queries.forward_return_service import ForwardReturnService
 from ditto_application.queries.snapshot_readiness import (
@@ -1346,6 +1349,32 @@ def test_historical_disclosures_use_announcement_identity(
     ) == [1, 4]
 
 
+def _assert_membership_projection(service, reenter: bool) -> None:
+    pool = service.universe
+    for cutoff, expected in (
+        ("2026-01-05T14:59:59+08:00", []),
+        ("2026-01-05T15:00:00+08:00", [3, 4]),
+        ("2026-01-05T15:00:01+08:00", [4]),
+        ("2026-01-06T15:59:59+08:00", [4]),
+        ("2026-01-06T16:00:00+08:00", [3, 4] if reenter else [4]),
+    ):
+        assert (
+            pool.get_members_at("sector-evidence", datetime.fromisoformat(cutoff))
+            == expected
+        )
+
+    discover = _index_universe_discovery(Mock(), service)
+    for instant, count in (("15:00:00", 2), ("15:00:01", 1)):
+        with pytest.raises(AppProcessError) as refusal:
+            discover(
+                universe_id="sector-evidence",
+                asset_kind="stock",
+                knowledge_cutoff=datetime.fromisoformat(f"2026-01-05T{instant}+08:00"),
+            )
+        assert refusal.value.details["reason"] == "ASSEMBLY_UNIVERSE_SCOPE_UNSUPPORTED"
+        assert refusal.value.details["member_count"] == count
+
+
 @pytest.mark.pit
 @pytest.mark.parametrize("reenter", [False, True])
 def test_same_day_membership_exit_is_known_only_after_the_first_close(
@@ -1390,6 +1419,8 @@ def test_same_day_membership_exit_is_known_only_after_the_first_close(
                 known_at_source="provider:earlier-notice",
             )
         assert pool.get_universe("sector-evidence") == [3, 4]
+
+    _assert_membership_projection(service, reenter)
 
     intervals = freeze_membership_intervals(
         service, "sector-evidence", start="2026-01-05", end="2026-01-07"

@@ -23,6 +23,10 @@ from ditto_features.errors import (
     DerivedVersionError,
 )
 from ditto_features.materialization.provenance import SourceSnapshotProvenance
+from ditto_features.materialization.time_evidence import (
+    MEMBERSHIP_EXPIRES_AT,
+    requires_membership_evidence,
+)
 from ditto_features.models.derived import (
     DerivedCheckpointRecord,
     DerivedCheckpointStatus,
@@ -438,8 +442,13 @@ class DerivedArtifactReader:
         date range (convenient for the ``as_lazy=False`` early-return).
         """
         spec_record = self._require_catalog_entry(derived_id, version)
+        has_membership_evidence = False
         if self._check_input_version is not None:
             publication = self.read_publication(derived_id, version)
+            if as_of is not None:
+                has_membership_evidence = requires_membership_evidence(
+                    publication.manifest
+                )
             frame = publication.frame.with_columns(
                 pl.lit(publication.manifest["data_version_id"]).alias(
                     "data_version_id"
@@ -474,7 +483,11 @@ class DerivedArtifactReader:
             frame = frame.filter(pl.col(time_key) <= _bound(end))
         if as_of is not None:
             cutoff = _knowledge_cutoff(as_of)
-            availability = _pit_availability(frame.collect_schema())
+            availability = _pit_availability(
+                frame.collect_schema()
+            ).dt.convert_time_zone("UTC")
+            cutoff_utc = cutoff.astimezone(UTC)
+            available = _available_at(availability, cutoff_utc, has_membership_evidence)
             frame = frame.filter(
                 (
                     pl.col(time_key)
@@ -482,7 +495,7 @@ class DerivedArtifactReader:
                         cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
                     )
                 )
-                & (availability.dt.convert_time_zone("UTC") <= cutoff.astimezone(UTC))
+                & available
             )
         return frame
 
@@ -601,6 +614,15 @@ class DerivedArtifactReader:
                     expected_checksum=record.checksum,
                     actual_checksum=actual,
                 )
+
+
+def _available_at(
+    availability: pl.Expr, cutoff: datetime, cross_section: bool
+) -> pl.Expr:
+    if cross_section:
+        expires = pl.col(MEMBERSHIP_EXPIRES_AT)
+        return (availability < cutoff) & (expires.is_null() | (cutoff < expires))
+    return availability <= cutoff
 
 
 def _effective_time_key(spec_record: DerivedSpecRecord) -> str:

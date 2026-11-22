@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
+from functools import partial
 from typing import NamedTuple
 from uuid import uuid4
 
@@ -25,6 +26,7 @@ from ditto_features.compile_cache import SQLiteCompileCache
 from ditto_features.derived_types import DerivedSpec, MaterializationProfile
 from ditto_features.errors import DerivedIntegrityError
 from ditto_features.expression import CompiledDerivedExpression
+from ditto_features.expression.contracts import evaluate_expression_steps
 from ditto_features.materialization import (
     DerivedExecutionPlan,
     DerivedExecutionPlanner,
@@ -35,6 +37,7 @@ from ditto_features.materialization import (
     DerivedRunTrigger,
 )
 from ditto_features.materialization.publication import CompatibilityManifestRecord
+from ditto_features.materialization.time_evidence import REFUSED_MEMBERSHIP_INPUT
 from ditto_features.models.derived import (
     DerivedCheckpointRecord,
     DerivedCheckpointStatus,
@@ -80,7 +83,10 @@ from ditto_application.processes.materialization.types import (
     hydrate_spec,
     prepare_input_frame,
 )
-from ditto_application.published_membership import decision_close
+from ditto_application.published_membership import (
+    decision_close,
+    uses_decision_membership,
+)
 from ditto_application.settings import ResearchExecutionSettings
 
 __all__ = [
@@ -308,6 +314,22 @@ def _evaluate_window(
             )
     else:
         result = compiled.evaluate(frame)
+    if REFUSED_MEMBERSHIP_INPUT in frame.columns:
+        # The clock program follows the same dependency windows as the values.
+        evidence = evaluate_expression_steps(
+            frame.with_columns(
+                pl.when(pl.col(REFUSED_MEMBERSHIP_INPUT))
+                .then(pl.col("availability_time"))
+                .alias("availability_time")
+            ),
+            compiled.availability_steps,
+            output=REFUSED_MEMBERSHIP_INPUT,
+        )[REFUSED_MEMBERSHIP_INPUT].is_not_null()
+        result = result.with_columns(evidence).with_columns(
+            pl.when(~pl.col(REFUSED_MEMBERSHIP_INPUT))
+            .then(pl.col("value"))
+            .alias("value")
+        )
     if "__ditto_member" in result.columns:
         return result.filter(pl.col("__ditto_member")).drop("__ditto_member")
     return result
@@ -351,6 +373,39 @@ def _qualify_close_coverage(
         minimum_coverage=declared,
         coverage_reason=reason,
     )
+
+
+def _qualify_close_target(
+    observed: CloseFactorOutput,
+    target: pl.DataFrame,
+    spec: DerivedSpec,
+    minimum: object,
+    read_members: Callable[[], tuple[pl.DataFrame, datetime]],
+) -> CloseFactorOutput:
+    if (
+        REFUSED_MEMBERSHIP_INPUT in target.columns
+        and target[REFUSED_MEMBERSHIP_INPUT].any()
+    ):
+        return replace(observed, coverage_reason="CLOSE_MEMBERSHIP_EVIDENCE_REFUSED")
+    if spec.entity_keys != ("instrument_id",):
+        return replace(observed, coverage_reason="CLOSE_MEMBERSHIP_KEY_UNSUPPORTED")
+    try:
+        members, cutoff = read_members()
+    except (AppError, ValueError, OSError):
+        return replace(observed, coverage_reason="CLOSE_MEMBERSHIP_UNAVAILABLE")
+    eligible = (
+        target.with_columns(pl.col("instrument_id").cast(pl.Int64)).join(
+            members.select("instrument_id"), on="instrument_id", how="semi"
+        )
+        if not target.is_empty()
+        else target
+    )
+    visible = (
+        eligible.filter(pl.col("availability_time") <= cutoff)
+        if "availability_time" in eligible.columns
+        else eligible.clear()
+    )
+    return _qualify_close_coverage(observed, members.height, eligible, visible, minimum)
 
 
 class DerivedMaterializationOrchestrator:
@@ -731,11 +786,15 @@ class DerivedMaterializationOrchestrator:
             return None
         if manifest is None or manifest.get("data_version_id") != data_version_id:
             return None
+        if isinstance(self._input_provider, RuntimeDerivedInputProvider):
+            try:
+                uses_decision_membership(manifest)
+            except AppError:
+                return None
         reader.assert_manifest_usable(manifest)
         retained = reader.read_run_frame(record.derived_id, record.version, run_id)
         reader.assert_manifest_usable(manifest)
         spec = hydrate_spec(record)
-        scope_key = spec.universe_id
         time_key = spec.effective_time_keys[0]
         target = (
             retained.filter(
@@ -751,33 +810,16 @@ class DerivedMaterializationOrchestrator:
             target.height,
             _finite_value_count(target),
         )
-        if scope_key is None or not isinstance(
-            self._input_provider, RuntimeDerivedInputProvider
-        ):
+        scope_key = spec.universe_id
+        provider = self._input_provider
+        if scope_key is None or not isinstance(provider, RuntimeDerivedInputProvider):
             return observed
-        if spec.entity_keys != ("instrument_id",):
-            return replace(observed, coverage_reason="CLOSE_MEMBERSHIP_KEY_UNSUPPORTED")
-        try:
-            members, cutoff = self._input_provider.close_members(
-                data_version_id, scope_key, trade_date
-            )
-        except (AppError, ValueError, OSError):
-            return replace(observed, coverage_reason="CLOSE_MEMBERSHIP_UNAVAILABLE")
-        eligible = (
-            target.with_columns(pl.col("instrument_id").cast(pl.Int64)).join(
-                members.select("instrument_id"), on="instrument_id", how="semi"
-            )
-            if not target.is_empty()
-            else target
-        )
-        visible = (
-            eligible.filter(pl.col("availability_time") <= cutoff)
-            if "availability_time" in eligible.columns
-            else eligible.clear()
-        )
-        minimum = record.spec_json.get("minimum_close_coverage")
-        return _qualify_close_coverage(
-            observed, members.height, eligible, visible, minimum
+        return _qualify_close_target(
+            observed,
+            target,
+            spec,
+            record.spec_json.get("minimum_close_coverage"),
+            partial(provider.close_members, data_version_id, scope_key, trade_date),
         )
 
     # ------------------------------------------------------------------

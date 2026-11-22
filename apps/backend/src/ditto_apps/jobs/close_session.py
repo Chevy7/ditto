@@ -1,5 +1,7 @@
 """Shared evidence-driven close publication and deadline adapters."""
 
+from __future__ import annotations
+
 import os
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
@@ -490,20 +492,36 @@ def _registered_publication(
 
 
 def _observe_committed_publication(
-    container: Container, store: CloseSessionEvidence, day: date
-) -> ClosePublicationReceipt | None:
+    container: Container,
+    store: CloseSessionEvidence,
+    day: date,
+    *,
+    scopes: tuple[CloseScope, ...] = _CLOSE_SCOPES,
+) -> tuple[ClosePublicationReceipt | None, CloseVerificationOutcome]:
     original = store.read(day)
     verifications = CloseReleaseVerifications.from_container(container, store.root)
     candidate = _registered_publication(verifications, day, original)
     if candidate is None:
-        return None
-    observed, _ = _record_release_verifications(container, store, candidate, force=True)
+        return None, CloseVerificationOutcome(
+            day,
+            scopes,
+            {},
+            dict.fromkeys((scope.value for scope in scopes), "SCOPE_RECEIPT_MISSING"),
+            {},
+        )
+    observed, outcome = _record_release_verifications(
+        verifications, candidate, scopes=scopes, force=True, original=original
+    )
+    if observed.scope_issues and candidate is not original and not outcome.scope_issues:
+        observed = observed.model_copy(
+            update={"invalidated_at": candidate.invalidated_at}
+        )
     if original is not None and original.scope_issues and not observed.scope_issues:
         observed = observed.model_copy(
             update={"recovered_at": observed.recovered_at or datetime.now(UTC)}
         )
     store.record_publication(original, observed)
-    return observed
+    return observed, outcome
 
 
 def _check_close_deadline(
@@ -515,7 +533,7 @@ def _check_close_deadline(
         )
         try:
             with store.lock(day, timeout=0):
-                observed = _observe_committed_publication(container, store, day)
+                observed, _ = _observe_committed_publication(container, store, day)
         except LockAcquisitionError:
             prior = store.read(day)
             observed = _recheck_publication(prior) if prior is not None else None
@@ -583,7 +601,7 @@ def _run_locked_close(
 ) -> ClosePublicationReceipt:
     verifier = build_eod_readiness_verifier(container)
     report = verifier.verify(trade_date=day, retry=False)
-    prior = _observe_committed_publication(container, store, day)
+    prior, _ = _observe_committed_publication(container, store, day)
     if repair_attempts is not None and (prior is None or prior.data_version_id is None):
         release = (
             _read_release_reference(store) if report.calendar_status == "open" else None
@@ -598,7 +616,8 @@ def _run_locked_close(
         report.status, day, prior, reconcile_publication=reconcile_publication
     )
     if receipt.status == "published" and receipt is not prior:
-        receipt, _ = _record_release_verifications(container, store, receipt)
+        verifications = CloseReleaseVerifications.from_container(container, store.root)
+        receipt, _ = _record_release_verifications(verifications, receipt)
     store.record_publication(prior, receipt)
     if receipt.status == "published" and receipt.factor_status in {
         "waiting",
@@ -1010,12 +1029,12 @@ class CloseVerificationOutcome:
 
 
 def _record_release_verifications(
-    container: Container,
-    store: CloseSessionEvidence,
+    verifications: CloseReleaseVerifications,
     receipt: ClosePublicationReceipt,
     *,
     scopes: tuple[CloseScope, ...] = _CLOSE_SCOPES,
     force: bool = False,
+    original: ClosePublicationReceipt | None = None,
 ) -> tuple[ClosePublicationReceipt, CloseVerificationOutcome]:
     eligible = receipt.status == "published" or bool(receipt.scope_issues)
     versions = {
@@ -1023,19 +1042,13 @@ def _record_release_verifications(
         CLOSE_ETF_HISTORY: receipt.etf_data_version_id if eligible else None,
     }
     previous_issues = receipt.scope_issues or {}
-    previous_details = receipt.scope_issue_details or {}
     verified_at: dict[str, datetime] = {}
     issues: dict[str, str] = {}
     details: dict[str, str] = {}
-    verifications = (
-        CloseReleaseVerifications.from_container(container, store.root)
-        if any(versions[scope] is not None for scope in scopes)
-        else None
-    )
     for requested in scopes:
         scope = requested.value
         version = versions[scope]
-        if version is None or verifications is None:
+        if version is None:
             issues[scope] = "SCOPE_RECEIPT_MISSING"
             continue
         try:
@@ -1073,9 +1086,9 @@ def _record_release_verifications(
     ) -> ScopeIssue:
         if scope in scopes:
             return issues.get(scope), details.get(scope)
-        if version is None:
-            return "SCOPE_RECEIPT_MISSING", None
-        return previous_issues.get(scope), previous_details.get(scope)
+        return _retained_scope_qualification(
+            verifications, receipt, original, scope, version
+        )
 
     return (
         _recheck_publication(receipt, recover=True, check_scope=qualification),
@@ -1083,6 +1096,42 @@ def _record_release_verifications(
             receipt.trade_date, scopes, verified_at, issues, details
         ),
     )
+
+
+def _retained_scope_qualification(
+    verifications: CloseReleaseVerifications,
+    receipt: ClosePublicationReceipt,
+    original: ClosePublicationReceipt | None,
+    scope: str,
+    version: str | None,
+) -> ScopeIssue:
+    if version is None:
+        return "SCOPE_RECEIPT_MISSING", None
+    if original is not None:
+        prior_version = (
+            original.data_version_id
+            if scope == FULL_A_SHARE_HISTORY
+            else original.etf_data_version_id
+        )
+        prior_issue = (original.scope_issues or {}).get(scope)
+        if original is receipt or (prior_version == version and prior_issue):
+            return prior_issue, (original.scope_issue_details or {}).get(scope)
+
+    # An unrequested scope still needs a retained verification witness.
+    registered_at = (
+        receipt.published_at
+        if scope == FULL_A_SHARE_HISTORY
+        else receipt.etf_published_at
+    )
+    try:
+        proof = verifications.read(version, scope)
+        if registered_at is not None and proof.verified_at < registered_at:
+            raise ValueError("close verification predates registration")
+    except (OSError, ValueError) as error:
+        return "VERSION_UNAVAILABLE", str(error)
+    if proof.trade_date != receipt.trade_date:
+        return "VERSION_TARGET_MISMATCH", proof.trade_date.isoformat()
+    return None, None
 
 
 def refresh_close_verifications(
@@ -1093,21 +1142,9 @@ def refresh_close_verifications(
     try:
         store = CloseSessionEvidence(close_operations_root(container))
         with store.lock(day):
-            receipt = store.read(day)
-            if receipt is None or receipt.trade_date != day:
-                return CloseVerificationOutcome(
-                    day,
-                    scopes,
-                    {},
-                    dict.fromkeys(
-                        (scope.value for scope in scopes), "SCOPE_RECEIPT_MISSING"
-                    ),
-                    {},
-                )
-            checked, result = _record_release_verifications(
-                container, store, receipt, scopes=scopes, force=True
+            _, result = _observe_committed_publication(
+                container, store, day, scopes=scopes
             )
-            store.record_publication(receipt, checked)
             return result
     finally:
         container.close()

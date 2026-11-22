@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import orjson
 from ditto_platform.foundation import DataCache, SQLiteClient, logger, traced
+
+from ditto_data.helpers.pit.membership import membership_disclosure
 
 type _Observation = tuple[str, str]
 
@@ -34,16 +35,6 @@ def _observation(
         return timestamp.astimezone(UTC).isoformat(), source
 
 
-def _observation_cutoff(value: str) -> datetime:
-    try:
-        day = date.fromisoformat(value)
-    except ValueError:
-        return datetime.fromisoformat(value)
-    return datetime.combine(
-        day + timedelta(days=1), time.min, ZoneInfo("Asia/Shanghai")
-    )
-
-
 def _record_observations(
     record: dict[str, Any],
     start: str,
@@ -61,7 +52,7 @@ def _record_observations(
     if end == start and (
         entry is None
         or exit_ is None
-        or _observation_cutoff(entry[0]) > _observation_cutoff(exit_[0])
+        or membership_disclosure(entry[0]) > membership_disclosure(exit_[0])
     ):
         raise ValueError(
             "same-day membership requires ordered entry and exit observations"
@@ -614,8 +605,8 @@ class UniverseWriter:
             or prior["known_at"] is None
             or prior["effective_to_known_at"] is None
             or entry is None
-            or _observation_cutoff(entry[0])
-            < _observation_cutoff(prior["effective_to_known_at"])
+            or membership_disclosure(entry[0])
+            < membership_disclosure(prior["effective_to_known_at"])
         ):
             raise ValueError(
                 "same-day membership re-entry lacks a disjoint observed exit"
@@ -667,7 +658,7 @@ class UniverseWriter:
         if (
             row["effective_from"] == effective_date
             and entry is not None
-            and _observation_cutoff(observed[0]) < _observation_cutoff(entry)
+            and membership_disclosure(observed[0]) < membership_disclosure(entry)
         ):
             raise ValueError("same-day membership exit observation predates entry")
         key = universe_id, row["instrument_id"], row["effective_from"]

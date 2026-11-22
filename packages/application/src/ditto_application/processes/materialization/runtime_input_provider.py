@@ -17,6 +17,7 @@ from ditto_features.materialization.dependency_registry import dependency_contra
 from ditto_features.materialization.provenance import (
     SourceSnapshotProvenance,
 )
+from ditto_features.materialization.time_evidence import REFUSED_MEMBERSHIP_INPUT
 from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
 
@@ -37,7 +38,10 @@ from ditto_application.published_history import (
 from ditto_application.published_membership import (
     active_member_keys,
     decision_close,
+    membership_changes,
+    membership_expiry,
     membership_timeline,
+    uses_decision_membership,
 )
 
 
@@ -143,10 +147,10 @@ class RuntimeDerivedInputProvider:
                     contract=contract,
                 )
             )
+        cross_section = False
         for derived_id in derived:
-            upstream, used = self._load_derived(
-                derived_id, bound.version_id, scope.start, end
-            )
+            upstream, used, ranked = self._load_derived(derived_id, bound, scope, end)
+            cross_section |= ranked
             identities.extend(used)
             frames.append(
                 prepare_derived_frame(upstream, join_keys=keys, column_name=derived_id)
@@ -154,8 +158,10 @@ class RuntimeDerivedInputProvider:
         if not frames:
             raise AppProcessError("materialization has no published input dependencies")
         frame = join_frames(frames, join_keys=keys)
-        if context.plan.requires_full_day:
-            frame = _dated_members(frame, scope)
+        if context.plan.requires_full_day or cross_section:
+            frame = _attach_membership_evidence(
+                frame, scope, mask=context.plan.requires_full_day
+            )
         provenance = SourceSnapshotProvenance.from_ids(identities)
         loaded = DerivedInput(
             frame=frame,
@@ -166,6 +172,7 @@ class RuntimeDerivedInputProvider:
             knowledge_cutoff=bound.manifest.inputs.source_cutoff.isoformat(),
             history_start=scope.start.isoformat(),
             history_end=scope.end.isoformat(),
+            cross_section=cross_section,
         )
         self.assert_usable(loaded)
         return loaded
@@ -207,17 +214,23 @@ class RuntimeDerivedInputProvider:
         self._canonical.bind(loaded.data_version_id)
 
     def _load_derived(
-        self, derived_id: str, data_version_id: str, start: date, end: date
-    ) -> tuple[pl.DataFrame, list[str]]:
+        self,
+        derived_id: str,
+        bound: BoundPublication,
+        scope: PublishedHistoryScope,
+        end: date,
+    ) -> tuple[pl.DataFrame, list[str], bool]:
+        start = scope.start
         version = self._artifact_reader.resolve_offline_version(derived_id)
         remaining = {str(year) for year in range(start.year, end.year + 1)}
         frames: list[pl.DataFrame] = []
         identities: list[str] = []
+        cross_section = False
         for run in reversed(self._catalog.list_successful_runs(derived_id, version)):
             manifest = self._artifact_reader.read_run_manifest(
                 derived_id, version, run.run_id
             )
-            if manifest is None or manifest.get("data_version_id") != data_version_id:
+            if manifest is None or manifest.get("data_version_id") != bound.version_id:
                 continue
             years = {
                 item.partition_key
@@ -237,11 +250,17 @@ class RuntimeDerivedInputProvider:
             frame = self._artifact_reader.read_run_frame(
                 derived_id, version, run.run_id
             )
-            frames.append(
-                frame.filter(
-                    pl.col("trade_date").cast(pl.String).str.slice(0, 4).is_in(years)
-                )
+            frame = frame.filter(
+                pl.col("trade_date").cast(pl.String).str.slice(0, 4).is_in(years)
+                & pl.col("trade_date").is_between(start, end)
             )
+            try:
+                if uses_decision_membership(manifest):
+                    cross_section = True
+                    frame = self._qualify_upstream_sections(frame, bound, scope)
+            except AppQueryError as exc:
+                raise AppProcessError(str(exc), details=exc.details) from exc
+            frames.append(frame)
             identities.append(
                 f"derived:{derived_id}:v{version}:{run.run_id}:{manifest['manifest_hash']}"
             )
@@ -252,9 +271,53 @@ class RuntimeDerivedInputProvider:
             raise AppProcessError(
                 f"upstream {derived_id} lacks this canonical version's history"
             )
-        return pl.concat(frames, how="diagonal_relaxed").filter(
-            pl.col("trade_date").is_between(start, end)
-        ), identities
+        return pl.concat(frames, how="diagonal_relaxed"), identities, cross_section
+
+    def _qualify_upstream_sections(
+        self,
+        frame: pl.DataFrame,
+        bound: BoundPublication,
+        scope: PublishedHistoryScope,
+    ) -> pl.DataFrame:
+        """Carry failed section origins into dependent windows before evaluation."""
+        calendar = self._canonical.read(bound, "calendar")
+        sessions = (
+            open_trading_schedule(
+                calendar, scope.start.isoformat(), scope.end.isoformat()
+            )
+            .with_columns(pl.col("trade_date").str.to_date())
+            .select(decision_close().alias("decision_time"))
+            .filter(pl.col("decision_time") <= bound.manifest.inputs.source_cutoff)
+            .sort("decision_time")
+        )
+        mapping = (
+            frame.group_by("trade_date")
+            .agg(pl.col("availability_time").max().alias("ready"))
+            .sort("ready")
+            .join_asof(
+                sessions,
+                left_on="ready",
+                right_on="decision_time",
+                strategy="forward",
+                allow_exact_matches=False,
+            )
+            .with_columns(
+                pl.max_horizontal("decision_time", "ready").alias("decision_time")
+            )
+        )
+        refused = membership_changes(membership_timeline(scope), mapping)
+        if REFUSED_MEMBERSHIP_INPUT in frame.columns:
+            refused = pl.concat(
+                [
+                    refused,
+                    frame.filter(pl.col(REFUSED_MEMBERSHIP_INPUT)).select("trade_date"),
+                ]
+            )
+        return frame.with_columns(
+            pl.col("trade_date")
+            .is_in(refused["trade_date"].implode())
+            .alias(REFUSED_MEMBERSHIP_INPUT)
+        )
 
 
 def _previous_session_free_float(
@@ -294,14 +357,23 @@ def _previous_session_free_float(
     return eligible
 
 
-def _dated_members(frame: pl.DataFrame, scope: PublishedHistoryScope) -> pl.DataFrame:
-    """Select the frozen membership on each date before cross-section operators."""
+def _attach_membership_evidence(
+    frame: pl.DataFrame, scope: PublishedHistoryScope, *, mask: bool
+) -> pl.DataFrame:
+    """Attach the origin cohort's validity, keeping history available to windows."""
     try:
-        active = active_member_keys(membership_timeline(scope), frame).with_columns(
-            pl.lit(True).alias("__ditto_member")
-        )
+        timeline = membership_timeline(scope)
     except AppQueryError as exc:
         raise AppProcessError(str(exc), details=exc.details) from exc
+    frame = frame.join(membership_expiry(timeline, frame), on="trade_date", how="left")
+    return _dated_members(frame, timeline) if mask else frame
+
+
+def _dated_members(frame: pl.DataFrame, timeline: pl.DataFrame) -> pl.DataFrame:
+    """Select the frozen membership on each date before cross-section operators."""
+    active = active_member_keys(timeline, frame).with_columns(
+        pl.lit(True).alias("__ditto_member")
+    )
     return frame.join(
         active, on=["instrument_id", "trade_date"], how="left"
     ).with_columns(pl.col("__ditto_member").fill_null(False))

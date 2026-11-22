@@ -14,12 +14,15 @@ from ditto_features.materialization.publication import (
     CompatibilityManifest,
     CompatibilityManifestRecord,
 )
+from ditto_features.materialization.time_evidence import (
+    CANONICAL_AVAILABILITY_VERSION,
+    DECISION_MEMBERSHIP_VERSION,
+)
 from ditto_features.services.spec_registration import factor_spec_hash
 from ditto_platform.foundation.json_types import JsonDict
 
 from ditto_application.config import now_iso
 from ditto_application.processes.materialization.types import DerivedInput
-from ditto_application.published_membership import DECISION_MEMBERSHIP_VERSION
 from ditto_application.settings import ResearchExecutionSettings
 
 __all__ = ["build_manifest_record"]
@@ -56,7 +59,9 @@ def build_manifest_record(
         calendar_id=spec.calendar,
         timezone="Asia/Shanghai",
         time_semantics_version=DECISION_MEMBERSHIP_VERSION
-        if "membership_column" in flags
+        if "membership_column" in flags or inputs.cross_section
+        else CANONICAL_AVAILABILITY_VERSION
+        if inputs.data_version_id
         else "time-v1",
         source_snapshot_id=inputs.source_snapshot_id,
         source_snapshot_ids=inputs.source_snapshot_ids,

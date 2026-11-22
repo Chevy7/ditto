@@ -16,6 +16,7 @@ from ditto_data.services.canonical_data import (
 from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_types import AdjType
 from ditto_features.evaluation.sample import FactorEvaluationSample
+from ditto_features.materialization.time_evidence import REFUSED_MEMBERSHIP_INPUT
 from ditto_platform.foundation import get_environment
 
 from ditto_application.exceptions import AppQueryError
@@ -28,6 +29,7 @@ from ditto_application.published_membership import (
     active_member_keys,
     assert_aligned_membership,
     decision_close,
+    eligible_member_count,
     member_at,
     membership_timeline,
 )
@@ -169,9 +171,13 @@ class ForwardReturnService:
                 pl.col("decision_date").is_between(*self._decision_window)
             )
             assert_aligned_membership(self._membership, requested)
-            if requested.filter(pl.col("decision_date") != pl.col("trade_date")).height:
+            if REFUSED_MEMBERSHIP_INPUT in frame.columns and not (
+                frame.filter(pl.col(REFUSED_MEMBERSHIP_INPUT))
+                .join(requested.select("trade_date"), on="trade_date", how="semi")
+                .is_empty()
+            ):
                 raise AppQueryError(
-                    "cross-sectional factor needs recomputation at decision time",
+                    "cross-sectional factor has unqualified input membership",
                     details={"reason": "MEMBERSHIP_EVIDENCE_MISSING"},
                 )
         return (
@@ -251,9 +257,7 @@ class ForwardReturnService:
             pl.col("trade_date").is_between(first, last)
             & (decision_close() <= inputs.source_cutoff)
         )
-        eligible = active_member_keys(
-            self._membership, sessions=coverage_sessions
-        ).height
+        eligible = eligible_member_count(self._membership, coverage_sessions)
         return FactorEvaluationSample(
             asset_class=self.asset_class,
             scope_key=inputs.scope_key,

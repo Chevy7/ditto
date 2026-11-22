@@ -52,6 +52,7 @@ from ditto_application.published_history import (
     PublishedHistoryScope,
     open_trading_schedule,
 )
+from ditto_application.published_membership import uses_decision_membership
 from ditto_application.queries.historical_universe import (
     HistoricalUniverseQuery,
     HistoricalUniverseSources,
@@ -219,6 +220,7 @@ class ResearchDatasetBuildProcess:
                     derived_id, strategy=VersionResolutionStrategy.FALLBACK_TO_ACTIVE
                 )
             published = self._artifact_reader.read_publication(derived_id, version)
+            uses_decision_membership(published.manifest)
             identity = published.manifest.get("data_version_id")
             if not isinstance(identity, str):
                 raise AppProcessError("research requires canonical input identity")

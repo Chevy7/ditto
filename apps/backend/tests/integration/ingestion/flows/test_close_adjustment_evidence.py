@@ -29,6 +29,7 @@ from ditto_application.processes.quality.adjustment_reconciliation import (
 from ditto_application.published_history import PublishedHistoryScope
 from ditto_apps.api.routes import ingestion as ingestion_routes
 from ditto_apps.cli.commands import ops
+from ditto_apps.cli.main import app as cli_app
 from ditto_apps.jobs import close_session
 from ditto_apps.jobs.close_session import CloseSessionEvidence
 from ditto_apps.jobs.flows.history_publication import closed_a_share_history_flow
@@ -603,22 +604,22 @@ def _assert_legacy_publication(report, store, publication):
     }
 
 
-def _publish_fixture_scope(canonical, scope_key, asset, iid):
-    past = _DAY.replace(year=2025)
+def _publish_fixture_scope(canonical, scope_key, asset, iid, *, day=_DAY):
+    past = day.replace(year=2025)
     frame = pl.DataFrame(
         {
             "instrument_id": [iid, iid],
-            "trade_date": [past, _DAY],
+            "trade_date": [past, day],
             "source_snapshot_id": ["fixture", "fixture"],
-            "knowledge_date": [past, _DAY],
+            "knowledge_date": [past, day],
         },
     )
     scope = PublishedHistoryScope(
         asset_class=asset,
         source="tushare",
-        start=_DAY,
-        end=_DAY,
-        execution_start=_DAY,
+        start=day,
+        end=day,
+        execution_start=day,
         ticker_ids={},
         benchmark_ids={"000300.SH": 3},
         members=(),
@@ -642,7 +643,7 @@ def _publish_fixture_scope(canonical, scope_key, asset, iid):
         },
         PublicationInputs(
             source_observations=("fixture",),
-            source_cutoff=_NOW,
+            source_cutoff=_NOW + (day - _DAY),
             mapping_hash="a" * 64,
             rules_hash="b" * 64,
             code_hash="c" * 64,
@@ -948,8 +949,9 @@ def crashed_close_catalog(tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.pit
+@pytest.mark.parametrize("cutoff_first", [True, False])
 def test_close_restores_committed_pair_after_worker_exits(
-    tmp_path, monkeypatch, time_machine, crashed_close_catalog
+    tmp_path, monkeypatch, time_machine, crashed_close_catalog, cutoff_first
 ):
     restarted = crashed_close_catalog
     assert restarted.registered_release_days(_DAY - timedelta(days=1)) == ()
@@ -984,17 +986,35 @@ def test_close_restores_committed_pair_after_worker_exits(
     )
 
     context = _assert_registration_only_view(store, verifier, restarted)
+    if cutoff_first:
+        (cutoff_outcome,) = close_session.run_close_deadline(
+            _DAY.isoformat(), morning=False
+        )
+        assert (
+            cutoff_outcome["data_version_id"],
+            cutoff_outcome["etf_data_version_id"],
+        ) == (
+            stock,
+            etf,
+        )
+        assert store.read(_DAY) == ClosePublicationReceipt.model_validate(
+            cutoff_outcome
+        )
 
-    recovered = close_session.run_close_session(_DAY)
+    recovered = ClosePublicationReceipt.model_validate(
+        closed_a_share_history_flow.fn(_DAY.isoformat())
+    )
     assert recovered.status == "published"
     assert (recovered.data_version_id, recovered.etf_data_version_id) == (stock, etf)
     assert recovered.published_at == recovered.etf_published_at == _NOW
     proofs = canonical_recovery.CloseReleaseVerifications(restarted, store.root)
     assert proofs.read_first(stock, FULL_A_SHARE_HISTORY).verified_at == observed
     assert proofs.read_first(etf, CLOSE_ETF_HISTORY).verified_at == observed
-    close_session.run_close_session(_DAY, scheduled_cutoff=deadline)
+    close_session.run_close_deadline(_DAY.isoformat(), morning=False)
     (recorded_cutoff,) = store.read_cutoffs(_DAY)
-    assert recorded_cutoff.status == "published_after_deadline"
+    assert recorded_cutoff.status == (
+        "open_at_check" if cutoff_first else "published_after_deadline"
+    )
 
     time_machine.move_to(observed + timedelta(hours=1), tick=False)
     assert close_session.run_close_session(_DAY) == recovered
@@ -1008,6 +1028,81 @@ def test_close_restores_committed_pair_after_worker_exits(
     assert view.last_available_etf_release is not None
     assert view.last_available_etf_release.published_at == _NOW
     publish.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize("single_scope", [True, False])
+def test_close_cli_restores_committed_pair_after_worker_exits(
+    tmp_path, monkeypatch, time_machine, crashed_close_catalog, single_scope
+):
+    canonical = crashed_close_catalog
+    registrations = canonical.release_registrations(_DAY)
+    stock = registrations[FULL_A_SHARE_HISTORY].version_id
+    etf = registrations[CLOSE_ETF_HISTORY].version_id
+    store = CloseSessionEvidence(tmp_path / "operations" / "close-session")
+    proofs = canonical_recovery.CloseReleaseVerifications(canonical, store.root)
+    assert store.read(_DAY) is None
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(tmp_path))
+    monkeypatch.setenv("DITTO_CONFIG_ROOT", str(tmp_path / "config"))
+    monkeypatch.setenv("DITTO_CACHE_ROOT", str(tmp_path / "cache"))
+
+    observed = _NOW + timedelta(days=1)
+    time_machine.move_to(observed, tick=False)
+    with canonical.publication_batch():
+        newer = _publish_fixture_scope(
+            canonical, FULL_A_SHARE_HISTORY, "stock", 1, day=observed.date()
+        )
+    assert canonical.bind(scope_key=FULL_A_SHARE_HISTORY).version_id == newer != stock
+    part = canonical.bind(etf).manifest.datasets["etf_daily"].files[0]
+    path = canonical.root / "objects" / f"{part.sha256}.parquet"
+    raw = path.read_bytes()
+    path.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+    if single_scope:
+        stock_check = _verify_close_cli(FULL_A_SHARE_HISTORY, exit_code=0)
+        assert stock_check["scope_issues"] == {}
+        receipt = store.read(_DAY)
+        assert receipt is not None
+        assert receipt.scope_issues == {CLOSE_ETF_HISTORY: "VERSION_UNAVAILABLE"}
+        assert receipt.etf_data_version_id == etf
+        assert receipt.invalidated_at is None
+
+    result = _verify_close_cli(exit_code=1)
+    assert result["status"] == "partial"
+    assert result["scope_issues"] == {CLOSE_ETF_HISTORY: "VERSION_UNAVAILABLE"}
+    assert set(result["verified_at"]) == {FULL_A_SHARE_HISTORY}
+    assert proofs.read_first(stock, FULL_A_SHARE_HISTORY).verified_at == observed
+    with pytest.raises(ValueError, match="verification receipt missing"):
+        proofs.read_first(etf, CLOSE_ETF_HISTORY)
+
+    repaired_at = observed + timedelta(hours=1)
+    time_machine.move_to(repaired_at, tick=False)
+    path.write_bytes(raw)
+    _verify_close_cli(CLOSE_ETF_HISTORY, exit_code=0)
+    complete = store.read(_DAY)
+    assert complete is not None
+    assert complete.status == "published"
+    assert (complete.data_version_id, complete.etf_data_version_id) == (stock, etf)
+    assert complete.published_at == complete.etf_published_at == _NOW
+    time_machine.move_to(repaired_at + timedelta(hours=1), tick=False)
+    repeated = _verify_close_cli(exit_code=0)
+    assert set(repeated["verified_at"]) == {
+        FULL_A_SHARE_HISTORY,
+        CLOSE_ETF_HISTORY,
+    }
+    assert store.read(_DAY) == complete
+    assert proofs.read_first(stock, FULL_A_SHARE_HISTORY).verified_at == observed
+    assert proofs.read_first(etf, CLOSE_ETF_HISTORY).verified_at == repaired_at
+    assert canonical.release_registrations(_DAY) == registrations
+
+
+def _verify_close_cli(scope: str | None = None, *, exit_code: int):
+    args = ["ops", "verify-close-receipt", "--date", _DAY.isoformat()]
+    if scope is not None:
+        args.extend(("--scope", scope))
+    result = CliRunner().invoke(cli_app, args)
+    assert result.exit_code == exit_code, (result.output, result.exception)
+    return orjson.loads(result.stdout)
 
 
 def _assert_registration_only_view(store, verifier, restarted):

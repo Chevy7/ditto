@@ -12,7 +12,7 @@ import ditto_application.processes.materialization.orchestrator as orchestrator_
 import orjson
 import polars as pl
 import pytest
-from ditto_application.exceptions import AppProcessError
+from ditto_application.exceptions import AppProcessError, AppQueryError
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
     RuntimeDerivedInputProvider,
@@ -2875,3 +2875,159 @@ def test_materialized_clock_waits_for_rows_and_group_assignments(
     if expression.startswith("ts_delay"):
         expected_clocks[:2] = [datetime(2026, 1, 7, 7, tzinfo=UTC)] * 2
     assert clock == expected_clocks
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("exit_at_next_close", [False, True])
+def test_saved_cross_section_qualification_survives_derived_wrappers(
+    sqlite_client, tmp_path, exit_at_next_close
+):
+    from ditto_application.queries.evaluation import (
+        EvaluationOptions,
+        FactorEvaluationFacade,
+    )
+
+    days = [date(2026, 1, day) for day in (2, 5, 6, 7)]
+    prices = pl.DataFrame(
+        {
+            "instrument_id": [1] * 4 + [2] * 4 + [3] * 4,
+            "trade_date": days * 3,
+            "knowledge_date": days * 3,
+            "close": [10.0] * 4 + [20.0, 20.0, 22.0, 26.4] + [99.0] * 4,
+        }
+    )
+    third = {"instrument_id": 3, "effective_from": "2026-01-02"}
+    if exit_at_next_close:
+        third.update(
+            effective_to="2026-01-05",
+            known_at="2026-01-01",
+            effective_to_known_at="2026-01-04",
+        )
+    service, reader, canonical, catalog, _, request, _ = _canonical_materializer(
+        sqlite_client,
+        tmp_path,
+        "cs_rank(market.close)",
+        frame=prices,
+        membership=[
+            {"instrument_id": 1, "effective_from": "2026-01-02"},
+            {"instrument_id": 2, "effective_from": "2026-01-02"},
+            third,
+        ],
+    )
+    root = service.materialize(request)
+    historical = reader.read_run_frame(request.derived_id, 1, root.run_id)
+    assert historical.filter(pl.col("trade_date") == days[0])["value"].to_list() == [
+        1 / 3,
+        2 / 3,
+        1.0,
+    ]
+    facade = FactorEvaluationFacade(artifact_reader=reader, canonical=canonical)
+    options = EvaluationOptions(
+        start="2026-01-05", end="2026-01-05", holding_period=1, n_quantiles=2
+    )
+    for factor_id, expression in (
+        (request.derived_id, ""),
+        ("factor.identity", "@factor.canonical + 0"),
+        ("factor.nested", "@factor.identity + 0"),
+        ("factor.rolled", "ts_delay(@factor.canonical, 1)"),
+    ):
+        if expression:
+            _seed_spec(
+                catalog,
+                DerivedSpec(
+                    id=factor_id,
+                    version=1,
+                    role=DerivedRole.FACTOR,
+                    materialization_profile=MaterializationProfile.SERIES,
+                    expression=expression,
+                    universe_id="equities",
+                ),
+            )
+
+        rolling = factor_id == "factor.rolled"
+        decision = "2026-01-06" if rolling else "2026-01-05"
+        target = replace(options, start=decision, end=decision)
+        if expression:
+            service.materialize(replace(request, derived_id=factor_id))
+        if exit_at_next_close:
+            with pytest.raises(AppQueryError, match="membership"):
+                facade.evaluate_series(
+                    factor_id, 1, options=target, saved_diagnostics=True
+                )
+        else:
+            series = facade.evaluate_series(
+                factor_id, 1, options=target, saved_diagnostics=True
+            )
+            assert series.sample is not None
+            assert series.sample.labeled_count == series.sample.eligible_count == 3
+            assert series.gross_forward_returns is not None
+            assert series.gross_forward_returns.label_end_dates == (
+                days[3 if rolling else 2],
+            )
+
+    if exit_at_next_close:
+        assert historical.filter(pl.col("trade_date") == days[1])[
+            "value"
+        ].to_list() == [0.5, 1.0]
+        repaired = facade.evaluate_series(
+            request.derived_id,
+            1,
+            options=replace(options, start="2026-01-06", end="2026-01-06"),
+            saved_diagnostics=True,
+        )
+        assert repaired.sample is not None
+        assert repaired.sample.labeled_count == repaired.sample.eligible_count == 2
+
+
+@pytest.mark.pit
+def test_close_rebuilds_legacy_section_before_applying_coverage(
+    sqlite_client, tmp_path, monkeypatch
+):
+    from ditto_application.processes.materialization import manifest_builder
+    from ditto_application.queries.evaluation import FactorEvaluationFacade
+
+    days = [date(2026, 1, day) for day in (2, 5, 6, 7)]
+    prices = pl.DataFrame(
+        {
+            "instrument_id": [1] * 4 + [2] * 4,
+            "trade_date": days * 2,
+            "knowledge_date": days * 2,
+            "close": [10.0] * 4 + [20.0] * 4,
+        }
+    )
+    service, reader, canonical, _, _, request, _ = _canonical_materializer(
+        sqlite_client,
+        tmp_path,
+        "cs_rank(market.close)",
+        frame=prices,
+        minimum_close_coverage=1.0,
+    )
+    with monkeypatch.context() as old_runtime:
+        old_runtime.setattr(
+            manifest_builder,
+            "DECISION_MEMBERSHIP_VERSION",
+            "time-v2-decision-membership",
+        )
+        old = service.materialize(request)
+    facade = FactorEvaluationFacade(artifact_reader=reader, canonical=canonical)
+    with pytest.raises(AppQueryError, match="rebuilt membership"):
+        facade.evaluate_series(request.derived_id, 1)
+    with pytest.raises(ValueError, match="rebuilt membership"):
+        reader.read_frame(derived_id=request.derived_id, version=1, as_of="2026-01-07")
+    assert request.source_snapshot_id is not None
+    args = {
+        "trade_date": "2026-01-07",
+        "data_version_id": request.source_snapshot_id.removeprefix("canonical:"),
+        "scope_key": "equities",
+    }
+    (current,) = service.materialize_close_session(**args)
+    assert current.qualified
+    assert current.run_id is not None
+    assert current.run_id != old.run_id
+    assert current.eligible_count == current.valid_value_count == 2
+    retained = reader.read_run_frame(request.derived_id, 1, old.run_id)
+    assert retained.filter(pl.col("trade_date") == days[-1])["value"].to_list() == [
+        0.5,
+        1.0,
+    ]
+    assert service.materialize_close_session(**args) == (current,)

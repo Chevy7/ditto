@@ -67,6 +67,7 @@ class DerivedInput:
     knowledge_cutoff: str | None = None
     history_start: str | None = None
     history_end: str | None = None
+    cross_section: bool = False
 
     def assert_covers(self, request: DerivedMaterializationRequest) -> None:
         """Expanded output coverage must fit the actually bound publication."""

@@ -6,12 +6,13 @@ UniverseService - 标的池子服务.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 import polars as pl
 from ditto_platform.foundation import traced
 
+from ditto_data.helpers.pit.membership import membership_close, membership_transition
 from ditto_data.storage.capital.index_composition import IndexCompositionReader
 from ditto_data.storage.metadata.instrument import InstrumentReader, SecurityQuery
 from ditto_data.storage.metadata.universe import (
@@ -66,13 +67,51 @@ class UniverseService:
 
         Args:
             universe_id: 标的池 ID.
-            asof: 时间点日期.
+            asof: 生效日期视图，基于当前留存的业务区间。决策须使用 get_members_at。
 
         Returns:
             Instrument ID 列表.
 
         """
         return self._universe_reader.get_constituent_instrument_ids(universe_id, asof)
+
+    def get_members_at(self, universe_id: str, knowledge_cutoff: datetime) -> list[int]:
+        """Project the membership changes observable at an aware decision cutoff."""
+        if knowledge_cutoff.utcoffset() is None:
+            raise ValueError("membership decision cutoff must be timezone aware")
+        universe = self._universe_reader.get_universe(universe_id)
+        if universe is None:
+            return []
+        source_ref = str(universe.get("source_ref") or "")
+        registry = (
+            universe.get("universe_type") == "derived"
+            and source_ref.split(":", 1)[0] == "instrument_registry"
+        )
+        members: set[int] = set()
+        for row in self._universe_reader.get_constituent_history(universe_id):
+            first = date.fromisoformat(row["effective_from"])
+            # Future effective entries cannot affect this decision.
+            if membership_close(first) > knowledge_cutoff:
+                continue
+            registered = registry and row.get("source") == source_ref
+            entry = membership_transition(
+                first, row.get("known_at"), inferred=registered
+            )
+            end = (
+                date.fromisoformat(row["effective_to"]) if row["effective_to"] else None
+            )
+            if entry <= knowledge_cutoff and (
+                end is None
+                or knowledge_cutoff < membership_close(end)
+                or knowledge_cutoff
+                < membership_transition(
+                    end,
+                    row.get("effective_to_known_at"),
+                    inferred=registered,
+                )
+            ):
+                members.add(row["instrument_id"])
+        return sorted(members)
 
     @traced("metadata.universe.get_filtered_universe")
     def get_filtered_universe(

@@ -25,6 +25,7 @@ from ditto_analysis.research.specs import (
     SpineSpec,
 )
 from ditto_features.errors import DerivedValidationError
+from ditto_features.materialization.time_evidence import MEMBERSHIP_EXPIRES_AT
 from ditto_kernel.market import CalendarId, GrainId
 
 from ditto_application.exceptions import AppQueryError
@@ -218,8 +219,12 @@ def _pit_join(
     else:
         availability_instant = fallback_instant
         declared_usable = pl.lit(True)
+    membership_evidence = (
+        [MEMBERSHIP_EXPIRES_AT] if MEMBERSHIP_EXPIRES_AT in source_frame.columns else []
+    )
     try:
         prepared_source = source_frame.select(
+            *membership_evidence,
             pl.col("instrument_id").cast(pl.Int64),
             _date_column(pl.col("trade_date")).alias("source_trade_date"),
             availability_instant.alias("source_availability_time"),
@@ -248,6 +253,17 @@ def _pit_join(
         by="instrument_id",
         strategy="backward",
     )
+    if membership_evidence:
+        expires = pl.col(MEMBERSHIP_EXPIRES_AT).dt.convert_time_zone(_MARKET_TZ_NAME)
+        joined = joined.with_columns(
+            pl.when(
+                (pl.col("source_availability_time") < pl.col("known_at"))
+                & (expires.is_null() | (pl.col("known_at") < expires))
+            )
+            .then(pl.col(derived_id))
+            .alias(derived_id)
+        ).drop(MEMBERSHIP_EXPIRES_AT)
+
     return joined.select([*left_frame.columns, derived_id]).sort("sample_row_id")
 
 

@@ -10,6 +10,7 @@ from ditto_features.materialization.dependency_registry import (
 from ditto_features.materialization.dependency_registry import (
     classify_dependencies as _classify_dependencies,
 )
+from ditto_features.materialization.time_evidence import REFUSED_MEMBERSHIP_INPUT
 
 from ditto_application.processes.materialization.types import MissingDependencyError
 
@@ -92,6 +93,8 @@ def prepare_derived_frame(
         selected_columns.append("value")
     if "availability_time" in frame.columns:
         selected_columns.append("availability_time")
+    if REFUSED_MEMBERSHIP_INPUT in frame.columns:
+        selected_columns.append(REFUSED_MEMBERSHIP_INPUT)
     prepared = frame.select(selected_columns)
     renamed: dict[str, str] = {}
     if "value" in prepared.columns:
@@ -109,15 +112,30 @@ def join_frames(
     """Left-join multiple frames on *join_keys* and coalesce availability times."""
     base = frames[0]
     availability_columns = ["availability_time__0"]
+    refused_columns = (
+        [REFUSED_MEMBERSHIP_INPUT] if REFUSED_MEMBERSHIP_INPUT in base.columns else []
+    )
     for index, frame in enumerate(frames[1:], start=1):
         renamed = {
             column: f"{column}__{index}"
             for column in frame.columns
             if column.startswith("availability_time__")
+            or column == REFUSED_MEMBERSHIP_INPUT
         }
         next_frame = frame.rename(renamed)
-        availability_columns.extend(renamed.values())
+        availability_columns.extend(
+            col for col in renamed.values() if col.startswith("availability_time__")
+        )
+        if REFUSED_MEMBERSHIP_INPUT in renamed:
+            refused_columns.append(renamed[REFUSED_MEMBERSHIP_INPUT])
         base = base.join(next_frame, on=join_keys, how="left")
+    if refused_columns:
+        refused = base.select(
+            pl.any_horizontal(pl.col(refused_columns).fill_null(False)).alias(
+                REFUSED_MEMBERSHIP_INPUT
+            )
+        )
+        base = base.drop(refused_columns).hstack(refused)
     return base.with_columns(
         pl.max_horizontal(
             *(pl.col(column) for column in availability_columns),

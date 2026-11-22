@@ -211,7 +211,7 @@ def verify_close_receipt(
         None, "--scope", help="核验范围 (可重复), 默认核验 A 股与 ETF"
     ),
 ) -> None:
-    """Fully verify the close receipt's published versions and save observations."""
+    """Fully verify the day's published versions and recover missing close receipts."""
     try:
         day = date.fromisoformat(trade_date)
     except ValueError as exc:

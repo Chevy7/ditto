@@ -53,6 +53,7 @@ from packages.application.tests.published_materialization_support import (
 FACTOR_ID = "fx-momentum-20"
 EMPTY_FACTOR_ID = "fx-empty-window"
 WARMUP_FACTOR_ID = "fx-rolling-window"
+RANK_FACTOR_ID = "fx-cross-sectional-rank"
 CONSTANT_FACTOR_ID = "fx-constant-cross-section"
 MISSING_ROW_FACTOR_ID = "fx-missing-row"
 START_DATE = "2026-01-05"
@@ -182,6 +183,17 @@ def evaluation_runtime(
         version_id,
         factor_id=WARMUP_FACTOR_ID,
         expression="ts_mean(etf.close, 2)",
+        start=START_DATE,
+        end=END_DATE,
+    )
+
+    materialize_factor(
+        client,
+        root,
+        canonical,
+        version_id,
+        factor_id=RANK_FACTOR_ID,
+        expression="cs_rank(etf.close)",
         start=START_DATE,
         end=END_DATE,
     )
@@ -546,3 +558,32 @@ def test_http_reports_missing_member_row_at_the_saved_decision(web: TestClient) 
         )
         == 5
     )
+
+
+@pytest.mark.pit
+def test_http_saves_close_rank_at_the_next_legal_session(web: TestClient) -> None:
+    first, decision, exit_day = (day.isoformat() for day in _TRADING_DAYS[:3])
+    path = f"/api/v1/research/factors/{RANK_FACTOR_ID}/evaluation-runs"
+    same_close = web.post(
+        path,
+        json=_body(start_date=first, end_date=first, holding_period=1),
+        headers={"Idempotency-Key": "same-close-rank"},
+    )
+    assert same_close.status_code == 422, same_close.text
+    response = web.post(
+        path,
+        json=_body(start_date=decision, end_date=decision, holding_period=1),
+        headers={"Idempotency-Key": "next-close-rank"},
+    )
+    assert response.status_code == 201, response.text
+    saved = response.json()["data"]
+    reopened = web.get(f"{path}/{saved['run_id']}")
+    assert reopened.status_code == 200, reopened.text
+    result = reopened.json()["data"]
+    assert (
+        result["sample"]["eligible_count"]
+        == result["sample"]["labeled_count"]
+        == N_INSTRUMENTS
+    )
+    assert result["series"]["dates"] == [decision]
+    assert result["series"]["gross_forward_returns"]["label_end_dates"] == [exit_day]

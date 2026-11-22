@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import Literal
-from zoneinfo import ZoneInfo
 
 from dishka import Provider, Scope, provide
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
@@ -263,10 +262,18 @@ def _index_universe_discovery(
         knowledge_cutoff: datetime,
     ) -> HistoricalUniverseSources:
         if asset_kind == "stock":
-            asof = knowledge_cutoff.astimezone(ZoneInfo("Asia/Shanghai"))
-            members = set(
-                metadata.universe.get_universe(universe_id, asof.date().isoformat())
-            )
+            try:
+                members = set(
+                    metadata.universe.get_members_at(universe_id, knowledge_cutoff)
+                )
+            except ValueError as exc:
+                raise AppProcessError(
+                    "universe lacks decision-time membership evidence",
+                    details={
+                        "reason": "ASSEMBLY_MEMBERSHIP_EVIDENCE_MISSING",
+                        "universe_id": universe_id,
+                    },
+                ) from exc
             if not members:
                 raise AppProcessError(
                     f"unknown universe: {universe_id}",
