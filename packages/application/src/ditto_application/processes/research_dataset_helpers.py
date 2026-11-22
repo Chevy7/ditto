@@ -25,7 +25,10 @@ from ditto_analysis.research.specs import (
     SpineSpec,
 )
 from ditto_features.errors import DerivedValidationError
-from ditto_features.materialization.time_evidence import MEMBERSHIP_EXPIRES_AT
+from ditto_features.materialization.time_evidence import (
+    MEMBERSHIP_EXPIRES_AT,
+    available_at,
+)
 from ditto_kernel.market import CalendarId, GrainId
 
 from ditto_application.exceptions import AppQueryError
@@ -242,29 +245,55 @@ def _pit_join(
     prepared_source = prepared_source.drop("_declared_usable")
     if prepared_source["source_availability_time"].null_count():
         raise AppQueryError("source availability_time and trade_date are both missing")
-    prepared_source = prepared_source.sort(
-        ["instrument_id", "source_availability_time", "source_trade_date"]
-    )
-
-    joined = left_frame.sort(["instrument_id", "known_at", "trade_date"]).join_asof(
-        prepared_source,
-        left_on="known_at",
-        right_on="source_availability_time",
-        by="instrument_id",
-        strategy="backward",
-    )
     if membership_evidence:
-        expires = pl.col(MEMBERSHIP_EXPIRES_AT).dt.convert_time_zone(_MARKET_TZ_NAME)
-        joined = joined.with_columns(
-            pl.when(
-                (pl.col("source_availability_time") < pl.col("known_at"))
-                & (expires.is_null() | (pl.col("known_at") < expires))
-            )
-            .then(pl.col(derived_id))
-            .alias(derived_id)
-        ).drop(MEMBERSHIP_EXPIRES_AT)
-
+        joined = _join_cross_sections(left_frame, prepared_source, derived_id)
+    else:
+        joined = left_frame.sort(["instrument_id", "known_at", "trade_date"]).join_asof(
+            prepared_source.sort(
+                ["instrument_id", "source_availability_time", "source_trade_date"]
+            ),
+            left_on="known_at",
+            right_on="source_availability_time",
+            by="instrument_id",
+            strategy="backward",
+        )
     return joined.select([*left_frame.columns, derived_id]).sort("sample_row_id")
+
+
+def _join_cross_sections(
+    left_frame: pl.DataFrame, source: pl.DataFrame, derived_id: str
+) -> pl.DataFrame:
+    day, clock = "source_trade_date", "source_availability_time"
+    sections = (
+        source.group_by(day)
+        .agg(pl.col(clock).max(), pl.col(MEMBERSHIP_EXPIRES_AT).min())
+        .sort([clock, day])
+        .unique(subset=clock, keep="last", maintain_order=True)
+        .filter(pl.col(day) == pl.col(day).cum_max())
+    )
+    selected = left_frame.sort("known_at").join_asof(
+        sections,
+        left_on="known_at",
+        right_on=clock,
+        strategy="backward",
+        allow_exact_matches=False,
+    )
+    return selected.join(
+        source.select("instrument_id", day, derived_id),
+        on=["instrument_id", day],
+        how="left",
+        validate="m:1",
+    ).with_columns(
+        pl.when(
+            available_at(
+                pl.col(clock).dt.convert_time_zone("UTC"),
+                pl.col("known_at").dt.convert_time_zone("UTC"),
+                cross_section=True,
+            )
+        )
+        .then(pl.col(derived_id))
+        .alias(derived_id)
+    )
 
 
 def _source_value_column(source_frame: pl.DataFrame) -> str:

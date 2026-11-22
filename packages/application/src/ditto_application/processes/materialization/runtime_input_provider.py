@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import polars as pl
@@ -13,11 +13,15 @@ from ditto_data.services.canonical_data import (
 )
 from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_types import AdjType
+from ditto_features.expression.compiler import compile_historical_section_clock
 from ditto_features.materialization.dependency_registry import dependency_contracts
 from ditto_features.materialization.provenance import (
     SourceSnapshotProvenance,
 )
-from ditto_features.materialization.time_evidence import REFUSED_MEMBERSHIP_INPUT
+from ditto_features.materialization.time_evidence import (
+    MEMBERSHIP_EXPIRES_AT,
+    REFUSED_MEMBERSHIP_INPUT,
+)
 from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
 
@@ -43,6 +47,8 @@ from ditto_application.published_membership import (
     membership_timeline,
     uses_decision_membership,
 )
+
+LAST_SECTION_DECISION = "__ditto_last_section_decision"
 
 
 class RuntimeDerivedInputProvider:
@@ -158,9 +164,10 @@ class RuntimeDerivedInputProvider:
         if not frames:
             raise AppProcessError("materialization has no published input dependencies")
         frame = join_frames(frames, join_keys=keys)
+        clock_steps: tuple[pl.Expr, ...] = ()
         if context.plan.requires_full_day or cross_section:
-            frame = _attach_membership_evidence(
-                frame, scope, mask=context.plan.requires_full_day
+            frame, clock_steps = self._attach_membership_evidence(
+                frame, bound, scope, context
             )
         provenance = SourceSnapshotProvenance.from_ids(identities)
         loaded = DerivedInput(
@@ -173,6 +180,7 @@ class RuntimeDerivedInputProvider:
             history_start=scope.start.isoformat(),
             history_end=scope.end.isoformat(),
             cross_section=cross_section,
+            membership_clock_steps=clock_steps,
         )
         self.assert_usable(loaded)
         return loaded
@@ -280,16 +288,7 @@ class RuntimeDerivedInputProvider:
         scope: PublishedHistoryScope,
     ) -> pl.DataFrame:
         """Carry failed section origins into dependent windows before evaluation."""
-        calendar = self._canonical.read(bound, "calendar")
-        sessions = (
-            open_trading_schedule(
-                calendar, scope.start.isoformat(), scope.end.isoformat()
-            )
-            .with_columns(pl.col("trade_date").str.to_date())
-            .select(decision_close().alias("decision_time"))
-            .filter(pl.col("decision_time") <= bound.manifest.inputs.source_cutoff)
-            .sort("decision_time")
-        )
+        sessions = self._decision_sessions(bound, scope)
         mapping = (
             frame.group_by("trade_date")
             .agg(pl.col("availability_time").max().alias("ready"))
@@ -318,6 +317,67 @@ class RuntimeDerivedInputProvider:
             .is_in(refused["trade_date"].implode())
             .alias(REFUSED_MEMBERSHIP_INPUT)
         )
+
+    def _decision_sessions(
+        self, bound: BoundPublication, scope: PublishedHistoryScope
+    ) -> pl.DataFrame:
+        calendar = self._canonical.read(bound, "calendar")
+        return (
+            open_trading_schedule(
+                calendar, scope.start.isoformat(), scope.end.isoformat()
+            )
+            .with_columns(pl.col("trade_date").str.to_date())
+            .select(decision_close().alias("decision_time"))
+            .filter(pl.col("decision_time") <= bound.manifest.inputs.source_cutoff)
+            .sort("decision_time")
+        )
+
+    def _attach_membership_evidence(
+        self,
+        frame: pl.DataFrame,
+        bound: BoundPublication,
+        scope: PublishedHistoryScope,
+        context: InputContext,
+    ) -> tuple[pl.DataFrame, tuple[pl.Expr, ...]]:
+        """Keep the actual cohort and mark nested sections unavailable before expiry."""
+        try:
+            timeline = membership_timeline(scope)
+        except AppQueryError as exc:
+            raise AppProcessError(str(exc), details=exc.details) from exc
+        expiry = membership_expiry(timeline, frame)
+        if not context.plan.requires_full_day:
+            return frame.join(expiry, on="trade_date", how="left"), ()
+        frame = _dated_members(frame, timeline)
+        steps = compile_historical_section_clock(
+            context.spec,
+            membership_column="__ditto_member",
+            availability_column="availability_time",
+            section_deadline_column=LAST_SECTION_DECISION,
+        )
+        if steps:
+            expiry = (
+                expiry.sort(MEMBERSHIP_EXPIRES_AT)
+                .join_asof(
+                    self._decision_sessions(bound, scope),
+                    left_on=MEMBERSHIP_EXPIRES_AT,
+                    right_on="decision_time",
+                    allow_exact_matches=False,
+                )
+                .rename({"decision_time": LAST_SECTION_DECISION})
+                .with_columns(
+                    pl.when(
+                        pl.col(MEMBERSHIP_EXPIRES_AT).is_not_null()
+                        & (
+                            pl.col(LAST_SECTION_DECISION).is_null()
+                            | (pl.col(LAST_SECTION_DECISION) <= decision_close())
+                        )
+                    )
+                    .then(pl.lit(datetime.min.replace(tzinfo=UTC)))
+                    .otherwise(pl.col(LAST_SECTION_DECISION))
+                    .alias(LAST_SECTION_DECISION)
+                )
+            )
+        return frame.join(expiry, on="trade_date", how="left"), steps
 
 
 def _previous_session_free_float(
@@ -355,18 +415,6 @@ def _previous_session_free_float(
     if eligible.select(keys).is_duplicated().any():
         raise AppProcessError("ambiguous free-float valuation at the decision cutoff")
     return eligible
-
-
-def _attach_membership_evidence(
-    frame: pl.DataFrame, scope: PublishedHistoryScope, *, mask: bool
-) -> pl.DataFrame:
-    """Attach the origin cohort's validity, keeping history available to windows."""
-    try:
-        timeline = membership_timeline(scope)
-    except AppQueryError as exc:
-        raise AppProcessError(str(exc), details=exc.details) from exc
-    frame = frame.join(membership_expiry(timeline, frame), on="trade_date", how="left")
-    return _dated_members(frame, timeline) if mask else frame
 
 
 def _dated_members(frame: pl.DataFrame, timeline: pl.DataFrame) -> pl.DataFrame:

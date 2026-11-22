@@ -23,6 +23,7 @@ from ditto_features.expression.ast import (
 )
 from ditto_features.expression.codegen._builders import compile_call
 from ditto_features.expression.codegen._helpers import read_window_at
+from ditto_features.expression.contracts import UNQUALIFIED_SECTION_CLOCK
 from ditto_features.expression.diagnostics import Span, make_compile_error
 from ditto_features.expression.registry import (
     P0_OPERATOR_SPECS,
@@ -43,6 +44,8 @@ class _CodegenContext:
     temporary_prefix: str
     membership_column: str | None = None
     availability_column: str | None = None
+    section_deadline_column: str | None = None
+    historical_operand: bool = False
 
 
 _BINARY_OPERATORS: dict[str, BinaryOperation] = {
@@ -68,6 +71,7 @@ def compile_expression(
     source: str,
     membership_column: str | None = None,
     availability_column: str | None = None,
+    section_deadline_column: str | None = None,
 ) -> tuple[pl.Expr, ...]:
     """Compile a native sequence, staging nested windows before their parents."""
     context = _CodegenContext(
@@ -76,6 +80,7 @@ def compile_expression(
         time_keys=list(spec.effective_time_keys),
         membership_column=membership_column,
         availability_column=availability_column,
+        section_deadline_column=section_deadline_column,
         steps=[],
         temporary_prefix="__ditto_expr_"
         + sha256(f"{spec.id}:{spec.version}:{source}".encode()).hexdigest()[:16]
@@ -180,8 +185,13 @@ def _compile_call_node(node: CallNode, context: _CodegenContext) -> pl.Expr:
         span=node.span,
     )
     window = node.name.startswith(("ts_", "cs_", "group_"))
+    operand_context = (
+        replace(context, historical_operand=True)
+        if context.section_deadline_column is not None and node.name.startswith("ts_")
+        else context
+    )
     compiled_args = tuple(
-        _compile_argument(argument, context, stage_window=window)
+        _compile_argument(argument, operand_context, stage_window=window)
         for argument in node.arguments
     )
     eligible = pl.col(context.membership_column) if context.membership_column else None
@@ -222,7 +232,15 @@ def _compile_availability_call(
     if name.startswith("ts_"):
         return _window_availability(node, arguments, row_clock, context)
     if name.startswith(("cs_", "group_")):
-        return _section_availability(node, arguments, eligible, row_clock, context)
+        clock = _section_availability(node, arguments, eligible, row_clock, context)
+        if context.historical_operand and context.section_deadline_column is not None:
+            deadline = pl.col(context.section_deadline_column)
+            return (
+                pl.when(clock >= deadline)
+                .then(pl.lit(UNQUALIFIED_SECTION_CLOCK))
+                .otherwise(clock)
+            )
+        return clock
     return pl.max_horizontal(*arguments)
 
 

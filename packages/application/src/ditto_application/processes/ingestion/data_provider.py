@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from hashlib import sha256
+from zoneinfo import ZoneInfo
 
 import orjson
 import polars as pl
@@ -827,10 +828,18 @@ class ServiceBackedDataProvider:
         asof: str | None = None,
     ) -> pl.DataFrame:
         """获取因子数据."""
+        identity_date = asof
+        if asof is not None and ("T" in asof or " " in asof):
+            instant = datetime.fromisoformat(asof)
+            if instant.utcoffset() is None:
+                raise ValueError("factor cutoff must be timezone aware")
+            identity_date = (
+                instant.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
+            )
         ticker_to_id = self._metadata.instrument.resolve_instrument_ids_batch(
             identifiers=list(instruments),
             source="tushare",
-            asof=asof,
+            asof=identity_date,
         )
         instrument_ids = tuple(
             ticker_to_id[t] for t in instruments if t in ticker_to_id
@@ -844,4 +853,5 @@ class ServiceBackedDataProvider:
             instrument_ids=instrument_ids,
             start=start,
             end=end,
+            as_of=asof,
         )

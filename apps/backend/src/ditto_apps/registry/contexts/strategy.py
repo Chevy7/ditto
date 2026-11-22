@@ -104,12 +104,14 @@ def create_strategy_bundle() -> Generator[StrategyBundle]:
         catalog_service = container.get(StrategyCatalogService)
         governance = container.get(GovernanceService)
         runs = container.get(StrategyRunLifecycleStore)
+        writer = container.get(StrategyRunWriterProtocol)
         yield StrategyBundle(
             strategy_facade=container.get(StrategyFacade),
             catalog_service=catalog_service,
             run_service=runs,
             recover_report=container.get(BacktestReportRecovery),
-            run_writer=container.get(StrategyRunWriterProtocol),
+            run_writer=writer,
+            backtest_attempts=writer,
             signal_package_publisher=container.get(SignalPackagePublisher),
             sizing_context_builder=container.get(ManualSizingContextBuilder),
             trade_date_resolver=container.get(AShareTradeDateResolver),

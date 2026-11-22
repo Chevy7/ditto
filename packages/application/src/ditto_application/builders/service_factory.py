@@ -84,6 +84,7 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
 from ditto_application.artifact_evidence import (
     ArtifactFileLayout,
     save_historical_inputs_files,
+    verify_historical_inputs_files,
 )
 from ditto_application.builders._resolution import (
     ResolutionResult,
@@ -673,6 +674,44 @@ def _settlement_calendar(
     return days
 
 
+def _verified_replay_publication(
+    layout: ArtifactFileLayout,
+    retained: StrategyArtifactRecord,
+    config: BacktestCatalogRequestConfig,
+    runtime: PublishedStrategyRuntime,
+    requested_versions: list[str],
+) -> str:
+    version = retained.metadata.get("data_version_id")
+    expected = {
+        "input_status": "ready",
+        "purpose": "historical_reconstruction"
+        if config.historical_reconstruction
+        else "ordinary_backtest",
+        "strategy_version": runtime.record.version,
+        "code_version": config.code_version,
+        "spec_hash": runtime.spec_hash,
+        "parameter_hash": runtime.parameter_hash,
+        "rebalance_freq": config.rebalance_freq,
+        "start_date": config.start_date,
+        "end_date": config.end_date,
+    }
+    original = layout.resolve(retained)
+    if (
+        retained.run_id != config.run_id
+        or retained.strategy_id != config.strategy_id
+        or retained.artifact_type is not ArtifactKind.HISTORICAL_INPUTS
+        or not isinstance(version, str)
+        or (requested_versions and requested_versions != [version])
+        or any(retained.metadata.get(key) != value for key, value in expected.items())
+        or original is None
+        or not verify_historical_inputs_files(original)
+    ):
+        raise AppBuilderError(
+            "Backtest takeover requires the verified original frozen inputs"
+        )
+    return version
+
+
 class BacktestRuntimeBuilder:
     """为 published strategy 组装最小可运行回测依赖。"""
 
@@ -938,6 +977,7 @@ class BacktestRuntimeBuilder:
         fee_model: FeeModel | None = None,
         slippage_model: SlippageModel | None = None,
         allow_experimental_data: bool = False,
+        replay_frozen_inputs: bool = False,
     ) -> PublishedBacktestRuntime:
         """Persist the exact frozen-input preflight even when execution is blocked."""
         if config.research_snapshot_id is not None:
@@ -971,32 +1011,20 @@ class BacktestRuntimeBuilder:
                 "backtest requires durable " + "run/publication/evidence services"
             )
         evidence_layout = self._evidence_layout
-        if (
-            self._artifact_service.get_artifact(f"{config.run_id}:historical_inputs")
-            is not None
-        ):
+        prior = self._artifact_service.get_artifact(
+            f"{config.run_id}:historical_inputs"
+        )
+        if prior is not None and not replay_frozen_inputs:
             raise AppBuilderError(
                 "historical inputs already frozen; "
                 + "create a new run to refresh evidence"
             )
         try:
-            requested_versions = [
-                identity.removeprefix("canonical:")
-                for identity in config.data_catalog_identities
-                if identity.startswith("canonical:")
-            ]
-            if len(requested_versions) > 1:
-                raise AppBuilderError("one canonical data version is required per run")
-            if config.resume_from_run_id:
-                requested_versions = [
-                    self._resume_publication(
-                        config, strategy_runtime, requested_versions
-                    )
-                ]
+            version_id = self._requested_publication(
+                config, strategy_runtime, prior, evidence_layout, replay_frozen_inputs
+            )
             bound = self._bind_history(
-                strategy_runtime,
-                requested_versions[0] if requested_versions else None,
-                config.historical_reconstruction,
+                strategy_runtime, version_id, config.historical_reconstruction
             )
             historical = FrozenHistoryProvider.from_publication(
                 self._canonical_data, bound
@@ -1077,33 +1105,63 @@ class BacktestRuntimeBuilder:
             historical.release()
             raise
         finally:
-            evidence["decision_dates"] = list(historical.decision_dates)
-            evidence["financial_coverage"] = historical.financial_coverage
-            evidence["rebalance_calendar_start"] = historical.rebalance_calendar_start
-            evidence["members"] = list(historical.members)
-            evidence["instrument_ids"] = list(historical.instrument_ids)
-            # 大字段一律文件化（票 local-034）：内联 metadata 会超 SQLite
-            # ~1GiB 单字符串上限并吞掉主流程结果；摘要只留行数+文件身份。
-            evidence_directory = evidence_layout.artifact_dir(
-                config.run_id, "historical_inputs"
-            )
-            evidence["evidence_files"] = save_historical_inputs_files(
-                evidence_directory,
-                roster=historical.roster,
-                membership_intervals=historical.membership_intervals,
-                participation=historical.participation,
-            )
-            self._artifact_service.save_artifact(
-                StrategyArtifactRecord(
-                    artifact_id=f"{config.run_id}:historical_inputs",
-                    strategy_id=config.strategy_id,
-                    run_id=config.run_id,
-                    artifact_type=ArtifactKind.HISTORICAL_INPUTS,
-                    file_path=str(evidence_directory.relative_to(evidence_layout.root)),
-                    metadata=evidence,
-                    created_at=historical.frozen_at.isoformat(),
+            if prior is None:
+                evidence["decision_dates"] = list(historical.decision_dates)
+                evidence["financial_coverage"] = historical.financial_coverage
+                evidence["rebalance_calendar_start"] = (
+                    historical.rebalance_calendar_start
                 )
+                evidence["members"] = list(historical.members)
+                evidence["instrument_ids"] = list(historical.instrument_ids)
+                evidence_directory = evidence_layout.artifact_dir(
+                    config.run_id, "historical_inputs"
+                )
+                evidence["evidence_files"] = save_historical_inputs_files(
+                    evidence_directory,
+                    roster=historical.roster,
+                    membership_intervals=historical.membership_intervals,
+                    participation=historical.participation,
+                )
+                self._artifact_service.save_artifact(
+                    StrategyArtifactRecord(
+                        artifact_id=f"{config.run_id}:historical_inputs",
+                        strategy_id=config.strategy_id,
+                        run_id=config.run_id,
+                        artifact_type=ArtifactKind.HISTORICAL_INPUTS,
+                        file_path=str(
+                            evidence_directory.relative_to(evidence_layout.root)
+                        ),
+                        metadata=evidence,
+                        created_at=historical.frozen_at.isoformat(),
+                    )
+                )
+
+    def _requested_publication(
+        self,
+        config: BacktestCatalogRequestConfig,
+        runtime: PublishedStrategyRuntime,
+        prior: StrategyArtifactRecord | None,
+        layout: ArtifactFileLayout,
+        replay_frozen_inputs: bool,
+    ) -> str | None:
+        versions = [
+            identity.removeprefix("canonical:")
+            for identity in config.data_catalog_identities
+            if identity.startswith("canonical:")
+        ]
+        if len(versions) > 1:
+            raise AppBuilderError("one canonical data version is required per run")
+        if config.resume_from_run_id:
+            versions = [self._resume_publication(config, runtime, versions)]
+        if prior is not None:
+            return _verified_replay_publication(
+                layout, prior, config, runtime, versions
             )
+        if replay_frozen_inputs and not versions:
+            raise AppBuilderError(
+                "Backtest takeover requires a fixed canonical version"
+            )
+        return versions[0] if versions else None
 
     def _resume_publication(
         self,
@@ -1839,6 +1897,7 @@ class StrategyServiceFactory:
             fee_model=resolved_options.fee_model,
             slippage_model=resolved_options.slippage_model,
             allow_experimental_data=resolved_options.allow_experimental_data,
+            replay_frozen_inputs=resolved_options.replay_frozen_inputs,
         )
         resolved_options = replace(
             resolved_options,

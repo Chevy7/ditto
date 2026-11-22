@@ -531,13 +531,20 @@ class TestServiceBackedDataProvider:
             instruments=("000001.SZ",),
             start="2024-01-01",
             end="2024-12-31",
+            asof="2024-06-30T17:00:00Z",
         )
         assert result.equals(expected)
+        mocks[
+            "metadata"
+        ].instrument.resolve_instrument_ids_batch.assert_called_once_with(
+            identifiers=["000001.SZ"], source="tushare", asof="2024-07-01"
+        )
         mocks["derived"].query_for_evaluation.assert_called_once_with(
             derived_ids=("momentum_20d",),
             instrument_ids=(1,),
             start="2024-01-01",
             end="2024-12-31",
+            as_of="2024-06-30T17:00:00Z",
         )
 
     def test_get_factor_empty_instruments(self) -> None:

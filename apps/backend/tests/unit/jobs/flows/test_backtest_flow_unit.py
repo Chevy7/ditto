@@ -11,7 +11,6 @@ from unittest.mock import Mock
 
 import pytest
 from ditto_application.exceptions import AppCommandError
-from ditto_application.processes.execution.backtest_audit import REPORT_WRITE_FAILURE
 from ditto_application.queries.artifact_utils import compute_total_return
 from ditto_apps.jobs.flows.backtest import (
     BacktestFlowRequest,
@@ -451,31 +450,6 @@ class TestRunBacktestFlowStateMachine:
             "failed",
             error_message="engine crash",
         )
-
-    def test_lost_prefect_report_retry_preserves_other_worker_state(
-        self,
-        mocker: MockerFixture,
-        mock_facade: Mock,
-        mock_run_service: Mock,
-        mock_run_writer: Mock,
-    ) -> None:
-        mocker.patch("ditto_apps.jobs.flows.backtest.flow_run.run_count", 2)
-        mock_run_service.get_run.return_value = Mock(
-            status="failed",
-            error_message=REPORT_WRITE_FAILURE,
-            run_id="same-run",
-            config_json='{"start_date":"2025-01-01"}',
-        )
-        mock_run_service.retry_failed.return_value = False
-        with pytest.raises(RuntimeError, match="could not claim the original run"):
-            RUNNER(
-                run_id="same-run",
-                strategy_id="test",
-                start_date="2025-01-01",
-                end_date="2025-01-31",
-            )
-        mock_facade.run_backtest_from_catalog.assert_not_called()
-        mock_run_writer.update_status.assert_not_called()
 
     def test_no_writer_still_executes(
         self,

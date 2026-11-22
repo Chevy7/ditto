@@ -8,12 +8,18 @@ SQLitePool for direct SQL access.
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import asdict
 from typing import Any
 
+import orjson
 from ditto_platform.foundation import SQLitePool, logger, traced
 
 from ditto_strategy._internal import utc_now
-from ditto_strategy.runs.models import StrategyRunCheckpointRecord, StrategyRunRecord
+from ditto_strategy.runs.models import (
+    BacktestJobAttempt,
+    StrategyRunCheckpointRecord,
+    StrategyRunRecord,
+)
 
 __all__ = [
     "SQLiteStrategyRunCheckpointReader",
@@ -186,6 +192,23 @@ _UPDATE_RUNNING_SQL = """
 UPDATE strategy_run
 SET status = ?
 WHERE run_id = ? AND status = 'pending'
+"""
+
+_LATEST_BACKTEST_ATTEMPT_SQL = """
+SELECT metadata
+FROM strategy_artifact
+WHERE run_id = ? AND artifact_type = 'diagnostics'
+  AND json_extract(metadata, '$.kind') = 'backtest_job_attempt'
+ORDER BY json_extract(metadata, '$.sequence') DESC
+LIMIT 1
+"""
+
+_CLAIM_BACKTEST_ATTEMPT_SQL = """
+UPDATE strategy_run
+SET status = 'running', completed_at = '', error_message = '',
+    progress_pct = 0.0, current_step = '', completed_days = 0, total_days = 0
+WHERE run_id = ? AND mode = 'backtest' AND status = ?
+  AND status IN ('pending', 'running', 'failed')
 """
 
 _RETRY_FAILED_SQL = """
@@ -397,6 +420,63 @@ class SQLiteStrategyRunWriter:
     def init_schema(self) -> None:
         """Create strategy_run table + indexes (idempotent)."""
         _init_schema(self._pool)
+
+    def latest_backtest_attempt(self, run_id: str) -> BacktestJobAttempt | None:
+        """Read the most recent durable job owner for this backtest."""
+        row = (
+            self._pool.get_connection()
+            .execute(_LATEST_BACKTEST_ATTEMPT_SQL, (run_id,))
+            .fetchone()
+        )
+        if row is None:
+            return None
+        return BacktestJobAttempt(**orjson.loads(row[0])["attempt"])
+
+    def claim_backtest_attempt(
+        self,
+        run_id: str,
+        *,
+        expected_status: str,
+        previous: BacktestJobAttempt | None,
+        attempt: BacktestJobAttempt,
+    ) -> bool:
+        """CAS the run status and append its owner in one transaction."""
+        conn = self._pool.get_connection()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(_LATEST_BACKTEST_ATTEMPT_SQL, (run_id,)).fetchone()
+            current = orjson.loads(row[0]) if row is not None else None
+            if (current["attempt"] if current is not None else None) != (
+                asdict(previous) if previous is not None else None
+            ):
+                return False
+            cursor = conn.execute(
+                _CLAIM_BACKTEST_ATTEMPT_SQL, (run_id, expected_status)
+            )
+            if not cursor.rowcount:
+                return False
+            metadata = orjson.dumps(
+                {
+                    "kind": "backtest_job_attempt",
+                    "sequence": 1 if current is None else current["sequence"] + 1,
+                    "attempt": asdict(attempt),
+                }
+            ).decode()
+            conn.execute(
+                """INSERT INTO strategy_artifact (
+                       artifact_id, strategy_id, run_id, artifact_type,
+                       metadata, created_at
+                   )
+                   SELECT ?, strategy_id, run_id, 'diagnostics', ?, ?
+                   FROM strategy_run WHERE run_id = ?""",
+                (
+                    f"{run_id}:job-attempt:{attempt.running_state_id}",
+                    metadata,
+                    utc_now(),
+                    run_id,
+                ),
+            )
+            return True
 
     @traced("store.strategy_run_writer.save")
     def save(self, record: StrategyRunRecord) -> bool:

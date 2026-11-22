@@ -729,9 +729,14 @@ def persist_daily_participation(
     )
     # 同族大字段文件化（票 local-034）：全市场池成员×日行内联会超 SQLite 上限。
     directory = evidence_layout.artifact_dir(run_id, "daily_participation")
+    artifact_id = f"{run_id}:daily_participation"
+    decisions = data_feed.decision_participation(rows)
+    if prior := artifact_service.get_artifact(artifact_id):
+        _verify_replayed_participation(evidence_layout, prior, directory, decisions)
+        return
     artifact_service.save_artifact(
         StrategyArtifactRecord(
-            artifact_id=f"{run_id}:daily_participation",
+            artifact_id=artifact_id,
             strategy_id=strategy_id,
             run_id=run_id,
             artifact_type=ArtifactKind.DAILY_PARTICIPATION,
@@ -740,10 +745,34 @@ def persist_daily_participation(
                 "evidence_files": {
                     "participation": save_participation_file(
                         directory,
-                        data_feed.decision_participation(rows),
+                        decisions,
                     )
                 }
             },
             created_at=datetime.now(UTC).isoformat(),
         )
     )
+
+
+def _verify_replayed_participation(
+    layout: ArtifactFileLayout,
+    prior: StrategyArtifactRecord,
+    directory: Path,
+    decisions: pl.DataFrame | pl.LazyFrame,
+) -> None:
+    """Compare replay evidence without replacing any previously indexed file."""
+    original = layout.resolve(prior)
+    if original is None or Path(original.file_path) != directory.resolve():
+        raise AppProcessError("Backtest takeover has no original daily participation")
+    with tempfile.TemporaryDirectory(dir=directory.parent) as stage:
+        identity = save_participation_file(Path(stage), decisions)
+    path = directory / str(identity["file"])
+    if (
+        prior.metadata.get("evidence_files") != {"participation": identity}
+        or path.is_symlink()
+        or not path.is_file()
+        or sha256_file(path) != identity["sha256"]
+    ):
+        raise AppProcessError(
+            "Backtest takeover conflicts with original daily participation"
+        )

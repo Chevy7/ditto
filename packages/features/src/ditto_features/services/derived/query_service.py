@@ -74,6 +74,7 @@ class DerivedQueryService:
                 instrument_ids=query.instrument_ids,
                 as_of=query.as_of,
                 streaming=streaming,
+                latest_section=True,
             )
             if frame.is_empty():
                 continue

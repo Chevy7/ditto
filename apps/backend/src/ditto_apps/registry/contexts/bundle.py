@@ -56,6 +56,7 @@ from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_strategy.contracts import (
+    BacktestAttemptStore,
     StrategyCatalogReader,
     StrategyRunStatusWriter,
 )
@@ -105,6 +106,7 @@ class StrategyBundle:
     sizing_context_builder: ManualSizingContextBuilder | None = None
     trade_date_resolver: AShareTradeDateResolver | None = None
     seed_bootstrap: SeedStrategyBootstrap | None = None
+    backtest_attempts: BacktestAttemptStore | None = None
 
 
 @dataclass(frozen=True)

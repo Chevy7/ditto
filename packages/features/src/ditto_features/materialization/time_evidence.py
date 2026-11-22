@@ -2,6 +2,8 @@
 
 from collections.abc import Mapping
 
+import polars as pl
+
 DECISION_MEMBERSHIP_VERSION = "time-v4-decision-membership"
 CANONICAL_AVAILABILITY_VERSION = "time-v4-canonical-availability"
 
@@ -17,3 +19,13 @@ def requires_membership_evidence(manifest: Mapping[str, object]) -> bool:
     if version == CANONICAL_AVAILABILITY_VERSION:
         return False
     raise ValueError("factor requires rebuilt membership and availability evidence")
+
+
+def available_at(
+    availability: pl.Expr, cutoff: pl.Expr, *, cross_section: bool
+) -> pl.Expr:
+    """Keep the source section usable only while its cohort remains valid."""
+    if cross_section:
+        expires = pl.col(MEMBERSHIP_EXPIRES_AT)
+        return (availability < cutoff) & (expires.is_null() | (cutoff < expires))
+    return availability <= cutoff

@@ -329,6 +329,7 @@ class BacktestServiceOptions:
     frozen_inputs_release: Callable[[], None] | None = None
     validate_inputs: Callable[[], None] | None = None
     report_request_hash: str = ""
+    replay_frozen_inputs: bool = False
 
 
 def _assert_resume_hash(*, label: str, expected: str, actual: str) -> None:

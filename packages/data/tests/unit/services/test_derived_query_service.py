@@ -785,6 +785,7 @@ class TestStreamingMemoryManagement:
             instrument_ids=(1,),
             as_of=None,
             streaming=True,
+            latest_section=True,
         )
 
     def test_query_for_evaluation_passes_streaming_to_read_frame(self) -> None:

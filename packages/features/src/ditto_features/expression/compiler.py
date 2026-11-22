@@ -123,6 +123,30 @@ def compute_compile_cache_key(
     return cache_key, analysis, compile_identity, ast
 
 
+def compile_historical_section_clock(
+    spec: DerivedSpec,
+    *,
+    membership_column: str,
+    availability_column: str,
+    section_deadline_column: str,
+) -> tuple[pl.Expr, ...]:
+    """Follow inlined historical sections without altering their raw clocks."""
+    ast = ExpressionParser(tokenize(spec.expression), spec.expression).parse()
+    steps = compile_expression(
+        ast,
+        spec,
+        source=spec.expression,
+        membership_column=membership_column,
+        availability_column=availability_column,
+        section_deadline_column=section_deadline_column,
+    )
+    return (
+        steps
+        if any(section_deadline_column in step.meta.root_names() for step in steps)
+        else ()
+    )
+
+
 class ExpressionCompiler:
     """Compile a derived expression into executable Polars state."""
 

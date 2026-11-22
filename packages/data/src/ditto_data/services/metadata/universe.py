@@ -87,15 +87,20 @@ class UniverseService:
             universe.get("universe_type") == "derived"
             and source_ref.split(":", 1)[0] == "instrument_registry"
         )
+        lifecycle = self._registered_lifecycles() if registry else {}
         members: set[int] = set()
         for row in self._universe_reader.get_constituent_history(universe_id):
             first = date.fromisoformat(row["effective_from"])
             # Future effective entries cannot affect this decision.
             if membership_close(first) > knowledge_cutoff:
                 continue
-            registered = registry and row.get("source") == source_ref
+            listed, delisted = (
+                lifecycle.get(row["instrument_id"], (None, None))
+                if row.get("source") == source_ref
+                else (None, None)
+            )
             entry = membership_transition(
-                first, row.get("known_at"), inferred=registered
+                first, row.get("known_at"), inferred=listed == first.isoformat()
             )
             end = (
                 date.fromisoformat(row["effective_to"]) if row["effective_to"] else None
@@ -107,11 +112,24 @@ class UniverseService:
                 < membership_transition(
                     end,
                     row.get("effective_to_known_at"),
-                    inferred=registered,
+                    inferred=delisted == end.isoformat(),
                 )
             ):
                 members.add(row["instrument_id"])
         return sorted(members)
+
+    def _registered_lifecycles(self) -> dict[int, tuple[str | None, str | None]]:
+        securities = self._instrument_reader.find_securities(
+            SecurityQuery(is_active=None)
+        )
+        if securities.is_empty():
+            return {}
+        return {
+            iid: (listed, delisted)
+            for iid, listed, delisted in securities.select(
+                "instrument_id", "list_date", "delist_date"
+            ).iter_rows()
+        }
 
     @traced("metadata.universe.get_filtered_universe")
     def get_filtered_universe(

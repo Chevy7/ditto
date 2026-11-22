@@ -26,7 +26,10 @@ from ditto_features.compile_cache import SQLiteCompileCache
 from ditto_features.derived_types import DerivedSpec, MaterializationProfile
 from ditto_features.errors import DerivedIntegrityError
 from ditto_features.expression import CompiledDerivedExpression
-from ditto_features.expression.contracts import evaluate_expression_steps
+from ditto_features.expression.contracts import (
+    UNQUALIFIED_SECTION_CLOCK,
+    evaluate_expression_steps,
+)
 from ditto_features.materialization import (
     DerivedExecutionPlan,
     DerivedExecutionPlanner,
@@ -37,7 +40,11 @@ from ditto_features.materialization import (
     DerivedRunTrigger,
 )
 from ditto_features.materialization.publication import CompatibilityManifestRecord
-from ditto_features.materialization.time_evidence import REFUSED_MEMBERSHIP_INPUT
+from ditto_features.materialization.time_evidence import (
+    MEMBERSHIP_EXPIRES_AT,
+    REFUSED_MEMBERSHIP_INPUT,
+    available_at,
+)
 from ditto_features.models.derived import (
     DerivedCheckpointRecord,
     DerivedCheckpointStatus,
@@ -74,6 +81,7 @@ from ditto_application.processes.materialization.minimal_dq import (
     build_minimal_dq_record,
 )
 from ditto_application.processes.materialization.runtime_input_provider import (
+    LAST_SECTION_DECISION,
     RuntimeDerivedInputProvider,
 )
 from ditto_application.processes.materialization.types import (
@@ -301,6 +309,7 @@ def _evaluate_window(
     frame: pl.DataFrame,
     *,
     canonical: bool,
+    membership_clock_steps: tuple[pl.Expr, ...] = (),
 ) -> pl.DataFrame:
     if compiled.availability_steps:
         result = compiled.evaluate_with_availability(
@@ -314,25 +323,40 @@ def _evaluate_window(
             )
     else:
         result = compiled.evaluate(frame)
-    if REFUSED_MEMBERSHIP_INPUT in frame.columns:
-        # The clock program follows the same dependency windows as the values.
-        evidence = evaluate_expression_steps(
-            frame.with_columns(
-                pl.when(pl.col(REFUSED_MEMBERSHIP_INPUT))
-                .then(pl.col("availability_time"))
-                .alias("availability_time")
-            ),
-            compiled.availability_steps,
-            output=REFUSED_MEMBERSHIP_INPUT,
-        )[REFUSED_MEMBERSHIP_INPUT].is_not_null()
-        result = result.with_columns(evidence).with_columns(
-            pl.when(~pl.col(REFUSED_MEMBERSHIP_INPUT))
-            .then(pl.col("value"))
-            .alias("value")
+    if membership_clock_steps or REFUSED_MEMBERSHIP_INPUT in frame.columns:
+        result = _exclude_unqualified_sections(
+            frame, result, membership_clock_steps or compiled.availability_steps
         )
     if "__ditto_member" in result.columns:
         return result.filter(pl.col("__ditto_member")).drop("__ditto_member")
     return result
+
+
+def _exclude_unqualified_sections(
+    frame: pl.DataFrame, result: pl.DataFrame, steps: tuple[pl.Expr, ...]
+) -> pl.DataFrame:
+    if REFUSED_MEMBERSHIP_INPUT in frame.columns:
+        frame = frame.with_columns(
+            pl.when(pl.col(REFUSED_MEMBERSHIP_INPUT))
+            .then(pl.lit(UNQUALIFIED_SECTION_CLOCK))
+            .otherwise(pl.col("availability_time"))
+            .alias("availability_time")
+        )
+    refused = (
+        evaluate_expression_steps(frame, steps, output=REFUSED_MEMBERSHIP_INPUT)[
+            REFUSED_MEMBERSHIP_INPUT
+        ]
+        == UNQUALIFIED_SECTION_CLOCK
+    ).fill_null(False)
+    return (
+        result.with_columns(refused)
+        .with_columns(
+            pl.when(~pl.col(REFUSED_MEMBERSHIP_INPUT))
+            .then(pl.col("value"))
+            .alias("value")
+        )
+        .drop(LAST_SECTION_DECISION, strict=False)
+    )
 
 
 def _finite_value_count(frame: pl.DataFrame) -> int:
@@ -381,6 +405,8 @@ def _qualify_close_target(
     spec: DerivedSpec,
     minimum: object,
     read_members: Callable[[], tuple[pl.DataFrame, datetime]],
+    *,
+    cross_section: bool,
 ) -> CloseFactorOutput:
     if (
         REFUSED_MEMBERSHIP_INPUT in target.columns
@@ -400,9 +426,16 @@ def _qualify_close_target(
         if not target.is_empty()
         else target
     )
+    required = {"availability_time"}
+    if cross_section:
+        required.add(MEMBERSHIP_EXPIRES_AT)
     visible = (
-        eligible.filter(pl.col("availability_time") <= cutoff)
-        if "availability_time" in eligible.columns
+        eligible.filter(
+            available_at(
+                pl.col("availability_time"), pl.lit(cutoff), cross_section=cross_section
+            )
+        )
+        if required.issubset(eligible.columns)
         else eligible.clear()
     )
     return _qualify_close_coverage(observed, members.height, eligible, visible, minimum)
@@ -588,7 +621,10 @@ class DerivedMaterializationOrchestrator:
             )
             if retained is None:
                 materialized_frame = _evaluate_window(
-                    compiled, prepared_frame, canonical=canonical
+                    compiled,
+                    prepared_frame,
+                    canonical=canonical,
+                    membership_clock_steps=loaded.membership_clock_steps,
                 )
             else:
                 previous, materialized_frame = retained
@@ -602,7 +638,12 @@ class DerivedMaterializationOrchestrator:
                 )
                 remaining = prepared_frame.filter(requested & ~covered)
                 if not remaining.is_empty():
-                    fresh = _evaluate_window(compiled, remaining, canonical=canonical)
+                    fresh = _evaluate_window(
+                        compiled,
+                        remaining,
+                        canonical=canonical,
+                        membership_clock_steps=loaded.membership_clock_steps,
+                    )
                     materialized_frame = pl.concat([materialized_frame, fresh]).sort(
                         [*spec.entity_keys, *spec.effective_time_keys]
                     )
@@ -786,9 +827,10 @@ class DerivedMaterializationOrchestrator:
             return None
         if manifest is None or manifest.get("data_version_id") != data_version_id:
             return None
+        cross_section = False
         if isinstance(self._input_provider, RuntimeDerivedInputProvider):
             try:
-                uses_decision_membership(manifest)
+                cross_section = uses_decision_membership(manifest)
             except AppError:
                 return None
         reader.assert_manifest_usable(manifest)
@@ -820,6 +862,7 @@ class DerivedMaterializationOrchestrator:
             spec,
             record.spec_json.get("minimum_close_coverage"),
             partial(provider.close_members, data_version_id, scope_key, trade_date),
+            cross_section=cross_section,
         )
 
     # ------------------------------------------------------------------

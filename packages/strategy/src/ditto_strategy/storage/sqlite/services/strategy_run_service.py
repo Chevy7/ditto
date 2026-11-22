@@ -7,6 +7,7 @@ from typing import Protocol, runtime_checkable
 from ditto_kernel.strategy import RunStatus
 
 from ditto_strategy._internal import utc_now
+from ditto_strategy.contracts import BacktestAttemptStore
 from ditto_strategy.runs.models import StrategyRunCheckpointRecord, StrategyRunRecord
 
 __all__ = [
@@ -50,7 +51,7 @@ class StrategyRunReaderProtocol(Protocol):
 
 
 @runtime_checkable
-class StrategyRunWriterProtocol(Protocol):
+class StrategyRunWriterProtocol(BacktestAttemptStore, Protocol):
     """策略运行写入协议."""
 
     def save(self, record: StrategyRunRecord) -> bool:

@@ -61,6 +61,10 @@ def membership_timeline(scope: PublishedHistoryScope) -> pl.DataFrame:
                 or interval.get("effective_to_known_at") is None
             ):
                 raise ValueError("same-day membership requires both observations")
+            if interval.get("known_at_source") == "local:legacy_constituent_created_at":
+                raise ValueError(
+                    "legacy row creation time does not prove observed membership"
+                )
             listing = roster.get(instrument, {})
             fixed_roster = not dynamic and first <= scope.start and last is None
             entry = membership_transition(

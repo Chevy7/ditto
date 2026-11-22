@@ -1575,3 +1575,26 @@ def test_legacy_membership_schema_upgrade_keeps_unproved_exit_unknown(
         )
     finally:
         upgraded.close()
+
+
+@pytest.mark.pit
+def test_legacy_created_at_is_not_a_membership_observation(
+    service, metadata_db
+) -> None:
+    universe = service.universe
+    universe.create_universe("legacy-index", "Legacy", universe_type="index")
+    metadata_db.execute(
+        "INSERT INTO universe_constituent "
+        "(universe_id,instrument_id,effective_from,created_at) "
+        "VALUES ('legacy-index',3,'2026-01-05','2026-01-05 06:30:00')"
+    )
+    metadata_db.commit()
+    frozen = freeze_membership_intervals(
+        service,
+        "legacy-index",
+        start="2026-01-05",
+        end="2026-01-09",
+    )
+    assert frozen[0].get("known_at") is None
+    with pytest.raises(ValueError, match="no observation time"):
+        universe.get_members_at("legacy-index", datetime(2026, 1, 5, 7, tzinfo=UTC))

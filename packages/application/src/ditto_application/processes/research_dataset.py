@@ -288,9 +288,12 @@ class ResearchDatasetBuildProcess:
             )
             source_snapshot_ids.update(sources)
             source_frame = published.frame.filter(
-                pl.col("instrument_id").is_in(universe_ids)
-                & (pl.col("trade_date") <= date.fromisoformat(end))
+                pl.col("trade_date") <= date.fromisoformat(end)
             )
+            if not uses_decision_membership(published.manifest):
+                source_frame = source_frame.filter(
+                    pl.col("instrument_id").is_in(universe_ids)
+                )
             dataset_frame = _pit_join(
                 left_frame=dataset_frame,
                 source_frame=source_frame,

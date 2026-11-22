@@ -46,6 +46,18 @@ class StrategyRunRecord:
 
 
 @dataclass(frozen=True)
+class BacktestJobAttempt:
+    """Durable job owner and the state authorizing its takeover."""
+
+    flow_run_id: str
+    running_state_id: str
+    request_hash: str
+    code_version: str
+    previous_state_id: str = ""
+    previous_state_type: str = ""
+
+
+@dataclass(frozen=True)
 class StrategyRunCheckpointRecord:
     """
     策略运行 checkpoint 记录.
@@ -79,4 +91,4 @@ class StrategyRunCheckpointRecord:
         return bool(self.resume_from)
 
 
-__all__ = ["StrategyRunCheckpointRecord", "StrategyRunRecord"]
+__all__ = ["BacktestJobAttempt", "StrategyRunCheckpointRecord", "StrategyRunRecord"]

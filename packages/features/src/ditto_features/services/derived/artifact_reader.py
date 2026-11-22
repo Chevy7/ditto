@@ -24,7 +24,7 @@ from ditto_features.errors import (
 )
 from ditto_features.materialization.provenance import SourceSnapshotProvenance
 from ditto_features.materialization.time_evidence import (
-    MEMBERSHIP_EXPIRES_AT,
+    available_at,
     requires_membership_evidence,
 )
 from ditto_features.models.derived import (
@@ -67,6 +67,7 @@ class DerivedArtifactFrameRequest:
     streaming: bool = False
     max_rows: int | None = None
     as_lazy: bool = False
+    latest_section: bool = False
 
 
 @dataclass(frozen=True)
@@ -341,6 +342,7 @@ class DerivedArtifactReader:
         streaming: bool = False,
         max_rows: int | None = None,
         as_lazy: Literal[False] = False,
+        latest_section: bool = False,
     ) -> pl.DataFrame: ...
 
     @overload
@@ -358,6 +360,7 @@ class DerivedArtifactReader:
         streaming: bool = False,
         max_rows: int | None = None,
         as_lazy: Literal[True],
+        latest_section: bool = False,
     ) -> pl.DataFrame | pl.LazyFrame: ...
 
     def read_frame(
@@ -379,14 +382,7 @@ class DerivedArtifactReader:
 
         """
         frame_request = _normalize_frame_request(request, params)
-        frame = self._build_filtered_lazy_frame(
-            derived_id=frame_request.derived_id,
-            version=frame_request.version,
-            instrument_ids=frame_request.instrument_ids,
-            start=frame_request.start,
-            end=frame_request.end,
-            as_of=frame_request.as_of,
-        )
+        frame = self._build_filtered_lazy_frame(frame_request)
 
         if frame is None:
             return pl.DataFrame()
@@ -422,14 +418,7 @@ class DerivedArtifactReader:
         return collected
 
     def _build_filtered_lazy_frame(
-        self,
-        *,
-        derived_id: str,
-        version: int,
-        instrument_ids: tuple[int, ...] | None = None,
-        start: str | None = None,
-        end: str | None = None,
-        as_of: str | None = None,
+        self, request: DerivedArtifactFrameRequest
     ) -> pl.LazyFrame | None:
         """
         Build a filtered LazyFrame for the given artifact version.
@@ -441,14 +430,18 @@ class DerivedArtifactReader:
         Returns ``None`` when no parquet files exist for the requested
         date range (convenient for the ``as_lazy=False`` early-return).
         """
+        derived_id, version = request.derived_id, request.version
         spec_record = self._require_catalog_entry(derived_id, version)
-        has_membership_evidence = False
+        time_key = _effective_time_key(spec_record)
         if self._check_input_version is not None:
             publication = self.read_publication(derived_id, version)
-            if as_of is not None:
-                has_membership_evidence = requires_membership_evidence(
-                    publication.manifest
-                )
+            cross_section = requires_membership_evidence(publication.manifest)
+            cutoff = request.as_of
+            if cross_section and request.latest_section and cutoff is None:
+                knowledge_cutoff = publication.manifest.get("knowledge_cutoff")
+                if not isinstance(knowledge_cutoff, str):
+                    raise ValueError("cross-sectional factor has no bound cutoff")
+                cutoff = knowledge_cutoff
             frame = publication.frame.with_columns(
                 pl.lit(publication.manifest["data_version_id"]).alias(
                     "data_version_id"
@@ -460,44 +453,15 @@ class DerivedArtifactReader:
                 ).alias("data_limitations"),
             ).lazy()
         else:
-            frame = self._read_catalog_partitions(derived_id, version, start, end)
+            cross_section, cutoff = False, request.as_of
+            frame = self._read_catalog_partitions(
+                derived_id, version, request.start, request.end
+            )
             if frame is None:
                 return None
-
-        time_key = _effective_time_key(spec_record)
-        if instrument_ids:
-            frame = frame.filter(pl.col("instrument_id").is_in(instrument_ids))
-
-        # 时间列可能是 Date 或 ISO 字符串（按 artifact 物化形态）：
-        # 按列 dtype 选择可比字面量（ISO 字符串序即时间序）。
-        schema = frame.collect_schema()
-
-        def _bound(value: str) -> pl.Expr:
-            if schema.get(time_key) == pl.Utf8:
-                return pl.lit(value[:10])
-            return pl.lit(_coerce_date(value))
-
-        if start is not None:
-            frame = frame.filter(pl.col(time_key) >= _bound(start))
-        if end is not None:
-            frame = frame.filter(pl.col(time_key) <= _bound(end))
-        if as_of is not None:
-            cutoff = _knowledge_cutoff(as_of)
-            availability = _pit_availability(
-                frame.collect_schema()
-            ).dt.convert_time_zone("UTC")
-            cutoff_utc = cutoff.astimezone(UTC)
-            available = _available_at(availability, cutoff_utc, has_membership_evidence)
-            frame = frame.filter(
-                (
-                    pl.col(time_key)
-                    <= _bound(
-                        cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
-                    )
-                )
-                & available
-            )
-        return frame
+        return _filter_slice(
+            frame, time_key, request, cutoff, cross_section=cross_section
+        )
 
     def _read_catalog_partitions(
         self, derived_id: str, version: int, start: str | None, end: str | None
@@ -616,13 +580,46 @@ class DerivedArtifactReader:
                 )
 
 
-def _available_at(
-    availability: pl.Expr, cutoff: datetime, cross_section: bool
-) -> pl.Expr:
-    if cross_section:
-        expires = pl.col(MEMBERSHIP_EXPIRES_AT)
-        return (availability < cutoff) & (expires.is_null() | (cutoff < expires))
-    return availability <= cutoff
+def _filter_slice(
+    frame: pl.LazyFrame,
+    time_key: str,
+    request: DerivedArtifactFrameRequest,
+    as_of: str | None,
+    *,
+    cross_section: bool,
+) -> pl.LazyFrame:
+    schema = frame.collect_schema()
+
+    def bound(value: str) -> pl.Expr:
+        return pl.lit(
+            value[:10] if schema.get(time_key) == pl.String else _coerce_date(value)
+        )
+
+    if request.start is not None:
+        frame = frame.filter(pl.col(time_key) >= bound(request.start))
+    if request.end is not None:
+        frame = frame.filter(pl.col(time_key) <= bound(request.end))
+    if as_of is not None:
+        cutoff = _knowledge_cutoff(as_of)
+        clock = _pit_availability(schema).dt.convert_time_zone("UTC")
+        if cross_section:
+            clock = clock.max().over(time_key)
+        frame = frame.filter(
+            (
+                pl.col(time_key)
+                <= bound(
+                    cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
+                )
+            )
+            & available_at(
+                clock, pl.lit(cutoff.astimezone(UTC)), cross_section=cross_section
+            )
+        )
+    if cross_section and request.latest_section:
+        frame = frame.filter(pl.col(time_key) == pl.col(time_key).max())
+    if request.instrument_ids:
+        frame = frame.filter(pl.col("instrument_id").is_in(request.instrument_ids))
+    return frame
 
 
 def _effective_time_key(spec_record: DerivedSpecRecord) -> str:
@@ -656,6 +653,7 @@ def _normalize_frame_request(
         streaming=_bool_param(params.get("streaming")),
         max_rows=_optional_int(params.get("max_rows")),
         as_lazy=_bool_param(params.get("as_lazy")),
+        latest_section=_bool_param(params.get("latest_section")),
     )
 
 

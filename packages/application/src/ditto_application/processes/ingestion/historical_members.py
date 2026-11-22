@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import date
 from itertools import pairwise
 from typing import cast
 
@@ -37,7 +37,7 @@ def freeze_membership_intervals(
             raise AppBuilderError("invalid frozen membership intervals")
         intervals = cast(list[dict[str, object]], saved)
     else:
-        intervals = _membership_history(metadata, universe)
+        intervals = metadata.universe.get_constituent_history(universe)
         legacy_ids = original.get("instrument_ids") if original is not None else None
         if legacy_ids is not None and legacy_ids != []:
             if not isinstance(legacy_ids, list) or not all(
@@ -78,24 +78,6 @@ def freeze_membership_intervals(
             f"universe {universe} 在 {start}..{end} 解析到 0 成员; 检查成员历史区间"
         )
     return selected
-
-
-def _membership_history(
-    metadata: MetadataService, universe: str
-) -> list[dict[str, object]]:
-    """Retain observation times for index and sector membership."""
-    intervals = metadata.universe.get_constituent_history(universe)
-    detail = metadata.universe.get_universe_detail(universe)
-    if detail and detail.get("universe_type") in ("index", "sector"):
-        for interval in intervals:
-            observed = interval.get("created_at")
-            if interval.get("known_at") is None and observed is not None:
-                timestamp = datetime.fromisoformat(str(observed))
-                if timestamp.tzinfo is None:
-                    timestamp = timestamp.replace(tzinfo=UTC)
-                interval["known_at"] = timestamp.isoformat()
-                interval["known_at_source"] = "local:legacy_constituent_created_at"
-    return intervals
 
 
 def freeze_roster(

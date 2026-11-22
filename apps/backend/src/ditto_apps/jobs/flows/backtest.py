@@ -21,7 +21,6 @@ from ditto_application.commands.backtest import (
 )
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.exceptions import AppProcessError
-from ditto_application.processes.execution.backtest_audit import REPORT_WRITE_FAILURE
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestServiceOptions,
@@ -34,8 +33,9 @@ from ditto_application.processes.execution.fee_override import (
 from ditto_application.queries.artifact_utils import compute_total_return
 from ditto_kernel.strategy import ImpactModel, RunStatus
 from prefect import flow
-from prefect.runtime import flow_run
+from prefect.context import FlowRunContext
 
+from ditto_apps.jobs.flows.backtest_attempt import claim_backtest_job
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 
 
@@ -174,9 +174,8 @@ def run_backtest_flow(
 
     """
     flow_request = _normalize_flow_request(request, wire_params)
-    request_hash = sha256(
-        orjson.dumps(asdict(flow_request), option=orjson.OPT_SORT_KEYS)
-    ).hexdigest()
+    request_bytes = orjson.dumps(asdict(flow_request), option=orjson.OPT_SORT_KEYS)
+    request_hash = sha256(request_bytes).hexdigest()
     cost_cfg = _deserialize_cost_config(flow_request.cost_config)
     fee_model = build_fee_model(cost_cfg) if cost_cfg is not None else None
     slippage_model = build_slippage_model(cost_cfg) if cost_cfg is not None else None
@@ -239,20 +238,19 @@ def run_backtest_flow(
                     initial_cash=recovered.initial_cash, final_nav=recovered.final_nav
                 ),
             }
-        if flow_run.run_count > 1 and run_svc is not None:
-            previous = run_svc.get_run(flow_request.run_id)
-            if (
-                previous is None
-                or previous.status != RunStatus.FAILED
-                or not previous.error_message.startswith(REPORT_WRITE_FAILURE)
-                or not run_svc.retry_failed(
-                    previous.run_id, config_json=previous.config_json
-                )
-                or not run_svc.mark_running(previous.run_id)
-            ):
-                raise RuntimeError(
-                    "Backtest report retry could not claim the original run"
-                )
+        context = FlowRunContext.get()
+        replay_frozen_inputs = False
+        if (
+            context is not None
+            and context.flow is not None
+            and context.flow.name == "run-backtest"
+        ):
+            replay_frozen_inputs = claim_backtest_job(
+                bundle,
+                context,
+                config,
+                request=request_bytes,
+            )
 
         try:
             options = BacktestServiceOptions(
@@ -261,6 +259,7 @@ def run_backtest_flow(
                 slippage_model=slippage_model,
                 allow_experimental_data=flow_request.allow_experimental_data,
                 report_request_hash=request_hash,
+                replay_frozen_inputs=replay_frozen_inputs,
             )
 
             report = bundle.strategy_facade.run_backtest_from_catalog(

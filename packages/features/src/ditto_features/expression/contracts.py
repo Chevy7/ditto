@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 import polars as pl
 
@@ -12,6 +13,10 @@ __all__ = [
     "CompileIdentity",
     "CompiledDerivedExpression",
 ]
+
+
+# A tainted clock follows real lags and windows but can never qualify.
+UNQUALIFIED_SECTION_CLOCK = datetime.max.replace(tzinfo=UTC)
 
 
 @dataclass(frozen=True)

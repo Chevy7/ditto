@@ -68,6 +68,7 @@ class DerivedInput:
     history_start: str | None = None
     history_end: str | None = None
     cross_section: bool = False
+    membership_clock_steps: tuple[pl.Expr, ...] = ()
 
     def assert_covers(self, request: DerivedMaterializationRequest) -> None:
         """Expanded output coverage must fit the actually bound publication."""

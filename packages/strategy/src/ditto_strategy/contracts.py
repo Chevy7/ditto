@@ -8,13 +8,34 @@ from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle
 from ditto_strategy.models import StrategySpecRecord
+from ditto_strategy.runs.models import BacktestJobAttempt
 
 __all__ = [
+    "BacktestAttemptStore",
     "SignalProvider",
     "StrategyCatalogReader",
     "StrategyCatalogWriter",
     "StrategyRunStatusWriter",
 ]
+
+
+class BacktestAttemptStore(Protocol):
+    """Append-only execution ownership evidence for backtest jobs."""
+
+    def latest_backtest_attempt(self, run_id: str) -> BacktestJobAttempt | None:
+        """Read the currently recorded backtest job owner."""
+        ...
+
+    def claim_backtest_attempt(
+        self,
+        run_id: str,
+        *,
+        expected_status: str,
+        previous: BacktestJobAttempt | None,
+        attempt: BacktestJobAttempt,
+    ) -> bool:
+        """Compare the current status and owner, then append one attempt."""
+        ...
 
 
 @runtime_checkable

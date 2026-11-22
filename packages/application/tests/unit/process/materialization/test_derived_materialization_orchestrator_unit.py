@@ -2790,7 +2790,7 @@ def test_automatic_close_blocks_one_finite_value_in_the_fixed_pool(
     ("expression", "january_6"),
     [
         ("cs_rank(ts_mean(market.close, 2))", "2026-01-06 07:00:00"),
-        ("ts_mean(cs_rank(market.close), 2)", "2026-01-08 16:00:00"),
+        ("ts_mean(cs_rank(market.close), 2)", None),
         ("ts_ema(cs_rank(market.close), 1)", "2026-01-06 07:00:00"),
     ],
 )
@@ -2824,6 +2824,11 @@ def test_rolling_only_waits_for_earlier_sections_it_actually_uses(
         membership=membership,
         frame=frames,
     )
+    if expression == "ts_mean(cs_rank(market.close), 2)":
+        # Both complete windows depend on a section that misses its cohort cutoff.
+        with pytest.raises(AppProcessError, match="value_has_computable_rows"):
+            service.materialize(request)
+        return
     run = service.materialize(request)
     result = reader.read_run_frame(request.derived_id, 1, run.run_id)
     for day, ready_at in zip(days[2:], (january_6, "2026-01-07 07:00:00"), strict=True):
@@ -2908,6 +2913,7 @@ def test_saved_cross_section_qualification_survives_derived_wrappers(
         tmp_path,
         "cs_rank(market.close)",
         frame=prices,
+        minimum_close_coverage=1.0,
         membership=[
             {"instrument_id": 1, "effective_from": "2026-01-02"},
             {"instrument_id": 2, "effective_from": "2026-01-02"},
@@ -2921,6 +2927,15 @@ def test_saved_cross_section_qualification_survives_derived_wrappers(
         2 / 3,
         1.0,
     ]
+    assert request.source_snapshot_id is not None
+    (close_output,) = service.materialize_close_session(
+        trade_date="2026-01-02",
+        data_version_id=request.source_snapshot_id.removeprefix("canonical:"),
+        scope_key="equities",
+    )
+    assert close_output.eligible_count == 3
+    assert close_output.valid_value_count == (0 if exit_at_next_close else 3)
+    assert close_output.qualified is not exit_at_next_close
     facade = FactorEvaluationFacade(artifact_reader=reader, canonical=canonical)
     options = EvaluationOptions(
         start="2026-01-05", end="2026-01-05", holding_period=1, n_quantiles=2
@@ -2930,6 +2945,7 @@ def test_saved_cross_section_qualification_survives_derived_wrappers(
         ("factor.identity", "@factor.canonical + 0"),
         ("factor.nested", "@factor.identity + 0"),
         ("factor.rolled", "ts_delay(@factor.canonical, 1)"),
+        ("factor.inline", "ts_delay(cs_rank(market.close), 1)"),
     ):
         if expression:
             _seed_spec(
@@ -2944,7 +2960,7 @@ def test_saved_cross_section_qualification_survives_derived_wrappers(
                 ),
             )
 
-        rolling = factor_id == "factor.rolled"
+        rolling = factor_id in ("factor.rolled", "factor.inline")
         decision = "2026-01-06" if rolling else "2026-01-05"
         target = replace(options, start=decision, end=decision)
         if expression:
@@ -3031,3 +3047,41 @@ def test_close_rebuilds_legacy_section_before_applying_coverage(
         1.0,
     ]
     assert service.materialize_close_session(**args) == (current,)
+
+
+@pytest.mark.pit
+def test_latest_cross_section_does_not_backfill_missing_members(
+    sqlite_client, tmp_path
+):
+    from ditto_features.services.derived.query_service import (
+        DerivedLatestQuery,
+        DerivedQueryService,
+        DerivedSourceScope,
+    )
+
+    days = [date(2026, 1, day) for day in (2, 5, 6, 7)]
+    prices = pl.DataFrame(
+        {
+            "instrument_id": [1] * 4 + [2] * 4,
+            "trade_date": days * 2,
+            "knowledge_date": days * 2,
+            "close": [10.0] * 4 + [20.0] * 4,
+        }
+    ).filter((pl.col("instrument_id") != 2) | (pl.col("trade_date") != days[1]))
+    service, reader, _, catalog, _, request, _ = _canonical_materializer(
+        sqlite_client,
+        tmp_path,
+        "cs_rank(market.close)",
+        frame=prices,
+    )
+    service.materialize(request)
+    query = DerivedQueryService(catalog_service=catalog, artifact_reader=reader)
+    latest = query.find_latest(
+        DerivedLatestQuery(
+            derived_ids=(request.derived_id,),
+            instrument_ids=(1, 2),
+            as_of="2026-01-06T15:00:00+08:00",
+            source_scope=DerivedSourceScope.OFFLINE,
+        )
+    )
+    assert latest.select("instrument_id", "trade_date").rows() == [(1, days[1])]

@@ -217,6 +217,34 @@ def save_historical_inputs_files(
     return summary
 
 
+def verify_historical_inputs_files(record: StrategyArtifactRecord) -> bool:
+    """Verify the retained scope and participation bytes before job replay."""
+    files = record.metadata.get("evidence_files")
+    if not record.file_path or not isinstance(files, dict):
+        return False
+    expected = {
+        "roster": _ROSTER_FILE,
+        "membership_intervals": _INTERVALS_FILE,
+        "participation": _PARTICIPATION_FILE,
+    }
+    try:
+        for key, filename in expected.items():
+            evidence = cast(dict[str, object], files).get(key)
+            path = Path(record.file_path) / filename
+            fields = (
+                cast(dict[str, object], evidence) if isinstance(evidence, dict) else {}
+            )
+            if (
+                fields.get("file") != filename
+                or path.is_symlink()
+                or sha256_file(path) != fields.get("sha256")
+            ):
+                return False
+    except OSError:
+        return False
+    return True
+
+
 def save_participation_file(
     directory: Path,
     frame: pl.DataFrame | pl.LazyFrame,
