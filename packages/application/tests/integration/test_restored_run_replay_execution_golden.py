@@ -50,6 +50,7 @@ from ditto_strategy.alpha.selection_evidence import SelectionEvidenceSink
 from ditto_strategy.alpha.spec_codec import adapt_legacy_strategy_spec
 from ditto_strategy.alpha.specs import StrategySpec
 from ditto_strategy.models import (
+    ArtifactKind,
     StrategyArtifactRecord,
     StrategySpecRecord,
 )
@@ -314,8 +315,17 @@ class _InMemoryArtifactService:
                 return artifact
         return None
 
-    def list_artifacts(self) -> list[StrategyArtifactRecord]:
-        return list(self._artifacts)
+    def list_for_runs(
+        self,
+        run_ids: tuple[str, ...],
+        artifact_type: ArtifactKind | None = None,
+    ) -> list[StrategyArtifactRecord]:
+        return [
+            artifact
+            for artifact in self._artifacts
+            if artifact.run_id in run_ids
+            and (artifact_type is None or artifact.artifact_type is artifact_type)
+        ]
 
     def list_by_strategy(self, strategy_id: str) -> list[StrategyArtifactRecord]:
         return [

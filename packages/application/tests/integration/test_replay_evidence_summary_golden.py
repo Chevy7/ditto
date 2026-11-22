@@ -115,8 +115,17 @@ class _ArtifactService(StrategyArtifactService):
         # 内存替身：绕过 reader/writer 端口，直接持有记录列表.
         self._artifacts = artifacts
 
-    def list_artifacts(self) -> list[StrategyArtifactRecord]:
-        return self._artifacts
+    def list_for_runs(
+        self,
+        run_ids: tuple[str, ...],
+        artifact_type: ArtifactKind | None = None,
+    ) -> list[StrategyArtifactRecord]:
+        return [
+            artifact
+            for artifact in self._artifacts
+            if artifact.run_id in run_ids
+            and (artifact_type is None or artifact.artifact_type is artifact_type)
+        ]
 
 
 def _write_json(path: Path, payload: dict[str, object]) -> None:
