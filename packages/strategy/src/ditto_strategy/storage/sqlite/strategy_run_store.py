@@ -774,10 +774,11 @@ class SQLiteStrategyRunReader:
             + "SELECT COUNT(*) AS match_count FROM strategy_run"
             + where
             + ") AS total LEFT JOIN ("
-            + _LIST_RUNS_BASE_SQL
+            + "SELECT run_id, started_at FROM strategy_run"
             + where
-            + " ORDER BY started_at DESC, run_id DESC LIMIT ? OFFSET ?) AS page ON TRUE"
-            + " ORDER BY page.started_at DESC, page.run_id DESC"
+            + " ORDER BY started_at DESC, run_id DESC LIMIT ? OFFSET ?) AS keys ON TRUE"
+            + " LEFT JOIN strategy_run AS page ON page.run_id = keys.run_id"
+            + " ORDER BY keys.started_at DESC, keys.run_id DESC"
         )
         # SQLite binds signed 64-bit integers; an XL offset is still an empty page.
         sqlite_offset = min(offset, (1 << 63) - 1)
