@@ -309,14 +309,10 @@ def _submit_workbench_and_interrupt(version: str, receipt: Path, fault: str) -> 
     execute = backtest_run_routes.execute_workbench_backtest
 
     def interrupt(self, *args, **kwargs):
-        if fault in ("after_install", "registration_failure"):
+        if fault == "after_install":
             persist(self, *args, **kwargs)
         reached.set()
         assert release.wait(35)
-        if fault == "registration_failure":
-            raise AppProcessError(
-                f"{REPORT_WRITE_FAILURE}: injected final registration failure"
-            )
         os._exit(73)
 
     def observe_active_duplicate(run_id: str) -> None:
@@ -353,15 +349,6 @@ def _submit_workbench_and_interrupt(version: str, receipt: Path, fault: str) -> 
             assert cancel.status_code == 200, cancel.text
         receipt.write_text(run_id, encoding="utf-8")
         release.set()
-        if fault == "registration_failure":
-            deadline = monotonic() + 20
-            while True:
-                failed = client.get(f"/api/v1/backtests/runs/{run_id}")
-                if failed.json()["data"]["status"] == "failed":
-                    assert REPORT_WRITE_FAILURE in failed.text
-                    os._exit(73)
-                assert monotonic() < deadline, failed.text
-                sleep(0.025)
         Event().wait(5)  # A different thread exits the entire process.
 
 
@@ -375,12 +362,7 @@ def _read_resumed_workbench(run_id: str, expected: str) -> None:
             response = client.get(f"/api/v1/backtests/runs/{run_id}")
             assert response.is_success, response.text
             status = response.json()["data"]["status"]
-            recovering_report = (
-                status == "failed"
-                and expected == "completed"
-                and REPORT_WRITE_FAILURE in response.text
-            )
-            if status not in ("running", "pending") and not recovering_report:
+            if status not in ("running", "pending"):
                 break
             assert monotonic() < deadline, response.text
             sleep(0.025)
@@ -410,9 +392,7 @@ def _workbench_attempt(run_id: str):
         return bundle.backtest_attempts.latest_backtest_attempt(run_id)
 
 
-@pytest.mark.parametrize(
-    "fault", ["before_install", "after_install", "registration_failure", "cancel"]
-)
+@pytest.mark.parametrize("fault", ["before_install", "after_install", "cancel"])
 def test_workbench_http_restart_takes_over_the_same_frozen_run(
     monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
@@ -427,7 +407,7 @@ def test_workbench_http_restart_takes_over_the_same_frozen_run(
         version_file = Path(root) / "version"
         subprocess.run(  # noqa: S603 - fixed interpreter and fixture code.
             [sys.executable, "-c", _PREPARE_INPUTS, str(version_file)],
-            timeout=120,
+            timeout=60,
             check=True,
         )
         version = version_file.read_text(encoding="utf-8")

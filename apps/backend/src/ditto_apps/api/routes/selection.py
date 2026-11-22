@@ -119,6 +119,10 @@ def _assembly_request(
 def _assembled_body(assembled: CreateSelectionRunRequest) -> CreateSelectionRunBody:
     """Render the assembled request as its preview transport body."""
     payload = asdict(assembled)
+    if sources := payload["universe_sources"]:
+        # The create endpoint reassembles server-owned membership. The preview
+        # already exposes its selected instrument rows under the existing DTO.
+        sources.pop("registry_member_ids", None)
     payload["selection_spec"]["asset_kind"] = (
         "stock"
         if isinstance(assembled.selection_spec, StockSelectionSpecDraft)

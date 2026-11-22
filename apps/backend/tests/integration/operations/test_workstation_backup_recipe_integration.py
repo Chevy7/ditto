@@ -1390,9 +1390,12 @@ def _install_backtest_report_and_exit(
     root: Path,
     request_hash: str,
     terminal_status: ReportTerminalStatus = "completed",
+    *,
+    request_json: str | None = None,
 ) -> None:
     """Interrupt an actual completed file install immediately before SQLite indexing."""
-    request_json = '{"data_version_id":"' + "a" * 64 + '"}'
+    if request_json is None:
+        request_json = '{"data_version_id":"' + "a" * 64 + '"}'
     report = build_report(
         ExecutionAuditCollector(), "restored-report", initial_cash=1_000
     )
@@ -1469,13 +1472,17 @@ def test_backtest_report_recovers_at_job_retry_then_reads_after_root_is_offline(
         strategy_version=1,
         start_date="2026-01-05",
         end_date="2026-01-06",
-        initial_cash=1000,
+        initial_cash=1000.0,
         data_version_id="a" * 64,
     )
     digest = sha256(
         orjson.dumps(asdict(request), option=orjson.OPT_SORT_KEYS)
     ).hexdigest()
 
+    monkeypatch.setenv("DITTO_GIT_SHA", "a" * 40)
+    saved_request = orjson.dumps(
+        asdict(request) | {"workbench_code_version": "a" * 40}
+    ).decode()
     original_pool = SQLitePool(str(root / "metadata/metadata.sqlite"))
     try:
         run_writer = SQLiteStrategyRunWriter(original_pool)
@@ -1488,7 +1495,7 @@ def test_backtest_report_recovers_at_job_retry_then_reads_after_root_is_offline(
             request.strategy_id,
             "1",
             mode="backtest",
-            config_json='{"data_version_id":"' + "a" * 64 + '"}',
+            config_json=saved_request,
         )
         assert run_service.mark_running(run_id)
         writer = SQLiteStrategyArtifactWriter(original_pool)
@@ -1497,7 +1504,9 @@ def test_backtest_report_recovers_at_job_retry_then_reads_after_root_is_offline(
         original_pool.close()
 
     worker = multiprocessing.get_context("spawn").Process(
-        target=_install_backtest_report_and_exit, args=(root, digest)
+        target=_install_backtest_report_and_exit,
+        args=(root, digest),
+        kwargs={"request_json": saved_request},
     )
     worker.start()
     worker.join(timeout=60)
@@ -1558,23 +1567,31 @@ def _recover_and_seed_backtest_history(
                 strategy_facade=facade,
                 run_service=runs,
                 run_writer=run_writer,
+                workbench_lock_root=root / "locks",
                 recover_report=partial(
                     recover_backtest_report, layout, artifacts, runs
                 ),
             )
 
         monkeypatch.setattr(jobs, "create_strategy_bundle", bundle)
+        run_job = getattr(jobs.run_backtest_flow, "fn", jobs.run_backtest_flow)
         with pytest.raises(AppProcessError, match="Conflicting backtest report"):
-            jobs.run_backtest_flow.fn(replace(request, initial_cash=2_000))
-        # A second worker died after resetting FAILED but before RUNNING.
-        current = runs.get_run(run_id)
-        assert current is not None
+            run_job(replace(request, initial_cash=2_000))
         assert runs.mark_failed(run_id, REPORT_WRITE_FAILURE)
-        assert runs.retry_failed(run_id, config_json=current.config_json)
-        for _ in range(2):
-            restored_run = jobs.run_backtest_flow.fn(request)
-            assert restored_run["status"] == "completed"
-            assert restored_run["total_return"] == pytest.approx(0.1)
+        monkeypatch.setattr(
+            jobs,
+            "unfinished_workbench_backtests",
+            lambda: run_writer.unfinished_workbench_backtests(REPORT_WRITE_FAILURE),
+        )
+        jobs.recover_workbench_backtests()
+        recovered_run = runs.get_run(run_id)
+        assert recovered_run is not None
+        assert recovered_run.status == "completed"
+        assert run_writer.unfinished_workbench_backtests(REPORT_WRITE_FAILURE) == ()
+        # A Prefect duplicate must also reuse the exact report and totals.
+        restored_run = run_job(request)
+        assert restored_run["status"] == "completed"
+        assert restored_run["total_return"] == pytest.approx(0.1)
         facade.run_backtest_from_catalog.assert_not_called()
         record = artifacts.get_artifact(f"artifact-{run_id}")
         assert record is not None

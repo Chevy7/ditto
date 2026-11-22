@@ -160,6 +160,8 @@ class TestKnownDataGaps:
             "fundamentals.total_equity",
             "fundamentals.cash",
             "fundamentals.earnings_per_share",
+            # PIT strategy valuation supplies this from the visible raw quote.
+            "fundamentals.eps_valuation_close",
         }
     )
 

@@ -305,7 +305,14 @@ class RuntimeDerivedInputProvider:
             (pl.col("trade_date") <= end)
             & pl.col("trade_date").cast(pl.String).str.slice(0, 4).is_in(years)
         )
-        frame = frame.join(expected, on="trade_date", how="full", coalesce=True)
+        timeline = membership_timeline(scope)
+        missing = expected.join(frame.select("trade_date"), on="trade_date", how="anti")
+        if not missing.is_empty():
+            # A gap must occupy each active member's window. A date-only
+            # placeholder would be skipped by per-instrument lag and rolling.
+            members = active_member_keys(timeline, sessions=missing)
+            placeholders = missing.join(members, on="trade_date", how="left")
+            frame = pl.concat([frame, placeholders], how="diagonal")
         mapping = (
             frame.group_by("trade_date")
             .agg(section_availability(pl.col("availability_time")).alias("ready"))
@@ -323,7 +330,7 @@ class RuntimeDerivedInputProvider:
         )
         refused = pl.concat(
             [
-                membership_changes(membership_timeline(scope), mapping),
+                membership_changes(timeline, mapping),
                 mapping.filter(pl.col("ready").is_null()).select("trade_date"),
             ]
         )

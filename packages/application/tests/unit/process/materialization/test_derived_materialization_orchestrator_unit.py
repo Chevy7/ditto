@@ -70,6 +70,7 @@ from ditto_features.storage.sqlite.derived import (
 )
 from ditto_kernel.strategy import ExecutionPolicy
 from packages.application.tests.published_materialization_support import (
+    materialize_factor,
     publish_market_inputs,
 )
 
@@ -3158,10 +3159,6 @@ def test_rolling_factor_rejects_entire_section_after_new_member_enters(
             "close": [10.0] * 4 + [20.0] * 4 + [999.0] * 4,
         }
     )
-    from packages.application.tests.published_materialization_support import (
-        materialize_factor,
-    )
-
     canonical = CanonicalDataService(tmp_path / "canonical")
     calendar = pl.DataFrame(
         {"trade_date": pl.date_range(days[0], days[-1], eager=True)}
@@ -3254,3 +3251,61 @@ def test_rolling_factor_rejects_entire_section_after_new_member_enters(
             saved_diagnostics=True,
         )
     assert exc.value.details["reason"] == "MEMBERSHIP_EVIDENCE_MISSING"
+
+
+@pytest.mark.pit
+def test_derived_only_window_cannot_skip_a_missing_origin_session(
+    sqlite_client, tmp_path
+):
+    days = [date(2026, 1, day) for day in (2, 5, 6, 7)]
+    calendar = pl.DataFrame(
+        {"trade_date": pl.date_range(days[0], days[-1], eager=True)}
+    ).with_columns((pl.col("trade_date").dt.weekday() <= 5).alias("is_open"))
+    adjustment = pl.DataFrame(
+        {
+            "instrument_id": [1, 2, 1, 2, 3, 1, 2, 3],
+            "trade_date": [days[0]] * 2 + [days[2]] * 3 + [days[3]] * 3,
+            "adj_factor": [1.0, 2.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0],
+        }
+    ).with_columns(pl.col("trade_date").alias("knowledge_date"))
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    identity = publish_market_inputs(
+        canonical,
+        {"calendar": calendar, "adj_factor": adjustment},
+        membership=[
+            {"instrument_id": 1, "effective_from": str(days[0])},
+            {"instrument_id": 2, "effective_from": str(days[0])},
+            {
+                "instrument_id": 3,
+                "effective_from": str(days[2]),
+                "known_at": "2026-01-05",
+            },
+        ],
+    )
+    materialize_factor(
+        sqlite_client,
+        tmp_path,
+        canonical,
+        identity,
+        factor_id="factor.fractured",
+        expression="cs_rank(market.adj_factor)",
+        start=str(days[0]),
+        end=str(days[-1]),
+    )
+    reader, _ = materialize_factor(
+        sqlite_client,
+        tmp_path,
+        canonical,
+        identity,
+        factor_id="factor.delayed",
+        expression="ts_delay(@factor.fractured, 1)",
+        start=str(days[0]),
+        end=str(days[-1]),
+    )
+    assert reader.read_frame(
+        derived_id="factor.delayed",
+        version=1,
+        start=str(days[2]),
+        end=str(days[2]),
+        as_of="2026-01-07T15:00:00+08:00",
+    ).is_empty()

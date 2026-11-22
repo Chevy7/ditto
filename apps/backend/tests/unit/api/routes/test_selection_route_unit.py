@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, cast
 from unittest.mock import patch
@@ -488,9 +489,22 @@ def test_assembly_request_rolls_omitted_as_of_to_session_close() -> None:
     assert lifted.as_of == _ROLLED_AS_OF
 
 
-def test_assemble_handler_round_trips_request_without_client_facts(gate) -> None:
+@pytest.mark.parametrize("registry_members", [None, (600000,)])
+def test_assemble_handler_round_trips_request_without_client_facts(
+    gate, registry_members
+) -> None:
     readiness, bound, history = gate
-    assembled = bound
+    assert bound.universe_sources is not None
+    sources = replace(bound.universe_sources, registry_member_ids=registry_members)
+    roster = history.resolve(
+        sources,
+        as_of=bound.as_of.date(),
+        knowledge_cutoff=bound.knowledge_cutoff,
+        publication_cutoff=bound.publication_cutoff,
+    )
+    assembled = replace(
+        bound, universe_sources=sources, universe_snapshot_id=roster.snapshot_id
+    )
 
     process = _FakeAssembleProcess(lambda request: assembled)
     facade = _facade(_Store(), readiness, history)
