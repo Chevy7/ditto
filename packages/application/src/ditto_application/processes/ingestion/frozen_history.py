@@ -7,7 +7,7 @@ import resource
 import shutil
 import sys
 import time
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -89,6 +89,10 @@ from pydantic import JsonValue
 
 from ditto_application.catalog_freshness import observed_at
 from ditto_application.exceptions import AppBuilderError
+from ditto_application.financial_factors import (
+    qualified_roe,
+    statement_factor_values,
+)
 from ditto_application.processes.ingestion.data_provider import (
     frozen_interval_grid,
     resolve_frozen_snapshot_rows,
@@ -272,6 +276,82 @@ def _visible_financial_rows(
     return view.sort("instrument_id", *_financial_order(names)).unique(
         "instrument_id", keep="last"
     )
+
+
+def _qualified_financial_members(
+    datasets: Sequence[str],
+    fields: frozenset[str],
+    frames: Mapping[str, pl.DataFrame],
+    bound: BoundPublication,
+    members: set[int],
+    cutoff: date,
+) -> tuple[set[int], list[str]]:
+    """Qualify precisely the latest known inputs the factor reader consumes."""
+    requirements = {
+        "income_statement": (
+            ("net_profit", bool(fields & {"roe", "net_margin"}), False),
+            ("revenue", "net_margin" in fields, True),
+            (
+                "eps",
+                bool(fields & {"eps", "pe_ratio", "fundamentals.earnings_per_share"}),
+                "pe_ratio" in fields,
+            ),
+        ),
+        "balance_sheet": (("net_assets", "roe" in fields, True),),
+    }
+    common = members.copy()
+    reasons: list[str] = []
+    roe_inputs: dict[str, pl.DataFrame] = {}
+    for name in datasets:
+        frame = frames.get(name)
+        required = [
+            (field, nonzero) for field, needed, nonzero in requirements[name] if needed
+        ]
+        available: set[int] = set()
+        if frame is not None and all(field in frame.columns for field, _ in required):
+            visible = _visible_financial_rows(
+                frame.lazy().filter(pl.col("instrument_id").is_in(members)),
+                frame.columns,
+                cutoff,
+            )
+            for field, nonzero in required:
+                value = pl.col(field).cast(pl.Float64)
+                visible = visible.filter(
+                    value.is_finite() & ((value != 0) if nonzero else pl.lit(True))
+                )
+            if "roe" in fields:
+                period_name, value_column = (
+                    ("income_report_date", "net_profit")
+                    if name == "income_statement"
+                    else ("balance_report_date", "net_assets")
+                )
+                qualified = visible.select(
+                    "instrument_id",
+                    pl.col("report_date").cast(pl.Date).alias(period_name),
+                    pl.col(value_column).cast(pl.Float64),
+                ).collect()
+                roe_inputs[name] = qualified
+            else:
+                qualified = visible.select("instrument_id").collect()
+            available = set(qualified["instrument_id"])
+        common.intersection_update(available)
+        definition = bound.manifest.datasets[name]
+        first = min(part.start for part in definition.files)
+        last = max(part.end for part in definition.files)
+        labels = ", ".join(field for field, _ in required)
+        reasons.append(
+            f"{name}({labels or '披露记录'}) {len(available)}/{len(members)}"
+            + f", 版本知识日 {first} 至 {last}"
+        )
+    if roe_inputs.keys() == _FINANCIAL_DATASETS:
+        aligned = (
+            roe_inputs["income_statement"]
+            .join(roe_inputs["balance_sheet"], on="instrument_id", validate="1:1")
+            .filter(qualified_roe().is_not_null())
+        )
+        common.intersection_update(aligned["instrument_id"])
+        reasons.append(f"ROE 同报告期 {len(common)}/{len(members)}")
+    return common, reasons
 
 
 def _conform_frame_schema(
@@ -1358,20 +1438,6 @@ class FrozenHistoryProvider:
     ) -> None:
         """Prove a common eligible member has the required inputs at each decision."""
         fields = request.financial_fields
-        requirements = {
-            "income_statement": (
-                ("net_profit", bool(fields & {"roe", "net_margin"}), False),
-                ("revenue", "net_margin" in fields, True),
-                (
-                    "eps",
-                    bool(
-                        fields & {"eps", "pe_ratio", "fundamentals.earnings_per_share"}
-                    ),
-                    "pe_ratio" in fields,
-                ),
-            ),
-            "balance_sheet": (("net_assets", "roe" in fields, True),),
-        }
         end = date.fromisoformat(request.end)
         ids = set(request.ticker_ids.values())
         frames = {
@@ -1402,42 +1468,9 @@ class FrozenHistoryProvider:
             # The engine skips decisions without any participating identities.
             if not members:
                 continue
-            common = members.copy()
-            reasons: list[str] = []
-            for name in request.financial_datasets:
-                frame = frames.get(name)
-                required = [
-                    (field, nonzero)
-                    for field, needed, nonzero in requirements[name]
-                    if needed
-                ]
-                available: set[int] = set()
-                if frame is not None and all(
-                    field in frame.columns for field, _ in required
-                ):
-                    visible = _visible_financial_rows(
-                        frame.lazy().filter(pl.col("instrument_id").is_in(members)),
-                        frame.columns,
-                        cutoff,
-                    )
-                    for field, nonzero in required:
-                        value = pl.col(field).cast(pl.Float64)
-                        visible = visible.filter(
-                            value.is_finite()
-                            & ((value != 0) if nonzero else pl.lit(True))
-                        )
-                    available = set(
-                        visible.select("instrument_id").collect()["instrument_id"]
-                    )
-                common.intersection_update(available)
-                definition = bound.manifest.datasets[name]
-                first = min(part.start for part in definition.files)
-                last = max(part.end for part in definition.files)
-                labels = ", ".join(field for field, _ in required)
-                reasons.append(
-                    f"{name}({labels or '披露记录'}) {len(available)}/{len(members)}"
-                    + f", 版本知识日 {first} 至 {last}"
-                )
+            common, reasons = _qualified_financial_members(
+                request.financial_datasets, fields, frames, bound, members, cutoff
+            )
             if not common:
                 raise AppBuilderError(
                     f"财务输入缺证, 决策日 {day}, 信息截止 {cutoff}。"
@@ -4392,13 +4425,21 @@ class FrozenHistoryProvider:
         result = pl.DataFrame(
             {"instrument_id": instrument_ids}, schema={"instrument_id": pl.Int64}
         ).lazy()
-        for dataset, columns in (
-            ("income_statement", ("net_profit", "revenue", "eps")),
-            ("balance_sheet", ("net_assets",)),
+        for dataset, period_name, columns in (
+            (
+                "income_statement",
+                "income_report_date",
+                ("net_profit", "revenue", "eps"),
+            ),
+            ("balance_sheet", "balance_report_date", ("net_assets",)),
         ):
             if dataset not in self._frames:
                 result = result.with_columns(
-                    pl.lit(None, dtype=pl.Float64).alias(column) for column in columns
+                    pl.lit(None, dtype=pl.Date).alias(period_name),
+                    *(
+                        pl.lit(None, dtype=pl.Float64).alias(column)
+                        for column in columns
+                    ),
                 )
                 continue
             view = self._frame_view(dataset).filter(
@@ -4407,6 +4448,7 @@ class FrozenHistoryProvider:
             names = self._frame_columns(dataset)
             visible = _visible_financial_rows(view, names, asof).select(
                 "instrument_id",
+                pl.col("report_date").cast(pl.Date).alias(period_name),
                 *(
                     pl.col(column).cast(pl.Float64)
                     if column in names
@@ -4417,16 +4459,7 @@ class FrozenHistoryProvider:
             result = result.join(
                 visible, on="instrument_id", how="left", validate="1:1"
             )
-        return result.select(
-            "instrument_id",
-            pl.when(pl.col("net_assets") != 0)
-            .then(pl.col("net_profit") / pl.col("net_assets"))
-            .alias("roe"),
-            pl.when(pl.col("revenue") != 0)
-            .then(pl.col("net_profit") / pl.col("revenue"))
-            .alias("net_margin"),
-            "eps",
-        ).collect()
+        return statement_factor_values(result).collect()
 
     def get_income_statement(
         self,

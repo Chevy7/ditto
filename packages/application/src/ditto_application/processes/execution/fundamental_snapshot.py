@@ -22,6 +22,8 @@ from typing import Protocol
 import polars as pl
 from ditto_kernel.identity import InstrumentId
 
+from ditto_application.financial_factors import statement_factor_values
+
 __all__ = [
     "FundamentalReadFacade",
     "FundamentalSnapshotFn",
@@ -32,19 +34,13 @@ __all__ = [
 # 不跨层 import 以避免 application processes 反向依赖 backtest 类型别名。
 FundamentalSnapshotFn = Callable[[Sequence[InstrumentId], date], pl.DataFrame]
 
-# 快照 schema：instrument_id + 预计算因子列。pe_ratio 依赖 close（截面价），
-# 由 build_factor_bundle 在 merge 市场数据后补算，故本快照不产出 pe_ratio。
-_EMPTY_SCHEMA: dict[str, type[pl.DataType]] = {
+_INPUT_SCHEMA = {
     "instrument_id": pl.Int64,
-    "roe": pl.Float64,
-    "net_margin": pl.Float64,
-    "eps": pl.Float64,
-}
-
-_SCHEMA_OVERRIDES: dict[str, type[pl.DataType]] = {
-    "instrument_id": pl.Int64,
-    "roe": pl.Float64,
-    "net_margin": pl.Float64,
+    "income_report_date": pl.String,
+    "balance_report_date": pl.String,
+    "net_profit": pl.Float64,
+    "net_assets": pl.Float64,
+    "revenue": pl.Float64,
     "eps": pl.Float64,
 }
 
@@ -98,7 +94,7 @@ def build_fundamental_snapshot_fn(
         PIT as_of 由调用方传 ``knowledge_date``；缺数据/除零返回 null。
 
     预计算规则（storage 列 → 因子列）:
-        - roe = net_profit / net_assets（net_profit←income，net_assets←balance）
+        - roe = 同报告期的 net_profit / net_assets（跨表错期为空）
         - net_margin = net_profit / revenue（均来自 income）
         - eps = income.eps（透传，供 build_factor_bundle 算 pe_ratio = close / eps）
 
@@ -108,10 +104,7 @@ def build_fundamental_snapshot_fn(
         instrument_ids: Sequence[InstrumentId],
         as_of_date: date,
     ) -> pl.DataFrame:
-        if not instrument_ids:
-            return pl.DataFrame(schema=_EMPTY_SCHEMA)
-
-        rows: list[dict[str, float | int | None]] = []
+        rows: list[dict[str, float | int | str | None]] = []
         for iid in instrument_ids:
             iid_int = int(iid)
             # PIT 查询：as_of_date 由调用方传 knowledge_date
@@ -126,24 +119,21 @@ def build_fundamental_snapshot_fn(
                 allow_experimental_data=allow_experimental_data,
             )
 
-            net_assets = _first_float(bs, "net_assets")
-            net_profit = _first_float(inc, "net_profit")
-            revenue = _first_float(inc, "revenue")
-            eps = _first_float(inc, "eps")
-
-            roe = _safe_div(net_profit, net_assets)
-            net_margin = _safe_div(net_profit, revenue)
-
             rows.append(
                 {
                     "instrument_id": iid_int,
-                    "roe": roe,
-                    "net_margin": net_margin,
-                    "eps": eps,
+                    "income_report_date": _first_report_date(inc),
+                    "balance_report_date": _first_report_date(bs),
+                    "net_profit": _first_float(inc, "net_profit"),
+                    "net_assets": _first_float(bs, "net_assets"),
+                    "revenue": _first_float(inc, "revenue"),
+                    "eps": _first_float(inc, "eps"),
                 },
             )
 
-        return pl.DataFrame(rows, schema_overrides=_SCHEMA_OVERRIDES)
+        return statement_factor_values(
+            pl.DataFrame(rows, schema=_INPUT_SCHEMA).lazy()
+        ).collect()
 
     return _snapshot
 
@@ -156,8 +146,10 @@ def _first_float(df: pl.DataFrame | None, col: str) -> float | None:
     return float(value) if value is not None else None
 
 
-def _safe_div(numerator: float | None, denominator: float | None) -> float | None:
-    """安全除法；任一为 None 或分母为零返回 None."""
-    if numerator is None or denominator is None or denominator == 0:
+def _first_report_date(df: pl.DataFrame | None) -> str | None:
+    if df is None or df.is_empty() or "report_date" not in df.columns:
         return None
-    return numerator / denominator
+    value = df["report_date"][0]
+    if not isinstance(value, (date, str)):
+        return None
+    return str(value)

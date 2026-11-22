@@ -613,19 +613,11 @@ class ETFTushareAdapter(BaseTushareAdapter):
                     else pl.DataFrame()
                 )
                 response = self._filter_non_etf_rows(response)
-            # 服务端同 (ts_code, nav_date) 可返回多条不同 ann_date 的披露行
-            # （2026-10-05 实测单日响应内重复）——保留最新披露行
-            result = (
-                TushareDataTransformer.transform(
-                    response, f"etf_nav{scope}", ETF_NAV_MAPPING
-                )
-                .sort("knowledge_date", nulls_last=False)
-                .unique(
-                    subset=["source_ticker", "trade_date"],
-                    keep="last",
-                    maintain_order=True,
-                )
-            )
+            # Separate announcements for the same NAV date are distinct observations.
+            # Keep conflicting same-announcement values for ingest validation.
+            result = TushareDataTransformer.transform(
+                response, f"etf_nav{scope}", ETF_NAV_MAPPING
+            ).unique(maintain_order=True)
             if missing := result["knowledge_date"].null_count():
                 logger.warning(
                     "ETF NAV disclosure unknown; display and reconciliation only",

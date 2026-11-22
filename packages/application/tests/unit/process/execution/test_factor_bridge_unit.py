@@ -600,6 +600,41 @@ class TestComputeSignals:
         assert result["rank_factor_0"].to_list() == [None, None, 1.0]
         assert result["signal_value"].to_list() == [None, None, 1.0]
 
+    @pytest.mark.pit
+    def test_earnings_yield_keeps_signed_near_zero_and_refuses_invalid_inputs(self):
+        bridge = FactorBridge()
+        compiled = bridge.compile_and_validate(
+            expressions=("value_pe",), weights=(1.0,)
+        )
+        frame = pl.DataFrame(
+            {
+                "instrument_id": list(range(1, 9)),
+                "close": [10.0, 10.0, 10.0, 10.0, 10.0, 0.0, -1.0, float("inf")],
+                "earnings_per_share": [-3.0, -1e-12, 0.0, 2e-12, None, 3.0, 3.0, 3.0],
+            }
+        )
+        result = bridge.compute_signals(frame, compiled).sort("instrument_id")
+        assert result["factor_0"].to_list() == [
+            -0.3,
+            -1e-13,
+            0.0,
+            2e-13,
+            None,
+            None,
+            None,
+            None,
+        ]
+        assert result["rank_factor_0"].to_list() == [
+            0.25,
+            0.5,
+            0.75,
+            1.0,
+            None,
+            None,
+            None,
+            None,
+        ]
+
     def test_incomplete_security_does_not_move_any_required_factor_rank(self) -> None:
         bridge = FactorBridge()
         factors = bridge.compile_and_validate(

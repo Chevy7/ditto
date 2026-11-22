@@ -263,10 +263,31 @@ def test_saved_request_summary_and_verified_pages(tmp_path):
                 },
             )
             assert swapped.status_code >= 400
-            (evidence / "participation.parquet").write_bytes(b"tampered")
-            assert (
-                client.get("/api/v1/backtests/runs/bounded/request").status_code >= 400
+            _assert_request_readable_without_participation(
+                client, evidence, identity, version_id
             )
     finally:
         asyncio.run(container.close())
         pool.close()
+
+
+def _assert_request_readable_without_participation(
+    client, evidence, identity, version_id
+):
+    path = evidence / "participation.parquet"
+    path.write_bytes(b"tampered")
+    for expected in ("checksum mismatch", "file is missing"):
+        request = client.get("/api/v1/backtests/runs/bounded/request")
+        assert request.status_code == 200, request.text
+        original = request.json()["data"]
+        assert original["start_date"] == "2026-11-16"
+        assert original["data_version_id"] == version_id
+        assert original["participation_summary"] is None
+        assert "incorrect source" in original["reason"]
+        assert any(expected in message for message in original["limitations"])
+        rejected = client.get(
+            "/api/v1/backtests/runs/bounded/participation",
+            params={"identity": identity},
+        )
+        assert rejected.status_code >= 400
+        path.unlink(missing_ok=True)

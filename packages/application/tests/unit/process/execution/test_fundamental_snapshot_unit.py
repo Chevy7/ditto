@@ -27,21 +27,32 @@ class TestFundamentalSnapshotFn:
         assert set(df.columns) == {"instrument_id", "roe", "net_margin", "eps"}
         facade.get_balance_sheet.assert_not_called()
 
-    def test_computes_roe_and_net_margin_correctly(self) -> None:
+    @pytest.mark.pit
+    @pytest.mark.parametrize("period", [date(2023, 9, 30), date(2023, 6, 30), None])
+    def test_computes_roe_only_with_matching_report_period(
+        self, period: date | None
+    ) -> None:
         """roe = net_profit/net_assets，net_margin = net_profit/revenue，eps 透传."""
         facade = MagicMock()
         facade.get_balance_sheet.return_value = pl.DataFrame(
-            {"net_assets": [1_000_000.0], "total_assets": [2_000_000.0]},
+            {"net_assets": [1_000_000.0], "report_date": [period]},
         )
         facade.get_income_statement.return_value = pl.DataFrame(
-            {"net_profit": [150_000.0], "eps": [1.5], "revenue": [1_000_000.0]},
+            {
+                "net_profit": [150_000.0],
+                "eps": [1.5],
+                "revenue": [1_000_000.0],
+                "report_date": [date(2023, 9, 30)],
+            },
         )
         fn = build_fundamental_snapshot_fn(facade, allow_experimental_data=True)
 
         df = fn([InstrumentId(1)], date(2024, 1, 2))
 
         assert df.height == 1
-        assert df["roe"][0] == pytest.approx(0.15)
+        assert df["roe"][0] == (
+            pytest.approx(0.15) if period == date(2023, 9, 30) else None
+        )
         assert df["net_margin"][0] == pytest.approx(0.15)
         assert df["eps"][0] == pytest.approx(1.5)
 

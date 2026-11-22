@@ -95,7 +95,9 @@ class MarketProvider(Provider):
             etf_status=EtfStatusReader(store),
             instrument=instrument_reader,
             etf_adj=EtfAdjFactorReader(store),
-            etf_nav=EtfNavReader(_disclosed_market_parquet_store(settings)),
+            etf_nav=EtfNavReader(
+                ParquetStore(settings.data_root, date_column=MARKET_DATE_COLUMN)
+            ),
             stock_limit=StockLimitReader(_disclosed_market_parquet_store(settings)),
             index_bars=IndexBarsReader(store),
             global_index_bars=GlobalIndexBarsReader(global_store),

@@ -9,6 +9,7 @@ import pytest
 import yaml
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.di.market import MarketProvider
+from ditto_data.errors.persistence import ValidationError
 from ditto_data.observability.metrics import register_metrics
 from ditto_data.quality.engine import QualityEngine
 from ditto_data.quality.spec import DatasetRules, DQSpec
@@ -149,3 +150,63 @@ def test_nav_preserves_unknown_disclosure_and_remains_comparable(
     )
     assert comparison.matched_count == 2
     assert comparison.diff_count == 0
+
+
+@pytest.mark.pit
+def test_same_payload_keeps_both_announcements_and_exposes_conflicting_revisions(
+    tmp_path: Path,
+) -> None:
+    raw = pl.DataFrame(
+        {
+            "ts_code": ["510300.SH"] * 2,
+            "nav_date": ["20260930"] * 2,
+            "ann_date": ["20261001", "20261003"],
+            "unit_nav": [4.4, 4.5],
+            "accum_nav": [5.4, 5.5],
+        }
+    )
+    client = MagicMock()
+    adapter = ETFTushareAdapter(_client=client)
+    adapter._etf_universe = frozenset({"510300.SH"})
+    settings = DataStoreSettings(data_root=tmp_path)
+    provider = MarketProvider()
+    readers = provider.market_readers(settings, MagicMock())
+    writer = provider.market_writers(
+        settings, FileLockManager(tmp_path / "locks")
+    ).etf_nav
+    assert writer is not None
+    assert readers.etf_nav is not None
+
+    def fetch(rows: pl.DataFrame) -> pl.DataFrame:
+        client.query.return_value = rows
+        return adapter.fetch_fund_nav(
+            source_ticker="510300.SH", start_date="2026-09-30", end_date="2026-09-30"
+        ).with_columns(instrument_id=pl.lit(1, dtype=pl.Int64))
+
+    assert writer.write(fetch(pl.concat([raw, raw.head(1)])), 2026).added == 2
+    assert readers.etf_nav.read(filters=pl.col("knowledge_date") <= date(2026, 10, 1))[
+        "unit_nav"
+    ].to_list() == [4.4]
+    conflicting = pl.concat(
+        [raw.tail(1), raw.tail(1).with_columns(unit_nav=pl.lit(4.6))]
+    )
+    for rows in (conflicting, conflicting.reverse()):
+        with pytest.raises(ValueError, match="conflict"):
+            writer.write(fetch(rows), 2026, OnDuplicate.VERIFY_IDENTICAL)
+        assert readers.etf_nav.read().height == 2
+
+    # Legacy or imported bytes can bypass the current writer. The read path
+    # must inspect both rows before selecting the latest announcement.
+    (partition,) = tmp_path.rglob("*.parquet")
+    stored = readers.etf_nav.read()
+    damaged = pl.concat([stored, stored.tail(1).with_columns(unit_nav=pl.lit(4.6))])
+    for rows in (damaged, damaged.reverse()):
+        rows.write_parquet(partition)
+        with pytest.raises(
+            ValidationError,
+            match="instrument_id=1, trade_date=2026-09-30, knowledge_date=2026-10-03",
+        ):
+            MarketService(readers).get_etf_nav("2026-09-30", "2026-09-30")
+        assert readers.etf_nav.read(
+            filters=pl.col("knowledge_date") <= date(2026, 10, 1)
+        )["unit_nav"].to_list() == [4.4]

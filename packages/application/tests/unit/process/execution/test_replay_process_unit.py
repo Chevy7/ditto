@@ -305,7 +305,7 @@ def _configure_replay_execution(
     replay_report: BacktestReport,
 ) -> None:
     """Materialize the reserved replay target when the mocked facade executes."""
-    artifact_service.list_artifacts.return_value = [original_record]
+    artifact_service.list_for_runs.return_value = [original_record]
     artifact_service.get_artifact.return_value = SimpleNamespace(
         metadata={"data_version_id": "a" * 64}
     )
@@ -322,7 +322,7 @@ def _configure_replay_execution(
         assert target == replay_dir
         assert target.is_dir()
         (target / "manifest.json").write_bytes(orjson.dumps(replay_manifest_raw))
-        artifact_service.list_artifacts.return_value = [
+        artifact_service.list_for_runs.return_value = [
             replay_record,
             original_record,
         ]
@@ -888,7 +888,7 @@ class TestIndexedResearchReplayArtifactReader:
         strategy_record.artifact_type = ArtifactKind.BACKTEST_REPORT
         strategy_record.metadata = _make_research_replay_metadata()
         strategy_service = MagicMock()
-        strategy_service.list_artifacts.return_value = [strategy_record]
+        strategy_service.list_for_runs.return_value = [strategy_record]
 
         records = {
             "artifact-manifest": _make_indexed_artifact_record(
@@ -1216,7 +1216,7 @@ class TestFindArtifactDir:
         mock_record.run_id = "run-123"
         mock_record.artifact_type = ArtifactKind.BACKTEST_REPORT
         mock_record.file_path = "/data/artifacts/run-123"
-        mock_artifact_service.list_artifacts.return_value = [mock_record]
+        mock_artifact_service.list_for_runs.return_value = [mock_record]
 
         process = ReplayProcess(
             strategy_facade=MagicMock(),
@@ -1232,7 +1232,7 @@ class TestFindArtifactDir:
         from ditto_application.processes.execution.replay_process import ReplayProcess
 
         mock_artifact_service = MagicMock()
-        mock_artifact_service.list_artifacts.return_value = []
+        mock_artifact_service.list_for_runs.return_value = []
 
         process = ReplayProcess(
             strategy_facade=MagicMock(),
@@ -1375,11 +1375,11 @@ class TestReplaySuccess:
         artifact_service.get_artifact.return_value = SimpleNamespace(
             metadata={"data_version_id": "a" * 64}
         )
-        artifact_service.list_artifacts.return_value = [original_record]
+        artifact_service.list_for_runs.return_value = [original_record]
         facade = MagicMock()
 
         def _execute(**_kwargs: object) -> BacktestReport:
-            artifact_service.list_artifacts.return_value = [
+            artifact_service.list_for_runs.return_value = [
                 replay_record,
                 original_record,
             ]
@@ -2004,7 +2004,7 @@ class TestReplayErrors:
         from ditto_application.processes.execution.replay_process import ReplayProcess
 
         mock_artifact_service = MagicMock()
-        mock_artifact_service.list_artifacts.return_value = []
+        mock_artifact_service.list_for_runs.return_value = []
 
         process = ReplayProcess(
             strategy_facade=MagicMock(),
@@ -2041,7 +2041,7 @@ class TestReplayErrors:
         artifact_service.get_artifact.return_value = SimpleNamespace(
             metadata={"data_version_id": "a" * 64}
         )
-        artifact_service.list_artifacts.return_value = [original_record]
+        artifact_service.list_for_runs.return_value = [original_record]
         facade = MagicMock()
         process = ReplayProcess(facade, artifact_service)
 
@@ -2090,7 +2090,7 @@ class TestReplayErrors:
         artifact_service.get_artifact.return_value = SimpleNamespace(
             metadata={"data_version_id": "a" * 64}
         )
-        artifact_service.list_artifacts.return_value = [original_record]
+        artifact_service.list_for_runs.return_value = [original_record]
         facade = MagicMock()
         facade.run_backtest_from_catalog.return_value = _make_backtest_report(
             run_id="run-unrequested",
@@ -2152,7 +2152,7 @@ class TestReplayErrors:
         artifact_service.get_artifact.return_value = SimpleNamespace(
             metadata={"data_version_id": "a" * 64}
         )
-        artifact_service.list_artifacts.return_value = [
+        artifact_service.list_for_runs.return_value = [
             replay_record,
             original_record,
         ]
@@ -2231,7 +2231,7 @@ class TestReplayErrors:
         artifact_service.get_artifact.return_value = SimpleNamespace(
             metadata={"data_version_id": "a" * 64}
         )
-        artifact_service.list_artifacts.return_value = [target_record, original_record]
+        artifact_service.list_for_runs.return_value = [target_record, original_record]
         facade = MagicMock()
 
         def _mutate_target_if_called(**_kwargs: object) -> BacktestReport:
@@ -2290,7 +2290,7 @@ class TestReplayErrors:
         artifact_service.get_artifact.return_value = SimpleNamespace(
             metadata={"data_version_id": "a" * 64}
         )
-        artifact_service.list_artifacts.return_value = [original_record]
+        artifact_service.list_for_runs.return_value = [original_record]
         facade = MagicMock()
 
         def _mutate_if_called(**_kwargs: object) -> BacktestReport:
@@ -2342,7 +2342,7 @@ class TestReplayErrors:
         artifact_service.get_artifact.return_value = SimpleNamespace(
             metadata={"data_version_id": "a" * 64}
         )
-        artifact_service.list_artifacts.return_value = [original_record]
+        artifact_service.list_for_runs.return_value = [original_record]
         facade = MagicMock()
         process = ReplayProcess(facade, artifact_service)
 
@@ -2382,7 +2382,7 @@ class TestReplayErrors:
         artifact_service.get_artifact.return_value = SimpleNamespace(
             metadata={"data_version_id": "a" * 64}
         )
-        artifact_service.list_artifacts.return_value = [original_record]
+        artifact_service.list_for_runs.return_value = [original_record]
         facade = MagicMock()
         facade.run_backtest_from_catalog.side_effect = RuntimeError("facade failed")
 
@@ -2426,7 +2426,7 @@ class TestReplayErrors:
         artifact_service.get_artifact.return_value = SimpleNamespace(
             metadata={"data_version_id": "a" * 64}
         )
-        artifact_service.list_artifacts.return_value = [original_record]
+        artifact_service.list_for_runs.return_value = [original_record]
         facade = MagicMock()
 
         def _execute(**kwargs: object) -> BacktestReport:
@@ -2436,7 +2436,7 @@ class TestReplayErrors:
             assert isinstance(config, BacktestServiceConfig)
             reserved = Path(str(options.artifact_dir)) / config.run_id
             (reserved / "successful.bin").write_bytes(b"successful-artifact")
-            artifact_service.list_artifacts.return_value = [
+            artifact_service.list_for_runs.return_value = [
                 redirected_record,
                 original_record,
             ]
@@ -2476,7 +2476,7 @@ class TestReplayErrors:
         artifact_service.get_artifact.return_value = SimpleNamespace(
             metadata={"data_version_id": "a" * 64}
         )
-        artifact_service.list_artifacts.return_value = [original_record]
+        artifact_service.list_for_runs.return_value = [original_record]
         facade = MagicMock()
         facade.run_backtest_from_catalog.return_value = _make_backtest_report(
             run_id="wrong-run"

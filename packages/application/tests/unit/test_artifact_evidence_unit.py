@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock
@@ -12,6 +13,7 @@ import pytest
 from ditto_application.artifact_evidence import (
     ArtifactFileLayout,
     backtest_report_file,
+    backtest_report_source,
     load_historical_inputs_scope,
     participation_page,
     participation_summary,
@@ -269,3 +271,23 @@ def test_legacy_report_file_cannot_follow_a_symlink(tmp_path: Path) -> None:
         file_path=str(directory),
     )
     assert backtest_report_file(indexed, "backtest_report.json") is None
+
+
+def test_report_source_passes_the_verified_payload_to_the_consumer(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "backtest_report.json"
+    original = b'{"net":123}'
+    path.write_bytes(original)
+    indexed = StrategyArtifactRecord(
+        artifact_id="indexed",
+        strategy_id="strategy",
+        run_id="run",
+        artifact_type=ArtifactKind.BACKTEST_REPORT,
+        file_path=str(tmp_path),
+        metadata={"report_files": {path.name: sha256(original).hexdigest()}},
+    )
+    source = backtest_report_source(indexed, path.name)
+    path.write_bytes(b'{"net":999}')
+    assert source == original
+    assert backtest_report_source(indexed, path.name) is None

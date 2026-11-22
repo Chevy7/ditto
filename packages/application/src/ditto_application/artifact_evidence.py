@@ -163,6 +163,24 @@ def backtest_report_file(
         return None
 
 
+def backtest_report_source(
+    record: StrategyArtifactRecord, name: str
+) -> str | bytes | None:
+    """Return the verified payload itself for indexed files or a legacy path."""
+    path = backtest_report_file(record, name, verify=False)
+    if path is None:
+        return None
+    files = record.metadata.get("report_files")
+    if files is None:
+        return str(path)
+    digest = cast(dict[str, str], files)[name]  # Validated by backtest_report_file.
+    try:
+        content = path.read_bytes()
+    except OSError:
+        return None
+    return content if hashlib.sha256(content).hexdigest() == digest else None
+
+
 def verify_backtest_report_files(
     layout: ArtifactFileLayout,
     run_id: str,
@@ -305,32 +323,67 @@ def load_historical_inputs_scope(
     return scope
 
 
-def _participation_scan(record: StrategyArtifactRecord) -> tuple[str, pl.LazyFrame]:
+class ParticipationEvidenceError(AppBuilderError):
+    """The indexed participation evidence could not be read or verified."""
+
+
+def _participation_scan(
+    record: StrategyArtifactRecord,
+) -> tuple[str, pl.LazyFrame, pl.Schema]:
     """Verify the exact bytes scanned; never reopen a checked path for parsing."""
     files = record.metadata.get("evidence_files")
     if not isinstance(files, dict) or not record.file_path:
-        raise AppBuilderError("daily participation evidence files are missing")
+        raise ParticipationEvidenceError(
+            "daily participation evidence files are missing"
+        )
     entry = cast(dict[str, object], files).get("participation")
     if not isinstance(entry, dict) or "file" not in entry or "sha256" not in entry:
-        raise AppBuilderError("daily participation evidence summary is incomplete")
+        raise ParticipationEvidenceError(
+            "daily participation evidence summary is incomplete"
+        )
     fields = cast(dict[str, object], entry)
     if fields["file"] != _PARTICIPATION_FILE:
-        raise AppBuilderError("daily participation evidence filename is invalid")
+        raise ParticipationEvidenceError(
+            "daily participation evidence filename is invalid"
+        )
     path = Path(record.file_path) / _PARTICIPATION_FILE
     try:
+        if path.is_symlink():
+            raise ParticipationEvidenceError(
+                "daily participation evidence file is a symlink"
+            )
         content = path.read_bytes()
+    except FileNotFoundError as exc:
+        raise ParticipationEvidenceError(
+            "daily participation evidence file is missing"
+        ) from exc
     except OSError as exc:
-        raise AppBuilderError("daily participation evidence file is missing") from exc
+        raise ParticipationEvidenceError(
+            "daily participation evidence file is unreadable"
+        ) from exc
     identity = hashlib.sha256(content).hexdigest()
     if identity != fields["sha256"]:
-        raise AppBuilderError("daily participation evidence file checksum mismatch")
-    return identity, pl.scan_parquet(content)
+        raise ParticipationEvidenceError(
+            "daily participation evidence file checksum mismatch"
+        )
+    try:
+        frame = pl.scan_parquet(content)
+        schema = frame.collect_schema()
+    except pl.exceptions.PolarsError as exc:
+        raise ParticipationEvidenceError(
+            "daily participation evidence is not valid Parquet"
+        ) from exc
+    if schema and not {"instrument_id", "trade_date", "status"}.issubset(schema):
+        raise ParticipationEvidenceError(
+            "daily participation evidence schema is incomplete"
+        )
+    return identity, frame, schema
 
 
 def participation_summary(record: StrategyArtifactRecord) -> dict[str, object]:
     """A bounded summary, including the identity required for subsequent pages."""
-    identity, frame = _participation_scan(record)
-    if not frame.collect_schema():
+    identity, frame, schema = _participation_scan(record)
+    if not schema:
         return {
             "identity": identity,
             "rows": 0,
@@ -365,15 +418,15 @@ def participation_page(
         raise AppBuilderError(
             "participation page requires limit 1..500 and offset >= 0"
         )
-    actual, frame = _participation_scan(record)
+    actual, frame, schema = _participation_scan(record)
     if identity != actual:
         raise AppBuilderError("participation evidence changed; reopen the request")
-    if not frame.collect_schema():
+    if not schema:
         return {"identity": actual, "total": 0, "offset": offset, "items": []}
     if trade_date is not None:
         frame = frame.filter(pl.col("trade_date") == trade_date)
     coverage: dict[str, object] = {}
-    if "factor_candidates" in frame.collect_schema():
+    if "factor_candidates" in schema:
         if trade_date is not None:
             counts = (
                 frame.select("factor_candidates", "factor_available").limit(1).collect()

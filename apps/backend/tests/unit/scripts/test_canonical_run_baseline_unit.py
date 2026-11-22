@@ -96,7 +96,10 @@ def test_workers_use_one_frozen_input(tmp_path, monkeypatch):
             "request": original["request"],
             "code": "rev",
             "environment": "env",
-            "prebound": command[-1] == "prebound",
+            "mode": command[-1],
+            "repeat": 0,
+            "logical_object_bytes": {"object": 16},
+            "read_plan_sha256": "read-plan",
             "seconds": 1.0,
             "object_bytes": {"object": 16},
             "result_sha256": "expected",
@@ -104,13 +107,25 @@ def test_workers_use_one_frozen_input(tmp_path, monkeypatch):
         }
         assert command[3] == "-"
         return subprocess.CompletedProcess(
-            command, 0, stdout=json.dumps(sample).encode()
+            command, 0, stdout=json.dumps([sample]).encode()
         )
 
-    monkeypatch.setattr(sys, "argv", ["bench", str(config), str(output)])
+    monkeypatch.setattr(
+        sys, "argv", ["bench", str(config), str(output), "--repeats", "1"]
+    )
     monkeypatch.setattr(baseline, "_source_revision", lambda: "rev")
     monkeypatch.setattr(baseline.platform, "platform", lambda: "test-machine")
     monkeypatch.setattr(baseline.subprocess, "run", worker)
     baseline.main()
     assert observed == [payload] * 10
-    assert json.loads(output.read_bytes())["version"] == original["data_version_id"]
+    result = json.loads(output.read_bytes())
+    assert result["version"] == original["data_version_id"]
+    assert result["comparison"] == "parquet"
+    assert result["cold_process"]["within_budget"]
+
+    samples = result["samples"]
+    samples[0]["read_plan_sha256"] = "different"
+    with pytest.raises(ValueError, match="different code, files, queries"):
+        baseline._validate_pair(
+            samples, original, hashlib.sha256(payload).hexdigest(), "rev"
+        )

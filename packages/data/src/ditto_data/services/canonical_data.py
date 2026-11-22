@@ -1108,6 +1108,7 @@ class CanonicalDataService:
 
     def verify_objects(self, bound: BoundPublication) -> dict[str, int]:
         """Check all retained bytes when reporting availability without opening rows."""
+        started = perf_counter()
         self.assert_usable(bound.version_id)
         if _digest(_encode(bound.manifest)) != bound.version_id:
             raise ValueError("canonical bound manifest integrity mismatch")
@@ -1130,6 +1131,14 @@ class CanonicalDataService:
                     "canonical file integrity: unable to read partition"
                 ) from exc
         self.assert_usable(bound.version_id)
+        logger.info(
+            "Canonical object verification complete",
+            event="canonical_objects_verified",
+            scope_key=bound.manifest.inputs.scope_key,
+            object_count=len(objects),
+            verified_file_bytes=sum(size for _, size in objects),
+            duration_seconds=perf_counter() - started,
+        )
         return dict(sorted(objects))
 
     def assert_archive_present(

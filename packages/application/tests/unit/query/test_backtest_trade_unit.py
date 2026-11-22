@@ -71,15 +71,17 @@ class TestQueryTradesReadsParquet:
         trade_df.write_parquet(artifact_dir / "trade_log.parquet")
 
         record = _make_artifact_record(run_id="run-001", file_path=str(artifact_dir))
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = [record]
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [record]
 
         facade = BacktestTradeQueryFacade(artifact_service=service)
         result = facade.query_trades(run_id="run-001")
 
         assert len(result) == 4
         assert all(isinstance(r, TradeRecord) for r in result)
-        service.list_artifacts.assert_called_once()
+        service.list_for_runs.assert_called_once_with(
+            ("run-001",), ArtifactKind.BACKTEST_REPORT
+        )
 
     def test_reads_current_closed_trade_aggregate_schema(self, tmp_path: Path) -> None:
         """Current engine artifacts expose exit_date/net_pnl without legacy aliases."""
@@ -103,8 +105,8 @@ class TestQueryTradesReadsParquet:
         record = _make_artifact_record(
             run_id="run-current", file_path=str(artifact_dir)
         )
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = [record]
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [record]
 
         result = BacktestTradeQueryFacade(service).query_trades(run_id="run-current")
 
@@ -144,8 +146,8 @@ class TestQueryTradesReadsParquet:
         record = _make_artifact_record(
             run_id="run-current-open", file_path=str(artifact_dir)
         )
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = [record]
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [record]
 
         result = BacktestTradeQueryFacade(service).query_trades(
             run_id="run-current-open"
@@ -157,8 +159,8 @@ class TestQueryTradesReadsParquet:
 
     def test_returns_empty_when_run_id_not_found(self) -> None:
         """run_id 不存在时返回空列表."""
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = []
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = []
 
         facade = BacktestTradeQueryFacade(artifact_service=service)
         result = facade.query_trades(run_id="nonexistent")
@@ -186,8 +188,8 @@ class TestQueryTradesReadsParquet:
             file_path=str(report_dir),
             artifact_type=ArtifactKind.BACKTEST_REPORT,
         )
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = [proof_record, report_record]
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [proof_record, report_record]
 
         facade = BacktestTradeQueryFacade(artifact_service=service)
         result = facade.query_trades(run_id="run-001")
@@ -205,8 +207,8 @@ class TestQueryTradesWithDateFilter:
         _sample_trade_df().write_parquet(artifact_dir / "trade_log.parquet")
 
         record = _make_artifact_record(run_id="run-001", file_path=str(artifact_dir))
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = [record]
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [record]
 
         facade = BacktestTradeQueryFacade(artifact_service=service)
         result = facade.query_trades(run_id="run-001", start_date="2024-01-10")
@@ -223,8 +225,8 @@ class TestQueryTradesWithDateFilter:
         _sample_trade_df().write_parquet(artifact_dir / "trade_log.parquet")
 
         record = _make_artifact_record(run_id="run-001", file_path=str(artifact_dir))
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = [record]
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [record]
 
         facade = BacktestTradeQueryFacade(artifact_service=service)
         result = facade.query_trades(run_id="run-001", end_date="2024-01-10")
@@ -240,8 +242,8 @@ class TestQueryTradesWithDateFilter:
         _sample_trade_df().write_parquet(artifact_dir / "trade_log.parquet")
 
         record = _make_artifact_record(run_id="run-001", file_path=str(artifact_dir))
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = [record]
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [record]
 
         facade = BacktestTradeQueryFacade(artifact_service=service)
         result = facade.query_trades(
@@ -269,8 +271,8 @@ class TestQueryTradesWithPagination:
         _sample_trade_df().write_parquet(artifact_dir / "trade_log.parquet")
 
         record = _make_artifact_record(run_id="run-001", file_path=str(artifact_dir))
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = [record]
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [record]
 
         facade = BacktestTradeQueryFacade(artifact_service=service)
         result = facade.query_trades(run_id="run-001", limit=2)
@@ -284,8 +286,8 @@ class TestQueryTradesWithPagination:
         _sample_trade_df().write_parquet(artifact_dir / "trade_log.parquet")
 
         record = _make_artifact_record(run_id="run-001", file_path=str(artifact_dir))
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = [record]
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [record]
 
         facade = BacktestTradeQueryFacade(artifact_service=service)
         result = facade.query_trades(run_id="run-001", offset=2)
@@ -299,8 +301,8 @@ class TestQueryTradesWithPagination:
         _sample_trade_df().write_parquet(artifact_dir / "trade_log.parquet")
 
         record = _make_artifact_record(run_id="run-001", file_path=str(artifact_dir))
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = [record]
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [record]
 
         facade = BacktestTradeQueryFacade(artifact_service=service)
         result = facade.query_trades(run_id="run-001", limit=1, offset=1)
@@ -314,8 +316,8 @@ class TestQueryTradesWithPagination:
         _sample_trade_df().write_parquet(artifact_dir / "trade_log.parquet")
 
         record = _make_artifact_record(run_id="run-001", file_path=str(artifact_dir))
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = [record]
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [record]
 
         facade = BacktestTradeQueryFacade(artifact_service=service)
         result = facade.query_trades(run_id="run-001", offset=100)
@@ -333,8 +335,8 @@ class TestQueryTradesEdgeCases:
         # 不创建 trade_log.parquet
 
         record = _make_artifact_record(run_id="run-001", file_path=str(artifact_dir))
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = [record]
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [record]
 
         facade = BacktestTradeQueryFacade(artifact_service=service)
         result = facade.query_trades(run_id="run-001")
@@ -379,8 +381,8 @@ class TestQueryTradesEdgeCases:
 
         record_a = _make_artifact_record(run_id="run-001", file_path=str(dir_a))
         record_b = _make_artifact_record(run_id="run-001", file_path=str(dir_b))
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = [record_a, record_b]
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [record_a, record_b]
 
         facade = BacktestTradeQueryFacade(artifact_service=service)
         result = facade.query_trades(run_id="run-001")

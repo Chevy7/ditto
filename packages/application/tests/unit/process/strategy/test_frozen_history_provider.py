@@ -1591,6 +1591,25 @@ def test_haiqin_income_uses_the_values_proven_by_each_issuer_notice():
     assert {source["snapshot_id"] for source in frame_provider.sources} == set(
         frame["source_snapshot_id"]
     )
+    frame_provider._frames["income_statement"] = frame
+    frame_provider._frames["balance_sheet"] = pl.DataFrame(
+        {
+            "instrument_id": [int(_IID)] * 2,
+            "report_date": [date(2024, 12, 31), date(2025, 6, 30)],
+            "knowledge_date": [date(2025, 4, 30), date(2026, 6, 13)],
+            "net_assets": [100_000_000.0, 200_000_000.0],
+        }
+    )
+    for cutoff, eps, roe in (
+        (date(2026, 4, 11), 0.032, None),
+        (date(2026, 4, 12), 0.032, None),
+        (date(2026, 6, 11), 0.032, None),
+        (date(2026, 6, 12), 0.033, None),
+        (date(2026, 6, 13), 0.033, 7_522_602.56 / 200_000_000.0),
+    ):
+        values = frame_provider.financial_snapshot([_IID], cutoff).row(0, named=True)
+        assert values["eps"] == eps
+        assert values["roe"] == roe
     earlier_build = FrozenHistoryProvider(None, frozen_at=acquired - timedelta(hours=1))
     with pytest.raises(AppBuilderError, match="missing retained income_statement"):
         earlier_build._merge_financial_payloads(

@@ -4,6 +4,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import date, datetime, time, timedelta
+from functools import partial
 from http import HTTPStatus
 from pathlib import Path
 from typing import cast
@@ -26,6 +27,7 @@ from prefect.types._datetime import DateTime
 
 from ditto_apps.close_events import CLOSE_EVENT_FIELDS, CLOSE_EVENTS
 from ditto_apps.config.runtime import configured_state_root
+from ditto_apps.jobs.close_mail import read_close_mail
 from ditto_apps.jobs.close_session import CloseSessionEvidence
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -159,6 +161,23 @@ def project_flow_run(
         "flow_run_id": str(run.id),
         "name": run.name,
         "parent_task_run_id": run.parent_task_run_id,
+        "deployment_id": run.deployment_id,
+        "queued_deployment_version": run.deployment_version,
+        "prefect_flow_version": run.flow_version,
+        "observed_code_revisions": sorted(
+            {
+                revision
+                for event in events
+                if isinstance((revision := event.get("code_revision")), str)
+            }
+        ),
+        "observed_trade_dates": sorted(
+            {
+                day
+                for event in events
+                if isinstance((day := event.get("trade_date")), str)
+            }
+        ),
         "scheduled": run.auto_scheduled,
         "scheduled_at": run.expected_start_time,
         "started_at": run.start_time,
@@ -185,7 +204,18 @@ def project_flow_run(
         if outcomes
         else (int(old_failure[1]) if old_failure is not None else None),
         "stages": [
-            event for event in events if event.get("event") == "repair_stage_outcome"
+            event
+            for event in events
+            if event.get("event")
+            in {
+                "repair_stage_outcome",
+                "close_publication_start",
+                "close_publication_outcome",
+                "close_publication_stages_completed",
+                "canonical_publication_batch_committed",
+                "canonical_publication_staging_complete",
+                "canonical_objects_verified",
+            }
         ],
     }
 
@@ -240,10 +270,11 @@ def close_run_evidence(
     entries = [
         project_flow_run(run, tasks[run.id], by_run[str(run.id)]) for run in runs
     ]
+    as_of = datetime.now(_SHANGHAI)
     return {
         "from": first,
         "through": last,
-        "as_of": datetime.now(_SHANGHAI),
+        "as_of": as_of,
         "prefect_run_count": len(runs),
         "recorded_schedule_count": sum(run.auto_scheduled for run in runs),
         "submitted_request_count": sum(
@@ -253,7 +284,7 @@ def close_run_evidence(
             run.auto_scheduled
             and run.start_time is None
             and run.expected_start_time is not None
-            and run.expected_start_time <= datetime.now(_SHANGHAI)
+            and run.expected_start_time <= as_of
             for run in runs
         ),
         "unrecorded_schedule_count": None,
@@ -263,7 +294,13 @@ def close_run_evidence(
         "event_samples": [
             event
             for event in events
-            if (started := _timestamp(event.get("started_at") or event.get("ended_at")))
+            if (
+                started := _timestamp(
+                    event.get("started_at")
+                    or event.get("ended_at")
+                    or event.get("recorded_at")
+                )
+            )
             is not None
             and start <= started < end
         ],
@@ -279,18 +316,28 @@ def _local_sessions(
     session_evidence: list[dict[str, object]] = []
     for offset in range((last - first).days + 1):
         day = first + timedelta(days=offset)
-        publication = store.read(day)
-        cutoffs = store.read_cutoffs(day)
-        if publication is not None or cutoffs:
-            session_evidence.append(
-                {
-                    "trade_date": day,
-                    "publication": publication.model_dump(mode="json")
-                    if publication
-                    else None,
-                    "deadlines": [cutoff.model_dump(mode="json") for cutoff in cutoffs],
-                }
-            )
+        streams = {
+            "publication": partial(store.read, day),
+            "publication_history": partial(store.publications, day),
+            "deadlines": partial(store.read_cutoffs, day),
+            "adjustments": partial(store.adjustments, day),
+            "mail_overdue": partial(read_close_mail, store.root, day, "overdue"),
+            "mail_recovered": partial(read_close_mail, store.root, day, "recovered"),
+        }
+        result: dict[str, object] = {}
+        errors: list[str] = []
+        for name, read in streams.items():
+            try:
+                value = read()
+            except (OSError, ValueError):
+                errors.append(name)
+                continue
+            if isinstance(value, list):
+                result[name] = [item.model_dump(mode="json") for item in value]
+            else:
+                result[name] = value.model_dump(mode="json") if value else None
+        if any(result.values()) or errors:
+            session_evidence.append({"trade_date": day, **result, "unreadable": errors})
     return session_evidence
 
 

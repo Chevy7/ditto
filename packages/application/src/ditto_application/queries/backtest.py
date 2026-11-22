@@ -22,7 +22,9 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
 
 from ditto_application.artifact_evidence import (
     ArtifactFileLayout,
+    ParticipationEvidenceError,
     backtest_report_file,
+    backtest_report_source,
     participation_page,
     participation_summary,
     resolve_artifact,
@@ -297,13 +299,22 @@ class BacktestQueryFacade:
         record = self._run_model.get_run(run_id)
         if record is None:
             return None
-        decoded: object = orjson.loads(record.config_json or "{}")
+        try:
+            decoded: object = orjson.loads(record.config_json or "{}")
+        except orjson.JSONDecodeError as exc:
+            raise AppQueryError("invalid saved backtest request") from exc
         if not isinstance(decoded, dict):
             raise AppQueryError("invalid saved backtest request")
         config = cast("dict[str, object]", decoded)
         historical = config.get("historical_reconstruction") is True
         evidence = self._artifact_service.get_artifact(f"{run_id}:historical_inputs")
         metadata = dict(evidence.metadata) if evidence is not None else {}
+        recorded_limitations = metadata.get("limitations")
+        limitations = (
+            list(cast(list[object], recorded_limitations))
+            if isinstance(recorded_limitations, list)
+            else []
+        )
         version_id = metadata.get("data_version_id") or config.get("data_version_id")
         if isinstance(version_id, str):
             try:
@@ -311,25 +322,9 @@ class BacktestQueryFacade:
                     raise AppQueryError("canonical version status unavailable")
                 self._canonical_data.assert_usable(version_id)
             except (AppQueryError, ValueError) as exc:
-                limitations = metadata.get("limitations", [])
-                metadata.update(
-                    input_status="restricted",
-                    reason=str(exc),
-                    limitations=[
-                        *(
-                            cast(list[object], limitations)
-                            if isinstance(limitations, list)
-                            else []
-                        ),
-                        str(exc),
-                    ],
-                )
-        participation = self._artifact_service.get_artifact(
-            f"{run_id}:daily_participation"
-        )
-        participation_record = resolve_artifact(
-            participation or evidence, self._evidence_layout
-        )
+                metadata.update(input_status="restricted", reason=str(exc))
+                limitations.append(str(exc))
+        summary = self._request_participation(run_id, evidence, limitations)
         purpose = (
             "historical_reconstruction" if historical else "limited_historical_research"
         )
@@ -365,11 +360,32 @@ class BacktestQueryFacade:
             "reason": metadata.get("reason", record.error_message or ""),
             "members": metadata.get("members", []),
             "sources": metadata.get("sources", []),
-            "limitations": metadata.get("limitations", []),
-            "participation_summary": participation_summary(participation_record)
-            if participation_record is not None
-            else None,
+            "limitations": limitations,
+            "participation_summary": summary,
         }
+
+    def _request_participation(
+        self,
+        run_id: str,
+        historical_inputs: StrategyArtifactRecord | None,
+        limitations: list[object],
+    ) -> dict[str, object] | None:
+        indexed = (
+            self._artifact_service.get_artifact(f"{run_id}:daily_participation")
+            or historical_inputs
+        )
+        if indexed is None:
+            return None
+        record = resolve_artifact(indexed, self._evidence_layout)
+        try:
+            if record is None:
+                raise ParticipationEvidenceError(
+                    "daily participation evidence location is invalid"
+                )
+            return participation_summary(record)
+        except ParticipationEvidenceError as exc:
+            limitations.append(str(exc))
+            return None
 
     def get_participation(
         self,
@@ -451,7 +467,7 @@ class BacktestQueryFacade:
         if run is None:
             return None
 
-        artifacts = self._artifact_service.list_artifacts()
+        artifacts = self._artifact_service.list_for_runs((run_id,))
         record = resolve_artifact(
             next(
                 (
@@ -466,8 +482,8 @@ class BacktestQueryFacade:
         )
         if record is None:
             return None
-        path = backtest_report_file(record, _REPORT_FILENAME)
-        report = self._artifact_reader.read_json(str(path)) if path else None
+        source = backtest_report_source(record, _REPORT_FILENAME)
+        report = self._artifact_reader.read_json(source) if source is not None else None
         if report is None:
             return None
         inputs = next(
@@ -475,6 +491,8 @@ class BacktestQueryFacade:
                 item
                 for item in artifacts
                 if item.artifact_id == f"{run_id}:historical_inputs"
+                and item.run_id == run_id
+                and item.artifact_type is ArtifactKind.HISTORICAL_INPUTS
             ),
             None,
         )
@@ -502,13 +520,11 @@ class BacktestQueryFacade:
         )
         if record is None:
             return []
-        nav_path = backtest_report_file(record, "nav.parquet")
-        report_path = backtest_report_file(record, _REPORT_FILENAME)
-        nav_frame = (
-            self._artifact_reader.read_parquet(str(nav_path)) if nav_path else None
-        )
+        nav = backtest_report_source(record, "nav.parquet")
+        payload = backtest_report_source(record, _REPORT_FILENAME)
+        nav_frame = self._artifact_reader.read_parquet(nav) if nav is not None else None
         report = (
-            self._artifact_reader.read_json(str(report_path)) if report_path else None
+            self._artifact_reader.read_json(payload) if payload is not None else None
         )
         if nav_frame is None or nav_frame.is_empty():
             return []
@@ -603,8 +619,8 @@ class BacktestQueryFacade:
         if record is None:
             return []
 
-        nav_path = backtest_report_file(record, "nav.parquet")
-        df = self._artifact_reader.read_parquet(str(nav_path)) if nav_path else None
+        source = backtest_report_source(record, "nav.parquet")
+        df = self._artifact_reader.read_parquet(source) if source is not None else None
         return df.to_dicts() if df is not None else []
 
     # ------------------------------------------------------------------

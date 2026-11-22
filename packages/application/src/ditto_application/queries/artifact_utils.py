@@ -32,8 +32,8 @@ def find_artifact(
     run_id: str,
     artifact_type: ArtifactKind | None = None,
 ) -> StrategyArtifactRecord | None:
-    """从产物列表中查找匹配 run_id 和可选类型的第一条记录."""
-    artifacts = artifact_service.list_artifacts()
+    """Read the first matching artifact through the run-scoped catalog query."""
+    artifacts = artifact_service.list_for_runs((run_id,), artifact_type)
     for record in artifacts:
         if record.run_id == run_id and (
             artifact_type is None or record.artifact_type is artifact_type

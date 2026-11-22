@@ -1,8 +1,15 @@
 """Run evidence folds wall-clock overlaps independently of the caller."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from uuid import uuid4
 
-from ditto_apps.jobs.close_run_evidence import summarize_request_intervals
+from ditto_apps.jobs.close_run_evidence import (
+    _local_sessions,
+    project_flow_run,
+    summarize_request_intervals,
+)
+from ditto_apps.models.close_session import CloseMailReceipt
+from prefect.client.schemas.objects import FlowRun
 
 
 def test_provider_overlap_and_missing_end_remain_separate():
@@ -68,6 +75,9 @@ def test_close_log_export_retains_correlation_without_sensitive_extras(tmp_path)
             authorization="private",
         )
     (event,) = load_close_events(tuple(tmp_path.glob("*.jsonl")))
+    recorded_at = event.pop("recorded_at")
+    assert isinstance(recorded_at, str)
+    assert datetime.fromisoformat(recorded_at).tzinfo is not None
     assert event == {
         "event": "provider_request_end",
         "source": "tushare",
@@ -76,3 +86,47 @@ def test_close_log_export_retains_correlation_without_sensitive_extras(tmp_path)
         "entrypoint": "cli",
         "ingestion_attempt_id": "attempt",
     }
+
+
+def test_flow_projection_separates_configured_version_and_observed_worker() -> None:
+    deployment = uuid4()
+    run = FlowRun(
+        flow_id=uuid4(),
+        deployment_id=deployment,
+        deployment_version="queued-plan",
+        flow_version="prefect-flow",
+    )
+    pending = project_flow_run(run, [], [])
+    assert pending["deployment_id"] == deployment
+    assert pending["prefect_flow_version"] == "prefect-flow"
+    assert pending["queued_deployment_version"] == "queued-plan"
+    assert pending["observed_code_revisions"] == []
+    sample = {
+        "event": "canonical_publication_batch_committed",
+        "code_revision": "a" * 40,
+        "trade_date": "2026-11-23",
+        "commit_seconds": 0.04,
+    }
+    observed = project_flow_run(run, [], [sample])
+    assert observed["observed_code_revisions"] == ["a" * 40]
+    assert observed["observed_trade_dates"] == ["2026-11-23"]
+    assert observed["stages"] == [sample]
+
+
+def test_local_session_bad_publication_does_not_hide_notification_evidence(tmp_path):
+    day = date(2026, 11, 23)
+    root = tmp_path / "operations" / "close-session"
+    mail_root = root / "mail" / day.isoformat()
+    mail_root.mkdir(parents=True)
+    receipt = CloseMailReceipt(
+        event="overdue",
+        message_id="example",
+        checked_at=datetime.now(UTC),
+        status="not_configured",
+    )
+    (mail_root / "overdue.json").write_text(receipt.model_dump_json())
+    (root / f"{day}.json").write_text("corrupt")
+    (session,) = _local_sessions(tmp_path, day, day)
+    assert session["unreadable"] == ["publication"]
+    assert session["mail_overdue"] == receipt.model_dump(mode="json")
+    assert session["deadlines"] == []

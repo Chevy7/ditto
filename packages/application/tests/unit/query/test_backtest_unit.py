@@ -88,8 +88,7 @@ def _make_facade(
         ),
         run_model=run_model or MagicMock(spec=["list_runs", "get_run"]),
         audit_service=audit_service or MagicMock(spec=["query"]),
-        artifact_service=artifact_service
-        or MagicMock(spec=["list_artifacts", "list_for_runs"]),
+        artifact_service=artifact_service or MagicMock(spec=["list_for_runs"]),
         artifact_reader=artifact_reader
         or MagicMock(spec=["read_json", "read_parquet", "exists"]),
     )
@@ -321,8 +320,8 @@ class TestBacktestQueryFacadeGetReport:
             run_id="run-001",
             file_path="/data/artifacts/run-001",
         )
-        artifact_service = MagicMock(spec=["list_artifacts"])
-        artifact_service.list_artifacts.return_value = [artifact_record]
+        artifact_service = MagicMock(spec=["list_for_runs"])
+        artifact_service.list_for_runs.return_value = [artifact_record]
 
         artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
         artifact_reader.read_json.return_value = report_data
@@ -362,8 +361,8 @@ class TestBacktestQueryFacadeGetReport:
             run_id="run-001",
             file_path="/data/artifacts/run-001",
         )
-        artifact_service = MagicMock(spec=["list_artifacts"])
-        artifact_service.list_artifacts.return_value = [artifact_record]
+        artifact_service = MagicMock(spec=["list_for_runs"])
+        artifact_service.list_for_runs.return_value = [artifact_record]
 
         artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
         artifact_reader.read_json.return_value = None
@@ -383,8 +382,8 @@ class TestBacktestQueryFacadeGetReport:
         run_model = MagicMock(spec=["list_runs", "get_run"])
         run_model.get_run.return_value = run
 
-        artifact_service = MagicMock(spec=["list_artifacts"])
-        artifact_service.list_artifacts.return_value = []
+        artifact_service = MagicMock(spec=["list_for_runs"])
+        artifact_service.list_for_runs.return_value = []
 
         facade = _make_facade(
             run_model=run_model,
@@ -410,8 +409,8 @@ class TestBacktestQueryFacadeGetReport:
             file_path="/data/artifacts/run-001-report",
             artifact_type=ArtifactKind.BACKTEST_REPORT,
         )
-        artifact_service = MagicMock(spec=["list_artifacts"])
-        artifact_service.list_artifacts.return_value = [proof_record, report_record]
+        artifact_service = MagicMock(spec=["list_for_runs"])
+        artifact_service.list_for_runs.return_value = [proof_record, report_record]
 
         artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
         artifact_reader.read_json.return_value = report_data
@@ -459,8 +458,8 @@ class TestBacktestQueryFacadeGetReplayProof:
             file_path="/data/artifacts/run-replay",
             artifact_type=ArtifactKind.REPLAY_PROOF,
         )
-        artifact_service = MagicMock(spec=["list_artifacts"])
-        artifact_service.list_artifacts.return_value = [proof_record]
+        artifact_service = MagicMock(spec=["list_for_runs"])
+        artifact_service.list_for_runs.return_value = [proof_record]
         artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
         artifact_reader.read_json.return_value = proof_data
 
@@ -491,8 +490,8 @@ class TestBacktestQueryFacadeGetReplayProof:
         """运行存在但无 replay proof artifact 时返回 None."""
         run_model = MagicMock(spec=["list_runs", "get_run"])
         run_model.get_run.return_value = _make_run_record("run-replay")
-        artifact_service = MagicMock(spec=["list_artifacts"])
-        artifact_service.list_artifacts.return_value = [
+        artifact_service = MagicMock(spec=["list_for_runs"])
+        artifact_service.list_for_runs.return_value = [
             _make_artifact_record(
                 run_id="run-replay",
                 artifact_type=ArtifactKind.BACKTEST_REPORT,
@@ -562,8 +561,8 @@ class TestBacktestQueryFacadeGetReplayEvidenceSummary:
             file_path="/data/artifacts/run-replay",
             artifact_type=ArtifactKind.REPLAY_PROOF,
         )
-        artifact_service = MagicMock(spec=["list_artifacts"])
-        artifact_service.list_artifacts.return_value = [proof_record, report_record]
+        artifact_service = MagicMock(spec=["list_for_runs"])
+        artifact_service.list_for_runs.return_value = [proof_record, report_record]
 
         artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
 
@@ -599,8 +598,8 @@ class TestBacktestQueryFacadeGetReplayEvidenceSummary:
         """没有 replay proof artifact 时 summary 返回 None."""
         run_model = MagicMock(spec=["list_runs", "get_run"])
         run_model.get_run.return_value = _make_run_record("run-replay")
-        artifact_service = MagicMock(spec=["list_artifacts"])
-        artifact_service.list_artifacts.return_value = []
+        artifact_service = MagicMock(spec=["list_for_runs"])
+        artifact_service.list_for_runs.return_value = []
         facade = _make_facade(
             run_model=run_model,
             artifact_service=artifact_service,
@@ -630,8 +629,8 @@ class TestBacktestQueryFacadeGetNavSeries:
             run_id="run-001",
             file_path="/data/artifacts/run-001",
         )
-        artifact_service = MagicMock(spec=["list_artifacts"])
-        artifact_service.list_artifacts.return_value = [artifact_record]
+        artifact_service = MagicMock(spec=["list_for_runs"])
+        artifact_service.list_for_runs.return_value = [artifact_record]
 
         artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
         artifact_reader.read_parquet.return_value = nav_df
@@ -653,8 +652,8 @@ class TestBacktestQueryFacadeGetNavSeries:
 
     def test_get_nav_series_no_artifact(self) -> None:
         """产物记录不存在时返回空列表."""
-        artifact_service = MagicMock(spec=["list_artifacts"])
-        artifact_service.list_artifacts.return_value = []
+        artifact_service = MagicMock(spec=["list_for_runs"])
+        artifact_service.list_for_runs.return_value = []
 
         facade = _make_facade(artifact_service=artifact_service)
         result = facade.get_nav_series("run-001")
@@ -667,8 +666,8 @@ class TestBacktestQueryFacadeGetNavSeries:
             run_id="run-001",
             file_path="/data/artifacts/run-001",
         )
-        artifact_service = MagicMock(spec=["list_artifacts"])
-        artifact_service.list_artifacts.return_value = [artifact_record]
+        artifact_service = MagicMock(spec=["list_for_runs"])
+        artifact_service.list_for_runs.return_value = [artifact_record]
 
         artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
         artifact_reader.read_parquet.return_value = None
@@ -712,8 +711,8 @@ class TestBacktestQueryFacadeGetYearlyPerformance:
             run_id="run-001",
             file_path="/data/artifacts/run-001",
         )
-        artifact_service = MagicMock(spec=["list_artifacts"])
-        artifact_service.list_artifacts.return_value = [artifact_record]
+        artifact_service = MagicMock(spec=["list_for_runs"])
+        artifact_service.list_for_runs.return_value = [artifact_record]
         artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
         artifact_reader.read_parquet.return_value = nav_df
         artifact_reader.read_json.return_value = report
@@ -759,8 +758,8 @@ class TestBacktestQueryFacadeGetYearlyPerformance:
             run_id="run-001",
             file_path="/data/artifacts/run-001",
         )
-        artifact_service = MagicMock(spec=["list_artifacts"])
-        artifact_service.list_artifacts.return_value = [artifact_record]
+        artifact_service = MagicMock(spec=["list_for_runs"])
+        artifact_service.list_for_runs.return_value = [artifact_record]
         artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
         artifact_reader.read_parquet.return_value = None
 
@@ -783,8 +782,8 @@ class TestBacktestQueryFacadeGetYearlyPerformance:
             run_id="run-001",
             file_path="/data/artifacts/run-001",
         )
-        artifact_service = MagicMock(spec=["list_artifacts"])
-        artifact_service.list_artifacts.return_value = [artifact_record]
+        artifact_service = MagicMock(spec=["list_for_runs"])
+        artifact_service.list_for_runs.return_value = [artifact_record]
         artifact_reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
         artifact_reader.read_parquet.return_value = nav_df
         artifact_reader.read_json.return_value = {"run_id": "run-001"}
@@ -894,8 +893,8 @@ class TestBacktestQueryFacadeGetBenchmarkNavSeries:
 
     def test_captured_benchmark_survives_changed_market_data(self) -> None:
         artifact = _make_artifact_record()
-        service = MagicMock(spec=["list_artifacts"])
-        service.list_artifacts.return_value = [artifact]
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [artifact]
         reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
         reader.read_parquet.return_value = pl.DataFrame(
             {
@@ -1039,7 +1038,7 @@ def test_legacy_frequency_issue_is_independent_of_report_availability() -> None:
     run_model.list_runs.return_value = [old, current]
     run_model.get_run.return_value = old
     artifacts = MagicMock()
-    artifacts.list_artifacts.return_value = [
+    artifacts.list_for_runs.return_value = [
         _make_artifact_record(old.run_id, "/legacy"),
         replace(
             _make_artifact_record(current.run_id, "/current"),
@@ -1052,7 +1051,6 @@ def test_legacy_frequency_issue_is_independent_of_report_availability() -> None:
         run_model=run_model, artifact_service=artifacts, artifact_reader=reader
     )
 
-    artifacts.list_for_runs.return_value = artifacts.list_artifacts.return_value
     legacy, no_trades = facade.list_runs()
     artifacts.list_for_runs.assert_called_once_with(
         (old.run_id, current.run_id), ArtifactKind.BACKTEST_REPORT

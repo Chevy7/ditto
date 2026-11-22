@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -27,6 +28,12 @@ CLOSE_EVENTS = frozenset(
         "ingestion_stage_end",
         "daily_ingestion_outcome",
         "repair_stage_outcome",
+        "close_publication_start",
+        "close_publication_outcome",
+        "close_publication_stages_completed",
+        "canonical_publication_batch_committed",
+        "canonical_publication_staging_complete",
+        "canonical_objects_verified",
     }
 )
 CLOSE_EVENT_FIELDS = frozenset(
@@ -57,6 +64,20 @@ CLOSE_EVENT_FIELDS = frozenset(
         "work_count",
         "retry_limit",
         "max_attempts",
+        "recorded_at",
+        "code_revision",
+        "scheduled_cutoff",
+        "scope_key",
+        "failure_type",
+        "file_lock_seconds",
+        "transaction_wait_seconds",
+        "commit_seconds",
+        "preparation_seconds",
+        "qualification_seconds",
+        "registration_and_commit_seconds",
+        "staged_file_bytes",
+        "verified_file_bytes",
+        "object_count",
     }
 )
 _installed: set[Path] = set()
@@ -77,7 +98,11 @@ def close_event_scope(log_root: Path) -> Generator[None]:
                 rotation="20 MB",
             )
             _installed.add(path)
-    with logger.contextualize(close_log_identity=identity):
+    revision = os.getenv("DITTO_GIT_SHA", "")
+    with logger.contextualize(
+        close_log_identity=identity,
+        code_revision=revision if re.fullmatch(r"[0-9a-f]{40}", revision) else None,
+    ):
         yield
 
 
@@ -102,7 +127,11 @@ def _is_close_event(record: Record, identity: str) -> bool:
 
 def _close_record(record: Record) -> str:
     extra = record["extra"]
-    data = {key: extra[key] for key in CLOSE_EVENT_FIELDS & extra.keys()}
+    data = {
+        key: extra[key]
+        for key in CLOSE_EVENT_FIELDS & extra.keys()
+        if extra[key] is not None
+    }
     data.setdefault(
         "ended_at" if str(extra.get("event")).endswith("outcome") else "recorded_at",
         record["time"].isoformat(),

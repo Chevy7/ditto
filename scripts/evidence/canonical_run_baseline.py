@@ -1,8 +1,9 @@
-"""Pair ordinary catalog runs with runs over the same preselected Parquet manifest.
+"""Pair real backtest runs with a direct Parquet lower bound.
 
-Run only against a disposable copy of a prepared runtime. Both paths execute the
-same data integrity, revocation, PIT, feature, execution and persistence checks.
-Each sample uses a new process and saves its own real backtest report.
+Use a disposable runtime, with no concurrent object writers. The direct path
+verifies the complete pinned archive up front, then opens its Parquet objects.
+Both paths use the same data filters, PIT and execution engine and persist their
+results. Each worker measures a cold process followed by same-process sweeps.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import time
 from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
+from typing import Literal
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -38,7 +40,7 @@ from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 from ditto_backtest._account_checkpoint import BacktestAccountStateSnapshot
 from ditto_backtest._statistics_types import BacktestReport
 from ditto_backtest.engine import EngineLoop
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.services.canonical_data import BoundPublication, CanonicalDataService
 from scripts.evidence.canonical_read_baseline import count_object_reads
 from tooling.release.environment_identity import environment_identity
 
@@ -121,19 +123,19 @@ def _configure_state(config: dict) -> tuple[Path, str]:
     return state, code
 
 
-def sample(config: dict, direct: bool) -> dict:
-    state, code = _configure_state(config)
-    root = state / "canonical"
-    version = config["data_version_id"]
-    run_id = "canonical-benchmark-" + uuid4().hex
-    request = BacktestCatalogRequestConfig(
-        **config["request"],
-        run_id=run_id,
-        data_catalog_identities=("canonical:" + version,),
-    )
-    timings = Counter()
-    selected = CanonicalDataService(root).bind(version) if direct else None
+type Mode = Literal["ordinary", "prebound", "parquet"]
+
+
+def _archive_hooks(
+    root: Path,
+    version: str,
+    mode: Mode,
+    selected: BoundPublication | None,
+    observed: dict[str, Counter],
+):
     original_bind = CanonicalDataService.bind
+    original_definition = CanonicalDataService._read_definition
+    original_read_file = CanonicalDataService._read_file
 
     def bind(service, version_id=None, *, scope_key=None, historical_valuation=False):
         if selected is None:
@@ -146,15 +148,47 @@ def sample(config: dict, direct: bool) -> dict:
         if (
             service.root != root
             or version_id != version
-            or scope_key
-            not in (
-                None,
-                selected.manifest.inputs.scope_key,
-            )
+            or scope_key not in (None, selected.manifest.inputs.scope_key)
         ):
             raise ValueError("baseline requested a different publication")
         service.assert_usable(version)
         return selected
+
+    def read_definition(service, bound, dataset, query):
+        if service.root != root or bound.version_id != version:
+            raise ValueError("baseline requested a different publication")
+        observed["plan"][(dataset, str(query))] += 1
+        return original_definition(service, bound, dataset, query)
+
+    def read_file(service, definition, part, scan_directory=None):
+        if service.root != root:
+            raise ValueError("baseline requested a different object store")
+        observed["logical_reads"][part.sha256] += part.size
+        if mode == "parquet":
+            return pl.scan_parquet(root / "objects" / f"{part.sha256}.parquet")
+        return original_read_file(service, definition, part, scan_directory)
+
+    return [
+        (CanonicalDataService, "bind", bind, "bind"),
+        (CanonicalDataService, "_read_definition", read_definition, "definition"),
+        (CanonicalDataService, "_read_file", read_file, "physical_open"),
+    ]
+
+
+def sample(config: dict, mode: Mode, repeats: int) -> list[dict]:
+    state, code = _configure_state(config)
+    root = state / "canonical"
+    version = config["data_version_id"]
+    output = state / "benchmark-results"
+    canonical = CanonicalDataService(root)
+    direct = mode != "ordinary"
+    setup_clock = time.perf_counter()
+    selected = canonical.bind(version) if direct else None
+    if mode == "parquet" and selected is not None:
+        canonical.verify_objects(selected)
+    setup_seconds = time.perf_counter() - setup_clock if direct else 0.0
+    timings = Counter()
+    observed = {"plan": Counter(), "logical_reads": Counter()}
 
     def timed(function, name):
         def measured(*args, **kwargs):
@@ -166,10 +200,10 @@ def sample(config: dict, direct: bool) -> dict:
 
         return measured
 
-    output = state / "benchmark-results"
+    results = []
     with create_strategy_bundle() as bundle, ExitStack() as stack:
         for owner, method, operation, label in [
-            (CanonicalDataService, "bind", bind, "bind"),
+            *_archive_hooks(root, version, mode, selected, observed),
             (CanonicalDataService, "read", CanonicalDataService.read, "read"),
             (
                 BacktestRuntimeBuilder,
@@ -187,39 +221,104 @@ def sample(config: dict, direct: bool) -> dict:
         ]:
             stack.enter_context(patch.object(owner, method, timed(operation, label)))
         reads = stack.enter_context(count_object_reads(root))
-        started = time.perf_counter()
-        report = bundle.strategy_facade.run_backtest_from_catalog(
-            config=request,
-            options=BacktestServiceOptions(
-                allow_experimental_data=True, artifact_dir=str(output)
-            ),
-        )
-        elapsed = time.perf_counter() - started
-    result = _verified_result(report, output / run_id)
+        for repeat in range(repeats):
+            timings.clear()
+            observed["plan"].clear()
+            observed["logical_reads"].clear()
+            reads.clear()
+            run_id = "canonical-benchmark-" + uuid4().hex
+            parameters = _sweep_request(config["request"], repeat)
+            request = BacktestCatalogRequestConfig(
+                **parameters,
+                run_id=run_id,
+                data_catalog_identities=("canonical:" + version,),
+            )
+            started = time.perf_counter()
+            report = bundle.strategy_facade.run_backtest_from_catalog(
+                config=request,
+                options=BacktestServiceOptions(
+                    allow_experimental_data=True, artifact_dir=str(output)
+                ),
+            )
+            returned = time.perf_counter()
+            result = _verified_result(report, output / run_id)
+            results.append(
+                {
+                    "code": code,
+                    "version": version,
+                    "request": parameters,
+                    "environment": os.environ["DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH"],
+                    "mode": mode,
+                    "repeat": repeat,
+                    "seconds": returned - started,
+                    "direct_setup_seconds": setup_seconds if repeat == 0 else 0.0,
+                    "result_check_seconds": time.perf_counter() - returned,
+                    "inclusive_seconds": dict(timings),
+                    "result_sha256": hashlib.sha256(
+                        orjson.dumps(result, option=orjson.OPT_SORT_KEYS)
+                    ).hexdigest(),
+                    "read_plan_sha256": hashlib.sha256(
+                        orjson.dumps(sorted(observed["plan"].items()))
+                    ).hexdigest(),
+                    "object_bytes": dict(sorted(reads.items())),
+                    "logical_object_bytes": dict(
+                        sorted(observed["logical_reads"].items())
+                    ),
+                    "peak_rss_native": resource.getrusage(
+                        resource.RUSAGE_SELF
+                    ).ru_maxrss,
+                    "fills": len(report.fill_log),
+                    "days": len(report.nav_series),
+                    "nav": report.final_nav,
+                    "dividend_events": len(
+                        (result.get("dividend_statement") or {}).get("events", [])
+                    ),
+                    "dividend_entries": len(
+                        (result.get("dividend_statement") or {}).get("entries", [])
+                    ),
+                }
+            )
+    if mode == "parquet" and selected is not None:
+        canonical.verify_objects(selected)
     if _source_revision() != code:
         raise ValueError("runtime source changed during the measurement")
+    return results
+
+
+def _sweep_request(request: dict, repeat: int) -> dict:
+    if not repeat:
+        return dict(request)
+    return {**request, "initial_cash": request["initial_cash"] * (1 + repeat * 0.2)}
+
+
+def _validate_pair(rows: list[dict], config: dict, config_hash: str, code: str) -> None:
+    first = rows[0]
+    stable_fields = ("result_sha256", "read_plan_sha256", "logical_object_bytes")
+    if any(
+        row["code"] != code
+        or row["config_sha256"] != config_hash
+        or row["version"] != config["data_version_id"]
+        or row["request"] != _sweep_request(config["request"], row["repeat"])
+        or row["environment"] != first["environment"]
+        or any(row[key] != first[key] for key in stable_fields)
+        for row in rows
+    ):
+        raise ValueError(
+            "paired runs used different code, files, queries or economic results"
+        )
+
+
+def _summarize(rows: list[dict], comparison: Mode) -> dict:
+    ordinary, direct = (
+        statistics.median(row["seconds"] for row in rows if row["mode"] == mode)
+        for mode in ("ordinary", comparison)
+    )
+    budget = max(1.1 * direct, direct + 3)
     return {
-        "code": code,
-        "version": version,
-        "request": config["request"],
-        "environment": os.environ["DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH"],
-        "dividend_events": len(
-            (result.get("dividend_statement") or {}).get("events", [])
-        ),
-        "dividend_entries": len(
-            (result.get("dividend_statement") or {}).get("entries", [])
-        ),
-        "prebound": direct,
-        "seconds": elapsed,
-        "inclusive_seconds": dict(timings),
-        "result_sha256": hashlib.sha256(
-            orjson.dumps(result, option=orjson.OPT_SORT_KEYS)
-        ).hexdigest(),
-        "object_bytes": dict(sorted(reads.items())),
-        "peak_rss_native": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-        "fills": len(report.fill_log),
-        "days": len(report.nav_series),
-        "nav": report.final_nav,
+        "ordinary_median": ordinary,
+        "comparison_median": direct,
+        "budget": budget,
+        "within_budget": ordinary <= budget,
     }
 
 
@@ -227,8 +326,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--sample", choices=["ordinary", "prebound"])
+    parser.add_argument(
+        "--comparison", choices=["parquet", "prebound"], default="parquet"
+    )
+    parser.add_argument("--sample", choices=["ordinary", "prebound", "parquet"])
+    parser.add_argument("--pairs", type=int, default=5)
+    parser.add_argument("--repeats", type=int, default=3)
     args = parser.parse_args()
+    if args.pairs < 1 or args.repeats < 1:
+        parser.error("pairs and repeats must be positive")
     payload = (
         sys.stdin.buffer.read()
         if args.config == Path("-")
@@ -239,18 +345,18 @@ def main() -> None:
     if args.sample:
         print(
             json.dumps(
-                {
-                    **sample(config, direct=args.sample == "prebound"),
-                    "config_sha256": config_hash,
-                }
+                [
+                    {**row, "config_sha256": config_hash}
+                    for row in sample(config, args.sample, args.repeats)
+                ]
             )
         )
         return
     code = _source_revision()
     samples = []
-    for repeat in range(5):
-        modes = ["ordinary", "prebound"]
-        for mode in modes if repeat % 2 == 0 else reversed(modes):
+    for pair in range(args.pairs):
+        modes = ("ordinary", args.comparison)
+        for mode in modes if pair % 2 == 0 else reversed(modes):
             result = subprocess.run(
                 [
                     sys.executable,
@@ -258,6 +364,8 @@ def main() -> None:
                     "scripts.evidence.canonical_run_baseline",
                     "-",
                     str(args.output),
+                    "--repeats",
+                    str(args.repeats),
                     "--sample",
                     mode,
                 ],
@@ -265,22 +373,23 @@ def main() -> None:
                 stdout=subprocess.PIPE,
                 input=payload,
             )
-            samples.append(json.loads(result.stdout.strip().splitlines()[-1]))
-    if len({entry["result_sha256"] for entry in samples}) != 1 or any(
-        row["code"] != code
-        or row["config_sha256"] != config_hash
-        or row["version"] != config["data_version_id"]
-        or row["request"] != config["request"]
-        or row["environment"] != samples[0]["environment"]
-        or row["object_bytes"] != samples[0]["object_bytes"]
-        for row in samples
-    ):
-        raise ValueError("paired runs used different code, files or economic results")
-    ordinary, prebound = (
-        statistics.median(row["seconds"] for row in samples if row["prebound"] == mode)
-        for mode in (False, True)
-    )
-    budget = max(1.1 * prebound, prebound + 3)
+            worker = json.loads(result.stdout.strip().splitlines()[-1])
+            if [(row["mode"], row["repeat"]) for row in worker] != [
+                (mode, repeat) for repeat in range(args.repeats)
+            ]:
+                raise ValueError(
+                    "worker samples do not match the requested mode and sweep"
+                )
+            samples.extend(worker)
+    for repeat in range(args.repeats):
+        _validate_pair(
+            [row for row in samples if row["repeat"] == repeat],
+            config,
+            config_hash,
+            code,
+        )
+    cold = [row for row in samples if row["repeat"] == 0]
+    warm = [row for row in samples if row["repeat"] > 0]
     with args.output.open("x") as stream:
         json.dump(
             {
@@ -291,10 +400,11 @@ def main() -> None:
                 "logical_cpus": os.cpu_count(),
                 "polars_threads": pl.thread_pool_size(),
                 "rss_unit": "bytes" if sys.platform == "darwin" else "KiB",
-                "ordinary_median": ordinary,
-                "prebound_median": prebound,
-                "budget": budget,
-                "within_budget": ordinary <= budget,
+                "comparison": args.comparison,
+                "cold_process": _summarize(cold, args.comparison),
+                "same_process_sweep": _summarize(warm, args.comparison)
+                if warm
+                else None,
                 "samples": samples,
             },
             stream,

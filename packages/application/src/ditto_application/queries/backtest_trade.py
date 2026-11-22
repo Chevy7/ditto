@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import polars as pl
 from ditto_strategy.models import ArtifactKind
@@ -12,7 +13,7 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
 
 from ditto_application.artifact_evidence import (
     ArtifactFileLayout,
-    backtest_report_file,
+    backtest_report_source,
     resolve_artifact,
 )
 from ditto_application.queries.artifact_utils import find_artifact
@@ -106,11 +107,11 @@ class BacktestTradeQueryFacade:
         if record is None:
             return []
 
-        parquet_path = backtest_report_file(record, _TRADE_LOG_FILENAME)
-        if parquet_path is None or not parquet_path.exists():
+        source = backtest_report_source(record, _TRADE_LOG_FILENAME)
+        if source is None or (isinstance(source, str) and not Path(source).exists()):
             return []
 
-        df = pl.read_parquet(parquet_path)
+        df = pl.read_parquet(source)
         df = self._filter_closed_trades(df)
         df = self._apply_date_filters(df, start_date, end_date)
         df = self._apply_pagination(df, limit, offset)

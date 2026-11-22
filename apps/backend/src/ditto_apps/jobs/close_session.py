@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, time
 from enum import StrEnum
@@ -29,8 +29,11 @@ from ditto_platform.foundation.concurrency.filelock import (
 from ditto_platform.foundation.util.io import atomic_bytes_write
 from ditto_platform.services.notification.config import NotificationSettings
 from ditto_platform.services.notification.template import TemplateEngine
+from prefect.runtime import flow_run
 from pydantic import BaseModel
 
+from ditto_apps.close_events import close_event_scope
+from ditto_apps.config.runtime import configured_state_root
 from ditto_apps.jobs.close_mail import notify_close_session, read_close_mail
 from ditto_apps.models.close_session import (
     CloseAdjustmentReceipt,
@@ -426,6 +429,46 @@ def run_close_session(
     reconcile_publication: bool = False,
 ) -> ClosePublicationReceipt:
     """Consume completed receipts and run the existing publisher when qualified."""
+    root = configured_state_root()
+    context = close_event_scope(root / "logs") if root is not None else nullcontext()
+    with (
+        context,
+        logger.contextualize(
+            flow_run_id=flow_run.id,
+            trade_date=day.isoformat(),
+            scheduled_cutoff=scheduled_cutoff.isoformat() if scheduled_cutoff else None,
+        ),
+    ):
+        started = perf_counter()
+        logger.info("Close publication entered", event="close_publication_start")
+        try:
+            receipt = _run_close_session(
+                day, scheduled_cutoff, repair_attempts, reconcile_publication
+            )
+        except Exception as exc:
+            logger.warning(
+                "Close publication failed",
+                event="close_publication_outcome",
+                outcome="error",
+                failure_type=type(exc).__name__,
+                duration_seconds=perf_counter() - started,
+            )
+            raise
+        logger.info(
+            "Close publication outcome",
+            event="close_publication_outcome",
+            outcome=receipt.status,
+            duration_seconds=perf_counter() - started,
+        )
+        return receipt
+
+
+def _run_close_session(
+    day: date,
+    scheduled_cutoff: datetime | None,
+    repair_attempts: int | None,
+    reconcile_publication: bool,
+) -> ClosePublicationReceipt:
     container = make_app_container()
     try:
         store = CloseSessionEvidence(close_operations_root(container))

@@ -19,12 +19,12 @@ __all__ = ["BacktestArtifactReader", "BacktestArtifactReaderProtocol"]
 class BacktestArtifactReaderProtocol(Protocol):
     """回测产物文件读取协议."""
 
-    def read_json(self, file_path: str) -> dict[str, Any] | None:
-        """读取 JSON 文件，不存在返回 None."""
+    def read_json(self, file_path: str | bytes) -> dict[str, Any] | None:
+        """Read JSON from a file path or verified bytes."""
         ...
 
-    def read_parquet(self, file_path: str) -> pl.DataFrame | None:
-        """读取 Parquet 文件，不存在返回 None."""
+    def read_parquet(self, file_path: str | bytes) -> pl.DataFrame | None:
+        """Read Parquet from a file path or verified bytes."""
         ...
 
     def exists(self, file_path: str) -> bool:
@@ -35,33 +35,37 @@ class BacktestArtifactReaderProtocol(Protocol):
 class BacktestArtifactReader:
     """回测产物文件读取服务 — 封装 JSON/Parquet 文件 I/O."""
 
-    def read_json(self, file_path: str) -> dict[str, Any] | None:
+    def read_json(self, file_path: str | bytes) -> dict[str, Any] | None:
         """
         读取 JSON 文件，文件不存在时返回 None.
 
         Args:
-            file_path: JSON 文件的绝对或相对路径.
+            file_path: JSON 路径或已核验的字节.
 
         Returns:
             解析后的字典，文件不存在时返回 None.
 
         """
+        if isinstance(file_path, bytes):
+            return orjson.loads(file_path)
         path = Path(file_path)
         if not path.exists():
             return None
         return orjson.loads(path.read_bytes())
 
-    def read_parquet(self, file_path: str) -> pl.DataFrame | None:
+    def read_parquet(self, file_path: str | bytes) -> pl.DataFrame | None:
         """
         读取 Parquet 文件，文件不存在时返回 None.
 
         Args:
-            file_path: Parquet 文件的绝对或相对路径.
+            file_path: Parquet 路径或已核验的字节.
 
         Returns:
             读取到的 DataFrame，文件不存在时返回 None.
 
         """
+        if isinstance(file_path, bytes):
+            return pl.read_parquet(file_path)
         path = Path(file_path)
         if not path.exists():
             return None

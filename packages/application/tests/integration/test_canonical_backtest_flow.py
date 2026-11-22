@@ -946,6 +946,7 @@ def _assert_publication_preflight(builder, canonical, metadata, strategy, versio
         "future_financials",
         "visible_financials",
         "unusable_financials",
+        "mismatched_financials",
         "ineligible_financials",
         "gap_financials",
     ],
@@ -1052,11 +1053,14 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect, mocker):
         elif defect in {
             "future_financials",
             "unusable_financials",
+            "mismatched_financials",
             "ineligible_financials",
         }:
             assert not coverage.eligible
             assert coverage.reason is not None
             assert "2014-10-12" in coverage.reason
+            if defect == "mismatched_financials":
+                assert "ROE 同报告期 0/1" in coverage.reason
             with pytest.raises(AppBuilderError) as error:
                 runtime_builder.build_published_runtime(
                     config=BacktestCatalogRequestConfig(
@@ -1137,7 +1141,12 @@ def _preflight_publication_fixture(canonical, bound, defect):
                 pl.DataFrame(
                     {
                         "instrument_id": [1000001],
-                        "report_date": [date(2014, 6, 30)],
+                        "report_date": [
+                            date(2014, 3, 31)
+                            if defect == "mismatched_financials"
+                            and name == "balance_sheet"
+                            else date(2014, 6, 30)
+                        ],
                         "source_snapshot_id": [
                             bound.manifest.inputs.source_observations[0]
                         ],
