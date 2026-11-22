@@ -81,6 +81,51 @@ def _exchange_listings(reference: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def _listing_tickers(listings: pl.DataFrame) -> frozenset[str]:
+    if listings.is_empty():
+        raise SourceFetchError(
+            message=(
+                "etf_basic returned no rows; cannot establish the ETF "
+                "universe for fund_daily intersection (#513)"
+            ),
+            source="tushare",
+        )
+    return frozenset(listings["source_ticker"].to_list())
+
+
+def _venue_aliases(
+    reference: pl.DataFrame, listings: pl.DataFrame, universe: frozenset[str]
+) -> dict[str, str | None]:
+    identity = ["ticker", "name", "list_date", "tracking_index"]
+    aliases = (
+        reference.filter(
+            pl.col("source_ticker").is_not_null()
+            & ~pl.col("source_ticker").is_in(universe)
+        )
+        .join(
+            listings.select(*identity, "source_ticker"),
+            on=identity,
+            how="left",
+            suffix="_exchange",
+        )
+        .group_by("source_ticker")
+        .agg(
+            pl.struct(identity).n_unique().alias("identity_count"),
+            pl.col("source_ticker_exchange").unique(),
+        )
+        .select(
+            "source_ticker",
+            pl.when(
+                (pl.col("identity_count") == 1)
+                & (pl.col("source_ticker_exchange").list.len() == 1)
+            )
+            .then(pl.col("source_ticker_exchange").list.first())
+            .alias("exchange_ticker"),
+        )
+    )
+    return dict(aliases.iter_rows())
+
+
 class ETFTushareAdapter(BaseTushareAdapter):
     """
     ETF Tushare 适配器.
@@ -107,7 +152,6 @@ class ETFTushareAdapter(BaseTushareAdapter):
         # fund_daily 全市场拉取会混入 LOF 等非 ETF 品种（#1891），
         # 按 etf_basic 口径做 universe 交集（#513）。进程内缓存一份。
         self._etf_universe: frozenset[str] | None = None
-        self._etf_venue_aliases: dict[str, str | None] = {}
 
     def _load_etf_universe(self) -> frozenset[str]:
         """
@@ -117,40 +161,7 @@ class ETFTushareAdapter(BaseTushareAdapter):
         的全市场拉取整体过滤为空（fail-closed）。
         """
         if self._etf_universe is None:
-            reference = self._fetch_etf_basic()
-            basic = _exchange_listings(reference)
-            if basic.is_empty():
-                raise SourceFetchError(
-                    message=(
-                        "etf_basic returned no rows; cannot establish the ETF "
-                        "universe for fund_daily intersection (#513)"
-                    ),
-                    source="tushare",
-                )
-            universe = frozenset(basic["source_ticker"].to_list())
-            identity = ["ticker", "name", "list_date", "tracking_index"]
-            aliases = (
-                reference.filter(
-                    pl.col("source_ticker").is_not_null()
-                    & ~pl.col("source_ticker").is_in(universe)
-                )
-                .join(
-                    basic.select(*identity, "source_ticker"),
-                    on=identity,
-                    how="left",
-                    suffix="_exchange",
-                )
-                .group_by("source_ticker")
-                .agg(pl.col("source_ticker_exchange").drop_nulls().unique())
-                .select(
-                    "source_ticker",
-                    pl.when(pl.col("source_ticker_exchange").list.len() == 1)
-                    .then(pl.col("source_ticker_exchange").list.first())
-                    .alias("exchange_ticker"),
-                )
-            )
-            self._etf_venue_aliases = dict(aliases.iter_rows())
-            self._etf_universe = universe
+            self._etf_universe = _listing_tickers(self.fetch_etf_basic())
         return self._etf_universe
 
     def _require_etf_ticker(self, source_ticker: str, dataset: str) -> None:
@@ -256,9 +267,6 @@ class ETFTushareAdapter(BaseTushareAdapter):
             trade_date=trade_date,
         )
 
-        # universe 加载在 fetch 错误处理之外：清单为空属源侧配置/契约
-        # 问题，应携带原始信息失败，而非被包装成泛化 fetch 错误。
-        self._load_etf_universe()
         prior_observations = len(source_observation_ids())
 
         with tushare_fetch_error_handler("etf_daily", "fund_daily"):
@@ -275,10 +283,11 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 dataset="etf_daily",
             )
 
+        has_raw_quotes = len(source_observation_ids()) > prior_observations
         classified = self._filter_non_etf_rows(response, trade_date=trade_date)
         bars = TushareDataTransformer.transform_daily_ohlcv(classified, "etf_daily")
-        # Only ingestion with newly retained raw pages can issue a scope witness.
-        if len(source_observation_ids()) == prior_observations:
+        # Only ingestion with newly retained raw quote pages can issue a scope witness.
+        if not has_raw_quotes:
             return bars
         return bars.with_columns(
             pl.lit(response.height, dtype=pl.UInt32).alias(ETF_DAILY_MARKET_RAW_ROWS)
@@ -293,9 +302,25 @@ class ETFTushareAdapter(BaseTushareAdapter):
         交易日行情要求能解释原始响应的每一行，其他接口沿用名单交集。
         """
         if response.is_empty():
+            if trade_date is not None:
+                self._load_etf_universe()
             return response
-        universe = self._load_etf_universe()
         ticker = pl.col("ts_code")
+        venue_aliases: dict[str, str | None] = {}
+        if (
+            trade_date is not None
+            and response.select(ticker.str.ends_with(".OF").any()).item()
+        ):
+            # These rows may contradict the cached exchange roster. Preserve the
+            # actual reference response in the same unit as the market quotes.
+            reference = self._fetch_etf_basic()
+            listings = _exchange_listings(reference).filter(
+                pl.col("list_date") <= date.fromisoformat(trade_date)
+            )
+            universe = _listing_tickers(listings)
+            venue_aliases = _venue_aliases(reference, listings, universe)
+        else:
+            universe = self._load_etf_universe()
         is_etf = ticker.is_in(universe).fill_null(False)
         kept = response.filter(is_etf)
         if trade_date is None:
@@ -307,7 +332,7 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 )
             return kept
 
-        has_etf_claim = ticker.is_in(list(self._etf_venue_aliases)).fill_null(False)
+        has_etf_claim = ticker.is_in(list(venue_aliases)).fill_null(False)
         excluded = (
             ~is_etf
             & ~has_etf_claim
@@ -327,9 +352,9 @@ class ETFTushareAdapter(BaseTushareAdapter):
             ]
             unmatched = (
                 alias_quotes.with_columns(
-                    ticker.replace_strict(
-                        self._etf_venue_aliases, return_dtype=pl.String
-                    ).alias("exchange_ticker")
+                    ticker.replace_strict(venue_aliases, return_dtype=pl.String).alias(
+                        "exchange_ticker"
+                    )
                 )
                 .join(
                     kept.rename({"ts_code": "exchange_ticker"}),
