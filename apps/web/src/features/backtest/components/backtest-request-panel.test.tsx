@@ -413,3 +413,29 @@ it.each([
 	expect(await screen.findByText(label)).toBeVisible();
 	expect(screen.getByText("当日已执行")).toBeVisible();
 });
+
+
+it("bounds mounted provider receipts and keeps the entire ledger navigable", async () => {
+	const [source] = request.sources;
+	server.use(
+		http.get("/api/v1/backtests/runs/:id/request", () =>
+			HttpResponse.json({
+				data: {
+					...request,
+					sources: Array.from({ length: 101 }, (_, index) => ({ ...source, snapshot_id: `source:test-${index}` })),
+				},
+			}),
+		),
+	);
+	const user = userEvent.setup();
+	render(<BacktestRequestPanel run={run} />, { wrapper });
+	await user.click(await screen.findByText("供应商回执 101 条"));
+	expect(await screen.findByText(/source:test-99 ·/)).toBeVisible();
+	expect(screen.queryByText(/source:test-100 ·/)).not.toBeInTheDocument();
+	await user.click(screen.getByRole("button", { name: "下一页回执" }));
+	expect(screen.getByText(/source:test-100 ·/)).toBeVisible();
+	expect(screen.queryByText(/source:test-0 ·/)).not.toBeInTheDocument();
+	expect(screen.getByRole("button", { name: "下一页回执" })).toBeDisabled();
+	await user.click(screen.getByRole("button", { name: "上一页回执" }));
+	expect(screen.getByText(/source:test-0 ·/)).toBeVisible();
+});

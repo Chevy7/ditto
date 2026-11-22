@@ -45,6 +45,19 @@ class StrategyRunReaderProtocol(Protocol):
         """跨策略运行记录查询，支持多维度过滤."""
         ...
 
+    def list_runs_page(
+        self,
+        *,
+        strategy_id: str | None,
+        status: str | None,
+        start_date: str | None,
+        end_date: str | None,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[StrategyRunRecord], int]:
+        """Read a filtered page and its total from one snapshot."""
+        ...
+
     def list_by_parent(self, parent_run_id: str) -> list[StrategyRunRecord]:
         """列出指定运行的所有重放记录."""
         ...
@@ -303,6 +316,26 @@ class StrategyRunLifecycleStore:
     ) -> list[StrategyRunRecord]:
         """跨策略运行记录查询，支持多维度过滤."""
         return self._reader.list_runs(
+            strategy_id=strategy_id,
+            status=status,
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit,
+            offset=offset,
+        )
+
+    def list_runs_page(
+        self,
+        *,
+        strategy_id: str | None,
+        status: str | None,
+        start_date: str | None,
+        end_date: str | None,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[StrategyRunRecord], int]:
+        """Read a filtered page and its total from one snapshot."""
+        return self._reader.list_runs_page(
             strategy_id=strategy_id,
             status=status,
             start_date=start_date,

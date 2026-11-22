@@ -6,6 +6,8 @@ import { fetchBacktestParticipation, fetchBacktestRequest, retryBacktestRun } fr
 import { backtestKeys } from "../hooks/use-backtest-resources";
 import type { BacktestRun } from "../types";
 
+const RECEIPTS_PER_PAGE = 100;
+
 const purposes: Readonly<Record<string, string>> = {
 	historical_reconstruction: "普通历史重建（历史可得性未认证）",
 	limited_historical_research: "受限历史研究",
@@ -47,6 +49,7 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 	const [showParticipation, setShowParticipation] = useState(false);
 	const [participationOffset, setParticipationOffset] = useState(0);
 	const [showReceipts, setShowReceipts] = useState(false);
+	const [receiptOffset, setReceiptOffset] = useState(0);
 	const storageKey = `ditto:backtest-recovery:${run.runId}`;
 	const [savedRun, setSavedRun] = useState(() => {
 		try {
@@ -276,13 +279,19 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 							</ul>
 						) : null}
 						{request.sources.length ? (
-							<details onToggle={(event) => setShowReceipts(event.currentTarget.open)}>
+							<details
+								onToggle={(event) => {
+									setShowReceipts(event.currentTarget.open);
+									if (!event.currentTarget.open) setReceiptOffset(0);
+								}}
+							>
 								<summary className="cursor-pointer">
 									供应商回执 {request.sources.length.toLocaleString("zh-CN")} 条
 								</summary>
 								{showReceipts ? (
-									<ul className="mt-2 space-y-2">
-										{request.sources.map((source) => (
+									<>
+										<ul className="mt-2 space-y-2">
+										{request.sources.slice(receiptOffset, receiptOffset + RECEIPTS_PER_PAGE).map((source) => (
 											<li key={source.snapshotId} className="break-all">
 												{source.source} / {source.dataset}
 												{source.ticker ? ` · ${source.ticker}` : ""} · 业务请求区间 {source.startDate} →{" "}
@@ -300,7 +309,31 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 												</p>
 											</li>
 										))}
-									</ul>
+										</ul>
+										{request.sources.length > RECEIPTS_PER_PAGE ? (
+											<div className="mt-2 flex flex-wrap items-center gap-2">
+												<span aria-live="polite">
+													第 {receiptOffset + 1}–{Math.min(receiptOffset + RECEIPTS_PER_PAGE, request.sources.length)} 条
+												</span>
+												<Button
+													size="sm"
+													variant="outline"
+													disabled={receiptOffset === 0}
+													onClick={() => setReceiptOffset(receiptOffset - RECEIPTS_PER_PAGE)}
+												>
+													上一页回执
+												</Button>
+												<Button
+													size="sm"
+													variant="outline"
+													disabled={receiptOffset + RECEIPTS_PER_PAGE >= request.sources.length}
+													onClick={() => setReceiptOffset(receiptOffset + RECEIPTS_PER_PAGE)}
+												>
+													下一页回执
+												</Button>
+											</div>
+										) : null}
+									</>
 								) : null}
 							</details>
 						) : (

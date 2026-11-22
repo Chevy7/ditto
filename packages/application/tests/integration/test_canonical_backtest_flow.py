@@ -947,6 +947,7 @@ def _assert_publication_preflight(builder, canonical, metadata, strategy, versio
         "visible_financials",
         "unusable_financials",
         "mismatched_financials",
+        "overflow_margin_financials",
         "ineligible_financials",
         "gap_financials",
     ],
@@ -1000,7 +1001,11 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect, mocker):
             runtime_support._make_published_strategy_runtime(spec, version=1),
             compiled_expressions=FactorBridge().compile_and_validate(
                 expressions=(
-                    "quality_roe" if defect.endswith("_financials") else "close",
+                    "quality_margin"
+                    if defect == "overflow_margin_financials"
+                    else "quality_roe"
+                    if defect.endswith("_financials")
+                    else "close",
                 ),
                 weights=(1.0,),
             ),
@@ -1054,6 +1059,7 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect, mocker):
             "future_financials",
             "unusable_financials",
             "mismatched_financials",
+            "overflow_margin_financials",
             "ineligible_financials",
         }:
             assert not coverage.eligible
@@ -1131,7 +1137,12 @@ def _preflight_publication_fixture(canonical, bound, defect):
             date(2014, 10, 14) if defect == "future_financials" else date(2014, 10, 12)
         )
         for name, values in (
-            ("income_statement", {"net_profit": [2.0], "eps": [1.0]}),
+            (
+                "income_statement",
+                {"net_profit": [1e300], "revenue": [1e-300]}
+                if defect == "overflow_margin_financials"
+                else {"net_profit": [2.0], "eps": [1.0]},
+            ),
             (
                 "balance_sheet",
                 {"net_assets": [0.0 if defect == "unusable_financials" else 10.0]},

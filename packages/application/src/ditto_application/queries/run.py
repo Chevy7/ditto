@@ -36,6 +36,26 @@ class RunReadModel:
             offset=offset,
         )
 
+    def list_runs_page(
+        self,
+        *,
+        strategy_id: str | None,
+        status: str | None,
+        start_date: str | None,
+        end_date: str | None,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[StrategyRunRecord], int]:
+        """Read a filtered page and its total from one snapshot."""
+        return self._service.list_runs_page(
+            strategy_id=strategy_id,
+            status=status,
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit,
+            offset=offset,
+        )
+
     def get_run(self, run_id: str) -> StrategyRunRecord | None:
         """获取单个运行记录."""
         return self._service.get_run(run_id)

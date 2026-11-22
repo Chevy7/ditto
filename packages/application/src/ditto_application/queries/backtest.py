@@ -242,6 +242,30 @@ class BacktestQueryFacade:
             limit=limit,
             offset=offset,
         )
+        return self._summarize_page(records)
+
+    def list_runs_page(
+        self,
+        *,
+        strategy_id: str | None,
+        status: str | None,
+        start_date: str | None,
+        end_date: str | None,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[RunSummary], int]:
+        """Summarize the requested page and return its matching catalog total."""
+        records, total = self._run_model.list_runs_page(
+            strategy_id=strategy_id,
+            status=status,
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit,
+            offset=offset,
+        )
+        return self._summarize_page(records), total
+
+    def _summarize_page(self, records: list[StrategyRunRecord]) -> list[RunSummary]:
         reports: dict[str, StrategyArtifactRecord] = {}
         page_ids = tuple(
             record.run_id for record in records if record.status == "completed"
@@ -274,11 +298,7 @@ class BacktestQueryFacade:
             return summary
         report = resolve_artifact(report, self._evidence_layout)
         state: Literal["available", "missing", "no_trades"] = "available"
-        path = (
-            backtest_report_file(report, _REPORT_FILENAME, verify=False)
-            if report
-            else None
-        )
+        path = backtest_report_file(report, _REPORT_FILENAME) if report else None
         if (
             report is None
             or path is None
@@ -307,14 +327,8 @@ class BacktestQueryFacade:
             raise AppQueryError("invalid saved backtest request")
         config = cast("dict[str, object]", decoded)
         historical = config.get("historical_reconstruction") is True
-        evidence = self._artifact_service.get_artifact(f"{run_id}:historical_inputs")
+        evidence, limitations = self._request_inputs(record)
         metadata = dict(evidence.metadata) if evidence is not None else {}
-        recorded_limitations = metadata.get("limitations")
-        limitations = (
-            list(cast(list[object], recorded_limitations))
-            if isinstance(recorded_limitations, list)
-            else []
-        )
         version_id = metadata.get("data_version_id") or config.get("data_version_id")
         if isinstance(version_id, str):
             try:
@@ -324,7 +338,7 @@ class BacktestQueryFacade:
             except (AppQueryError, ValueError) as exc:
                 metadata.update(input_status="restricted", reason=str(exc))
                 limitations.append(str(exc))
-        summary = self._request_participation(run_id, evidence, limitations)
+        summary = self._request_participation(record, evidence, limitations)
         purpose = (
             "historical_reconstruction" if historical else "limited_historical_research"
         )
@@ -364,26 +378,50 @@ class BacktestQueryFacade:
             "participation_summary": summary,
         }
 
+    def _saved_run_artifact(
+        self, run: StrategyRunRecord, kind: ArtifactKind
+    ) -> StrategyArtifactRecord | None:
+        record = self._artifact_service.get_artifact(f"{run.run_id}:{kind.value}")
+        if record is not None and (
+            record.run_id != run.run_id
+            or record.strategy_id != run.strategy_id
+            or record.artifact_type is not kind
+        ):
+            raise AppQueryError(f"saved {kind.value} evidence identity is invalid")
+        return record
+
+    def _request_inputs(
+        self, run: StrategyRunRecord
+    ) -> tuple[StrategyArtifactRecord | None, list[object]]:
+        try:
+            inputs = self._saved_run_artifact(run, ArtifactKind.HISTORICAL_INPUTS)
+        except AppQueryError as exc:
+            return None, [str(exc)]
+        saved = inputs.metadata.get("limitations") if inputs is not None else None
+        return inputs, list(cast(list[object], saved)) if isinstance(
+            saved, list
+        ) else []
+
     def _request_participation(
         self,
-        run_id: str,
+        run: StrategyRunRecord,
         historical_inputs: StrategyArtifactRecord | None,
         limitations: list[object],
     ) -> dict[str, object] | None:
-        indexed = (
-            self._artifact_service.get_artifact(f"{run_id}:daily_participation")
-            or historical_inputs
-        )
-        if indexed is None:
-            return None
-        record = resolve_artifact(indexed, self._evidence_layout)
         try:
+            indexed = (
+                self._saved_run_artifact(run, ArtifactKind.DAILY_PARTICIPATION)
+                or historical_inputs
+            )
+            if indexed is None:
+                return None
+            record = resolve_artifact(indexed, self._evidence_layout)
             if record is None:
                 raise ParticipationEvidenceError(
                     "daily participation evidence location is invalid"
                 )
             return participation_summary(record)
-        except ParticipationEvidenceError as exc:
+        except (ParticipationEvidenceError, AppQueryError) as exc:
             limitations.append(str(exc))
             return None
 
@@ -398,12 +436,13 @@ class BacktestQueryFacade:
         limit: int = 100,
     ) -> dict[str, object] | None:
         """Read one explicit page, bound to the request summary's evidence identity."""
-        if self._run_model.get_run(run_id) is None:
+        run = self._run_model.get_run(run_id)
+        if run is None:
             return None
-        record = self._artifact_service.get_artifact(f"{run_id}:daily_participation")
-        if record is None:
-            record = self._artifact_service.get_artifact(f"{run_id}:historical_inputs")
-        record = resolve_artifact(record, self._evidence_layout)
+        indexed = self._saved_run_artifact(
+            run, ArtifactKind.DAILY_PARTICIPATION
+        ) or self._saved_run_artifact(run, ArtifactKind.HISTORICAL_INPUTS)
+        record = resolve_artifact(indexed, self._evidence_layout)
         if record is None:
             raise AppQueryError("participation evidence is unavailable")
         return participation_page(
@@ -461,7 +500,9 @@ class BacktestQueryFacade:
     # 回测报告
     # ------------------------------------------------------------------
 
-    def get_report(self, run_id: str) -> dict[str, Any] | None:
+    def get_report(
+        self, run_id: str, *, include_yearly: bool = False
+    ) -> dict[str, Any] | None:
         """获取回测报告元数据 (从 backtest_report.json)."""
         run = self._run_model.get_run(run_id)
         if run is None:
@@ -482,8 +523,7 @@ class BacktestQueryFacade:
         )
         if record is None:
             return None
-        source = backtest_report_source(record, _REPORT_FILENAME)
-        report = self._artifact_reader.read_json(source) if source is not None else None
+        report = self._read_report(record)
         if report is None:
             return None
         inputs = next(
@@ -493,6 +533,7 @@ class BacktestQueryFacade:
                 if item.artifact_id == f"{run_id}:historical_inputs"
                 and item.run_id == run_id
                 and item.artifact_type is ArtifactKind.HISTORICAL_INPUTS
+                and item.strategy_id == run.strategy_id
             ),
             None,
         )
@@ -500,7 +541,13 @@ class BacktestQueryFacade:
             for key in ("decision_dates", "financial_coverage"):
                 if key in inputs.metadata:
                     report[key] = inputs.metadata[key]
+        if include_yearly:
+            report["yearly_performance"] = self._derive_yearly(record, report)
         return report
+
+    def _read_report(self, record: StrategyArtifactRecord) -> dict[str, Any] | None:
+        source = backtest_report_source(record, _REPORT_FILENAME)
+        return self._artifact_reader.read_json(source) if source is not None else None
 
     def get_yearly_performance(self, run_id: str) -> list[dict[str, Any]]:
         """
@@ -520,17 +567,17 @@ class BacktestQueryFacade:
         )
         if record is None:
             return []
+        report = self._read_report(record)
+        return self._derive_yearly(record, report) if report is not None else []
+
+    def _derive_yearly(
+        self, record: StrategyArtifactRecord, report: Mapping[str, Any]
+    ) -> list[dict[str, Any]]:
         nav = backtest_report_source(record, "nav.parquet")
-        payload = backtest_report_source(record, _REPORT_FILENAME)
         nav_frame = self._artifact_reader.read_parquet(nav) if nav is not None else None
-        report = (
-            self._artifact_reader.read_json(payload) if payload is not None else None
-        )
         if nav_frame is None or nav_frame.is_empty():
             return []
-        fee_statement = (
-            report.get("fee_statement") if isinstance(report, dict) else None
-        )
+        fee_statement = report.get("fee_statement")
         # 报告 JSON 是本系统写出的产物，但畸形产物按 fail-loud 读路径处理：
         # 非 dict 的 fee_statement 维持旧契约降级为无账单，而非 AttributeError。
         fills = (
@@ -541,7 +588,7 @@ class BacktestQueryFacade:
             if isinstance(fee_statement, dict)
             else None
         )
-        initial_cash = report.get("initial_cash") if isinstance(report, dict) else None
+        initial_cash = report.get("initial_cash")
         return derive_yearly_performance(
             nav_frame.to_dicts(),
             fills,

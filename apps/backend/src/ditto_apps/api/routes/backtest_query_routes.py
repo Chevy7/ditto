@@ -77,6 +77,7 @@ from ditto_apps.models.backtest import (
 from ditto_apps.models.common import (
     APIResponse,
     PaginationRequest,
+    PaginationResponse,
 )
 from ditto_apps.models.lineage import (
     DataLineageAssetResponse,
@@ -443,14 +444,21 @@ async def list_runs(
     pagination: PaginationRequest = Depends(pagination_params),
 ) -> APIResponse[list[RunResponse]]:
     """列出回测运行记录."""
-    summaries = await run_blocking(
-        facade.list_runs,
+    summaries, total = await run_blocking(
+        facade.list_runs_page,
         strategy_id=strategy_id,
         status=status,
         start_date=start_date,
         end_date=end_date,
+        limit=pagination.limit,
+        offset=pagination.offset,
     )
-    return paginate([to_run_response(s) for s in summaries], pagination)
+    return APIResponse(
+        data=[to_run_response(summary) for summary in summaries],
+        pagination=PaginationResponse(
+            total=total, limit=pagination.limit, offset=pagination.offset
+        ),
+    )
 
 
 @router.get(
@@ -576,11 +584,9 @@ async def get_report(
     facade: Annotated[BacktestQueryFacade, FromComponent()],
 ) -> APIResponse[BacktestReportResponse]:
     """获取回测报告 (backtest_report.json 元数据 + 年度派生汇总)."""
-    report = await run_blocking(facade.get_report, run_id)
+    report = await run_blocking(facade.get_report, run_id, include_yearly=True)
     if report is None:
         raise NotFoundError(f"Report not found for run: {run_id}")
-    yearly = await run_blocking(facade.get_yearly_performance, run_id)
-    report["yearly_performance"] = yearly
     return APIResponse(data=BacktestReportResponse.model_validate(report))
 
 

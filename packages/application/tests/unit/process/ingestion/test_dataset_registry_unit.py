@@ -511,6 +511,9 @@ class TestNightlyOnDuplicatePolicy:
             nightly_on_duplicate("etf_nav", force=False) is OnDuplicate.VERIFY_IDENTICAL
         )
         assert (
+            nightly_on_duplicate("etf_nav", force=True) is OnDuplicate.VERIFY_IDENTICAL
+        )
+        assert (
             nightly_on_duplicate("stock_daily", force=False)
             is OnDuplicate.VERIFY_IDENTICAL
         )

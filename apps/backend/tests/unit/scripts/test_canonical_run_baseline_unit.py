@@ -129,3 +129,29 @@ def test_workers_use_one_frozen_input(tmp_path, monkeypatch):
         baseline._validate_pair(
             samples, original, hashlib.sha256(payload).hexdigest(), "rev"
         )
+
+
+def test_benchmark_rejects_main_worktree_live_roots_and_linked_copies(
+    tmp_path, monkeypatch
+):
+    main = tmp_path / "main"
+    current = tmp_path / "worktrees" / "candidate"
+    copied = current / ".cache" / "benchmark"
+    live = tmp_path / "active-runtime"
+    for root in (main / "data", copied, live):
+        (root / "canonical").mkdir(parents=True)
+        (root / "canonical/catalog.sqlite").touch()
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(live))
+    monkeypatch.setattr(
+        baseline.subprocess,
+        "check_output",
+        lambda *args, **kwargs: f"worktree {main}\0\0worktree {current}\0\0",
+    )
+
+    baseline._require_disposable_state(copied, current)
+    for protected in (main / "data", live):
+        with pytest.raises(ValueError, match="select a prepared disposable"):
+            baseline._require_disposable_state(protected, current)
+    (copied / "metadata").symlink_to(live, target_is_directory=True)
+    with pytest.raises(ValueError, match="must own its files"):
+        baseline._require_disposable_state(copied, current)

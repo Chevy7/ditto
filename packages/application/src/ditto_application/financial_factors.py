@@ -9,12 +9,17 @@ def qualified_roe() -> pl.Expr:
     return pl.when(same_period).then(_statement_ratio("net_profit", "net_assets"))
 
 
+def qualified_net_margin() -> pl.Expr:
+    """Use the same finite margin requirement in qualification and execution."""
+    return _statement_ratio("net_profit", "revenue")
+
+
 def statement_factor_values(inputs: pl.LazyFrame) -> pl.LazyFrame:
     """Calculate the same accounting factors for both PIT statement readers."""
     return inputs.select(
         "instrument_id",
         qualified_roe().alias("roe"),
-        _statement_ratio("net_profit", "revenue").alias("net_margin"),
+        qualified_net_margin().alias("net_margin"),
         pl.when(pl.col("eps").is_finite()).then(pl.col("eps")).alias("eps"),
     )
 

@@ -90,6 +90,7 @@ from pydantic import JsonValue
 from ditto_application.catalog_freshness import observed_at
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.financial_factors import (
+    qualified_net_margin,
     qualified_roe,
     statement_factor_values,
 )
@@ -319,6 +320,8 @@ def _qualified_financial_members(
                 visible = visible.filter(
                     value.is_finite() & ((value != 0) if nonzero else pl.lit(True))
                 )
+            if name == "income_statement" and "net_margin" in fields:
+                visible = visible.filter(qualified_net_margin().is_not_null())
             if "roe" in fields:
                 period_name, value_column = (
                     ("income_report_date", "net_profit")
@@ -1461,7 +1464,8 @@ class FrozenHistoryProvider:
             evidence: dict[str, object] = {
                 "decision_date": day,
                 "knowledge_cutoff": cutoff.isoformat(),
-                "candidate_count": len(members),
+                "membership_count": len(members),
+                "candidate_count": 0,
                 "common_count": 0,
             }
             self.financial_coverage.append(evidence)
@@ -1471,6 +1475,7 @@ class FrozenHistoryProvider:
             common, reasons = _qualified_financial_members(
                 request.financial_datasets, fields, frames, bound, members, cutoff
             )
+            evidence["statement_qualification"] = reasons
             if not common:
                 raise AppBuilderError(
                     f"财务输入缺证, 决策日 {day}, 信息截止 {cutoff}。"
@@ -1482,7 +1487,9 @@ class FrozenHistoryProvider:
 
         actual = self._financial_candidate_keys(request, service, bound)
         for day, cutoff, ready, evidence in visible_by_day:
-            common_count = len(actual.get(day, set()) & ready)
+            candidates = actual.get(day, set())
+            common_count = len(candidates & ready)
+            evidence["candidate_count"] = len(candidates)
             evidence["common_count"] = common_count
             if not common_count:
                 raise AppBuilderError(

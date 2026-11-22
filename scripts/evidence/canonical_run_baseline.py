@@ -21,6 +21,7 @@ import time
 from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
+from tempfile import gettempdir
 from typing import Literal
 from unittest.mock import patch
 from uuid import uuid4
@@ -99,12 +100,48 @@ def _verified_result(report: BacktestReport, folder: Path) -> dict:
     return economic
 
 
+def _require_disposable_state(state: Path, repo: Path) -> None:
+    """Only permit an independent benchmark copy under cache or temporary storage."""
+    scratch_roots = {
+        (repo / ".cache").resolve(),
+        Path(gettempdir()).resolve(),
+    }
+    runtime_root = os.getenv("DITTO_STATE_ROOT")
+    protected = {(repo / "data").resolve()}
+    if runtime_root:
+        protected.add(Path(runtime_root).resolve())
+    worktrees = subprocess.check_output(
+        ["git", "worktree", "list", "--porcelain", "-z"], text=True
+    )
+    protected.update(
+        (Path(record.removeprefix("worktree ")) / "data").resolve()
+        for record in worktrees.split("\0")
+        if record.startswith("worktree ")
+    )
+    if (
+        not any(root in state.parents for root in scratch_roots)
+        or any(
+            state.is_relative_to(root) or root.is_relative_to(state)
+            for root in protected
+        )
+        or not (state / "canonical/catalog.sqlite").is_file()
+    ):
+        raise ValueError(
+            "select a prepared disposable state copy under cache or temporary storage"
+        )
+    if any(
+        path.is_symlink() or (path.is_file() and path.stat().st_nlink > 1)
+        for path in state.rglob("*")
+    ):
+        raise ValueError(
+            "benchmark state must own its files without symbolic or hard links"
+        )
+
+
 def _configure_state(config: dict) -> tuple[Path, str]:
     state = Path(config["state_copy"]).resolve()
     repo = Path.cwd()
-    root = state / "canonical"
-    if state == (repo / "data").resolve() or not (root / "catalog.sqlite").is_file():
-        raise ValueError("select a prepared disposable state copy")
+    _require_disposable_state(state, repo)
     code = _source_revision()
     os.environ.update(
         ENVIRONMENT="development",
@@ -112,6 +149,7 @@ def _configure_state(config: dict) -> tuple[Path, str]:
         DITTO_STATE_ROOT=str(state),
         DITTO_CACHE_ROOT=str(state / "cache"),
         SQLITE_PATH=str(state / "metadata/metadata.sqlite"),
+        DITTO_LOG_DIR=str(state / "logs"),
         LOG_DIR=str(state / "logs"),
         PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring",
         OTEL_SDK_DISABLED="true",
@@ -242,6 +280,7 @@ def sample(config: dict, mode: Mode, repeats: int) -> list[dict]:
             )
             returned = time.perf_counter()
             result = _verified_result(report, output / run_id)
+            readable = time.perf_counter()
             results.append(
                 {
                     "code": code,
@@ -250,9 +289,10 @@ def sample(config: dict, mode: Mode, repeats: int) -> list[dict]:
                     "environment": os.environ["DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH"],
                     "mode": mode,
                     "repeat": repeat,
-                    "seconds": returned - started,
+                    "seconds": readable - started,
+                    "run_seconds": returned - started,
                     "direct_setup_seconds": setup_seconds if repeat == 0 else 0.0,
-                    "result_check_seconds": time.perf_counter() - returned,
+                    "result_check_seconds": readable - returned,
                     "inclusive_seconds": dict(timings),
                     "result_sha256": hashlib.sha256(
                         orjson.dumps(result, option=orjson.OPT_SORT_KEYS)

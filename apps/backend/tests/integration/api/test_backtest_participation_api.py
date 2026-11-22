@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, date, datetime
+from hashlib import sha256
+from pathlib import Path
 
 import polars as pl
 from dishka import Provider, Scope, make_async_container, provide
@@ -223,6 +225,9 @@ def test_saved_request_summary_and_verified_pages(tmp_path):
     try:
         with TestClient(app, raise_server_exceptions=False) as client:
             _assert_completed_missing_report(client, runs)
+            _assert_corrupt_report_and_misindexed_participation_are_rejected(
+                client, runs, artifacts, tmp_path
+            )
             summary_response = client.get("/api/v1/backtests/runs/bounded/request")
             assert summary_response.status_code == 200, summary_response.text
             saved = summary_response.json()["data"]
@@ -291,3 +296,66 @@ def _assert_request_readable_without_participation(
         )
         assert rejected.status_code >= 400
         path.unlink(missing_ok=True)
+
+
+def _assert_corrupt_report_and_misindexed_participation_are_rejected(
+    client: TestClient,
+    runs: StrategyRunLifecycleStore,
+    artifacts: StrategyArtifactService,
+    directory: Path,
+) -> None:
+    run_id = "corrupt-report"
+    runs.create_run(run_id, "strategy", config_json='{"start_date":"2026-11-16"}')
+    runs.mark_running(run_id)
+    runs.mark_completed(run_id)
+    nav = directory / "nav.parquet"
+    pl.DataFrame({"trade_date": ["2026-11-16"], "nav": [112.5]}).write_parquet(nav)
+    (directory / "backtest_report.json").write_text('{"run_id":"corrupt-report"}')
+    artifacts.save_artifact(
+        StrategyArtifactRecord(
+            artifact_id="indexed-report",
+            strategy_id="strategy",
+            run_id=run_id,
+            artifact_type=ArtifactKind.BACKTEST_REPORT,
+            file_path=str(directory),
+            metadata={
+                "report_files": {
+                    "backtest_report.json": "0" * 64,
+                    nav.name: sha256(nav.read_bytes()).hexdigest(),
+                },
+            },
+        )
+    )
+    artifacts.save_artifact(
+        StrategyArtifactRecord(
+            artifact_id=f"{run_id}:daily_participation",
+            strategy_id="strategy",
+            run_id="bounded",
+            artifact_type=ArtifactKind.DAILY_PARTICIPATION,
+            file_path=str(directory),
+        )
+    )
+    url = f"/api/v1/backtests/runs/{run_id}"
+    assert client.get(url).json()["data"]["report_state"] == "missing"
+    assert client.get(f"{url}/report").status_code == 404
+    assert (
+        client.get(f"{url}/nav", params={"require_report": "true"}).status_code == 404
+    )
+    assert client.get(f"{url}/nav").json()["data"][0]["nav"] == 112.5
+    saved = client.get(f"{url}/request").json()["data"]
+    assert saved["start_date"] == "2026-11-16"
+    assert saved["participation_summary"] is None
+    assert any("evidence identity is invalid" in text for text in saved["limitations"])
+    assert (
+        client.get(f"{url}/participation", params={"identity": "0" * 64}).status_code
+        == 400
+    )
+    for offset, size in ((0, 1), (1, 1), (2, 0)):
+        response = client.get(
+            "/api/v1/backtests/runs",
+            params={"strategy_id": "strategy", "limit": 1, "offset": offset},
+        )
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert len(page["data"]) == size
+        assert page["pagination"]["total"] == 2

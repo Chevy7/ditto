@@ -722,10 +722,11 @@ class TestBacktestQueryFacadeGetYearlyPerformance:
             artifact_service=artifact_service,
             artifact_reader=artifact_reader,
         )
-        result = facade.get_yearly_performance("run-001")
-
+        result = facade.get_report("run-001", include_yearly=True)
+        assert result is not None
+        artifact_reader.read_json.assert_called_once()
         # 首年锚定报告 initial_cash，次年锚定上年收盘。
-        assert result == [
+        assert result["yearly_performance"] == [
             {
                 "year": 2014,
                 "start_nav": 1_000_000.0,
