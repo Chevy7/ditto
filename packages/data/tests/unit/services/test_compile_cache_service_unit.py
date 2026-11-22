@@ -19,6 +19,7 @@ from ditto_features.derived_types import (
 from ditto_features.expression import (
     CompiledDerivedExpression,
 )
+from ditto_features.expression.ast import ExpressionNode
 
 # ---------------------------------------------------------------------------
 # Schema SQL (excerpt for compile cache tables)
@@ -159,15 +160,16 @@ class TestCompileCacheKeyBeforeCompile:
 class TestL2SQLiteReadPath:
     """C-CC-02: L2 SQLite cache should be readable across process restarts."""
 
+    @pytest.mark.parametrize("availability_column", [None, "availability_time"])
     def test_l2_hit_returns_compiled_expression(
-        self, sqlite_backend: _SQLiteBackend
+        self, sqlite_backend: _SQLiteBackend, availability_column: str | None
     ) -> None:
         """L2 cache hit should return a valid CompiledDerivedExpression."""
         service = SQLiteCompileCache(sqlite_backend)
         spec = _make_spec()
 
         # Populate cache
-        first = service.get_or_compile(spec)
+        first = service.get_or_compile(spec, availability_column=availability_column)
         original_cache_key = first.compile_identity.cache_key
 
         # Simulate process restart: new service instance, empty L1
@@ -175,7 +177,7 @@ class TestL2SQLiteReadPath:
         assert len(service2._memory_cache) == 0
 
         _track_compile_calls(service2)
-        second = service2.get_or_compile(spec)
+        second = service2.get_or_compile(spec, availability_column=availability_column)
 
         # Should still compile (unavoidable for pl.Expr), but L1 is hydrated.
         assert isinstance(second, CompiledDerivedExpression)
@@ -183,6 +185,8 @@ class TestL2SQLiteReadPath:
         assert second.version == spec.version
         assert isinstance(second.steps[-1], pl.Expr)
         assert second.compile_identity.cache_key == original_cache_key
+        assert bool(second.availability_steps) is (availability_column is not None)
+        assert second.serialize() == first.serialize()
         # L1 should be populated after L2 hit
         assert len(service2._memory_cache) == 1
 
@@ -267,12 +271,17 @@ def _track_compile_calls(service: SQLiteCompileCache) -> Any:
     def _counting_compile(
         spec: DerivedSpec,
         *,
-        ast: object = None,
+        ast: ExpressionNode | None = None,
         membership_column: str | None = None,
+        availability_column: str | None = None,
     ) -> CompiledDerivedExpression:
-        del ast
         call_count[0] += 1
-        return original_compile(spec, membership_column=membership_column)
+        return original_compile(
+            spec,
+            ast=ast,
+            membership_column=membership_column,
+            availability_column=availability_column,
+        )
 
     service._compiler.compile = _counting_compile
 
