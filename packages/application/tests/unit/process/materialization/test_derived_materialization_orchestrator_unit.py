@@ -2778,3 +2778,52 @@ def test_automatic_close_blocks_one_finite_value_in_the_fixed_pool(
     assert on_demand.filter(pl.col("value").is_finite())["instrument_id"].to_list() == [
         1
     ]
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("expression", "expected_hours"),
+    [
+        ("cs_rank(ts_mean(market.close, 2))", "2026-01-06 07:00:00"),
+        ("ts_mean(cs_rank(market.close), 2)", "2026-01-08 16:00:00"),
+    ],
+)
+def test_rolling_only_waits_for_earlier_sections_it_actually_uses(
+    sqlite_client, tmp_path, expression, expected_hours
+):
+    days = [date(2026, 1, day) for day in (2, 5, 6, 7)]
+    frames = pl.DataFrame(
+        {
+            "instrument_id": [1] * 4 + [2] * 4 + [3] * 4,
+            "trade_date": days * 3,
+            "knowledge_date": days * 2 + [date(2026, 1, 9), *days[1:]],
+            "close": [10.0] * 4 + [20.0] * 4 + [99.0] * 4,
+        }
+    )
+    membership = [
+        {"instrument_id": 1, "effective_from": "2026-01-02"},
+        {"instrument_id": 2, "effective_from": "2026-01-02"},
+        {
+            "instrument_id": 3,
+            "effective_from": "2026-01-02",
+            "effective_to": "2026-01-06",
+            "known_at": "2026-01-01",
+            "effective_to_known_at": "2026-01-05",
+        },
+    ]
+    service, reader, _, _, _, request, _ = _canonical_materializer(
+        sqlite_client,
+        tmp_path,
+        expression,
+        membership=membership,
+        frame=frames,
+    )
+    run = service.materialize(request)
+    actual = reader.read_run_frame(request.derived_id, 1, run.run_id).filter(
+        pl.col("trade_date") == days[2]
+    )
+    assert actual["instrument_id"].to_list() == [1, 2]
+    assert (
+        actual["availability_time"].dt.strftime("%F %T").to_list()
+        == [expected_hours] * 2
+    )

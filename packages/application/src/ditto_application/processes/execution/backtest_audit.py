@@ -193,8 +193,7 @@ def persist_audit(
         for r in report.pre_trade_log
     )
     if idempotent:
-        audit_service.save_risk_log(run_id, risk_payloads, idempotent=True)
-        audit_service.save_pre_trade_log(run_id, pre_trade_payloads, idempotent=True)
+        audit_service.save_backtest_logs(run_id, risk_payloads, pre_trade_payloads)
     else:
         audit_service.save_risk_log(run_id, risk_payloads)
         audit_service.save_pre_trade_log(run_id, pre_trade_payloads)
@@ -433,6 +432,7 @@ class RecoveredBacktestReport(NamedTuple):
     status: ReportTerminalStatus
     initial_cash: float
     final_nav: float
+    error_message: str
 
 
 class BacktestReportRecovery(Protocol):
@@ -469,7 +469,9 @@ def recover_backtest_report(
         _restore_report_status(runs, current, package)
     except (OSError, sqlite3.Error) as exc:
         raise AppProcessError(f"{REPORT_WRITE_FAILURE}: {exc}") from exc
-    return RecoveredBacktestReport(package.terminal_status, *totals)
+    return RecoveredBacktestReport(
+        package.terminal_status, *totals, package.terminal_error
+    )
 
 
 def _installed_totals(package: ReportInstallation) -> tuple[float, float]:

@@ -1696,9 +1696,22 @@ def _assert_restored_backtest_product_readback(restored: Path, run_id: str) -> N
 def test_restart_registers_diagnostics_without_completing_the_run(
     tmp_path: Path,
     status: ReportTerminalStatus,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    request = jobs.BacktestFlowRequest(
+        run_id="restored-report",
+        strategy_id="restored-strategy",
+        strategy_version=1,
+        start_date="2026-01-05",
+        end_date="2026-01-06",
+        initial_cash=1000,
+        data_version_id="a" * 64,
+    )
+    digest = sha256(
+        orjson.dumps(asdict(request), option=orjson.OPT_SORT_KEYS)
+    ).hexdigest()
     worker = multiprocessing.get_context("spawn").Process(
-        target=_install_backtest_report_and_exit, args=(tmp_path, "request", status)
+        target=_install_backtest_report_and_exit, args=(tmp_path, digest, status)
     )
     worker.start()
     worker.join(timeout=60)
@@ -1726,12 +1739,25 @@ def test_restart_registers_diagnostics_without_completing_the_run(
             SQLiteStrategyArtifactReader(pool), artifact_writer
         )
         layout = ArtifactFileLayout(tmp_path / "strategy-artifacts")
-        for _ in range(2):
-            result = recover_backtest_report(
-                layout, artifacts, runs, "restored-report", "request"
+
+        @contextmanager
+        def bundle():
+            yield StrategyBundle(
+                strategy_facade=Mock(),
+                run_service=runs,
+                run_writer=writer,
+                recover_report=partial(
+                    recover_backtest_report, layout, artifacts, runs
+                ),
             )
-            assert result is not None
-            assert result.status == status
+
+        monkeypatch.setattr(jobs, "create_strategy_bundle", bundle)
+        for _ in range(2):
+            if status == "failed":
+                with pytest.raises(AppProcessError, match="held valuation unavailable"):
+                    jobs.run_backtest_flow.fn(request)
+            else:
+                assert jobs.run_backtest_flow.fn(request)["status"] == status
         run = runs.get_run("restored-report")
         assert run is not None
         assert run.status == status

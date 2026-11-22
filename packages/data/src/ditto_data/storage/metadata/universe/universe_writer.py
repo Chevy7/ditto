@@ -464,20 +464,29 @@ class UniverseWriter:
         requested: dict[int, dict[str, Any]],
     ) -> None:
         retained: list[list[Any] | tuple[Any, ...]] = []
+        previous: list[list[Any] | tuple[Any, ...]] = []
         for instrument_id in current.keys() & requested.keys():
             prior, record = current[instrument_id], requested[instrument_id]
-            retained.append(
-                (
-                    record.get("weight", prior["weight"]),
-                    record.get("source", prior["source"]),
-                    record.get("source_ticker", prior["source_ticker"]),
-                    universe_id,
-                    instrument_id,
-                    prior["effective_from"],
-                )
-            )
+            start = prior["effective_from"]
+            key = universe_id, instrument_id, start
+            fields = ("weight", "source", "source_ticker")
+            old = tuple(prior[field] for field in fields)
+            new = tuple(record.get(field, prior[field]) for field in fields)
+            retained.append((*new, *key))
+            if new != old and start < effective_date:
+                previous.append((*key, effective_date, *old))
         if not retained:
             return
+        if previous:
+            self._client.executemany(
+                """INSERT INTO universe_constituent_prior_metadata (
+                    universe_id, instrument_id, membership_from, effective_to,
+                    weight, source, source_ticker
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (universe_id, instrument_id, membership_from, effective_to)
+                    DO NOTHING""",
+                previous,
+            )
         self._client.executemany(
             """UPDATE universe_constituent
             SET weight = ?, source = ?, source_ticker = ?
@@ -618,6 +627,12 @@ class UniverseWriter:
                    effective_to_known_at = ?, effective_to_known_at_source = ?
             WHERE universe_id = ? AND instrument_id = ? AND effective_from = ?""",
             (orjson.dumps(prior).decode(), *entry, *(exit_ or (None, None)), *key),
+        )
+        # A same-day closed spell has no valid dates for its metadata spans.
+        self._client.execute(
+            """DELETE FROM universe_constituent_prior_metadata
+            WHERE universe_id = ? AND instrument_id = ? AND membership_from = ?""",
+            key,
         )
         self._client.execute(
             """UPDATE universe_constituent SET

@@ -12,7 +12,8 @@ from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
-from ditto_platform.foundation import SQLiteClient, SQLitePool
+from ditto_data.storage.metadata.universe.universe_reader import UniverseReader
+from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from packages.application.tests.integration.historical_universe_support import (
     retain_history,
 )
@@ -164,7 +165,9 @@ def test_universe_roster_replacement_replays_and_rolls_back(tmp_path: Path) -> N
     pool = SQLitePool(str(tmp_path / "universe.sqlite"), schema_path=schema)
     pool.init_schema()
     try:
-        universe = make_historical_metadata(SQLiteClient(pool)).universe
+        client = SQLiteClient(pool)
+        universe = make_historical_metadata(client).universe
+        reader = UniverseReader(client, DataCache(enable_metrics=False))
         universe.create_universe("u1", "Test")
         records = [
             {"instrument_id": iid, "effective_from": "2026-09-30"} for iid in (3, 4)
@@ -197,13 +200,27 @@ def test_universe_roster_replacement_replays_and_rolls_back(tmp_path: Path) -> N
         assert universe.get_universe("u1") == [3]
         assert universe.get_constituent_history("u1") == retained
 
-        universe.replace_constituents(
-            "u1", [{**updated[0], "weight": 0.5}], "2026-10-01"
-        )
+        revision = {
+            **updated[0],
+            "weight": 0.5,
+            "source": "revision",
+            "source_ticker": None,
+        }
+        universe.replace_constituents("u1", [revision], "2026-10-02")
+        same_day = {**revision, "weight": 0.6}
+        universe.replace_constituents("u1", [same_day], "2026-10-02")
         with pytest.raises(ValueError, match="predates recorded membership"):
             universe.replace_constituents("u1", updated, "2026-09-30")
-        latest = universe.get_constituent_history("u1")[0]
-        assert latest["weight"] == 0.5
-        assert latest["known_at"] == known_at
+        selected = ["weight", "source", "source_ticker"]
+        assert reader.get_constituents("u1", "2026-10-01").select(selected).rows() == [
+            (0.75, "index_weight", "920001.BJ")
+        ]
+        assert reader.get_constituents("u1", "2026-10-02").select(selected).rows() == [
+            (0.6, "revision", None)
+        ]
+        assert reader.get_constituents("u1").select(selected).rows() == [
+            (0.6, "revision", None)
+        ]
+        assert universe.get_constituent_history("u1")[0]["known_at"] == known_at
     finally:
         pool.close()

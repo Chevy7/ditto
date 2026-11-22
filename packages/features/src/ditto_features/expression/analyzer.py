@@ -141,7 +141,30 @@ def analyze_expression(expression: ExpressionNode) -> Analysis:
         scope=_resolve_scope(has_ts=has_ts, has_cs=has_cs),
         output_schema=("value",),
         warnings=tuple(warnings),
+        lookback_uses_cross_section=_cross_section_in_window(expression),
     )
+
+
+def _cross_section_in_window(node: ExpressionNode, *, in_window: bool = False) -> bool:
+    """Identify a historical cross-section only along a window's operand path."""
+    match node:
+        case CallNode(name=name, arguments=arguments):
+            if in_window and name.startswith(("cs_", "group_")):
+                return True
+            return any(
+                _cross_section_in_window(
+                    arg, in_window=in_window or name in _WINDOW_FUNCTIONS
+                )
+                for arg in arguments
+            )
+        case UnaryOpNode(operand=operand):
+            return _cross_section_in_window(operand, in_window=in_window)
+        case BinaryOpNode(left=left, right=right):
+            return _cross_section_in_window(left, in_window=in_window) or (
+                _cross_section_in_window(right, in_window=in_window)
+            )
+        case _:
+            return False
 
 
 def _visit_expression(

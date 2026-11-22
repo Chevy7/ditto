@@ -490,17 +490,15 @@ class TestQuery:
         assert rows == []
 
 
-def test_backtest_audit_retry_keeps_the_exact_first_batch(
+def test_backtest_audit_retry_keeps_an_empty_stream_and_the_first_exact_batch(
     audit_service: ExecutionAuditService,
 ) -> None:
-    scans = (_make_risk_payload(), _make_risk_payload())
-    decisions = (_make_pre_trade_payload(),)
-    assert audit_service.save_risk_log("retry", scans, idempotent=True) == 2
-    assert audit_service.save_pre_trade_log("retry", decisions, idempotent=True) == 1
+    scans = (_make_risk_payload(),)
+    decisions = (_make_pre_trade_payload(), _make_pre_trade_payload())
+    audit_service.save_backtest_logs("retry", (), decisions)
     original = audit_service.query("retry")
-    assert len(original) == 3
-    assert audit_service.save_risk_log("retry", scans, idempotent=True) == 0
-    assert audit_service.save_pre_trade_log("retry", decisions, idempotent=True) == 0
+    assert len(original) == 2
+    audit_service.save_backtest_logs("retry", (), decisions)
     with pytest.raises(AuditError, match="conflicting backtest audit"):
-        audit_service.save_risk_log("retry", scans[:1], idempotent=True)
+        audit_service.save_backtest_logs("retry", scans, decisions[:1])
     assert audit_service.query("retry") == original

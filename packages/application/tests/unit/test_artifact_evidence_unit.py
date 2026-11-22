@@ -11,6 +11,7 @@ import polars as pl
 import pytest
 from ditto_application.artifact_evidence import (
     ArtifactFileLayout,
+    backtest_report_file,
     load_historical_inputs_scope,
     participation_page,
     participation_summary,
@@ -252,3 +253,19 @@ def test_historical_evidence_record_serves_participation_fallback(
     blocked = _record(tmp_path)
     assert blocked.artifact_type == ArtifactKind.HISTORICAL_INPUTS
     assert participation_summary(blocked)["rows"] == 2
+
+
+def test_legacy_report_file_cannot_follow_a_symlink(tmp_path: Path) -> None:
+    outside = tmp_path / "elsewhere.json"
+    outside.write_text("{}")
+    directory = tmp_path / "backtest-reports" / "run"
+    directory.mkdir(parents=True)
+    (directory / "backtest_report.json").symlink_to(outside)
+    indexed = StrategyArtifactRecord(
+        artifact_id="old",
+        strategy_id="strategy",
+        run_id="run",
+        artifact_type=ArtifactKind.BACKTEST_REPORT,
+        file_path=str(directory),
+    )
+    assert backtest_report_file(indexed, "backtest_report.json") is None

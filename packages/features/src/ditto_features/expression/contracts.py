@@ -33,6 +33,7 @@ class Analysis:
     scope: str
     output_schema: tuple[str, ...] = ("value",)
     warnings: tuple[AnalysisWarning, ...] = ()
+    lookback_uses_cross_section: bool = False
 
 
 @dataclass(frozen=True)

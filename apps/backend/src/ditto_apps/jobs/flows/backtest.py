@@ -20,6 +20,7 @@ from ditto_application.commands.backtest import (
     requested_data_version,
 )
 from ditto_application.config import DEFAULT_INITIAL_CASH
+from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.backtest_audit import REPORT_WRITE_FAILURE
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
@@ -229,6 +230,8 @@ def run_backtest_flow(
             else None
         )
         if recovered is not None:
+            if recovered.status == RunStatus.FAILED:
+                raise AppProcessError(recovered.error_message)
             return {
                 "run_id": flow_request.run_id,
                 "status": recovered.status,

@@ -254,6 +254,22 @@ CREATE TABLE IF NOT EXISTS universe_membership_observation (
     CHECK (json_valid(same_day_history) AND json_type(same_day_history) = 'array')
 );
 
+-- Prior metadata is valid until the effective date of its replacement.
+CREATE TABLE IF NOT EXISTS universe_constituent_prior_metadata (
+    universe_id TEXT NOT NULL,
+    instrument_id INTEGER NOT NULL,
+    membership_from DATE NOT NULL,
+    effective_to DATE NOT NULL,
+    weight REAL,
+    source TEXT,
+    source_ticker TEXT,
+    PRIMARY KEY (universe_id, instrument_id, membership_from, effective_to),
+    FOREIGN KEY (universe_id, instrument_id, membership_from)
+        REFERENCES universe_constituent(universe_id, instrument_id, effective_from)
+        ON DELETE CASCADE,
+    CHECK (effective_to > membership_from)
+);
+
 -- 证券名称变更历史
 -- source/observed_at 构成可知时间三元组（生效时间=changed_date，可知时间=
 -- observed_at 即 provider published_at 或观察时刻，来源=source）；

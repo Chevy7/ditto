@@ -1516,6 +1516,7 @@ def test_legacy_membership_schema_upgrade_keeps_unproved_exit_unknown(
             "legacy-sector", "Legacy", universe_type="sector"
         )
         client.execute("DROP TABLE universe_membership_observation")
+        client.execute("DROP TABLE universe_constituent_prior_metadata")
         client.execute(
             "INSERT INTO universe_constituent "
             "(universe_id,instrument_id,effective_from,effective_to,created_at) "
@@ -1536,6 +1537,10 @@ def test_legacy_membership_schema_upgrade_keeps_unproved_exit_unknown(
         assert retained[0]["created_at"] == "2026-01-05 06:00:00"
         assert (
             client.fetchval("SELECT COUNT(*) FROM universe_membership_observation") == 0
+        )
+        assert (
+            client.fetchval("SELECT COUNT(*) FROM universe_constituent_prior_metadata")
+            == 0
         )
     finally:
         upgraded.close()

@@ -139,14 +139,34 @@ class UniverseReader:
 
         """
         if asof:
-            # PIT 查询
             rows = self._client.fetchall(
-                """SELECT * FROM universe_constituent
-                WHERE universe_id = ?
-                  AND effective_from <= ?
-                  AND (effective_to IS NULL OR effective_to > ?)
-                ORDER BY instrument_id""",
-                [universe_id, asof, asof],
+                """SELECT m.universe_id, m.instrument_id,
+                          m.effective_from, m.effective_to,
+                          CASE WHEN prior.effective_to IS NULL THEN m.weight
+                              ELSE prior.weight END AS weight,
+                          CASE WHEN prior.effective_to IS NULL THEN m.source
+                              ELSE prior.source END AS source,
+                          CASE WHEN prior.effective_to IS NULL THEN m.source_ticker
+                              ELSE prior.source_ticker END AS source_ticker,
+                          m.created_at
+                FROM universe_constituent AS m
+                LEFT JOIN universe_constituent_prior_metadata AS prior
+                    ON prior.universe_id = m.universe_id
+                    AND prior.instrument_id = m.instrument_id
+                    AND prior.membership_from = m.effective_from
+                    AND prior.effective_to = (
+                        SELECT MIN(revision.effective_to)
+                        FROM universe_constituent_prior_metadata AS revision
+                        WHERE revision.universe_id = m.universe_id
+                            AND revision.instrument_id = m.instrument_id
+                            AND revision.membership_from = m.effective_from
+                            AND revision.effective_to > ?
+                    )
+                WHERE m.universe_id = ?
+                  AND m.effective_from <= ?
+                  AND (m.effective_to IS NULL OR m.effective_to > ?)
+                ORDER BY m.instrument_id""",
+                [asof, universe_id, asof, asof],
             )
         else:
             # 当前查询

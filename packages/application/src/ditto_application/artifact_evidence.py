@@ -148,11 +148,13 @@ def backtest_report_file(
         return None
     path = Path(record.file_path) / name
     files = record.metadata.get("report_files")
+    if path.is_symlink() or (files is not None and not path.is_file()):
+        return None
     if files is None:
         return path
-    if not isinstance(files, dict) or path.is_symlink() or not path.is_file():
-        return None
-    digest = cast(dict[str, object], files).get(name)
+    digest = (
+        cast(dict[str, object], files).get(name) if isinstance(files, dict) else None
+    )
     if not isinstance(digest, str):
         return None
     try:

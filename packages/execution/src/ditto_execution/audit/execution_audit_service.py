@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import sqlite3
+from hashlib import sha256
 from typing import Any, cast
 
 import orjson
@@ -56,6 +57,13 @@ CREATE TABLE IF NOT EXISTS execution_audit (
     fill_id TEXT NULL,
     payload     TEXT    NOT NULL,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
+_CREATE_BACKTEST_AUDIT_BATCH = """
+CREATE TABLE IF NOT EXISTS backtest_audit_batch (
+    run_id TEXT PRIMARY KEY,
+    payload_sha256 TEXT NOT NULL
 );
 """
 
@@ -135,7 +143,8 @@ class ExecutionAuditService:
         conn.execute(_CREATE_TABLE)
         self._ensure_link_columns(conn)
         conn.executescript(
-            _CREATE_INDEX_RUN_DATE
+            _CREATE_BACKTEST_AUDIT_BATCH
+            + _CREATE_INDEX_RUN_DATE
             + _CREATE_INDEX_RUN_TYPE
             + _CREATE_INDEX_RUN_CORRELATION
             + _CREATE_INDEX_RUN_ORDER
@@ -152,11 +161,85 @@ class ExecutionAuditService:
         self,
         run_id: str,
         records: tuple[RiskScanPayload, ...],
-        *,
-        idempotent: bool = False,
     ) -> int:
-        """Write risk scans, optionally checking a backtest's first exact batch."""
-        rows: list[_AuditInsert] = [
+        """Append risk scans for the established audit consumers."""
+        return self._append_rows(self._risk_rows(run_id, records))
+
+    @traced("audit.save_pre_trade_log")
+    def save_pre_trade_log(
+        self,
+        run_id: str,
+        records: tuple[PreTradeDecisionPayload, ...],
+    ) -> int:
+        """Append pre-trade decisions for the established audit consumers."""
+        return self._append_rows(self._decision_rows(run_id, records))
+
+    @traced("audit.save_backtest_logs")
+    def save_backtest_logs(
+        self,
+        run_id: str,
+        risk: tuple[RiskScanPayload, ...],
+        decisions: tuple[PreTradeDecisionPayload, ...],
+    ) -> None:
+        """Commit the two exact backtest streams and their replay identity together."""
+        rows = self._risk_rows(run_id, risk) + self._decision_rows(run_id, decisions)
+        digest = sha256()
+        for row in rows:
+            digest.update(orjson.dumps(row, option=orjson.OPT_APPEND_NEWLINE))
+        expected = digest.hexdigest()
+        conn = self._pool.get_connection()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            prior = conn.execute(
+                "SELECT payload_sha256 FROM backtest_audit_batch WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            if prior is not None:
+                if prior[0] != expected:
+                    raise AuditError(
+                        "conflicting backtest audit records", run_id=run_id
+                    )
+                return
+            self._register_backtest_rows(conn, run_id, rows)
+            conn.execute(
+                "INSERT INTO backtest_audit_batch VALUES (?, ?)", (run_id, expected)
+            )
+
+    @staticmethod
+    def _register_backtest_rows(
+        conn: sqlite3.Connection,
+        run_id: str,
+        rows: list[_AuditInsert],
+    ) -> None:
+        existing = [
+            tuple(row)
+            for row in conn.execute(
+                """SELECT run_id, trade_date, record_type, instrument_id,
+                          instrument_scope, correlation_id, order_id, fill_id,
+                          payload FROM execution_audit WHERE run_id = ?
+                    AND record_type IN ('risk_scan', 'pre_trade_decision')
+                    ORDER BY id""",
+                (run_id,),
+            )
+        ]
+        if not existing:
+            conn.executemany(_INSERT_SQL, rows)
+        elif existing != rows:
+            raise AuditError("conflicting backtest audit records", run_id=run_id)
+
+    def _append_rows(self, rows: list[_AuditInsert]) -> int:
+        if rows:
+            conn = self._pool.get_connection()
+            with conn:
+                conn.executemany(_INSERT_SQL, rows)
+        return len(rows)
+
+    def _risk_rows(
+        self,
+        run_id: str,
+        records: tuple[RiskScanPayload, ...],
+    ) -> list[_AuditInsert]:
+        return [
             (
                 run_id,
                 record.trade_date,
@@ -168,20 +251,13 @@ class ExecutionAuditService:
             )
             for record in records
         ]
-        return self._save_backtest_rows(
-            run_id, "risk_scan", rows, idempotent=idempotent
-        )
 
-    @traced("audit.save_pre_trade_log")
-    def save_pre_trade_log(
+    def _decision_rows(
         self,
         run_id: str,
         records: tuple[PreTradeDecisionPayload, ...],
-        *,
-        idempotent: bool = False,
-    ) -> int:
-        """Write pre-trade decisions, optionally checking the first exact batch."""
-        rows: list[_AuditInsert] = [
+    ) -> list[_AuditInsert]:
+        return [
             (
                 run_id,
                 record.trade_date,
@@ -193,44 +269,6 @@ class ExecutionAuditService:
             )
             for record in records
         ]
-        return self._save_backtest_rows(
-            run_id,
-            "pre_trade_decision",
-            rows,
-            idempotent=idempotent,
-        )
-
-    def _save_backtest_rows(
-        self,
-        run_id: str,
-        record_type: str,
-        rows: list[_AuditInsert],
-        *,
-        idempotent: bool,
-    ) -> int:
-        if not rows and not idempotent:
-            return 0
-        conn = self._pool.get_connection()
-        with conn:
-            if idempotent:
-                conn.execute("BEGIN IMMEDIATE")
-                existing = list(
-                    conn.execute(
-                        """SELECT run_id, trade_date, record_type, instrument_id,
-                              instrument_scope, correlation_id, order_id, fill_id,
-                              payload FROM execution_audit
-                       WHERE run_id = ? AND record_type = ? ORDER BY id""",
-                        (run_id, record_type),
-                    )
-                )
-                if existing:
-                    if [tuple(row) for row in existing] != rows:
-                        raise AuditError(
-                            "conflicting backtest audit records", run_id=run_id
-                        )
-                    return 0
-            conn.executemany(_INSERT_SQL, rows)
-        return len(rows)
 
     @traced("audit.save_trade_fill_log")
     def save_trade_fill_log(

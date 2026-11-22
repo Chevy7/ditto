@@ -290,7 +290,11 @@ def _checkpoint_rows(
 
 
 def _propagate_availability(
-    frame: pl.DataFrame, spec: DerivedSpec, plan: DerivedExecutionPlan
+    frame: pl.DataFrame,
+    spec: DerivedSpec,
+    plan: DerivedExecutionPlan,
+    *,
+    lookback_uses_cross_section: bool,
 ) -> pl.DataFrame:
     """Conservatively retain knowledge of every possible dependent observation."""
     if "availability_time" not in frame.columns:
@@ -305,8 +309,8 @@ def _propagate_availability(
         if "__ditto_member" in frame.columns:
             available = pl.when(pl.col("__ditto_member")).then(available)
         available = available.max().over(list(spec.effective_time_keys))
-        if plan.lookback > 0:
-            # A rolling operand can consume earlier cross-sectional outputs.
+        if lookback_uses_cross_section:
+            # Only a window over a cross-section consumes earlier cohort outputs.
             available = available.cum_max()
         frame = frame.with_columns(available.alias("availability_time"))
     return frame
@@ -318,7 +322,12 @@ def _evaluate_window(
     spec: DerivedSpec,
     plan: DerivedExecutionPlan,
 ) -> pl.DataFrame:
-    result = _propagate_availability(compiled.evaluate(frame), spec, plan)
+    result = _propagate_availability(
+        compiled.evaluate(frame),
+        spec,
+        plan,
+        lookback_uses_cross_section=compiled.analysis.lookback_uses_cross_section,
+    )
     if "__ditto_member" in result.columns:
         return result.filter(pl.col("__ditto_member")).drop("__ditto_member")
     return result
