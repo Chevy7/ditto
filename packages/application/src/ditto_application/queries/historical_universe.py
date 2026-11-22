@@ -43,6 +43,7 @@ class HistoricalUniverseSources:
     status_snapshot_ids: tuple[str, ...]
     membership_snapshot_ids: tuple[str, ...] = ()
     index_id: str | None = None
+    registry_member_ids: tuple[int, ...] | None = None
 
     def __post_init__(self) -> None:
         """Reject incomplete source and relation bindings."""
@@ -63,6 +64,12 @@ class HistoricalUniverseSources:
         elif self.membership_snapshot_ids:
             raise AppQueryError("ETF_INDEX_MEMBERSHIP_UNSUPPORTED")
         if self.index_id is not None and not self.index_id.strip():
+            raise AppQueryError("MEMBERSHIP_SCOPE_MISSING")
+        if self.registry_member_ids is not None and (
+            self.asset_kind != "stock"
+            or self.index_id is not None
+            or not self.registry_member_ids
+        ):
             raise AppQueryError("MEMBERSHIP_SCOPE_MISSING")
 
     @property
@@ -92,6 +99,20 @@ class HistoricalUniverseResult:
         payload = {"evidence": self.evidence, "rows": self.frame.to_dicts()}
         digest = sha256(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)).hexdigest()
         return f"universe:sha256:{digest}"
+
+
+def _restrict_registry_members(
+    frame: pl.DataFrame, member_ids: tuple[int, ...] | None
+) -> pl.DataFrame:
+    if member_ids is None:
+        return frame
+    selected = frame.filter(pl.col("instrument_id").is_in(member_ids))
+    if selected.height != len(member_ids):
+        raise AppQueryError(
+            "fixed master evidence does not cover the observed registry members",
+            details={"reason": "ASSEMBLY_MEMBERSHIP_EVIDENCE_MISSING"},
+        )
+    return selected
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,11 +227,17 @@ class PinnedHistoricalUniverse:
                 membership=frames.get("membership"),
                 index_id=self.sources.index_id,
             )
+            frame = _restrict_registry_members(frame, self.sources.registry_member_ids)
         except ValueError as error:
             raise AppQueryError(str(error)) from error
         # Evidence is persisted as JSON (spine manifests): normalize tuple chains
         # to lists so the round-tripped manifest still compares equal.
-        sources_evidence = orjson.loads(orjson.dumps(asdict(self.sources)))
+        source_bindings = {
+            key: value
+            for key, value in asdict(self.sources).items()
+            if key != "registry_member_ids" or value is not None
+        }
+        sources_evidence = orjson.loads(orjson.dumps(source_bindings))
         return HistoricalUniverseResult(
             frame,
             {

@@ -45,6 +45,7 @@ from ditto_features.materialization.time_evidence import (
     REFUSED_MEMBERSHIP_INPUT,
     available_at,
     section_availability,
+    section_membership_refused,
 )
 from ditto_features.models.derived import (
     DerivedCheckpointRecord,
@@ -329,7 +330,17 @@ def _evaluate_window(
             frame, result, membership_clock_steps or compiled.availability_steps
         )
     if "__ditto_member" in result.columns:
-        return result.filter(pl.col("__ditto_member")).drop("__ditto_member")
+        result = result.filter(pl.col("__ditto_member")).drop("__ditto_member")
+    if REFUSED_MEMBERSHIP_INPUT in result.columns:
+        result = result.with_columns(
+            section_membership_refused(result.columns)
+            .over("trade_date")
+            .alias(REFUSED_MEMBERSHIP_INPUT)
+        ).with_columns(
+            pl.when(~pl.col(REFUSED_MEMBERSHIP_INPUT))
+            .then(pl.col("value"))
+            .alias("value")
+        )
     return result
 
 
@@ -349,15 +360,7 @@ def _exclude_unqualified_sections(
         ]
         == UNQUALIFIED_SECTION_CLOCK
     ).fill_null(False)
-    return (
-        result.with_columns(refused)
-        .with_columns(
-            pl.when(~pl.col(REFUSED_MEMBERSHIP_INPUT))
-            .then(pl.col("value"))
-            .alias("value")
-        )
-        .drop(LAST_SECTION_DECISION, strict=False)
-    )
+    return result.with_columns(refused).drop(LAST_SECTION_DECISION, strict=False)
 
 
 def _finite_value_count(frame: pl.DataFrame) -> int:
@@ -409,10 +412,7 @@ def _qualify_close_target(
     *,
     cross_section: bool,
 ) -> CloseFactorOutput:
-    if (
-        REFUSED_MEMBERSHIP_INPUT in target.columns
-        and target[REFUSED_MEMBERSHIP_INPUT].any()
-    ):
+    if target.select(section_membership_refused(target.columns)).item():
         return replace(observed, coverage_reason="CLOSE_MEMBERSHIP_EVIDENCE_REFUSED")
     if spec.entity_keys != ("instrument_id",):
         return replace(observed, coverage_reason="CLOSE_MEMBERSHIP_KEY_UNSUPPORTED")

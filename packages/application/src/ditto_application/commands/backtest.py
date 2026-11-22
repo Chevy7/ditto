@@ -102,6 +102,7 @@ class BacktestRunCommand:
     historical_reconstruction: bool = False
     idempotency: MutationIdempotency | None = None
     data_version_id: str | None = None
+    workbench_code_version: str | None = None
 
     def __post_init__(self) -> None:
         """Reject invalid pins before creating a run."""
@@ -231,6 +232,7 @@ class BacktestRunHandler:
             "allow_experimental_data": command.allow_experimental_data,
             "historical_reconstruction": command.historical_reconstruction,
             "universe": legacy_spec.universe,
+            "workbench_code_version": command.workbench_code_version,
         }
         if data_version_id is not None:
             config_data["data_version_id"] = data_version_id
@@ -597,6 +599,7 @@ class RetryRunCommand:
 
     run_id: str
     idempotency: MutationIdempotency | None = None
+    workbench_code_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -604,6 +607,7 @@ class ResumeRunCommand:
     """从 checkpoint 恢复运行命令."""
 
     run_id: str
+    workbench_code_version: str | None = None
 
 
 class CancelRunHandler:
@@ -725,6 +729,10 @@ class RetryRunHandler:
                     ),
                 )
             ).decode()
+        if command.workbench_code_version is not None:
+            owned_config = _load_config_json(config_json)
+            owned_config["workbench_code_version"] = command.workbench_code_version
+            config_json = orjson.dumps(owned_config).decode()
         self._run_service.create_run(
             run_id=new_run_id,
             strategy_id=record.strategy_id,
@@ -819,6 +827,8 @@ class ResumeRunHandler:
             "resume_runtime_state_hash": checkpoint.runtime_state_hash,
         }
         config_data.update({key: value for key, value in state.items() if value})
+        if command.workbench_code_version is not None:
+            config_data["workbench_code_version"] = command.workbench_code_version
         config_json = orjson.dumps(config_data).decode("utf-8")
 
         new_run_id = uuid.uuid4().hex[:8]

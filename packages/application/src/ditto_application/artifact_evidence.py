@@ -147,11 +147,12 @@ def backtest_report_file(
     if not record.file_path:
         return None
     path = Path(record.file_path) / name
-    files = record.metadata.get("report_files")
-    if path.is_symlink() or (files is not None and not path.is_file()):
+    indexed = "report_files" in record.metadata
+    if path.is_symlink() or (indexed and not path.is_file()):
         return None
-    if files is None:
+    if not indexed:
         return path
+    files = record.metadata["report_files"]
     digest = (
         cast(dict[str, object], files).get(name) if isinstance(files, dict) else None
     )
@@ -170,10 +171,10 @@ def backtest_report_source(
     path = backtest_report_file(record, name, verify=False)
     if path is None:
         return None
-    files = record.metadata.get("report_files")
-    if files is None:
+    if "report_files" not in record.metadata:
         return str(path)
-    digest = cast(dict[str, str], files)[name]  # Validated by backtest_report_file.
+    # Validated by backtest_report_file.
+    digest = cast(dict[str, str], record.metadata["report_files"])[name]
     try:
         content = path.read_bytes()
     except OSError:

@@ -32,6 +32,9 @@ from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.data_provider import (
     ServiceBackedDataProvider,
 )
+from ditto_application.processes.ingestion.historical_members import (
+    FULL_A_SHARE_HISTORY,
+)
 from ditto_application.processes.selection.assemble_facts import (
     AssembleSelectionFacts,
     InstrumentIdentityReader,
@@ -247,12 +250,9 @@ def _index_universe_discovery(
     """
     Retain the completed registry chains for one universe at a cutoff.
 
-    The v1 roster lane projects the whole registered market through the
-    master/status chains; it cannot express a narrower pool (that needs
-    membership snapshots inside ``HistoricalUniverseSources``). Discovery
-    therefore fails closed unless the requested universe covers exactly
-    the registered stock lane, so a custom pool can never silently select
-    outside its declared membership.
+    For the registry-defined A-share market, bind the members observed at the
+    decision cutoff alongside the immutable master and status chains. Other
+    pools still need their own fixed membership evidence to use a narrower roster.
     """
 
     def discover(
@@ -261,10 +261,11 @@ def _index_universe_discovery(
         asset_kind: Literal["stock", "etf"],
         knowledge_cutoff: datetime,
     ) -> HistoricalUniverseSources:
+        registry_member_ids: tuple[int, ...] | None = None
         if asset_kind == "stock":
             try:
-                members = set(
-                    metadata.universe.get_members_at(universe_id, knowledge_cutoff)
+                members = metadata.universe.get_members_at(
+                    universe_id, knowledge_cutoff
                 )
             except ValueError as exc:
                 raise AppProcessError(
@@ -282,22 +283,31 @@ def _index_universe_discovery(
                         "universe_id": universe_id,
                     },
                 )
-            registered = set(
-                metadata.instrument.list_instrument_ids(
-                    asset_class="stock", is_active=None
+            definition = metadata.universe.get_universe_detail(universe_id)
+            if (
+                universe_id == FULL_A_SHARE_HISTORY
+                and definition is not None
+                and definition.get("universe_type") == "derived"
+                and definition.get("source_ref") == "instrument_registry"
+            ):
+                registry_member_ids = tuple(members)
+            else:
+                registered = set(
+                    metadata.instrument.list_instrument_ids(
+                        asset_class="stock", is_active=None
+                    )
                 )
-            )
-            if members != registered:
-                raise AppProcessError(
-                    "universe membership is narrower than the registered roster "
-                    + "lane; pool rosters need membership snapshots",
-                    details={
-                        "reason": "ASSEMBLY_UNIVERSE_SCOPE_UNSUPPORTED",
-                        "universe_id": universe_id,
-                        "member_count": len(members),
-                        "roster_count": len(registered),
-                    },
-                )
+                if set(members) != registered:
+                    raise AppProcessError(
+                        "universe membership is narrower than the registered roster "
+                        + "lane; pool rosters need membership snapshots",
+                        details={
+                            "reason": "ASSEMBLY_UNIVERSE_SCOPE_UNSUPPORTED",
+                            "universe_id": universe_id,
+                            "member_count": len(members),
+                            "roster_count": len(registered),
+                        },
+                    )
         return HistoricalUniverseSources(
             universe_id=universe_id,
             asset_kind=asset_kind,
@@ -305,6 +315,7 @@ def _index_universe_discovery(
             status_snapshot_ids=index.snapshot_ids(
                 "stock_status" if asset_kind == "stock" else "etf_daily",
             ),
+            registry_member_ids=registry_member_ids,
         )
 
     return discover

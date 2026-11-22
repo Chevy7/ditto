@@ -1,7 +1,7 @@
 """策略上下文工厂。"""
 
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
@@ -28,6 +28,7 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
 
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.bundle import StrategyBundle
+from ditto_apps.registry.infra.config import data_store_settings_type
 
 _SEED_VERSION = 1
 _SEED_ACTOR = "seed"
@@ -96,6 +97,12 @@ class _SeedPublishAdapter:
         )
 
 
+def unfinished_workbench_backtests() -> tuple[str, ...]:
+    """Read recoverable workbench submissions through the lifecycle store."""
+    with closing(make_app_container()) as container:
+        return container.get(StrategyRunWriterProtocol).unfinished_workbench_backtests()
+
+
 @contextmanager
 def create_strategy_bundle() -> Generator[StrategyBundle]:
     """创建策略上下文组合包（单容器）。"""
@@ -105,6 +112,9 @@ def create_strategy_bundle() -> Generator[StrategyBundle]:
         governance = container.get(GovernanceService)
         runs = container.get(StrategyRunLifecycleStore)
         writer = container.get(StrategyRunWriterProtocol)
+        database = container.get(
+            data_store_settings_type()
+        ).resolved_sqlite_path.resolve()
         yield StrategyBundle(
             strategy_facade=container.get(StrategyFacade),
             catalog_service=catalog_service,
@@ -112,6 +122,7 @@ def create_strategy_bundle() -> Generator[StrategyBundle]:
             recover_report=container.get(BacktestReportRecovery),
             run_writer=writer,
             backtest_attempts=writer,
+            workbench_lock_root=database.with_name(f"{database.name}.backtest-locks"),
             signal_package_publisher=container.get(SignalPackagePublisher),
             sizing_context_builder=container.get(ManualSizingContextBuilder),
             trade_date_resolver=container.get(AShareTradeDateResolver),

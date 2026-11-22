@@ -250,6 +250,7 @@ def _run_stock_golden_selection_trace(
                     "high": historical_close * 1.01,
                     "low": historical_close * 0.98,
                     "close": historical_close,
+                    "raw_close": historical_close,
                     "volume": 1_000_000.0,
                 }
             )

@@ -6,6 +6,7 @@ Ditto FastAPI 主应用.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -48,6 +49,7 @@ from ditto_apps.api.routes.system import (
     root,
 )
 from ditto_apps.config.runtime import RuntimePaths
+from ditto_apps.jobs.flows.backtest import recover_workbench_backtests
 from ditto_apps.middleware import (
     HTTPObservabilityMiddleware,
     configure_exception_handlers,
@@ -169,6 +171,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         )
         # Complete schema validation before reporting readiness.
         await typed_container.get(SQLitePool)
+        asyncio.get_running_loop().run_in_executor(None, recover_workbench_backtests)
         app.state.runtime_initialized = True
 
         yield

@@ -30,7 +30,7 @@ def test_default_registry_copies_all_specs_into_immutable_registrations() -> Non
     for factor_id, source_spec in ALL_FACTOR_SPECS.items():
         registration = registry.registrations[factor_id]
         assert registration.factor_id == factor_id
-        assert registration.version == (2 if factor_id == "value_pe" else 1)
+        assert registration.version == (3 if factor_id == "value_pe" else 1)
         assert registration.spec == source_spec
         assert registration.spec is not source_spec
         assert len(registration.spec_hash) == 64

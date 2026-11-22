@@ -1,7 +1,7 @@
 """Exercise the close mail path against a real local SMTP listener."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, timedelta
 from importlib.resources import files
 from pathlib import Path
 from socketserver import StreamRequestHandler, TCPServer
@@ -32,6 +32,7 @@ def test_close_notice_is_persisted_and_sent_once_per_event(tmp_path: Path) -> No
                 self.wfile.write(b"250 OK\r\n")
 
     day = date(2026, 11, 19)
+    next_day = day + timedelta(days=1)
     with TCPServer(("127.0.0.1", 0), SMTPHandler) as server:
         listener = Thread(target=server.serve_forever, daemon=True)
         listener.start()
@@ -45,14 +46,19 @@ def test_close_notice_is_persisted_and_sent_once_per_event(tmp_path: Path) -> No
                 [Path(str(files("ditto_apps.registry.infra.notification_templates")))]
             )
 
-            def send(event: CloseMailEvent) -> str:
-                with CloseSessionEvidence(tmp_path).lock(day, lane="notice"):
+            def send(
+                event: CloseMailEvent,
+                trade_date: date = day,
+                *,
+                config: NotificationSettings = settings,
+            ) -> str:
+                with CloseSessionEvidence(tmp_path).lock(trade_date, lane="notice"):
                     return notify_close_session(
                         tmp_path,
-                        day,
+                        trade_date,
                         event,
                         gaps=("stock_daily",) if event == "overdue" else (),
-                        settings=settings,
+                        settings=config,
                         templates=templates,
                     ).status
 
@@ -63,13 +69,28 @@ def test_close_notice_is_persisted_and_sent_once_per_event(tmp_path: Path) -> No
                 )
             assert send("recovered") == "smtp_accepted"
             assert send("recovered") == "smtp_accepted"
+            unconfigured = NotificationSettings()
+            receipt = send("overdue", next_day, config=unconfigured)
+            before_retry = read_close_mail(tmp_path, next_day, "overdue")
+            assert receipt == "not_configured"
+            assert before_retry is not None
+            assert before_retry.status == receipt
+            assert send("overdue", next_day, config=unconfigured) == receipt
+            assert read_close_mail(tmp_path, next_day, "overdue") == before_retry
+            assert send("overdue", next_day) == "smtp_accepted"
+            assert send("overdue", next_day) == "smtp_accepted"
         finally:
             server.shutdown()
             listener.join()
 
-    assert len(received) == 2
-    for event, body in zip(("overdue", "recovered"), received, strict=True):
-        receipt = read_close_mail(tmp_path, day, event)
+    expected: tuple[tuple[date, CloseMailEvent], ...] = (
+        (day, "overdue"),
+        (day, "recovered"),
+        (next_day, "overdue"),
+    )
+    assert len(received) == len(expected)
+    for (trade_date, event), body in zip(expected, received, strict=True):
+        receipt = read_close_mail(tmp_path, trade_date, event)
         assert receipt is not None
         assert receipt.status == "smtp_accepted"
         assert receipt.message_id.encode() in body

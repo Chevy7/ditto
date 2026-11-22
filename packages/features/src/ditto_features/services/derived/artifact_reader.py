@@ -27,6 +27,7 @@ from ditto_features.materialization.time_evidence import (
     available_at,
     requires_membership_evidence,
     section_availability,
+    section_membership_refused,
 )
 from ditto_features.models.derived import (
     DerivedCheckpointRecord,
@@ -618,6 +619,8 @@ def _filter_slice(
         )
     if cross_section and request.latest_section:
         frame = frame.filter(pl.col(time_key) == pl.col(time_key).max())
+    if cross_section:
+        frame = frame.filter(~section_membership_refused(schema.names()).over(time_key))
     if request.instrument_ids:
         frame = frame.filter(pl.col("instrument_id").is_in(request.instrument_ids))
     return frame

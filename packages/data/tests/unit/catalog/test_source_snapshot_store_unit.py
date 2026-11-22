@@ -110,7 +110,7 @@ class TestSQLiteProviderSnapshotStore:
             )
             plan = client.conn.execute("EXPLAIN QUERY PLAN " + query).fetchall()
             assert any(
-                "SEARCH provider_snapshots USING INDEX idx_provider_snapshots_canonical"
+                "SEARCH provider_snapshots USING INDEX idx_provider_snapshots_coverage"
                 in row[3]
                 for row in plan
             )

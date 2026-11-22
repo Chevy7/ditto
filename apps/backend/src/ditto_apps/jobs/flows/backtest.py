@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from functools import partial
 from hashlib import sha256
@@ -34,11 +35,23 @@ from ditto_application.processes.execution.fee_override import (
 )
 from ditto_application.queries.artifact_utils import compute_total_return
 from ditto_kernel.strategy import ImpactModel, RunStatus
+from ditto_platform.foundation.concurrency.filelock import (
+    FileLockManager,
+    LockAcquisitionError,
+)
+from loguru import logger
 from prefect import flow
 from prefect.context import FlowRunContext
 
-from ditto_apps.jobs.flows.backtest_attempt import claim_backtest_job
-from ditto_apps.registry.contexts.strategy import create_strategy_bundle
+from ditto_apps.jobs.flows.backtest_attempt import (
+    claim_backtest_job,
+    claim_workbench_job,
+)
+from ditto_apps.registry.contexts.bundle import StrategyBundle
+from ditto_apps.registry.contexts.strategy import (
+    create_strategy_bundle,
+    unfinished_workbench_backtests,
+)
 
 
 @dataclass(frozen=True)
@@ -176,6 +189,81 @@ def run_backtest_flow(
 
     """
     flow_request = _normalize_flow_request(request, wire_params)
+    with create_strategy_bundle() as bundle:
+        return _execute_backtest(flow_request, bundle)
+
+
+def recover_workbench_backtests() -> None:
+    """Re-dispatch accepted workbench requests after the API restarts."""
+    try:
+        for run_id in unfinished_workbench_backtests():
+            execute_workbench_backtest(run_id)
+    except Exception:
+        logger.exception("Could not read unfinished workbench backtests")
+
+
+def execute_workbench_backtest(run_id: str) -> None:
+    """Read the original request and execute while holding its process lock."""
+    try:
+        with create_strategy_bundle() as bundle, ExitStack() as lock:
+            runs = bundle.run_service
+            lock_root = bundle.workbench_lock_root
+            if runs is None or lock_root is None:
+                raise AppProcessError(
+                    "Workbench backtest has no durable execution context"
+                )
+            try:
+                lock.enter_context(
+                    FileLockManager(lock_root).acquire(
+                        sha256(run_id.encode()).hexdigest(), timeout=0
+                    )
+                )
+            except LockAcquisitionError:
+                return
+            record = runs.get_run(run_id)
+            if record is None or record.status not in (
+                RunStatus.PENDING,
+                RunStatus.RUNNING,
+            ):
+                return
+            raw: object = orjson.loads(record.config_json)
+            if not isinstance(raw, dict):
+                return
+            saved = cast(dict[str, object], raw)
+            code_version = saved.get("workbench_code_version")
+            if code_version is None:
+                return
+            if code_version != os.getenv("DITTO_GIT_SHA", ""):
+                raise AppProcessError(
+                    f"Workbench backtest requires original code for {run_id}"
+                )
+            try:
+                saved.update(
+                    run_id=record.run_id,
+                    strategy_id=record.strategy_id,
+                    parent_run_id=record.parent_run_id,
+                    strategy_version=int(record.strategy_version),
+                )
+                overrides = restore_candidate_parameter_overrides(saved)
+                if overrides is not None:
+                    saved["parameter_overrides"] = overrides
+                request = BacktestFlowRequest.from_mapping(saved)
+            except (AppError, TypeError, ValueError) as exc:
+                runs.mark_pending_failed(run_id, str(exc))
+                raise
+            _execute_backtest(request, bundle, workbench=True)
+    except Exception:
+        logger.exception(
+            "Workbench backtest execution failed", extra={"run_id": run_id}
+        )
+
+
+def _execute_backtest(
+    flow_request: BacktestFlowRequest,
+    bundle: StrategyBundle,
+    *,
+    workbench: bool = False,
+) -> dict[str, object]:
     request_bytes = orjson.dumps(asdict(flow_request), option=orjson.OPT_SORT_KEYS)
     request_hash = sha256(request_bytes).hexdigest()
     cost_cfg = _deserialize_cost_config(flow_request.cost_config)
@@ -220,95 +308,105 @@ def run_backtest_flow(
         resume_runtime_state_hash=flow_request.resume_runtime_state_hash,
     )
 
-    with create_strategy_bundle() as bundle:
-        writer = bundle.run_writer
+    writer = bundle.run_writer
 
-        run_svc = bundle.run_service
-        recover_report = bundle.recover_report
-        recovered = (
-            recover_report(flow_request.run_id, request_hash)
-            if recover_report
-            else None
+    run_svc = bundle.run_service
+    recover_report = bundle.recover_report
+    recovered = (
+        recover_report(flow_request.run_id, request_hash) if recover_report else None
+    )
+    if recovered is not None:
+        if recovered.status == RunStatus.FAILED:
+            raise AppProcessError(recovered.error_message)
+        return {
+            "run_id": flow_request.run_id,
+            "status": recovered.status,
+            "total_return": compute_total_return(
+                initial_cash=recovered.initial_cash, final_nav=recovered.final_nav
+            ),
+        }
+    context = FlowRunContext.get()
+    replay_frozen_inputs = False
+    if workbench:
+        replay_frozen_inputs = claim_workbench_job(
+            bundle,
+            config,
+            request=request_bytes,
+            matches_saved_request=partial(_matches_saved_request, flow_request),
         )
-        if recovered is not None:
-            if recovered.status == RunStatus.FAILED:
-                raise AppProcessError(recovered.error_message)
-            return {
-                "run_id": flow_request.run_id,
-                "status": recovered.status,
-                "total_return": compute_total_return(
-                    initial_cash=recovered.initial_cash, final_nav=recovered.final_nav
-                ),
-            }
-        context = FlowRunContext.get()
-        replay_frozen_inputs = False
-        if (
-            context is not None
-            and context.flow is not None
-            and context.flow.name == "run-backtest"
-        ):
-            replay_frozen_inputs = claim_backtest_job(
-                bundle,
-                context,
-                config,
-                request=request_bytes,
-                matches_saved_request=partial(_matches_saved_request, flow_request),
+    elif (
+        context is not None
+        and context.flow is not None
+        and context.flow.name == "run-backtest"
+    ):
+        replay_frozen_inputs = claim_backtest_job(
+            bundle,
+            context,
+            config,
+            request=request_bytes,
+            matches_saved_request=partial(
+                _matches_saved_request, flow_request, workbench=False
+            ),
+        )
+
+    try:
+        options = BacktestServiceOptions(
+            run_service=bundle.run_service,
+            fee_model=fee_model,
+            slippage_model=slippage_model,
+            allow_experimental_data=flow_request.allow_experimental_data,
+            report_request_hash=request_hash,
+            replay_frozen_inputs=replay_frozen_inputs,
+        )
+
+        report = bundle.strategy_facade.run_backtest_from_catalog(
+            config=config,
+            options=options,
+        )
+
+        total_return = compute_total_return(
+            initial_cash=report.initial_cash,
+            final_nav=report.final_nav,
+        )
+
+        # 从 RunRecord 读取实际状态（service 内部可能已标记 cancelled）
+        actual_status: str = RunStatus.COMPLETED
+        if run_svc is not None:
+            record = run_svc.get_run(flow_request.run_id)
+            if record is not None and isinstance(record.status, str):
+                actual_status = record.status
+        elif writer is not None:
+            writer.update_status(
+                flow_request.run_id,
+                _status_str(RunStatus.COMPLETED),
             )
 
-        try:
-            options = BacktestServiceOptions(
-                run_service=bundle.run_service,
-                fee_model=fee_model,
-                slippage_model=slippage_model,
-                allow_experimental_data=flow_request.allow_experimental_data,
-                report_request_hash=request_hash,
-                replay_frozen_inputs=replay_frozen_inputs,
+        return {
+            "run_id": flow_request.run_id,
+            "status": actual_status,
+            "total_return": total_return,
+        }
+    except Exception as exc:
+        if writer is not None:
+            writer.update_status(
+                flow_request.run_id,
+                _status_str(RunStatus.FAILED),
+                error_message=str(exc),
             )
-
-            report = bundle.strategy_facade.run_backtest_from_catalog(
-                config=config,
-                options=options,
-            )
-
-            total_return = compute_total_return(
-                initial_cash=report.initial_cash,
-                final_nav=report.final_nav,
-            )
-
-            # 从 RunRecord 读取实际状态（service 内部可能已标记 cancelled）
-            actual_status: str = RunStatus.COMPLETED
-            if run_svc is not None:
-                record = run_svc.get_run(flow_request.run_id)
-                if record is not None and isinstance(record.status, str):
-                    actual_status = record.status
-            elif writer is not None:
-                writer.update_status(
-                    flow_request.run_id,
-                    _status_str(RunStatus.COMPLETED),
-                )
-
-            return {
-                "run_id": flow_request.run_id,
-                "status": actual_status,
-                "total_return": total_return,
-            }
-        except Exception as exc:
-            if writer is not None:
-                writer.update_status(
-                    flow_request.run_id,
-                    _status_str(RunStatus.FAILED),
-                    error_message=str(exc),
-                )
-            raise
+        raise
 
 
-def _matches_saved_request(request: BacktestFlowRequest, config_json: str) -> bool:
+def _matches_saved_request(
+    request: BacktestFlowRequest, config_json: str, *, workbench: bool = True
+) -> bool:
     """Compare executable parameters across saved workbench and job requests."""
     try:
         value: object = orjson.loads(config_json)
         if not isinstance(value, dict):
             return False
         saved = cast(dict[str, object], value)
+        if not workbench and saved.get("workbench_code_version") is not None:
+            return False
         saved.update(
             run_id=request.run_id,
             strategy_id=request.strategy_id,

@@ -11,17 +11,15 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
+import os
 from collections.abc import Callable
-from typing import Annotated, Any, cast
+from typing import Annotated
 
-import orjson as _orjson
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.commands.backtest import (
     BacktestRunCommand,
     BacktestRunHandler,
-    BacktestRunResult,
     CancelRunCommand,
     CancelRunHandler,
     CostConfig,
@@ -29,14 +27,11 @@ from ditto_application.commands.backtest import (
     ResumeRunHandler,
     RetryRunCommand,
     RetryRunHandler,
-    restore_candidate_parameter_overrides,
 )
 from ditto_application.exceptions import AppError
-from ditto_application.processes.execution.strategy_types import RunLifecycleService
 from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_kernel.strategy import RunStatus
 from fastapi import APIRouter, Header
-from loguru import logger
 
 from ditto_apps.api.errors import (
     APIError,
@@ -44,7 +39,7 @@ from ditto_apps.api.errors import (
     raise_business_error,
 )
 from ditto_apps.api.mutation_idempotency import mutation_idempotency
-from ditto_apps.jobs.flows.backtest import run_backtest_flow
+from ditto_apps.jobs.flows.backtest import execute_workbench_backtest
 from ditto_apps.models.backtest import (
     BacktestRunTriggerResponse,
     CancelRunResponse,
@@ -83,118 +78,9 @@ def to_cost_config(body: CreateBacktestRunRequest) -> CostConfig | None:
     )
 
 
-def build_flow_params(
-    command: BacktestRunCommand,
-    result: BacktestRunResult,
-) -> dict[str, object]:
-    """从 command 和 result 构建 flow 参数（可序列化跨进程边界）."""
-    params: dict[str, object] = {
-        "run_id": result.run_id,
-        "strategy_id": result.strategy_id,
-        "start_date": command.start_date,
-        "end_date": command.end_date,
-        "initial_cash": command.initial_cash,
-        "parameter_overrides": command.parameter_overrides,
-        "allow_experimental_data": command.allow_experimental_data,
-        "historical_reconstruction": command.historical_reconstruction,
-    }
-    if result.rebalance_freq is not None:
-        params["rebalance_freq"] = result.rebalance_freq
-    data_version_id = result.data_version_id or command.data_version_id
-    if data_version_id is not None:
-        params["data_version_id"] = data_version_id
-    if result.strategy_version is not None:
-        params["strategy_version"] = result.strategy_version
-    if result.cost_config is not None:
-        params["cost_config"] = dataclasses.asdict(result.cost_config)
-    return params
-
-
-def run_backtest_flow_sync(
-    params: dict[str, object],
-    on_failure: Callable[[str, str], None] | None = None,
-    claim_run: Callable[[str], bool] | None = None,
-) -> None:
-    """进程内执行回测 flow（V1 同步模式，绕过 Prefect engine）。"""
-    run_id = str(params.get("run_id", ""))
-    if claim_run is not None and not claim_run(run_id):
-        return
-    try:
-        flow_fn = cast(
-            Callable[..., Any],
-            getattr(run_backtest_flow, "fn", run_backtest_flow),
-        )
-        flow_fn(**params)
-    except Exception as exc:
-        logger.exception("Flow execution failed", extra={"run_id": run_id})
-        if on_failure is not None:
-            on_failure(run_id, f"Flow execution failed: {exc}")
-
-
-def restore_flow_params_from_config(
-    config_json: str,
-) -> dict[str, object]:
-    """从 config_json 反序列化回测参数."""
-    config = _orjson.loads(config_json)
-    params: dict[str, object] = {}
-    for key in (
-        "start_date",
-        "end_date",
-        "strategy_version",
-        "initial_cash",
-        "parameter_overrides",
-        "rebalance_freq",
-        "allow_experimental_data",
-        "historical_reconstruction",
-        "data_version_id",
-        "resume_from_run_id",
-        "resume_checkpoint_trade_date",
-        "resume_checkpoint_completed_days",
-        "resume_checkpoint_total_days",
-        "resume_checkpoint_nav",
-        "resume_checkpoint_order_count",
-        "resume_checkpoint_fill_count",
-        "resume_account_state_json",
-        "resume_account_state_hash",
-        "resume_settlement_state_json",
-        "resume_settlement_state_hash",
-        "resume_runtime_state_json",
-        "resume_runtime_state_hash",
-    ):
-        if key in config:
-            params[key] = config[key]
-    if (overrides := restore_candidate_parameter_overrides(config)) is not None:
-        params["parameter_overrides"] = overrides
-    if "cost_config" in config:
-        params["cost_config"] = config["cost_config"]
-    return params
-
-
-def make_failure_callback(
-    run_service: RunLifecycleService,
-) -> Callable[[str, str], None]:
-    """创建 flow 失败回调 — 标记 RunRecord 为 failed."""
-
-    def _on_failure(run_id: str, error_message: str) -> None:
-        run_service.mark_failed(run_id, error_message)
-
-    return _on_failure
-
-
-def submit_backtest_flow(
-    *,
-    flow_params: dict[str, object],
-    on_failure: Callable[[str, str], None],
-    claim_run: Callable[[str], bool] | None = None,
-) -> None:
-    """Submit a backtest flow without blocking the API response."""
-    asyncio.get_running_loop().run_in_executor(
-        None,
-        run_backtest_flow_sync,
-        flow_params,
-        on_failure,
-        claim_run,
-    )
+def submit_backtest_flow(run_id: str) -> None:
+    """Wake the local executor after persisting an immutable workbench request."""
+    asyncio.get_running_loop().run_in_executor(None, execute_workbench_backtest, run_id)
 
 
 # ---------------------------------------------------------------------------
@@ -212,7 +98,6 @@ def submit_backtest_flow(
 async def trigger_backtest(
     body: CreateBacktestRunRequest,
     handler: Annotated[BacktestRunHandler, FromComponent()],
-    run_service: Annotated[RunLifecycleService, FromComponent()],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> APIResponse[BacktestRunTriggerResponse]:
     """触发回测 — 校验参数 + 创建记录 + 后台提交 flow，返回 202 Accepted."""
@@ -227,6 +112,7 @@ async def trigger_backtest(
         allow_experimental_data=body.allow_experimental_data,
         historical_reconstruction=body.historical_reconstruction,
         data_version_id=body.data_version_id,
+        workbench_code_version=os.getenv("DITTO_GIT_SHA", ""),
         idempotency=(
             mutation_idempotency(
                 operation_id="backtests_trigger_backtest",
@@ -259,14 +145,8 @@ async def trigger_backtest(
             ) from exc
         raise_business_error(exc)
 
-    # 后台提交 flow（不阻塞响应）
-    flow_params = build_flow_params(command, result)
-    on_failure = make_failure_callback(run_service)
-    submit_backtest_flow(
-        flow_params=flow_params,
-        on_failure=on_failure,
-        claim_run=run_service.mark_running,
-    )
+    if result.status in (RunStatus.PENDING, RunStatus.RUNNING):
+        submit_backtest_flow(result.run_id)
 
     return APIResponse(
         data=BacktestRunTriggerResponse(
@@ -314,7 +194,6 @@ async def retry_run(
     run_id: str,
     facade: Annotated[BacktestQueryFacade, FromComponent()],
     handler: Annotated[RetryRunHandler, FromComponent()],
-    run_service: Annotated[RunLifecycleService, FromComponent()],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> APIResponse[RetryRunResponse]:
     """重试回测运行 — 检查 status in {failed, cancelled}，创建新 Run 并提交 flow."""
@@ -323,6 +202,7 @@ async def retry_run(
             handler.handle,
             RetryRunCommand(
                 run_id=run_id,
+                workbench_code_version=os.getenv("DITTO_GIT_SHA", ""),
                 idempotency=(
                     mutation_idempotency(
                         operation_id="backtests_retry_run",
@@ -347,21 +227,8 @@ async def retry_run(
             error_code="INTERNAL_ERROR",
         )
 
-    # 后台提交 flow（不阻塞响应）
-    flow_params: dict[str, object] = {
-        "run_id": new_run_id,
-        "strategy_id": record.strategy_id,
-        "parent_run_id": run_id,
-    }
-    # 从 config_json 恢复回测参数（start_date, end_date, initial_cash 等）
-    if record.config_json:
-        flow_params.update(restore_flow_params_from_config(record.config_json))
-    on_failure = make_failure_callback(run_service)
-    submit_backtest_flow(
-        flow_params=flow_params,
-        on_failure=on_failure,
-        claim_run=run_service.mark_running,
-    )
+    if record.status in (RunStatus.PENDING, RunStatus.RUNNING):
+        submit_backtest_flow(new_run_id)
 
     return APIResponse(
         data=RetryRunResponse(
@@ -383,13 +250,15 @@ async def resume_run(
     run_id: str,
     facade: Annotated[BacktestQueryFacade, FromComponent()],
     handler: Annotated[ResumeRunHandler, FromComponent()],
-    run_service: Annotated[RunLifecycleService, FromComponent()],
 ) -> APIResponse[ResumeRunResponse]:
     """从 latest checkpoint 恢复回测运行，创建 child run 并提交 flow."""
     try:
         new_run_id = await run_blocking(
             handler.handle,
-            ResumeRunCommand(run_id=run_id),
+            ResumeRunCommand(
+                run_id=run_id,
+                workbench_code_version=os.getenv("DITTO_GIT_SHA", ""),
+            ),
         )
     except (AppError, ValueError) as exc:
         raise_business_error(exc, default_conflict=True)
@@ -402,15 +271,7 @@ async def resume_run(
             error_code="INTERNAL_ERROR",
         )
 
-    flow_params: dict[str, object] = {
-        "run_id": new_run_id,
-        "strategy_id": record.strategy_id,
-        "parent_run_id": run_id,
-    }
-    if record.config_json:
-        flow_params.update(restore_flow_params_from_config(record.config_json))
-    on_failure = make_failure_callback(run_service)
-    submit_backtest_flow(flow_params=flow_params, on_failure=on_failure)
+    submit_backtest_flow(new_run_id)
 
     return APIResponse(
         data=ResumeRunResponse(

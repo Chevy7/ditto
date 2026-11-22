@@ -477,6 +477,27 @@ class TestCatalogQueryFacadeSourceHealthSummary:
             finally:
                 connection.set_trace_callback(None)
 
+            plans: list[str] = []
+            for table in ("provider_snapshots", "ingestion_partition_events"):
+                (query,) = (query for query in queries if table in query)
+                plans.extend(
+                    row[3] for row in connection.execute("EXPLAIN QUERY PLAN " + query)
+                )
+            assert any(
+                "SEARCH provider_snapshots USING INDEX" in step
+                and "dataset_id=? AND source=? AND <expr>>?" in step
+                for step in plans
+            ), plans
+            assert any(
+                "SEARCH candidate USING INDEX" in step
+                and "dataset_id=? AND source=? AND request_end>?" in step
+                for step in plans
+            ), plans
+            assert any(
+                "SEARCH ingestion_partition_events USING INDEX" in step
+                for step in plans
+            ), plans
+
         assert summary.reports == reference
         assert [
             (report.selected_source, report.selected_freshness_status)
@@ -492,8 +513,6 @@ class TestCatalogQueryFacadeSourceHealthSummary:
             ("tushare", "missing"),
         ]
         assert reference[6].selected_source_health.coverage_gap == "ETF 行情分母待验"
-        assert sum("ingestion_partition_events" in query for query in queries) == 1
-        assert sum("provider_snapshots" in query for query in queries) == 1
 
     def test_summary_surfaces_blocked_source_selection_context(self) -> None:
         facade = CatalogQueryFacade(InMemoryDataCatalog())

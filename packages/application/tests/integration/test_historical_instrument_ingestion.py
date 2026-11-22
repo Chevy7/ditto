@@ -1598,3 +1598,50 @@ def test_legacy_created_at_is_not_a_membership_observation(
     assert frozen[0].get("known_at") is None
     with pytest.raises(ValueError, match="no observation time"):
         universe.get_members_at("legacy-index", datetime(2026, 1, 5, 7, tzinfo=UTC))
+
+
+@pytest.mark.pit
+def test_governance_discovers_the_registered_market_at_the_cutoff(
+    service, time_machine
+):
+    pool = service.universe
+    pool.create_universe(
+        "csi_a_share",
+        "All A shares",
+        universe_type="derived",
+        source_ref="instrument_registry",
+    )
+    time_machine.move_to("2026-01-05T14:59:59+08:00", tick=False)
+    pool.add_constituents(
+        "csi_a_share",
+        [
+            {
+                "instrument_id": iid,
+                "effective_from": "2026-01-05",
+                "known_at": "2026-01-05T14:59:59+08:00",
+                "known_at_source": "provider:registry-observation",
+            }
+            for iid in (3, 4)
+        ],
+    )
+    time_machine.move_to("2026-01-05T15:00:01+08:00", tick=False)
+    pool.remove_constituent(
+        "csi_a_share",
+        3,
+        "2026-01-05",
+        known_at="2026-01-05T15:00:01+08:00",
+        known_at_source="provider:registry-observation",
+    )
+
+    index = Mock()
+    index.snapshot_ids.side_effect = lambda dataset: (f"pinned:{dataset}",)
+    discover = _index_universe_discovery(index, service)
+    for instant, expected in (("15:00:00", [3, 4]), ("15:00:01", [4])):
+        cutoff = datetime.fromisoformat(f"2026-01-05T{instant}+08:00")
+        assert pool.get_members_at("csi_a_share", cutoff) == expected
+        sources = discover(
+            universe_id="csi_a_share", asset_kind="stock", knowledge_cutoff=cutoff
+        )
+        assert sources.master_snapshot_ids == ("pinned:stock_basic",)
+        assert sources.status_snapshot_ids == ("pinned:stock_status",)
+        assert sources.registry_member_ids == tuple(expected)

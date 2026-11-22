@@ -21,6 +21,8 @@ from ditto_features.materialization.provenance import (
 from ditto_features.materialization.time_evidence import (
     MEMBERSHIP_EXPIRES_AT,
     REFUSED_MEMBERSHIP_INPUT,
+    section_availability,
+    section_membership_refused,
 )
 from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
@@ -291,7 +293,7 @@ class RuntimeDerivedInputProvider:
         sessions = self._decision_sessions(bound, scope)
         mapping = (
             frame.group_by("trade_date")
-            .agg(pl.col("availability_time").max().alias("ready"))
+            .agg(section_availability(pl.col("availability_time")).alias("ready"))
             .sort("ready")
             .join_asof(
                 sessions,
@@ -304,18 +306,17 @@ class RuntimeDerivedInputProvider:
                 pl.max_horizontal("decision_time", "ready").alias("decision_time")
             )
         )
-        refused = membership_changes(membership_timeline(scope), mapping)
-        if REFUSED_MEMBERSHIP_INPUT in frame.columns:
-            refused = pl.concat(
-                [
-                    refused,
-                    frame.filter(pl.col(REFUSED_MEMBERSHIP_INPUT)).select("trade_date"),
-                ]
-            )
+        refused = pl.concat(
+            [
+                membership_changes(membership_timeline(scope), mapping),
+                mapping.filter(pl.col("ready").is_null()).select("trade_date"),
+            ]
+        )
         return frame.with_columns(
-            pl.col("trade_date")
-            .is_in(refused["trade_date"].implode())
-            .alias(REFUSED_MEMBERSHIP_INPUT)
+            (
+                section_membership_refused(frame.columns).over("trade_date")
+                | pl.col("trade_date").is_in(refused["trade_date"].implode())
+            ).alias(REFUSED_MEMBERSHIP_INPUT)
         )
 
     def _decision_sessions(
@@ -345,9 +346,11 @@ class RuntimeDerivedInputProvider:
         except AppQueryError as exc:
             raise AppProcessError(str(exc), details=exc.details) from exc
         expiry = membership_expiry(timeline, frame)
+        # Warm-up rows may precede an entry, but only origin-session members
+        # can appear in a published cross-section, including downstream wrappers.
+        frame = _dated_members(frame, timeline)
         if not context.plan.requires_full_day:
             return frame.join(expiry, on="trade_date", how="left"), ()
-        frame = _dated_members(frame, timeline)
         steps = compile_historical_section_clock(
             context.spec,
             membership_column="__ditto_member",

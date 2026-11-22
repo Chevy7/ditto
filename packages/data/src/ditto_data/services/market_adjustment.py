@@ -210,7 +210,10 @@ def adjust_retained_bars(
     """Apply the shared PIT adjustment to verified retained input frames."""
     if adj not in (AdjType.QFQ, AdjType.HFQ):
         raise ValueError("retained adjustment requires qfq or hfq")
-    joined = _join_factors(bars, factors, asof)
+    # Retain the visible quote in its original per-share units for valuation.
+    joined = _join_factors(
+        bars.with_columns(pl.col("close").alias("raw_close")), factors, asof
+    )
     adjusted = (
         apply_qfq_adj(joined, factors, asof)
         if adj == AdjType.QFQ

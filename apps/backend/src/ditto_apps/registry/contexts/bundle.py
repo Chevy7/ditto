@@ -1,6 +1,7 @@
 """上下文组合包定义."""
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from ditto_application.commands.candidate_selection import CandidateSelectionHandler
 from ditto_application.commands.experiments import (
@@ -107,6 +108,7 @@ class StrategyBundle:
     trade_date_resolver: AShareTradeDateResolver | None = None
     seed_bootstrap: SeedStrategyBootstrap | None = None
     backtest_attempts: BacktestAttemptStore | None = None
+    workbench_lock_root: Path | None = None
 
 
 @dataclass(frozen=True)

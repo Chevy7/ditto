@@ -49,6 +49,16 @@ _SELECT_OBSERVATION_EVENTS = " ".join(
 )
 
 
+# Legacy ISO dates still need Python's date parser. Retain their rows when
+# pruning standard YYYY-MM-DD intervals in the covering index.
+_STANDARD_REQUEST_DATES = (
+    "request_start GLOB '????-??-??' AND request_end GLOB '????-??-??'"
+)
+_REQUEST_END_BOUND = (
+    f"CASE WHEN {_STANDARD_REQUEST_DATES} THEN request_end ELSE '9999-12-31' END"
+)
+
+
 def _metadata_json(metadata: tuple[tuple[str, str], ...]) -> str:
     return orjson.dumps(dict(metadata)).decode()
 
@@ -207,6 +217,14 @@ class SQLiteProviderSnapshotStore:
                 canonical_dataset_id,
                 canonical_partition_keys,
                 source
+            )
+            """
+        )
+        self._client.execute(
+            f"""
+            CREATE INDEX IF NOT EXISTS idx_provider_snapshots_coverage
+            ON provider_snapshots(
+                dataset_id, source, {_REQUEST_END_BOUND}, request_start
             )
             """
         )
@@ -453,101 +471,74 @@ class SQLiteProviderSnapshotStore:
         trade_dates: tuple[str, ...] | None = None,
     ) -> tuple[ProviderSnapshot, ...]:
         """List snapshots filtered by identity and inclusive request date."""
-        canonical_namespace = (
-            canonical_asset.namespace if canonical_asset is not None else None
-        )
-        canonical_dataset_id = (
-            canonical_asset.dataset_id if canonical_asset is not None else None
-        )
-        canonical_partition_keys = (
-            partition_keys_json(canonical_asset.partition_keys)
-            if canonical_asset is not None
-            else None
-        )
-        day = covering_date.isoformat() if covering_date is not None else None
-        selected = (
-            orjson.dumps(dataset_ids).decode() if dataset_ids is not None else None
-        )
-        keys_json = (
-            orjson.dumps(scoped_keys).decode() if scoped_keys is not None else None
-        )
-        dates_json = (
-            orjson.dumps(trade_dates).decode() if trade_dates is not None else None
-        )
-        # SQLite can prune ordered ISO dates. Python still interprets historical
-        # ISO variants and retains the inclusive bounds on the returned rows.
-        query = """
+        conditions: list[str] = []
+        parameters: list[str] = []
+        for condition, value in (
+            ("dataset_id = ?", dataset_id),
+            ("source = ?", source),
+            (
+                "dataset_id IN (SELECT value FROM json_each(?))",
+                orjson.dumps(dataset_ids).decode() if dataset_ids is not None else None,
+            ),
+            (
+                """(dataset_id, source) IN (
+                    SELECT value ->> 0, value ->> 1 FROM json_each(?)
+                )""",
+                orjson.dumps(scoped_keys).decode() if scoped_keys is not None else None,
+            ),
+        ):
+            if value is not None:
+                conditions.append(condition)
+                parameters.append(value)
+        if canonical_asset is not None:
+            conditions.append(
+                """canonical_namespace = ? AND canonical_dataset_id = ?
+                AND canonical_partition_keys = ?"""
+            )
+            parameters.extend(
+                (
+                    canonical_asset.namespace,
+                    canonical_asset.dataset_id,
+                    partition_keys_json(canonical_asset.partition_keys),
+                )
+            )
+        if covering_date is not None:
+            day = covering_date.isoformat()
+            conditions.extend(
+                (
+                    f"({_REQUEST_END_BOUND}) >= ?",
+                    f"(NOT ({_STANDARD_REQUEST_DATES}) OR request_start <= ?)",
+                )
+            )
+            parameters.extend((day, day))
+        if trade_dates is not None:
+            conditions.append(
+                f"""(NOT ({_STANDARD_REQUEST_DATES}) OR (
+                    request_start <= ? AND EXISTS (
+                        SELECT 1 FROM json_each(?) AS dates
+                        WHERE request_start <= dates.value
+                          AND request_end >= dates.value
+                    )
+                ))"""  # noqa: S608 - SQL date predicate is a constant
+            )
+            parameters.extend(
+                (max(trade_dates, default=""), orjson.dumps(trade_dates).decode())
+            )
+            if trade_dates:
+                conditions.append(f"({_REQUEST_END_BOUND}) >= ?")
+                parameters.append(min(trade_dates))
+
+        query = f"""
             SELECT provider_snapshots.*, (
                 SELECT json_group_array(events.observed_at)
                 FROM provider_snapshot_observation_events AS events
                 WHERE events.snapshot_id = provider_snapshots.snapshot_id
             ) AS observed_times
             FROM provider_snapshots
-            WHERE (? IS NULL OR dataset_id = ?)
-              AND (? IS NULL OR dataset_id IN (SELECT value FROM json_each(?)))
-              AND (? IS NULL OR source = ?)
-              AND (? IS NULL OR (dataset_id, source) IN (
-                  SELECT value ->> 0, value ->> 1 FROM json_each(?)
-              ))
-              AND (
-                  ? IS NULL
-                  OR request_start NOT GLOB '????-??-??'
-                  OR request_end NOT GLOB '????-??-??'
-                  OR EXISTS (
-                      SELECT 1 FROM json_each(?) AS dates
-                      WHERE request_start <= dates.value AND request_end >= dates.value
-                  )
-              )
-              AND (
-                    ? IS NULL
-                    OR (
-                        canonical_namespace = ?
-                        AND canonical_dataset_id = ?
-                        AND canonical_partition_keys = ?
-                    )
-              )
-              AND (
-                  ? IS NULL
-                  OR request_start NOT GLOB '????-??-??'
-                  OR request_end NOT GLOB '????-??-??'
-                  OR (request_start <= ? AND request_end >= ?)
-              )
-            """
-        parameters = [
-            dataset_id,
-            dataset_id,
-            selected,
-            selected,
-            source,
-            source,
-            keys_json,
-            keys_json,
-            dates_json,
-            dates_json,
-            canonical_namespace,
-            canonical_namespace,
-            canonical_dataset_id,
-            canonical_partition_keys,
-            day,
-            day,
-            day,
-        ]
-        requested = (dataset_id,) if dataset_id is not None else dataset_ids
-        if day is not None and requested is not None:
-            # A provider snapshot binds its canonical dataset to dataset_id.
-            # Enumerate namespaces from the covering index so unknown and
-            # historical namespaces are eligible too.
-            query += """
-                AND (canonical_namespace, canonical_dataset_id) IN (
-                    SELECT canonical_namespace, value
-                    FROM (SELECT DISTINCT canonical_namespace FROM provider_snapshots)
-                    CROSS JOIN json_each(?)
-                )
-                """
-            parameters.append(orjson.dumps(requested).decode())
-        rows = self._client.fetchall(
-            query + " ORDER BY source, snapshot_id", parameters
-        )
+            WHERE {" AND ".join(conditions) or "1"}
+            ORDER BY source, snapshot_id
+            """  # noqa: S608 - fixed predicates, bound values
+        rows = self._client.fetchall(query, parameters)
         snapshots = tuple(_snapshot_from_row(row) for row in rows)
         if covering_date is None:
             return snapshots

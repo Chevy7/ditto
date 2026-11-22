@@ -982,7 +982,7 @@ class ProviderBackedDataFeed:
                     <= date.fromisoformat(as_of_date)
                 )
         else:
-            df = self._load_bars()
+            df = self._load_bars().with_columns(pl.col("^close$").name.prefix("raw_"))
         if (
             self._requirements is not None
             and df.is_empty()

@@ -58,7 +58,7 @@ FACTOR_GROUP_LABELS: Mapping[str, str] = {
     "alternative": "另类",
 }
 
-BUILTIN_FACTOR_VERSIONS: Mapping[str, int] = {"value_pe": 2}
+BUILTIN_FACTOR_VERSIONS: Mapping[str, int] = {"value_pe": 3}
 
 ALL_FACTOR_SPECS: dict[str, FactorSpec] = {
     **PRIMITIVES,

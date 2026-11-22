@@ -19,6 +19,7 @@ from ditto_strategy.storage.sqlite.services.backtest_artifact_reader import (
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
+from polars.exceptions import PolarsError
 
 from ditto_application.artifact_evidence import (
     ArtifactFileLayout,
@@ -113,6 +114,7 @@ def to_run_summary(record: StrategyRunRecord) -> RunSummary:
 
 
 _REPORT_FILENAME = "backtest_report.json"
+_NAV_FILENAME = "nav.parquet"
 # Audit-confirmed records in docs/evidence/734-local-handoff/local-077-evidence.md.
 # Match the original strategy version and window as well as the run ID.
 _LEGACY_FREQUENCY_MISMATCHES = {
@@ -288,10 +290,14 @@ class BacktestQueryFacade:
             if record.status == "completed"
             else None
         )
-        return self._summarize(record, report)
+        return self._summarize(record, report, check_nav=True)
 
     def _summarize(
-        self, record: StrategyRunRecord, report: StrategyArtifactRecord | None
+        self,
+        record: StrategyRunRecord,
+        report: StrategyArtifactRecord | None,
+        *,
+        check_nav: bool = False,
     ) -> RunSummary:
         summary = to_run_summary(record)
         if record.status != "completed":
@@ -314,6 +320,16 @@ class BacktestQueryFacade:
             and report.metadata.get("total_trades") == 0
         ):
             state = "no_trades"
+        if (
+            check_nav
+            and state != "missing"
+            and report is not None
+            and "report_files" in report.metadata
+        ):
+            try:
+                self._read_nav(report)
+            except AppQueryError:
+                state = "missing"
         return replace(
             summary, report_state=state, frequency_issue=_legacy_frequency_issue(record)
         )
@@ -583,9 +599,8 @@ class BacktestQueryFacade:
     def _derive_yearly(
         self, record: StrategyArtifactRecord, report: Mapping[str, Any]
     ) -> list[dict[str, Any]]:
-        nav = backtest_report_source(record, "nav.parquet")
-        nav_frame = self._artifact_reader.read_parquet(nav) if nav is not None else None
-        if nav_frame is None or nav_frame.is_empty():
+        nav_rows = self._read_nav(record, report)
+        if not nav_rows:
             return []
         fee_statement = report.get("fee_statement")
         # 报告 JSON 是本系统写出的产物，但畸形产物按 fail-loud 读路径处理：
@@ -600,7 +615,7 @@ class BacktestQueryFacade:
         )
         initial_cash = report.get("initial_cash")
         return derive_yearly_performance(
-            nav_frame.to_dicts(),
+            nav_rows,
             fills,
             initial_cash=initial_cash
             if isinstance(initial_cash, int | float)
@@ -669,16 +684,63 @@ class BacktestQueryFacade:
 
     def get_nav_series(self, run_id: str) -> list[dict[str, object]]:
         """获取回测 NAV 序列 (从 nav.parquet)."""
-        record = resolve_artifact(
-            find_artifact(self._artifact_service, run_id, ArtifactKind.BACKTEST_REPORT),
-            self._evidence_layout,
-        )
-        if record is None:
-            return []
+        record = self._nav_report(run_id)
+        return self._read_nav(record) if record is not None else []
 
-        source = backtest_report_source(record, "nav.parquet")
-        df = self._artifact_reader.read_parquet(source) if source is not None else None
-        return df.to_dicts() if df is not None else []
+    def _nav_report(self, run_id: str) -> StrategyArtifactRecord | None:
+        indexed = find_artifact(
+            self._artifact_service, run_id, ArtifactKind.BACKTEST_REPORT
+        )
+        record = resolve_artifact(indexed, self._evidence_layout)
+        if (
+            record is None
+            and indexed is not None
+            and "report_files" in indexed.metadata
+        ):
+            raise AppQueryError("stored backtest NAV location is invalid")
+        return record
+
+    def _read_nav(
+        self,
+        record: StrategyArtifactRecord,
+        report: Mapping[str, object] | None = None,
+    ) -> list[dict[str, object]]:
+        source = backtest_report_source(record, _NAV_FILENAME)
+        indexed = "report_files" in record.metadata
+        if source is None and indexed:
+            files = record.metadata["report_files"]
+            if isinstance(files, dict) and _NAV_FILENAME not in files:
+                report = report if report is not None else self._read_report(record)
+                if (
+                    report is not None
+                    and "nav_series" in report
+                    and report["nav_series"] in (None, [])
+                ):
+                    return []
+            raise AppQueryError("stored backtest NAV is missing or has changed")
+        if source is None:
+            return []
+        try:
+            frame = self._artifact_reader.read_parquet(source)
+        except (OSError, PolarsError) as exc:
+            raise AppQueryError("stored backtest NAV cannot be read") from exc
+        if frame is None:
+            if indexed:
+                raise AppQueryError("stored backtest NAV is missing")
+            return []
+        rows = frame.to_dicts()
+        if indexed and (
+            not {"trade_date", "nav"} <= set(frame.columns)
+            or any(
+                not isinstance(row["trade_date"], str)
+                or isinstance(value := row["nav"], bool)
+                or not isinstance(value, int | float)
+                or not math.isfinite(value)
+                for row in rows
+            )
+        ):
+            raise AppQueryError("stored backtest NAV is invalid")
+        return rows
 
     # ------------------------------------------------------------------
     # 基准数据
@@ -686,8 +748,8 @@ class BacktestQueryFacade:
 
     def get_benchmark_return(self, run_id: str) -> float | None:
         """Return captured period return; retain legacy alpha-based fallback."""
-        captured = _captured_benchmark_levels(self.get_nav_series(run_id))
-        if captured is not None:
+        captured, indexed = self._read_saved_benchmark(run_id)
+        if indexed or captured is not None:
             return (captured[-1][1] / captured[0][1] - 1) * 100 if captured else None
         report = self.get_report(run_id)
         if report is None:
@@ -714,9 +776,13 @@ class BacktestQueryFacade:
         旧报告没有冻结列时保持既有 config_json/market 查询兼容。
         未配置返回 None，已配置但缺行情返回空列表。
         """
-        captured = _captured_benchmark_levels(self.get_nav_series(run_id))
-        if captured is not None:
-            return [(day, value / captured[0][1]) for day, value in captured]
+        captured, indexed = self._read_saved_benchmark(run_id)
+        if indexed or captured is not None:
+            return (
+                [(day, value / captured[0][1]) for day, value in captured]
+                if captured is not None
+                else None
+            )
         run = self._run_model.get_run(run_id)
         if self._market is None or run is None:
             return None
@@ -738,6 +804,23 @@ class BacktestQueryFacade:
         dates = closes["trade_date"].to_list()
         navs = (closes["close"] / base).to_list()
         return [(str(date), float(nav)) for date, nav in zip(dates, navs, strict=True)]
+
+    def _read_saved_benchmark(
+        self, run_id: str
+    ) -> tuple[list[tuple[str, float]] | None, bool]:
+        record = self._nav_report(run_id)
+        if record is None:
+            return None, False
+        rows = self._read_nav(record)
+        captured = _captured_benchmark_levels(rows)
+        indexed = "report_files" in record.metadata
+        if captured is None and indexed:
+            run = self._run_model.get_run(run_id)
+            if run is not None and _benchmark_request(run) is not None:
+                if rows:
+                    raise AppQueryError("stored backtest benchmark is missing")
+                return [], True
+        return captured, indexed
 
 
 def _captured_benchmark_levels(

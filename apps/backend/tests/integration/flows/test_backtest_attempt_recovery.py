@@ -12,7 +12,8 @@ from contextvars import copy_context
 from dataclasses import asdict, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Barrier
+from threading import Barrier, Event
+from time import monotonic, sleep
 from uuid import UUID
 
 import pytest
@@ -21,7 +22,6 @@ from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.backtest_audit import REPORT_WRITE_FAILURE
 from ditto_application.processes.execution.backtest_process import BacktestService
 from ditto_application.queries.backtest import BacktestQueryFacade
-from ditto_apps.api.routes.backtest_run_routes import build_flow_params
 from ditto_apps.jobs.flows.backtest import BacktestFlowRequest, run_backtest_flow
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
@@ -210,7 +210,9 @@ def _assert_persisted_request_matches_first_claim(
     )
     with closing(make_app_container()) as container:
         prepared = container.get(BacktestRunHandler).handle(command)
-    saved = BacktestFlowRequest.from_mapping(build_flow_params(command, prepared))
+    saved = replace(
+        original, run_id=prepared.run_id, rebalance_freq=prepared.rebalance_freq
+    )
     for other in (
         replace(saved, start_date="2014-10-14"),
         replace(saved, initial_cash=240_000.0),
@@ -293,3 +295,161 @@ def _assert_relocated_report(
         saved = product.get_request(request.run_id)
         assert saved is not None
         assert saved["data_version_id"] == version
+
+
+def _submit_workbench_and_interrupt(version: str, receipt: Path, fault: str) -> None:
+    from ditto_apps.api.routes import backtest_run_routes
+    from ditto_apps.main import app
+    from fastapi.testclient import TestClient
+
+    reached = Event()
+    release = Event()
+    duplicate_finished = Event()
+    persist = BacktestService._persist_artifact
+    execute = backtest_run_routes.execute_workbench_backtest
+
+    def interrupt(self, *args, **kwargs):
+        if fault == "after_install":
+            persist(self, *args, **kwargs)
+        reached.set()
+        assert release.wait(35)
+        os._exit(73)
+
+    def observe_active_duplicate(run_id: str) -> None:
+        execute(run_id)
+        duplicate_finished.set()
+
+    with pytest.MonkeyPatch.context() as patch, TestClient(app) as client:
+        patch.setattr(BacktestService, "_persist_artifact", interrupt)
+        patch.setattr(
+            backtest_run_routes, "execute_workbench_backtest", observe_active_duplicate
+        )
+        body = {
+            "strategy_id": "seed_etf_industry_rotation",
+            "strategy_version": 1,
+            "start_date": "2014-10-13",
+            "end_date": "2014-11-07",
+            "initial_cash": 250_000.0,
+            "historical_reconstruction": True,
+            "data_version_id": version,
+        }
+        headers = {"Idempotency-Key": "http-recovery-original"}
+        response = client.post("/api/v1/backtests/runs", json=body, headers=headers)
+        assert response.status_code == 202, response.text
+        run_id = response.json()["data"]["run_id"]
+        assert reached.wait(35)
+        replay = client.post("/api/v1/backtests/runs", json=body, headers=headers)
+        assert replay.status_code == 202, replay.text
+        assert replay.json()["data"]["run_id"] == run_id
+        assert duplicate_finished.wait(20)
+        current = client.get(f"/api/v1/backtests/runs/{run_id}")
+        assert current.json()["data"]["status"] == "running"
+        if fault == "cancel":
+            cancel = client.post(f"/api/v1/backtests/runs/{run_id}/cancel")
+            assert cancel.status_code == 200, cancel.text
+        receipt.write_text(run_id, encoding="utf-8")
+        release.set()
+        Event().wait(5)  # A different thread exits the entire process.
+
+
+def _read_resumed_workbench(run_id: str, expected: str) -> None:
+    from ditto_apps.main import app
+    from fastapi.testclient import TestClient
+
+    with TestClient(app) as client:
+        deadline = monotonic() + 35
+        while True:
+            response = client.get(f"/api/v1/backtests/runs/{run_id}")
+            assert response.is_success, response.text
+            status = response.json()["data"]["status"]
+            if status not in ("running", "pending"):
+                break
+            assert monotonic() < deadline, response.text
+            sleep(0.025)
+        assert status == expected, response.text
+        report = client.get(f"/api/v1/backtests/runs/{run_id}/report")
+        assert report.status_code == (200 if status == "completed" else 404), (
+            report.text
+        )
+        if status == "completed":
+            nav = client.get(f"/api/v1/backtests/runs/{run_id}/nav?require_report=true")
+            assert nav.is_success, nav.text
+            assert nav.json()["data"]
+
+
+def _finish_workbench_process(worker, *, exitcode: int) -> None:
+    worker.join(timeout=65)
+    if worker.is_alive():
+        worker.kill()
+        worker.join()
+        pytest.fail("workbench worker did not reach the expected boundary")
+    assert worker.exitcode == exitcode
+
+
+def _workbench_attempt(run_id: str):
+    with create_strategy_bundle() as bundle:
+        assert bundle.backtest_attempts is not None
+        return bundle.backtest_attempts.latest_backtest_attempt(run_id)
+
+
+@pytest.mark.parametrize("fault", ["before_install", "after_install", "cancel"])
+def test_workbench_http_restart_takes_over_the_same_frozen_run(
+    monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    monkeypatch.setenv("DITTO_ENVIRONMENT", "testing")
+    monkeypatch.setenv("TUSHARE_TOKEN", "isolated-workbench-backtest")
+    monkeypatch.setenv("DITTO_GIT_SHA", "a" * 40)
+    monkeypatch.setenv("DITTO_RESEARCH_CODE_VERSION", "a" * 40)
+    with TemporaryDirectory(dir="/tmp", prefix="ditto-workbench-attempt-") as root:
+        monkeypatch.setenv("DITTO_ACCEPTANCE_DATA_ROOT", root)
+        monkeypatch.setenv("DITTO_STATE_ROOT", f"{root}/state")
+        monkeypatch.setenv("SQLITE_PATH", f"{root}/state/metadata/metadata.sqlite")
+        version_file = Path(root) / "version"
+        subprocess.run(  # noqa: S603 - fixed interpreter and fixture code.
+            [sys.executable, "-c", _PREPARE_INPUTS, str(version_file)],
+            timeout=60,
+            check=True,
+        )
+        version = version_file.read_text(encoding="utf-8")
+        context = multiprocessing.get_context("spawn")
+        receipt = Path(root) / "http-run-id"
+        worker = context.Process(
+            target=_submit_workbench_and_interrupt, args=(version, receipt, fault)
+        )
+        worker.start()
+        _finish_workbench_process(worker, exitcode=73)
+        run_id = receipt.read_text(encoding="utf-8")
+        first = _workbench_attempt(run_id)
+        assert first is not None
+        assert first.previous_state_id == ""
+        audit, lineage = _execution_facts(run_id)
+        assert audit
+        assert len(lineage) == 1
+
+        expected = "cancelled" if fault == "cancel" else "completed"
+        # Simulate multiple API workers each sweeping the same interrupted run.
+        workers = [
+            context.Process(target=_read_resumed_workbench, args=(run_id, expected))
+            for _ in range(2 if fault == "before_install" else 1)
+        ]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            _finish_workbench_process(worker, exitcode=0)
+        final = _workbench_attempt(run_id)
+        assert final is not None
+        if fault == "before_install":
+            assert final.previous_state_id == first.running_state_id
+            assert final.previous_state_type == "LOCK_RELEASED"
+        else:
+            # An installed report is registered as-is, and cancelled runs stay terminal.
+            assert final == first
+        assert _execution_facts(run_id) == (audit, lineage)
+        if expected == "completed":
+            original = BacktestFlowRequest(
+                run_id=run_id,
+                strategy_id="seed_etf_industry_rotation",
+                start_date="2014-10-13",
+                end_date="2014-11-07",
+            )
+            _assert_relocated_report(Path(root), original, version, monkeypatch)

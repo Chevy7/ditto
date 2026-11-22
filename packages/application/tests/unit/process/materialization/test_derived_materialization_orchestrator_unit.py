@@ -2999,8 +2999,11 @@ def test_saved_cross_section_qualification_survives_derived_wrappers(
 
 
 @pytest.mark.pit
+@pytest.mark.parametrize(
+    "old_version", ["time-v2-decision-membership", "time-v4-decision-membership"]
+)
 def test_close_rebuilds_legacy_section_before_applying_coverage(
-    sqlite_client, tmp_path, monkeypatch
+    sqlite_client, tmp_path, monkeypatch, old_version
 ):
     from ditto_application.processes.materialization import manifest_builder
     from ditto_application.queries.evaluation import FactorEvaluationFacade
@@ -3025,7 +3028,7 @@ def test_close_rebuilds_legacy_section_before_applying_coverage(
         old_runtime.setattr(
             manifest_builder,
             "DECISION_MEMBERSHIP_VERSION",
-            "time-v2-decision-membership",
+            old_version,
         )
         old = service.materialize(request)
     facade = FactorEvaluationFacade(artifact_reader=reader, canonical=canonical)
@@ -3128,3 +3131,102 @@ def test_close_does_not_qualify_only_ready_rows_of_a_section(sqlite_client, tmp_
         end="2026-01-05",
         as_of=cutoff.isoformat(),
     ).is_empty()
+
+
+@pytest.mark.pit
+def test_rolling_factor_rejects_entire_section_after_new_member_enters(
+    sqlite_client, tmp_path
+):
+    from ditto_application.processes.research_dataset_helpers import _pit_join
+    from ditto_application.queries.evaluation import (
+        EvaluationOptions,
+        FactorEvaluationFacade,
+    )
+    from ditto_features.services.derived.query_service import (
+        DerivedLatestQuery,
+        DerivedQueryService,
+        DerivedSourceScope,
+    )
+
+    days = [date(2026, 1, day) for day in (2, 5, 6, 7)]
+    prices = pl.DataFrame(
+        {
+            "instrument_id": [1] * 4 + [2] * 4 + [3] * 4,
+            "trade_date": days * 3,
+            "knowledge_date": days * 3,
+            "close": [10.0] * 4 + [20.0] * 4 + [999.0] * 4,
+        }
+    )
+    service, reader, canonical, catalog, _, request, _ = _canonical_materializer(
+        sqlite_client,
+        tmp_path,
+        "cs_rank(market.close)",
+        frame=prices,
+        membership=[
+            {"instrument_id": 1, "effective_from": "2026-01-02"},
+            {"instrument_id": 2, "effective_from": "2026-01-02"},
+            {
+                "instrument_id": 3,
+                "effective_from": "2026-01-05",
+                "known_at": "2026-01-04",
+            },
+        ],
+    )
+    service.materialize(request)
+    factor_id = "factor.rolled_fill"
+    _seed_spec(
+        catalog,
+        DerivedSpec(
+            id=factor_id,
+            version=1,
+            role=DerivedRole.FACTOR,
+            materialization_profile=MaterializationProfile.SERIES,
+            expression="ts_delay(coalesce(@factor.canonical, market.close), 1)",
+            universe_id="equities",
+        ),
+    )
+    run = service.materialize(replace(request, derived_id=factor_id))
+    first_section = reader.read_run_frame(factor_id, 1, run.run_id).filter(
+        pl.col("trade_date") == days[0]
+    )
+    assert first_section["instrument_id"].to_list() == [1, 2]
+    query = DerivedQueryService(catalog_service=catalog, artifact_reader=reader)
+    latest_request = DerivedLatestQuery(
+        derived_ids=(factor_id,),
+        instrument_ids=(3,),
+        as_of="2026-01-06T15:00:00+08:00",
+        source_scope=DerivedSourceScope.OFFLINE,
+    )
+    assert query.find_latest(latest_request).is_empty()
+
+    samples = pl.DataFrame(
+        {
+            "instrument_id": [3, 3],
+            "sample_row_id": [0, 1],
+            "trade_date": days[2:4],
+            "known_at": [datetime(2026, 1, day, 7, tzinfo=UTC) for day in (6, 7)],
+        }
+    )
+    samples = samples.with_columns(
+        pl.col("known_at").dt.convert_time_zone("Asia/Shanghai")
+    )
+    published = reader.read_publication(factor_id, 1)
+    research = _pit_join(
+        left_frame=samples, source_frame=published.frame, derived_id=factor_id
+    )
+    assert research[factor_id].to_list() == [None, 1.0]
+    assert query.find_latest(
+        replace(latest_request, as_of="2026-01-07T15:00:00+08:00")
+    )["value"].to_list() == [1.0]
+
+    facade = FactorEvaluationFacade(artifact_reader=reader, canonical=canonical)
+    with pytest.raises(AppQueryError, match="membership") as exc:
+        facade.evaluate_series(
+            factor_id,
+            1,
+            options=EvaluationOptions(
+                start="2026-01-06", end="2026-01-06", holding_period=1, n_quantiles=2
+            ),
+            saved_diagnostics=True,
+        )
+    assert exc.value.details["reason"] == "MEMBERSHIP_EVIDENCE_MISSING"

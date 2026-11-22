@@ -29,6 +29,13 @@ _EVIDENCE_FIELD: dict[PartitionLifecycleStatus, str] = {
 }
 
 
+_UNFINISHED = f"status != '{PartitionLifecycleStatus.COMPLETE.value}'"
+_REVISION_ROOT = (
+    "CASE WHEN instr({chunk}, ':revision:') = 0 THEN {chunk} "
+    "ELSE substr({chunk}, 1, instr({chunk}, ':revision:') - 1) END"
+)
+
+
 class SQLitePartitionLifecycleStore:
     """Durable R2 partition lifecycle and recovery checkpoint store."""
 
@@ -96,6 +103,21 @@ class SQLitePartitionLifecycleStore:
         self._client.execute(
             "CREATE INDEX IF NOT EXISTS idx_ingestion_partition_evidence "
             + "ON ingestion_partition_checkpoints(complete_evidence_id, status)"
+        )
+        self._client.execute(
+            f"""
+            CREATE INDEX IF NOT EXISTS idx_ingestion_partition_pending_scope
+            ON ingestion_partition_checkpoints(
+                dataset_id, source, request_end, request_start
+            )
+            WHERE {_UNFINISHED}
+            """
+        )
+        self._client.execute(
+            f"""
+            CREATE INDEX IF NOT EXISTS idx_ingestion_partition_event_revision_root
+            ON ingestion_partition_events({_REVISION_ROOT.format(chunk="chunk_id")})
+            """
         )
         self._client.commit()
 
@@ -231,50 +253,52 @@ class SQLitePartitionLifecycleStore:
         trade_dates: tuple[str, ...] | None = None,
     ) -> tuple[PartitionCheckpoint, ...]:
         """List active unfinished revisions; superseded attempts remain in the audit."""
-        keys_json = (
-            orjson.dumps(scoped_keys).decode() if scoped_keys is not None else None
-        )
-        dates_json = (
-            orjson.dumps(trade_dates).decode() if trade_dates is not None else None
-        )
-        # The current revision can be COMPLETE or outside today's requested window.
-        # Determine it before filtering status and request scope.
-        rows = self._client.fetchall(
-            """
-            WITH latest_events AS (
-                SELECT MAX(event_id) AS event_id
-                FROM ingestion_partition_events
-                GROUP BY CASE WHEN instr(chunk_id, ':revision:') = 0
-                    THEN chunk_id
-                    ELSE substr(chunk_id, 1, instr(chunk_id, ':revision:') - 1)
-                END
+        conditions = [_UNFINISHED]
+        parameters: list[str] = []
+        for condition, value in (
+            ("dataset_id = ?", dataset_id),
+            ("source = ?", source),
+            (
+                """(dataset_id, source) IN (
+                    SELECT value ->> 0, value ->> 1 FROM json_each(?)
+                )""",
+                orjson.dumps(scoped_keys).decode() if scoped_keys is not None else None,
+            ),
+        ):
+            if value is not None:
+                conditions.append(condition)
+                parameters.append(value)
+        if trade_dates is not None:
+            if not trade_dates:
+                return ()
+            conditions.append(
+                """request_end >= ? AND request_start <= ?
+                AND EXISTS (
+                    SELECT 1 FROM json_each(?) AS dates
+                    WHERE request_start <= dates.value AND request_end >= dates.value
+                )"""
             )
-            SELECT c.* FROM latest_events latest
-            JOIN ingestion_partition_events e ON e.event_id = latest.event_id
-            JOIN ingestion_partition_checkpoints c ON c.chunk_id = e.chunk_id
-            WHERE c.status != ?
-              AND (? IS NULL OR c.dataset_id = ?)
-              AND (? IS NULL OR c.source = ?)
-              AND (? IS NULL OR (c.dataset_id, c.source) IN (
-                  SELECT value ->> 0, value ->> 1 FROM json_each(?)
-              ))
-              AND (? IS NULL OR EXISTS (
-                  SELECT 1 FROM json_each(?) AS dates
-                  WHERE c.request_start <= dates.value AND c.request_end >= dates.value
-              ))
-            ORDER BY c.request_start, c.request_end, c.chunk_id
-            """,
-            [
-                PartitionLifecycleStatus.COMPLETE.value,
-                dataset_id,
-                dataset_id,
-                source,
-                source,
-                keys_json,
-                keys_json,
-                dates_json,
-                dates_json,
-            ],
+            parameters.extend(
+                (min(trade_dates), max(trade_dates), orjson.dumps(trade_dates).decode())
+            )
+
+        # Scope the candidate checkpoints, then resolve their latest event in
+        # the entire revision chain. A superseding event can belong to a COMPLETE
+        # or out-of-scope checkpoint and must still suppress an old candidate.
+        rows = self._client.fetchall(
+            f"""
+            SELECT candidate.*
+            FROM ingestion_partition_checkpoints AS candidate
+            WHERE {" AND ".join(conditions)}
+              AND candidate.chunk_id = (
+                  SELECT chunk_id FROM ingestion_partition_events
+                  WHERE ({_REVISION_ROOT.format(chunk="chunk_id")})
+                      = ({_REVISION_ROOT.format(chunk="candidate.chunk_id")})
+                  ORDER BY event_id DESC LIMIT 1
+              )
+            ORDER BY request_start, request_end, chunk_id
+            """,  # noqa: S608 - fixed predicates, bound values
+            parameters,
         )
         return tuple(checkpoint_from_row(row) for row in rows)
 

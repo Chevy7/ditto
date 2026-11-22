@@ -110,32 +110,34 @@ def join_frames(
     join_keys: list[str],
 ) -> pl.DataFrame:
     """Left-join multiple frames on *join_keys* and coalesce availability times."""
-    base = frames[0]
+    refused_days = [
+        frame.filter(pl.col(REFUSED_MEMBERSHIP_INPUT).fill_null(True)).select(
+            "trade_date"
+        )
+        for frame in frames
+        if REFUSED_MEMBERSHIP_INPUT in frame.columns
+    ]
+    base = frames[0].drop(REFUSED_MEMBERSHIP_INPUT, strict=False)
     availability_columns = ["availability_time__0"]
-    refused_columns = (
-        [REFUSED_MEMBERSHIP_INPUT] if REFUSED_MEMBERSHIP_INPUT in base.columns else []
-    )
     for index, frame in enumerate(frames[1:], start=1):
         renamed = {
             column: f"{column}__{index}"
             for column in frame.columns
             if column.startswith("availability_time__")
-            or column == REFUSED_MEMBERSHIP_INPUT
         }
-        next_frame = frame.rename(renamed)
+        next_frame = frame.drop(REFUSED_MEMBERSHIP_INPUT, strict=False).rename(renamed)
         availability_columns.extend(
             col for col in renamed.values() if col.startswith("availability_time__")
         )
-        if REFUSED_MEMBERSHIP_INPUT in renamed:
-            refused_columns.append(renamed[REFUSED_MEMBERSHIP_INPUT])
         base = base.join(next_frame, on=join_keys, how="left")
-    if refused_columns:
-        refused = base.select(
-            pl.any_horizontal(pl.col(refused_columns).fill_null(False)).alias(
-                REFUSED_MEMBERSHIP_INPUT
-            )
+    if refused_days:
+        # A missing member key must not turn refused upstream evidence into a
+        # harmless null that coalesce or a rolling window can replace.
+        base = base.with_columns(
+            pl.col("trade_date")
+            .is_in(pl.concat(refused_days)["trade_date"].implode())
+            .alias(REFUSED_MEMBERSHIP_INPUT)
         )
-        base = base.drop(refused_columns).hstack(refused)
     return base.with_columns(
         pl.max_horizontal(
             *(pl.col(column) for column in availability_columns),

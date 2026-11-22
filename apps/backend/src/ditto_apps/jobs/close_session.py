@@ -325,16 +325,18 @@ class CloseSessionEvidence:
     def read_cutoffs(self, day: date) -> list[CloseDeadlineReceipt]:
         """Return the initial outcome of each scheduled checkpoint."""
         directory = self.root / "deadlines" / day.isoformat()
-        cutoffs: list[CloseDeadlineReceipt] = []
-        for path in sorted(directory.glob("*.json")):
-            cutoff = self._read_evidence(path, CloseDeadlineReceipt)
-            if cutoff.publication.trade_date != day:
-                raise CloseEvidenceError(
-                    f"CLOSE_EVIDENCE_INVALID {path.relative_to(self.root)}: "
-                    + f"recorded date {cutoff.publication.trade_date}"
-                )
-            cutoffs.append(cutoff)
-        return cutoffs
+        return [
+            self._read_cutoff(day, path) for path in sorted(directory.glob("*.json"))
+        ]
+
+    def _read_cutoff(self, day: date, path: Path) -> CloseDeadlineReceipt:
+        cutoff = self._read_evidence(path, CloseDeadlineReceipt)
+        if cutoff.publication.trade_date != day:
+            raise CloseEvidenceError(
+                f"CLOSE_EVIDENCE_INVALID {path.relative_to(self.root)}: "
+                + f"recorded date {cutoff.publication.trade_date}"
+            )
+        return cutoff
 
     def record_cutoff(
         self,
@@ -344,12 +346,12 @@ class CloseSessionEvidence:
         missing: tuple[str, ...],
         *,
         first_verified_at: datetime | None = None,
-    ) -> None:
-        """Keep the first recorded observation of a scheduled checkpoint."""
+    ) -> CloseDeadlineReceipt:
+        """Keep and return the first observation of a scheduled checkpoint."""
         filename = f"{scheduled.date().isoformat()}-{scheduled:%H%M}.json"
         path = self.root / "deadlines" / report.trade_date.isoformat() / filename
         if path.exists():
-            return
+            return self._read_cutoff(report.trade_date, path)
         status = "open_at_check"
         if report.status == "skipped":
             status = "closed"
@@ -365,6 +367,9 @@ class CloseSessionEvidence:
                     report.published_at,
                     report.etf_published_at,
                     first_verified_at,
+                    report.factors_checked_at
+                    if report.factor_status == "complete"
+                    else None,
                     report.recovered_at
                     if report.invalidated_at and report.invalidated_at <= scheduled
                     else None,
@@ -398,6 +403,7 @@ class CloseSessionEvidence:
             ),
         )
         atomic_bytes_write(observation.model_dump_json().encode(), path)
+        return observation
 
 
 def close_publication_enabled() -> bool:
@@ -593,20 +599,21 @@ def _check_close_deadline(
                 checked_at=report.checked_at,
                 status="skipped" if report.status == "skipped" else "waiting",
             )
-        store.record_cutoff(
+        cutoff = store.record_cutoff(
             observed,
             scheduled,
             report.checked_at,
             report.missing,
             first_verified_at=_first_joint_verification(container, store, observed),
         )
-        if close_needs_followup(observed):
+        if cutoff.status in {"open_at_check", "published_after_deadline"}:
             _notify(
                 container,
                 store,
                 day,
                 "overdue",
-                report.missing or (observed.reason or "CANONICAL_PUBLICATION",),
+                cutoff.missing
+                or (cutoff.publication.reason or "CANONICAL_PUBLICATION",),
             )
         return observed
 

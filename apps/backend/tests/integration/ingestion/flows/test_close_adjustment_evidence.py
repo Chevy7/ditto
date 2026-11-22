@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import orjson
 import polars as pl
@@ -874,14 +874,30 @@ def _repair_verified_etf(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("timely", [True, False])
+@pytest.mark.parametrize(
+    ("commit_minutes", "proof_minutes"),
+    [(-1, -1), (-1, 1), (1, 1)],
+)
 def test_close_deadline_uses_first_qualifying_witness(
-    tmp_path, time_machine, close_publications, timely
+    tmp_path,
+    monkeypatch,
+    time_machine,
+    close_publications,
+    commit_minutes,
+    proof_minutes,
 ):
     canonical, stock, etf = close_publications
     deadline = _NOW + timedelta(minutes=35)
-    committed = deadline - timedelta(seconds=1)
-    checked = deadline + timedelta(seconds=1)
+    committed = deadline + timedelta(minutes=commit_minutes)
+    first_verified = deadline + timedelta(minutes=proof_minutes)
+    checked = deadline + timedelta(minutes=2)
+    verifier = Mock()
+    verifier.verify.side_effect = lambda **_: EodReadinessReport(
+        _DAY, "open", datetime.now(UTC), (), ()
+    )
+    monkeypatch.setattr(
+        close_session, "build_eod_readiness_verifier", lambda _: verifier
+    )
     store = CloseSessionEvidence(tmp_path)
     store.write(
         ClosePublicationReceipt(
@@ -896,20 +912,36 @@ def test_close_deadline_uses_first_qualifying_witness(
         )
     )
     proofs = canonical_recovery.CloseReleaseVerifications(canonical, store.root)
-    if timely:
-        time_machine.move_to(committed, tick=False)
-        proofs.record(stock, FULL_A_SHARE_HISTORY, _DAY)
-        proofs.record(etf, CLOSE_ETF_HISTORY, _DAY)
+    time_machine.move_to(first_verified, tick=False)
+    proofs.record(stock, FULL_A_SHARE_HISTORY, _DAY)
+    proofs.record(etf, CLOSE_ETF_HISTORY, _DAY)
     time_machine.move_to(checked, tick=False)
-    close_session.run_close_session(_DAY, scheduled_cutoff=deadline)
+    close_session.run_close_deadline(_DAY.isoformat(), morning=False)
     (checkpoint,) = store.read_cutoffs(_DAY)
+    assert checkpoint.scheduled_at == deadline
+    assert checkpoint.checked_at == checked
+    timely = proof_minutes < 0
     assert checkpoint.status == (
         "ready_by_deadline" if timely else "published_after_deadline"
     )
     latest = proofs.read(etf, CLOSE_ETF_HISTORY)
     assert latest.verified_at == checked
     earliest = proofs.read_first(etf, CLOSE_ETF_HISTORY)
-    assert earliest.verified_at == (committed if timely else checked)
+    assert earliest.verified_at == first_verified
+    assert checkpoint.publication.published_at == committed
+    if timely:
+        close_session._notify.assert_not_called()
+    else:
+        close_session._notify.assert_called_once_with(
+            close_session.make_app_container(),
+            ANY,
+            _DAY,
+            "overdue",
+            ("CANONICAL_PUBLICATION",),
+        )
+    time_machine.move_to(checked + timedelta(hours=1), tick=False)
+    close_session.run_close_deadline(_DAY.isoformat(), morning=False)
+    assert store.read_cutoffs(_DAY) == [checkpoint]
 
 
 def _exit_after_close_commit(root: Path) -> None:

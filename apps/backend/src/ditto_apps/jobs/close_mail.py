@@ -39,10 +39,10 @@ def notify_close_session(
 ) -> CloseMailReceipt:
     """Dispatch once per known result, preserving an ambiguous handoff."""
     previous = read_close_mail(root, day, event)
-    if previous is not None and previous.status in {
-        "pending_confirmation",
-        "smtp_accepted",
-    }:
+    if previous is not None and (
+        previous.status in {"pending_confirmation", "smtp_accepted"}
+        or (previous.status == "not_configured" and not settings.email_to)
+    ):
         return previous
     now = datetime.now(UTC)
     message_id = f"<close-{day.isoformat()}-{event}@ditto.local>"

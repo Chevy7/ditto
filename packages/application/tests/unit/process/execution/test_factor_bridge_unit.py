@@ -609,7 +609,16 @@ class TestComputeSignals:
         frame = pl.DataFrame(
             {
                 "instrument_id": list(range(1, 9)),
-                "close": [10.0, 10.0, 10.0, 10.0, 10.0, 0.0, -1.0, float("inf")],
+                "eps_valuation_close": [
+                    10.0,
+                    10.0,
+                    10.0,
+                    10.0,
+                    10.0,
+                    0.0,
+                    -1.0,
+                    float("inf"),
+                ],
                 "earnings_per_share": [-3.0, -1e-12, 0.0, 2e-12, None, 3.0, 3.0, 3.0],
             }
         )
@@ -689,7 +698,7 @@ class TestFactorIdResolution:
         bridge = FactorBridge()
         assert bridge._resolve_expression("quality_roe") == "roe"
         assert bridge._resolve_expression("value_pe") == (
-            "price_yield(fundamentals.earnings_per_share, market.close)"
+            "price_yield(fundamentals.earnings_per_share, eps_valuation_close)"
         )
 
     def test_momentum_factor_id_resolves_to_ts_expression(self) -> None:
@@ -716,7 +725,7 @@ class TestFactorIdResolution:
         assert "roe" in result.expressions[0].analysis.dependencies
         assert set(result.expressions[1].analysis.dependencies) == {
             "fundamentals.earnings_per_share",
-            "market.close",
+            "eps_valuation_close",
         }
         # momentum_1m → ts_pct_change(market.close, 20) → dependencies 含 market.close
         assert "market.close" in result.expressions[2].analysis.dependencies

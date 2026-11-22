@@ -2499,3 +2499,31 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
         proof.observed_at, bars, anchor_known=ruling.ex_date + timedelta(days=1)
     )
     assert late_anchor == {}
+
+
+def test_financial_snapshot_bounds_eps_basis_only_after_an_observed_share_event():
+    from ditto_portfolio.accounting.dividends import Distribution
+
+    provider, _, _ = _provider(stock=True)
+    ex_date = date(2014, 10, 16)
+    provider.cash_dividends = (
+        Distribution(
+            instrument_id=_IID,
+            record_date=date(2014, 10, 15),
+            ex_date=ex_date,
+            pay_date=None,
+            gross_per_share=0.0,
+            announcement_date=date(2014, 10, 14),
+            source_snapshot_id="stock-distribution",
+            listing_date=ex_date,
+            share_ratio=1.0,
+        ),
+    )
+    assert (
+        "eps_basis_until"
+        not in provider.financial_snapshot([_IID], date(2014, 10, 13)).columns
+    )
+    visible = provider.financial_snapshot([_IID], date(2014, 10, 14))
+    assert visible["eps"].item() == 1.0
+    assert visible["eps_basis_from"].item() is None
+    assert visible["eps_basis_until"].item() == ex_date

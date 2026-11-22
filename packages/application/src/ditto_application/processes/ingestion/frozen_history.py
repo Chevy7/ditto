@@ -4466,7 +4466,38 @@ class FrozenHistoryProvider:
             result = result.join(
                 visible, on="instrument_id", how="left", validate="1:1"
             )
-        return statement_factor_values(result).collect()
+        share_events = [
+            (int(event.instrument_id), event.ex_date)
+            for event in self.cash_dividends
+            if event.share_ratio > 0 and event.announcement_date <= asof
+        ]
+        factors = statement_factor_values(result)
+        if not share_events:
+            return factors.collect()
+        events = pl.DataFrame(
+            share_events,
+            schema={"instrument_id": pl.Int64, "share_change": pl.Date},
+            orient="row",
+        ).lazy()
+        bases = (
+            result.select("instrument_id", "income_report_date")
+            .join(events, on="instrument_id")
+            .with_columns(
+                (pl.col("share_change") <= pl.col("income_report_date")).alias("before")
+            )
+            .group_by("instrument_id")
+            .agg(
+                pl.col("share_change")
+                .filter(pl.col("before"))
+                .max()
+                .alias("eps_basis_from"),
+                pl.col("share_change")
+                .filter(~pl.col("before"))
+                .min()
+                .alias("eps_basis_until"),
+            )
+        )
+        return factors.join(bases, on="instrument_id", how="left").collect()
 
     def get_income_statement(
         self,

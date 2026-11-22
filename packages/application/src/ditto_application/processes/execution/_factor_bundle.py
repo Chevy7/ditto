@@ -290,6 +290,9 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
         "low",
         "close",
         "volume",
+        pl.col("raw_close").cast(pl.Float64)
+        if "raw_close" in history_df.columns
+        else pl.lit(None, dtype=pl.Float64).alias("raw_close"),
         pl.col("trade_date").cast(pl.String),
     ).sort("trade_date")
     # The expression engine shifts rolling inputs before the decision row.
@@ -299,10 +302,13 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
         market_data.group_by("instrument_id", maintain_order=True)
         .tail(1)
         .with_columns(
+            pl.col("trade_date").cast(pl.Date).alias("quote_trade_date"),
             pl.lit(ctx.time_context.trade_date).alias("trade_date"),
         )
     )
-    market_data = pl.concat([market_data, decision_rows]).sort("trade_date")
+    market_data = pl.concat([market_data, decision_rows], how="diagonal").sort(
+        "trade_date"
+    )
 
     market_data = _enrich_with_fundamentals(
         market_data,
@@ -324,13 +330,15 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
         trade_date=ctx.time_context.trade_date,
     )
 
-    if "earnings_per_share" not in market_data.columns and any(
-        "fundamentals.earnings_per_share" in expression.analysis.dependencies
+    required_valuation = {
+        dependency.removeprefix("fundamentals.")
         for expression in compiled.expressions
-    ):
-        market_data = market_data.with_columns(
-            pl.lit(None, dtype=pl.Float64).alias("earnings_per_share")
-        )
+        for dependency in expression.analysis.dependencies
+    } & {"earnings_per_share", "eps_valuation_close"}
+    market_data = market_data.with_columns(
+        pl.lit(None, dtype=pl.Float64).alias(column)
+        for column in sorted(required_valuation.difference(market_data.columns))
+    )
 
     incomplete = (
         data_feed.incomplete_history(
@@ -426,11 +434,20 @@ def _enrich_with_fundamentals(
     today_rows = today_rows.join(fundamental_df, on="instrument_id", how="left")
     if "eps" in today_rows.columns and "earnings_per_share" not in today_rows.columns:
         today_rows = today_rows.with_columns(pl.col("eps").alias("earnings_per_share"))
-    if "eps" in today_rows.columns and "close" in today_rows.columns:
+    if {"eps", "raw_close"}.issubset(today_rows.columns):
+        price = pl.col("raw_close")
+        eligible = price.is_finite() & (price > 0)
+        if "eps_basis_from" in today_rows.columns:
+            first, last = pl.col("eps_basis_from"), pl.col("eps_basis_until")
+            quote_date = pl.col("quote_trade_date")
+            eligible &= (first.is_null() | (first <= quote_date)) & (
+                last.is_null() | (quote_date < last)
+            )
         today_rows = today_rows.with_columns(
+            pl.when(eligible).then(price).alias("eps_valuation_close"),
+        ).with_columns(
             pl.when(pl.col("eps") != 0)
-            .then(pl.col("close") / pl.col("eps"))
-            .otherwise(None)
+            .then(pl.col("eps_valuation_close") / pl.col("eps"))
             .cast(pl.Float64)
             .alias("pe_ratio"),
         )

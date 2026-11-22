@@ -713,7 +713,7 @@ def test_stock_fundamental_projection_keeps_only_complete_pit_rows() -> None:
             "source_snapshot_id",
             "market_cap",
         )
-        .with_columns(pl.lit(10.0).alias("close"))
+        .with_columns(pl.lit(10.0).alias("eps_valuation_close"))
     )
     signals = FactorBridge().compute_signals(factor_input, compiled)
     assert signals["factor_0"].null_count() == 0
@@ -890,7 +890,7 @@ def test_factor_evidence_freezes_every_versioned_code_registration() -> None:
     assert {
         "momentum_1m@1",
         "quality_roe@1",
-        "value_pe@2",
+        "value_pe@3",
         "volatility_factor@1",
     }.issubset(evidence)
     assert all(item.artifact_kind == "factor" for item in evidence.values())

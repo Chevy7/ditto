@@ -1029,7 +1029,7 @@ def test_every_default_seed_builds_with_exact_registered_factor_bindings(
         == spec.signal_expressions
     )
     expected_versions = tuple(
-        2 if factor_id == "value_pe" else 1 for factor_id in spec.signal_expressions
+        3 if factor_id == "value_pe" else 1 for factor_id in spec.signal_expressions
     )
     assert (
         tuple(item.version for item in runtime.used_factor_bindings)

@@ -22,7 +22,6 @@ from ditto_application.commands.backtest import (
     BacktestRunHandler,
     CostConfig,
 )
-from ditto_application.processes.execution.strategy_types import RunLifecycleService
 from ditto_apps.api.routes.backtest_run_routes import trigger_backtest
 from ditto_apps.models.backtest import (
     BacktestRunTriggerResponse,
@@ -247,11 +246,6 @@ def mock_run_handler() -> MagicMock:
     return MagicMock(spec=BacktestRunHandler)
 
 
-@pytest.fixture
-def mock_run_service() -> MagicMock:
-    return MagicMock(spec=RunLifecycleService)
-
-
 @pytest.fixture(autouse=True)
 def _inline_backtest_route_thread_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
     async def run_inline(
@@ -264,20 +258,19 @@ def _inline_backtest_route_thread_bridge(monkeypatch: pytest.MonkeyPatch) -> Non
     )
     monkeypatch.setattr(
         "ditto_apps.api.routes.backtest_run_routes.submit_backtest_flow",
-        lambda *, flow_params, on_failure, claim_run=None: None,
+        lambda run_id: None,
     )
 
 
 async def _call_trigger(
     body: CreateBacktestRunRequest,
     handler: BacktestRunHandler,
-    run_service: RunLifecycleService,
 ) -> APIResponse[BacktestRunTriggerResponse]:
     route = cast(
         _TriggerRoute,
         getattr(trigger_backtest, "__dishka_orig_func__", trigger_backtest),
     )
-    return await route(body=body, handler=handler, run_service=run_service)
+    return await route(body=body, handler=handler)
 
 
 class TestTriggerBacktestCostConfigRoute:
@@ -287,7 +280,6 @@ class TestTriggerBacktestCostConfigRoute:
     async def test_trigger_without_cost_config_handler_receives_none(
         self,
         mock_run_handler: MagicMock,
-        mock_run_service: MagicMock,
     ) -> None:
         """无 cost_config 时 handler 收到 cost_config=None 的 command."""
         mock_run_handler.handle.return_value = MagicMock(
@@ -304,7 +296,6 @@ class TestTriggerBacktestCostConfigRoute:
                 end_date="2025-01-31",
             ),
             mock_run_handler,
-            mock_run_service,
         )
         assert response.data.run_id == "run-001"
 
@@ -319,7 +310,6 @@ class TestTriggerBacktestCostConfigRoute:
     async def test_trigger_with_experimental_data_opt_in_handler_receives_flag(
         self,
         mock_run_handler: MagicMock,
-        mock_run_service: MagicMock,
     ) -> None:
         """显式 maturity opt-in 透传到 backtest run command."""
         mock_run_handler.handle.return_value = MagicMock(
@@ -336,7 +326,6 @@ class TestTriggerBacktestCostConfigRoute:
                 allow_experimental_data=True,
             ),
             mock_run_handler,
-            mock_run_service,
         )
 
         assert response.data.run_id == "run-exp"
@@ -347,7 +336,6 @@ class TestTriggerBacktestCostConfigRoute:
     async def test_trigger_with_custom_cost_config_handler_receives_values(
         self,
         mock_run_handler: MagicMock,
-        mock_run_service: MagicMock,
     ) -> None:
         """自定义 cost_config 正确透传到 handler command."""
         mock_run_handler.handle.return_value = MagicMock(
@@ -376,7 +364,6 @@ class TestTriggerBacktestCostConfigRoute:
                 ),
             ),
             mock_run_handler,
-            mock_run_service,
         )
         assert response.data.run_id == "run-002"
 
@@ -394,7 +381,6 @@ class TestTriggerBacktestCostConfigRoute:
     async def test_trigger_with_default_cost_config_object_handler_receives_defaults(
         self,
         mock_run_handler: MagicMock,
-        mock_run_service: MagicMock,
     ) -> None:
         """显式传入默认 cost_config 对象，handler 收到 A 股标准费率."""
         mock_run_handler.handle.return_value = MagicMock(
@@ -411,7 +397,6 @@ class TestTriggerBacktestCostConfigRoute:
                 cost_config=CostConfigRequest(),
             ),
             mock_run_handler,
-            mock_run_service,
         )
         assert response.data.run_id == "run-003"
 
@@ -428,7 +413,6 @@ class TestTriggerBacktestCostConfigRoute:
     async def test_trigger_with_partial_cost_config(
         self,
         mock_run_handler: MagicMock,
-        mock_run_service: MagicMock,
     ) -> None:
         """部分覆盖 cost_config，其余字段保持默认."""
         mock_run_handler.handle.return_value = MagicMock(
@@ -445,7 +429,6 @@ class TestTriggerBacktestCostConfigRoute:
                 cost_config=CostConfigRequest(slippage_bps=5.0),
             ),
             mock_run_handler,
-            mock_run_service,
         )
         assert response.data.run_id == "run-004"
 
@@ -462,7 +445,6 @@ class TestTriggerBacktestCostConfigRoute:
     async def test_trigger_with_zero_cost_config(
         self,
         mock_run_handler: MagicMock,
-        mock_run_service: MagicMock,
     ) -> None:
         """零值 cost_config 合法，handler 收到零费率."""
         mock_run_handler.handle.return_value = MagicMock(
@@ -489,7 +471,6 @@ class TestTriggerBacktestCostConfigRoute:
                 ),
             ),
             mock_run_handler,
-            mock_run_service,
         )
         assert response.data.run_id == "run-005"
 

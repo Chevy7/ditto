@@ -27,8 +27,10 @@ from ditto_analysis.research.specs import (
 from ditto_features.errors import DerivedValidationError
 from ditto_features.materialization.time_evidence import (
     MEMBERSHIP_EXPIRES_AT,
+    REFUSED_MEMBERSHIP_INPUT,
     available_at,
     section_availability,
+    section_membership_refused,
 )
 from ditto_kernel.market import CalendarId, GrainId
 
@@ -233,6 +235,11 @@ def _pit_join(
     try:
         prepared_source = source_frame.select(
             *membership_evidence,
+            *(
+                [REFUSED_MEMBERSHIP_INPUT]
+                if REFUSED_MEMBERSHIP_INPUT in source_frame.columns
+                else []
+            ),
             pl.col("instrument_id").cast(pl.Int64),
             _date_column(pl.col("trade_date")).alias("source_trade_date"),
             availability_instant.alias("source_availability_time"),
@@ -274,6 +281,7 @@ def _join_cross_sections(
         .agg(
             section_availability(pl.col(clock)).alias(clock),
             pl.col(MEMBERSHIP_EXPIRES_AT).min(),
+            section_membership_refused(source.columns).alias(REFUSED_MEMBERSHIP_INPUT),
         )
         .sort([clock, day])
         .unique(subset=clock, keep="last", maintain_order=True)
@@ -298,6 +306,7 @@ def _join_cross_sections(
                 pl.col("known_at").dt.convert_time_zone("UTC"),
                 cross_section=True,
             )
+            & ~pl.col(REFUSED_MEMBERSHIP_INPUT)
         )
         .then(pl.col(derived_id))
         .alias(derived_id)

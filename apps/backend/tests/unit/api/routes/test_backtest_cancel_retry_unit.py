@@ -27,7 +27,6 @@ from ditto_application.commands.backtest import (
     RetryRunHandler,
 )
 from ditto_application.exceptions import AppCommandError
-from ditto_application.processes.execution.strategy_types import RunLifecycleService
 from ditto_application.queries.backtest import (
     BacktestQueryFacade,
     ReplayEvidenceSummary,
@@ -86,13 +85,10 @@ def mock_query_facade() -> MagicMock:
     return MagicMock(spec=BacktestQueryFacade)
 
 
-@pytest.fixture
-def mock_run_service() -> MagicMock:
-    return MagicMock(spec=RunLifecycleService)
-
-
 @pytest.fixture(autouse=True)
 def _inline_backtest_route_thread_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DITTO_GIT_SHA", "test-sha")
+
     async def run_inline(
         func: Callable[..., object], /, *args: object, **kwargs: object
     ) -> object:
@@ -107,7 +103,7 @@ def _inline_backtest_route_thread_bridge(monkeypatch: pytest.MonkeyPatch) -> Non
     )
     monkeypatch.setattr(
         "ditto_apps.api.routes.backtest_run_routes.submit_backtest_flow",
-        lambda *, flow_params, on_failure, claim_run=None: None,
+        lambda run_id: None,
     )
 
 
@@ -123,14 +119,12 @@ async def _call_retry(
     run_id: str,
     facade: BacktestQueryFacade,
     handler: RetryRunHandler,
-    run_service: RunLifecycleService,
 ) -> APIResponse[RetryRunResponse]:
     route = cast(_RetryRoute, getattr(retry_run, "__dishka_orig_func__", retry_run))
     return await route(
         run_id=run_id,
         facade=facade,
         handler=handler,
-        run_service=run_service,
     )
 
 
@@ -138,14 +132,12 @@ async def _call_resume(
     run_id: str,
     facade: BacktestQueryFacade,
     handler: ResumeRunHandler,
-    run_service: RunLifecycleService,
 ) -> APIResponse[ResumeRunResponse]:
     route = cast(_ResumeRoute, getattr(resume_run, "__dishka_orig_func__", resume_run))
     return await route(
         run_id=run_id,
         facade=facade,
         handler=handler,
-        run_service=run_service,
     )
 
 
@@ -286,7 +278,6 @@ class TestRetryStatusGuard:
         self,
         mock_retry_handler: MagicMock,
         mock_query_facade: MagicMock,
-        mock_run_service: MagicMock,
     ) -> None:
         """status=failed → 202, handler 返回新 run_id."""
         mock_retry_handler.handle.return_value = "run002"
@@ -298,10 +289,9 @@ class TestRetryStatusGuard:
             "run001",
             mock_query_facade,
             mock_retry_handler,
-            mock_run_service,
         )
         mock_retry_handler.handle.assert_called_once_with(
-            RetryRunCommand(run_id="run001"),
+            RetryRunCommand(run_id="run001", workbench_code_version="test-sha"),
         )
         assert response.data.run_id == "run002"
         assert response.data.parent_run_id == "run001"
@@ -311,7 +301,6 @@ class TestRetryStatusGuard:
         self,
         mock_retry_handler: MagicMock,
         mock_query_facade: MagicMock,
-        mock_run_service: MagicMock,
     ) -> None:
         """status=cancelled → 202."""
         mock_retry_handler.handle.return_value = "run003"
@@ -323,48 +312,41 @@ class TestRetryStatusGuard:
             "run002",
             mock_query_facade,
             mock_retry_handler,
-            mock_run_service,
         )
         assert response.data.run_id == "run003"
 
-    async def test_retry_passes_parent_run_id_to_flow(
+    async def test_retry_dispatches_the_saved_child(
         self,
         mock_retry_handler: MagicMock,
         mock_query_facade: MagicMock,
-        mock_run_service: MagicMock,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """retry 路由应将 parent_run_id 传入 flow_params."""
-        submitted: dict[str, object] = {}
-
-        def capture_submit(*, flow_params, on_failure, claim_run=None) -> None:
-            submitted.update(flow_params)
+        """Dispatch the retry record returned by the command handler."""
+        submitted: list[str] = []
 
         monkeypatch.setattr(
             "ditto_apps.api.routes.backtest_run_routes.submit_backtest_flow",
-            capture_submit,
+            submitted.append,
         )
         mock_retry_handler.handle.return_value = "run002"
         mock_query_facade.get_run.return_value = RunSummary(
             run_id="run002",
             strategy_id="momentum-etf",
-            config_json='{"start_date":"2025-01-01","end_date":"2025-03-31"}',
+            status="pending",
         )
 
         await _call_retry(
             "run001",
             mock_query_facade,
             mock_retry_handler,
-            mock_run_service,
         )
 
-        assert submitted["parent_run_id"] == "run001"
+        assert submitted == ["run002"]
 
     async def test_retry_running_rejected(
         self,
         mock_retry_handler: MagicMock,
         mock_query_facade: MagicMock,
-        mock_run_service: MagicMock,
     ) -> None:
         """status=running → 409 Conflict."""
         mock_retry_handler.handle.side_effect = AppCommandError(
@@ -375,7 +357,6 @@ class TestRetryStatusGuard:
                 "run003",
                 mock_query_facade,
                 mock_retry_handler,
-                mock_run_service,
             )
         assert exc_info.value.status_code == 409
         assert "running" in exc_info.value.message
@@ -384,7 +365,6 @@ class TestRetryStatusGuard:
         self,
         mock_retry_handler: MagicMock,
         mock_query_facade: MagicMock,
-        mock_run_service: MagicMock,
     ) -> None:
         """status=completed → 409 Conflict."""
         mock_retry_handler.handle.side_effect = AppCommandError(
@@ -395,7 +375,6 @@ class TestRetryStatusGuard:
                 "run004",
                 mock_query_facade,
                 mock_retry_handler,
-                mock_run_service,
             )
         assert exc_info.value.status_code == 409
 
@@ -403,7 +382,6 @@ class TestRetryStatusGuard:
         self,
         mock_retry_handler: MagicMock,
         mock_query_facade: MagicMock,
-        mock_run_service: MagicMock,
     ) -> None:
         """status=pending → 409 Conflict."""
         mock_retry_handler.handle.side_effect = AppCommandError(
@@ -414,7 +392,6 @@ class TestRetryStatusGuard:
                 "run005",
                 mock_query_facade,
                 mock_retry_handler,
-                mock_run_service,
             )
         assert exc_info.value.status_code == 409
 
@@ -431,7 +408,6 @@ class TestRetryNotFound:
         self,
         mock_retry_handler: MagicMock,
         mock_query_facade: MagicMock,
-        mock_run_service: MagicMock,
     ) -> None:
         """重试不存在的 run → 404."""
         mock_retry_handler.handle.side_effect = AppCommandError(
@@ -442,7 +418,6 @@ class TestRetryNotFound:
                 "missing",
                 mock_query_facade,
                 mock_retry_handler,
-                mock_run_service,
             )
         assert exc_info.value.status_code == 404
         assert "not found" in exc_info.value.message.lower()
@@ -455,102 +430,40 @@ class TestResumeStatusGuard:
         self,
         mock_resume_handler: MagicMock,
         mock_query_facade: MagicMock,
-        mock_run_service: MagicMock,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """status=cancelled + checkpoint → 202，并提交 resume_from 后的 flow。"""
-        submitted: dict[str, object] = {}
-
-        def capture_submit(*, flow_params, on_failure, claim_run=None) -> None:
-            submitted.update(flow_params)
+        """Dispatch the checkpoint-backed child returned by the handler."""
+        submitted: list[str] = []
 
         monkeypatch.setattr(
             "ditto_apps.api.routes.backtest_run_routes.submit_backtest_flow",
-            capture_submit,
+            submitted.append,
         )
         mock_resume_handler.handle.return_value = "run-resume"
         mock_query_facade.get_run.return_value = RunSummary(
             run_id="run-resume",
             strategy_id="momentum-etf",
-            config_json=(
-                '{"start_date":"2025-02-03","end_date":"2025-03-31",'
-                '"initial_cash":1000000.0,"allow_experimental_data":true,'
-                '"resume_from_run_id":"run001",'
-                '"resume_checkpoint_trade_date":"2025-01-31",'
-                '"resume_checkpoint_completed_days":21,'
-                '"resume_checkpoint_total_days":60,'
-                '"resume_checkpoint_nav":1020000.0,'
-                '"resume_checkpoint_order_count":4,'
-                '"resume_checkpoint_fill_count":4,'
-                '"resume_account_state_hash":"sha256:account",'
-                '"resume_settlement_state_hash":"sha256:settlement",'
-                '"resume_runtime_state_hash":"sha256:runtime"}'
-            ),
+            status="pending",
         )
 
         response = await _call_resume(
             "run001",
             mock_query_facade,
             mock_resume_handler,
-            mock_run_service,
         )
 
         mock_resume_handler.handle.assert_called_once_with(
-            ResumeRunCommand(run_id="run001"),
+            ResumeRunCommand(run_id="run001", workbench_code_version="test-sha"),
         )
         assert response.data.run_id == "run-resume"
         assert response.data.parent_run_id == "run001"
         assert response.data.status == "pending"
-        assert submitted["run_id"] == "run-resume"
-        assert submitted["strategy_id"] == "momentum-etf"
-        assert submitted["start_date"] == "2025-02-03"
-        assert submitted["end_date"] == "2025-03-31"
-        assert submitted["allow_experimental_data"] is True
-        assert submitted["resume_from_run_id"] == "run001"
-        assert submitted["resume_checkpoint_trade_date"] == "2025-01-31"
-        assert submitted["resume_checkpoint_completed_days"] == 21
-        assert submitted["resume_checkpoint_nav"] == 1_020_000.0
-        assert submitted["resume_account_state_hash"] == "sha256:account"
-        assert submitted["resume_runtime_state_hash"] == "sha256:runtime"
-
-    async def test_resume_passes_parent_run_id_to_flow(
-        self,
-        mock_resume_handler: MagicMock,
-        mock_query_facade: MagicMock,
-        mock_run_service: MagicMock,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """resume 路由应将 parent_run_id 传入 flow_params."""
-        submitted: dict[str, object] = {}
-
-        def capture_submit(*, flow_params, on_failure, claim_run=None) -> None:
-            submitted.update(flow_params)
-
-        monkeypatch.setattr(
-            "ditto_apps.api.routes.backtest_run_routes.submit_backtest_flow",
-            capture_submit,
-        )
-        mock_resume_handler.handle.return_value = "run-resume"
-        mock_query_facade.get_run.return_value = RunSummary(
-            run_id="run-resume",
-            strategy_id="momentum-etf",
-            config_json='{"start_date":"2025-02-03","end_date":"2025-03-31"}',
-        )
-
-        await _call_resume(
-            "run001",
-            mock_query_facade,
-            mock_resume_handler,
-            mock_run_service,
-        )
-
-        assert submitted["parent_run_id"] == "run001"
+        assert submitted == ["run-resume"]
 
     async def test_resume_missing_checkpoint_rejected(
         self,
         mock_resume_handler: MagicMock,
         mock_query_facade: MagicMock,
-        mock_run_service: MagicMock,
     ) -> None:
         """没有可恢复 checkpoint → 409 Conflict。"""
         mock_resume_handler.handle.side_effect = AppCommandError(
@@ -562,7 +475,6 @@ class TestResumeStatusGuard:
                 "run001",
                 mock_query_facade,
                 mock_resume_handler,
-                mock_run_service,
             )
 
         assert exc_info.value.status_code == 409
@@ -572,7 +484,6 @@ class TestResumeStatusGuard:
         self,
         mock_resume_handler: MagicMock,
         mock_query_facade: MagicMock,
-        mock_run_service: MagicMock,
     ) -> None:
         """恢复不存在的 run → 404。"""
         mock_resume_handler.handle.side_effect = AppCommandError(
@@ -584,7 +495,6 @@ class TestResumeStatusGuard:
                 "missing",
                 mock_query_facade,
                 mock_resume_handler,
-                mock_run_service,
             )
 
         assert exc_info.value.status_code == 404

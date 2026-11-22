@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
+from unittest.mock import Mock
 
+import orjson
 import polars as pl
+import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
 from ditto_application.artifact_evidence import save_participation_file
@@ -16,6 +21,7 @@ from ditto_application.queries.backtest import (
     BacktestQueryFacade,
 )
 from ditto_application.queries.backtest_trade import BacktestTradeQueryFacade
+from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.run import RunReadModel
 from ditto_apps.api.routes.backtest_query_routes import router
 from ditto_apps.middleware import configure_exception_handlers
@@ -133,17 +139,26 @@ def _assert_completed_missing_report(
     assert updated.status_code == 404
 
 
-def test_saved_request_summary_and_verified_pages(tmp_path):
+@pytest.fixture
+def backtest_catalog(tmp_path):
     pool = SQLitePool(str(tmp_path / "runs.sqlite"))
-    writer = SQLiteStrategyRunWriter(pool)
-    writer.init_schema()
-    runs = StrategyRunLifecycleStore(SQLiteStrategyRunReader(pool), writer)
+    try:
+        writer = SQLiteStrategyRunWriter(pool)
+        writer.init_schema()
+        runs = StrategyRunLifecycleStore(SQLiteStrategyRunReader(pool), writer)
+        artifacts_writer = SQLiteStrategyArtifactWriter(pool)
+        artifacts_writer.init_schema()
+        artifacts = StrategyArtifactService(
+            SQLiteStrategyArtifactReader(pool), artifacts_writer
+        )
+        yield pool, runs, artifacts
+    finally:
+        pool.close()
+
+
+def test_saved_request_summary_and_verified_pages(tmp_path, backtest_catalog):
+    pool, runs, artifacts = backtest_catalog
     runs.create_run("bounded", "strategy", config_json='{"start_date":"2026-11-16"}')
-    artifacts_writer = SQLiteStrategyArtifactWriter(pool)
-    artifacts_writer.init_schema()
-    artifacts = StrategyArtifactService(
-        SQLiteStrategyArtifactReader(pool), artifacts_writer
-    )
     # Reverse the input order: pages must still be stable and complete.
     frame = pl.DataFrame({"instrument_id": range(203, 0, -1)}).with_columns(
         pl.col("instrument_id").cast(pl.String).alias("symbol"),
@@ -215,12 +230,72 @@ def test_saved_request_summary_and_verified_pages(tmp_path):
             },
         )
     )
+    with _readback_client(pool, runs, artifacts, canonical=canonical) as client:
+        _assert_completed_missing_report(client, runs)
+        _assert_corrupt_report_and_misindexed_participation_are_rejected(
+            client, runs, artifacts, tmp_path
+        )
+        summary_response = client.get("/api/v1/backtests/runs/bounded/request")
+        assert summary_response.status_code == 200, summary_response.text
+        saved = summary_response.json()["data"]
+        assert saved["participation_summary"]["rows"] == 203
+        assert len(summary_response.content) < 2500
+        _assert_source_evidence(saved)
+        identity = saved["participation_summary"]["identity"]
+        _assert_revocation_visible(client, canonical, version_id, artifacts, saved)
+        rows = []
+        for offset in (0, 100, 200):
+            response = client.get(
+                "/api/v1/backtests/runs/bounded/participation",
+                params={
+                    "identity": identity,
+                    "offset": offset,
+                    "limit": 100,
+                    "trade_date": "2026-11-16",
+                    "status": "eligible",
+                },
+            )
+            assert response.status_code == 200, response.text
+            page = response.json()["data"]
+            assert page["total"] == 203
+            rows.extend(page["items"])
+        assert [row["instrument_id"] for row in rows] == list(range(1, 204))
+        invalid = client.get(
+            "/api/v1/backtests/runs/bounded/participation",
+            params={
+                "identity": identity,
+                "limit": 501,
+            },
+        )
+        assert invalid.status_code == 422
+        swapped = client.get(
+            "/api/v1/backtests/runs/bounded/participation",
+            params={
+                "identity": "0" * 64,
+            },
+        )
+        assert swapped.status_code >= 400
+        _assert_request_readable_without_participation(
+            client, evidence, identity, version_id
+        )
+
+
+@contextmanager
+def _readback_client(
+    pool: SQLitePool,
+    runs: StrategyRunLifecycleStore,
+    artifacts: StrategyArtifactService,
+    *,
+    canonical: CanonicalDataService | None = None,
+    market: MarketQueryFacade | None = None,
+) -> Iterator[TestClient]:
     facade = BacktestQueryFacade(
         BacktestTradeQueryFacade(artifacts),
         RunReadModel(runs),
         ExecutionAuditService(pool),
         artifacts,
         BacktestArtifactReader(),
+        market=market,
         evidence=BacktestQueryEvidence(canonical=canonical),
     )
 
@@ -238,56 +313,9 @@ def test_saved_request_summary_and_verified_pages(tmp_path):
     setup_dishka(container, app)
     try:
         with TestClient(app, raise_server_exceptions=False) as client:
-            _assert_completed_missing_report(client, runs)
-            _assert_corrupt_report_and_misindexed_participation_are_rejected(
-                client, runs, artifacts, tmp_path
-            )
-            summary_response = client.get("/api/v1/backtests/runs/bounded/request")
-            assert summary_response.status_code == 200, summary_response.text
-            saved = summary_response.json()["data"]
-            assert saved["participation_summary"]["rows"] == 203
-            assert len(summary_response.content) < 2500
-            _assert_source_evidence(saved)
-            identity = saved["participation_summary"]["identity"]
-            _assert_revocation_visible(client, canonical, version_id, artifacts, saved)
-            rows = []
-            for offset in (0, 100, 200):
-                response = client.get(
-                    "/api/v1/backtests/runs/bounded/participation",
-                    params={
-                        "identity": identity,
-                        "offset": offset,
-                        "limit": 100,
-                        "trade_date": "2026-11-16",
-                        "status": "eligible",
-                    },
-                )
-                assert response.status_code == 200, response.text
-                page = response.json()["data"]
-                assert page["total"] == 203
-                rows.extend(page["items"])
-            assert [row["instrument_id"] for row in rows] == list(range(1, 204))
-            invalid = client.get(
-                "/api/v1/backtests/runs/bounded/participation",
-                params={
-                    "identity": identity,
-                    "limit": 501,
-                },
-            )
-            assert invalid.status_code == 422
-            swapped = client.get(
-                "/api/v1/backtests/runs/bounded/participation",
-                params={
-                    "identity": "0" * 64,
-                },
-            )
-            assert swapped.status_code >= 400
-            _assert_request_readable_without_participation(
-                client, evidence, identity, version_id
-            )
+            yield client
     finally:
         asyncio.run(container.close())
-        pool.close()
 
 
 def _assert_request_readable_without_participation(
@@ -404,3 +432,86 @@ def _assert_corrupt_report_and_misindexed_participation_are_rejected(
         client.get(f"{legacy_url}/nav", params={"require_report": "true"}).status_code
         == 404
     )
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    ["frozen", "empty", "legacy", "missing_nav_digest", "missing_benchmark"],
+)
+def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
+    pool, runs, artifacts = backtest_catalog
+    runs.create_run("saved", "strategy", config_json='{"benchmark_id":2000001}')
+    runs.mark_running("saved")
+    runs.mark_completed("saved")
+    directory = tmp_path / "saved"
+    directory.mkdir()
+    report = directory / "backtest_report.json"
+    report.write_bytes(
+        orjson.dumps(
+            {
+                "run_id": "saved",
+                "nav_series": None if evidence == "empty" else [100, 105],
+            }
+        )
+    )
+    nav = directory / "nav.parquet"
+    dates = ["2026-11-16", "2026-11-17"]
+    if evidence != "empty":
+        frame = pl.DataFrame({"trade_date": dates, "nav": [100.0, 105.0]})
+        if evidence not in {"legacy", "missing_benchmark"}:
+            frame = frame.with_columns(pl.Series("benchmark_nav", [100.0, 110.0]))
+        frame.write_parquet(nav)
+    digests = {
+        path.name: sha256(path.read_bytes()).hexdigest() for path in directory.iterdir()
+    }
+    if evidence == "missing_nav_digest":
+        del digests[nav.name]
+    artifacts.save_artifact(
+        StrategyArtifactRecord(
+            artifact_id="artifact-saved",
+            strategy_id="strategy",
+            run_id="saved",
+            artifact_type=ArtifactKind.BACKTEST_REPORT,
+            file_path=str(directory),
+            metadata={} if evidence == "legacy" else {"report_files": digests},
+        )
+    )
+    market = Mock(spec=MarketQueryFacade)
+    market.find_bars.return_value = pl.DataFrame(
+        {"trade_date": dates, "close": [100, 150]}
+    )
+    with _readback_client(pool, runs, artifacts, market=market) as client:
+        _assert_saved_report_readback(client, nav, evidence)
+
+
+def _assert_saved_report_readback(client: TestClient, nav: Path, evidence: str) -> None:
+    url = "/api/v1/backtests/runs/saved"
+    if evidence != "missing_nav_digest":
+        assert client.get(f"{url}/report").status_code == 200
+        nav_response = client.get(f"{url}/nav", params={"require_report": "true"})
+        assert nav_response.status_code == 200
+        if evidence == "empty":
+            assert nav_response.json()["data"] == []
+        benchmark = client.get(f"{url}/benchmark")
+        if evidence == "missing_benchmark":
+            assert benchmark.status_code == 400
+            assert "stored backtest benchmark" in benchmark.json()["detail"]
+            return
+        assert benchmark.status_code == 200
+        assert (
+            benchmark.json()["data"]["navs"]
+            == {
+                "frozen": [1.0, 1.1],
+                "legacy": [1.0, 1.5],
+                "empty": [],
+            }[evidence]
+        )
+        if evidence != "frozen":
+            return
+        nav.write_bytes(b"corrupt")
+
+    assert client.get(url).json()["data"]["report_state"] == "missing"
+    for suffix in ("/report", "/nav?require_report=true", "/benchmark"):
+        rejected = client.get(f"{url}{suffix}")
+        assert rejected.status_code == 400, rejected.text
+        assert "stored backtest NAV" in rejected.json()["detail"]

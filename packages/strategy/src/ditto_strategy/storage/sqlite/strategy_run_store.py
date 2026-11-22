@@ -421,6 +421,19 @@ class SQLiteStrategyRunWriter:
         """Create strategy_run table + indexes (idempotent)."""
         _init_schema(self._pool)
 
+    def unfinished_workbench_backtests(self) -> tuple[str, ...]:
+        """Find accepted workbench runs owned by the persistent local executor."""
+        rows = self._pool.get_connection().execute(
+            """SELECT run_id FROM strategy_run
+               WHERE mode = 'backtest' AND status IN ('pending', 'running')
+                 AND CASE WHEN json_valid(config_json)
+                          THEN json_type(config_json, '$.workbench_code_version')
+                               = 'text'
+                          ELSE 0 END
+               ORDER BY started_at, run_id"""
+        )
+        return tuple(row[0] for row in rows)
+
     def latest_backtest_attempt(self, run_id: str) -> BacktestJobAttempt | None:
         """Read the most recent durable job owner for this backtest."""
         row = (

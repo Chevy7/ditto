@@ -70,3 +70,74 @@ def test_incomplete_uses_latest_event_not_clock_or_revision_name(
         assert store.list_incomplete() == ()
     finally:
         pool.close()
+
+
+@pytest.mark.integration
+def test_scoped_incomplete_keeps_revision_precedence_across_dates(
+    tmp_path: Path,
+) -> None:
+    client, pool = _client(tmp_path / "runtime.sqlite")
+    store = SQLitePartitionLifecycleStore(client)
+    base = _planned()
+    revision = replace(
+        base,
+        chunk_id=base.chunk_id + ":revision:july",
+        request_start="2026-07-01",
+        request_end="2026-07-03",
+    )
+    legacy = replace(
+        base,
+        chunk_id="chunk:tushare:stock_daily:legacy",
+        request_start="20260601",
+        request_end="20260630",
+    )
+    try:
+        store.plan_partition(base)
+        store.plan_partition(legacy)
+        keys = (("stock_daily", "tushare"), ("stock_daily", "tushare"))
+        june = ("2026-06-30",)
+        july = ("2026-07-02",)
+        assert store.list_incomplete(scoped_keys=keys, trade_dates=june) == (base,)
+
+        # The latest revision is entirely outside the first requested window.
+        store.plan_partition(revision)
+        assert store.list_incomplete(scoped_keys=keys, trade_dates=june) == ()
+        assert store.list_incomplete(scoped_keys=keys, trade_dates=june + july) == (
+            revision,
+        )
+        assert (
+            store.list_incomplete(
+                scoped_keys=keys, trade_dates=("2026-06-30", "2026-07-04")
+            )
+            == ()
+        )
+        assert store.list_incomplete(scoped_keys=keys, trade_dates=("20260602",)) == (
+            legacy,
+        )
+
+        for stage, evidence in (
+            (PartitionLifecycleStatus.PAYLOAD_COMMITTED, "payload:july"),
+            (PartitionLifecycleStatus.COMPLETE, "snapshot:july"),
+        ):
+            store.advance_partition(
+                revision.chunk_id,
+                stage,
+                occurred_at=revision.updated_at,
+                evidence_id=evidence,
+            )
+        assert store.list_incomplete(scoped_keys=keys, trade_dates=june + july) == ()
+        # A later durable event reopens the same chain through the original chunk.
+        retry = store.advance_partition(
+            base.chunk_id,
+            PartitionLifecycleStatus.PAYLOAD_COMMITTED,
+            occurred_at=base.updated_at - timedelta(minutes=1),
+            evidence_id="payload:june",
+        )
+        assert store.list_incomplete(scoped_keys=keys, trade_dates=june + july) == (
+            retry,
+        )
+        assert len(store.list_events(revision.chunk_id)) == 3
+        (receipt,) = store.list_complete_for_snapshots(("snapshot:july",))
+        assert receipt.chunk_id == revision.chunk_id
+    finally:
+        pool.close()

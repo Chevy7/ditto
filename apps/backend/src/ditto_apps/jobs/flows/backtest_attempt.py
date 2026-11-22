@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from functools import partial
 from itertools import pairwise
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.backtest_attempt import (
@@ -17,6 +17,8 @@ from prefect.context import FlowRunContext
 from prefect.exceptions import ObjectNotFound
 
 from ditto_apps.registry.contexts.bundle import StrategyBundle
+
+_WORKBENCH_OWNER = "workbench"
 
 
 def claim_backtest_job(
@@ -52,6 +54,35 @@ def claim_backtest_job(
     )
 
 
+def claim_workbench_job(
+    bundle: StrategyBundle,
+    config: BacktestCatalogRequestConfig,
+    *,
+    request: bytes,
+    matches_saved_request: Callable[[str], bool],
+) -> bool:
+    """Record the owner while the caller holds the kernel-enforced workbench lock."""
+    runs, attempts = bundle.run_service, bundle.backtest_attempts
+    if runs is None or attempts is None:
+        raise AppProcessError("Workbench backtest has no durable claim store")
+    return claim_backtest_attempt(
+        runs,
+        attempts,
+        config,
+        request=request,
+        running_state=(_WORKBENCH_OWNER, str(uuid4())),
+        prior_end=_prior_workbench_end,
+        matches_saved_request=matches_saved_request,
+    )
+
+
+def _prior_workbench_end(
+    owner: str, state_id: str, _handled_report_error: bool
+) -> tuple[str, str] | None:
+    # Acquiring the same lock proves the recorded workbench attempt released it.
+    return (state_id, "LOCK_RELEASED") if owner == _WORKBENCH_OWNER else None
+
+
 def _prior_end_state(
     client: SyncPrefectClient,
     current_flow_id: UUID,
@@ -61,12 +92,12 @@ def _prior_end_state(
     handled_report_error: bool,
 ) -> tuple[str, str] | None:
     """Match the first state after the exact accepted Running state."""
-    original_flow_id = UUID(previous_flow_id)
-    same_flow = original_flow_id == current_flow_id
     try:
+        original_flow_id = UUID(previous_flow_id)
+        same_flow = original_flow_id == current_flow_id
         original = client.read_flow_run(original_flow_id)
         history = client.read_flow_run_states(original_flow_id)
-    except ObjectNotFound:
+    except (ObjectNotFound, ValueError):
         return None
     for index, (started, ended) in enumerate(pairwise(history)):
         if str(started.id) != previous_state_id or not started.is_running():

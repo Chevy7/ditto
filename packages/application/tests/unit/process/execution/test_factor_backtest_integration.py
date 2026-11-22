@@ -75,6 +75,7 @@ def _visible_history() -> pl.DataFrame:
             "high": [10.5, 20.5, 30.5],
             "low": [10.5, 20.5, 30.5],
             "close": [10.5, 20.5, 30.5],
+            "raw_close": [10.5, 20.5, 30.5],
             "volume": [1000.0, 2000.0, 3000.0],
         }
     )
@@ -606,7 +607,7 @@ def test_value_pe_ranks_visible_earnings_yield(
     compiled = bridge.compile_and_validate(("value_pe",), (1.0,))
     data_feed = MagicMock()
     data_feed.get_history.return_value = _visible_history().with_columns(
-        pl.lit(10.0).alias("close"),
+        pl.lit(10.0).alias("raw_close"),
     )
     data_feed.get_fundamental_snapshot.return_value = pl.DataFrame(
         {"instrument_id": [1, 2, 3], "eps": [1.0, -0.01, 2.0]},
@@ -630,7 +631,7 @@ def test_value_pe_ranks_visible_earnings_yield(
     ranked = bundle.signal_values.sort("signal_value", descending=True)
     assert ranked["instrument_id"].to_list() == [3, 1, 2]
     assert ranked["factor_0"].to_list() == pytest.approx([0.2, 0.1, -0.001])
-    assert compiled.expressions[0].version == 2
+    assert compiled.expressions[0].version == 3
 
 
 def test_value_pe_rejects_invalid_earnings_or_price_and_keeps_zero_earnings() -> None:
@@ -650,7 +651,7 @@ def test_value_pe_rejects_invalid_earnings_or_price_and_keeps_zero_earnings() ->
                     float("inf"),
                     None,
                 ],
-                "close": [
+                "eps_valuation_close": [
                     10.0,
                     0.0,
                     -10.0,
@@ -666,3 +667,49 @@ def test_value_pe_rejects_invalid_earnings_or_price_and_keeps_zero_earnings() ->
     )
     assert signals["factor_0"].to_list() == [0.0, *([None] * 7)]
     assert signals["signal_value"].to_list() == [1.0, *([None] * 7)]
+
+
+@pytest.mark.pit
+def test_earnings_yield_uses_raw_quote_when_adjustment_precedes_the_new_quote():
+    from ditto_data.services.market_adjustment import adjust_retained_bars
+    from ditto_data.services.market_types import AdjType
+
+    quote_day, action_day = date(2023, 12, 29), date(2024, 1, 1)
+    raw = _visible_history().with_columns(
+        pl.lit(quote_day).alias("trade_date"),
+        pl.lit(10.0).alias("close"),
+    )
+    adjustments = pl.DataFrame(
+        {
+            "instrument_id": [1, 1, 2, 3],
+            "trade_date": [quote_day, action_day, quote_day, quote_day],
+            "knowledge_date": [quote_day, action_day, quote_day, quote_day],
+            "adj_factor": [1.0, 2.0, 1.0, 1.0],
+        }
+    )
+    history = adjust_retained_bars(raw, adjustments, adj=AdjType.QFQ, asof=action_day)
+    assert history.sort("instrument_id")["close"].to_list() == [5.0, 10.0, 10.0]
+    feed = MagicMock()
+    feed.get_history.return_value = history
+    feed.get_fundamental_snapshot.return_value = pl.DataFrame(
+        {"instrument_id": [1, 2, 3], "eps": [1.0, 1.2, None]}
+    )
+    bridge = FactorBridge(require_registered_factor_ids=True)
+    bundle = build_factor_bundle(
+        ctx=_make_step_context("2024-01-02", _make_slice_with_bars()),
+        strategy_id="stock_value",
+        run_id="run-1",
+        bridge=bridge,
+        compiled=bridge.compile_and_validate(("value_pe",), (1.0,)),
+        data_feed=feed,
+        lookback_days=1,
+    )
+
+    assert bundle.signal_values is not None
+    assert bundle.signal_values.sort("instrument_id")["factor_0"].to_list() == [
+        0.1,
+        0.12,
+        None,
+    ]
+    today = bundle.market_data.filter(pl.col("trade_date") == "2024-01-02")
+    assert today.sort("instrument_id")["close"].to_list() == [5.0, 10.0, 10.0]
