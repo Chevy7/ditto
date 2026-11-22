@@ -24,6 +24,7 @@ from ditto_application.commands.backtest import (
 )
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.exceptions import AppError, AppProcessError
+from ditto_application.processes.execution.backtest_audit import REPORT_WRITE_FAILURE
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestServiceOptions,
@@ -221,9 +222,12 @@ def execute_workbench_backtest(run_id: str) -> None:
             except LockAcquisitionError:
                 return
             record = runs.get_run(run_id)
-            if record is None or record.status not in (
-                RunStatus.PENDING,
-                RunStatus.RUNNING,
+            if record is None or not (
+                record.status in (RunStatus.PENDING, RunStatus.RUNNING)
+                or (
+                    record.status == RunStatus.FAILED
+                    and record.error_message.startswith(REPORT_WRITE_FAILURE)
+                )
             ):
                 return
             raw: object = orjson.loads(record.config_json)
@@ -231,7 +235,9 @@ def execute_workbench_backtest(run_id: str) -> None:
                 return
             saved = cast(dict[str, object], raw)
             code_version = saved.get("workbench_code_version")
-            if code_version is None:
+            if code_version is None or (
+                code_version == "" and record.status != RunStatus.PENDING
+            ):
                 return
             if code_version != os.getenv("DITTO_GIT_SHA", ""):
                 raise AppProcessError(

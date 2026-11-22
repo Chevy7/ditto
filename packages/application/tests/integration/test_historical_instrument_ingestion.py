@@ -1645,3 +1645,30 @@ def test_governance_discovers_the_registered_market_at_the_cutoff(
         assert sources.master_snapshot_ids == ("pinned:stock_basic",)
         assert sources.status_snapshot_ids == ("pinned:stock_status",)
         assert sources.registry_member_ids == tuple(expected)
+
+    pool.add_constituents(
+        "csi_a_share",
+        [
+            {
+                "instrument_id": 3,
+                "effective_from": "2026-01-06",
+                "known_at": "2026-01-05T16:00:00+08:00",
+                "known_at_source": "provider:registry-observation",
+            }
+        ],
+    )
+    cutoff = datetime.fromisoformat("2026-01-06T16:00:00+08:00")
+    before_reentry = discover(
+        universe_id="csi_a_share",
+        asset_kind="stock",
+        as_of=date(2026, 1, 5),
+        knowledge_cutoff=cutoff,
+    )
+    after_reentry = discover(
+        universe_id="csi_a_share",
+        asset_kind="stock",
+        as_of=date(2026, 1, 6),
+        knowledge_cutoff=cutoff,
+    )
+    assert before_reentry.registry_member_ids == (4,)
+    assert after_reentry.registry_member_ids == (3, 4)

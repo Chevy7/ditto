@@ -4466,12 +4466,29 @@ class FrozenHistoryProvider:
             result = result.join(
                 visible, on="instrument_id", how="left", validate="1:1"
             )
+        scope = self._published_scope
+        distributions = (
+            scope.cash_dividends if scope is not None else self.cash_dividends
+        )
+        requested = set(instrument_ids)
         share_events = [
             (int(event.instrument_id), event.ex_date)
-            for event in self.cash_dividends
-            if event.share_ratio > 0 and event.announcement_date <= asof
+            for event in distributions
+            if event.instrument_id in requested
+            and event.share_ratio > 0
+            and event.announcement_date <= asof
         ]
         factors = statement_factor_values(result)
+        if scope is not None:
+            # A published ledger only attests to share changes from its own
+            # trading start. Earlier statement or quote bases remain unproved.
+            basis_floor = result.select(
+                "instrument_id",
+                pl.when(pl.col("income_report_date") >= scope.execution_start)
+                .then(pl.lit(scope.execution_start))
+                .alias("eps_basis_floor"),
+            )
+            factors = factors.join(basis_floor, on="instrument_id", how="left")
         if not share_events:
             return factors.collect()
         events = pl.DataFrame(

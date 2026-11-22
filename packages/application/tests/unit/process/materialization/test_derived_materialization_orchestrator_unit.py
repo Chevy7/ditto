@@ -3134,8 +3134,9 @@ def test_close_does_not_qualify_only_ready_rows_of_a_section(sqlite_client, tmp_
 
 
 @pytest.mark.pit
+@pytest.mark.parametrize("missing_origin", [False, True])
 def test_rolling_factor_rejects_entire_section_after_new_member_enters(
-    sqlite_client, tmp_path
+    sqlite_client, tmp_path, missing_origin
 ):
     from ditto_application.processes.research_dataset_helpers import _pit_join
     from ditto_application.queries.evaluation import (
@@ -3157,35 +3158,58 @@ def test_rolling_factor_rejects_entire_section_after_new_member_enters(
             "close": [10.0] * 4 + [20.0] * 4 + [999.0] * 4,
         }
     )
-    service, reader, canonical, catalog, _, request, _ = _canonical_materializer(
-        sqlite_client,
-        tmp_path,
-        "cs_rank(market.close)",
-        frame=prices,
+    from packages.application.tests.published_materialization_support import (
+        materialize_factor,
+    )
+
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    calendar = pl.DataFrame(
+        {"trade_date": pl.date_range(days[0], days[-1], eager=True)}
+    ).with_columns((pl.col("trade_date").dt.weekday() <= 5).alias("is_open"))
+    inputs = {"stock_daily": prices, "calendar": calendar}
+    upstream_expression = "cs_rank(market.close)"
+    if missing_origin:
+        inputs["adj_factor"] = (
+            prices.filter(pl.col("trade_date") != days[0])
+            .select("instrument_id", "trade_date", "knowledge_date")
+            .with_columns(pl.col("instrument_id").cast(pl.Float64).alias("adj_factor"))
+        )
+        upstream_expression = "cs_rank(market.adj_factor)"
+    identity = publish_market_inputs(
+        canonical,
+        inputs,
         membership=[
-            {"instrument_id": 1, "effective_from": "2026-01-02"},
-            {"instrument_id": 2, "effective_from": "2026-01-02"},
+            {"instrument_id": 1, "effective_from": str(days[0])},
+            {"instrument_id": 2, "effective_from": str(days[0])},
             {
                 "instrument_id": 3,
-                "effective_from": "2026-01-05",
+                "effective_from": str(days[1]),
                 "known_at": "2026-01-04",
             },
         ],
     )
-    service.materialize(request)
-    factor_id = "factor.rolled_fill"
-    _seed_spec(
-        catalog,
-        DerivedSpec(
-            id=factor_id,
-            version=1,
-            role=DerivedRole.FACTOR,
-            materialization_profile=MaterializationProfile.SERIES,
-            expression="ts_delay(coalesce(@factor.canonical, market.close), 1)",
-            universe_id="equities",
-        ),
+    materialize_factor(
+        sqlite_client,
+        tmp_path,
+        canonical,
+        identity,
+        factor_id="factor.canonical",
+        expression=upstream_expression,
+        start=str(days[0]),
+        end=str(days[-1]),
     )
-    run = service.materialize(replace(request, derived_id=factor_id))
+    factor_id = "factor.rolled_fill"
+    reader, run = materialize_factor(
+        sqlite_client,
+        tmp_path,
+        canonical,
+        identity,
+        factor_id=factor_id,
+        expression="ts_delay(coalesce(@factor.canonical, market.close), 1)",
+        start=str(days[0]),
+        end=str(days[-1]),
+    )
+    catalog = _catalog_service(sqlite_client, tmp_path)
     first_section = reader.read_run_frame(factor_id, 1, run.run_id).filter(
         pl.col("trade_date") == days[0]
     )

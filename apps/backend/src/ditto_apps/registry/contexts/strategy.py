@@ -5,7 +5,10 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
-from ditto_application.processes.execution.backtest_audit import BacktestReportRecovery
+from ditto_application.processes.execution.backtest_audit import (
+    REPORT_WRITE_FAILURE,
+    BacktestReportRecovery,
+)
 from ditto_application.processes.execution.manual_sizing import (
     AShareTradeDateResolver,
     ManualSizingContextBuilder,
@@ -100,7 +103,9 @@ class _SeedPublishAdapter:
 def unfinished_workbench_backtests() -> tuple[str, ...]:
     """Read recoverable workbench submissions through the lifecycle store."""
     with closing(make_app_container()) as container:
-        return container.get(StrategyRunWriterProtocol).unfinished_workbench_backtests()
+        return container.get(StrategyRunWriterProtocol).unfinished_workbench_backtests(
+            REPORT_WRITE_FAILURE
+        )
 
 
 @contextmanager

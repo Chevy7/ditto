@@ -437,9 +437,11 @@ def _enrich_with_fundamentals(
     if {"eps", "raw_close"}.issubset(today_rows.columns):
         price = pl.col("raw_close")
         eligible = price.is_finite() & (price > 0)
+        quote_date = pl.col("quote_trade_date")
+        if "eps_basis_floor" in today_rows.columns:
+            eligible &= pl.col("eps_basis_floor") <= quote_date
         if "eps_basis_from" in today_rows.columns:
             first, last = pl.col("eps_basis_from"), pl.col("eps_basis_until")
-            quote_date = pl.col("quote_trade_date")
             eligible &= (first.is_null() | (first <= quote_date)) & (
                 last.is_null() | (quote_date < last)
             )

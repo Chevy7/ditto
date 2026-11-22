@@ -22,7 +22,9 @@ __all__ = [
 class BacktestAttemptStore(Protocol):
     """Append-only execution ownership evidence for backtest jobs."""
 
-    def unfinished_workbench_backtests(self) -> tuple[str, ...]:
+    def unfinished_workbench_backtests(
+        self, report_error_prefix: str
+    ) -> tuple[str, ...]:
         """Read the IDs of workbench submissions that still need execution."""
         ...
 

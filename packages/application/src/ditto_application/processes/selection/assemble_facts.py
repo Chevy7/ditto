@@ -194,6 +194,7 @@ class UniverseSourcesDiscovery(Protocol):
         universe_id: str,
         asset_kind: Literal["stock", "etf"],
         knowledge_cutoff: datetime,
+        as_of: date | None = None,
     ) -> HistoricalUniverseSources: ...
 
 
@@ -658,6 +659,7 @@ class AssembleSelectionFacts:
                 universe_id=request.universe_id,
                 asset_kind=request.asset_kind,
                 knowledge_cutoff=knowledge,
+                as_of=request.as_of.astimezone(_SHANGHAI).date(),
             )
         except AppQueryError as error:
             raise AppProcessError(

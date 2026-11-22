@@ -698,7 +698,8 @@ class TestFactorIdResolution:
         bridge = FactorBridge()
         assert bridge._resolve_expression("quality_roe") == "roe"
         assert bridge._resolve_expression("value_pe") == (
-            "price_yield(fundamentals.earnings_per_share, eps_valuation_close)"
+            "price_yield(fundamentals.earnings_per_share, "
+            + "fundamentals.eps_valuation_close)"
         )
 
     def test_momentum_factor_id_resolves_to_ts_expression(self) -> None:
@@ -725,7 +726,7 @@ class TestFactorIdResolution:
         assert "roe" in result.expressions[0].analysis.dependencies
         assert set(result.expressions[1].analysis.dependencies) == {
             "fundamentals.earnings_per_share",
-            "eps_valuation_close",
+            "fundamentals.eps_valuation_close",
         }
         # momentum_1m → ts_pct_change(market.close, 20) → dependencies 含 market.close
         assert "market.close" in result.expressions[2].analysis.dependencies

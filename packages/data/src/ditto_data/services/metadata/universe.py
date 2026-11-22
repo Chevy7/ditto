@@ -75,8 +75,14 @@ class UniverseService:
         """
         return self._universe_reader.get_constituent_instrument_ids(universe_id, asof)
 
-    def get_members_at(self, universe_id: str, knowledge_cutoff: datetime) -> list[int]:
-        """Project the membership changes observable at an aware decision cutoff."""
+    def get_members_at(
+        self,
+        universe_id: str,
+        knowledge_cutoff: datetime,
+        *,
+        as_of: date | None = None,
+    ) -> list[int]:
+        """Select business-effective membership observed by an aware cutoff."""
         if knowledge_cutoff.utcoffset() is None:
             raise ValueError("membership decision cutoff must be timezone aware")
         universe = self._universe_reader.get_universe(universe_id)
@@ -92,7 +98,9 @@ class UniverseService:
         for row in self._universe_reader.get_constituent_history(universe_id):
             first = date.fromisoformat(row["effective_from"])
             # Future effective entries cannot affect this decision.
-            if membership_close(first) > knowledge_cutoff:
+            if (as_of is not None and first > as_of) or membership_close(
+                first
+            ) > knowledge_cutoff:
                 continue
             listed, delisted = (
                 lifecycle.get(row["instrument_id"], (None, None))
@@ -107,6 +115,7 @@ class UniverseService:
             )
             if entry <= knowledge_cutoff and (
                 end is None
+                or (as_of is not None and end > as_of)
                 or knowledge_cutoff < membership_close(end)
                 or knowledge_cutoff
                 < membership_transition(

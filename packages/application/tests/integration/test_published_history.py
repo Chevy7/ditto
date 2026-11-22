@@ -12,6 +12,7 @@ from ditto_application.processes.ingestion.frozen_history import (
 )
 from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import CanonicalDataService, PublicationInputs
+from ditto_portfolio.accounting.dividends import Distribution
 from packages.application.tests.unit.process.strategy import (
     test_frozen_history_chunking as history_support,
 )
@@ -33,6 +34,29 @@ def test_prepared_history_restarts_without_source_reader(
     expected = prepared.get_bars(query)
     execution_query = replace(query, with_execution_state=True)
     expected_execution = prepared.get_bars(execution_query)
+    member = next(iter(history_support._IDS.values()))
+    ex_date = date(2014, 10, 15)
+    prepared.cash_dividends = (
+        Distribution(
+            instrument_id=member,
+            record_date=date(2014, 10, 14),
+            ex_date=ex_date,
+            pay_date=None,
+            gross_per_share=0.0,
+            announcement_date=date(2014, 10, 13),
+            source_snapshot_id="bonus-shares",
+            share_ratio=1.0,
+            listing_date=ex_date,
+        ),
+    )
+    prepared._frames["income_statement"] = prepared._frame_view(
+        "income_statement"
+    ).with_columns(
+        pl.when(pl.col("instrument_id") == member)
+        .then(pl.lit(date(2014, 10, 13)))
+        .otherwise(pl.col("report_date"))
+        .alias("report_date")
+    )
     inputs = PublicationInputs(
         source_observations=tuple(str(row["snapshot_id"]) for row in prepared.sources),
         source_cutoff=prepared.frozen_at,
@@ -87,6 +111,14 @@ def test_prepared_history_restarts_without_source_reader(
     assert expected_financials is not None
     assert not actual_financials.is_empty()
     assert actual_financials.equals(expected_financials)
+    # The pinned facts qualify valuation before the ledger is initialized and
+    # after it narrows execution events to the requested backtest window.
+    snapshot = loaded.financial_snapshot((member,), date(2014, 10, 16))
+    assert snapshot["eps_basis_until"].item() == ex_date
+    assert snapshot["eps_basis_floor"].item() == date(2014, 10, 13)
+    loaded.freeze_cash_dividends(start="2014-10-16", end=query.end)
+    assert not loaded.cash_dividends
+    assert loaded.financial_snapshot((member,), date(2014, 10, 16)).equals(snapshot)
     assert loaded.data_version_id == version_id
     with pytest.raises(AppBuilderError, match="cannot replay raw data"):
         loaded._reader.list_snapshots(dataset_id="stock_daily", source="tushare")

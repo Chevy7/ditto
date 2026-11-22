@@ -27,8 +27,14 @@ ALPHAS: dict[str, FactorSpec] = {
     ),
     "value_pe": FactorSpec(
         id="value_pe",
-        expression="price_yield(fundamentals.earnings_per_share, eps_valuation_close)",
-        dependencies=("fundamentals.earnings_per_share", "eps_valuation_close"),
+        expression=(
+            "price_yield(fundamentals.earnings_per_share, "
+            + "fundamentals.eps_valuation_close)"
+        ),
+        dependencies=(
+            "fundamentals.earnings_per_share",
+            "fundamentals.eps_valuation_close",
+        ),
         description="Earnings yield in the reported EPS share basis",
     ),
     "value_pb": FactorSpec(

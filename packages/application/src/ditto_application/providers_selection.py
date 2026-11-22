@@ -260,12 +260,13 @@ def _index_universe_discovery(
         universe_id: str,
         asset_kind: Literal["stock", "etf"],
         knowledge_cutoff: datetime,
+        as_of: date | None = None,
     ) -> HistoricalUniverseSources:
         registry_member_ids: tuple[int, ...] | None = None
         if asset_kind == "stock":
             try:
                 members = metadata.universe.get_members_at(
-                    universe_id, knowledge_cutoff
+                    universe_id, knowledge_cutoff, as_of=as_of
                 )
             except ValueError as exc:
                 raise AppProcessError(

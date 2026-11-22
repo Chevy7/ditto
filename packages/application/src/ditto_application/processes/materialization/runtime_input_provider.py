@@ -267,7 +267,9 @@ class RuntimeDerivedInputProvider:
             try:
                 if uses_decision_membership(manifest):
                     cross_section = True
-                    frame = self._qualify_upstream_sections(frame, bound, scope)
+                    frame = self._qualify_upstream_sections(
+                        frame, bound, scope, end=end, years=years
+                    )
             except AppQueryError as exc:
                 raise AppProcessError(str(exc), details=exc.details) from exc
             frames.append(frame)
@@ -288,9 +290,22 @@ class RuntimeDerivedInputProvider:
         frame: pl.DataFrame,
         bound: BoundPublication,
         scope: PublishedHistoryScope,
+        *,
+        end: date,
+        years: set[str],
     ) -> pl.DataFrame:
-        """Carry failed section origins into dependent windows before evaluation."""
+        """Carry failed and missing origin sessions into dependent windows."""
         sessions = self._decision_sessions(bound, scope)
+        expected = sessions.select(
+            pl.col("decision_time")
+            .dt.convert_time_zone("Asia/Shanghai")
+            .dt.date()
+            .alias("trade_date")
+        ).filter(
+            (pl.col("trade_date") <= end)
+            & pl.col("trade_date").cast(pl.String).str.slice(0, 4).is_in(years)
+        )
+        frame = frame.join(expected, on="trade_date", how="full", coalesce=True)
         mapping = (
             frame.group_by("trade_date")
             .agg(section_availability(pl.col("availability_time")).alias("ready"))
