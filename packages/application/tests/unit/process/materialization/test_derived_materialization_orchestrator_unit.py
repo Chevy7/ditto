@@ -1842,6 +1842,7 @@ def _canonical_materializer(
     frame=None,
     adjustment=None,
     minimum_close_coverage=None,
+    source_cutoff=datetime(2027, 1, 1, tzinfo=UTC),
 ):
     """Real publication, compiler, SQLite catalog and immutable artifact writer."""
     spec = DerivedSpec(
@@ -1880,7 +1881,9 @@ def _canonical_materializer(
         datasets["adj_factor"] = frame.select(
             "instrument_id", "trade_date"
         ).with_columns(pl.Series("adj_factor", adjustment))
-    identity = publish_market_inputs(canonical, datasets, membership=membership)
+    identity = publish_market_inputs(
+        canonical, datasets, membership=membership, source_cutoff=source_cutoff
+    )
     reader = DerivedArtifactReader(
         catalog_service=catalog,
         artifact_root=tmp_path,
@@ -3085,3 +3088,43 @@ def test_latest_cross_section_does_not_backfill_missing_members(
         )
     )
     assert latest.select("instrument_id", "trade_date").rows() == [(1, days[1])]
+
+
+@pytest.mark.pit
+def test_close_does_not_qualify_only_ready_rows_of_a_section(sqlite_client, tmp_path):
+    days = [date(2026, 1, day) for day in (2, 5)]
+    cutoff = datetime(2026, 1, 5, 16, tzinfo=UTC)
+    prices = pl.DataFrame(
+        {
+            "instrument_id": [1, 1, 2, 2],
+            "trade_date": days * 2,
+            "knowledge_date": days * 2,
+            "close": [10.0, 12.0, 20.0, 22.0],
+            "published_at": [None, None, cutoff.isoformat(), None],
+        }
+    )
+    service, reader, _, _, _, request, _ = _canonical_materializer(
+        sqlite_client,
+        tmp_path,
+        "cs_rank(market.close) + ts_delay(market.close, 1)",
+        frame=prices,
+        minimum_close_coverage=0.5,
+        source_cutoff=cutoff,
+    )
+    service.materialize(replace(request, request_end="2026-01-05"))
+    assert request.source_snapshot_id is not None
+    (close,) = service.materialize_close_session(
+        trade_date="2026-01-05",
+        data_version_id=request.source_snapshot_id.removeprefix("canonical:"),
+        scope_key="equities",
+    )
+    assert close.eligible_count == 2
+    assert close.valid_value_count == 0
+    assert not close.qualified
+    assert reader.read_frame(
+        derived_id=request.derived_id,
+        version=1,
+        start="2026-01-05",
+        end="2026-01-05",
+        as_of=cutoff.isoformat(),
+    ).is_empty()

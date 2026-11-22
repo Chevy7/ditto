@@ -1,5 +1,6 @@
 """Use Prefect's exact states to prove the prior execution attempt ended."""
 
+from collections.abc import Callable
 from functools import partial
 from itertools import pairwise
 from uuid import UUID
@@ -24,6 +25,7 @@ def claim_backtest_job(
     config: BacktestCatalogRequestConfig,
     *,
     request: bytes,
+    matches_saved_request: Callable[[str], bool],
 ) -> bool:
     """Bind the accepted Running state to the application lifecycle."""
     runs, attempts = bundle.run_service, bundle.backtest_attempts
@@ -46,6 +48,7 @@ def claim_backtest_job(
         request=request,
         running_state=(str(flow.id), str(state.id)),
         prior_end=partial(_prior_end_state, client, flow.id, state.id),
+        matches_saved_request=matches_saved_request,
     )
 
 

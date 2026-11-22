@@ -29,6 +29,7 @@ from ditto_application.commands.backtest import (
     ResumeRunHandler,
     RetryRunCommand,
     RetryRunHandler,
+    restore_candidate_parameter_overrides,
 )
 from ditto_application.exceptions import AppError
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
@@ -162,11 +163,8 @@ def restore_flow_params_from_config(
     ):
         if key in config:
             params[key] = config[key]
-    if "candidate_parameters" in config:
-        params["parameter_overrides"] = tuple(
-            str(item["path"]) + "=" + _orjson.dumps(item["value"]).decode()
-            for item in config["candidate_parameters"]
-        )
+    if (overrides := restore_candidate_parameter_overrides(config)) is not None:
+        params["parameter_overrides"] = overrides
     if "cost_config" in config:
         params["cost_config"] = config["cost_config"]
     return params

@@ -16,10 +16,12 @@ from threading import Barrier
 from uuid import UUID
 
 import pytest
+from ditto_application.commands.backtest import BacktestRunCommand, BacktestRunHandler
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.backtest_audit import REPORT_WRITE_FAILURE
 from ditto_application.processes.execution.backtest_process import BacktestService
 from ditto_application.queries.backtest import BacktestQueryFacade
+from ditto_apps.api.routes.backtest_run_routes import build_flow_params
 from ditto_apps.jobs.flows.backtest import BacktestFlowRequest, run_backtest_flow
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
@@ -189,8 +191,45 @@ def test_prefect_takeover_requires_the_original_attempt_to_be_terminal(
 
             _assert_cancelled_refuses_takeover(client, request)
             _assert_handled_failure_retries_same_flow(request, monkeypatch)
+            _assert_persisted_request_matches_first_claim(request)
 
         _assert_relocated_report(Path(root), request, version, monkeypatch)
+
+
+def _assert_persisted_request_matches_first_claim(
+    original: BacktestFlowRequest,
+) -> None:
+    command = BacktestRunCommand(
+        strategy_id=original.strategy_id,
+        strategy_version=original.strategy_version,
+        start_date=original.start_date,
+        end_date=original.end_date,
+        initial_cash=original.initial_cash,
+        historical_reconstruction=original.historical_reconstruction,
+        data_version_id=original.data_version_id,
+    )
+    with closing(make_app_container()) as container:
+        prepared = container.get(BacktestRunHandler).handle(command)
+    saved = BacktestFlowRequest.from_mapping(build_flow_params(command, prepared))
+    for other in (
+        replace(saved, start_date="2014-10-14"),
+        replace(saved, initial_cash=240_000.0),
+        replace(saved, data_version_id="b" * 64),
+        replace(saved, participation_rate=0.15),
+    ):
+        state = _run_state(other)
+        assert state.is_failed()
+        assert "conflicts with saved run" in (state.message or "")
+    with create_strategy_bundle() as bundle:
+        assert bundle.run_service is not None
+        assert bundle.backtest_attempts is not None
+        record = bundle.run_service.get_run(saved.run_id)
+        assert record is not None
+        assert record.status == "pending"
+        assert bundle.backtest_attempts.latest_backtest_attempt(saved.run_id) is None
+
+    job = run_backtest_flow.with_options(retries=0)
+    assert job(saved)["status"] == "completed"
 
 
 def _assert_handled_failure_retries_same_flow(

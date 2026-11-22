@@ -21,6 +21,11 @@ def requires_membership_evidence(manifest: Mapping[str, object]) -> bool:
     raise ValueError("factor requires rebuilt membership and availability evidence")
 
 
+def section_availability(clock: pl.Expr) -> pl.Expr:
+    """A section's clock is known after all its observed rows are clocked."""
+    return pl.when(clock.null_count() == 0).then(clock.max())
+
+
 def available_at(
     availability: pl.Expr, cutoff: pl.Expr, *, cross_section: bool
 ) -> pl.Expr:

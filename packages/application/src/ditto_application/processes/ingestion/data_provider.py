@@ -32,7 +32,7 @@ from ditto_data.services.metadata_service import MetadataService
 from ditto_features.services import DerivedQueryService
 
 from ditto_application.catalog_freshness import dataset_namespace, observed_at
-from ditto_application.exceptions import AppBuilderError
+from ditto_application.exceptions import AppBuilderError, AppQueryError
 
 __all__ = [
     "ServiceBackedDataProvider",
@@ -830,9 +830,12 @@ class ServiceBackedDataProvider:
         """获取因子数据."""
         identity_date = asof
         if asof is not None and ("T" in asof or " " in asof):
-            instant = datetime.fromisoformat(asof)
+            try:
+                instant = datetime.fromisoformat(asof)
+            except ValueError as error:
+                raise AppQueryError("invalid factor cutoff") from error
             if instant.utcoffset() is None:
-                raise ValueError("factor cutoff must be timezone aware")
+                raise AppQueryError("factor cutoff must be timezone aware")
             identity_date = (
                 instant.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
             )

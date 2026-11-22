@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+from functools import partial
 from hashlib import sha256
 from typing import cast
 
@@ -18,9 +19,10 @@ from ditto_application.commands.backtest import (
     CostConfig,
     parse_candidate_parameters,
     requested_data_version,
+    restore_candidate_parameter_overrides,
 )
 from ditto_application.config import DEFAULT_INITIAL_CASH
-from ditto_application.exceptions import AppProcessError
+from ditto_application.exceptions import AppError, AppProcessError
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestServiceOptions,
@@ -250,6 +252,7 @@ def run_backtest_flow(
                 context,
                 config,
                 request=request_bytes,
+                matches_saved_request=partial(_matches_saved_request, flow_request),
             )
 
         try:
@@ -297,6 +300,39 @@ def run_backtest_flow(
                     error_message=str(exc),
                 )
             raise
+
+
+def _matches_saved_request(request: BacktestFlowRequest, config_json: str) -> bool:
+    """Compare executable parameters across saved workbench and job requests."""
+    try:
+        value: object = orjson.loads(config_json)
+        if not isinstance(value, dict):
+            return False
+        saved = cast(dict[str, object], value)
+        saved.update(
+            run_id=request.run_id,
+            strategy_id=request.strategy_id,
+            parent_run_id=request.parent_run_id,
+        )
+        saved.setdefault("strategy_version", request.strategy_version)
+        if (overrides := restore_candidate_parameter_overrides(saved)) is not None:
+            saved["parameter_overrides"] = overrides
+        return _claim_request_identity(saved) == _claim_request_identity(
+            asdict(request)
+        )
+    except (AppError, KeyError, TypeError, ValueError):
+        return False
+
+
+def _claim_request_identity(params: Mapping[str, object]) -> bytes:
+    request = BacktestFlowRequest.from_mapping(params)
+    fields = asdict(request)
+    fields["parameter_overrides"] = sorted(
+        parse_candidate_parameters(request.parameter_overrides),
+        key=lambda item: item.path,
+    )
+    fields["cost_config"] = _deserialize_cost_config(request.cost_config)
+    return orjson.dumps(fields, option=orjson.OPT_SORT_KEYS)
 
 
 def _normalize_flow_request(

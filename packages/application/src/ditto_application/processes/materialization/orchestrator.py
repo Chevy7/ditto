@@ -44,6 +44,7 @@ from ditto_features.materialization.time_evidence import (
     MEMBERSHIP_EXPIRES_AT,
     REFUSED_MEMBERSHIP_INPUT,
     available_at,
+    section_availability,
 )
 from ditto_features.models.derived import (
     DerivedCheckpointRecord,
@@ -427,13 +428,13 @@ def _qualify_close_target(
         else target
     )
     required = {"availability_time"}
+    clock = pl.col("availability_time")
     if cross_section:
         required.add(MEMBERSHIP_EXPIRES_AT)
+        clock = section_availability(clock)
     visible = (
         eligible.filter(
-            available_at(
-                pl.col("availability_time"), pl.lit(cutoff), cross_section=cross_section
-            )
+            available_at(clock, pl.lit(cutoff), cross_section=cross_section)
         )
         if required.issubset(eligible.columns)
         else eligible.clear()

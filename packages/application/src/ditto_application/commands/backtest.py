@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from typing import cast
@@ -72,6 +72,7 @@ __all__ = [
     "RetryRunCommand",
     "RetryRunHandler",
     "parse_candidate_parameters",
+    "restore_candidate_parameter_overrides",
 ]
 
 
@@ -472,6 +473,27 @@ def _parameter_payload(
     return [
         {"path": parameter.path, "value": parameter.value} for parameter in parameters
     ]
+
+
+def restore_candidate_parameter_overrides(
+    config: Mapping[str, object],
+) -> tuple[str, ...] | None:
+    """Encode the saved typed candidates for the existing flow request wire."""
+    if "candidate_parameters" not in config:
+        return None
+    values = config["candidate_parameters"]
+    if not isinstance(values, list):
+        raise AppCommandError("Invalid saved backtest candidate parameters")
+    overrides: list[str] = []
+    for item in cast(list[object], values):
+        if not isinstance(item, dict):
+            raise AppCommandError("Invalid saved backtest candidate parameter")
+        fields = cast(dict[str, object], item)
+        path = fields.get("path")
+        if not isinstance(path, str) or not path or "value" not in fields:
+            raise AppCommandError("Invalid saved backtest candidate parameter")
+        overrides.append(path + "=" + orjson.dumps(fields["value"]).decode())
+    return tuple(overrides)
 
 
 def _require_override_strings(value: object) -> tuple[str, ...]:

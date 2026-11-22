@@ -31,10 +31,11 @@ class BacktestAttemptStore(Protocol):
         run_id: str,
         *,
         expected_status: str,
+        expected_config_json: str,
         previous: BacktestJobAttempt | None,
         attempt: BacktestJobAttempt,
     ) -> bool:
-        """Compare the current status and owner, then append one attempt."""
+        """Compare the saved request, status and owner, then append one attempt."""
         ...
 
 

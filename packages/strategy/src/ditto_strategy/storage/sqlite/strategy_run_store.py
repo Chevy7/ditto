@@ -207,7 +207,7 @@ _CLAIM_BACKTEST_ATTEMPT_SQL = """
 UPDATE strategy_run
 SET status = 'running', completed_at = '', error_message = '',
     progress_pct = 0.0, current_step = '', completed_days = 0, total_days = 0
-WHERE run_id = ? AND mode = 'backtest' AND status = ?
+WHERE run_id = ? AND mode = 'backtest' AND status = ? AND config_json = ?
   AND status IN ('pending', 'running', 'failed')
 """
 
@@ -437,10 +437,11 @@ class SQLiteStrategyRunWriter:
         run_id: str,
         *,
         expected_status: str,
+        expected_config_json: str,
         previous: BacktestJobAttempt | None,
         attempt: BacktestJobAttempt,
     ) -> bool:
-        """CAS the run status and append its owner in one transaction."""
+        """CAS the saved request and run status, then append its owner."""
         conn = self._pool.get_connection()
         with conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -451,7 +452,8 @@ class SQLiteStrategyRunWriter:
             ):
                 return False
             cursor = conn.execute(
-                _CLAIM_BACKTEST_ATTEMPT_SQL, (run_id, expected_status)
+                _CLAIM_BACKTEST_ATTEMPT_SQL,
+                (run_id, expected_status, expected_config_json),
             )
             if not cursor.rowcount:
                 return False

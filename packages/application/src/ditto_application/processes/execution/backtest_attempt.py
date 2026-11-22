@@ -24,6 +24,7 @@ def claim_backtest_attempt(
     request: bytes,
     running_state: tuple[str, str],
     prior_end: Callable[[str, str, bool], tuple[str, str] | None],
+    matches_saved_request: Callable[[str], bool] | None = None,
 ) -> bool:
     """Claim a pending job or take over one proved to have stopped."""
     run_id = config.run_id
@@ -74,8 +75,16 @@ def claim_backtest_attempt(
         )
     elif run.status != RunStatus.PENDING:
         raise AppProcessError(f"Backtest job has no original claim for {run_id}")
+    elif run.config_json.encode() != request and (
+        matches_saved_request is None or not matches_saved_request(run.config_json)
+    ):
+        raise AppProcessError(f"Backtest job request conflicts with saved run {run_id}")
     if not attempts.claim_backtest_attempt(
-        run_id, expected_status=run.status, previous=previous, attempt=attempt
+        run_id,
+        expected_status=run.status,
+        expected_config_json=run.config_json,
+        previous=previous,
+        attempt=attempt,
     ):
         raise AppProcessError(f"Backtest job lost the claim for {run_id}")
     return previous is not None

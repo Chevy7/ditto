@@ -26,6 +26,7 @@ from ditto_features.materialization.provenance import SourceSnapshotProvenance
 from ditto_features.materialization.time_evidence import (
     available_at,
     requires_membership_evidence,
+    section_availability,
 )
 from ditto_features.models.derived import (
     DerivedCheckpointRecord,
@@ -603,7 +604,7 @@ def _filter_slice(
         cutoff = _knowledge_cutoff(as_of)
         clock = _pit_availability(schema).dt.convert_time_zone("UTC")
         if cross_section:
-            clock = clock.max().over(time_key)
+            clock = section_availability(clock).over(time_key)
         frame = frame.filter(
             (
                 pl.col(time_key)

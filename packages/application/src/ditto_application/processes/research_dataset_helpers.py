@@ -28,6 +28,7 @@ from ditto_features.errors import DerivedValidationError
 from ditto_features.materialization.time_evidence import (
     MEMBERSHIP_EXPIRES_AT,
     available_at,
+    section_availability,
 )
 from ditto_kernel.market import CalendarId, GrainId
 
@@ -213,18 +214,22 @@ def _pit_join(
 
     value_column = _source_value_column(source_frame)
     fallback_instant = _source_instant("trade_date", source_frame)
+    membership_evidence = (
+        [MEMBERSHIP_EXPIRES_AT] if MEMBERSHIP_EXPIRES_AT in source_frame.columns else []
+    )
     if "availability_time" in source_frame.columns:
         declared_instant = _source_instant("availability_time", source_frame)
         declared = pl.col("availability_time")
         # A declared-but-unparseable value must fail closed, not fall back.
         declared_usable = declared.is_null() | declared_instant.is_not_null()
-        availability_instant = pl.coalesce([declared_instant, fallback_instant])
+        availability_instant = (
+            declared_instant
+            if membership_evidence
+            else pl.coalesce([declared_instant, fallback_instant])
+        )
     else:
         availability_instant = fallback_instant
-        declared_usable = pl.lit(True)
-    membership_evidence = (
-        [MEMBERSHIP_EXPIRES_AT] if MEMBERSHIP_EXPIRES_AT in source_frame.columns else []
-    )
+        declared_usable = pl.lit(not membership_evidence)
     try:
         prepared_source = source_frame.select(
             *membership_evidence,
@@ -266,7 +271,10 @@ def _join_cross_sections(
     day, clock = "source_trade_date", "source_availability_time"
     sections = (
         source.group_by(day)
-        .agg(pl.col(clock).max(), pl.col(MEMBERSHIP_EXPIRES_AT).min())
+        .agg(
+            section_availability(pl.col(clock)).alias(clock),
+            pl.col(MEMBERSHIP_EXPIRES_AT).min(),
+        )
         .sort([clock, day])
         .unique(subset=clock, keep="last", maintain_order=True)
         .filter(pl.col(day) == pl.col(day).cum_max())
