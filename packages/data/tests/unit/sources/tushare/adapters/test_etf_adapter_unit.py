@@ -181,6 +181,40 @@ class TestFundDailyUniverseIntersection:
         with pytest.raises(SourceFetchError, match=r"159915[.]SZ"):
             ETFTushareAdapter(_client=client).fetch_etf_daily(trade_date="2024-03-29")
 
+    @pytest.mark.parametrize("exchange_quote", ["missing", "identical", "different"])
+    def test_reported_etf_with_off_exchange_code_requires_matching_exchange_quote(
+        self, mocker, exchange_quote: str
+    ) -> None:
+        alias = "159915.OF"
+        basic = _etf_basic_response()
+        # The provider evidence identifies both spellings as the same ETF.
+        alias_reference = basic.filter(pl.col("ts_code") == _ETF_2).with_columns(
+            pl.lit(alias).alias("ts_code")
+        )
+        daily = _fund_daily_response()
+        alias_quote = daily.filter(pl.col("ts_code") == _ETF_2).with_columns(
+            pl.lit(alias).alias("ts_code")
+        )
+        if exchange_quote == "missing":
+            daily = daily.filter(pl.col("ts_code") != _ETF_2)
+        elif exchange_quote == "different":
+            alias_quote = alias_quote.with_columns(pl.lit(2.03).alias("close"))
+        client = _client_mock(
+            mocker,
+            {
+                "etf_basic": pl.concat([basic, alias_reference]),
+                "fund_daily": pl.concat([daily, alias_quote]),
+            },
+        )
+        adapter = ETFTushareAdapter(_client=client)
+
+        if exchange_quote == "identical":
+            result = adapter.fetch_etf_daily(trade_date="2024-03-29")
+            assert result["source_ticker"].to_list() == [_ETF, _ETF_2]
+        else:
+            with pytest.raises(SourceFetchError, match=r"159915[.]OF"):
+                adapter.fetch_etf_daily(trade_date="2024-03-29")
+
     def test_universe_cached_across_fetches(self, mocker) -> None:
         def fund_daily(**kw):
             # #585 日期守卫：罐头响应的 trade_date 须与请求日一致。

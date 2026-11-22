@@ -73,6 +73,14 @@ def _non_etf_quotes(ticker: pl.Expr, trade_date: str) -> pl.Expr:
     return lof_or_closed_end | otc | _reit_codes(ticker, trade_date.replace("-", ""))
 
 
+def _exchange_listings(reference: pl.DataFrame) -> pl.DataFrame:
+    if reference.is_empty():
+        return reference
+    return reference.filter(
+        pl.col("list_date").is_not_null() & pl.col("exchange").is_in(["SSE", "SZSE"])
+    )
+
+
 class ETFTushareAdapter(BaseTushareAdapter):
     """
     ETF Tushare 适配器.
@@ -99,6 +107,7 @@ class ETFTushareAdapter(BaseTushareAdapter):
         # fund_daily 全市场拉取会混入 LOF 等非 ETF 品种（#1891），
         # 按 etf_basic 口径做 universe 交集（#513）。进程内缓存一份。
         self._etf_universe: frozenset[str] | None = None
+        self._etf_venue_aliases: dict[str, str | None] = {}
 
     def _load_etf_universe(self) -> frozenset[str]:
         """
@@ -108,7 +117,8 @@ class ETFTushareAdapter(BaseTushareAdapter):
         的全市场拉取整体过滤为空（fail-closed）。
         """
         if self._etf_universe is None:
-            basic = self.fetch_etf_basic()
+            reference = self._fetch_etf_basic()
+            basic = _exchange_listings(reference)
             if basic.is_empty():
                 raise SourceFetchError(
                     message=(
@@ -117,7 +127,30 @@ class ETFTushareAdapter(BaseTushareAdapter):
                     ),
                     source="tushare",
                 )
-            self._etf_universe = frozenset(basic["source_ticker"].to_list())
+            universe = frozenset(basic["source_ticker"].to_list())
+            identity = ["ticker", "name", "list_date", "tracking_index"]
+            aliases = (
+                reference.filter(
+                    pl.col("source_ticker").is_not_null()
+                    & ~pl.col("source_ticker").is_in(universe)
+                )
+                .join(
+                    basic.select(*identity, "source_ticker"),
+                    on=identity,
+                    how="left",
+                    suffix="_exchange",
+                )
+                .group_by("source_ticker")
+                .agg(pl.col("source_ticker_exchange").drop_nulls().unique())
+                .select(
+                    "source_ticker",
+                    pl.when(pl.col("source_ticker_exchange").list.len() == 1)
+                    .then(pl.col("source_ticker_exchange").list.first())
+                    .alias("exchange_ticker"),
+                )
+            )
+            self._etf_venue_aliases = dict(aliases.iter_rows())
+            self._etf_universe = universe
         return self._etf_universe
 
     def _require_etf_ticker(self, source_ticker: str, dataset: str) -> None:
@@ -128,7 +161,6 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 + f"universe; {dataset} only accepts ETF instruments (#513)"
             )
 
-    @traced("source.tushare.fetch_etf_basic")
     def fetch_etf_basic(self) -> pl.DataFrame:
         """
         获取 ETF 基本信息.
@@ -145,6 +177,10 @@ class ETFTushareAdapter(BaseTushareAdapter):
             SourceFetchError: If fetch fails.
 
         """
+        return _exchange_listings(self._fetch_etf_basic())
+
+    @traced("source.tushare.fetch_etf_basic")
+    def _fetch_etf_basic(self) -> pl.DataFrame:
         logger.info(
             "Fetching Tushare ETF basic info",
             event="tushare_etf_basic_fetch_start",
@@ -156,14 +192,8 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 fields="ts_code,csname,list_date,list_status,index_code,etf_type",
             )
 
-            transformed = TushareDataTransformer.transform(
+            return TushareDataTransformer.transform(
                 response, "etf_basic", ETF_BASIC_MAPPING
-            )
-            if transformed.is_empty():
-                return transformed
-            return transformed.filter(
-                pl.col("list_date").is_not_null()
-                & pl.col("exchange").is_in(["SSE", "SZSE"])
             )
 
     @traced("source.tushare.fetch_etf_daily")
@@ -277,8 +307,39 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 )
             return kept
 
-        excluded = ~is_etf & _non_etf_quotes(ticker, trade_date).fill_null(False)
-        unresolved = response.filter(~(is_etf | excluded))
+        has_etf_claim = ticker.is_in(list(self._etf_venue_aliases)).fill_null(False)
+        excluded = (
+            ~is_etf
+            & ~has_etf_claim
+            & _non_etf_quotes(ticker, trade_date).fill_null(False)
+        )
+        unresolved = response.filter(~(is_etf | excluded | has_etf_claim)).select(
+            "ts_code"
+        )
+        alias_quotes = response.filter(has_etf_claim)
+        duplicate_aliases = 0
+        if not alias_quotes.is_empty():
+            # A venue mismatch cannot exclude a claimed ETF. Require its exchange
+            # quote in the same response, with every quoted field identical.
+            quote_columns = [
+                "exchange_ticker",
+                *(name for name in response.columns if name != "ts_code"),
+            ]
+            unmatched = (
+                alias_quotes.with_columns(
+                    ticker.replace_strict(
+                        self._etf_venue_aliases, return_dtype=pl.String
+                    ).alias("exchange_ticker")
+                )
+                .join(
+                    kept.rename({"ts_code": "exchange_ticker"}),
+                    on=quote_columns,
+                    how="anti",
+                )
+                .select("ts_code")
+            )
+            duplicate_aliases = alias_quotes.height - unmatched.height
+            unresolved = pl.concat([unresolved, unmatched])
         observations = source_observation_ids()
         logger.info(
             "ETF daily market response scope",
@@ -286,7 +347,10 @@ class ETFTushareAdapter(BaseTushareAdapter):
             trade_date=trade_date,
             raw_rows=response.height,
             etf_rows=kept.height,
-            out_of_scope_rows=response.height - kept.height - unresolved.height,
+            out_of_scope_rows=(
+                response.height - kept.height - unresolved.height - duplicate_aliases
+            ),
+            duplicate_alias_rows=duplicate_aliases,
             unresolved_rows=unresolved.height,
             source_observations=observations,
         )
