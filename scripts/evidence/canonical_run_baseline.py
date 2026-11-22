@@ -37,12 +37,14 @@ from ditto_application.processes.execution.backtest_process import (
 from ditto_application.processes.execution.backtest_serialization import (
     serialize_report,
 )
+from ditto_apps.config.runtime import configured_state_root
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 from ditto_backtest._account_checkpoint import BacktestAccountStateSnapshot
 from ditto_backtest._statistics_types import BacktestReport
 from ditto_backtest.engine import EngineLoop
 from ditto_data.services.canonical_data import BoundPublication, CanonicalDataService
 from scripts.evidence.canonical_read_baseline import count_object_reads
+from tooling.dev.supervisor import isolated_runtime_environment
 from tooling.release.environment_identity import environment_identity
 
 
@@ -52,6 +54,7 @@ def _source_revision() -> str:
         "apps/backend/src",
         "scripts/evidence/canonical_run_baseline.py",
         "scripts/evidence/canonical_read_baseline.py",
+        "tooling/dev/supervisor.py",
         "tooling/release/environment_identity.py",
         "uv.lock",
         ".python-version",
@@ -106,10 +109,9 @@ def _require_disposable_state(state: Path, repo: Path) -> None:
         (repo / ".cache").resolve(),
         Path(gettempdir()).resolve(),
     }
-    runtime_root = os.getenv("DITTO_STATE_ROOT")
     protected = {(repo / "data").resolve()}
-    if runtime_root:
-        protected.add(Path(runtime_root).resolve())
+    if runtime_root := configured_state_root():
+        protected.add(runtime_root.resolve())
     worktrees = subprocess.check_output(
         ["git", "worktree", "list", "--porcelain", "-z"], text=True
     )
@@ -143,12 +145,12 @@ def _configure_state(config: dict) -> tuple[Path, str]:
     repo = Path.cwd()
     _require_disposable_state(state, repo)
     code = _source_revision()
-    os.environ.update(
-        ENVIRONMENT="development",
-        DITTO_CONFIG_ROOT=str(repo),
+    environment = isolated_runtime_environment(repo, os.environ)
+    environment.update(
         DITTO_STATE_ROOT=str(state),
         DITTO_CACHE_ROOT=str(state / "cache"),
         SQLITE_PATH=str(state / "metadata/metadata.sqlite"),
+        DITTO_TRADING_SQLITE_PATH=str(state / "trading/trading.sqlite"),
         DITTO_LOG_DIR=str(state / "logs"),
         LOG_DIR=str(state / "logs"),
         PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring",
@@ -158,6 +160,8 @@ def _configure_state(config: dict) -> tuple[Path, str]:
             repo, platform=f"{sys.platform}/{platform.machine()}"
         ),
     )
+    os.environ.clear()
+    os.environ.update(environment)
     return state, code
 
 

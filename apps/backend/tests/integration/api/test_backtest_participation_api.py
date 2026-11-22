@@ -102,6 +102,10 @@ def _assert_source_evidence(saved):
         key: saved["issuer_notices"][0][key] for key in _ISSUER_NOTICE
     } == _ISSUER_NOTICE
     assert "rows" not in saved["issuer_notices"][0]
+    (coverage,) = saved["financial_coverage"]
+    assert coverage["candidate_count"] == 203
+    assert coverage["eligible_candidate_count"] == 192
+    assert coverage["statement_qualification"] == ["ROE 同报告期 123/203"]
 
 
 def _assert_completed_missing_report(
@@ -198,6 +202,16 @@ def test_saved_request_summary_and_verified_pages(tmp_path):
                 "input_status": "ready",
                 "limitations": ["synthetic"],
                 "sources": [_ISSUER_NOTICE, _PROVIDER_RECEIPT],
+                "financial_coverage": [
+                    {
+                        "decision_date": "2026-11-16",
+                        "knowledge_cutoff": "2026-11-15",
+                        "candidate_count": 203,
+                        "eligible_candidate_count": 192,
+                        "common_count": 109,
+                        "statement_qualification": ["ROE 同报告期 123/203"],
+                    }
+                ],
             },
         )
     )
@@ -232,7 +246,7 @@ def test_saved_request_summary_and_verified_pages(tmp_path):
             assert summary_response.status_code == 200, summary_response.text
             saved = summary_response.json()["data"]
             assert saved["participation_summary"]["rows"] == 203
-            assert len(summary_response.content) < 2000
+            assert len(summary_response.content) < 2500
             _assert_source_evidence(saved)
             identity = saved["participation_summary"]["identity"]
             _assert_revocation_visible(client, canonical, version_id, artifacts, saved)
@@ -350,7 +364,13 @@ def _assert_corrupt_report_and_misindexed_participation_are_rejected(
         client.get(f"{url}/participation", params={"identity": "0" * 64}).status_code
         == 400
     )
-    for offset, size in ((0, 1), (1, 1), (2, 0)):
+    assert (
+        client.get(
+            "/api/v1/backtests/runs/unknown/nav", params={"require_report": "true"}
+        ).status_code
+        == 404
+    )
+    for offset, size in ((0, 1), (1, 1), (2, 0), (1 << 63, 0)):
         response = client.get(
             "/api/v1/backtests/runs",
             params={"strategy_id": "strategy", "limit": 1, "offset": offset},
@@ -359,3 +379,28 @@ def _assert_corrupt_report_and_misindexed_participation_are_rejected(
         page = response.json()
         assert len(page["data"]) == size
         assert page["pagination"]["total"] == 2
+        assert page["pagination"]["offset"] == offset
+
+    legacy = "corrupt-legacy-report"
+    runs.create_run(legacy, "another-strategy")
+    runs.mark_running(legacy)
+    runs.mark_completed(legacy)
+    legacy_dir = directory / legacy
+    legacy_dir.mkdir()
+    (legacy_dir / "backtest_report.json").write_text("{bad")
+    artifacts.save_artifact(
+        StrategyArtifactRecord(
+            artifact_id="legacy-no-digest",
+            strategy_id="another-strategy",
+            run_id=legacy,
+            artifact_type=ArtifactKind.BACKTEST_REPORT,
+            file_path=str(legacy_dir),
+        )
+    )
+    legacy_url = f"/api/v1/backtests/runs/{legacy}"
+    assert client.get(legacy_url).json()["data"]["report_state"] == "missing"
+    assert client.get(f"{legacy_url}/report").status_code == 404
+    assert (
+        client.get(f"{legacy_url}/nav", params={"require_report": "true"}).status_code
+        == 404
+    )

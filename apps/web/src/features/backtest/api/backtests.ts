@@ -548,6 +548,14 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 		reason: dto.reason,
 		members: dto.members ?? [],
 		limitations: dto.limitations ?? [],
+		financialCoverage: (dto.financial_coverage ?? []).map((coverage) => ({
+			decisionDate: coverage.decision_date,
+			knowledgeCutoff: coverage.knowledge_cutoff,
+			members: coverage.candidate_count,
+			eligibleCandidates: coverage.eligible_candidate_count ?? null,
+			usable: coverage.common_count,
+			statementQualification: coverage.statement_qualification ?? [],
+		})),
 		participationSummary: summary,
 		sources: (dto.sources ?? []).map((source) => ({
 			dataset: source.dataset,

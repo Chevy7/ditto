@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 4e9803555d3d67ba7062ef3b52ac02448abafac889458619097b5c447348a682
+ * Schema SHA-256: f0a6f1fdbe0f20b605fadf769c75a8a98578dce4552ef7d7e761d4c2ac16ea7e
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -8234,14 +8234,27 @@ export interface components {
          * @description Visible and jointly usable members of one dated strategy decision.
          */
         BacktestFinancialCoverage: {
-            /** Candidate Count */
+            /**
+             * Candidate Count
+             * @description Members in the fixed universe on the decision date.
+             */
             candidate_count: number;
             /** Common Count */
             common_count: number;
             /** Decision Date */
             decision_date: string;
+            /**
+             * Eligible Candidate Count
+             * @description Members eligible after price, execution, and warmup checks.
+             */
+            eligible_candidate_count?: number | null;
             /** Knowledge Cutoff */
             knowledge_cutoff: string;
+            /**
+             * Statement Qualification
+             * @description Dated statement coverage and exclusion counts.
+             */
+            statement_qualification?: string[];
         };
         /**
          * BacktestHistoricalCoverageResponse

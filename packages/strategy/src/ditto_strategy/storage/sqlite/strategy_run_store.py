@@ -779,9 +779,11 @@ class SQLiteStrategyRunReader:
             + " ORDER BY started_at DESC, run_id DESC LIMIT ? OFFSET ?) AS page ON TRUE"
             + " ORDER BY page.started_at DESC, page.run_id DESC"
         )
+        # SQLite binds signed 64-bit integers; an XL offset is still an empty page.
+        sqlite_offset = min(offset, (1 << 63) - 1)
         rows = (
             self._pool.get_connection()
-            .execute(sql, (*params, *params, limit, offset))
+            .execute(sql, (*params, *params, limit, sqlite_offset))
             .fetchall()
         )
         return [_row_to_record(row) for row in rows if row["run_id"] is not None], rows[

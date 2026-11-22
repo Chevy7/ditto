@@ -414,7 +414,6 @@ it.each([
 	expect(screen.getByText("当日已执行")).toBeVisible();
 });
 
-
 it("bounds mounted provider receipts and keeps the entire ledger navigable", async () => {
 	const [source] = request.sources;
 	server.use(
@@ -438,4 +437,32 @@ it("bounds mounted provider receipts and keeps the entire ledger navigable", asy
 	expect(screen.getByRole("button", { name: "下一页回执" })).toBeDisabled();
 	await user.click(screen.getByRole("button", { name: "上一页回执" }));
 	expect(screen.getByText(/source:test-0 ·/)).toBeVisible();
+});
+
+it("shows the recorded PIT cutoff and separate financial denominators", async () => {
+	server.use(
+		http.get("/api/v1/backtests/runs/:id/request", () =>
+			HttpResponse.json({
+				data: {
+					...request,
+					financial_coverage: [
+						{
+							decision_date: "2014-10-13",
+							knowledge_cutoff: "2014-10-12",
+							candidate_count: 203,
+							eligible_candidate_count: 192,
+							common_count: 109,
+							statement_qualification: ["ROE 同报告期 123/203"],
+						},
+					],
+				},
+			}),
+		),
+	);
+	const user = userEvent.setup();
+	render(<BacktestRequestPanel run={run} />, { wrapper });
+	await user.click(await screen.findByText("财务输入核对"));
+	expect(screen.getByText("信息截止 2014-10-12 · 池内成员 203 只")).toBeVisible();
+	expect(screen.getByText("可参与证券 192 · 财务共同覆盖 109 只")).toBeVisible();
+	expect(screen.getByText("ROE 同报告期 123/203")).toBeVisible();
 });

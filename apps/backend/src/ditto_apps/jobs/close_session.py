@@ -18,6 +18,7 @@ import orjson
 from dishka import Container
 from ditto_application.exceptions import AppError
 from ditto_application.processes.ingestion.advance_history import CLOSE_ETF_HISTORY
+from ditto_application.processes.ingestion.frozen_history import peak_rss_bytes
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
 )
@@ -440,7 +441,11 @@ def run_close_session(
         ),
     ):
         started = perf_counter()
-        logger.info("Close publication entered", event="close_publication_start")
+        logger.info(
+            "Close publication entered",
+            event="close_publication_start",
+            process_peak_rss_bytes=peak_rss_bytes(),
+        )
         try:
             receipt = _run_close_session(
                 day, scheduled_cutoff, repair_attempts, reconcile_publication
@@ -451,6 +456,7 @@ def run_close_session(
                 event="close_publication_outcome",
                 outcome="error",
                 failure_type=type(exc).__name__,
+                process_peak_rss_bytes=peak_rss_bytes(),
                 duration_seconds=perf_counter() - started,
             )
             raise
@@ -458,6 +464,7 @@ def run_close_session(
             "Close publication outcome",
             event="close_publication_outcome",
             outcome=receipt.status,
+            process_peak_rss_bytes=peak_rss_bytes(),
             duration_seconds=perf_counter() - started,
         )
         return receipt

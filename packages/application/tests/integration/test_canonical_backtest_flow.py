@@ -1066,7 +1066,7 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect, mocker):
             assert coverage.reason is not None
             assert "2014-10-12" in coverage.reason
             if defect == "mismatched_financials":
-                assert "ROE 同报告期 0/1" in coverage.reason
+                _assert_ineligible_roe_coverage(coverage)
             with pytest.raises(AppBuilderError) as error:
                 runtime_builder.build_published_runtime(
                     config=BacktestCatalogRequestConfig(
@@ -1099,6 +1099,14 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect, mocker):
             ).eligible
     finally:
         pool.close()
+
+
+def _assert_ineligible_roe_coverage(coverage):
+    assert "ROE 同报告期 0/1" in coverage.reason
+    (first, *_) = coverage.financial_coverage
+    assert first["candidate_count"] == 1
+    assert first["eligible_candidate_count"] == 1
+    assert first["common_count"] == 0
 
 
 def _assert_alternative_bound_once(builder, canonical, request, alternative, mocker):

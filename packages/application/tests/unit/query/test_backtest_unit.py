@@ -1048,6 +1048,7 @@ def test_legacy_frequency_issue_is_independent_of_report_availability() -> None:
     ]
     reader = MagicMock()
     reader.exists.side_effect = lambda path: path == "/current/backtest_report.json"
+    reader.read_json.return_value = {"run_id": "current"}
     facade = _make_facade(
         run_model=run_model, artifact_service=artifacts, artifact_reader=reader
     )

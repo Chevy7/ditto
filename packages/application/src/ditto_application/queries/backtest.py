@@ -303,6 +303,10 @@ class BacktestQueryFacade:
             report is None
             or path is None
             or not self._artifact_reader.exists(str(path))
+            or (
+                "report_files" not in report.metadata
+                and self._read_report(report) is None
+            )
         ):
             state = "missing"
         elif (
@@ -547,7 +551,13 @@ class BacktestQueryFacade:
 
     def _read_report(self, record: StrategyArtifactRecord) -> dict[str, Any] | None:
         source = backtest_report_source(record, _REPORT_FILENAME)
-        return self._artifact_reader.read_json(source) if source is not None else None
+        if source is None:
+            return None
+        try:
+            payload = self._artifact_reader.read_json(source)
+        except (OSError, orjson.JSONDecodeError):
+            return None
+        return payload if isinstance(payload, dict) else None
 
     def get_yearly_performance(self, run_id: str) -> list[dict[str, Any]]:
         """

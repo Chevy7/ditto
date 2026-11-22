@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
 import { fetchBacktestParticipation, fetchBacktestRequest, retryBacktestRun } from "../api/backtests";
 import { backtestKeys } from "../hooks/use-backtest-resources";
-import type { BacktestRun } from "../types";
+import type { BacktestRequest, BacktestRun } from "../types";
 
 const RECEIPTS_PER_PAGE = 100;
 
@@ -247,6 +247,7 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 						) : (
 							<p>尚无已保存的逐日参与记录。</p>
 						)}
+						<FinancialCoverageDetails coverage={request.financialCoverage} />
 						{request.limitations.map((text) => (
 							<p key={text}>{text}</p>
 						))}
@@ -291,29 +292,30 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 								{showReceipts ? (
 									<>
 										<ul className="mt-2 space-y-2">
-										{request.sources.slice(receiptOffset, receiptOffset + RECEIPTS_PER_PAGE).map((source) => (
-											<li key={source.snapshotId} className="break-all">
-												{source.source} / {source.dataset}
-												{source.ticker ? ` · ${source.ticker}` : ""} · 业务请求区间 {source.startDate} →{" "}
-												{source.endDate} · {source.rows.toLocaleString("zh-CN")} 行 ·{" "}
-												{source.isVerifiedEmpty
-													? "已核验的空回执"
-													: source.verified
-														? "载荷校验通过"
-														: "载荷未通过校验"}
-												<p>
-													实际入库 {source.receivedAt} · 最近观察 {source.observedAt}（含时区）
-												</p>
-												<p>
-													来源身份 {source.snapshotId} · 校验值 {source.checksum}
-												</p>
-											</li>
-										))}
+											{request.sources.slice(receiptOffset, receiptOffset + RECEIPTS_PER_PAGE).map((source) => (
+												<li key={source.snapshotId} className="break-all">
+													{source.source} / {source.dataset}
+													{source.ticker ? ` · ${source.ticker}` : ""} · 业务请求区间 {source.startDate} →{" "}
+													{source.endDate} · {source.rows.toLocaleString("zh-CN")} 行 ·{" "}
+													{source.isVerifiedEmpty
+														? "已核验的空回执"
+														: source.verified
+															? "载荷校验通过"
+															: "载荷未通过校验"}
+													<p>
+														实际入库 {source.receivedAt} · 最近观察 {source.observedAt}（含时区）
+													</p>
+													<p>
+														来源身份 {source.snapshotId} · 校验值 {source.checksum}
+													</p>
+												</li>
+											))}
 										</ul>
 										{request.sources.length > RECEIPTS_PER_PAGE ? (
 											<div className="mt-2 flex flex-wrap items-center gap-2">
 												<span aria-live="polite">
-													第 {receiptOffset + 1}–{Math.min(receiptOffset + RECEIPTS_PER_PAGE, request.sources.length)} 条
+													第 {receiptOffset + 1}–{Math.min(receiptOffset + RECEIPTS_PER_PAGE, request.sources.length)}{" "}
+													条
 												</span>
 												<Button
 													size="sm"
@@ -378,6 +380,36 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 					</>
 				) : null}
 			</section>
+		</details>
+	);
+}
+
+function FinancialCoverageDetails({ coverage }: { readonly coverage: BacktestRequest["financialCoverage"] }) {
+	const [decisionDate, setDecisionDate] = useState("");
+	const selected = coverage.find((entry) => entry.decisionDate === decisionDate) ?? coverage.at(-1);
+	if (!selected) return null;
+	return (
+		<details>
+			<summary className="cursor-pointer">财务输入核对</summary>
+			<label className="mt-1 flex items-center gap-2">
+				决策日期
+				<select value={selected.decisionDate} onChange={(event) => setDecisionDate(event.target.value)}>
+					{coverage.map((entry) => (
+						<option key={entry.decisionDate} value={entry.decisionDate}>
+							{entry.decisionDate}
+						</option>
+					))}
+				</select>
+			</label>
+			<p>
+				信息截止 {selected.knowledgeCutoff} · 池内成员 {selected.members} 只
+			</p>
+			<p>
+				可参与证券 {selected.eligibleCandidates ?? "未记录"} · 财务共同覆盖 {selected.usable} 只
+			</p>
+			{selected.statementQualification.map((reason) => (
+				<p key={reason}>{reason}</p>
+			))}
 		</details>
 	);
 }

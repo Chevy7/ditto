@@ -78,6 +78,7 @@ CLOSE_EVENT_FIELDS = frozenset(
         "staged_file_bytes",
         "verified_file_bytes",
         "object_count",
+        "process_peak_rss_bytes",
     }
 )
 _installed: set[Path] = set()

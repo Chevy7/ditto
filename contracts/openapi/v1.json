@@ -10398,6 +10398,7 @@
         "description": "Visible and jointly usable members of one dated strategy decision.",
         "properties": {
           "candidate_count": {
+            "description": "Members in the fixed universe on the decision date.",
             "title": "Candidate Count",
             "type": "integer"
           },
@@ -10409,9 +10410,29 @@
             "title": "Decision Date",
             "type": "string"
           },
+          "eligible_candidate_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Members eligible after price, execution, and warmup checks.",
+            "title": "Eligible Candidate Count"
+          },
           "knowledge_cutoff": {
             "title": "Knowledge Cutoff",
             "type": "string"
+          },
+          "statement_qualification": {
+            "description": "Dated statement coverage and exclusion counts.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Statement Qualification",
+            "type": "array"
           }
         },
         "required": [

@@ -1451,7 +1451,9 @@ class FrozenHistoryProvider:
             if bound.manifest.datasets[name].files_for_window(None, end)
         }
         lag = timedelta(days=request.knowledge_lag_days)
-        visible_by_day: list[tuple[str, date, set[int], dict[str, object]]] = []
+        visible_by_day: list[
+            tuple[str, date, set[int], list[str], dict[str, object]]
+        ] = []
         self.financial_coverage.clear()
         for day in request.financial_decisions:
             cutoff = date.fromisoformat(day) - lag
@@ -1464,8 +1466,8 @@ class FrozenHistoryProvider:
             evidence: dict[str, object] = {
                 "decision_date": day,
                 "knowledge_cutoff": cutoff.isoformat(),
-                "membership_count": len(members),
-                "candidate_count": 0,
+                "candidate_count": len(members),
+                "eligible_candidate_count": 0,
                 "common_count": 0,
             }
             self.financial_coverage.append(evidence)
@@ -1476,27 +1478,25 @@ class FrozenHistoryProvider:
                 request.financial_datasets, fields, frames, bound, members, cutoff
             )
             evidence["statement_qualification"] = reasons
-            if not common:
-                raise AppBuilderError(
-                    f"财务输入缺证, 决策日 {day}, 信息截止 {cutoff}。"
-                    + "。".join(reasons)
-                )
-            visible_by_day.append((day, cutoff, common, evidence))
+            visible_by_day.append((day, cutoff, common, reasons, evidence))
         if not visible_by_day:
             return
 
         actual = self._financial_candidate_keys(request, service, bound)
-        for day, cutoff, ready, evidence in visible_by_day:
+        first_blocker = None
+        for day, cutoff, ready, reasons, evidence in visible_by_day:
             candidates = actual.get(day, set())
             common_count = len(candidates & ready)
-            evidence["candidate_count"] = len(candidates)
+            evidence["eligible_candidate_count"] = len(candidates)
             evidence["common_count"] = common_count
-            if not common_count:
-                raise AppBuilderError(
+            if not common_count and first_blocker is None:
+                first_blocker = (
                     f"财务输入缺证, 决策日 {day}, 信息截止 {cutoff}。"
-                    + ", ".join(request.financial_datasets)
-                    + " 无共同覆盖的可参与证券。"
+                    + f"可参与证券 {len(candidates)}, 财务共同覆盖 {common_count}。"
+                    + "。".join(reasons)
                 )
+        if first_blocker is not None:
+            raise AppBuilderError(first_blocker)
 
     def _financial_candidate_keys(
         self,

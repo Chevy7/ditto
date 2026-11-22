@@ -259,6 +259,14 @@ export interface BacktestRequest {
 	readonly reason: string;
 	readonly members: readonly string[];
 	readonly limitations: readonly string[];
+	readonly financialCoverage: readonly {
+		readonly decisionDate: string;
+		readonly knowledgeCutoff: string;
+		readonly members: number;
+		readonly eligibleCandidates: number | null;
+		readonly usable: number;
+		readonly statementQualification: readonly string[];
+	}[];
 	readonly participationSummary: {
 		readonly identity: string;
 		readonly rows: number;

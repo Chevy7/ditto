@@ -152,6 +152,39 @@ def test_benchmark_rejects_main_worktree_live_roots_and_linked_copies(
     for protected in (main / "data", live):
         with pytest.raises(ValueError, match="select a prepared disposable"):
             baseline._require_disposable_state(protected, current)
+    monkeypatch.delenv("DITTO_STATE_ROOT")
+    monkeypatch.setenv("DITTO_DATA_ROOT", str(live))
+    with pytest.raises(ValueError, match="select a prepared disposable"):
+        baseline._require_disposable_state(live, current)
     (copied / "metadata").symlink_to(live, target_is_directory=True)
     with pytest.raises(ValueError, match="must own its files"):
         baseline._require_disposable_state(copied, current)
+
+
+def test_benchmark_worker_cannot_inherit_the_live_storage_or_provider(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    state = tmp_path / ".cache" / "copy"
+    (state / "canonical").mkdir(parents=True)
+    (state / "canonical/catalog.sqlite").touch()
+    overrides = {
+        "DATA_ROOT": str(tmp_path / "actual"),
+        "DITTO_TRADING_SQLITE_PATH": str(tmp_path / "actual" / "trading.sqlite"),
+        "DUCKDB_PATH": str(tmp_path / "actual" / "legacy"),
+        "TUSHARE_TOKEN": "example",
+    }
+    monkeypatch.setattr(baseline.os, "environ", overrides.copy())
+    monkeypatch.setattr(baseline.subprocess, "check_output", lambda *args, **kwargs: "")
+    monkeypatch.setattr(baseline, "_source_revision", lambda: "code")
+    monkeypatch.setattr(
+        baseline, "environment_identity", lambda *args, **kwargs: "lock"
+    )
+    baseline._configure_state({"state_copy": str(state)})
+    env = baseline.os.environ
+    assert env["DITTO_STATE_ROOT"] == str(state.resolve())
+    assert env["DITTO_TRADING_SQLITE_PATH"] == str(
+        state.resolve() / "trading/trading.sqlite"
+    )
+    assert set(env).isdisjoint({"DATA_ROOT", "DUCKDB_PATH", "TUSHARE_TOKEN"})
+    assert env["DITTO_CONFIG_ROOT"] != str(tmp_path)

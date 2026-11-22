@@ -792,10 +792,8 @@ async def get_nav_series(
     ] = False,
 ) -> APIResponse[list[NavPointResponse]]:
     """获取回测 NAV 序列."""
-    if require_report:
-        summary = await run_blocking(facade.get_run, run_id)
-        if summary is not None and summary.report_state == "missing":
-            raise NotFoundError(f"Report not found for run: {run_id}")
+    if require_report and await run_blocking(facade.get_report, run_id) is None:
+        raise NotFoundError(f"Report not found for run: {run_id}")
     nav_series = await run_blocking(facade.get_nav_series, run_id)
     return APIResponse(
         data=[NavPointResponse.model_validate(item) for item in nav_series]

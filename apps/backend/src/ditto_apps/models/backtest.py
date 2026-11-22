@@ -39,8 +39,18 @@ class BacktestFinancialCoverage(BaseModel):
 
     decision_date: str
     knowledge_cutoff: str
-    candidate_count: int
+    candidate_count: int = Field(
+        description="Members in the fixed universe on the decision date."
+    )
     common_count: int
+    eligible_candidate_count: int | None = Field(
+        default=None,
+        description="Members eligible after price, execution, and warmup checks.",
+    )
+    statement_qualification: list[str] = Field(
+        default_factory=list,
+        description="Dated statement coverage and exclusion counts.",
+    )
 
 
 class BacktestHistoricalCoverageResponse(BacktestPublicationOption):
