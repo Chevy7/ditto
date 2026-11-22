@@ -8,6 +8,7 @@ fund_daily/fund_adj/fund_nav 的全市场响应会混入 LOF 等非 ETF 品种
 from __future__ import annotations
 
 from datetime import date
+from re import escape
 from unittest.mock import MagicMock
 
 import polars as pl
@@ -188,13 +189,15 @@ class TestFundDailyUniverseIntersection:
             "identical",
             "different",
             "conflicting_reference",
+            "conflicting_exchange_reference",
+            "unknown_venue",
             "future_listing",
         ],
     )
     def test_reported_etf_with_off_exchange_code_requires_matching_exchange_quote(
         self, mocker, exchange_quote: str
     ) -> None:
-        alias = "159915.OF"
+        alias = "159915.XX" if exchange_quote == "unknown_venue" else "159915.OF"
         basic = _etf_basic_response()
         if exchange_quote == "future_listing":
             basic = basic.with_columns(
@@ -207,7 +210,17 @@ class TestFundDailyUniverseIntersection:
         alias_reference = basic.filter(pl.col("ts_code") == _ETF_2).with_columns(
             pl.lit(alias).alias("ts_code")
         )
+        if exchange_quote == "conflicting_exchange_reference":
+            other_listing = basic.filter(pl.col("ts_code") == _ETF_2).with_columns(
+                pl.lit("Other ETF").alias("csname")
+            )
+            basic = pl.concat([basic, other_listing])
         daily = _fund_daily_response()
+        if exchange_quote == "unknown_venue":
+            outside_quote = daily.head(1).with_columns(
+                pl.lit("027944.OF").alias("ts_code")
+            )
+            daily = pl.concat([daily, outside_quote])
         alias_quote = daily.filter(pl.col("ts_code") == _ETF_2).with_columns(
             pl.lit(alias).alias("ts_code")
         )
@@ -235,7 +248,7 @@ class TestFundDailyUniverseIntersection:
             result = adapter.fetch_etf_daily(trade_date="2024-03-29")
             assert result["source_ticker"].to_list() == [_ETF, _ETF_2]
         else:
-            with pytest.raises(SourceFetchError, match=r"159915[.]OF"):
+            with pytest.raises(SourceFetchError, match=escape(alias)):
                 adapter.fetch_etf_daily(trade_date="2024-03-29")
 
     def test_off_exchange_quote_refreshes_the_cached_ticker_scope(self, mocker) -> None:

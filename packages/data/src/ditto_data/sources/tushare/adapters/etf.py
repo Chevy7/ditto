@@ -97,13 +97,18 @@ def _venue_aliases(
     reference: pl.DataFrame, listings: pl.DataFrame, universe: frozenset[str]
 ) -> dict[str, str | None]:
     identity = ["ticker", "name", "list_date", "tracking_index"]
+    exchange_identities = (
+        listings.select(*identity, "source_ticker")
+        .unique()
+        .filter(pl.len().over("source_ticker") == 1)
+    )
     aliases = (
         reference.filter(
             pl.col("source_ticker").is_not_null()
             & ~pl.col("source_ticker").is_in(universe)
         )
         .join(
-            listings.select(*identity, "source_ticker"),
+            exchange_identities,
             on=identity,
             how="left",
             suffix="_exchange",
@@ -116,7 +121,8 @@ def _venue_aliases(
         .select(
             "source_ticker",
             pl.when(
-                (pl.col("identity_count") == 1)
+                pl.col("source_ticker").str.ends_with(".OF")
+                & (pl.col("identity_count") == 1)
                 & (pl.col("source_ticker_exchange").list.len() == 1)
             )
             .then(pl.col("source_ticker_exchange").list.first())
