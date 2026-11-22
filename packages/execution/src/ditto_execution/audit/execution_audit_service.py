@@ -105,6 +105,11 @@ _LINK_COLUMNS = {
 }
 
 
+type _AuditInsert = tuple[
+    str, str, str, int | None, str, str | None, str | None, str | None, str
+]
+
+
 class ExecutionAuditService:
     """
     回测执行审计日志服务.
@@ -147,96 +152,85 @@ class ExecutionAuditService:
         self,
         run_id: str,
         records: tuple[RiskScanPayload, ...],
+        *,
+        idempotent: bool = False,
     ) -> int:
-        """
-        批量保存风控扫描记录.
-
-        Args:
-            run_id: 回测运行 ID.
-            records: RiskScanPayload 不可变元组.
-
-        Returns:
-            成功插入的记录数.
-
-        """
-        if not records:
-            return 0
-        conn = self._pool.get_connection()
-        count = 0
-        for rec in records:
-            payload = self._serialize_record(rec, run_id=run_id)
-            correlation_id, order_id, fill_id = self._link_fields(rec)
-            conn.execute(
-                _INSERT_SQL,
-                (
-                    run_id,
-                    rec.trade_date,
-                    "risk_scan",
-                    rec.instrument_id,
-                    str(rec.scope),
-                    correlation_id,
-                    order_id,
-                    fill_id,
-                    payload,
-                ),
+        """Write risk scans, optionally checking a backtest's first exact batch."""
+        rows: list[_AuditInsert] = [
+            (
+                run_id,
+                record.trade_date,
+                "risk_scan",
+                record.instrument_id,
+                str(record.scope),
+                *self._link_fields(record),
+                self._serialize_record(record, run_id=run_id),
             )
-            count += 1
-        self._pool.commit()
-        logger.debug(
-            "risk scan records saved",
-            event="audit_risk_save",
-            run_id=run_id,
-            count=count,
+            for record in records
+        ]
+        return self._save_backtest_rows(
+            run_id, "risk_scan", rows, idempotent=idempotent
         )
-        return count
 
     @traced("audit.save_pre_trade_log")
     def save_pre_trade_log(
         self,
         run_id: str,
         records: tuple[PreTradeDecisionPayload, ...],
+        *,
+        idempotent: bool = False,
     ) -> int:
-        """
-        批量保存盘前决策记录.
+        """Write pre-trade decisions, optionally checking the first exact batch."""
+        rows: list[_AuditInsert] = [
+            (
+                run_id,
+                record.trade_date,
+                "pre_trade_decision",
+                record.instrument_id,
+                "instrument",
+                *self._link_fields(record),
+                self._serialize_record(record, run_id=run_id),
+            )
+            for record in records
+        ]
+        return self._save_backtest_rows(
+            run_id,
+            "pre_trade_decision",
+            rows,
+            idempotent=idempotent,
+        )
 
-        Args:
-            run_id: 回测运行 ID.
-            records: PreTradeDecisionPayload 不可变元组.
-
-        Returns:
-            成功插入的记录数.
-
-        """
-        if not records:
+    def _save_backtest_rows(
+        self,
+        run_id: str,
+        record_type: str,
+        rows: list[_AuditInsert],
+        *,
+        idempotent: bool,
+    ) -> int:
+        if not rows and not idempotent:
             return 0
         conn = self._pool.get_connection()
-        count = 0
-        for rec in records:
-            payload = self._serialize_record(rec, run_id=run_id)
-            correlation_id, order_id, fill_id = self._link_fields(rec)
-            conn.execute(
-                _INSERT_SQL,
-                (
-                    run_id,
-                    rec.trade_date,
-                    "pre_trade_decision",
-                    rec.instrument_id,
-                    "instrument",
-                    correlation_id,
-                    order_id,
-                    fill_id,
-                    payload,
-                ),
-            )
-            count += 1
-        self._pool.commit()
-        logger.debug(
-            "pre-trade decision records saved",
-            event="audit_pre_trade_save",
-            run_id=run_id,
-            count=count,
-        )
-        return count
+        with conn:
+            if idempotent:
+                conn.execute("BEGIN IMMEDIATE")
+                existing = list(
+                    conn.execute(
+                        """SELECT run_id, trade_date, record_type, instrument_id,
+                              instrument_scope, correlation_id, order_id, fill_id,
+                              payload FROM execution_audit
+                       WHERE run_id = ? AND record_type = ? ORDER BY id""",
+                        (run_id, record_type),
+                    )
+                )
+                if existing:
+                    if [tuple(row) for row in existing] != rows:
+                        raise AuditError(
+                            "conflicting backtest audit records", run_id=run_id
+                        )
+                    return 0
+            conn.executemany(_INSERT_SQL, rows)
+        return len(rows)
 
     @traced("audit.save_trade_fill_log")
     def save_trade_fill_log(

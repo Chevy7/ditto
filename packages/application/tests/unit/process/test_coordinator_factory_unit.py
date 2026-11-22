@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from functools import partial
 from typing import Any, cast
 from unittest.mock import MagicMock, call, patch
 
@@ -30,6 +31,7 @@ from ditto_data.sources.protocols import (
 )
 from ditto_data.sources.registry import SourceRegistry
 from ditto_kernel.instrument import InstrumentIngestParams
+from ditto_platform.foundation import SQLiteClient
 from packages.application.tests.unit.process.ingestion import (
     snapshot_evidence_support as _evidence_support,
 )
@@ -205,8 +207,8 @@ class TestCreateCoordinatorSourceRegistryRouting:
             assert fetchers.macro is fred_source
             assert call_kwargs["config"].source_name == "fred"
 
-    def test_auto_source_routes_macro_repair_to_missing_fred_asset(self) -> None:
-        """source=auto 时，macro 多源数据集按 catalog/SLA 选择修复源."""
+    def test_auto_source_uses_scoped_evidence_after_revision_takes_over(self) -> None:
+        """Auto ingestion first repairs with FRED and then sees Tushare complete."""
         registry = SourceRegistry()
         tushare_source = MagicMock(name="tushare_source")
         fred_source = MagicMock(name="fred_source")
@@ -222,18 +224,20 @@ class TestCreateCoordinatorSourceRegistryRouting:
         services = _make_services_with_source_registry(registry)
         _set_source(services, "tushare", tushare_source)
         _set_source(services, "fred", fred_source)
+        dataset, day = "macro_indicators", "2024-12-27"
+        root = f"partition:tushare:{dataset}:{day}:{day}"
         with _evidence_support.evidence_stores() as stores:
-            # tushare 请求过该日期但从未完成 → stale;fred 从未覆盖 → missing。
             _evidence_support.commit_snapshot(
                 stores,
-                dataset="macro_indicators",
-                request_start="2024-12-27",
-                request_end="2024-12-27",
+                dataset=dataset,
+                request_start=day,
+                request_end=day,
                 checksum="a" * 32,
                 row_count=1,
-                schema_version="macro.macro_indicators.v1",
+                schema_version=f"macro.{dataset}.v1",
                 namespace="macro",
                 complete=False,
+                chunk_id=root,
             )
             tushare_coordinator = MagicMock(name="tushare_coordinator")
             fred_coordinator = MagicMock(name="fred_coordinator")
@@ -248,16 +252,52 @@ class TestCreateCoordinatorSourceRegistryRouting:
                     runtime=CoordinatorRuntimeContext(
                         snapshot_reader=stores.snapshots,
                         lifecycle_reader=stores.lifecycle,
+                        source_health_reader=partial(
+                            stores.snapshots.read_source_health,
+                            lifecycle=stores.lifecycle,
+                        ),
                     ),
                 ) as coordinator:
-                    coordinator.ingest_date("macro_indicators", "2024-12-27")
+                    assert (
+                        coordinator.ingest_date(dataset, day)
+                        is fred_coordinator.ingest_date.return_value
+                    )
+                    _evidence_support.commit_snapshot(
+                        stores,
+                        dataset=dataset,
+                        request_start=day,
+                        request_end=day,
+                        checksum="b" * 32,
+                        row_count=1,
+                        schema_version=f"macro.{dataset}.v1",
+                        namespace="macro",
+                        chunk_id=f"{root}:revision:1",
+                    )
+                    queries: list[str] = []
+                    connection = SQLiteClient(stores.pool).conn
+                    connection.set_trace_callback(queries.append)
+                    try:
+                        assert (
+                            coordinator.ingest_date(dataset, day)
+                            is tushare_coordinator.ingest_date.return_value
+                        )
+                    finally:
+                        connection.set_trace_callback(None)
 
-        tushare_coordinator.ingest_date.assert_not_called()
-        fred_coordinator.ingest_date.assert_called_once_with(
-            "macro_indicators",
-            "2024-12-27",
-            False,
-        )
+        fred_coordinator.ingest_date.assert_called_once_with(dataset, day, False)
+        tushare_coordinator.ingest_date.assert_called_once_with(dataset, day, False)
+        assert queries.count("BEGIN") == queries.count("ROLLBACK") == 1
+        begin, end = queries.index("BEGIN"), queries.index("ROLLBACK")
+        for evidence_read in (
+            "provider_snapshots",
+            "ingestion_partition_events",
+            "complete_evidence_id IN",
+        ):
+            statements = [
+                i for i, query in enumerate(queries) if evidence_read in query
+            ]
+            assert len(statements) == 1
+            assert begin < statements[0] < end
 
     def test_auto_source_keeps_single_source_datasets_on_default_source(self) -> None:
         """source=auto 不应把 Tushare-only 数据集误路由到 FRED."""

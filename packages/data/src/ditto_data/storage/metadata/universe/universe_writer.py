@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
+import orjson
 from ditto_platform.foundation import DataCache, SQLiteClient, logger, traced
 
 type _Observation = tuple[str, str]
@@ -30,6 +32,41 @@ def _observation(
                 "membership observation requires an aware timestamp"
             ) from None
         return timestamp.astimezone(UTC).isoformat(), source
+
+
+def _observation_cutoff(value: str) -> datetime:
+    try:
+        day = date.fromisoformat(value)
+    except ValueError:
+        return datetime.fromisoformat(value)
+    return datetime.combine(
+        day + timedelta(days=1), time.min, ZoneInfo("Asia/Shanghai")
+    )
+
+
+def _record_observations(
+    record: dict[str, Any],
+    start: str,
+    end: str | None,
+    local: _Observation | None,
+) -> tuple[_Observation | None, _Observation | None]:
+    entry = _observation(record.get("known_at"), record.get("known_at_source"), local)
+    exit_ = _observation(
+        record.get("effective_to_known_at"),
+        record.get("effective_to_known_at_source"),
+        local if end is not None else None,
+    )
+    if exit_ is not None and end is None:
+        raise ValueError("membership exit observation has no effective exit")
+    if end == start and (
+        entry is None
+        or exit_ is None
+        or _observation_cutoff(entry[0]) > _observation_cutoff(exit_[0])
+    ):
+        raise ValueError(
+            "same-day membership requires ordered entry and exit observations"
+        )
+    return entry, exit_
 
 
 class UniverseWriter:
@@ -380,29 +417,81 @@ class UniverseWriter:
             raise ValueError("duplicate member in universe replacement")
         self._client.execute("BEGIN IMMEDIATE")
         try:
+            newest = self._client.fetchval(
+                """SELECT MAX(MAX(members.effective_from,
+                                  COALESCE(members.effective_to, ''),
+                                  COALESCE(evidence.roster_asof, '')))
+                FROM universe_constituent AS members
+                LEFT JOIN universe_membership_observation AS evidence
+                    USING (universe_id, instrument_id, effective_from)
+                WHERE members.universe_id = ?""",
+                [universe_id],
+            )
+            if isinstance(newest, str) and effective_date < newest:
+                raise ValueError("universe roster update predates recorded membership")
             observed = datetime.now(UTC).isoformat(), observation_source
             open_rows = self._open_constituents(universe_id)
             current = {row["instrument_id"]: row for row in open_rows}
             if len(current) != len(open_rows):
                 raise ValueError("overlapping open membership intervals")
             for instrument_id in current.keys() - requested.keys():
-                row = current[instrument_id]
-                # Pending members can be cancelled before their effective entry.
-                end = max(effective_date, row["effective_from"])
-                self._close_constituent(universe_id, row, end, observed)
-            additions = [
-                {"effective_from": effective_date, **record}
-                for instrument_id, record in requested.items()
-                if instrument_id not in current
-            ]
-            if additions:
-                self._insert_constituents(universe_id, additions, local=observed)
+                self._close_constituent(
+                    universe_id, current[instrument_id], effective_date, observed
+                )
+            changes: list[dict[str, Any]] = []
+            for instrument_id in requested.keys() - current.keys():
+                record = requested[instrument_id]
+                start = str(record.get("effective_from", effective_date))
+                if start != effective_date:
+                    raise ValueError(
+                        "new roster member requires the roster effective date"
+                    )
+                changes.append({**record, "effective_from": start})
+            self._insert_constituents(universe_id, changes, local=observed)
+            self._refresh_retained(universe_id, effective_date, current, requested)
             self._client.commit()
         except Exception:
             self._client.rollback()
             raise
         self._cache.invalidate_pattern("universe:constituents:*")
         return len(records)
+
+    def _refresh_retained(
+        self,
+        universe_id: str,
+        effective_date: str,
+        current: dict[int, dict[str, Any]],
+        requested: dict[int, dict[str, Any]],
+    ) -> None:
+        retained: list[list[Any] | tuple[Any, ...]] = []
+        for instrument_id in current.keys() & requested.keys():
+            prior, record = current[instrument_id], requested[instrument_id]
+            retained.append(
+                (
+                    record.get("weight", prior["weight"]),
+                    record.get("source", prior["source"]),
+                    record.get("source_ticker", prior["source_ticker"]),
+                    universe_id,
+                    instrument_id,
+                    prior["effective_from"],
+                )
+            )
+        if not retained:
+            return
+        self._client.executemany(
+            """UPDATE universe_constituent
+            SET weight = ?, source = ?, source_ticker = ?
+            WHERE universe_id = ? AND instrument_id = ? AND effective_from = ?""",
+            retained,
+        )
+        self._client.executemany(
+            """INSERT INTO universe_membership_observation (
+                universe_id, instrument_id, effective_from, roster_asof
+            ) VALUES (?, ?, ?, ?)
+            ON CONFLICT (universe_id, instrument_id, effective_from) DO UPDATE
+                SET roster_asof = excluded.roster_asof""",
+            [(*row[3:], effective_date) for row in retained],
+        )
 
     def _insert_constituents(
         self,
@@ -411,8 +500,12 @@ class UniverseWriter:
         *,
         local: _Observation | None,
     ) -> None:
+        if not records:
+            return
         rows: list[list[Any] | tuple[Any, ...]] = []
         evidence: list[list[Any] | tuple[Any, ...]] = []
+        histories = self._observed_membership_history(universe_id, records, local)
+        new_keys: set[tuple[int, str]] = set()
         for record in records:
             start = date.fromisoformat(str(record["effective_from"])).isoformat()
             raw_end = record.get("effective_to")
@@ -423,37 +516,46 @@ class UniverseWriter:
             )
             if end is not None and end < start:
                 raise ValueError("membership exit predates entry")
-            key = universe_id, record["instrument_id"], start
-            rows.append(
-                (
-                    *key,
-                    end,
-                    record.get("weight", 1.0),
-                    record.get("source"),
-                    record.get("source_ticker"),
-                )
+            instrument_id = int(record["instrument_id"])
+            key = universe_id, instrument_id, start
+            entry, exit_ = _record_observations(record, start, end, local)
+
+            if (instrument_id, start) in new_keys:
+                raise ValueError("duplicate membership entry in batch")
+            new_keys.add((instrument_id, start))
+            history = histories.setdefault(instrument_id, [])
+            if any(
+                old["effective_from"] < (end or "9999-12-31")
+                and start < (old["effective_to"] or "9999-12-31")
+                for old in history
+            ):
+                raise ValueError("overlapping effective membership intervals")
+            prior = next(
+                (old for old in history if old["effective_from"] == start), None
             )
-            entry = _observation(
-                record.get("known_at"), record.get("known_at_source"), local
+            history.append({"effective_from": start, "effective_to": end})
+            values = (
+                end,
+                record.get("weight", 1.0),
+                record.get("source"),
+                record.get("source_ticker"),
             )
-            exit_ = _observation(
-                record.get("effective_to_known_at"),
-                record.get("effective_to_known_at_source"),
-                local if end is not None else None,
-            )
-            if exit_ is not None and end is None:
-                raise ValueError("membership exit observation has no effective exit")
+            if prior is not None:
+                self._reenter_same_day(key, prior, values, entry, exit_)
+                continue
+            rows.append((*key, *values))
             if entry is not None or exit_ is not None:
                 evidence.append(
                     (*key, *(entry or (None, None)), *(exit_ or (None, None)))
                 )
-        self._client.executemany(
-            """INSERT INTO universe_constituent (
-                universe_id, instrument_id, effective_from, effective_to,
-                weight, source, source_ticker
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            rows,
-        )
+        if rows:
+            self._client.executemany(
+                """INSERT INTO universe_constituent (
+                    universe_id, instrument_id, effective_from, effective_to,
+                    weight, source, source_ticker
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                rows,
+            )
         if evidence:
             self._client.executemany(
                 """INSERT INTO universe_membership_observation (
@@ -463,13 +565,79 @@ class UniverseWriter:
                 evidence,
             )
 
+    def _observed_membership_history(
+        self,
+        universe_id: str,
+        records: list[dict[str, Any]],
+        local: _Observation | None,
+    ) -> dict[int, list[dict[str, Any]]]:
+        histories: dict[int, list[dict[str, Any]]] = {}
+        if local is None and all(record.get("known_at") is None for record in records):
+            return histories
+        for row in self._client.fetchall(
+            """SELECT members.*, evidence.known_at, evidence.known_at_source,
+                      evidence.effective_to_known_at,
+                      evidence.effective_to_known_at_source
+            FROM universe_constituent AS members
+            LEFT JOIN universe_membership_observation AS evidence
+                USING (universe_id, instrument_id, effective_from)
+            WHERE members.universe_id = ? AND members.instrument_id IN (
+                SELECT value FROM json_each(?)
+            )""",
+            (
+                universe_id,
+                orjson.dumps([int(row["instrument_id"]) for row in records]).decode(),
+            ),
+        ):
+            histories.setdefault(row["instrument_id"], []).append(row)
+        return histories
+
+    def _reenter_same_day(
+        self,
+        key: tuple[str, int, str],
+        prior: dict[str, Any],
+        values: tuple[Any, ...],
+        entry: _Observation | None,
+        exit_: _Observation | None,
+    ) -> None:
+        if (
+            prior["effective_to"] != key[2]
+            or prior["known_at"] is None
+            or prior["effective_to_known_at"] is None
+            or entry is None
+            or _observation_cutoff(entry[0])
+            < _observation_cutoff(prior["effective_to_known_at"])
+        ):
+            raise ValueError(
+                "same-day membership re-entry lacks a disjoint observed exit"
+            )
+        self._client.execute(
+            """UPDATE universe_membership_observation SET
+                   same_day_history = json_insert(same_day_history, '$[#]', json(?)),
+                   known_at = ?, known_at_source = ?,
+                   effective_to_known_at = ?, effective_to_known_at_source = ?
+            WHERE universe_id = ? AND instrument_id = ? AND effective_from = ?""",
+            (orjson.dumps(prior).decode(), *entry, *(exit_ or (None, None)), *key),
+        )
+        self._client.execute(
+            """UPDATE universe_constituent SET
+                   effective_to = ?, weight = ?, source = ?, source_ticker = ?,
+                   created_at = CURRENT_TIMESTAMP
+            WHERE universe_id = ? AND instrument_id = ? AND effective_from = ?""",
+            (*values, *key),
+        )
+
     def _open_constituents(
         self, universe_id: str, instrument_id: int | None = None
     ) -> list[dict[str, Any]]:
         return self._client.fetchall(
-            """SELECT instrument_id, effective_from FROM universe_constituent
-            WHERE universe_id = ? AND effective_to IS NULL
-                AND (? IS NULL OR instrument_id = ?)""",
+            """SELECT members.instrument_id, members.effective_from, members.weight,
+                      members.source, members.source_ticker, evidence.known_at
+            FROM universe_constituent AS members
+            LEFT JOIN universe_membership_observation AS evidence
+                USING (universe_id, instrument_id, effective_from)
+            WHERE members.universe_id = ? AND members.effective_to IS NULL
+                AND (? IS NULL OR members.instrument_id = ?)""",
             [universe_id, instrument_id, instrument_id],
         )
 
@@ -480,6 +648,13 @@ class UniverseWriter:
         effective_date: str,
         observed: _Observation,
     ) -> None:
+        entry = row["known_at"]
+        if (
+            row["effective_from"] == effective_date
+            and entry is not None
+            and _observation_cutoff(observed[0]) < _observation_cutoff(entry)
+        ):
+            raise ValueError("same-day membership exit observation predates entry")
         key = universe_id, row["instrument_id"], row["effective_from"]
         self._client.execute(
             """UPDATE universe_constituent SET effective_to = ?

@@ -229,12 +229,11 @@ def run_backtest_flow(
             else None
         )
         if recovered is not None:
-            initial_cash, final_nav = recovered
             return {
                 "run_id": flow_request.run_id,
-                "status": RunStatus.COMPLETED.value,
+                "status": recovered.status,
                 "total_return": compute_total_return(
-                    initial_cash=initial_cash, final_nav=final_nav
+                    initial_cash=recovered.initial_cash, final_nav=recovered.final_nav
                 ),
             }
         if flow_run.run_count > 1 and run_svc is not None:

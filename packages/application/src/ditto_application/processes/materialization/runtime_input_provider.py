@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import polars as pl
@@ -31,10 +31,12 @@ from ditto_application.processes.materialization.dependencies import (
 from ditto_application.processes.materialization.types import DerivedInput, InputContext
 from ditto_application.published_history import (
     PublishedHistoryScope,
+    open_trading_schedule,
     visible_daily_facts,
 )
 from ditto_application.published_membership import (
     active_member_keys,
+    decision_close,
     membership_timeline,
 )
 
@@ -55,6 +57,31 @@ class RuntimeDerivedInputProvider:
             catalog_service=catalog_service,
             artifact_root=artifact_root,
         )
+
+    def close_members(
+        self,
+        data_version_id: str,
+        scope_key: str,
+        trade_date: str,
+    ) -> tuple[pl.DataFrame, datetime]:
+        """Return the fixed, decision-time denominator for the exact close."""
+        bound = self._canonical.bind(data_version_id, scope_key=scope_key)
+        scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
+        day = date.fromisoformat(trade_date)
+        if not scope.start <= day <= scope.end:
+            raise AppProcessError("close factor date is outside canonical coverage")
+        cutoff = bound.manifest.inputs.source_cutoff
+        calendar = self._canonical.read(
+            bound, "calendar", CanonicalRead(start=day, end=day)
+        )
+        sessions = (
+            open_trading_schedule(calendar, trade_date, trade_date)
+            .with_columns(pl.col("trade_date").str.to_date())
+            .filter(decision_close() <= cutoff)
+        )
+        keys = active_member_keys(membership_timeline(scope), sessions=sessions)
+        self._canonical.assert_usable(data_version_id)
+        return keys, cutoff
 
     def load_input(self, context: InputContext) -> DerivedInput:
         """Bind once; never fall back to raw replay or mutable market partitions."""

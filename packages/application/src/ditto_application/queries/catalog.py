@@ -337,8 +337,7 @@ class CatalogQueryFacade:
                         )
                     )
                 )
-            facts = self._source_health_reader(keys, days)
-            return source_coverage_for_scope(facts, keys, days)
+            return source_coverage_for_scope(self._source_health_reader, keys, days)
         if self._snapshot_reader is None or self._lifecycle_reader is None:
             return {}
         return {

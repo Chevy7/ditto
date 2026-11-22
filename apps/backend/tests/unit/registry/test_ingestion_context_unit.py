@@ -61,6 +61,7 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
         ProviderPayloadWriter: MagicMock(spec=ProviderPayloadWriter),
         ProviderSnapshotReader: snapshots,
         PartitionLifecycleReader: lifecycle,
+        ingestion_context.SourceHealthEvidenceReader: MagicMock(),
         BootstrapPlanner: MagicMock(),
         ingestion_context.IngestionEvidenceCommitter: MagicMock(),
     }
@@ -124,6 +125,10 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
     assert runtime.provider_payload_writer is services[ProviderPayloadWriter]
     assert runtime.snapshot_reader is snapshots
     assert runtime.lifecycle_reader is lifecycle
+    assert (
+        runtime.source_health_reader
+        is services[ingestion_context.SourceHealthEvidenceReader]
+    )
     assert "data_catalog_reader" not in retry_manager_cls.call_args.kwargs
     assert reattestation_cls.call_args.kwargs["ingestion"] is coordinator
     assert reattestation_cls.call_args.kwargs["snapshots"] is snapshots

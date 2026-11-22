@@ -55,7 +55,10 @@ class ArtifactFileLayout:
         """The managed ordinary report directory."""
         if Path(run_id).name != run_id or run_id in {"", ".", ".."}:
             raise ValueError("invalid backtest report run identity")
-        return self.root / "backtest-reports" / run_id
+        directory = self.root / "backtest-reports" / run_id
+        if not directory.resolve().is_relative_to(self.root.resolve()):
+            raise ValueError("managed report directory escapes the artifact root")
+        return directory
 
     def resolve(self, record: StrategyArtifactRecord) -> StrategyArtifactRecord | None:
         """Resolve a managed identity under this workstation's state root."""
@@ -141,6 +144,8 @@ def backtest_report_file(
     verify: bool = True,
 ) -> Path | None:
     """Resolve one file and check its installed digest when the index has one."""
+    if not record.file_path:
+        return None
     path = Path(record.file_path) / name
     files = record.metadata.get("report_files")
     if files is None:

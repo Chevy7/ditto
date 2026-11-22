@@ -787,9 +787,7 @@ def _finish_factors(receipt: ClosePublicationReceipt) -> ClosePublicationReceipt
             }
         )
     expected = len(outputs)
-    completed = sum(
-        output.run_id is not None and output.valid_value_count > 0 for output in outputs
-    )
+    completed = sum(output.qualified for output in outputs)
     status = (
         "not_configured"
         if expected == 0

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.lineage.contracts import (
     DataLineageReader,
@@ -147,3 +149,27 @@ class TestSQLiteDataLineageProtocols:
             assert isinstance(lineage, DataLineageRecorder)
         finally:
             pool.close()
+
+
+def test_backtest_retry_keeps_first_lineage_event(tmp_path: Path) -> None:
+    client, pool = _client(tmp_path / "lineage.sqlite")
+    try:
+        lineage = SQLiteDataLineage(client)
+        original = replace(
+            _event(
+                "retry",
+                input_asset=DataAssetRef(dataset_id="pinned_bars", namespace="market"),
+                output_asset=DataAssetRef(dataset_id="report", namespace="research"),
+                timestamp=datetime(2026, 6, 1, tzinfo=UTC),
+            ),
+            operation="backtest",
+        )
+        lineage.record_event(original)
+        lineage.record_event(
+            replace(original, timestamp=original.timestamp + timedelta(seconds=1))
+        )
+        with pytest.raises(ValueError, match="conflicting backtest lineage"):
+            lineage.record_event(replace(original, inputs=()))
+        assert lineage.list_events_for_run("retry") == (original,)
+    finally:
+        pool.close()

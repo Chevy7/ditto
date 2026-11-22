@@ -179,7 +179,11 @@ def _seed_spec(
     status: str = DerivedVersionStatus.PUBLISHED,
     is_online: bool = True,
     is_primary: bool = True,
+    minimum_close_coverage: float | None = None,
 ) -> None:
+    payload = asdict(spec)
+    if minimum_close_coverage is not None:
+        payload["minimum_close_coverage"] = minimum_close_coverage
     catalog_service.save_spec(
         DerivedSpecRecord(
             derived_id=spec.id,
@@ -187,7 +191,7 @@ def _seed_spec(
             role=spec.role.value,
             materialization_profile=spec.materialization_profile.value,
             spec_hash=f"hash:{spec.id}:v{spec.version}",
-            spec_json=asdict(spec),
+            spec_json=payload,
             created_at="2026-03-13T10:00:00+08:00",
         )
     )
@@ -1830,7 +1834,14 @@ def test_incremental_preserves_history_and_checks_every_input_identity(
 
 
 def _canonical_materializer(
-    sqlite_client, tmp_path, expression, *, membership=None, frame=None, adjustment=None
+    sqlite_client,
+    tmp_path,
+    expression,
+    *,
+    membership=None,
+    frame=None,
+    adjustment=None,
+    minimum_close_coverage=None,
 ):
     """Real publication, compiler, SQLite catalog and immutable artifact writer."""
     spec = DerivedSpec(
@@ -1845,7 +1856,7 @@ def _canonical_materializer(
         ),
     )
     catalog = _catalog_service(sqlite_client, tmp_path)
-    _seed_spec(catalog, spec)
+    _seed_spec(catalog, spec, minimum_close_coverage=minimum_close_coverage)
     canonical = CanonicalDataService(tmp_path / "canonical")
     if frame is None:
         frame = pl.DataFrame(
@@ -1855,7 +1866,13 @@ def _canonical_materializer(
                 "close": [10.0, 12.0, 15.0, 20.0],
             }
         )
-    datasets = {"stock_daily": frame}
+    days = pl.date_range(date(2026, 1, 2), date(2026, 1, 7), eager=True)
+    datasets = {
+        "stock_daily": frame,
+        "calendar": pl.DataFrame({"trade_date": days}).with_columns(
+            (pl.col("trade_date").dt.weekday() <= 5).cast(pl.Int64).alias("is_open")
+        ),
+    }
     if adjustment is not None:
         datasets["stock_daily"] = frame.with_columns(
             pl.col("close").alias(column) for column in ("open", "high", "low")
@@ -2688,3 +2705,76 @@ def test_close_counts_candidates_when_target_day_fails_quality(
     assert output.run_id is None
     successful = catalog.list_successful_runs(output.derived_id, output.version)
     assert len(successful) == int(establish_prior)
+
+
+@pytest.mark.pit
+def test_cross_section_uses_only_member_availability(sqlite_client, tmp_path):
+    day = date(2026, 1, 5)
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1, 2, 3],
+            "trade_date": [day] * 3,
+            "close": [10.0, 20.0, 99.0],
+        }
+    )
+    membership = [
+        {"instrument_id": 1, "effective_from": "2026-01-02"},
+        {"instrument_id": 2, "effective_from": "2026-01-02"},
+        {"instrument_id": 3, "effective_from": "2026-01-09", "known_at": "2026-01-02"},
+    ]
+    for observed in (day, date(2026, 1, 8)):
+        inputs = frame.with_columns(
+            pl.when(pl.col("instrument_id") == 3)
+            .then(pl.lit(observed))
+            .otherwise(pl.lit(day))
+            .alias("knowledge_date")
+        )
+        service, reader, _, _, _, request, _ = _canonical_materializer(
+            sqlite_client,
+            tmp_path,
+            "cs_rank(market.close)",
+            membership=membership,
+            frame=inputs,
+        )
+        run = service.materialize(request)
+        actual = reader.read_run_frame(request.derived_id, 1, run.run_id)
+        assert actual["instrument_id"].to_list() == [1, 2]
+        assert actual["value"].to_list() == [0.5, 1.0]
+        assert actual["availability_time"].dt.strftime("%F %T").to_list() == [
+            "2026-01-05 07:00:00",
+            "2026-01-05 07:00:00",
+        ]
+
+
+@pytest.mark.pit
+def test_automatic_close_blocks_one_finite_value_in_the_fixed_pool(
+    sqlite_client, tmp_path
+):
+    frame = pl.DataFrame(
+        {
+            "instrument_id": range(1, 5501),
+            "trade_date": [date(2026, 1, 7)] * 5500,
+            "close": [10.0] + [None] * 5499,
+        }
+    )
+    service, reader, _, _, _, request, _ = _canonical_materializer(
+        sqlite_client,
+        tmp_path,
+        "market.close",
+        frame=frame,
+        minimum_close_coverage=0.8,
+    )
+    assert request.source_snapshot_id is not None
+    (output,) = service.materialize_close_session(
+        trade_date="2026-01-07",
+        scope_key="equities",
+        data_version_id=request.source_snapshot_id.removeprefix("canonical:"),
+    )
+    assert output.run_id is not None
+    assert (output.eligible_count, output.valid_value_count) == (5500, 1)
+    assert output.coverage_reason == "CLOSE_COVERAGE_BELOW_MINIMUM"
+    assert not output.qualified
+    on_demand = reader.read_run_frame(request.derived_id, 1, output.run_id)
+    assert on_demand.filter(pl.col("value").is_finite())["instrument_id"].to_list() == [
+        1
+    ]

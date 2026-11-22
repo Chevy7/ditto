@@ -93,8 +93,6 @@ class ForwardReturnService:
         frame = frame.with_columns(
             pl.col("trade_date").cast(pl.Date), pl.col("instrument_id").cast(pl.Int64)
         )
-        if frame["availability_time"].null_count():
-            raise AppQueryError("factor availability must be complete")
         sessions = self._schedule.select(
             pl.col("trade_date").alias("decision_date"),
             decision_close().alias("decision_time"),
@@ -126,6 +124,8 @@ class ForwardReturnService:
             eligible = rows.join(
                 pending.select("trade_date", "decision_time"), on="trade_date"
             ).filter(member_at(pl.col("decision_time")))
+            if eligible["availability_time"].null_count():
+                raise AppQueryError("eligible factor availability must be complete")
             blockers = (
                 eligible.filter(pl.col("availability_time") >= pl.col("decision_time"))
                 .group_by("trade_date")
@@ -246,13 +246,14 @@ class ForwardReturnService:
             .join(self._aligned_dates, on="trade_date", how="anti")
             .height
         )
-        eligible = active_member_keys(
-            self._membership,
-            sessions=self.candidate_frame.select("trade_date").filter(
-                pl.col("trade_date").is_between(first, last)
-            ),
-        ).height
         inputs = self._publication.manifest.inputs
+        coverage_sessions = self._schedule.filter(
+            pl.col("trade_date").is_between(first, last)
+            & (decision_close() <= inputs.source_cutoff)
+        )
+        eligible = active_member_keys(
+            self._membership, sessions=coverage_sessions
+        ).height
         return FactorEvaluationSample(
             asset_class=self.asset_class,
             scope_key=inputs.scope_key,

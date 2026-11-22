@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 1eb2e1e8aea0321a219741342fa69e99a295506d225b17166cca3a66d51a844d
+ * Schema SHA-256: 4e9803555d3d67ba7062ef3b52ac02448abafac889458619097b5c447348a682
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9527,8 +9527,16 @@ export interface components {
         CloseFactorReceipt: {
             /** Candidate Count */
             candidate_count?: number | null;
+            /** Coverage Reason */
+            coverage_reason?: string | null;
             /** Derived Id */
             derived_id: string;
+            /** Eligible Count */
+            eligible_count?: number | null;
+            /** Minimum Coverage */
+            minimum_coverage?: number | null;
+            /** Missing Row Count */
+            missing_row_count?: number | null;
             /** Run Id */
             run_id?: string | null;
             /** Valid Value Count */

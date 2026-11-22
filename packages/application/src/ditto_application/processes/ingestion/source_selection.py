@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Protocol
 
+from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.models import Dataset
@@ -147,6 +148,7 @@ class AutoSourceIngestionCoordinator:
         *,
         snapshot_reader: ProviderSnapshotReader | None = None,
         lifecycle_reader: PartitionLifecycleReader | None = None,
+        source_health_reader: SourceHealthEvidenceReader | None = None,
         date_range_lister: DateRangeLister | None = None,
         default_source: str = "tushare",
     ) -> None:
@@ -162,6 +164,7 @@ class AutoSourceIngestionCoordinator:
         }
         self._snapshot_reader = snapshot_reader
         self._lifecycle_reader = lifecycle_reader
+        self._source_health_reader = source_health_reader
         self._date_range_lister = date_range_lister
         normalized_default_source = default_source.lower()
         self._default_source = (
@@ -364,6 +367,7 @@ class AutoSourceIngestionCoordinator:
             available_sources=tuple(self._coordinators),
             snapshots=self._snapshot_reader,
             lifecycle=self._lifecycle_reader,
+            source_health_reader=self._source_health_reader,
         )
 
     def _coordinator_for_source(self, source: str) -> IngestionCoordinatorLike:

@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Literal, NamedTuple, Protocol, cast
 
 import orjson
 import polars as pl
@@ -66,6 +66,7 @@ __all__ = [
 
 
 REPORT_WRITE_FAILURE = "Backtest report write interrupted"
+type ReportTerminalStatus = Literal["completed", "cancelled", "failed"]
 
 
 @dataclass(frozen=True)
@@ -79,7 +80,8 @@ class ArtifactPersistContext:
     fee_statement: Mapping[str, object] | None = None
     request_hash: str = ""
     run_config_hash: str = ""
-    can_complete: bool = True
+    terminal_status: ReportTerminalStatus = "completed"
+    terminal_error: str = ""
 
 
 @dataclass(frozen=True)
@@ -145,6 +147,8 @@ def persist_audit(
     run_id: str,
     report: BacktestReport,
     audit_service: ExecutionAuditService,
+    *,
+    idempotent: bool = False,
 ) -> None:
     """
     持久化审计日志到 ExecutionAuditService.
@@ -155,6 +159,7 @@ def persist_audit(
         run_id: 运行标识。
         report: 回测报告（含 risk_log 和 pre_trade_log）。
         audit_service: 审计日志持久化服务。
+        idempotent: Compare the first stored batch before replaying the write.
 
     """
     risk_payloads = tuple(
@@ -187,8 +192,12 @@ def persist_audit(
         )
         for r in report.pre_trade_log
     )
-    audit_service.save_risk_log(run_id, risk_payloads)
-    audit_service.save_pre_trade_log(run_id, pre_trade_payloads)
+    if idempotent:
+        audit_service.save_risk_log(run_id, risk_payloads, idempotent=True)
+        audit_service.save_pre_trade_log(run_id, pre_trade_payloads, idempotent=True)
+    else:
+        audit_service.save_risk_log(run_id, risk_payloads)
+        audit_service.save_pre_trade_log(run_id, pre_trade_payloads)
 
 
 def persist_artifact(
@@ -271,7 +280,8 @@ def persist_artifact(
                     request_hash=ctx.request_hash,
                     run_config_hash=ctx.run_config_hash,
                     created_at=created_at,
-                    can_complete=ctx.can_complete,
+                    terminal_status=ctx.terminal_status,
+                    terminal_error=ctx.terminal_error,
                     metadata=metadata,
                     files={},
                 ),
@@ -307,7 +317,8 @@ class ReportInstallation(BaseModel):
     request_hash: str
     run_config_hash: str
     created_at: str
-    can_complete: bool
+    terminal_status: ReportTerminalStatus
+    terminal_error: str
     metadata: dict[str, object]
     files: dict[str, str]
 
@@ -416,12 +427,20 @@ def _publish_report_directory(
         return package
 
 
+class RecoveredBacktestReport(NamedTuple):
+    """Original return inputs and the report's restored business disposition."""
+
+    status: ReportTerminalStatus
+    initial_cash: float
+    final_nav: float
+
+
 class BacktestReportRecovery(Protocol):
     """Reclaim an installed job report and return its original cash and NAV."""
 
     def __call__(
         self, run_id: str, request_hash: str, /
-    ) -> tuple[float, float] | None: ...
+    ) -> RecoveredBacktestReport | None: ...
 
 
 def recover_backtest_report(
@@ -430,7 +449,7 @@ def recover_backtest_report(
     runs: RunLifecycleService,
     run_id: str,
     request_hash: str,
-) -> tuple[float, float] | None:
+) -> RecoveredBacktestReport | None:
     """Finish a previously installed report without rebuilding inputs or trading."""
     directory = layout.report_dir(run_id)
     if not directory.exists():
@@ -443,21 +462,14 @@ def recover_backtest_report(
     run = runs.get_run(run_id)
     if run is None or not _matches_installed_run(package, run, request_hash):
         raise AppProcessError(f"Conflicting backtest report for {run_id}")
-    if not package.can_complete or run.status == "cancelled":
-        raise AppProcessError(f"Backtest report cannot complete run {run_id}")
     totals = _installed_totals(package)
-    current = _claim_report_completion(runs, run)
+    current = _claim_report_completion(runs, run, package)
     try:
         artifacts.save_artifact(package.artifact())
-        if current.status != "completed" and not runs.mark_completed(run_id):
-            latest = runs.get_run(run_id)
-            if latest is None or latest.status != "completed":
-                raise AppProcessError(
-                    f"Backtest report run could not complete: {run_id}"
-                )
+        _restore_report_status(runs, current, package)
     except (OSError, sqlite3.Error) as exc:
         raise AppProcessError(f"{REPORT_WRITE_FAILURE}: {exc}") from exc
-    return totals
+    return RecoveredBacktestReport(package.terminal_status, *totals)
 
 
 def _installed_totals(package: ReportInstallation) -> tuple[float, float]:
@@ -488,18 +500,37 @@ def _matches_installed_run(
 def _claim_report_completion(
     runs: RunLifecycleService,
     run: StrategyRunRecord,
+    package: ReportInstallation,
 ) -> StrategyRunRecord:
-    if run.status == "failed":
-        if not run.error_message.startswith(REPORT_WRITE_FAILURE):
-            raise AppProcessError(
-                f"Backtest report run is not recoverable: {run.run_id}"
-            )
-        if runs.retry_failed(run.run_id, config_json=run.config_json):
-            runs.mark_running(run.run_id)
+    if run.status == "failed" and run.error_message.startswith(REPORT_WRITE_FAILURE):
+        runs.retry_failed(run.run_id, config_json=run.config_json)
     current = runs.get_run(run.run_id)
-    if current is None or current.status not in ("running", "completed"):
+    if current is not None and current.status == "pending":
+        runs.mark_running(run.run_id)
+        current = runs.get_run(run.run_id)
+    if current is None or current.status not in ("running", package.terminal_status):
         raise AppProcessError(f"Backtest report retry could not claim {run.run_id}")
     return current
+
+
+def _restore_report_status(
+    runs: RunLifecycleService,
+    run: StrategyRunRecord,
+    package: ReportInstallation,
+) -> None:
+    if run.status == package.terminal_status:
+        return
+    match package.terminal_status:
+        case "completed":
+            applied = runs.mark_completed(run.run_id)
+        case "cancelled":
+            applied = runs.mark_cancelled(run.run_id)
+        case "failed":
+            applied = runs.mark_failed(run.run_id, package.terminal_error)
+    if not applied:
+        latest = runs.get_run(run.run_id)
+        if latest is None or latest.status != package.terminal_status:
+            raise AppProcessError(f"Backtest report status changed for {run.run_id}")
 
 
 def _strategy_promotion_artifact(

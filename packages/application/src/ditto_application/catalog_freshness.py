@@ -33,7 +33,7 @@ from ditto_data.catalog.snapshot_completion import (
     completed_snapshots,
     is_completed_checkpoint,
 )
-from ditto_data.catalog.source_health_evidence import SourceHealthFacts
+from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
@@ -391,11 +391,12 @@ def _assess_source_coverage(
 
 
 def source_coverage_for_scope(
-    facts: SourceHealthFacts,
+    reader: SourceHealthEvidenceReader,
     keys: tuple[tuple[str, str], ...],
     trade_dates: tuple[str, ...],
 ) -> dict[tuple[str, str, str], SourceCoverageEvidence]:
     """Assess all request keys from one set of scoped storage facts."""
+    facts = reader(keys, trade_dates)
     pending: dict[tuple[str, str], list[PartitionCheckpoint]] = defaultdict(list)
     snapshots: dict[tuple[str, str], list[ProviderSnapshot]] = defaultdict(list)
     for item in facts.pending:
@@ -746,6 +747,7 @@ def select_ingestion_source(
     available_sources: tuple[str, ...],
     snapshots: ProviderSnapshotReader | None = None,
     lifecycle: PartitionLifecycleReader | None = None,
+    source_health_reader: SourceHealthEvidenceReader | None = None,
 ) -> str:
     """Select the runtime source that should drive this ingestion request."""
     normalized_sources = tuple(
@@ -770,15 +772,26 @@ def select_ingestion_source(
         if metadata is not None and metadata.default_source in candidates
         else candidates[0]
     )
-    if snapshots is None or lifecycle is None:
+    if source_health_reader is not None:
+        keys = tuple((dataset, source) for source in candidates)
+        evidence = source_coverage_for_scope(source_health_reader, keys, (trade_date,))
+        assessments = tuple(
+            evidence[dataset, source, trade_date] for source in candidates
+        )
+    elif snapshots is not None and lifecycle is not None:
+        assessments = tuple(
+            source_coverage_evidence(
+                snapshots,
+                lifecycle,
+                dataset=dataset,
+                source=source,
+                trade_date=trade_date,
+            )
+            for source in candidates
+        )
+    else:
         return default_source
 
-    assessments = tuple(
-        source_coverage_evidence(
-            snapshots, lifecycle, dataset=dataset, source=source, trade_date=trade_date
-        )
-        for source in candidates
-    )
     return select_source_from_coverage(assessments, default_source)
 
 

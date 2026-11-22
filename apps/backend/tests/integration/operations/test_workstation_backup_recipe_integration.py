@@ -19,11 +19,16 @@ from unittest.mock import Mock
 import orjson
 import polars as pl
 import pytest
-from ditto_application.artifact_evidence import ArtifactFileLayout
+from ditto_application.artifact_evidence import (
+    ArtifactFileLayout,
+    save_participation_file,
+)
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.backtest_audit import (
+    REPORT_WRITE_FAILURE,
     ArtifactPersistConfig,
     ArtifactPersistContext,
+    ReportTerminalStatus,
     persist_artifact,
     recover_backtest_report,
 )
@@ -1381,7 +1386,11 @@ def test_backup_checks_fuyao_original_referenced_only_by_deadline(tmp_path):
         backup_workstation_state(data_root=source, backup_dir=tmp_path / "backup")
 
 
-def _install_backtest_report_and_exit(root: Path, request_hash: str) -> None:
+def _install_backtest_report_and_exit(
+    root: Path,
+    request_hash: str,
+    terminal_status: ReportTerminalStatus = "completed",
+) -> None:
     """Interrupt an actual completed file install immediately before SQLite indexing."""
     request_json = '{"data_version_id":"' + "a" * 64 + '"}'
     report = build_report(
@@ -1421,6 +1430,10 @@ def _install_backtest_report_and_exit(root: Path, request_hash: str) -> None:
             report=report,
             request_hash=request_hash,
             run_config_hash=sha256(request_json.encode()).hexdigest(),
+            terminal_status=terminal_status,
+            terminal_error="held valuation unavailable"
+            if terminal_status == "failed"
+            else "",
         ),
         ArtifactPersistConfig(
             strategy_id="restored-strategy",
@@ -1553,6 +1566,11 @@ def _recover_and_seed_backtest_history(
         monkeypatch.setattr(jobs, "create_strategy_bundle", bundle)
         with pytest.raises(AppProcessError, match="Conflicting backtest report"):
             jobs.run_backtest_flow.fn(replace(request, initial_cash=2_000))
+        # A second worker died after resetting FAILED but before RUNNING.
+        current = runs.get_run(run_id)
+        assert current is not None
+        assert runs.mark_failed(run_id, REPORT_WRITE_FAILURE)
+        assert runs.retry_failed(run_id, config_json=current.config_json)
         for _ in range(2):
             restored_run = jobs.run_backtest_flow.fn(request)
             assert restored_run["status"] == "completed"
@@ -1561,6 +1579,28 @@ def _recover_and_seed_backtest_history(
         record = artifacts.get_artifact(f"artifact-{run_id}")
         assert record is not None
         assert reader.list_for_runs((run_id,), ArtifactKind.BACKTEST_REPORT) == [record]
+
+        directory = layout.artifact_dir(run_id, "daily_participation")
+        evidence = save_participation_file(
+            directory,
+            pl.DataFrame(
+                {
+                    "instrument_id": [1],
+                    "trade_date": ["2026-01-05"],
+                    "status": ["eligible"],
+                }
+            ),
+        )
+        artifacts.save_artifact(
+            StrategyArtifactRecord(
+                artifact_id=f"{run_id}:daily_participation",
+                strategy_id=request.strategy_id,
+                run_id=run_id,
+                artifact_type=ArtifactKind.DAILY_PARTICIPATION,
+                file_path=str(directory.relative_to(layout.root)),
+                metadata={"evidence_files": {"participation": evidence}},
+            )
+        )
 
         for index in range(40):
             other = f"historical-{index:02}"
@@ -1620,6 +1660,21 @@ def _assert_restored_backtest_product_readback(restored: Path, run_id: str) -> N
         ] == [(1, 100)]
         assert (summary := facade.get_run(run_id)) is not None
         assert summary.report_state == "available"
+        request = facade.get_request(run_id)
+        assert request is not None
+        participation = request["participation_summary"]
+        assert isinstance(participation, dict)
+        assert participation["rows"] == 1
+        identity = participation["identity"]
+        assert isinstance(identity, str)
+        assert facade.get_participation(run_id, identity=identity) == {
+            "identity": identity,
+            "total": 1,
+            "offset": 0,
+            "items": [
+                {"instrument_id": 1, "trade_date": "2026-01-05", "status": "eligible"}
+            ],
+        }
         sql: list[str] = []
         restored_pool.get_connection().set_trace_callback(sql.append)
         page = facade.list_runs(limit=2)
@@ -1635,3 +1690,54 @@ def _assert_restored_backtest_product_readback(restored: Path, run_id: str) -> N
         assert any(row.report_state == "missing" for row in page)
     finally:
         restored_pool.close()
+
+
+@pytest.mark.parametrize("status", ["cancelled", "failed"])
+def test_restart_registers_diagnostics_without_completing_the_run(
+    tmp_path: Path,
+    status: ReportTerminalStatus,
+) -> None:
+    worker = multiprocessing.get_context("spawn").Process(
+        target=_install_backtest_report_and_exit, args=(tmp_path, "request", status)
+    )
+    worker.start()
+    worker.join(timeout=60)
+    if worker.is_alive():
+        worker.kill()
+        worker.join()
+        pytest.fail("interrupted report worker did not exit")
+    assert worker.exitcode == 73
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        writer = SQLiteStrategyRunWriter(pool)
+        writer.init_schema()
+        runs = StrategyRunLifecycleStore(SQLiteStrategyRunReader(pool), writer)
+        runs.create_run(
+            "restored-report",
+            "restored-strategy",
+            "1",
+            mode="backtest",
+            config_json='{"data_version_id":"' + "a" * 64 + '"}',
+        )
+        assert runs.mark_running("restored-report")
+        artifact_writer = SQLiteStrategyArtifactWriter(pool)
+        artifact_writer.init_schema()
+        artifacts = StrategyArtifactService(
+            SQLiteStrategyArtifactReader(pool), artifact_writer
+        )
+        layout = ArtifactFileLayout(tmp_path / "strategy-artifacts")
+        for _ in range(2):
+            result = recover_backtest_report(
+                layout, artifacts, runs, "restored-report", "request"
+            )
+            assert result is not None
+            assert result.status == status
+        run = runs.get_run("restored-report")
+        assert run is not None
+        assert run.status == status
+        assert run.error_message == (
+            "held valuation unavailable" if status == "failed" else ""
+        )
+        assert artifacts.get_artifact("artifact-restored-report") is not None
+    finally:
+        pool.close()

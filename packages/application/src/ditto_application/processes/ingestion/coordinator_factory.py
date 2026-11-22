@@ -10,6 +10,7 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadReader,
     ProviderPayloadWriter,
 )
+from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.ingestion.ingestion_cursor_store import (
     IngestionCursorStore,
@@ -93,6 +94,7 @@ class CoordinatorRuntimeContext:
     provider_payload_reader: ProviderPayloadReader | None = None
     snapshot_reader: ProviderSnapshotReader | None = None
     lifecycle_reader: PartitionLifecycleReader | None = None
+    source_health_reader: SourceHealthEvidenceReader | None = None
 
 
 def _registered_source_or_default[FetcherT](
@@ -320,6 +322,7 @@ def create_coordinator(
                 coordinators,
                 snapshot_reader=runtime_ctx.snapshot_reader,
                 lifecycle_reader=runtime_ctx.lifecycle_reader,
+                source_health_reader=runtime_ctx.source_health_reader,
                 date_range_lister=date_range_lister,
                 default_source=Source.TUSHARE.value,
             )

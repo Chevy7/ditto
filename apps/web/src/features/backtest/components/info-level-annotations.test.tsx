@@ -44,8 +44,8 @@ describe("BacktestPage info-level annotations", () => {
 	it("annotates the four persistent/active L1 information units", async () => {
 		render(<BacktestPage />, { wrapper: createWrapper() });
 
-		// Wait for the overview before checking its persistent information units.
-		await screen.findByText("净值 vs 基准");
+		// The persistent units render with the run metadata.
+		await screen.findByTestId("backtest-detail-meta");
 
 		const l1Units = document.querySelectorAll("[data-info-level='l1']");
 		const l1UnitNames = Array.from(l1Units).map((el) => el.getAttribute("data-info-unit"));

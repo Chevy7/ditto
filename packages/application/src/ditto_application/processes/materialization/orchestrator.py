@@ -59,7 +59,7 @@ from ditto_features.services.spec_registration import (
 from ditto_platform.foundation import logger
 
 from ditto_application.config import now_iso
-from ditto_application.exceptions import AppProcessError
+from ditto_application.exceptions import AppError, AppProcessError
 from ditto_application.processes.materialization.dependency_refs import dependency_refs
 from ditto_application.processes.materialization.factor_orthogonalization import (
     FactorOrthogonalizationService,
@@ -105,6 +105,15 @@ class CloseFactorOutput:
     run_id: str | None = None
     candidate_count: int | None = None
     valid_value_count: int = 0
+    eligible_count: int | None = None
+    missing_row_count: int | None = None
+    minimum_coverage: float | None = None
+    coverage_reason: str | None = "CLOSE_COVERAGE_NOT_VERIFIED"
+
+    @property
+    def qualified(self) -> bool:
+        """The declared minimum was met on a bound, non-empty member set."""
+        return self.run_id is not None and self.coverage_reason is None
 
 
 @dataclass(frozen=True)
@@ -287,17 +296,18 @@ def _propagate_availability(
     if "availability_time" not in frame.columns:
         return frame
     available = pl.col("availability_time")
-    if plan.requires_full_day:
-        available = available.max().over(list(spec.effective_time_keys))
-    frame = frame.with_columns(available.alias("availability_time"))
     if plan.lookback > 0:
-        if plan.requires_full_day:
-            frame = frame.sort([*spec.effective_time_keys, *spec.entity_keys])
-            available = pl.col("availability_time").cum_max()
-        else:
-            available = (
-                pl.col("availability_time").cum_max().over(list(spec.entity_keys))
-            )
+        frame = frame.sort([*spec.effective_time_keys, *spec.entity_keys])
+        frame = frame.with_columns(
+            available.cum_max().over(list(spec.entity_keys)).alias("availability_time")
+        )
+    if plan.requires_full_day:
+        if "__ditto_member" in frame.columns:
+            available = pl.when(pl.col("__ditto_member")).then(available)
+        available = available.max().over(list(spec.effective_time_keys))
+        if plan.lookback > 0:
+            # A rolling operand can consume earlier cross-sectional outputs.
+            available = available.cum_max()
         frame = frame.with_columns(available.alias("availability_time"))
     return frame
 
@@ -320,6 +330,38 @@ def _finite_value_count(frame: pl.DataFrame) -> int:
         return 0
     finite = frame.select(pl.col("value").cast(pl.Float64).is_finite().sum()).item()
     return int(finite)
+
+
+def _qualify_close_coverage(
+    output: CloseFactorOutput,
+    eligible_count: int,
+    observed: pl.DataFrame,
+    visible: pl.DataFrame,
+    minimum: object,
+) -> CloseFactorOutput:
+    valid = _finite_value_count(visible)
+    declared = (
+        minimum
+        if isinstance(minimum, (int, float)) and not isinstance(minimum, bool)
+        else None
+    )
+    if eligible_count == 0:
+        reason = "CLOSE_MEMBERSHIP_EMPTY"
+    elif declared is None or not 0 < declared <= 1:
+        reason = "CLOSE_COVERAGE_THRESHOLD_MISSING"
+        declared = None
+    elif valid / eligible_count < declared:
+        reason = "CLOSE_COVERAGE_BELOW_MINIMUM"
+    else:
+        reason = None
+    return replace(
+        output,
+        valid_value_count=valid,
+        eligible_count=eligible_count,
+        missing_row_count=eligible_count - observed.height,
+        minimum_coverage=declared,
+        coverage_reason=reason,
+    )
 
 
 class DerivedMaterializationOrchestrator:
@@ -645,6 +687,7 @@ class DerivedMaterializationOrchestrator:
                 record.version,
                 candidate_count=candidates,
                 valid_value_count=finite,
+                coverage_reason="CLOSE_FACTOR_MINIMAL_DQ_FAILED",
             )
         return self._read_close_output(
             reader, record, result.run_id, trade_date, data_version_id
@@ -676,8 +719,8 @@ class DerivedMaterializationOrchestrator:
                 observed = observed or output
         return observed
 
-    @staticmethod
     def _read_close_output(
+        self,
         reader: DerivedArtifactReader,
         record: DerivedSpecRecord,
         run_id: str,
@@ -695,18 +738,50 @@ class DerivedMaterializationOrchestrator:
         reader.assert_manifest_usable(manifest)
         retained = reader.read_run_frame(record.derived_id, record.version, run_id)
         reader.assert_manifest_usable(manifest)
-        if retained.is_empty():
-            return CloseFactorOutput(record.derived_id, record.version, run_id, 0)
-        time_key = hydrate_spec(record).effective_time_keys[0]
-        target = retained.filter(
-            pl.col(time_key).cast(pl.String).str.slice(0, 10) == trade_date
+        spec = hydrate_spec(record)
+        scope_key = spec.universe_id
+        time_key = spec.effective_time_keys[0]
+        target = (
+            retained.filter(
+                pl.col(time_key).cast(pl.String).str.slice(0, 10) == trade_date
+            )
+            if not retained.is_empty()
+            else retained
         )
-        return CloseFactorOutput(
+        observed = CloseFactorOutput(
             record.derived_id,
             record.version,
             run_id,
             target.height,
             _finite_value_count(target),
+        )
+        if scope_key is None or not isinstance(
+            self._input_provider, RuntimeDerivedInputProvider
+        ):
+            return observed
+        if spec.entity_keys != ("instrument_id",):
+            return replace(observed, coverage_reason="CLOSE_MEMBERSHIP_KEY_UNSUPPORTED")
+        try:
+            members, cutoff = self._input_provider.close_members(
+                data_version_id, scope_key, trade_date
+            )
+        except (AppError, ValueError, OSError):
+            return replace(observed, coverage_reason="CLOSE_MEMBERSHIP_UNAVAILABLE")
+        eligible = (
+            target.with_columns(pl.col("instrument_id").cast(pl.Int64)).join(
+                members.select("instrument_id"), on="instrument_id", how="semi"
+            )
+            if not target.is_empty()
+            else target
+        )
+        visible = (
+            eligible.filter(pl.col("availability_time") <= cutoff)
+            if "availability_time" in eligible.columns
+            else eligible.clear()
+        )
+        minimum = record.spec_json.get("minimum_close_coverage")
+        return _qualify_close_coverage(
+            observed, members.height, eligible, visible, minimum
         )
 
     # ------------------------------------------------------------------

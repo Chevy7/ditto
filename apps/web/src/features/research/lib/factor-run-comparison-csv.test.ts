@@ -201,9 +201,11 @@ it("retains the full source manifest once in a full-window series CSV", () => {
 it("keeps missing IC empty and exports measured quantile sample counts", () => {
 	const original = toFactorEvaluationRunDetail(detail(0, 2));
 	const dates = original.series.dates;
+	const sample = summary().sample;
+	if (!sample) throw new Error("missing fixture");
 	const saved: FactorEvaluationRunDetail = {
 		...original,
-		sample: summary().sample ?? null,
+		sample: { ...sample, eligibleCount: 61, missingRowCount: 1, immatureLabelCount: 10 },
 		icSummary: { ...original.icSummary, mean: null, pValue: null, validDays: 0 },
 		series: {
 			...original.series,
@@ -219,5 +221,10 @@ it("keeps missing IC empty and exports measured quantile sample counts", () => {
 	expect(factorRunMetricsRow(saved).icMean).toBe("—");
 	expect(factorRunMetricsRow(saved).pValue).toBe("—");
 	const [header, row] = toFactorRunSeriesCsv(saved).split("\r\n");
-	expect(row?.split(",")[header?.split(",").indexOf("q_1_sample_count") ?? -1]).toBe("2");
+	const columns = header?.split(",") ?? [];
+	const values = row?.split(",") ?? [];
+	expect(values[columns.indexOf("q_1_sample_count")]).toBe("2");
+	expect(values[columns.indexOf("candidate_count")]).toBe("60");
+	expect(values[columns.indexOf("eligible_count")]).toBe("61");
+	expect(values[columns.indexOf("missing_row_count")]).toBe("1");
 });

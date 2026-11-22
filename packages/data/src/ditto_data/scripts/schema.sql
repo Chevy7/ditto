@@ -241,13 +241,17 @@ CREATE TABLE IF NOT EXISTS universe_membership_observation (
     known_at_source TEXT,
     effective_to_known_at TEXT,
     effective_to_known_at_source TEXT,
+    roster_asof DATE,
+    same_day_history TEXT NOT NULL DEFAULT '[]',
     PRIMARY KEY (universe_id, instrument_id, effective_from),
     FOREIGN KEY (universe_id, instrument_id, effective_from)
         REFERENCES universe_constituent(universe_id, instrument_id, effective_from)
         ON DELETE CASCADE,
     CHECK ((known_at IS NULL) = (known_at_source IS NULL)),
     CHECK ((effective_to_known_at IS NULL) = (effective_to_known_at_source IS NULL)),
-    CHECK (known_at IS NOT NULL OR effective_to_known_at IS NOT NULL)
+    CHECK (known_at IS NOT NULL OR effective_to_known_at IS NOT NULL
+        OR roster_asof IS NOT NULL),
+    CHECK (json_valid(same_day_history) AND json_type(same_day_history) = 'array')
 );
 
 -- 证券名称变更历史

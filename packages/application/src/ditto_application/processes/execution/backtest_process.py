@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -60,8 +61,10 @@ from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.backtest_audit import (
+    REPORT_WRITE_FAILURE,
     ArtifactPersistConfig,
     ArtifactPersistContext,
+    ReportTerminalStatus,
     persist_artifact,
     persist_audit,
     persist_daily_participation,
@@ -768,11 +771,19 @@ class BacktestService:
         # presence proves audit and lineage were already written.
         self._persist_audit(run_id, report)
         self._record_lineage(run_id, manifest=engine_result.manifest)
+        terminal_status: ReportTerminalStatus = (
+            "failed"
+            if valuation_failure is not None
+            else "cancelled"
+            if engine_result.cancelled
+            else "completed"
+        )
         self._persist_artifact(
             run_id,
             report,
             manifest=engine_result.manifest,
-            can_complete=not engine_result.cancelled and valuation_failure is None,
+            terminal_status=terminal_status,
+            terminal_error=valuation_failure.message if valuation_failure else "",
         )
 
         if valuation_failure is not None:
@@ -789,7 +800,10 @@ class BacktestService:
             if engine_result.cancelled:
                 run_svc.mark_cancelled(run_id)
             else:
-                run_svc.mark_completed(run_id)
+                try:
+                    run_svc.mark_completed(run_id)
+                except sqlite3.Error as error:
+                    raise AppProcessError(f"{REPORT_WRITE_FAILURE}: {error}") from error
 
     def _build_factor_aware_bundle_builder(
         self,
@@ -835,7 +849,13 @@ class BacktestService:
         """持久化审计日志到 ExecutionAuditService。委托给 backtest_audit 模块。"""
         if self._options.audit_service is None:
             return
-        persist_audit(run_id, report, self._options.audit_service)
+        persist_audit(
+            run_id,
+            report,
+            self._options.audit_service,
+            idempotent=self._options.evidence_layout is not None
+            and self._options.artifact_dir is None,
+        )
 
     def _persist_artifact(
         self,
@@ -843,7 +863,8 @@ class BacktestService:
         report: BacktestReport,
         manifest: RunManifest | None = None,
         *,
-        can_complete: bool,
+        terminal_status: ReportTerminalStatus,
+        terminal_error: str,
     ) -> None:
         """持久化回测报告到磁盘 + StrategyArtifactService。"""
         if self._options.artifact_service is None:
@@ -863,7 +884,8 @@ class BacktestService:
                 run_config_hash=sha256(run.config_json.encode()).hexdigest()
                 if run
                 else "",
-                can_complete=can_complete,
+                terminal_status=terminal_status,
+                terminal_error=terminal_error,
                 fee_statement=build_fee_statement(
                     report,
                     self._options.rule_provider,

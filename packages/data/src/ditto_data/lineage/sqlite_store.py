@@ -103,6 +103,23 @@ class SQLiteDataLineage:
     def record_event(self, event: LineageEvent) -> None:
         """Append one lineage event and its asset relationships."""
         try:
+            if event.operation == "backtest":
+                self._client.execute("BEGIN IMMEDIATE")
+                prior = next(
+                    (
+                        row
+                        for row in self.list_events_for_run(event.run_id)
+                        if row.operation == event.operation
+                    ),
+                    None,
+                )
+                if prior is not None:
+                    if (prior.inputs, prior.outputs) != (event.inputs, event.outputs):
+                        raise ValueError(
+                            "conflicting backtest lineage for the same run"
+                        )
+                    self._client.commit()
+                    return
             cursor = self._client.execute(
                 """
                 INSERT INTO data_lineage_events (run_id, operation, timestamp)

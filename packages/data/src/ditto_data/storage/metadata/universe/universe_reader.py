@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import orjson
 import polars as pl
 from ditto_platform.foundation import DataCache, SQLiteClient, logger
 
@@ -96,7 +97,8 @@ class UniverseReader:
         rows = self._client.fetchall(
             """SELECT members.*, evidence.known_at, evidence.known_at_source,
                       evidence.effective_to_known_at,
-                      evidence.effective_to_known_at_source
+                      evidence.effective_to_known_at_source,
+                      evidence.same_day_history
             FROM universe_constituent AS members
             LEFT JOIN universe_membership_observation AS evidence
                 USING (universe_id, instrument_id, effective_from)
@@ -104,7 +106,11 @@ class UniverseReader:
             ORDER BY members.instrument_id, members.effective_from""",
             [universe_id],
         )
+        history: list[dict[str, Any]] = []
         for row in rows:
+            archive = row.pop("same_day_history")
+            if archive is not None:
+                history.extend(orjson.loads(archive))
             for key in (
                 "known_at",
                 "known_at_source",
@@ -113,7 +119,8 @@ class UniverseReader:
             ):
                 if row[key] is None:
                     del row[key]
-        return rows
+            history.append(row)
+        return history
 
     def get_constituents(
         self,

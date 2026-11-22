@@ -170,8 +170,23 @@ def test_universe_roster_replacement_replays_and_rolls_back(tmp_path: Path) -> N
             {"instrument_id": iid, "effective_from": "2026-09-30"} for iid in (3, 4)
         ]
         universe.replace_constituents("u1", records, "2026-09-30")
-        universe.replace_constituents("u1", records[:1], "2026-09-30")
+        known_at = universe.get_constituent_history("u1")[0]["known_at"]
+        updated = [
+            {
+                **records[0],
+                "weight": 0.75,
+                "source": "index_weight",
+                "source_ticker": "920001.BJ",
+            }
+        ]
+        universe.replace_constituents("u1", updated, "2026-09-30")
         retained = universe.get_constituent_history("u1")
+        assert retained[0]["known_at"] == known_at
+        assert (
+            retained[0]["weight"],
+            retained[0]["source"],
+            retained[0]["source_ticker"],
+        ) == (0.75, "index_weight", "920001.BJ")
         assert universe.get_universe("u1") == [3]
         assert retained[1]["effective_to"] == "2026-09-30"
         assert retained[1]["effective_to_known_at"] is not None
@@ -181,5 +196,14 @@ def test_universe_roster_replacement_replays_and_rolls_back(tmp_path: Path) -> N
             universe.replace_constituents("u1", [{"instrument_id": 1000}], "2026-10-01")
         assert universe.get_universe("u1") == [3]
         assert universe.get_constituent_history("u1") == retained
+
+        universe.replace_constituents(
+            "u1", [{**updated[0], "weight": 0.5}], "2026-10-01"
+        )
+        with pytest.raises(ValueError, match="predates recorded membership"):
+            universe.replace_constituents("u1", updated, "2026-09-30")
+        latest = universe.get_constituent_history("u1")[0]
+        assert latest["weight"] == 0.5
+        assert latest["known_at"] == known_at
     finally:
         pool.close()

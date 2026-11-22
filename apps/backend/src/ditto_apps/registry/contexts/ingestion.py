@@ -55,6 +55,7 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadWriter,
 )
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
+from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.ingestion.ingestion_cursor_store import IngestionCursorStore
@@ -206,6 +207,7 @@ def create_ingestion_bundle(
                     provider_payload_reader=provider_payload_reader,
                     snapshot_reader=snapshot_reader,
                     lifecycle_reader=lifecycle_reader,
+                    source_health_reader=container.get(SourceHealthEvidenceReader),
                 ),
             ) as coordinator,
         ):

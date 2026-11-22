@@ -1347,8 +1347,9 @@ def test_historical_disclosures_use_announcement_identity(
 
 
 @pytest.mark.pit
+@pytest.mark.parametrize("reenter", [False, True])
 def test_same_day_membership_exit_is_known_only_after_the_first_close(
-    tmp_path, service, time_machine
+    tmp_path, service, time_machine, reenter: bool
 ) -> None:
     pool = service.universe
     pool.create_universe("sector-evidence", "Sector", universe_type="sector")
@@ -1366,6 +1367,29 @@ def test_same_day_membership_exit_is_known_only_after_the_first_close(
     time_machine.move_to("2026-01-06T16:00:00+08:00", tick=False)
     pool.replace_constituents("sector-evidence", members[1:], "2026-01-05")
     assert pool.get_constituent_history("sector-evidence") == retained
+    if reenter:
+        with pytest.raises(ValueError, match="disjoint observed exit"):
+            pool.add_constituents(
+                "sector-evidence",
+                [
+                    {
+                        **members[0],
+                        "known_at": "2026-01-05T15:00:00+08:00",
+                        "known_at_source": "provider:earlier-notice",
+                    }
+                ],
+            )
+        assert pool.get_constituent_history("sector-evidence") == retained
+        pool.replace_constituents("sector-evidence", members, "2026-01-05")
+        with pytest.raises(ValueError, match="exit observation predates entry"):
+            pool.remove_constituent(
+                "sector-evidence",
+                3,
+                "2026-01-05",
+                known_at="2026-01-06T15:59:59+08:00",
+                known_at_source="provider:earlier-notice",
+            )
+        assert pool.get_universe("sector-evidence") == [3, 4]
 
     intervals = freeze_membership_intervals(
         service, "sector-evidence", start="2026-01-05", end="2026-01-07"
@@ -1373,24 +1397,28 @@ def test_same_day_membership_exit_is_known_only_after_the_first_close(
     roster = list(
         freeze_roster(service, intervals, start="2026-01-05", source="tushare")
     )
-    by_id = {row["instrument_id"]: row for row in roster}
-    assert by_id[3]["known_at"] == "2026-01-05T06:59:59+00:00"
-    assert by_id[3]["effective_to_known_at"] == "2026-01-05T07:00:01+00:00"
-    assert by_id[3]["known_at_source"] == by_id[3]["effective_to_known_at_source"]
-    assert str(by_id[3]["known_at_source"]).startswith("local:")
+    spells = [row for row in roster if row["instrument_id"] == 3]
+    assert len(spells) == 1 + reenter
+    assert spells[0]["known_at"] == "2026-01-05T06:59:59+00:00"
+    assert spells[0]["effective_to_known_at"] == "2026-01-05T07:00:01+00:00"
+    assert spells[0]["known_at_source"] == spells[0]["effective_to_known_at_source"]
+    assert str(spells[0]["known_at_source"]).startswith("local:")
+    if reenter:
+        assert spells[1]["effective_from"] == "2026-01-05"
+        assert spells[1]["known_at"] == "2026-01-06T08:00:00+00:00"
 
-    dates = [date(2026, 1, day) for day in (5, 6, 7)]
+    dates = [date(2026, 1, day) for day in (5, 6, 7, 8)]
     canonical = CanonicalDataService(tmp_path / "canonical")
-    label_cutoff = datetime(2026, 1, 8, tzinfo=UTC)
+    label_cutoff = datetime(2026, 1, 9, tzinfo=UTC)
     identity = publish_market_inputs(
         canonical,
         {
-            "calendar": pl.DataFrame({"trade_date": dates, "is_open": [1, 1, 1]}),
+            "calendar": pl.DataFrame({"trade_date": dates, "is_open": [1] * 4}),
             "stock_daily": pl.DataFrame(
                 {
                     "trade_date": dates * 2,
-                    "instrument_id": [3] * 3 + [4] * 3,
-                    "close": [10.0, 11.0, 12.0, 10.0, 12.0, 15.0],
+                    "instrument_id": [3] * 4 + [4] * 4,
+                    "close": [10.0, 11.0, 12.0, 18.0, 10.0, 12.0, 15.0, 21.0],
                     "knowledge_date": dates * 2,
                 }
             ),
@@ -1401,25 +1429,28 @@ def test_same_day_membership_exit_is_known_only_after_the_first_close(
     )
     factor = pl.DataFrame(
         {
-            "instrument_id": [3, 4, 3, 4],
-            "trade_date": [dates[0]] * 2 + [dates[1]] * 2,
-            "value": [1.0, 2.0, 900.0, 2.0],
+            "instrument_id": [3, 4] * 3,
+            "trade_date": [day for day in dates[:3] for _ in range(2)],
+            "value": [1.0, 2.0, 900.0, 2.0, 1.0, 2.0],
             "availability_time": [
-                datetime(2026, 1, day, 6, tzinfo=UTC) for day in (5, 5, 6, 6)
+                datetime(2026, 1, day, 6, tzinfo=UTC) for day in (5, 5, 6, 6, 7, 7)
             ],
         }
     )
     evaluation = ForwardReturnService(
         canonical=canonical, publication=canonical.bind(identity), factor_frame=factor
     )
-    assert evaluation.factor_frame.select("trade_date", "instrument_id").rows() == [
-        (dates[0], 3),
-        (dates[0], 4),
-        (dates[1], 4),
-    ]
-    assert evaluation.compute("stock", "2026-01-05", "2026-01-06", 1)[
+    expected = [(dates[0], 3), (dates[0], 4), (dates[1], 4)]
+    if reenter:
+        expected.append((dates[2], 3))
+    expected.append((dates[2], 4))
+    assert (
+        evaluation.factor_frame.select("trade_date", "instrument_id").rows() == expected
+    )
+    returns = [0.1, 0.2, 0.25, 0.5, 0.4] if reenter else [0.1, 0.2, 0.25, 0.4]
+    assert evaluation.compute("stock", "2026-01-05", "2026-01-07", 1)[
         "forward_return"
-    ].to_list() == pytest.approx([0.1, 0.2, 0.25])
+    ].to_list() == pytest.approx(returns)
 
 
 @pytest.mark.pit

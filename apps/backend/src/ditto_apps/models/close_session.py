@@ -27,6 +27,10 @@ class CloseFactorReceipt(BaseModel):
     run_id: str | None = None
     candidate_count: int | None = None
     valid_value_count: int
+    eligible_count: int | None = None
+    missing_row_count: int | None = None
+    minimum_coverage: float | None = None
+    coverage_reason: str | None = None
 
 
 class ClosePublicationReceipt(BaseModel):

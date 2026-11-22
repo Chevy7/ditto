@@ -66,6 +66,20 @@ class AppStrategyQueryProvider(Provider):
         return BacktestTradeQueryFacade(artifact_service, evidence_layout)
 
     @provide
+    def backtest_artifact_reader(self) -> BacktestArtifactReader:
+        """Read JSON and Parquet reports through the established file reader."""
+        return BacktestArtifactReader()
+
+    @provide
+    def backtest_query_evidence(
+        self,
+        canonical: CanonicalDataService,
+        layout: ArtifactFileLayout,
+    ) -> BacktestQueryEvidence:
+        """Bind the product's canonical and managed artifact evidence."""
+        return BacktestQueryEvidence(canonical, layout)
+
+    @provide
     def run_read_model(
         self,
         run_service: StrategyRunLifecycleStore,
@@ -138,9 +152,9 @@ class AppStrategyQueryProvider(Provider):
         run_model: RunReadModel,
         audit_service: ExecutionAuditService,
         artifact_service: StrategyArtifactService,
+        artifact_reader: BacktestArtifactReader,
         market: MarketQueryFacade,
-        canonical_data: CanonicalDataService,
-        evidence_layout: ArtifactFileLayout,
+        evidence: BacktestQueryEvidence,
     ) -> BacktestQueryFacade:
         """回测统一查询门面."""
         return BacktestQueryFacade(
@@ -148,9 +162,9 @@ class AppStrategyQueryProvider(Provider):
             run_model=run_model,
             audit_service=audit_service,
             artifact_service=artifact_service,
-            artifact_reader=BacktestArtifactReader(),
+            artifact_reader=artifact_reader,
             market=market,
-            evidence=BacktestQueryEvidence(canonical_data, evidence_layout),
+            evidence=evidence,
         )
 
     @provide

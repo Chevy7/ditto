@@ -399,3 +399,20 @@ def test_future_member_cannot_delay_decision_and_missing_row_counts(tmp_path: Pa
     assert sample.candidate_count == 1
     assert sample.eligible_count == 2
     assert sample.missing_row_count == 1
+
+
+@pytest.mark.pit
+def test_coverage_keeps_a_session_with_no_artifact_rows(tmp_path: Path):
+    canonical, bound = _published(tmp_path)
+    first = _factor()
+    last = first.with_columns(
+        pl.lit(date(2026, 1, 7)).alias("trade_date"),
+        pl.lit(datetime(2026, 1, 7, 6, tzinfo=UTC)).alias("availability_time"),
+    )
+    service = ForwardReturnService(
+        canonical=canonical, publication=bound, factor_frame=pl.concat([first, last])
+    )
+    sample, _ = service.sample("2026-01-05", "2026-01-07", 1)
+    assert sample.candidate_count == 4
+    assert sample.eligible_count == 6
+    assert sample.missing_row_count == 2
