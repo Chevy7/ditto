@@ -1,5 +1,6 @@
 """C2 evidence keeps the first cutoff and treats gaps as absent proof."""
 
+import json
 from datetime import date, datetime, time, timedelta
 from typing import cast
 from zoneinfo import ZoneInfo
@@ -37,7 +38,7 @@ def _ledger(days: int = 5) -> ReadinessLedger:
                     worker_revision=_REVISION,
                     mode="natural",
                     started_at=_clock(session, 21, 55),
-                    scheduled_at=deadline,
+                    cutoff_at=deadline,
                     recorded_at=deadline + timedelta(seconds=1),
                     outcome="ready_by_deadline",
                     qualified_at=deadline,
@@ -46,6 +47,7 @@ def _ledger(days: int = 5) -> ReadinessLedger:
     return ReadinessLedger(
         purpose="A 股次日建议",
         checkpoint="22:45",
+        deadline_day_offset=0,
         policy_ref="local-080#C2",
         calendar_ref="pinned-calendar-sha",
         deployed_at=_clock(_START, 12),
@@ -83,8 +85,11 @@ def test_late_day_stays_failed_after_recovery_and_weekend_is_not_a_gap():
         ({"mode": "isolated"}, "ineligible"),
         ({"worker_revision": "b" * 40}, "ineligible"),
         ({"started_at": _clock(_START, 11)}, "ineligible"),
-        ({"scheduled_at": _clock(_START, 22) + timedelta(days=5)}, "ineligible"),
+        ({"cutoff_at": _clock(_START, 22) + timedelta(days=5)}, "ineligible"),
         ({"outcome": "published_after_deadline"}, "published_after_deadline"),
+        ({"outcome": "closed"}, "closed"),
+        ({"started_at": _clock(_START + timedelta(days=4), 22, 46)}, "ineligible"),
+        ({"recorded_at": _clock(_START + timedelta(days=4), 22, 44)}, "ineligible"),
         ({"qualified_at": _clock(_START + timedelta(days=4), 22, 46)}, "unverified"),
         ({"recorded_at": _clock(_START + timedelta(days=4), 23, 5)}, "missing"),
     ],
@@ -96,6 +101,16 @@ def test_fifth_day_requires_its_exact_natural_first_cutoff(change, expected):
     assert report["five_day_on_time"] is False
     sessions = cast("list[dict[str, object]]", report["sessions"])
     assert sessions[-1]["result"] == expected
+
+
+@pytest.mark.pit
+def test_natural_cutoff_worker_can_read_evidence_of_earlier_readiness():
+    ledger = _ledger()
+    item = ledger.observations[-1]
+    item.started_at = item.cutoff_at + timedelta(milliseconds=100)
+    item.qualified_at = item.cutoff_at - timedelta(minutes=20)
+
+    assert evaluate(ledger)["five_day_on_time"] is True
 
 
 def test_missing_calendar_fails_and_missing_due_checkpoint_breaks_a_streak():
@@ -115,7 +130,9 @@ def test_malformed_cutoff_cannot_hide_a_later_session():
     ledger = _ledger(8)
     ledger.calendar[7].deadline = _clock(_START, 11)
     ledger.observations.pop()
-    with pytest.raises(ValueError, match="cutoff precedes its business date"):
+    with pytest.raises(
+        ValueError, match="cutoff falls outside its declared date offset"
+    ):
         evaluate(ledger)
 
 
@@ -124,11 +141,58 @@ def test_cli_keeps_five_due_days_when_the_next_cutoff_is_pending(
 ):
     ledger = _ledger(8)
     ledger.as_of = _clock(ledger.calendar[-1].trade_date, 20)
+    item = ledger.observations[-1]
+    item.outcome = "ready_by_deadline"
+    item.recorded_at = _clock(ledger.calendar[-1].trade_date, 19)
     path = tmp_path / "ledger.json"
     path.write_text(ledger.model_dump_json())
     monkeypatch.setattr("sys.argv", ["close_five_day_readiness", str(path)])
 
     assert main() == 0
-    output = capsys.readouterr().out
-    assert '"five_day_on_time": true' in output
-    assert '"result": "pending"' in output
+    output = json.loads(capsys.readouterr().out)
+    assert output["five_day_on_time"] is True
+    assert output["sessions"][-1]["result"] == "pending"
+    assert output["sessions"][-1]["original"] is None
+    assert output["sessions"][-1]["recorded_at"] is None
+
+
+@pytest.mark.pit
+def test_morning_checkpoint_uses_business_date_before_midnight_deployment():
+    ledger = _ledger(8)
+    next_day = _START + timedelta(days=1)
+    ledger.deadline_day_offset = 1
+    ledger.deployed_at = _clock(next_day, 0, 10)
+    ledger.as_of = _clock(next_day, 8)
+    ledger.calendar = [
+        CalendarDay(trade_date=_START, deadline=_clock(next_day, 7, 30)),
+        CalendarDay(
+            trade_date=next_day, deadline=_clock(next_day + timedelta(days=1), 7, 30)
+        ),
+    ]
+    ledger.observations = [
+        ledger.observations[0].model_copy(
+            update={
+                "cutoff_at": _clock(next_day, 7, 30),
+                "started_at": _clock(next_day, 7, 30),
+                "qualified_at": _clock(next_day, 6),
+                "recorded_at": _clock(next_day, 7, 31),
+            }
+        )
+    ]
+
+    report = evaluate(ledger)
+    sessions = cast("list[dict[str, object]]", report["sessions"])
+    assert sessions[0]["trade_date"] == _START
+    assert sessions[0]["result"] == "on_time"
+    assert sessions[1]["result"] == "pending"
+
+
+@pytest.mark.pit
+def test_recovery_before_the_original_cutoff_is_invalid():
+    ledger = _ledger()
+    item = ledger.observations[-1]
+    item.outcome = "open_at_check"
+    item.recovered_at = item.cutoff_at - timedelta(minutes=1)
+
+    with pytest.raises(ValueError, match="recovery must follow the original cutoff"):
+        evaluate(ledger)

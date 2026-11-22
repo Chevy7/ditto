@@ -35,10 +35,11 @@ class OriginalCheckpoint(BaseModel):
     worker_revision: Revision
     mode: Literal["natural", "manual", "isolated", "accelerated"]
     started_at: AwareDatetime
-    scheduled_at: AwareDatetime
+    cutoff_at: AwareDatetime
     recorded_at: AwareDatetime
     outcome: Literal[
         "ready_by_deadline",
+        "closed",
         "open_at_check",
         "published_after_deadline",
         "unknown_at_deadline",
@@ -54,6 +55,7 @@ class ReadinessLedger(BaseModel):
 
     purpose: EvidenceRef
     checkpoint: EvidenceRef
+    deadline_day_offset: Annotated[int, Field(ge=0, le=1)]
     policy_ref: EvidenceRef
     calendar_ref: EvidenceRef
     deployed_at: AwareDatetime
@@ -74,7 +76,8 @@ def _calendar_window(
     ):
         raise ValueError("calendar dates and original checkpoints must be unique")
 
-    start = ledger.deployed_at.astimezone(_SHANGHAI).date()
+    offset = timedelta(days=ledger.deadline_day_offset)
+    start = ledger.deployed_at.astimezone(_SHANGHAI).date() - offset
     through = ledger.as_of.astimezone(_SHANGHAI).date()
     if ledger.as_of < ledger.deployed_at:
         raise ValueError("as_of precedes the effective deployment")
@@ -94,9 +97,11 @@ def _calendar_window(
     if invalid := [
         day
         for day, cutoff in window.items()
-        if cutoff is not None and cutoff.astimezone(_SHANGHAI).date() < day
+        if cutoff is not None and cutoff.astimezone(_SHANGHAI).date() - day != offset
     ]:
-        raise ValueError(f"cutoff precedes its business date {invalid[0]}")
+        raise ValueError(
+            f"cutoff falls outside its declared date offset at {invalid[0]}"
+        )
     return window
 
 
@@ -114,7 +119,9 @@ def evaluate(ledger: ReadinessLedger) -> dict[str, object]:
             raise ValueError(f"invalid cutoff chronology for {day}")
         previous_deadline = deadline
         item = observations.get(day)
-        if item is not None and item.recorded_at > ledger.as_of:
+        if item is not None and (
+            deadline > ledger.as_of or item.recorded_at > ledger.as_of
+        ):
             item = None
 
         result = _checkpoint_result(ledger, deadline, item)
@@ -123,23 +130,28 @@ def evaluate(ledger: ReadinessLedger) -> dict[str, object]:
         elif result != "pending":
             streak.clear()
         recovered_at = item.recovered_at if item is not None else None
+        if recovered_at is not None and recovered_at > ledger.as_of:
+            recovered_at = None
+        if recovered_at is not None and recovered_at <= deadline:
+            raise ValueError(f"recovery must follow the original cutoff for {day}")
         sessions.append(
             {
                 "trade_date": day,
                 "deadline": deadline,
                 "result": result,
                 "original": item.outcome if item is not None else None,
+                "cutoff_at": item.cutoff_at if item is not None else None,
+                "recorded_at": item.recorded_at if item is not None else None,
                 "evidence_ref": item.evidence_ref if item is not None else None,
                 "worker_revision": item.worker_revision if item is not None else None,
-                "recovered_at": recovered_at
-                if recovered_at is not None and recovered_at <= ledger.as_of
-                else None,
+                "recovered_at": recovered_at,
             }
         )
 
     return {
         "purpose": ledger.purpose,
         "checkpoint": ledger.checkpoint,
+        "deadline_day_offset": ledger.deadline_day_offset,
         "policy_ref": ledger.policy_ref,
         "calendar_ref": ledger.calendar_ref,
         "deployed_at": ledger.deployed_at,
@@ -163,15 +175,16 @@ def _checkpoint_result(
     if (
         item.mode != "natural"
         or item.worker_revision not in ledger.accepted_worker_revisions
-        or item.started_at < ledger.deployed_at
-        or item.scheduled_at != deadline
+        or not ledger.deployed_at <= item.started_at <= item.recorded_at
+        or item.recorded_at < deadline
+        or item.cutoff_at != deadline
     ):
         return "ineligible"
     if item.outcome != "ready_by_deadline":
         return item.outcome
     if (
         item.qualified_at is None
-        or not item.started_at <= item.qualified_at <= deadline <= item.recorded_at
+        or not ledger.deployed_at <= item.qualified_at <= deadline
         or item.qualified_at.astimezone(_SHANGHAI).date() < item.trade_date
     ):
         return "unverified"

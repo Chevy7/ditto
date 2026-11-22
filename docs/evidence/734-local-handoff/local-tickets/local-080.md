@@ -74,7 +74,7 @@
 uv run --no-sync python -m scripts.evidence.close_five_day_readiness /path/to/reviewed-ledger.json
 ```
 
-台账含 `purpose`、`checkpoint`、`policy_ref`、`calendar_ref`、`deployed_at`、`as_of`、`accepted_worker_revisions`、`calendar` 和 `observations`。日历覆盖有效部署至报告时点间的每个上海日期，`trade_date` 对应业务日，`deadline: null` 只用于已确认休市。开市行写该用途实际带时区截止。每个首次观察含 `trade_date`、`evidence_ref`、`worker_revision`、`mode`、`started_at`、`scheduled_at`、`recorded_at` 和原 `outcome`，按实际留证填写 `qualified_at` 与 `recovered_at`。证据拒绝时保留原回执原因，实际部署和读取仍需核对。
+台账含 `purpose`、`checkpoint`、`deadline_day_offset`、`policy_ref`、`calendar_ref`、`deployed_at`、`as_of`、`accepted_worker_revisions`、`calendar` 和 `observations`。日历逐个上海日期覆盖观察窗。当天截止填偏移 `0`，次日截止填 `1`，由实际部署日回推首个可能适用的业务日，保留报告当天尚未到期的业务日。`trade_date` 对应业务日，`deadline: null` 只用于已确认休市。开市行写该用途实际带时区截止。每个首次观察含 `trade_date`、`evidence_ref`、`worker_revision`、`mode`、`started_at`、`cutoff_at`、`recorded_at` 和原 `outcome`。`cutoff_at` 取首次截止回执的硬截止字段。`started_at` 与 `recorded_at` 取执行首次截止检查的实际起跑和原检查时点。`qualified_at` 取该用途全部必需条件均已可证成立的时点，可以早于检查起跑。`recovered_at` 取硬截止以后后补完成的时点。证据拒绝时保留原回执原因，实际部署和读取仍需核对。
 
 ### 分批顺序、依赖和并行安排
 
