@@ -69,4 +69,18 @@ FRED/margin 五条 flow rebind 当前版；总览汇总计数错位；missing/st
 3. **不用拷贝模式**：验证/切换不采用整树拷贝式备份（成本过高）；依赖既有版本化发布与重放链兜底。
 4. 本条否决 local-086 报告的「同卷 clone 恢复点+外置 SSD」替代方案；适用于今后所有验证与切换流程（含 repair P0 验证）。
 
-同晚执行的环境合并清理（分支/stash/worktree/磁盘/部署 rebind）回执见本票末尾追加记录。
+同晚执行的环境合并清理（分支/stash/worktree/磁盘/部署 rebind）回执见下节。
+
+### 2026-11-23 环境合并清理与正式切换执行回执
+
+上海时间 2026-11-23 下午执行（13:49 重部署，14:06 重启正式服务），依据用户当次指示：合并全部分支/stash/未提交内容、删除回滚备份与临时文件、发布全部切到最新版本。
+
+**Git**：`main` 合入 `docs/local-082-final-review`（11-23 证据更新与终审地图 11 份研究），合并提交 `76aaa9828`。工作树 `local-079`（`b7dca1b16`）、`local-081`（`3835e0495`）均为 `main` 祖先且无未提交受控改动，已移除；本地分支只剩 `main`，stash 0，worktree 1。丢弃两条 stash（local-075、local-080 合并前的 README 原件），各一行，均为已被 `main` 后续版本取代的旧草稿；11-20 的 stash bundle 三条同为合并前文档快照，其中的研究文档 `2026-11-20-ditto-data-post-iteration-reassessment.md` 已在 `main` 受控。
+
+**Prefect**：自 `main` 以 `DITTO_PUBLISH_A_SHARE_HISTORY=true python -m ditto_apps.jobs.flows.deploy deploy --only ingestion --work-pool ditto-data-pool` 重部署 13 条既有数据面部署，部署 ID、调度、工作池与既有排队运行保持不变，版本戳回写为 `76aaa9828`。`daily-repair-prod` 的调度被重部署重建并恢复为 Active，已再次暂停（现行 `b0deb2cf-ac89-4881-9c2d-cb6323bec74b`，Active=False），无 02:00 排程；今晚 21:55/22:45、明晨 07:30 与晨窗各拍排程完整。worker 日志在重部署后无新错误。
+
+**正式 Web/API**：切换前两者由 `ditto.worktrees/local-081` 的环境启动（11-23 00:39，`3835e0495`）。本次先移除了该工作树，之后才查出正式进程依赖它：移除后 Web 首页 404，API 进程在已删除的文件上继续应答。这是执行顺序失误——移除前只核对了 Prefect 进程的代码来源，未核对 18059/5173 的监听进程。14:06 自主检出重启：API 进程 76378（`127.0.0.1:18059`，`DITTO_GIT_SHA=76aaa9828`，production，缓存根 `.cache/ditto-production` 为冷启动），Web 进程 76409（`127.0.0.1:5173`，vite preview 直接服务自 `main` 重新构建的 `apps/web/dist`，构建预算门通过）。读回：`/readyz`、`/api/v1/status`（git_sha `76aaa9828`，契约 SHA-256 `f0a6f1fd…`）、`/api/v1/universes` 均 200，Web 首页与构建元数据 200。环境与原进程一致（`DITTO_CONFIG_ROOT`=仓库根、`DITTO_STATE_ROOT`=`data`、`DITTO_CORS_ORIGINS`、环境锁哈希等），日志在 `.cache/api-production.log` 与 `.cache/web-production.log`。正式进程为无看护的裸进程，机器重启后需按同样环境重新拉起。
+
+**清理**：约 12 GiB 移入 `~/.Trash/ditto-cleanup-20261123`（钩子禁止 `rm -rf`，采用可恢复删除，清空废纸篓后释放）。内容为今晨清理的退役工作树暂存 11 GiB（local-078、local-078-release、local-079-release-candidate、local-080 的回退副本）、旧部署/合并/切换暂存、`.cache/backups` 与 stash bundle。`.cache` 现约 180 MiB，保留 Prefect 运行库与日志、turbo、UI 调研输入和运行目录。按简化纪律未保留任何恢复点。
+
+**已知限制**：正式 Web 直接服务 `apps/web/dist`，主检出内的后续开发构建会替换所服务的包，直到下次切换。本回执的提交晚于版本绑定，仅文档差异，运行代码与 `76aaa9828` 相同。
