@@ -1,7 +1,7 @@
 # Ditto 数据侧终审改进与收口规格
 
 - 本地 ID：local-095
-- 状态：T1 已实施并提交在分支 `codex/local-095-t1`，待用户合并、重绑与恢复 02:00 调度；T1 的 LIVE 证据待 2026-11-25 02:00 首夜。T2 起未认领。P0 单线程串行实施，一天一项带验收。repair 止血有时限：须在 2026-11-24 合入并恢复调度，2026-11-25 02:00 为修复版首个自然样本。
+- 状态：T1 已合并并发布到正式环境（`main` 合并提交 `5d9bfc04f`，2026-11-23 23:26 完成），修补调度已恢复；T1 的 LIVE 证据待 2026-11-24 02:00 首夜（比原定的 11-25 提前一夜，见下方切换回执）。T2 起未认领。P0 单线程串行实施，一天一项带验收。repair 止血的时限（2026-11-24 合入并恢复调度）已满足。
 - 标签：ready-for-agent（T2–T19）
 - 负责人：zcode-agent（T1）
 - 父票：[数据侧终审评估地图](local-082.md)
@@ -245,6 +245,20 @@
 - correctness（全新子代理）：无阻断；2 条警告——窗口化后块 id 与库存月块不再一致（#640 W1 回退）、重放结果漏出成功/失败计数（`99213dea` 引入）；2 条提示——EOD 起源的键夜数多 1、显式 `datasets` 时汇总混入范围外数据集。全部已修并各有一条回归测试。「阻断夜丢计数」的测试做过红检：拿掉修复即 `assert 4 == 8`。
 - 未采纳 1 条：correctness 子代理认为适配层测试 `test_repair_holes_flow_hands_its_limits_to_the_backfill_manager` 断言 mock 调用序列。它与既有 `test_passes_parallel_to_backfill_missing` 同形，验证的是适配层向应用层 API 的透传，保留。
 
-**待用户执行**（生产操作，未做）：合并到 `main`；按 [local-094](local-094.md) 的恢复程序重绑，并核对 `daily-repair-prod` 调度为 Active 且当晚生成新的 02:00 排程；回写部署版本戳。首夜 LIVE 证据（2026-11-25 02:00）回填本票「工作顺序与验收归属」表。
+**切换步骤**（当晚已依用户指示执行，见下「合并与正式切换执行回执」）：合并到 `main`；按 [local-094](local-094.md) 的恢复程序重绑，并核对 `daily-repair-prod` 调度为 Active 且当晚生成新的 02:00 排程；回写部署版本戳。首夜 LIVE 证据回填本票「工作顺序与验收归属」表。
 
 **待裁决：「历史日零枚举」对重试阶段的读法。** 重试阶段（#623 既有行为）每夜仍会对窗口外、`attempts < max_attempts` 的瞬态失败键各重试至多 `retry_limit`（10）个，按 attempts 少、日期早优先；按 11-23 的台账推算，11-25 首夜 etf_daily 约 10 个历史日。T1 的隔离条款只覆盖「尝试次数已达上限」的键，所以这是口径而不是缺陷。若要求字面上的零，需要把窗口也套到重试阶段（改变 T1 写明的隔离规则），或调低部署的 `retry_limit`。未改，等裁决。
+
+### 2026-11-23 T1 合并与正式切换执行回执
+
+上海时间 2026-11-23 23:07–23:26 执行，依据用户当次指示（合并、删除临时 worktree 与文件、切换到最新版本发布）。
+
+**Git**：`main` 以 `--no-ff` 合入 `codex/local-095-t1`，合并提交 `5d9bfc04f`；合并后 `main` 的树哈希与分支尖端 `8fbe6d368` 一致。合并前一刻 `main` 干净，Prefect 上没有 RUNNING 或 PENDING 的正式 flow，最近的排程在次晨 07:30。worktree `.worktrees/local-095-t1`（1.4 GiB）与分支已移除，本地只剩 `main`，本次会话的临时日志已删。未推送（远端仍冻结）。
+
+**Prefect**：自 `main` 重部署 13 条数据面部署（`DITTO_PUBLISH_A_SHARE_HISTORY=true … deploy --only ingestion --work-pool ditto-data-pool`）。部署 ID 与参数不变（`daily-repair-prod` 的参数仍为空）。与 11-23 下午那次不同，部署脚本这次直接写入了版本戳，但是短 SHA；已按约定 PATCH 为完整 SHA `5d9bfc04f5a034395b2a6e6c403d885046066640`（13/13；PATCH 期间 server 回过一次 503，补齐后复核，调度 ID 未受影响）。**全部部署的调度 ID 都被重建**，旧调度下的排队运行被调度器按相同时刻重新生成（重部署前的运行名无一保留）：共 30 条排队运行，无（部署, 时刻）重复。`daily-repair-prod` 的调度重建为启用态（现行 `fc144c47…`，Active=True），已生成 11-24、11-25、11-26 三条 02:00 排程——**修复版的首个自然样本因此是 2026-11-24 02:00**，早于「工作顺序与验收归属」表里写的 11-25；11-25 02:00 是第二个样本。worker 日志在重部署后无新错误。
+
+**正式 Web**：自 `main` 重新构建 `apps/web/dist`，构建预算门通过；`/ditto-build-metadata.json` 的 gitSha 为 `5d9bfc04f…`，契约 SHA 未变。Web 进程未重启。
+
+**正式 API**：核对旧进程 76378 的环境后以 SIGTERM 停止，端口释放后用同一命令、同一环境（21 个变量原样复用）自 `main` 重启，只有 `DITTO_GIT_SHA` 与 `DITTO_RESEARCH_CODE_VERSION` 换为 `5d9bfc04f…`；新进程 42308，日志仍写 `.cache/api-production.log`。读回：`/readyz`、`/api/v1/status`（git_sha `5d9bfc04f…`、契约 v1、production）、`/api/v1/universes` 均 200。API 日志里 OTLP 指标导出失败的告警仍在，属 T4。
+
+**说明**：未执行 `task verify-push`（无推送；Python 全量、PIT、静态检查与依赖边界已在分支上跑过，结果见上）。本回执的提交晚于版本绑定，仅文档差异，运行代码与 `5d9bfc04f` 相同。切换前核对排程时看到：当晚 21:55 的 `nightly-close-prod` 显示 Completed，其下一个无部署 ID 的子流程运行在 21:55:00–21:55:33 失败；未调查，不属于本票。
