@@ -1,9 +1,9 @@
 # Ditto 数据侧终审改进与收口规格
 
 - 本地 ID：local-095
-- 状态：开放，待认领。P0 单线程串行实施，一天一项带验收。repair 止血有时限：须在 2026-11-24 合入并恢复调度，2026-11-25 02:00 为修复版首个自然样本。
-- 标签：ready-for-agent
-- 负责人：无
+- 状态：T1 已实施并提交在分支 `codex/local-095-t1`，待用户合并、重绑与恢复 02:00 调度；T1 的 LIVE 证据待 2026-11-25 02:00 首夜。T2 起未认领。P0 单线程串行实施，一天一项带验收。repair 止血有时限：须在 2026-11-24 合入并恢复调度，2026-11-25 02:00 为修复版首个自然样本。
+- 标签：ready-for-agent（T2–T19）
+- 负责人：zcode-agent（T1）
 - 父票：[数据侧终审评估地图](local-082.md)
 - 关联：[数据侧终审判决](local-092.md)（议程预决与恢复机制简化纪律）· [DQ 空白核对](local-093.md) · [repair 积压根因](local-094.md) · [Ditto 数据侧改进与分用途验收规格](local-071.md) · [数据层日用收尾与分用途签收规格](local-074.md)
 - Blocked by：T4 开始前须用户把 QQ 邮箱 SMTP 授权码存入系统钥匙串（键名与命令见 local-092）。T11 由 local-074 首批签收启动触发。T6 的台账 schema 迁移须用户当次明确授权。其余无阻塞。
@@ -204,3 +204,47 @@
 - T2 完成并通过真实验收之前，因子评价不作为选因子依据。
 - 2026-11-23 下午已完成的环境状态，实施时以此为准：正式 Web、API 与 13 条 Prefect 部署已绑定主检出（代码 `76aaa9828`）；修补部署的调度处于暂停，恢复程序见 [local-094](local-094.md)；FRED 与两融部署的版本已统一。
 - `ready-for-agent` 表示本规格可交接。实施、部署、真实运行与本人签收按各任务证据分别推进。
+
+## 2026-11-23 实施记录
+
+### T1 实施回执
+
+上海时间 2026-11-23 晚（19:33 起）依 `/implement T1` 指示实施。
+
+**范围与提交**：分支 `codex/local-095-t1`，worktree `.worktrees/local-095-t1`，基线 `838ac99b4`（规格所称代码基线 `3835e0495` 之后到它只有文档提交）。提交 `0f2ca0f49`（实现）、`99213dea`（Standards 与 Spec 轴评审修复）、`9c24060ab`（correctness 轴评审修复，分支 HEAD）。正式 Web、API 与 Prefect 绑在主检出上运行，实施全程在隔离 worktree 内，主检出与正式服务未动。
+
+**落地内容**（对应 T1 四条）：
+
+- **枚举窗口截断**：`BackfillManager.backfill_missing` 新增 `scan_window_days`，夜链的空洞扫描与晚发布近窗刷新都只枚举扫描上界往前近 N 个交易日；N 默认等于必需窗口宽度（5），上限 20，约束声明在 `RepairEnumeration.hole_window_days`。不带窗口的 `repair-holes-prod`、`backfill-missing` 与 CLI `repair` 仍从日历首日起，历史债的出口不变。汇总的 `history_debt` 是今晚范围内的数据集里、必需窗口外未被已接受缺口覆盖的未解决失败键数（台账口径；证据口径的空洞普查属 T5）。窗口计划从窗口起点所在分块周期的首日开始，块 id 与全历史计划一致，卡在非 COMPLETE 的月块仍会被按块重放（#640 的收敛通道不回退）；日级枚举仍只限窗口内。
+- **近端优先**：阶段顺序改为 重试 → 晚发布近窗刷新 → 空洞扫描；全部候选日按日期降序，近窗强刷与普通空洞混排。
+- **窗口外隔离**：`RetryManager.unresolved_by_scope` 把台账未解决行按必需范围分桶，终态判定与隔离集共用这一口径。必需窗口外且 `attempts ≥ max_attempts` 的键不进夜链枚举。汇总的 `isolated_count` 是隔离集合的深度，`isolated_skipped` 是今晚恰好被跳过的候选数。必需窗口内的键不受隔离，照常重试并阻断。
+- **运行时长预算**：`RepairEnumeration.time_budget_minutes` 默认 30。超限即停并报告剩余数（`pending_beyond_budget`，语义同 `pending_beyond_limit`），没轮到的数据集按名列入 `budget_deferred_datasets`。终态判定不受预算影响。
+- **汇总留证**：`max_nights_since_first_attempt` 与隔离、历史债、预算一起在终态判定之前写成 close 事件 `repair_nightly_summary`——阻断夜拿不到返回值，仍能从 `close-run-*.jsonl` 读到。以阻断收场的子流程把阻断前完成的计数随 `RepairIncomplete.details` 带出，不再记 0。显式指定 `datasets` 时，隔离与历史债只数这些数据集。
+- **部署参数**：三个新参数都带默认值，`daily-repair-prod` 的 `parameters={}` 无需改动。`parallel` 从顶层参数并入 `enumeration`：仓库守卫把生产代码的 `PLR0913` 豁免限定为逐行登记的有界白名单，参数超出上限时沿用 `backfill_flow` 的 pydantic 配置对象先例；没有部署或调用方传过 `parallel`。
+- **流程护栏**已写入[交付约定](../../../engineering/development-workflow.md)。
+- 不改 schema、不改数据、不改终态判定的 5 日窗口语义。
+
+**口径说明**（实施中确认的语义，认领 T5–T7 时沿用）：
+
+- 必需窗口是「截至计划运行日的 5 个交易日」（`resolve_trade_date("")` 取计划日），枚举窗口是「截至上海昨日的近 N 个交易日」，两者错开一个交易日：枚举窗口最老的一天（T−5）落在必需窗口外。晚发布数据集在 T−5 的键一旦 FAIL 且 `attempts ≥ max_attempts`，就会从近窗刷新里被隔离，与「必需窗口内的键不受隔离」一致。
+- 隔离阈值就是 `max_attempts`（默认 3），与重试阶段同一条规则。台账 `attempts` 由所有写同一键的 flow 共同累加（晨窗各拍也在内），不是修补自身的预算。
+- `max_nights_since_first_attempt` 是「连续未解夜数」的代理量，按夜链场次计：`NIGHTLY_REPAIR_END`（03:00，即 02:00 起跑加默认预算再留余量）之前的失败属于当天这一夜，之后的属于次日的夜——21:55 EOD 起源的键在次日首夜读 1。台账只记首个尝试时间、不记失败起始时间，曾成功后又回 FAIL 的键会多计；补失败起始列属 T6。调整调度时刻或预算时同步改 `NIGHTLY_REPAIR_END`。
+- 预算是近似的：重试阶段只做开工前检查（受 `retry_limit` 约束）；`parallel>1` 时预算不在逐日提交间生效（夜链部署为 1，代码内有 `shortcut:` 标注与升级条件）；月块重放是单个区间请求，不受预算中断；顺延的数据集只记名不计数（剩余量要扫描才知道）。
+
+**验证**（均在 worktree 内执行）：
+
+- TEST 反例。`apps/backend/tests/unit/jobs/flows/test_repair_unit.py` 用真实的 `daily_repair_flow`、子流程、`RetryManager`、`BackfillManager` 与规划器，对脚本化来源和临时台账跑端到端：2012 年起约 3,800 个交易日全是空洞时只请求近 5 日且刷新阶段在前；窗口外耗尽键不被请求、窗口内耗尽键被重试并阻断；30 分钟预算只够三次各 12 分钟的请求，剩余 2 项、顺延 5 个数据集；非法窗口、预算、并行度在发出任何请求前被拒；显式指定数据集时汇总只数这些数据集。汇总从落盘的 close 事件读回。`packages/application/tests/unit/process/ingestion/test_backfill_manager_unit.py` 覆盖月中窗口起点、跨组降序、跨长假取满 20 日、隔离计数、预算截止，以及卡住的非 COMPLETE 月块在窗口化后仍按原块 id 重放、重放结果计入成功/失败数；`test_retry_unit.py` 覆盖按必需范围分桶与夜链场次夜数；`apps/backend/tests/integration/ingestion/flows/test_repair_terminal_state.py` 在真实 Prefect 引擎下确认阻断的子流程计数仍进入落盘的 close 事件、终态语义与改动前一致。
+- `9c24060ab` 上：`ruff check`、`ruff format --check`、`basedpyright --warnings`（改动源文件）与 `basedpyright --project pyright.tests.json`（改动测试）0 错误；`lint-imports` 43 条契约全部 KEPT；`check_architecture_smells.py` 通过；上述受影响单测 114 例通过；真 Prefect 集成 8 例通过。
+- 全量 `PATH=<worktree>/.venv/bin:$PATH python scripts/test.py`：`99213dea` 上 18817 通过、71 跳过、0 失败。`9c24060ab` 上 18819 通过、71 跳过、1 个 error——`test_close_adjustment_evidence.py::test_close_restores_committed_pair_after_worker_exits[True]` 的夹具以 `spawn` 起工作进程并等 30 秒，机器高负载下（该轮 19 分钟，且与正式夜链同机）超时被 SIGTERM。与本改动无关，单独重跑该文件 22 例通过。未再重跑全量：当晚 22:45 正式 EOD 同机运行，不再抢占。
+- PIT：`pytest -m pit -q -n0 --no-cov` 在 `0f2ca0f49` 上 1028 通过；之后两笔提交不改查询与可见性语义，最终提交的全量运行包含这些用例且无一失败。
+
+**三轴审查**（在提交 `0f2ca0f49` 上执行，修复落在后两笔提交）：
+
+- Standards（独立子代理）：1 条硬违规——flow 层新增测试断言 mock 子流程的调用序列；2 条判断项——close 事件新字段的注册路径无测试、窗口回看天数的修正无测试钉住；另有命名与一致性气味。已修：flow 层测试改为端到端接缝并读回真实导出的 close 事件，补长假回看测试与证据投影测试，统一夜数字段名，`HoleStepLimits.scan_window_days` 补字段约束，删去无人消费的导出。保持现状：三个函数各 7 个参数、阶段循环里按 stage 名分支、close 事件需在白名单与证据投影两处登记。
+- Spec（独立子代理）：真缺陷 1 条——阻断的子流程在返回计数之前抛异常，阻断夜的修补数、隔离数、预算剩余数记 0；另 3 条口径问题——隔离计数只数今晚候选、夜数会多计、N>5 时较旧的普通空洞排在近窗强刷之前；规格指定的端到端接缝未使用。全部已修。
+- correctness（全新子代理）：无阻断；2 条警告——窗口化后块 id 与库存月块不再一致（#640 W1 回退）、重放结果漏出成功/失败计数（`99213dea` 引入）；2 条提示——EOD 起源的键夜数多 1、显式 `datasets` 时汇总混入范围外数据集。全部已修并各有一条回归测试。「阻断夜丢计数」的测试做过红检：拿掉修复即 `assert 4 == 8`。
+- 未采纳 1 条：correctness 子代理认为适配层测试 `test_repair_holes_flow_hands_its_limits_to_the_backfill_manager` 断言 mock 调用序列。它与既有 `test_passes_parallel_to_backfill_missing` 同形，验证的是适配层向应用层 API 的透传，保留。
+
+**待用户执行**（生产操作，未做）：合并到 `main`；按 [local-094](local-094.md) 的恢复程序重绑，并核对 `daily-repair-prod` 调度为 Active 且当晚生成新的 02:00 排程；回写部署版本戳。首夜 LIVE 证据（2026-11-25 02:00）回填本票「工作顺序与验收归属」表。
+
+**待裁决：「历史日零枚举」对重试阶段的读法。** 重试阶段（#623 既有行为）每夜仍会对窗口外、`attempts < max_attempts` 的瞬态失败键各重试至多 `retry_limit`（10）个，按 attempts 少、日期早优先；按 11-23 的台账推算，11-25 首夜 etf_daily 约 10 个历史日。T1 的隔离条款只覆盖「尝试次数已达上限」的键，所以这是口径而不是缺陷。若要求字面上的零，需要把窗口也套到重试阶段（改变 T1 写明的隔离规则），或调低部署的 `retry_limit`。未改，等裁决。
