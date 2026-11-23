@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from ditto_application.processes.ingestion.retry_manager import RetryManager
+from ditto_apps.jobs.close_run_evidence import load_close_events
 from ditto_apps.jobs.flows import repair
 from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
 from ditto_data.models.ingestion import IngestionLog, IngestionResult, IngestionStatus
@@ -70,7 +71,12 @@ def test_final_ledger_controls_prefect_state(
         if case == "healed":
             heal(dataset="etf_nav", trade_date="2026-11-05", force=True)
         return SimpleNamespace(
-            dataset="etf_nav", total_dates=1, success_count=1, failed_count=0
+            dataset="etf_nav",
+            total_dates=1,
+            success_count=1,
+            failed_count=0,
+            isolated_count=0,
+            pending_beyond_budget=0,
         )
 
     backfill.backfill_missing.side_effect = repair_sibling
@@ -86,6 +92,10 @@ def test_final_ledger_controls_prefect_state(
                 ),
             )
         ),
+    )
+    # close 事件走真实导出路径落到 tmp_path：读回文件的才是落盘证据
+    monkeypatch.setattr(
+        "ditto_apps.close_events.configured_state_root", lambda: tmp_path
     )
     accepted = [
         {
@@ -116,6 +126,12 @@ def test_final_ledger_controls_prefect_state(
         )
     assert state.is_completed() == (case in {"healed", "accepted"})
     assert state.is_failed() == (case in {"current", "permanent"})
+    if daily:
+        # local-095 T1：current/permanent 下空洞子流程以阻断收场，它阻断前完成的
+        # 计数仍要穿过真实的 Prefect 子流程失败进入夜链留证——读落盘的 close 事件。
+        events = load_close_events(tuple((tmp_path / "logs").glob("*.jsonl")))
+        (holes_stage,) = [event for event in events if event.get("stage") == "holes"]
+        assert holes_stage["work_count"] == 1
     if case == "accepted" and not daily:
         normal = repair.retry_failed_flow(
             dataset="etf_nav", limit=0, accepted_gaps=accepted, return_state=True

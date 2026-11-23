@@ -166,6 +166,27 @@ class BootstrapPlanner:
             skipped_complete_chunk_ids=tuple(skipped),
         )
 
+    def chunk_period_start(self, dataset_id: str, day: str) -> str:
+        """
+        ``day`` 所在分块周期的首个日历日.
+
+        块 id 由块内首末分区日拼成。只规划一个窗口时，窗口起点若落在周期中途，
+        规划出的块 id 就与整段区间摄取写入的块 id 不同，库存的非 COMPLETE 块
+        永远对不上。从周期起点规划可让两者一致；日级枚举仍由调用方限定在窗口内。
+        """
+        spec = default_dataset_metadata()[dataset_id].dataset_spec
+        policy = spec.bootstrap_chunk if spec is not None else "source"
+        value = date.fromisoformat(day)
+        if policy == "month":
+            start = value.replace(day=1)
+        elif policy == "quarter":
+            start = value.replace(month=3 * ((value.month - 1) // 3) + 1, day=1)
+        elif policy == "year":
+            start = value.replace(month=1, day=1)
+        else:
+            start = value
+        return start.isoformat()
+
     def _base_chunks(
         self,
         *,

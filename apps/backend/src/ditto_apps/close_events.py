@@ -28,6 +28,7 @@ CLOSE_EVENTS = frozenset(
         "ingestion_stage_end",
         "daily_ingestion_outcome",
         "repair_stage_outcome",
+        "repair_nightly_summary",
         "close_publication_start",
         "close_publication_outcome",
         "close_publication_stages_completed",
@@ -62,6 +63,13 @@ CLOSE_EVENT_FIELDS = frozenset(
         "success_count",
         "skipped_count",
         "work_count",
+        # local-095 T1 修补汇总：窗口外隔离（深度 / 今晚跳过的候选）/ 历史债 /
+        # 预算外待办 / 未解键自首个尝试起的夜数
+        "isolated_count",
+        "isolated_skipped",
+        "history_debt",
+        "pending_beyond_budget",
+        "max_nights_since_first_attempt",
         "retry_limit",
         "max_attempts",
         "recorded_at",

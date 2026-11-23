@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from time import perf_counter
 from typing import cast
 from zoneinfo import ZoneInfo
@@ -22,6 +22,7 @@ from ditto_application.processes.ingestion.sparse_recovery_models import (
 from ditto_platform.foundation import logger
 from prefect import flow
 from prefect.runtime import flow_run
+from pydantic import BaseModel, ConfigDict, Field
 
 from ditto_apps.close_events import log_scheduled_outcome
 from ditto_apps.jobs.close_session import (
@@ -35,6 +36,8 @@ __all__ = [
     "CONSUMER_CRITICAL_HOLE_DATASETS",
     "LATE_PUBLISHING_REFRESH_DATASETS",
     "LATE_PUBLISHING_REFRESH_WINDOW_DAYS",
+    "HoleStepLimits",
+    "RepairEnumeration",
     "daily_repair_flow",
     "repair_holes_flow",
     "retry_failed_flow",
@@ -69,6 +72,48 @@ LATE_PUBLISHING_REFRESH_DATASETS: tuple[str, ...] = (
 # 补发晚于窗口的部分行日会滑出重取范围，出窗残检由 ops audit-capital-coverage
 # 按需复跑承担；若源侧节奏劣化再扩窗或加出窗告警。
 LATE_PUBLISHING_REFRESH_WINDOW_DAYS = 5
+
+# local-095 T1：夜链空洞枚举窗口默认同必需窗口宽度，上限 20。窗口外的历史日
+# 不再夜扫，转为历史债（显式回补与已接受缺口承担）——两轮资格收紧曾让约
+# 3,600 个已有存储行的历史日一夜成洞，全历史夜扫每晚 4–7 小时、约 2 万次请求。
+MAX_HOLE_SCAN_WINDOW_DAYS = 20
+# 同上：枚举的运行时长预算（分钟）。超限即停并报告剩余数，语义同「超出上限
+# 待办」；终态判定不受预算影响。
+DEFAULT_TIME_BUDGET_MINUTES = 30.0
+# 一场夜链的收尾时刻：夜链 02:00 起跑、默认预算 30 分钟，再留半小时余量。
+# 此前的失败属于当天这一夜，此后的属于次日的夜——「连续未解夜数」据此计。
+# 调整调度时刻或预算时同步改动。
+NIGHTLY_REPAIR_END = time(3, 0)
+
+
+class RepairEnumeration(BaseModel):
+    """
+    夜链枚举的控制参数：并行度、空洞窗口、运行时长预算。
+
+    Prefect 部署按名覆盖，例如 ``{"enumeration": {"time_budget_minutes": 45}}``；
+    取值范围由字段约束声明，非法值在开工前被拒。
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    parallel: int = Field(default=1, ge=1)
+    hole_window_days: int = Field(
+        default=LATE_PUBLISHING_REFRESH_WINDOW_DAYS,
+        ge=1,
+        le=MAX_HOLE_SCAN_WINDOW_DAYS,
+    )
+    time_budget_minutes: float = Field(default=DEFAULT_TIME_BUDGET_MINUTES, gt=0)
+
+
+class HoleStepLimits(BaseModel):
+    """夜链交给单个空洞步骤的枚举边界；默认值即不带限制（手动全量修补）。"""
+
+    model_config = ConfigDict(frozen=True)
+
+    parallel: int = Field(default=1, ge=1)
+    scan_window_days: int | None = Field(default=None, ge=1)
+    excluded_dates: tuple[str, ...] = ()
+    budget_seconds: float | None = None
 
 
 def run_sparse_pit_reattestation(
@@ -148,18 +193,24 @@ def retry_failed_flow(
             limit=limit,
         )
 
-        required_state = bundle.retry_manager.require_resolved(
-            datasets=[dataset],
-            start=required_start,
-            end=required_end,
-            accepted_gaps=accepted_gaps,
+        counts: dict[str, object] = {
+            "retried_count": result.retried_count,
+            "success_count": result.success_count,
+        }
+        required_state = _blocking_verdict(
+            counts,
+            lambda: bundle.retry_manager.require_resolved(
+                datasets=[dataset],
+                start=required_start,
+                end=required_end,
+                accepted_gaps=accepted_gaps,
+            ),
         )
         return {
             "required_state": required_state,
             "dataset": result.dataset,
+            **counts,
             "total_failed": result.total_failed,
-            "retried_count": result.retried_count,
-            "success_count": result.success_count,
             "still_failed_count": result.still_failed_count,
             # #658 B1B：满足重试资格但超出本轮 limit 未执行的任务数——
             # limit 截断不得让未处理项从补偿报告中消失。
@@ -185,19 +236,19 @@ def retry_failed_flow(
 def repair_holes_flow(
     dataset: str,
     source: str = "tushare",
-    parallel: int = 1,
     refetch_window_days: int = 0,
     required_start: str | None = None,
     required_end: str | None = None,
     accepted_gaps: list[dict[str, str]] | None = None,
+    limits: HoleStepLimits = HoleStepLimits(),
 ) -> dict[str, object]:
     """
     扫描并修补数据空洞流程。
 
     该流程会：
-    1. 获取日历中的所有交易日
-    2. 对比已摄取日期，找出空洞
-    3. 回补空洞日期
+    1. 取枚举窗口内的交易日（默认日历全部）
+    2. 对比完成事实，找出空洞
+    3. 回补空洞日期（近端在前）
 
     Args:
         dataset: 数据集名称
@@ -205,12 +256,11 @@ def repair_holes_flow(
         required_start: 必需日期起点；历史研究须显式传入
         required_end: 必需日期终点
         accepted_gaps: 含精确范围、错误及裁决证据的历史例外
-        parallel: 并行度
-        required_start: 必需日期起点；历史研究须显式传入
-        required_end: 必需日期终点
-        accepted_gaps: 含精确范围、错误及裁决证据的历史例外
         refetch_window_days: 追加近 N 个交易日 force 重取（#625 晚发布
             数据集；0 表示仅扫空洞）
+        limits: 枚举边界（local-095 T1）：并行度、近 N 个交易日的枚举窗口
+            （None 从日历首日起——手动全量修补，历史债的出口）、不枚举的
+            日期（必需窗口外尝试耗尽的失败键）、时间预算
 
     Returns:
         修补结果字典
@@ -224,21 +274,31 @@ def repair_holes_flow(
         result = bundle.backfill_manager.backfill_missing(
             dataset=dataset,
             source=source,
-            parallel=parallel,
+            parallel=limits.parallel,
             force_refresh_days=refetch_window_days,
+            scan_window_days=limits.scan_window_days,
+            excluded_dates=limits.excluded_dates,
+            budget_seconds=limits.budget_seconds,
         )
-
-        required_state = bundle.retry_manager.require_resolved(
-            datasets=[dataset],
-            start=required_start,
-            end=required_end,
-            accepted_gaps=accepted_gaps,
+        counts: dict[str, object] = {
+            "repaired_count": result.success_count,
+            "isolated_count": result.isolated_count,
+            "pending_beyond_budget": result.pending_beyond_budget,
+        }
+        required_state = _blocking_verdict(
+            counts,
+            lambda: bundle.retry_manager.require_resolved(
+                datasets=[dataset],
+                start=required_start,
+                end=required_end,
+                accepted_gaps=accepted_gaps,
+            ),
         )
         return {
             "required_state": required_state,
             "dataset": result.dataset,
+            **counts,
             "holes_count": result.total_dates,
-            "repaired_count": result.success_count,
             "failed_count": result.failed_count,
             "message": (
                 (
@@ -258,19 +318,24 @@ def daily_repair_flow(
     max_attempts: int = 3,
     retry_limit: int = 10,
     source: str = "tushare",
-    parallel: int = 1,
     *,
     required_dates: tuple[str, str] | None = None,
     accepted_gaps: list[dict[str, str]] | None = None,
+    enumeration: RepairEnumeration = RepairEnumeration(),
 ) -> dict[str, object]:
     """
     每日修补流程。
 
-    该流程运行三个步骤：
+    该流程按近端优先运行三个步骤（local-095 T1）：
     1. 重试失败的任务（仅瞬态失败，#623 失败分类）
-    2. 扫描并修补数据空洞（仅消费者关键数据集）
-    3. 晚发布数据集近窗 force 重取（#625：margin_trading/fund_share 的
+    2. 晚发布数据集近窗 force 重取（#625：margin_trading/fund_share 的
        SUCCESS/空帧或部分行观察被固化，须 force 重取直至源侧补全）
+    3. 扫描并修补数据空洞（仅消费者关键数据集，仅近枚举窗口内的交易日，
+       日期降序）
+
+    窗口外的历史日不夜扫，转为历史债，由显式回补（不带窗口的 repair-holes /
+    backfill-missing）与已接受缺口承担。必需窗口外尝试耗尽的失败键不进任何
+    枚举，单列为隔离计数；必需窗口内的键不受隔离，继续每夜重试并阻断。
 
     补偿目标按真实失败记录选择（datasets=None 时自动发现有瞬态失败的
     数据集），不做全注册表每日回补；被分类排除的失败（永久/源缺失/
@@ -282,50 +347,76 @@ def daily_repair_flow(
         datasets: 显式修补的数据集列表；None 时按失败记录自动发现
             （重试=瞬态 FAIL 数据集，空洞=消费者关键数据集，近窗刷新=
             晚发布数据集）
-        max_attempts: 重试的最大尝试次数
+        max_attempts: 重试的最大尝试次数；也是窗口外隔离的耗尽阈值
         retry_limit: 重试的最大任务数
         source: 数据源名称
         required_dates: 必需日期起止；历史研究须显式传入
         accepted_gaps: 含精确范围、错误及裁决证据的历史例外
-        parallel: 并行度
-        required_dates: 必需日期起止；历史研究须显式传入
-        accepted_gaps: 含精确范围、错误及裁决证据的历史例外
+        enumeration: 夜链枚举的控制参数——并行度、空洞窗口（近 N 个交易日，
+            默认同必需窗口宽度）与运行时长预算；超限即停并报告剩余数，
+            语义同「超出上限待办」，终态判定不受预算影响
 
     Returns:
         修补结果汇总
 
     """
+    # 不经 Prefect 参数校验的直接调用也走同一条字段约束：非法值在开工前被拒。
+    enumeration = RepairEnumeration.model_validate(enumeration)
     scheduled_day = resolve_trade_date("")
     required_start, required_end = _required_window(
         source, *(required_dates or (None, scheduled_day))
     )
+    budget_deadline = perf_counter() + enumeration.time_budget_minutes * 60
     orchestration_errors: set[str] = set()
-    excluded_groups: list[dict[str, object]] = []
-    refresh_datasets: list[str] = []
-    if datasets is None:
-        # #623 补偿选择：重试目标=瞬态失败数据集（事件驱动、天然有界），
-        # 空洞扫描=消费者关键数据集白名单（低频源不按日盲目回补）。
-        # #625 晚发布数据集额外追加近窗 force 重取（补偿选择之外）。
-        with create_ingestion_bundle(source=source) as bundle:
+    with create_ingestion_bundle(source=source) as bundle:
+        if datasets is None:
+            # #623 补偿选择：重试目标=瞬态失败数据集（事件驱动、天然有界），
+            # 空洞扫描=消费者关键数据集白名单（低频源不按日盲目回补）。
+            # #625 晚发布数据集额外追加近窗 force 重取（补偿选择之外）。
             retry_datasets, excluded_groups = (
                 bundle.retry_manager.compensation_selection(
                     max_attempts=max_attempts,
                 )
             )
-        holes_datasets = list(CONSUMER_CRITICAL_HOLE_DATASETS)
-        refresh_datasets = list(LATE_PUBLISHING_REFRESH_DATASETS)
-        if excluded_groups:
-            logger.warning(
-                "非瞬态失败不自动补偿, 待人工裁决",
-                event="repair_excluded_failure_groups",
-                groups=excluded_groups,
-            )
-    else:
-        retry_datasets = list(datasets)
-        holes_datasets = list(datasets)
+        else:
+            retry_datasets, excluded_groups = list(datasets), []
+        # 窗口外隔离与终态判定共用同一套必需范围口径。
+        ledger_scope = bundle.retry_manager.unresolved_by_scope(
+            datasets=datasets,
+            start=required_start,
+            end=required_end,
+            accepted_gaps=accepted_gaps,
+        )
+    holes_datasets = (
+        list(CONSUMER_CRITICAL_HOLE_DATASETS) if datasets is None else list(datasets)
+    )
+    refresh_datasets = (
+        list(LATE_PUBLISHING_REFRESH_DATASETS) if datasets is None else []
+    )
+    # 隔离与历史债只数今晚范围内的数据集：显式指定 datasets 时不把范围外的算进来。
+    # 隔离计数是隔离集合的深度——窗口外尝试耗尽的全部键，不只是今晚恰好是候选的。
+    tonight = set(holes_datasets + refresh_datasets)
+    isolated = {
+        dataset: dates
+        for dataset, dates in ledger_scope.exhausted_outside(max_attempts).items()
+        if dataset in tonight
+    }
+    isolated_count = sum(len(dates) for dates in isolated.values())
+    history_debt = sum(1 for log in ledger_scope.outside if log.dataset in tonight)
+    required_nights = ledger_scope.max_nights_since_first_attempt(
+        scheduled_day, night_end=NIGHTLY_REPAIR_END
+    )
+    if excluded_groups:
+        logger.warning(
+            "非瞬态失败不自动补偿, 待人工裁决",
+            event="repair_excluded_failure_groups",
+            groups=excluded_groups,
+        )
 
     retry_results: dict[str, dict[str, object]] = {}
     holes_results: dict[str, dict[str, object]] = {}
+    refresh_results: dict[str, dict[str, object]] = {}
+    deferred_datasets: list[str] = []
 
     scope = {
         "source": source,
@@ -333,59 +424,64 @@ def daily_repair_flow(
         "required_end": required_end,
         "accepted_gaps": accepted_gaps,
     }
-    retry_started = datetime.now(UTC)
-    retry_clock = perf_counter()
-    for dataset in retry_datasets:
-        retry_results[dataset] = _repair_step(
+    # 近端优先（local-095 T1）：晚发布近窗刷新排在空洞扫描之前。
+    for stage, results, stage_datasets, operation, parameters in (
+        (
+            "retry",
+            retry_results,
+            retry_datasets,
             retry_failed_flow,
-            dataset,
-            orchestration_errors,
-            max_attempts=max_attempts,
-            limit=retry_limit,
-            **scope,
-        )
-    _record_repair_stage(
-        "retry", scheduled_day, retry_started, retry_clock, retry_results
-    )
-    holes_started = datetime.now(UTC)
-    holes_clock = perf_counter()
-    for dataset in holes_datasets:
-        holes_results[dataset] = _repair_step(
+            {"max_attempts": max_attempts, "limit": retry_limit},
+        ),
+        (
+            "late_refresh",
+            refresh_results,
+            refresh_datasets,
             repair_holes_flow,
-            dataset,
-            orchestration_errors,
-            parallel=parallel,
-            **scope,
-        )
-    refresh_results: dict[str, dict[str, object]] = {}
-    _record_repair_stage(
-        "holes", scheduled_day, holes_started, holes_clock, holes_results
-    )
-    refresh_started = datetime.now(UTC)
-    refresh_clock = perf_counter()
-    for dataset in refresh_datasets:
-        refresh_results[dataset] = _repair_step(
-            repair_holes_flow,
-            dataset,
-            orchestration_errors,
-            parallel=parallel,
-            refetch_window_days=LATE_PUBLISHING_REFRESH_WINDOW_DAYS,
-            **scope,
-        )
-
-    _record_repair_stage(
-        "late_refresh", scheduled_day, refresh_started, refresh_clock, refresh_results
-    )
+            {"refetch_window_days": LATE_PUBLISHING_REFRESH_WINDOW_DAYS},
+        ),
+        ("holes", holes_results, holes_datasets, repair_holes_flow, {}),
+    ):
+        started, clock = datetime.now(UTC), perf_counter()
+        for dataset in stage_datasets:
+            remaining = budget_deadline - perf_counter()
+            if remaining <= 0:
+                # 预算耗尽后不再启动新的数据集；它的剩余量要扫描才知道，按数据集记名。
+                deferred_datasets.append(dataset)
+                results[dataset] = {"dataset": dataset, "budget_deferred": True}
+                continue
+            # 重试受 retry_limit 约束，只需要开工前的预算检查。
+            step_limits = (
+                {}
+                if stage == "retry"
+                else {
+                    "limits": HoleStepLimits(
+                        parallel=enumeration.parallel,
+                        scan_window_days=enumeration.hole_window_days,
+                        excluded_dates=tuple(sorted(isolated.get(dataset, ()))),
+                        budget_seconds=remaining,
+                    )
+                }
+            )
+            results[dataset] = _repair_step(
+                operation,
+                dataset,
+                orchestration_errors,
+                **scope,
+                **parameters,
+                **step_limits,
+            )
+        _record_repair_stage(stage, scheduled_day, started, clock, results)
 
     # 汇总结果
-    total_retried = sum(
-        cast(int, r.get("retried_count", 0)) for r in retry_results.values()
+    total_retried = _count(retry_results, "retried_count")
+    total_repaired = _count(holes_results, "repaired_count")
+    total_refreshed = _count(refresh_results, "repaired_count")
+    isolated_skipped = _count(holes_results, "isolated_count") + _count(
+        refresh_results, "isolated_count"
     )
-    total_repaired = sum(
-        cast(int, r.get("repaired_count", 0)) for r in holes_results.values()
-    )
-    total_refreshed = sum(
-        cast(int, r.get("repaired_count", 0)) for r in refresh_results.values()
+    pending_beyond_budget = _count(holes_results, "pending_beyond_budget") + _count(
+        refresh_results, "pending_beyond_budget"
     )
 
     close_publications = (
@@ -402,6 +498,49 @@ def daily_repair_flow(
     with create_ingestion_bundle(source=source) as bundle:
         final_unresolved = bundle.retry_manager.final_failure_state(
             max_attempts=max_attempts,
+        )
+        message = (
+            "修补完成: 重试 "
+            + f"{total_retried} 个任务, 修补 {total_repaired} 个空洞, "
+            + f"近窗刷新 {total_refreshed} 个会话"
+            + f", 隔离 {isolated_count} 个窗口外耗尽键, 历史债 {history_debt} 项"
+            + _budget_suffix(pending_beyond_budget, deferred_datasets)
+            + (
+                f"; 必需窗口内未解键自首个尝试起已历 {required_nights} 夜"
+                if required_nights
+                else ""
+            )
+            + _final_unresolved_suffix(final_unresolved)
+        )
+        summary: dict[str, object] = {
+            "retry_datasets": retry_datasets,
+            "holes_datasets": holes_datasets,
+            "refresh_datasets": refresh_datasets,
+            "total_retried": total_retried,
+            "total_repaired": total_repaired,
+            "total_refreshed": total_refreshed,
+            "excluded_failure_groups": excluded_groups,
+            "final_unresolved": final_unresolved,
+            "enumeration": enumeration.model_dump(),
+            "history_debt": history_debt,
+            "isolated_count": isolated_count,
+            "isolated_skipped": isolated_skipped,
+            "pending_beyond_budget": pending_beyond_budget,
+            "budget_deferred_datasets": deferred_datasets,
+            "max_nights_since_first_attempt": required_nights,
+            "message": message,
+        }
+        # 阻断夜拿不到返回值：汇总在终态判定之前落进 close 事件证据。
+        log_scheduled_outcome(
+            message,
+            event="repair_nightly_summary",
+            flow_run_id=flow_run.id,
+            scheduled_date=scheduled_day,
+            history_debt=history_debt,
+            isolated_count=isolated_count,
+            isolated_skipped=isolated_skipped,
+            pending_beyond_budget=pending_beyond_budget,
+            max_nights_since_first_attempt=required_nights,
         )
         required_state = bundle.retry_manager.require_resolved(
             datasets=datasets,
@@ -420,23 +559,22 @@ def daily_repair_flow(
         "retry_result": retry_results,
         "holes_result": holes_results,
         "refresh_result": refresh_results,
-        "summary": {
-            "retry_datasets": retry_datasets,
-            "holes_datasets": holes_datasets,
-            "refresh_datasets": refresh_datasets,
-            "total_retried": total_retried,
-            "total_repaired": total_repaired,
-            "total_refreshed": total_refreshed,
-            "excluded_failure_groups": excluded_groups,
-            "final_unresolved": final_unresolved,
-            "message": (
-                "修补完成: 重试 "
-                + f"{total_retried} 个任务, 修补 {total_repaired} 个空洞, "
-                + f"近窗刷新 {total_refreshed} 个会话"
-                + _final_unresolved_suffix(final_unresolved)
-            ),
-        },
+        "summary": summary,
     }
+
+
+def _count(results: dict[str, dict[str, object]], key: str) -> int:
+    """各步结果里某个计数字段的合计；出错或顺延的步骤没有该字段。"""
+    return sum(cast(int, value.get(key, 0)) for value in results.values())
+
+
+def _budget_suffix(pending: int, deferred: list[str]) -> str:
+    """预算后缀：超限即停时如实报告剩余数与顺延的数据集。"""
+    if not pending and not deferred:
+        return ""
+    return f"; 预算耗尽, 剩余 {pending} 项待办" + (
+        f", 顺延 {len(deferred)} 个数据集" if deferred else ""
+    )
 
 
 def _record_repair_stage(
@@ -446,8 +584,6 @@ def _record_repair_stage(
     clock: float,
     results: dict[str, dict[str, object]],
 ) -> None:
-    counter_key = "retried_count" if stage == "retry" else "repaired_count"
-    measured = [value.get(counter_key) for value in results.values()]
     log_scheduled_outcome(
         "Repair stage outcome",
         event="repair_stage_outcome",
@@ -457,7 +593,11 @@ def _record_repair_stage(
         started_at=start.isoformat(),
         ended_at=datetime.now(UTC).isoformat(),
         duration_seconds=perf_counter() - clock,
-        work_count=sum(v for v in measured if isinstance(v, int)),
+        work_count=_count(
+            results, "retried_count" if stage == "retry" else "repaired_count"
+        ),
+        isolated_skipped=_count(results, "isolated_count"),
+        pending_beyond_budget=_count(results, "pending_beyond_budget"),
     )
 
 
@@ -487,12 +627,28 @@ def _repair_step(
         errors.discard(dataset)
         return result
     except Exception as exc:
-        if not isinstance(exc, RepairIncomplete):
+        # 阻断不是编排错误；这一步阻断前已完成的计数随异常带出，汇总才如实。
+        blocked = isinstance(exc, RepairIncomplete)
+        if not blocked:
             errors.add(dataset)
         logger.exception(
             "数据集补偿失败", dataset=dataset, error_type=type(exc).__name__
         )
-        return {"dataset": dataset, "error": f"{type(exc).__name__}: {exc}"}
+        return {
+            "dataset": dataset,
+            "error": f"{type(exc).__name__}: {exc}",
+            **(exc.details if blocked else {}),
+        }
+
+
+def _blocking_verdict(
+    counts: dict[str, object], require: Callable[[], dict[str, object]]
+) -> dict[str, object]:
+    """单步的终态判定：必需范围仍有未解键时照常阻断，并把本步计数挂到异常上。"""
+    try:
+        return require()
+    except RepairIncomplete as exc:
+        raise RepairIncomplete(str(exc), details=counts) from exc
 
 
 def _final_unresolved_suffix(final_unresolved: dict[str, object]) -> str:

@@ -1,7 +1,12 @@
 """Tests for RetryManager."""
 
+from datetime import time
+
 import pytest
-from ditto_application.processes.ingestion.retry_manager import RetryManager
+from ditto_application.processes.ingestion.retry_manager import (
+    RepairIncomplete,
+    RetryManager,
+)
 from ditto_data.models.ingestion import (
     IngestionFailedErrorGroup,
     IngestionLog,
@@ -41,6 +46,7 @@ def _failed_log(
     dataset: str = "stock_daily",
     error_code: str | None = "FETCH_ERROR",
     attempts: int = 1,
+    first_attempt_at: str | None = None,
 ) -> IngestionLog:
     """构造一条失败日志（默认瞬态 FETCH_ERROR）。"""
     return IngestionLog(
@@ -50,6 +56,7 @@ def _failed_log(
         status=IngestionStatus.FAIL,
         error_code=error_code,
         attempts=attempts,
+        first_attempt_at=first_attempt_at,
     )
 
 
@@ -730,3 +737,131 @@ class TestFinalFailureState:
 
         assert len(state["unresolved_sample"]) == 1
         assert state["sample_truncated"] is True
+
+
+def _scope_ledger() -> list[IngestionLog]:
+    """台账顺序同读取器（trade_date 升序、dataset 升序）；必需窗口取 11-19 至 11-25。"""
+    return [
+        _failed_log("2014-01-06", error_code="SOURCE_MISSING"),
+        _failed_log("2026-11-17"),
+        _failed_log("2026-11-18", attempts=8),
+        _failed_log("2026-11-20", attempts=8),
+        _failed_log("2026-11-23", dataset="etf_nav"),
+        _failed_log("2026-11-23"),
+    ]
+
+
+_ACCEPTED_2014 = [
+    {
+        "dataset": "stock_daily",
+        "source": "tushare",
+        "start": "2014-01-01",
+        "end": "2014-01-25",
+        "error_code": "SOURCE_MISSING",
+        "evidence": "fixture:decision",
+    }
+]
+
+
+@pytest.mark.unit
+class TestUnresolvedByScope:
+    """local-095 T1：未解决行按必需范围分桶——终态判定与修补汇总共用同一口径。"""
+
+    def test_exhausted_keys_are_isolated_only_outside_window(
+        self, retry_manager, mock_ingestion_log_store
+    ) -> None:
+        """窗口内耗尽的键照常阻断；窗口外耗尽的键进排除集；其余窗口外行是历史债."""
+        mock_ingestion_log_store.list_unresolved_failures.return_value = _scope_ledger()
+
+        scope = retry_manager.unresolved_by_scope(
+            datasets=["stock_daily"],
+            start="2026-11-19",
+            end="2026-11-25",
+            accepted_gaps=_ACCEPTED_2014,
+        )
+
+        assert [log.trade_date for log in scope.required] == [
+            "2026-11-20",
+            "2026-11-23",
+        ]
+        assert scope.exhausted_outside(max_attempts=3) == {
+            "stock_daily": {"2026-11-18"}
+        }
+        assert scope.accepted == 1
+        assert [log.trade_date for log in scope.outside] == [
+            "2026-11-17",
+            "2026-11-18",
+            "2026-11-23",
+        ]
+
+    def test_without_scope_nothing_is_outside(
+        self, retry_manager, mock_ingestion_log_store
+    ) -> None:
+        """不给范围即全部必需：不传窗口的调用方不会被隔离掉任何键."""
+        mock_ingestion_log_store.list_unresolved_failures.return_value = _scope_ledger()
+
+        scope = retry_manager.unresolved_by_scope()
+
+        assert len(scope.required) == len(_scope_ledger())
+        assert scope.outside == ()
+        assert scope.exhausted_outside(max_attempts=3) == {}
+
+    def test_max_nights_since_first_attempt_counts_repair_nights(
+        self, retry_manager, mock_ingestion_log_store
+    ) -> None:
+        """连续未解夜数的账本代理：按夜链场次计——收尾时刻之前的尝试属于当夜。"""
+        night_end = time(3, 0)
+
+        def nights(first_attempt_at: str | None, as_of: str = "2026-11-25") -> int:
+            mock_ingestion_log_store.list_unresolved_failures.return_value = [
+                _failed_log("2026-11-23", first_attempt_at=first_attempt_at)
+            ]
+            return retry_manager.unresolved_by_scope().max_nights_since_first_attempt(
+                as_of, night_end=night_end
+            )
+
+        # 21:55 EOD 起源：次日 02:00 的夜链是它的第 1 夜
+        assert nights("2026-11-24T21:55:00") == 1
+        # 夜链运行期间（11-24 那一场）自己写下的：到 11-25 是第 2 夜
+        assert nights("2026-11-24T02:00:00") == 2
+        # UTC 16:30 = 上海次日 00:30，仍在当夜之内
+        assert nights("2026-11-20T16:30:00Z") == 5
+        # 夜链收尾之后（11-21 03:09）属于次日的夜
+        assert nights("2026-11-21T03:09:00") == 4
+        # 迟执行的补跑：首个尝试晚于计划日时至少记 1 夜，不出现 0 或负数
+        assert nights("2026-11-24T02:00:00", as_of="2026-11-20") == 1
+        # 无可用时间戳的行不参与
+        assert nights(None) == 0
+
+    def test_require_resolved_keeps_verdict_and_message(
+        self, retry_manager, mock_ingestion_log_store
+    ) -> None:
+        """终态判定的返回形状与阻断消息不因共用分桶而改变."""
+        outside_only = [
+            log
+            for log in _scope_ledger()
+            if log.dataset != "stock_daily" or log.trade_date < "2026-11-19"
+        ]
+        mock_ingestion_log_store.list_unresolved_failures.return_value = outside_only
+        assert len(outside_only) == 4
+        scope = {
+            "datasets": ["stock_daily"],
+            "start": "2026-11-19",
+            "end": "2026-11-25",
+        }
+
+        assert retry_manager.require_resolved(**scope) == {
+            "required_unresolved": 0,
+            "accepted": 0,
+            "outside_scope": 4,
+            **scope,
+        }
+        mock_ingestion_log_store.list_unresolved_failures.return_value = _scope_ledger()
+        with pytest.raises(
+            RepairIncomplete,
+            match=(
+                "2 required unresolved failures; "
+                "first=stock_daily/2026-11-20/FETCH_ERROR"
+            ),
+        ):
+            retry_manager.require_resolved(**scope)

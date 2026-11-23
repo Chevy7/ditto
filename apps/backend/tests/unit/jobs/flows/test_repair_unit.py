@@ -2,14 +2,38 @@
 
 from __future__ import annotations
 
-from typing import Any
+from contextlib import nullcontext
+from datetime import date, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
+import time_machine
+from ditto_application.processes.ingestion.retry_manager import (
+    RepairIncomplete,
+    UnresolvedScope,
+)
 from ditto_application.processes.ingestion.sparse_recovery_models import (
     SparsePITComponentRecoveryResult,
     SparsePITReattestationRequest,
     SparsePITReattestationResult,
 )
+from ditto_apps.jobs.close_run_evidence import load_close_events
+from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
+from ditto_data.models.ingestion import (
+    BackfillResult,
+    IngestionLog,
+    IngestionResult,
+    IngestionStatus,
+)
+from ditto_data.storage.runtime.ingestion.ingestion_log_reader import (
+    IngestionLogReader,
+)
+from ditto_data.storage.runtime.ingestion.ingestion_log_writer import (
+    IngestionLogWriter,
+)
+from ditto_platform.foundation import SQLiteClient, SQLitePool
 from pytest_mock import MockerFixture
 
 
@@ -125,6 +149,10 @@ def _mock_bundle_context(mocker: MockerFixture, bundle: Any) -> None:
         "unresolved_sample": [],
         "sample_truncated": False,
     }
+    # local-095 T1：按必需范围分桶默认无未解行——断言隔离/历史债/夜数的测试自行覆盖。
+    bundle.retry_manager.unresolved_by_scope.return_value = UnresolvedScope(
+        required=(), accepted=0, outside=()
+    )
     bundle.metadata_facade.list_trading_days.return_value = ["2026-11-05"]
     context = mocker.MagicMock()
     context.__enter__.return_value = bundle
@@ -418,3 +446,346 @@ class TestDailyRepairFinalState:
 
         assert result["summary"]["final_unresolved"]["unresolved_total"] == 0
         assert "遗留未解决" not in result["summary"]["message"]
+
+
+def _fail(day: str, *, dataset: str) -> IngestionLog:
+    return IngestionLog(
+        dataset=dataset,
+        source="tushare",
+        trade_date=day,
+        status=IngestionStatus.FAIL,
+        error_code="FETCH_ERROR",
+    )
+
+
+def _weekdays(first: str, last: str) -> list[str]:
+    """闭区间内的周一到周五——够用的合成交易日历。"""
+    day, stop = date.fromisoformat(first), date.fromisoformat(last)
+    days: list[str] = []
+    while day <= stop:
+        if day.weekday() < 5:
+            days.append(day.isoformat())
+        day += timedelta(days=1)
+    return days
+
+
+class _ScriptedSource:
+    """脚本化来源：记下被请求的 (数据集, 交易日)，并像真实摄取那样落台账。"""
+
+    def __init__(
+        self,
+        logs: IngestionLogStore,
+        *,
+        minutes_per_call: float = 0.0,
+    ) -> None:
+        self.logs = logs
+        self.minutes_per_call = minutes_per_call
+        self.clock: dict[str, float] = {"now": 0.0}
+        self.always_failing: set[tuple[str, str]] = set()
+        self.requests: list[tuple[str, str]] = []
+
+    def ingest_date(
+        self, dataset: str, trade_date: str, force: bool = False
+    ) -> IngestionResult:
+        self.requests.append((dataset, trade_date))
+        self.clock["now"] += self.minutes_per_call * 60.0
+        failed = (dataset, trade_date) in self.always_failing
+        self.logs.save_log(
+            IngestionLog(
+                dataset=dataset,
+                source="tushare",
+                trade_date=trade_date,
+                status=IngestionStatus.FAIL if failed else IngestionStatus.SUCCESS,
+                error_code="FETCH_ERROR" if failed else None,
+                rows=None if failed else 1,
+            )
+        )
+        return IngestionResult(
+            dataset=dataset,
+            trade_date=trade_date,
+            status="failed" if failed else "success",
+            row_count=None if failed else 1,
+            error="FETCH_ERROR" if failed else None,
+        )
+
+
+def _nightly(
+    mocker: MockerFixture, tmp_path: Path, **source_options: Any
+) -> tuple[_ScriptedSource, IngestionLogStore]:
+    """隔离状态根上的真实夜链：只有来源是脚本，其余都是真的。
+
+    flow、RetryManager、BackfillManager 与规划器均为真实实现。
+    台账与 close 事件日志都落在 tmp_path；读回 jsonl 的才是真正落盘的证据。
+    计划日 2026-11-25（周二）02:00：必需窗口是截至计划日的 5 个交易日
+    （11-19 至 11-25），扫描上界是上海昨日 11-24，枚举窗口为 11-18 至 11-24。
+    """
+    from ditto_application.processes.ingestion import (
+        backfill_manager as backfill_module,
+    )
+    from ditto_application.processes.ingestion.backfill_manager import BackfillManager
+    from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
+    from ditto_application.processes.ingestion.retry_manager import RetryManager
+    from ditto_apps.jobs.flows import repair as repair_module
+
+    client = SQLiteClient(SQLitePool(str(tmp_path / "ledger.sqlite")))
+    logs = IngestionLogStore(IngestionLogReader(client), IngestionLogWriter(client))
+    source = _ScriptedSource(logs, **source_options)
+    days = _weekdays("2012-01-04", "2026-11-25")
+
+    def in_range(start: str, end: str) -> list[str]:
+        return [day for day in days if start <= day <= end]
+
+    calendar = mocker.Mock()
+    calendar.get_first_trading_day.return_value = days[0]
+    calendar.list_trading_days.side_effect = lambda start, end, only_open=True: (
+        in_range(start, end)
+    )
+    metadata_service = mocker.Mock()
+    metadata_service.calendar = calendar
+    metadata_service.get_last_trading_day.return_value = "2027-12-31"
+    metadata_service.list_trading_days.side_effect = in_range
+    bundle = SimpleNamespace(
+        retry_manager=RetryManager(
+            coordinator=cast(Any, source),
+            ingestion_log_store=logs,
+            source="tushare",
+        ),
+        backfill_manager=BackfillManager(
+            coordinator=cast(Any, source),
+            metadata_service=metadata_service,
+            bootstrap_planner=BootstrapPlanner(metadata_service=metadata_service),
+        ),
+        metadata_facade=SimpleNamespace(
+            list_trading_days=metadata_service.list_trading_days
+        ),
+    )
+    mocker.patch.object(
+        repair_module, "create_ingestion_bundle", return_value=nullcontext(bundle)
+    )
+    mocker.patch.object(repair_module, "resolve_trade_date", return_value="2026-11-25")
+    mocker.patch.object(
+        backfill_module, "repair_scan_horizon", return_value="2026-11-24"
+    )
+    mocker.patch.object(
+        backfill_module, "perf_counter", side_effect=lambda: source.clock["now"]
+    )
+    mocker.patch.object(
+        repair_module, "perf_counter", side_effect=lambda: source.clock["now"]
+    )
+    mocker.patch("ditto_apps.close_events.configured_state_root", return_value=tmp_path)
+    return source, logs
+
+
+def _close_events(tmp_path: Path) -> list[dict[str, object]]:
+    return list(load_close_events(tuple((tmp_path / "logs").glob("*.jsonl"))))
+
+
+@pytest.mark.unit
+class TestDailyRepairWindowAndBudget:
+    """local-095 T1：夜链只处理必需窗口、近端优先、窗口外耗尽键隔离、带时长预算。"""
+
+    def test_nightly_scan_stops_at_the_window_and_runs_refresh_first(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
+        """头号反例：2012 年起约 3,800 个交易日全是空洞，夜链只请求近 5 日。"""
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        source, _ = _nightly(mocker, tmp_path)
+        history = _weekdays("2012-01-04", "2026-11-24")
+        assert len(history) > 3600
+        window = ["2026-11-18", "2026-11-19", "2026-11-20", "2026-11-23", "2026-11-24"]
+        assert history[-5:] == window
+
+        _prefect_runner(repair_module.daily_repair_flow)()
+
+        # 历史日零枚举：全部请求都落在枚举窗口内
+        assert {day for _, day in source.requests} == set(window)
+        datasets = [dataset for dataset, _ in source.requests]
+        # 近端优先：同一数据集内日期降序，晚发布近窗刷新整体排在空洞扫描之前
+        for dataset in (
+            *repair_module.LATE_PUBLISHING_REFRESH_DATASETS,
+            *repair_module.CONSUMER_CRITICAL_HOLE_DATASETS,
+        ):
+            requested = [day for name, day in source.requests if name == dataset]
+            assert requested == window[::-1]
+        refresh = [
+            i
+            for i, name in enumerate(datasets)
+            if name in repair_module.LATE_PUBLISHING_REFRESH_DATASETS
+        ]
+        holes = [
+            i
+            for i, name in enumerate(datasets)
+            if name in repair_module.CONSUMER_CRITICAL_HOLE_DATASETS
+        ]
+        assert max(refresh) < min(holes)
+        assert [
+            event["stage"]
+            for event in _close_events(tmp_path)
+            if event["event"] == "repair_stage_outcome"
+        ] == ["retry", "late_refresh", "holes"]
+
+    def test_outside_exhausted_keys_are_isolated_while_inside_ones_still_block(
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        time_machine: time_machine.TimeMachineFixture,
+    ) -> None:
+        """窗口外耗尽键不出现且被计数；窗口内耗尽键照常重试并阻断。"""
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        # 台账的首个尝试时间由写入方取「当下」：冻结在 11-21（上海正午，UTC 仍是
+        # 同一日，宿主时区不影响结果）。它在当夜夜链收尾（03:00）之后，属于 11-22
+        # 那一夜——到计划日 11-25 是 4 夜。
+        time_machine.move_to("2026-11-21 12:00:00+08:00", tick=False)
+        source, logs = _nightly(mocker, tmp_path)
+        # 写入方插入时 attempts 固定为 1、同键每次落账加一：重复三次才是「尝试耗尽」
+        for _ in range(3):
+            logs.save_log(_fail("2012-01-04", dataset="etf_daily"))
+            logs.save_log(_fail("2026-11-18", dataset="fund_share"))
+            logs.save_log(_fail("2026-11-24", dataset="margin_trading"))
+        source.always_failing = {("margin_trading", "2026-11-24")}
+        logs.save_log(_fail("2026-11-24", dataset="pledge_ratio"))
+
+        with pytest.raises(
+            RepairIncomplete,
+            match="1 required unresolved failures; first=margin_trading/2026-11-24",
+        ):
+            _prefect_runner(repair_module.daily_repair_flow)()
+
+        assert ("fund_share", "2026-11-18") not in source.requests
+        assert ("etf_daily", "2012-01-04") not in source.requests
+        assert ("margin_trading", "2026-11-24") in source.requests
+        assert ("pledge_ratio", "2026-11-24") in source.requests
+        # 阻断夜拿不到返回值：汇总在终态判定之前经真实导出路径落盘
+        events = _close_events(tmp_path)
+        (summary,) = [
+            event for event in events if event["event"] == "repair_nightly_summary"
+        ]
+        # 隔离计数是隔离集合的深度：2012 年那个与落在必需窗口外的 11-18；
+        # 今晚只有后者恰好也是枚举候选
+        assert summary["isolated_count"] == 2
+        assert summary["isolated_skipped"] == 1
+        assert summary["history_debt"] == 2
+        assert summary["max_nights_since_first_attempt"] == 4
+        assert summary["pending_beyond_budget"] == 0
+        # 以阻断收场的那一步（margin_trading）已修补的 4 日照样计入：4 + 4
+        (refresh_stage,) = [
+            event for event in events if event.get("stage") == "late_refresh"
+        ]
+        assert refresh_stage["work_count"] == 8
+
+    def test_explicit_datasets_keep_the_summary_to_their_own_scope(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
+        """显式指定数据集时，隔离与历史债只数这些数据集，不把范围外的失败键算进来。"""
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        source, logs = _nightly(mocker, tmp_path)
+        for _ in range(3):
+            logs.save_log(_fail("2026-11-18", dataset="fund_share"))
+            logs.save_log(_fail("2012-01-04", dataset="etf_daily"))
+        window = _weekdays("2012-01-04", "2026-11-24")[-5:]
+
+        result = _prefect_runner(repair_module.daily_repair_flow)(
+            datasets=["stock_daily"]
+        )
+
+        assert source.requests == [("stock_daily", day) for day in reversed(window)]
+        summary = result["summary"]
+        assert summary["isolated_count"] == 0
+        assert summary["history_debt"] == 0
+
+    def test_nightly_stops_at_the_time_budget_and_reports_the_remainder(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
+        """耗时超过预算即停并报告剩余数；没轮到的数据集按名顺延。"""
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        # 每次请求耗 12 分钟：30 分钟预算只够第一个数据集跑三次
+        source, _ = _nightly(mocker, tmp_path, minutes_per_call=12.0)
+
+        result = _prefect_runner(repair_module.daily_repair_flow)(
+            enumeration={"time_budget_minutes": 30}
+        )
+
+        assert source.requests == [
+            ("margin_trading", day)
+            for day in ("2026-11-24", "2026-11-23", "2026-11-20")
+        ]
+        summary = result["summary"]
+        assert summary["pending_beyond_budget"] == 2
+        assert summary["budget_deferred_datasets"] == [
+            "fund_share",
+            *repair_module.CONSUMER_CRITICAL_HOLE_DATASETS,
+        ]
+        assert "预算耗尽, 剩余 2 项待办, 顺延 5 个数据集" in summary["message"]
+
+    @pytest.mark.parametrize(
+        "override",
+        [
+            {"hole_window_days": 21},
+            {"hole_window_days": 0},
+            {"time_budget_minutes": 0},
+            {"parallel": 0},
+        ],
+    )
+    def test_invalid_enumeration_fails_before_any_work(
+        self, mocker: MockerFixture, tmp_path: Path, override: dict[str, int]
+    ) -> None:
+        """超上限的窗口等于退回全历史、零预算等于什么都不做：开工前就拒，不发一个请求。"""
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        source, _ = _nightly(mocker, tmp_path)
+
+        with pytest.raises(ValueError):
+            _prefect_runner(repair_module.daily_repair_flow)(enumeration=override)
+
+        assert source.requests == []
+
+    def test_repair_holes_flow_hands_its_limits_to_the_backfill_manager(
+        self, mocker: MockerFixture
+    ) -> None:
+        """适配层只做透传：并行度、枚举窗口、排除集、预算，以及结果里的两个新计数。"""
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        manager = mocker.Mock()
+        manager.backfill_missing.return_value = BackfillResult(
+            dataset="etf_daily",
+            total_dates=2,
+            success_count=1,
+            skipped_count=0,
+            failed_count=1,
+            results=(),
+            isolated_count=3,
+            pending_beyond_budget=4,
+        )
+        bundle = SimpleNamespace(backfill_manager=manager, retry_manager=mocker.Mock())
+        mocker.patch.object(
+            repair_module,
+            "create_ingestion_bundle",
+            return_value=nullcontext(bundle),
+        )
+
+        result = _prefect_runner(repair_module.repair_holes_flow)(
+            "etf_daily",
+            required_start="2026-11-19",
+            required_end="2026-11-25",
+            limits=repair_module.HoleStepLimits(
+                parallel=2,
+                scan_window_days=5,
+                excluded_dates=("2026-11-18",),
+                budget_seconds=12.5,
+            ),
+        )
+
+        manager.backfill_missing.assert_called_once_with(
+            dataset="etf_daily",
+            source="tushare",
+            parallel=2,
+            force_refresh_days=0,
+            scan_window_days=5,
+            excluded_dates=("2026-11-18",),
+            budget_seconds=12.5,
+        )
+        assert (result["isolated_count"], result["pending_beyond_budget"]) == (3, 4)

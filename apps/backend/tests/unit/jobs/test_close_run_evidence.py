@@ -112,6 +112,17 @@ def test_flow_projection_separates_configured_version_and_observed_worker() -> N
     assert observed["observed_trade_dates"] == ["2026-11-23"]
     assert observed["stages"] == [sample]
 
+    # local-095 T1：修补汇总是夜链留证的一部分，阻断夜也靠它读到隔离与预算
+    summary = {
+        "event": "repair_nightly_summary",
+        "history_debt": 2,
+        "isolated_count": 3,
+        "isolated_skipped": 1,
+        "pending_beyond_budget": 0,
+        "max_nights_since_first_attempt": 5,
+    }
+    assert project_flow_run(run, [], [summary])["stages"] == [summary]
+
 
 def test_local_session_bad_publication_does_not_hide_notification_evidence(tmp_path):
     day = date(2026, 11, 23)
