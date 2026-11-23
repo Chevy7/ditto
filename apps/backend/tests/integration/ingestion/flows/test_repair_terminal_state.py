@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from ditto_application.processes.ingestion.retry_manager import RetryManager
+from ditto_apps.jobs.close_run_evidence import load_close_events
 from ditto_apps.jobs.flows import repair
 from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
 from ditto_data.models.ingestion import IngestionLog, IngestionResult, IngestionStatus
@@ -34,32 +35,17 @@ def test_final_ledger_controls_prefect_state(
                 attempts=20,
             )
         )
-    # 窗口外、未被接受、尝试耗尽：local-095 T1 窗口外隔离的排除对象。写入方
-    # 插入时把 attempts 固定为 1、每次 upsert 加一——重复落账三次才是耗尽。
-    for _ in range(3):
+    if case != "accepted":
         logs.save_log(
             IngestionLog(
                 dataset="etf_nav",
                 source="tushare",
-                trade_date="2015-01-05",
+                trade_date="2026-11-05",
                 status=IngestionStatus.FAIL,
-                error_code="FETCH_ERROR",
+                error_code="UNKNOWN_ERROR" if case == "permanent" else "FETCH_ERROR",
+                attempts=20 if case == "permanent" else 1,
             )
         )
-    if case != "accepted":
-        # permanent 的窗口内键同样重复落账三次：窗口内耗尽的键不被隔离、照常阻断。
-        for _ in range(3 if case == "permanent" else 1):
-            logs.save_log(
-                IngestionLog(
-                    dataset="etf_nav",
-                    source="tushare",
-                    trade_date="2026-11-05",
-                    status=IngestionStatus.FAIL,
-                    error_code="UNKNOWN_ERROR"
-                    if case == "permanent"
-                    else "FETCH_ERROR",
-                )
-            )
     coordinator = MagicMock()
 
     def heal(*, dataset: str, trade_date: str, force: bool) -> IngestionResult:
@@ -107,6 +93,10 @@ def test_final_ledger_controls_prefect_state(
             )
         ),
     )
+    # close 事件走真实导出路径落到 tmp_path：读回文件的才是落盘证据
+    monkeypatch.setattr(
+        "ditto_apps.close_events.configured_state_root", lambda: tmp_path
+    )
     accepted = [
         {
             "dataset": "etf_nav",
@@ -137,12 +127,11 @@ def test_final_ledger_controls_prefect_state(
     assert state.is_completed() == (case in {"healed", "accepted"})
     assert state.is_failed() == (case in {"current", "permanent"})
     if daily:
-        # local-095 T1：枚举只看近 5 个交易日；排除集恰好是窗口外的耗尽键——
-        # 窗口内的键与已接受的 2014 行都不被隔离。
-        calls = backfill.backfill_missing.call_args_list
-        assert len(calls) == 1
-        assert calls[0].kwargs["scan_window_days"] == 5
-        assert set(calls[0].kwargs["excluded_dates"]) == {"2015-01-05"}
+        # local-095 T1：current/permanent 下空洞子流程以阻断收场，它阻断前完成的
+        # 计数仍要穿过真实的 Prefect 子流程失败进入夜链留证——读落盘的 close 事件。
+        events = load_close_events(tuple((tmp_path / "logs").glob("*.jsonl")))
+        (holes_stage,) = [event for event in events if event.get("stage") == "holes"]
+        assert holes_stage["work_count"] == 1
     if case == "accepted" and not daily:
         normal = repair.retry_failed_flow(
             dataset="etf_nav", limit=0, accepted_gaps=accepted, return_state=True

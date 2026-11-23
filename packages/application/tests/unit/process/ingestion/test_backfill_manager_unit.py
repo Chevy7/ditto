@@ -1379,6 +1379,66 @@ class TestBackfillMissing:
         with pytest.raises(AppProcessError, match="scan_window_days"):
             backfill_manager.backfill_missing(dataset="stock_daily", scan_window_days=0)
 
+    def test_backfill_missing_runs_newest_first_across_holes_and_refresh(
+        self, mock_coordinator, mock_metadata_service, mocker
+    ) -> None:
+        """近端优先对任何窗口宽度成立：近窗强刷与较旧的普通空洞按日期降序混排。"""
+        days = _weekdays("2026-10-01", "2026-11-24")
+        _wire_calendar(mock_metadata_service, days)
+        manager = _hole_only_manager(mock_coordinator, mock_metadata_service, mocker)
+
+        result = manager.backfill_missing(
+            dataset="stock_daily", scan_window_days=10, force_refresh_days=3
+        )
+
+        # 最近 3 个交易日带 force，往前 7 个不带；整体日期降序
+        assert [
+            (call.args[1], call.args[2])
+            for call in mock_coordinator.ingest_date.call_args_list
+        ] == [(day, day in days[-3:]) for day in reversed(days[-10:])]
+        assert result.total_dates == 10
+
+    def test_backfill_missing_window_crosses_a_long_market_closure(
+        self, mock_coordinator, mock_metadata_service, mocker
+    ) -> None:
+        """窗口回看要够长：跨过一次长假后仍取满 N 个交易日，而不是悄悄缩短。"""
+        closure_start, closure_end = "2026-11-02", "2026-11-13"
+        days = [
+            day
+            for day in _weekdays("2026-01-05", "2026-11-24")
+            if not closure_start <= day <= closure_end
+        ]
+        _wire_calendar(mock_metadata_service, days)
+        manager = _hole_only_manager(mock_coordinator, mock_metadata_service, mocker)
+
+        manager.backfill_missing(dataset="stock_daily", scan_window_days=20)
+
+        # 手算：长假（12 个日历日）之后只有 7 个交易日，再往前取 13 个，最早到 10-14
+        assert [
+            call.args[1] for call in mock_coordinator.ingest_date.call_args_list
+        ] == [
+            "2026-11-24",
+            "2026-11-23",
+            "2026-11-20",
+            "2026-11-19",
+            "2026-11-18",
+            "2026-11-17",
+            "2026-11-16",
+            "2026-10-30",
+            "2026-10-29",
+            "2026-10-28",
+            "2026-10-27",
+            "2026-10-26",
+            "2026-10-23",
+            "2026-10-22",
+            "2026-10-21",
+            "2026-10-20",
+            "2026-10-19",
+            "2026-10-16",
+            "2026-10-15",
+            "2026-10-14",
+        ]
+
     def test_backfill_range_propagates_coordinator_error(
         self,
         backfill_manager,

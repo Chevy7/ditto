@@ -59,12 +59,13 @@ class UnresolvedScope:
                 exhausted.setdefault(log.dataset, set()).add(log.trade_date)
         return exhausted
 
-    def max_unresolved_nights(self, as_of: str) -> int:
+    def max_nights_since_first_attempt(self, as_of: str) -> int:
         """
         窗口内未解键自首个尝试起经过的夜数（最大值）.
 
-        账本只记首个尝试时间、不记失败起始时间：曾成功后又回 FAIL 的键会多计
-        （补失败起始列的迁移见 local-095 T6）；无可用时间戳的行不参与。
+        名称即口径：这是「连续未解夜数」的账本代理，不是它本身——账本只记首个
+        尝试时间、不记失败起始时间，曾成功后又回 FAIL 的键会多计（补失败起始列
+        的迁移见 local-095 T6）；无可用时间戳的行不参与。
         """
         as_of_day = date.fromisoformat(as_of)
         nights: list[int] = []

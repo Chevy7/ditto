@@ -333,37 +333,28 @@ class BackfillManager:
         # force 只作用于晚发布近窗（#625 correctness W2）：近窗日被 SUCCESS/
         # 空帧或部分行观察固化，必须绕过 skip 决策；普通空洞（无 SUCCESS
         # 日志）不 force 也会正常摄取，历史值不受 KEEP_LAST 覆写。
-        # 日期降序：近端待办排在历史待办之前（local-095 T1 近端优先）。
-        results: list[IngestionResult] = [*replay_results]
-        pending_beyond_budget = 0
+        # 全部候选日期降序、近窗强刷与普通空洞混排：近端待办一律排在历史
+        # 待办之前（local-095 T1 近端优先）。
         # shortcut: 预算只在逐日串行路径生效，parallel>1 一次性提交全部候选，
         # 夜链部署 parallel=1；改并行部署时再换成有界提交。
-        for trade_dates, force in (
-            (sorted(missing_dates - trailing_dates, reverse=True), False),
-            (sorted(trailing_dates, reverse=True), True),
-        ):
-            if not trade_dates:
-                continue
-            part = self._execute_backfill(
-                dataset=dataset,
-                trade_dates=trade_dates,
-                parallel=parallel,
-                log_event="backfill_missing_complete",
-                force=force,
-                deadline=deadline,
-            )
-            results.extend(part.results)
-            pending_beyond_budget += part.pending_beyond_budget
-        counts = count_results(results)
+        part = self._execute_backfill(
+            dataset=dataset,
+            trade_dates=sorted(missing_dates | trailing_dates, reverse=True),
+            parallel=parallel,
+            log_event="backfill_missing_complete",
+            forced_dates=trailing_dates,
+            deadline=deadline,
+        )
+        counts = count_results(list(part.results))
         return BackfillResult(
             dataset=dataset,
-            total_dates=len(results) - len(replay_results) + len(pending_chunk_dates),
+            total_dates=len(part.results) + len(pending_chunk_dates),
             success_count=counts.success,
             skipped_count=counts.skipped,
             failed_count=counts.failed,
-            results=tuple(results),
+            results=(*replay_results, *part.results),
             isolated_count=isolated_count,
-            pending_beyond_budget=pending_beyond_budget,
+            pending_beyond_budget=part.pending_beyond_budget,
         )
 
     def _replay_incomplete_chunks(
@@ -423,9 +414,9 @@ class BackfillManager:
         horizon 复用调用方已钳制到上海昨日的上界，避免同一次调用内
         双读时钟在午夜跨越时窗口漂移（correctness I3）。
         """
-        # 多取一段日历日保证覆盖长假后仍 ≥N 个交易日（黄金周 ≤8 天）；N 越大
-        # 跨过的周末越多，固定 30 日只够 5 个交易日。
-        lookback_days = max(30, 7 * count // 5 + 15)
+        # 多取一段日历日保证覆盖长假后仍 ≥N 个交易日：N 个交易日约占 7N/5 个
+        # 日历日，再加 20 日余量——上限 20 个交易日跨一次长假（≤12 日）仍取满。
+        lookback_days = max(30, 7 * count // 5 + 20)
         lookback_start = (
             date.fromisoformat(horizon) - timedelta(days=lookback_days)
         ).isoformat()
@@ -475,7 +466,7 @@ class BackfillManager:
         parallel: int,
         log_event: str,
         *,
-        force: bool = False,
+        forced_dates: Collection[str] = frozenset(),
         deadline: float | None = None,
     ) -> BackfillResult:
         """
@@ -486,7 +477,8 @@ class BackfillManager:
             trade_dates: 待回补的交易日期列表。
             parallel: 并行度。
             log_event: 完成日志事件名。
-            force: 绕过 skip 决策强制重取（晚发布近窗刷新用）。
+            forced_dates: 绕过 skip 决策强制重取的日期（晚发布近窗刷新用）；
+                其余日期按普通空洞处理。
             deadline: perf_counter 截止时刻；到点后不再尝试剩余日期。
 
         Returns:
@@ -498,7 +490,9 @@ class BackfillManager:
         if parallel > 1:
             with ThreadPoolExecutor(max_workers=parallel) as executor:
                 futures: dict[Future[IngestionResult], str] = {
-                    executor.submit(self._coordinator.ingest_date, dataset, d, force): d
+                    executor.submit(
+                        self._coordinator.ingest_date, dataset, d, d in forced_dates
+                    ): d
                     for d in trade_dates
                 }
                 for future in as_completed(futures):
@@ -508,7 +502,9 @@ class BackfillManager:
                 if deadline is not None and perf_counter() >= deadline:
                     break
                 results.append(
-                    self._coordinator.ingest_date(dataset, trade_date, force)
+                    self._coordinator.ingest_date(
+                        dataset, trade_date, trade_date in forced_dates
+                    )
                 )
 
         counts = count_results(results)

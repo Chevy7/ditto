@@ -804,10 +804,10 @@ class TestUnresolvedByScope:
         assert scope.outside == ()
         assert scope.exhausted_outside(max_attempts=3) == {}
 
-    def test_max_unresolved_nights_counts_nights_since_first_attempt(
+    def test_max_nights_since_first_attempt_counts_shanghai_calendar_nights(
         self, retry_manager, mock_ingestion_log_store
     ) -> None:
-        """连续未解夜数取首个尝试以来的夜数；无时间戳的行不参与。"""
+        """连续未解夜数的账本代理：自首个尝试起按上海日历日计的夜数；无时间戳的行不参与。"""
         mock_ingestion_log_store.list_unresolved_failures.return_value = [
             _failed_log(
                 "2026-11-20", attempts=8, first_attempt_at="2026-11-21T03:09:00"
@@ -820,12 +820,17 @@ class TestUnresolvedByScope:
         ]
         bare = retry_manager.unresolved_by_scope()
 
-        assert bare.max_unresolved_nights("2026-11-25") == 5
+        assert bare.max_nights_since_first_attempt("2026-11-25") == 5
+        # 迟执行的补跑：首个尝试晚于计划日时至少记 1 夜，不出现 0 或负数
+        assert bare.max_nights_since_first_attempt("2026-11-20") == 1
         mock_ingestion_log_store.list_unresolved_failures.return_value = [
             _failed_log("2026-11-23")
         ]
         assert (
-            retry_manager.unresolved_by_scope().max_unresolved_nights("2026-11-25") == 0
+            retry_manager.unresolved_by_scope().max_nights_since_first_attempt(
+                "2026-11-25"
+            )
+            == 0
         )
 
     def test_require_resolved_keeps_verdict_and_message(
