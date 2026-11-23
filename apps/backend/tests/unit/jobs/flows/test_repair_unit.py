@@ -5,11 +5,16 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from ditto_application.processes.ingestion.retry_manager import (
+    RepairIncomplete,
+    UnresolvedScope,
+)
 from ditto_application.processes.ingestion.sparse_recovery_models import (
     SparsePITComponentRecoveryResult,
     SparsePITReattestationRequest,
     SparsePITReattestationResult,
 )
+from ditto_data.models.ingestion import IngestionLog, IngestionStatus
 from pytest_mock import MockerFixture
 
 
@@ -125,6 +130,10 @@ def _mock_bundle_context(mocker: MockerFixture, bundle: Any) -> None:
         "unresolved_sample": [],
         "sample_truncated": False,
     }
+    # local-095 T1：按必需范围分桶默认无未解行——断言隔离/历史债/夜数的测试自行覆盖。
+    bundle.retry_manager.unresolved_by_scope.return_value = UnresolvedScope(
+        required=(), accepted=0, outside=()
+    )
     bundle.metadata_facade.list_trading_days.return_value = ["2026-11-05"]
     context = mocker.MagicMock()
     context.__enter__.return_value = bundle
@@ -418,3 +427,211 @@ class TestDailyRepairFinalState:
 
         assert result["summary"]["final_unresolved"]["unresolved_total"] == 0
         assert "遗留未解决" not in result["summary"]["message"]
+
+
+def _fail(
+    day: str, *, dataset: str, attempts: int, first: str | None = None
+) -> IngestionLog:
+    return IngestionLog(
+        dataset=dataset,
+        source="tushare",
+        trade_date=day,
+        status=IngestionStatus.FAIL,
+        error_code="FETCH_ERROR",
+        attempts=attempts,
+        first_attempt_at=first,
+    )
+
+
+_MARGIN_REQUIRED = _fail(
+    "2026-11-20", dataset="margin_trading", attempts=8, first="2026-11-21T03:09:00"
+)
+
+
+@pytest.mark.unit
+class TestDailyRepairWindowAndBudget:
+    """local-095 T1：夜链只处理必需窗口、近端优先、窗口外耗尽键隔离、带时长预算。"""
+
+    @staticmethod
+    def _wire(
+        mocker: MockerFixture, scope: UnresolvedScope | None = None
+    ) -> tuple[Any, Any]:
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        bundle = mocker.MagicMock()
+        bundle.retry_manager.compensation_selection.return_value = ([], [])
+        _mock_bundle_context(mocker, bundle)
+        if scope is not None:
+            bundle.retry_manager.unresolved_by_scope.return_value = scope
+        mocker.patch.object(
+            repair_module, "resolve_trade_date", return_value="2026-11-25"
+        )
+        retry_flow = mocker.patch.object(
+            repair_module, "retry_failed_flow", return_value={"retried_count": 0}
+        )
+        holes_flow = mocker.patch.object(
+            repair_module, "repair_holes_flow", return_value={"repaired_count": 0}
+        )
+        return retry_flow, holes_flow
+
+    def test_refresh_runs_before_hole_scan(self, mocker: MockerFixture) -> None:
+        """晚发布近窗刷新排在空洞扫描之前：前一天真正缺的数据当夜先补。"""
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        _, holes_flow = self._wire(mocker)
+
+        _prefect_runner(repair_module.daily_repair_flow)()
+
+        assert [c.kwargs["dataset"] for c in holes_flow.call_args_list] == [
+            *repair_module.LATE_PUBLISHING_REFRESH_DATASETS,
+            *repair_module.CONSUMER_CRITICAL_HOLE_DATASETS,
+        ]
+
+    def test_steps_get_scan_window_budget_and_outside_exhausted_keys(
+        self, mocker: MockerFixture
+    ) -> None:
+        """每步只枚举近 5 个交易日并带剩余预算；窗口外耗尽键进排除集，窗口内的不进。"""
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        _, holes_flow = self._wire(
+            mocker,
+            UnresolvedScope(
+                required=(_MARGIN_REQUIRED,),
+                accepted=0,
+                outside=(
+                    _fail("2012-01-04", dataset="etf_daily", attempts=3),
+                    _fail("2026-11-18", dataset="stock_daily", attempts=9),
+                    _fail("2012-01-04", dataset="stock_daily", attempts=1),
+                ),
+            ),
+        )
+        clock = {"now": 1000.0}
+        mocker.patch.object(
+            repair_module, "perf_counter", side_effect=lambda: clock["now"]
+        )
+
+        result = _prefect_runner(repair_module.daily_repair_flow)(
+            enumeration=repair_module.RepairEnumeration(parallel=2)
+        )
+
+        limits = {
+            c.kwargs["dataset"]: c.kwargs["limits"] for c in holes_flow.call_args_list
+        }
+        assert set(limits) == {
+            *repair_module.LATE_PUBLISHING_REFRESH_DATASETS,
+            *repair_module.CONSUMER_CRITICAL_HOLE_DATASETS,
+        }
+        assert all(
+            step.scan_window_days == 5
+            and step.budget_seconds == 1800.0
+            and step.parallel == 2
+            for step in limits.values()
+        )
+        assert limits["etf_daily"].excluded_dates == ("2012-01-04",)
+        assert limits["stock_daily"].excluded_dates == ("2026-11-18",)
+        assert limits["fund_adj"].excluded_dates == ()
+        # 窗口内尝试耗尽的键不受隔离：继续重试并阻断
+        assert limits["margin_trading"].excluded_dates == ()
+        summary = result["summary"]
+        assert summary["history_debt"] == 3
+        assert summary["required_unresolved_nights"] == 5
+
+    def test_spent_budget_defers_remaining_steps_and_reports_remainder(
+        self, mocker: MockerFixture
+    ) -> None:
+        """预算被第一步占满后其余数据集不再启动；剩余数与顺延名单如实报告。"""
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        _, holes_flow = self._wire(mocker)
+        clock = {"now": 0.0}
+
+        def slow_step(**kwargs: object) -> dict[str, object]:
+            clock["now"] += 2000.0
+            return {"repaired_count": 1, "pending_beyond_budget": 3}
+
+        holes_flow.side_effect = slow_step
+        mocker.patch.object(
+            repair_module, "perf_counter", side_effect=lambda: clock["now"]
+        )
+        # 部署参数以字典形式到达：flow 自行按同一套字段约束校验
+        override: Any = {"time_budget_minutes": 30}
+
+        result = _prefect_runner(repair_module.daily_repair_flow)(enumeration=override)
+
+        assert [c.kwargs["dataset"] for c in holes_flow.call_args_list] == [
+            "margin_trading"
+        ]
+        assert holes_flow.call_args.kwargs["limits"].budget_seconds == 1800.0
+        summary = result["summary"]
+        assert summary["budget_deferred_datasets"] == [
+            "fund_share",
+            *repair_module.CONSUMER_CRITICAL_HOLE_DATASETS,
+        ]
+        assert summary["pending_beyond_budget"] == 3
+        assert "预算" in summary["message"]
+
+    @pytest.mark.parametrize(
+        "override",
+        [
+            {"hole_window_days": 21},
+            {"hole_window_days": 0},
+            {"time_budget_minutes": 0},
+            {"parallel": 0},
+        ],
+    )
+    def test_invalid_enumeration_fails_before_any_work(
+        self, mocker: MockerFixture, override: dict[str, int]
+    ) -> None:
+        """超上限的窗口等于退回全历史、零预算等于什么都不做：都在开工前响亮失败。"""
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        _, holes_flow = self._wire(mocker)
+
+        with pytest.raises(ValueError):
+            _prefect_runner(repair_module.daily_repair_flow)(enumeration=override)
+
+        holes_flow.assert_not_called()
+
+    def test_summary_is_logged_even_when_the_night_is_blocked(
+        self, mocker: MockerFixture
+    ) -> None:
+        """阻断夜拿不到返回值：隔离/历史债/夜数/预算必须在终态判定之前落进日志。"""
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        bundle = mocker.MagicMock()
+        bundle.retry_manager.compensation_selection.return_value = ([], [])
+        _mock_bundle_context(mocker, bundle)
+        bundle.retry_manager.unresolved_by_scope.return_value = UnresolvedScope(
+            required=(_MARGIN_REQUIRED,),
+            accepted=0,
+            outside=(_fail("2012-01-04", dataset="etf_daily", attempts=3),),
+        )
+        bundle.retry_manager.require_resolved.side_effect = RepairIncomplete(
+            "tushare: 1 required unresolved failures"
+        )
+        mocker.patch.object(
+            repair_module, "resolve_trade_date", return_value="2026-11-25"
+        )
+        mocker.patch.object(
+            repair_module, "retry_failed_flow", return_value={"retried_count": 0}
+        )
+        mocker.patch.object(
+            repair_module,
+            "repair_holes_flow",
+            return_value={"repaired_count": 0, "isolated_count": 2},
+        )
+        outcome = mocker.patch.object(repair_module, "log_scheduled_outcome")
+
+        with pytest.raises(RepairIncomplete):
+            _prefect_runner(repair_module.daily_repair_flow)()
+
+        summaries = [
+            c.kwargs
+            for c in outcome.call_args_list
+            if c.kwargs.get("event") == "repair_nightly_summary"
+        ]
+        assert len(summaries) == 1
+        assert summaries[0]["isolated_count"] == 2 * 6
+        assert summaries[0]["history_debt"] == 1
+        assert summaries[0]["max_unresolved_nights"] == 5
+        assert summaries[0]["pending_beyond_budget"] == 0

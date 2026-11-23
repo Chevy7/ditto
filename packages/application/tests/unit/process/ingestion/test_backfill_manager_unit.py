@@ -1,9 +1,10 @@
 """Tests for BackfillManager."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from ditto_application.exceptions import AppProcessError
+from ditto_application.processes.ingestion import backfill_manager as backfill_module
 from ditto_application.processes.ingestion.backfill_manager import BackfillManager
 from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
 from ditto_data.models.ingestion import (
@@ -81,6 +82,46 @@ def backfill_manager(mock_coordinator, mock_metadata_service, evidence):
         metadata_service=mock_metadata_service,
         snapshot_reader=evidence.snapshots,
         lifecycle_reader=evidence.lifecycle,
+    )
+
+
+def _weekdays(first: str, last: str) -> list[str]:
+    """闭区间内的周一到周五——够用的合成交易日历。"""
+    day, stop = date.fromisoformat(first), date.fromisoformat(last)
+    days: list[str] = []
+    while day <= stop:
+        if day.weekday() < 5:
+            days.append(day.isoformat())
+        day += timedelta(days=1)
+    return days
+
+
+def _wire_calendar(mock_metadata_service, days: list[str]) -> None:
+    """规划器与近窗计算读同一份日历；日历首尾即首末交易日。"""
+
+    def in_range(start: str, end: str) -> list[str]:
+        return [day for day in days if start <= day <= end]
+
+    mock_metadata_service.calendar.get_first_trading_day.return_value = days[0]
+    mock_metadata_service.get_last_trading_day.return_value = days[-1]
+    mock_metadata_service.list_trading_days.side_effect = in_range
+    mock_metadata_service.calendar.list_trading_days.side_effect = (
+        lambda start, end, only_open=True: in_range(start, end)
+    )
+
+
+def _hole_only_manager(mock_coordinator, mock_metadata_service, mocker):
+    """无完成事实端口的回补器：期望日期全是空洞，且扫描上界固定为 2026-11-24。"""
+    mocker.patch(
+        "ditto_application.processes.ingestion.backfill_manager.repair_scan_horizon",
+        return_value="2026-11-24",
+    )
+    mock_coordinator.ingest_date.side_effect = lambda dataset, day, force=False: (
+        IngestionResult(dataset=dataset, trade_date=day, status="success", row_count=1)
+    )
+    return BackfillManager(
+        coordinator=mock_coordinator,
+        metadata_service=mock_metadata_service,
     )
 
 
@@ -1231,6 +1272,112 @@ class TestBackfillMissing:
         assert result.success_count == 0
         assert result.skipped_count == 0
         assert result.failed_count == 0
+
+    def test_backfill_missing_window_skips_history_and_goes_recent_first(
+        self, mock_coordinator, mock_metadata_service, mocker
+    ) -> None:
+        """local-095 T1：数千个历史空洞不进夜链，只枚举近 N 个交易日且近端在前."""
+        # Arrange：2012 年起约 3,800 个交易日全是空洞；窗口起点 11-18 落在月中
+        days = _weekdays("2012-01-04", "2026-11-24")
+        assert len(days) > 3600
+        _wire_calendar(mock_metadata_service, days)
+        manager = _hole_only_manager(mock_coordinator, mock_metadata_service, mocker)
+
+        # Act
+        result = manager.backfill_missing(dataset="stock_daily", scan_window_days=5)
+
+        # Assert：只调用窗口内 5 日、日期降序，整月与更早的历史都不被拉进来
+        attempted = [
+            call.args[1] for call in mock_coordinator.ingest_date.call_args_list
+        ]
+        assert attempted == [
+            "2026-11-24",
+            "2026-11-23",
+            "2026-11-20",
+            "2026-11-19",
+            "2026-11-18",
+        ]
+        assert result.total_dates == 5
+        # 对照：不带窗口的显式回补仍从日历首日扫起——历史债的出口不变
+        mock_coordinator.ingest_date.reset_mock()
+        assert manager.backfill_missing(dataset="stock_daily").total_dates == len(days)
+
+    def test_backfill_missing_excludes_isolated_dates_and_counts_them(
+        self, mock_coordinator, mock_metadata_service, mocker
+    ) -> None:
+        """窗口外尝试耗尽的键不进枚举但如实计数；不是候选的排除项不计."""
+        days = _weekdays("2026-10-01", "2026-11-24")
+        _wire_calendar(mock_metadata_service, days)
+        manager = _hole_only_manager(mock_coordinator, mock_metadata_service, mocker)
+
+        result = manager.backfill_missing(
+            dataset="stock_daily",
+            scan_window_days=20,
+            force_refresh_days=2,
+            excluded_dates=("2026-11-03", "2026-11-24", "2020-01-02"),
+        )
+
+        calls = mock_coordinator.ingest_date.call_args_list
+        plain = [call.args[1] for call in calls if call.args[2] is False]
+        refreshed = [call.args[1] for call in calls if call.args[2] is True]
+        assert plain == [day for day in reversed(days[-20:-2]) if day != "2026-11-03"]
+        # 近窗 force 重取同样受隔离约束：11-24 被排除，只剩 11-23
+        assert refreshed == ["2026-11-23"]
+        assert result.isolated_count == 2
+        assert result.pending_beyond_budget == 0
+
+    def test_backfill_missing_stops_at_budget_and_reports_remainder(
+        self, mock_coordinator, mock_metadata_service, mocker
+    ) -> None:
+        """耗时超过预算即停：未尝试的候选计入 pending_beyond_budget."""
+        _wire_calendar(mock_metadata_service, _weekdays("2026-11-02", "2026-11-24"))
+        manager = _hole_only_manager(mock_coordinator, mock_metadata_service, mocker)
+        clock = {"now": 100.0}
+        mocker.patch.object(
+            backfill_module, "perf_counter", side_effect=lambda: clock["now"]
+        )
+
+        def slow_ingest(dataset, trade_date, force=False):
+            clock["now"] += 60.0
+            return IngestionResult(
+                dataset=dataset, trade_date=trade_date, status="success", row_count=1
+            )
+
+        mock_coordinator.ingest_date.side_effect = slow_ingest
+
+        result = manager.backfill_missing(
+            dataset="stock_daily", scan_window_days=5, budget_seconds=100.0
+        )
+
+        # 100 秒预算只够两次各 60 秒的尝试；第三次检查时已超限
+        attempted = [
+            call.args[1] for call in mock_coordinator.ingest_date.call_args_list
+        ]
+        assert attempted == ["2026-11-24", "2026-11-23"]
+        assert result.success_count == 2
+        assert result.pending_beyond_budget == 3
+
+    def test_backfill_missing_budget_already_spent_attempts_nothing(
+        self, mock_coordinator, mock_metadata_service, mocker
+    ) -> None:
+        """进入时预算已耗尽：零调用，候选全部计入剩余数."""
+        _wire_calendar(mock_metadata_service, _weekdays("2026-11-02", "2026-11-24"))
+        manager = _hole_only_manager(mock_coordinator, mock_metadata_service, mocker)
+
+        result = manager.backfill_missing(
+            dataset="stock_daily", scan_window_days=5, budget_seconds=0.0
+        )
+
+        mock_coordinator.ingest_date.assert_not_called()
+        assert result.total_dates == 0
+        assert result.pending_beyond_budget == 5
+
+    def test_backfill_missing_rejects_non_positive_window(
+        self, backfill_manager
+    ) -> None:
+        """窗口宽度必须是正整数：0 或负数会退化成全历史或空窗，响亮失败."""
+        with pytest.raises(AppProcessError, match="scan_window_days"):
+            backfill_manager.backfill_missing(dataset="stock_daily", scan_window_days=0)
 
     def test_backfill_range_propagates_coordinator_error(
         self,

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date
+from dataclasses import dataclass
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from ditto_data.ingestion.ingestion_log_store import (
     IngestionLogStore,
@@ -27,9 +29,62 @@ from ditto_application.processes.ingestion.source_selection import (
 # 与 reader/store 既有默认一致的尝试上限（既有签名保持原字面量）。
 DEFAULT_MAX_ATTEMPTS = 3
 
+_SHANGHAI = ZoneInfo("Asia/Shanghai")
+
 
 class RepairIncomplete(AppProcessError):
     """必需范围仍有未解账本项；Prefect 必须记录 Failed。"""
+
+
+@dataclass(frozen=True)
+class UnresolvedScope:
+    """
+    账本未解决行按必需范围分桶（local-095 T1）：终态判定与修补汇总共用同一口径。
+
+    ``required`` 是窗口内未解行——阻断，不因尝试耗尽而豁免；``outside`` 是窗口外
+    且未被已接受缺口覆盖的行——历史债。
+    """
+
+    required: tuple[IngestionLog, ...]
+    accepted: int
+    outside: tuple[IngestionLog, ...]
+
+    def exhausted_outside(
+        self, max_attempts: int = DEFAULT_MAX_ATTEMPTS
+    ) -> dict[str, set[str]]:
+        """窗口外尝试耗尽的失败日（按数据集）——窗口外隔离的枚举排除集。"""
+        exhausted: dict[str, set[str]] = {}
+        for log in self.outside:
+            if log.attempts >= max_attempts:
+                exhausted.setdefault(log.dataset, set()).add(log.trade_date)
+        return exhausted
+
+    def max_unresolved_nights(self, as_of: str) -> int:
+        """
+        窗口内未解键自首个尝试起经过的夜数（最大值）.
+
+        账本只记首个尝试时间、不记失败起始时间：曾成功后又回 FAIL 的键会多计
+        （补失败起始列的迁移见 local-095 T6）；无可用时间戳的行不参与。
+        """
+        as_of_day = date.fromisoformat(as_of)
+        nights: list[int] = []
+        for log in self.required:
+            if log.first_attempt_at is None:
+                continue
+            try:
+                nights.append(_nights_since(log.first_attempt_at, as_of_day))
+            except ValueError:
+                # 时间戳无法解析的行不参与夜数——只是诊断量，不让它阻断夜链。
+                continue
+        return max(nights, default=0)
+
+
+def _nights_since(first_attempt_at: str, as_of: date) -> int:
+    first = datetime.fromisoformat(first_attempt_at)
+    if first.tzinfo is None:
+        # 写入方落的是宿主本地时间（无时区）。
+        first = first.replace(tzinfo=_SHANGHAI)
+    return max(1, (as_of - first.astimezone(_SHANGHAI).date()).days + 1)
 
 
 class RetryManager:
@@ -329,15 +384,15 @@ class RetryManager:
 
         return retry_result
 
-    def require_resolved(
+    def unresolved_by_scope(
         self,
         *,
         datasets: list[str] | None = None,
         start: str | None = None,
         end: str | None = None,
         accepted_gaps: list[dict[str, str]] | None = None,
-    ) -> dict[str, object]:
-        """完整最终账本判定；范围外与明确接受的历史项留账，不以重试资格豁免。"""
+    ) -> UnresolvedScope:
+        """账本未解决行按必需范围分桶；范围外与明确接受的历史项留账，不以重试资格豁免。"""
         if start is not None:
             date.fromisoformat(start)
         if end is not None:
@@ -350,18 +405,18 @@ class RetryManager:
         logs = self._ingestion_log_store.list_unresolved_failures(
             source=self._source, limit=-1
         )
-        blocking: list[IngestionLog] = []
+        required: list[IngestionLog] = []
+        outside: list[IngestionLog] = []
         accepted_count = 0
-        outside_scope = 0
         for log in logs:
-            required = not (
+            in_scope = not (
                 (datasets is not None and log.dataset not in datasets)
                 or (start is not None and log.trade_date < start)
                 or (end is not None and log.trade_date > end)
             )
-            if required:
+            if in_scope:
                 # 历史例外不能豁免显式研究所依赖的必需输入。
-                blocking.append(log)
+                required.append(log)
             elif any(
                 gap["dataset"] == log.dataset
                 and gap["source"] == log.source
@@ -371,21 +426,43 @@ class RetryManager:
             ):
                 accepted_count += 1
             else:
-                outside_scope += 1
+                outside.append(log)
+        return UnresolvedScope(
+            required=tuple(required),
+            accepted=accepted_count,
+            outside=tuple(outside),
+        )
+
+    def require_resolved(
+        self,
+        *,
+        datasets: list[str] | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        accepted_gaps: list[dict[str, str]] | None = None,
+    ) -> dict[str, object]:
+        """完整最终账本判定：必需范围内仍有未解行即阻断。"""
+        scope = self.unresolved_by_scope(
+            datasets=datasets,
+            start=start,
+            end=end,
+            accepted_gaps=accepted_gaps,
+        )
         result: dict[str, object] = {
-            "required_unresolved": len(blocking),
-            "accepted": accepted_count,
-            "outside_scope": outside_scope,
+            "required_unresolved": len(scope.required),
+            "accepted": scope.accepted,
+            "outside_scope": len(scope.outside),
             "datasets": datasets,
             "start": start,
             "end": end,
         }
         logger.info("修补最终必需范围", event="repair_required_final", **result)
-        if blocking:
+        if scope.required:
+            first = scope.required[0]
             raise RepairIncomplete(
-                f"{self._source}: {len(blocking)} required unresolved failures; "
-                + f"first={blocking[0].dataset}/{blocking[0].trade_date}"
-                + f"/{blocking[0].error_code}"
+                f"{self._source}: {len(scope.required)} required unresolved failures; "
+                + f"first={first.dataset}/{first.trade_date}"
+                + f"/{first.error_code}"
             )
         return result
 
@@ -406,4 +483,4 @@ def _validate_accepted_gaps(accepted: list[dict[str, str]]) -> None:
             raise AppProcessError("invalid accepted gap interval")
 
 
-__all__ = ["DEFAULT_MAX_ATTEMPTS", "RetryManager"]
+__all__ = ["DEFAULT_MAX_ATTEMPTS", "RetryManager", "UnresolvedScope"]

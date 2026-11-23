@@ -316,6 +316,10 @@ class BackfillResult:
     skipped_count: int
     failed_count: int
     results: tuple[IngestionResult, ...]
+    # local-095 T1：候选中的窗口外耗尽键（不进枚举）与预算耗尽后未尝试的
+    # 候选数——截断不得让未处理项从补偿报告中消失（同 pending_beyond_limit）。
+    isolated_count: int = 0
+    pending_beyond_budget: int = 0
 
 
 @dataclass(frozen=True)

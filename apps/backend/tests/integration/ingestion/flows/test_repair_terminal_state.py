@@ -34,17 +34,32 @@ def test_final_ledger_controls_prefect_state(
                 attempts=20,
             )
         )
-    if case != "accepted":
+    # 窗口外、未被接受、尝试耗尽：local-095 T1 窗口外隔离的排除对象。写入方
+    # 插入时把 attempts 固定为 1、每次 upsert 加一——重复落账三次才是耗尽。
+    for _ in range(3):
         logs.save_log(
             IngestionLog(
                 dataset="etf_nav",
                 source="tushare",
-                trade_date="2026-11-05",
+                trade_date="2015-01-05",
                 status=IngestionStatus.FAIL,
-                error_code="UNKNOWN_ERROR" if case == "permanent" else "FETCH_ERROR",
-                attempts=20 if case == "permanent" else 1,
+                error_code="FETCH_ERROR",
             )
         )
+    if case != "accepted":
+        # permanent 的窗口内键同样重复落账三次：窗口内耗尽的键不被隔离、照常阻断。
+        for _ in range(3 if case == "permanent" else 1):
+            logs.save_log(
+                IngestionLog(
+                    dataset="etf_nav",
+                    source="tushare",
+                    trade_date="2026-11-05",
+                    status=IngestionStatus.FAIL,
+                    error_code="UNKNOWN_ERROR"
+                    if case == "permanent"
+                    else "FETCH_ERROR",
+                )
+            )
     coordinator = MagicMock()
 
     def heal(*, dataset: str, trade_date: str, force: bool) -> IngestionResult:
@@ -70,7 +85,12 @@ def test_final_ledger_controls_prefect_state(
         if case == "healed":
             heal(dataset="etf_nav", trade_date="2026-11-05", force=True)
         return SimpleNamespace(
-            dataset="etf_nav", total_dates=1, success_count=1, failed_count=0
+            dataset="etf_nav",
+            total_dates=1,
+            success_count=1,
+            failed_count=0,
+            isolated_count=0,
+            pending_beyond_budget=0,
         )
 
     backfill.backfill_missing.side_effect = repair_sibling
@@ -116,6 +136,13 @@ def test_final_ledger_controls_prefect_state(
         )
     assert state.is_completed() == (case in {"healed", "accepted"})
     assert state.is_failed() == (case in {"current", "permanent"})
+    if daily:
+        # local-095 T1：枚举只看近 5 个交易日；排除集恰好是窗口外的耗尽键——
+        # 窗口内的键与已接受的 2014 行都不被隔离。
+        calls = backfill.backfill_missing.call_args_list
+        assert len(calls) == 1
+        assert calls[0].kwargs["scan_window_days"] == 5
+        assert set(calls[0].kwargs["excluded_dates"]) == {"2015-01-05"}
     if case == "accepted" and not daily:
         normal = repair.retry_failed_flow(
             dataset="etf_nav", limit=0, accepted_gaps=accepted, return_state=True

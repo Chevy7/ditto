@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
+from time import perf_counter
 from zoneinfo import ZoneInfo
 
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
@@ -210,6 +211,9 @@ class BackfillManager:
         parallel: int = 1,
         *,
         force_refresh_days: int = 0,
+        scan_window_days: int | None = None,
+        excluded_dates: Collection[str] = (),
+        budget_seconds: float | None = None,
     ) -> BackfillResult:
         """
         回补缺失的交易日。
@@ -223,11 +227,19 @@ class BackfillManager:
                 （如 fund_share 2026-10-26 仅 765/1807 行），SUCCESS/部分行
                 被 skip 决策固化后空洞扫描不可见——近窗重取以同业务键幂等
                 合并，直到源侧补全后自然收敛。0 表示不启用。
+            scan_window_days: 枚举下界改为扫描上界往前近 N 个交易日（local-095
+                T1 夜链窗口）；None 从日历首日起——显式回补路径，历史债的出口。
+            excluded_dates: 不枚举的日期（必需窗口外尝试耗尽的失败键）；其中
+                确为候选的计入 isolated_count。
+            budget_seconds: 枚举的时间预算；超限即停，未尝试的候选计入
+                pending_beyond_budget。
 
         Returns:
             BackfillResult: 回补结果。
 
         """
+        if scan_window_days is not None and scan_window_days < 1:
+            raise AppProcessError("scan_window_days must be a positive integer")
         logger.info(
             "开始回补缺失数据",
             event="backfill_missing_start",
@@ -249,6 +261,10 @@ class BackfillManager:
         # 日历表末端是未来数年——钳到上海昨日，未来会话不进扫描
         # （假空洞会以 EMPTY_DATA_UNEXPECTED 每晚重试烧配额）。
         last_date = min(last_date, repair_scan_horizon())
+        if scan_window_days is not None:
+            recent = self._trailing_trading_days(scan_window_days, horizon=last_date)
+            first_date = min(recent) if recent else last_date
+        deadline = None if budget_seconds is None else perf_counter() + budget_seconds
 
         plan = self._bootstrap_planner.plan(
             dataset_id=dataset,
@@ -287,6 +303,11 @@ class BackfillManager:
             trailing_dates = self._trailing_trading_days(
                 force_refresh_days, horizon=last_date
             )
+        # 窗口外尝试耗尽的键不进任何夜链枚举，单列计数（local-095 T1）。
+        excluded = set(excluded_dates)
+        isolated_count = len((missing_dates | trailing_dates) & excluded)
+        missing_dates -= excluded
+        trailing_dates -= excluded
         if not missing_dates and not trailing_dates:
             if replay_results:
                 counts = count_results(replay_results)
@@ -297,6 +318,7 @@ class BackfillManager:
                     skipped_count=counts.skipped,
                     failed_count=counts.failed,
                     results=tuple(replay_results),
+                    isolated_count=isolated_count,
                 )
             return BackfillResult(
                 dataset=dataset,
@@ -305,43 +327,43 @@ class BackfillManager:
                 skipped_count=0,
                 failed_count=0,
                 results=(),
+                isolated_count=isolated_count,
             )
 
         # force 只作用于晚发布近窗（#625 correctness W2）：近窗日被 SUCCESS/
         # 空帧或部分行观察固化，必须绕过 skip 决策；普通空洞（无 SUCCESS
         # 日志）不 force 也会正常摄取，历史值不受 KEEP_LAST 覆写。
-        plain_dates = sorted(missing_dates - trailing_dates)
-        refresh_dates = sorted(trailing_dates)
+        # 日期降序：近端待办排在历史待办之前（local-095 T1 近端优先）。
         results: list[IngestionResult] = [*replay_results]
-        if plain_dates:
-            results.extend(
-                self._execute_backfill(
-                    dataset=dataset,
-                    trade_dates=plain_dates,
-                    parallel=parallel,
-                    log_event="backfill_missing_complete",
-                ).results
+        pending_beyond_budget = 0
+        # shortcut: 预算只在逐日串行路径生效，parallel>1 一次性提交全部候选，
+        # 夜链部署 parallel=1；改并行部署时再换成有界提交。
+        for trade_dates, force in (
+            (sorted(missing_dates - trailing_dates, reverse=True), False),
+            (sorted(trailing_dates, reverse=True), True),
+        ):
+            if not trade_dates:
+                continue
+            part = self._execute_backfill(
+                dataset=dataset,
+                trade_dates=trade_dates,
+                parallel=parallel,
+                log_event="backfill_missing_complete",
+                force=force,
+                deadline=deadline,
             )
-        if refresh_dates:
-            results.extend(
-                self._execute_backfill(
-                    dataset=dataset,
-                    trade_dates=refresh_dates,
-                    parallel=parallel,
-                    log_event="backfill_missing_complete",
-                    force=True,
-                ).results
-            )
+            results.extend(part.results)
+            pending_beyond_budget += part.pending_beyond_budget
         counts = count_results(results)
         return BackfillResult(
             dataset=dataset,
-            total_dates=(
-                len(plain_dates) + len(refresh_dates) + len(pending_chunk_dates)
-            ),
+            total_dates=len(results) - len(replay_results) + len(pending_chunk_dates),
             success_count=counts.success,
             skipped_count=counts.skipped,
             failed_count=counts.failed,
             results=tuple(results),
+            isolated_count=isolated_count,
+            pending_beyond_budget=pending_beyond_budget,
         )
 
     def _replay_incomplete_chunks(
@@ -401,8 +423,12 @@ class BackfillManager:
         horizon 复用调用方已钳制到上海昨日的上界，避免同一次调用内
         双读时钟在午夜跨越时窗口漂移（correctness I3）。
         """
-        # 多取 30 个日历日保证覆盖长假后仍 ≥N 个交易日（黄金周 ≤8 天）。
-        lookback_start = (date.fromisoformat(horizon) - timedelta(days=30)).isoformat()
+        # 多取一段日历日保证覆盖长假后仍 ≥N 个交易日（黄金周 ≤8 天）；N 越大
+        # 跨过的周末越多，固定 30 日只够 5 个交易日。
+        lookback_days = max(30, 7 * count // 5 + 15)
+        lookback_start = (
+            date.fromisoformat(horizon) - timedelta(days=lookback_days)
+        ).isoformat()
         days = self._metadata_service.calendar.list_trading_days(
             lookback_start, horizon
         )
@@ -450,6 +476,7 @@ class BackfillManager:
         log_event: str,
         *,
         force: bool = False,
+        deadline: float | None = None,
     ) -> BackfillResult:
         """
         执行回补：并行/串行摄取 + 结果统计。
@@ -460,6 +487,7 @@ class BackfillManager:
             parallel: 并行度。
             log_event: 完成日志事件名。
             force: 绕过 skip 决策强制重取（晚发布近窗刷新用）。
+            deadline: perf_counter 截止时刻；到点后不再尝试剩余日期。
 
         Returns:
             BackfillResult: 回补结果。
@@ -477,6 +505,8 @@ class BackfillManager:
                     results.append(future.result())
         else:
             for trade_date in trade_dates:
+                if deadline is not None and perf_counter() >= deadline:
+                    break
                 results.append(
                     self._coordinator.ingest_date(dataset, trade_date, force)
                 )
@@ -484,11 +514,12 @@ class BackfillManager:
         counts = count_results(results)
         backfill_result = BackfillResult(
             dataset=dataset,
-            total_dates=len(trade_dates),
+            total_dates=len(results),
             success_count=counts.success,
             skipped_count=counts.skipped,
             failed_count=counts.failed,
             results=tuple(results),
+            pending_beyond_budget=len(trade_dates) - len(results),
         )
 
         logger.info(
@@ -499,6 +530,7 @@ class BackfillManager:
             success_count=backfill_result.success_count,
             skipped_count=backfill_result.skipped_count,
             failed_count=backfill_result.failed_count,
+            pending_beyond_budget=backfill_result.pending_beyond_budget,
         )
 
         return backfill_result

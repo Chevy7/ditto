@@ -209,6 +209,7 @@ def project_flow_run(
             if event.get("event")
             in {
                 "repair_stage_outcome",
+                "repair_nightly_summary",
                 "close_publication_start",
                 "close_publication_outcome",
                 "close_publication_stages_completed",
