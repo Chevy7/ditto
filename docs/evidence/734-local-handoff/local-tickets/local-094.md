@@ -30,8 +30,9 @@ local-083/089 报告发现 02:00 repair 连续四夜 Prefect Failed：对约 6,3
 
 用户裁决（2026-11-23 晚）：暂停今晚 02:00 repair，明日合入 P0 后恢复，以修复版首夜作为 02:00 段首个自然样本。已执行并复核：
 
-- `prefect deployment schedule pause daily-repair/daily-repair-prod 0d840906-57d7-4609-9b96-850251773b6d`（cron 0 2 * * * Asia/Shanghai，Active 已核 False）。
-- 暂停时 Prefect 自动移除该调度创建的全部待跑（11-24/11-25/11-26 02:00 三条，均原绑 `3835e049`，API 复核无 SCHEDULED/CANCELLED 残留）。
+- `prefect deployment schedule pause daily-repair/daily-repair-prod <调度ID>`（cron 0 2 * * * Asia/Shanghai）。
+- 暂停时 Prefect 自动移除该调度创建的全部待跑（11-24/11-25/11-26 02:00 三条），复核无 SCHEDULED/CANCELLED 残留。
 - 其余部署未动：今晚 21:55/22:45 与明晨 07:30 段照常留证。
+- 13:49 的全量重部署重建了该调度（首次暂停的 `0d840906-…` 已不存在）并恢复为 Active，已再次暂停：现行调度 `b0deb2cf-ac89-4881-9c2d-cb6323bec74b`，Active=False，无 02:00 排程。**每次重部署都会重建该调度并恢复为 Active、清空版本戳**，重部署后必须重新暂停并回写版本（见 local-092 执行回执）。
 
-**恢复程序（P0 合入与正式切换时必须执行）**：重部署后 `prefect deployment schedule resume daily-repair/daily-repair-prod 0d840906-57d7-4609-9b96-850251773b6d`，并核 Active=True 且当晚生成新排程；恢复后首夜 = 02:00 段修复版首个自然样本。
+**恢复程序（P0 合入与正式切换时必须执行）**：重部署会把该调度重建为 Active，无需 resume；核对 `prefect deployment schedule ls daily-repair/daily-repair-prod` 为 Active=True 且当晚生成新的 02:00 排程。若重部署时该调度仍为暂停态，则用同一命令取**当前**调度 ID 后 `prefect deployment schedule resume daily-repair/daily-repair-prod <当前ID>`（调度 ID 每次重部署都会变，不要沿用旧 ID）。恢复后首夜 = 02:00 段修复版首个自然样本。
