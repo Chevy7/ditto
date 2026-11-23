@@ -42,6 +42,7 @@
 | [local-079](local-tickets/local-079.md) | 因子截面、来源读侧、回测和收盘恢复的实现与候选验收。自然夜链及用途启用仍按实际版本和窗口追踪。 |
 | [local-080](local-tickets/local-080.md) | [34 项复核及分支修复](local-080-full-review.md)。[六项裁决](local-tickets/local-080.md#六项裁决2026-11-22)已确认。正式回退点、自然夜链、Fuyao 和分用途验收开放，人工签收暂缓。 |
 | [local-081](local-tickets/local-081.md) | [首批实现及复验](local-081-validation.md)。正式回退点、11 月 23 日夜链与 Fuyao、ETF 补偿及分用途启用依对应门验收。 |
+| [local-082](local-tickets/local-082.md) | 数据侧终审评估地图（wayfinder）：九维研究 local-083~091 已完成汇入；补充研究 local-093（DQ 空白核对）/local-094（repair 积压根因）已立；裁决票 local-092（含 2026-11-23 磁盘/备份预裁：记录不修）待补研齐+11-24 晨夜链首样后由用户签署 |
 | [local-039](local-tickets/local-039.md) | 条件票；#779/#780 后仍须逐项核查真实消费者与独有保障才可退役 |
 | [#709/#710 现有证据](../current-acceptance-20261107/README.md) | 严格研究未认证、当前 Paper 资格待验；保留各自的来源、时点和当前交易日门槛 |
 | [#711 本地验收记录](../../data/readiness-711-2026-11.md) | 整体使用前验收开放；按原声明用途、47 项分母、连续运行与低频披露分别举证 |
