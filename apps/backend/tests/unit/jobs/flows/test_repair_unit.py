@@ -635,7 +635,8 @@ class TestDailyRepairWindowAndBudget:
         from ditto_apps.jobs.flows import repair as repair_module
 
         # 台账的首个尝试时间由写入方取「当下」：冻结在 11-21（上海正午，UTC 仍是
-        # 同一日，宿主时区不影响结果）——到计划日 11-25 是 5 夜。
+        # 同一日，宿主时区不影响结果）。它在当夜夜链收尾（03:00）之后，属于 11-22
+        # 那一夜——到计划日 11-25 是 4 夜。
         time_machine.move_to("2026-11-21 12:00:00+08:00", tick=False)
         source, logs = _nightly(mocker, tmp_path)
         # 写入方插入时 attempts 固定为 1、同键每次落账加一：重复三次才是「尝试耗尽」
@@ -666,13 +667,34 @@ class TestDailyRepairWindowAndBudget:
         assert summary["isolated_count"] == 2
         assert summary["isolated_skipped"] == 1
         assert summary["history_debt"] == 2
-        assert summary["max_nights_since_first_attempt"] == 5
+        assert summary["max_nights_since_first_attempt"] == 4
         assert summary["pending_beyond_budget"] == 0
         # 以阻断收场的那一步（margin_trading）已修补的 4 日照样计入：4 + 4
         (refresh_stage,) = [
             event for event in events if event.get("stage") == "late_refresh"
         ]
         assert refresh_stage["work_count"] == 8
+
+    def test_explicit_datasets_keep_the_summary_to_their_own_scope(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
+        """显式指定数据集时，隔离与历史债只数这些数据集，不把范围外的失败键算进来。"""
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        source, logs = _nightly(mocker, tmp_path)
+        for _ in range(3):
+            logs.save_log(_fail("2026-11-18", dataset="fund_share"))
+            logs.save_log(_fail("2012-01-04", dataset="etf_daily"))
+        window = _weekdays("2012-01-04", "2026-11-24")[-5:]
+
+        result = _prefect_runner(repair_module.daily_repair_flow)(
+            datasets=["stock_daily"]
+        )
+
+        assert source.requests == [("stock_daily", day) for day in reversed(window)]
+        summary = result["summary"]
+        assert summary["isolated_count"] == 0
+        assert summary["history_debt"] == 0
 
     def test_nightly_stops_at_the_time_budget_and_reports_the_remainder(
         self, mocker: MockerFixture, tmp_path: Path

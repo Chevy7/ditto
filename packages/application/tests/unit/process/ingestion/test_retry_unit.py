@@ -1,5 +1,7 @@
 """Tests for RetryManager."""
 
+from datetime import time
+
 import pytest
 from ditto_application.processes.ingestion.retry_manager import (
     RepairIncomplete,
@@ -804,34 +806,32 @@ class TestUnresolvedByScope:
         assert scope.outside == ()
         assert scope.exhausted_outside(max_attempts=3) == {}
 
-    def test_max_nights_since_first_attempt_counts_shanghai_calendar_nights(
+    def test_max_nights_since_first_attempt_counts_repair_nights(
         self, retry_manager, mock_ingestion_log_store
     ) -> None:
-        """连续未解夜数的账本代理：自首个尝试起按上海日历日计的夜数；无时间戳的行不参与。"""
-        mock_ingestion_log_store.list_unresolved_failures.return_value = [
-            _failed_log(
-                "2026-11-20", attempts=8, first_attempt_at="2026-11-21T03:09:00"
-            ),
-            _failed_log("2026-11-23", first_attempt_at="2026-11-24T21:55:00"),
-            # UTC 16:30 已是上海次日零点过后：按上海日历日计
-            _failed_log(
-                "2026-11-23", dataset="etf_nav", first_attempt_at="2026-11-20T16:30:00Z"
-            ),
-        ]
-        bare = retry_manager.unresolved_by_scope()
+        """连续未解夜数的账本代理：按夜链场次计——收尾时刻之前的尝试属于当夜。"""
+        night_end = time(3, 0)
 
-        assert bare.max_nights_since_first_attempt("2026-11-25") == 5
-        # 迟执行的补跑：首个尝试晚于计划日时至少记 1 夜，不出现 0 或负数
-        assert bare.max_nights_since_first_attempt("2026-11-20") == 1
-        mock_ingestion_log_store.list_unresolved_failures.return_value = [
-            _failed_log("2026-11-23")
-        ]
-        assert (
-            retry_manager.unresolved_by_scope().max_nights_since_first_attempt(
-                "2026-11-25"
+        def nights(first_attempt_at: str | None, as_of: str = "2026-11-25") -> int:
+            mock_ingestion_log_store.list_unresolved_failures.return_value = [
+                _failed_log("2026-11-23", first_attempt_at=first_attempt_at)
+            ]
+            return retry_manager.unresolved_by_scope().max_nights_since_first_attempt(
+                as_of, night_end=night_end
             )
-            == 0
-        )
+
+        # 21:55 EOD 起源：次日 02:00 的夜链是它的第 1 夜
+        assert nights("2026-11-24T21:55:00") == 1
+        # 夜链运行期间（11-24 那一场）自己写下的：到 11-25 是第 2 夜
+        assert nights("2026-11-24T02:00:00") == 2
+        # UTC 16:30 = 上海次日 00:30，仍在当夜之内
+        assert nights("2026-11-20T16:30:00Z") == 5
+        # 夜链收尾之后（11-21 03:09）属于次日的夜
+        assert nights("2026-11-21T03:09:00") == 4
+        # 迟执行的补跑：首个尝试晚于计划日时至少记 1 夜，不出现 0 或负数
+        assert nights("2026-11-24T02:00:00", as_of="2026-11-20") == 1
+        # 无可用时间戳的行不参与
+        assert nights(None) == 0
 
     def test_require_resolved_keeps_verdict_and_message(
         self, retry_manager, mock_ingestion_log_store

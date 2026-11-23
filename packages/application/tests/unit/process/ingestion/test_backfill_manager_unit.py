@@ -1,6 +1,7 @@
 """Tests for BackfillManager."""
 
 from datetime import UTC, date, datetime, timedelta
+from typing import Any, cast
 
 import pytest
 from ditto_application.exceptions import AppProcessError
@@ -1772,6 +1773,151 @@ class TestBackfillMissingChunkReplay:
         assert coordinator.day_calls == []
         assert result.total_dates == 2
         assert result.success_count == 1
+
+    def test_backfill_missing_window_keeps_replaying_a_stuck_period_block(
+        self, mock_metadata_service, evidence, mocker
+    ) -> None:
+        """窗口化后块 id 仍须与整段区间摄取写入的块 id 一致（#640 W1 不回退）.
+
+        月块因区间摄取中断卡在非 COMPLETE 时，夜链即使只扫近窗也要按块重放：
+        日级重取永不推进月块 checkpoint，窗口内的日期会每夜被重拉却永不收敛。
+        """
+        from ditto_data.ingestion.partition_state import (
+            PartitionCheckpoint,
+            PartitionLifecycleStatus,
+        )
+
+        days = _weekdays("2026-11-02", "2026-11-24")
+        _wire_calendar(mock_metadata_service, days)
+        mocker.patch(
+            "ditto_application.processes.ingestion.backfill_manager."
+            "repair_scan_horizon",
+            return_value="2026-11-24",
+        )
+        # 本月至今的月块：区间摄取中断，停在 PLANNED
+        evidence.lifecycle.plan_partition(
+            PartitionCheckpoint(
+                chunk_id="chunk:tushare:stock_daily:2026-11:2026-11-02:2026-11-24",
+                dataset_id="stock_daily",
+                source="tushare",
+                request_start="2026-11-02",
+                request_end="2026-11-24",
+                status=PartitionLifecycleStatus.PLANNED,
+                payload_id="intent:interrupted",
+                complete_evidence_id=None,
+                error_code=None,
+                updated_at=datetime.now(UTC),
+            )
+        )
+        replays: list[tuple[str, ...]] = []
+
+        class _ChunkCoordinator:
+            def ingest_chunk(
+                self,
+                dataset: str,
+                *,
+                chunk_id: str,
+                request_start: str,
+                request_end: str,
+                partition_dates: tuple[str, ...],
+                force: bool = False,
+            ) -> IngestionResult:
+                _ = chunk_id, request_end, force
+                replays.append(partition_dates)
+                return IngestionResult(
+                    dataset=dataset,
+                    trade_date=request_start,
+                    status="success",
+                    row_count=len(partition_dates),
+                )
+
+            def ingest_date(
+                self, dataset: str, trade_date: str, force: bool = False
+            ) -> IngestionResult:
+                raise AssertionError(f"被月块覆盖的日期不应走日级重取: {trade_date}")
+
+        manager = BackfillManager(
+            coordinator=cast(Any, _ChunkCoordinator()),
+            metadata_service=mock_metadata_service,
+            snapshot_reader=evidence.snapshots,
+            lifecycle_reader=evidence.lifecycle,
+        )
+
+        manager.backfill_missing(dataset="stock_daily", scan_window_days=5)
+
+        # 整个本月至今的块被按原块 id 重放一次，窗口内的日期不再逐日重拉
+        assert replays == [tuple(days)]
+
+    def test_backfill_missing_counts_chunk_replay_outcomes(
+        self, mock_metadata_service, evidence
+    ) -> None:
+        """块重放的结果计入成功/失败数：重放失败不能被日级成功淹没成 failed_count=0."""
+        from ditto_data.ingestion.partition_state import (
+            PartitionCheckpoint,
+            PartitionLifecycleStatus,
+        )
+
+        # 11 月的块（28、29 日）卡在非 COMPLETE，12-02 是块外的普通空洞
+        mock_metadata_service.list_trading_days.return_value = [
+            "2024-11-28",
+            "2024-11-29",
+            "2024-12-02",
+        ]
+        evidence.lifecycle.plan_partition(
+            PartitionCheckpoint(
+                chunk_id="chunk:tushare:stock_daily:2024-11:2024-11-28:2024-11-29",
+                dataset_id="stock_daily",
+                source="tushare",
+                request_start="2024-11-28",
+                request_end="2024-11-29",
+                status=PartitionLifecycleStatus.PLANNED,
+                payload_id="intent:interrupted",
+                complete_evidence_id=None,
+                error_code=None,
+                updated_at=datetime.now(UTC),
+            )
+        )
+
+        class _FailingReplayCoordinator:
+            def ingest_chunk(
+                self,
+                dataset: str,
+                *,
+                chunk_id: str,
+                request_start: str,
+                request_end: str,
+                partition_dates: tuple[str, ...],
+                force: bool = False,
+            ) -> IngestionResult:
+                _ = chunk_id, request_end, partition_dates, force
+                return IngestionResult(
+                    dataset=dataset,
+                    trade_date=request_start,
+                    status="failed",
+                    error="CHUNK_DAY_FETCH_FAILED",
+                )
+
+            def ingest_date(
+                self, dataset: str, trade_date: str, force: bool = False
+            ) -> IngestionResult:
+                return IngestionResult(
+                    dataset=dataset,
+                    trade_date=trade_date,
+                    status="success",
+                    row_count=1,
+                )
+
+        manager = BackfillManager(
+            coordinator=cast(Any, _FailingReplayCoordinator()),
+            metadata_service=mock_metadata_service,
+            snapshot_reader=evidence.snapshots,
+            lifecycle_reader=evidence.lifecycle,
+        )
+
+        result = manager.backfill_missing(dataset="stock_daily")
+
+        assert (result.success_count, result.failed_count) == (1, 1)
+        assert result.total_dates == 3
 
     def test_backfill_missing_skips_replay_without_lifecycle_reader(
         self,

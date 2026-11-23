@@ -261,15 +261,24 @@ class BackfillManager:
         # 日历表末端是未来数年——钳到上海昨日，未来会话不进扫描
         # （假空洞会以 EMPTY_DATA_UNEXPECTED 每晚重试烧配额）。
         last_date = min(last_date, repair_scan_horizon())
+        scan_start = first_date
         if scan_window_days is not None:
             recent = self._trailing_trading_days(scan_window_days, horizon=last_date)
-            first_date = min(recent) if recent else last_date
+            scan_start = min(recent) if recent else last_date
         deadline = None if budget_seconds is None else perf_counter() + budget_seconds
 
+        # 块 id 由块内首末分区日拼成：从所在分块周期的起点规划，窗口计划的块 id
+        # 才与整段区间摄取写入的块 id 一致，卡住的块才会被重放（#640）；日级
+        # 枚举仍只限窗口内。
+        plan_start = (
+            self._bootstrap_planner.chunk_period_start(dataset, scan_start)
+            if scan_window_days is not None
+            else scan_start
+        )
         plan = self._bootstrap_planner.plan(
             dataset_id=dataset,
             source=source,
-            start_date=first_date,
+            start_date=plan_start,
             end_date=last_date,
             include_complete=True,
         )
@@ -280,7 +289,9 @@ class BackfillManager:
             plan, parallel=parallel
         )
         expected_dates = [
-            day for day in _planned_dates(plan) if day not in pending_chunk_dates
+            day
+            for day in _planned_dates(plan)
+            if day >= scan_start and day not in pending_chunk_dates
         ]
         if not expected_dates and not replay_results:
             return BackfillResult(
@@ -345,7 +356,7 @@ class BackfillManager:
             forced_dates=trailing_dates,
             deadline=deadline,
         )
-        counts = count_results(list(part.results))
+        counts = count_results([*replay_results, *part.results])
         return BackfillResult(
             dataset=dataset,
             total_dates=len(part.results) + len(pending_chunk_dates),

@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from time import perf_counter
 from typing import cast
 from zoneinfo import ZoneInfo
@@ -80,6 +80,10 @@ MAX_HOLE_SCAN_WINDOW_DAYS = 20
 # 同上：枚举的运行时长预算（分钟）。超限即停并报告剩余数，语义同「超出上限
 # 待办」；终态判定不受预算影响。
 DEFAULT_TIME_BUDGET_MINUTES = 30.0
+# 一场夜链的收尾时刻：夜链 02:00 起跑、默认预算 30 分钟，再留半小时余量。
+# 此前的失败属于当天这一夜，此后的属于次日的夜——「连续未解夜数」据此计。
+# 调整调度时刻或预算时同步改动。
+NIGHTLY_REPAIR_END = time(3, 0)
 
 
 class RepairEnumeration(BaseModel):
@@ -383,16 +387,24 @@ def daily_repair_flow(
             end=required_end,
             accepted_gaps=accepted_gaps,
         )
-    isolated = ledger_scope.exhausted_outside(max_attempts)
-    # 隔离计数是隔离集合的深度——窗口外尝试耗尽的全部键，不只是今晚恰好是候选的那些。
-    isolated_count = sum(len(dates) for dates in isolated.values())
-    history_debt = len(ledger_scope.outside)
-    required_nights = ledger_scope.max_nights_since_first_attempt(scheduled_day)
     holes_datasets = (
         list(CONSUMER_CRITICAL_HOLE_DATASETS) if datasets is None else list(datasets)
     )
     refresh_datasets = (
         list(LATE_PUBLISHING_REFRESH_DATASETS) if datasets is None else []
+    )
+    # 隔离与历史债只数今晚范围内的数据集：显式指定 datasets 时不把范围外的算进来。
+    # 隔离计数是隔离集合的深度——窗口外尝试耗尽的全部键，不只是今晚恰好是候选的。
+    tonight = set(holes_datasets + refresh_datasets)
+    isolated = {
+        dataset: dates
+        for dataset, dates in ledger_scope.exhausted_outside(max_attempts).items()
+        if dataset in tonight
+    }
+    isolated_count = sum(len(dates) for dates in isolated.values())
+    history_debt = sum(1 for log in ledger_scope.outside if log.dataset in tonight)
+    required_nights = ledger_scope.max_nights_since_first_attempt(
+        scheduled_day, night_end=NIGHTLY_REPAIR_END
     )
     if excluded_groups:
         logger.warning(

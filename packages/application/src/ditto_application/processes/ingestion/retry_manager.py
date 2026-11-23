@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from ditto_data.ingestion.ingestion_log_store import (
@@ -59,13 +59,15 @@ class UnresolvedScope:
                 exhausted.setdefault(log.dataset, set()).add(log.trade_date)
         return exhausted
 
-    def max_nights_since_first_attempt(self, as_of: str) -> int:
+    def max_nights_since_first_attempt(self, as_of: str, *, night_end: time) -> int:
         """
-        窗口内未解键自首个尝试起经过的夜数（最大值）.
+        窗口内未解键自首个尝试起经历过的夜链夜数（最大值）.
 
-        名称即口径：这是「连续未解夜数」的账本代理，不是它本身——账本只记首个
-        尝试时间、不记失败起始时间，曾成功后又回 FAIL 的键会多计（补失败起始列
-        的迁移见 local-095 T6）；无可用时间戳的行不参与。
+        一「夜」是一场夜链：``night_end`` 之前的尝试属于当天这一场（含夜链运行
+        期间自己写下的），之后的属于次日的夜。名称即口径——这是「连续未解夜数」
+        的账本代理，不是它本身：账本只记首个尝试时间、不记失败起始时间，曾成功
+        后又回 FAIL 的键会多计（补失败起始列的迁移见 local-095 T6）；无可用
+        时间戳的行不参与。
         """
         as_of_day = date.fromisoformat(as_of)
         nights: list[int] = []
@@ -73,19 +75,21 @@ class UnresolvedScope:
             if log.first_attempt_at is None:
                 continue
             try:
-                nights.append(_nights_since(log.first_attempt_at, as_of_day))
+                nights.append(_nights_since(log.first_attempt_at, as_of_day, night_end))
             except ValueError:
                 # 时间戳无法解析的行不参与夜数——只是诊断量，不让它阻断夜链。
                 continue
         return max(nights, default=0)
 
 
-def _nights_since(first_attempt_at: str, as_of: date) -> int:
+def _nights_since(first_attempt_at: str, as_of: date, night_end: time) -> int:
     first = datetime.fromisoformat(first_attempt_at)
     if first.tzinfo is None:
         # 写入方落的是宿主本地时间（无时区）。
         first = first.replace(tzinfo=_SHANGHAI)
-    return max(1, (as_of - first.astimezone(_SHANGHAI).date()).days + 1)
+    first = first.astimezone(_SHANGHAI)
+    first_night = first.date() + timedelta(days=first.time() >= night_end)
+    return max(1, (as_of - first_night).days + 1)
 
 
 class RetryManager:
