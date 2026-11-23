@@ -43,7 +43,7 @@
 | [local-080](local-tickets/local-080.md) | [34 项复核及分支修复](local-080-full-review.md)。[六项裁决](local-tickets/local-080.md#六项裁决2026-11-22)已确认。正式回退点、自然夜链、Fuyao 和分用途验收开放，人工签收暂缓。 |
 | [local-081](local-tickets/local-081.md) | [首批实现及复验](local-081-validation.md)。正式回退点、11 月 23 日夜链与 Fuyao、ETF 补偿及分用途启用依对应门验收。 |
 | [local-082](local-tickets/local-082.md) | 数据侧终审评估地图（wayfinder）：九维研究 local-083~091 与补充研究 local-093/094 全部完成汇入；裁决票 local-092（含 2026-11-23 磁盘/备份预裁：记录不修）待 11-24 晨三段夜链首样与 Fuyao 后由用户签署 |
-| [local-095](local-tickets/local-095.md) | 数据侧终审改进与收口规格（ready-for-agent）：T1 repair 止血 → T2 因子链 → T3 DQ 机制层 → T4 告警链，P1/P2 按序；T1 已合并并发布到正式环境（`5d9bfc04f`），02:00 调度已恢复，LIVE 首夜样本为 11-24 02:00；T2 起待认领 |
+| [local-095](local-tickets/local-095.md) | 数据侧终审改进与收口规格（ready-for-agent）：T1 repair 止血 → T2 因子链 → T3 DQ 机制层 → T4 告警链，P1/P2 按序；T1 已合并并发布到正式环境（`5d9bfc04f`），02:00 调度已恢复，11-24 02:00 首夜样本已回填待签收（239 秒、窗口内；当晚取数经本机代理全部失败，未修复任何项，11-23 有 38 个数据集待补）；T2 起待认领 |
 | [local-039](local-tickets/local-039.md) | 条件票；#779/#780 后仍须逐项核查真实消费者与独有保障才可退役 |
 | [#709/#710 现有证据](../current-acceptance-20261107/README.md) | 严格研究未认证、当前 Paper 资格待验；保留各自的来源、时点和当前交易日门槛 |
 | [#711 本地验收记录](../../data/readiness-711-2026-11.md) | 整体使用前验收开放；按原声明用途、47 项分母、连续运行与低频披露分别举证 |
