@@ -88,3 +88,7 @@ FRED/margin 五条 flow rebind 当前版；总览汇总计数错位；missing/st
 **清理**：约 12 GiB 移入 `~/.Trash/ditto-cleanup-20261123`（钩子禁止 `rm -rf`，采用可恢复删除，清空废纸篓后释放）。内容为今晨清理的退役工作树暂存 11 GiB（local-078、local-078-release、local-079-release-candidate、local-080 的回退副本）、旧部署/合并/切换暂存、`.cache/backups` 与 stash bundle。`.cache` 现约 180 MiB，保留 Prefect 运行库与日志、turbo、UI 调研输入和运行目录。按简化纪律未保留任何恢复点。
 
 **已知限制**：正式 Web 直接服务 `apps/web/dist`，主检出内的后续开发构建会替换所服务的包，直到下次切换。本回执的提交晚于版本绑定，仅文档差异，运行代码与 `76aaa9828` 相同。
+
+### 2026-11-23 改进计划落成实施规格
+
+残余改进计划已落成 [数据侧终审改进与收口规格](local-095.md)（ready-for-agent，T1–T19，含顺序与验收）。依用户当次指示先于本票签署发布；总判定的签署不阻塞 P0 实施。
