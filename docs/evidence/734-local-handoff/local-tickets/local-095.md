@@ -315,7 +315,7 @@
 
 **修复与后续：**
 
-- **已执行**：用户指示后，2026-11-24 10:21:39 重启了 Prefect worker（`.cache/prefect-worker/start-worker.sh`）。旧的 worker（pid 256）与日志包装进程已退出，新 worker 是 pid 67930，10:21:47 工作池 READY，环境与旧 worker 一致，当晚排程未动。只给旧 worker 发停止信号时，它在退出流程里挂了 45 秒以上；再给包装进程发信号后，两者立即退出。新 worker 有正常的系统服务连接记录，没有 `libxpc` 断言失败。**取数恢复已实证**：17:40–17:55 经新 worker 对 11-23 跑的两轮 `nightly-close-prod`（运行 `c38b1bd7`、`f25e31ce`）共 388 次供应商请求，全部 HTTP 200，响应耗时中位 1.2–1.4 秒；新拉起的进程有正常的系统服务连接，没有 `libxpc` 断言。
+- **已执行**：用户指示后，2026-11-24 10:21:39 重启了 Prefect worker（`.cache/prefect-worker/start-worker.sh`）。旧的 worker（pid 256）与日志包装进程已退出，新 worker 是 pid 67930，10:21:47 工作池 READY，环境与旧 worker 一致，当晚排程未动。只给旧 worker 发停止信号时，它在退出流程里挂了 45 秒以上；再给包装进程发信号后，两者立即退出。新 worker 有正常的系统服务连接记录，没有 `libxpc` 断言失败。**取数恢复已实证**：17:40–17:55 经新 worker 对 11-23 跑的两轮 `nightly-close-prod`（运行 `c38b1bd7`、`f25e31ce`）共 388 次供应商请求，全部 HTTP 200，响应耗时中位 1.2–1.4 秒；新拉起的进程有正常的系统服务连接，没有 `libxpc` 断言。当晚 21:55 的常规夜链（11-24）474 次请求同样全部 HTTP 200。
 - 从 agent shell 重启只是临时解法：新 worker 现在挂在当前应用实例（ZCode 4.0.0）下，下次 ZCode 升级或重启而 worker 存活时，同样的事会再来。根治要么从 Terminal 启动，要么改由 launchd 管理（#615 当时的结论是不可用，需复核）。
 - 工作日 21:45 的 Prefect 预检只看 pool 是否 READY，发现不了「worker 活着、但拉起的子进程取数全败」。预检应加一项经 worker 发出的真实取数探测，或核对 worker 的启动代际。
 - close 事件应补记 `original_error`。有它当晚就能直接看到 `[Errno 8] nodename nor servname provided`。约 5 行改动，走审查。
