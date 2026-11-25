@@ -9,16 +9,20 @@ from uuid import uuid4
 import httpx
 from ditto_platform.foundation import logger
 
-# 异常原文会进入可导出的留证：URL 的查询串（FRED 把密钥放在查询参数里）与地址里
-# 的用户信息一律抹掉，只留路径。
-_QUERY_STRING = re.compile(r"\?[^\s'\"<>]*")
-_URL_USERINFO = re.compile(r"://[^/\s@]+@")
+# 异常原文会进入可导出的留证。httpx 的异常文本只可能经 URL 带出密钥（FRED 把密钥放在
+# 查询参数里，带口令的代理地址带用户信息），所以只抹这两样、留下路径。
+_QUERY_STRING = re.compile(r"\?[^\s'\"<>]+")
+_URL_USERINFO = re.compile(r"//[^/\s@]+@")
+# 孤立的代理项会让 orjson 拒绝整条事件。
+_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
 _FAILURE_DETAIL_LIMIT = 300
 
 
 def _failure_detail(error: BaseException) -> str:
-    detail = _QUERY_STRING.sub("?<redacted>", str(error))
-    return _URL_USERINFO.sub("://<redacted>@", detail)[:_FAILURE_DETAIL_LIMIT]
+    detail = _LONE_SURROGATE.sub("\ufffd", str(error))
+    detail = _QUERY_STRING.sub("?<redacted>", detail)
+    detail = _URL_USERINFO.sub("//<redacted>@", detail)
+    return detail[:_FAILURE_DETAIL_LIMIT]
 
 
 def observe_provider_request(
@@ -37,28 +41,25 @@ def observe_provider_request(
     )
     status_code = None
     outcome = "interrupted"
-    failure: BaseException | None = None
+    failure_type = ""
+    failure_detail = ""
     try:
         response = request()
         status_code = response.status_code
         outcome = "response" if response.is_success else "http_error"
         return response
-    except httpx.TimeoutException as error:
-        outcome = "timeout"
-        failure = error
-        raise
     except Exception as error:
-        outcome = "request_error"
-        failure = error
+        outcome = (
+            "timeout" if isinstance(error, httpx.TimeoutException) else "request_error"
+        )
+        failure_type = type(error).__name__
+        failure_detail = _failure_detail(error)
         raise
     finally:
         cause = (
-            {}
-            if failure is None
-            else {
-                "failure_type": type(failure).__name__,
-                "failure_detail": _failure_detail(failure),
-            }
+            {"failure_type": failure_type, "failure_detail": failure_detail}
+            if failure_type
+            else {}
         )
         logger.info(
             "Provider request ended",

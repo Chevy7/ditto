@@ -63,7 +63,7 @@ def test_timeout_names_its_subclass(tmp_path: Path) -> None:
     assert event["failure_type"] == "ReadTimeout"
 
 
-def test_cause_text_never_carries_credentials(tmp_path: Path) -> None:
+def test_cause_text_loses_url_query_strings_and_user_info(tmp_path: Path) -> None:
     def leak() -> httpx.Response:
         raise httpx.InvalidURL(
             "Invalid URL 'https://host.invalid/fred/series?api_key=SECRET_KEY&file=x': "
@@ -100,14 +100,18 @@ def test_successful_request_has_no_cause(tmp_path: Path) -> None:
     assert "failure_detail" not in event
 
 
-def test_angle_brackets_in_a_field_do_not_lose_the_event(tmp_path: Path) -> None:
+@pytest.mark.parametrize("detail", ["<b>kept</b>", "<redacted>kept</redacted>"])
+def test_angle_brackets_in_a_field_never_drop_or_change_the_event(
+    tmp_path: Path, detail: str
+) -> None:
     # The sink hands its record to Loguru as a format string, which reads
-    # "<word>" as a color tag and rejects unknown ones.
+    # "<word>" as a color tag: an unknown one dropped the whole event and a
+    # known one such as <b> was stripped from the stored text.
     with (
         close_event_scope(tmp_path),
         logger.contextualize(event="ingestion_attempt_end"),
     ):
-        logger.info("Attempt ended", outcome="error", failure_detail="<b>kept</b>")
+        logger.info("Attempt ended", outcome="error", failure_detail=detail)
 
     (event,) = load_close_events(tuple(tmp_path.glob("*.jsonl")))
-    assert event["failure_detail"] == "<b>kept</b>"
+    assert event["failure_detail"] == detail
