@@ -8,7 +8,8 @@ would stamp the release with the previous commit.
 import os
 import shutil
 import subprocess
-from datetime import date
+from collections.abc import Callable
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -19,7 +20,6 @@ from ditto_apps.jobs import close_session
 from ditto_apps.jobs.close_session import CloseSessionEvidence, _run_locked_close
 from ditto_apps.models.close_session import ClosePublicationReceipt
 
-_DAY = date(2026, 11, 25)
 _GIT = shutil.which("git") or "git"
 _IDENTITY = "DITTO_RESEARCH_CODE_VERSION"
 
@@ -130,11 +130,61 @@ def test_directory_without_git_is_skipped(
 class _RecordingStore:
     def __init__(self) -> None:
         self.recorded: list[tuple[object, ClosePublicationReceipt]] = []
+        self.written: list[ClosePublicationReceipt] = []
 
     def record_publication(
         self, prior: ClosePublicationReceipt | None, receipt: ClosePublicationReceipt
     ) -> None:
         self.recorded.append((prior, receipt))
+
+    def write(self, receipt: ClosePublicationReceipt) -> None:
+        self.written.append(receipt)
+
+
+def _stub_session(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    prior: ClosePublicationReceipt | None,
+    repair: Callable[..., bool] | None = None,
+) -> _RecordingStore:
+    """A ready session whose only inputs are the prior receipt and a repair hook."""
+
+    def verify(**_: object) -> SimpleNamespace:
+        return SimpleNamespace(calendar_status="open", status="ready")
+
+    monkeypatch.setattr(
+        close_session,
+        "build_eod_readiness_verifier",
+        lambda container: SimpleNamespace(verify=verify),
+    )
+    monkeypatch.setattr(
+        close_session,
+        "_observe_committed_publication",
+        lambda container, store, day: (prior, None),
+    )
+    if repair is not None:
+        monkeypatch.setattr(
+            close_session, "_read_release_reference", lambda *_, **__: None
+        )
+        monkeypatch.setattr(close_session, "repair_missing_close_inputs", repair)
+        monkeypatch.setattr(close_session, "_reconcile_after_repair", lambda *_: None)
+    return _RecordingStore()
+
+
+def _close(
+    store: _RecordingStore, day: date, repair_attempts: int | None
+) -> ClosePublicationReceipt:
+    return _run_locked_close(
+        cast(Container, object()),
+        cast(CloseSessionEvidence, store),
+        day,
+        repair_attempts,
+        reconcile_publication=False,
+    )
+
+
+# A day whose publication time has passed: before 15:00 the session waits.
+_PAST_DAY = date(2026, 11, 20)
 
 
 def test_stale_identity_blocks_the_publication_but_not_the_repair(
@@ -143,10 +193,6 @@ def test_stale_identity_blocks_the_publication_but_not_the_repair(
     # Repairing missing inputs does not depend on which commit a release would
     # name, so a stale worker must still be allowed to fetch.
     monkeypatch.setenv(_IDENTITY, "a" * 40)
-
-    def ready(**_: object) -> SimpleNamespace:
-        return SimpleNamespace(calendar_status="open", status="ready")
-
     repaired: list[int | None] = []
 
     def repair(
@@ -155,33 +201,144 @@ def test_stale_identity_blocks_the_publication_but_not_the_repair(
         repaired.append(attempts)
         return False
 
-    monkeypatch.setattr(
-        close_session,
-        "build_eod_readiness_verifier",
-        lambda container: SimpleNamespace(verify=ready),
-    )
-    monkeypatch.setattr(
-        close_session,
-        "_observe_committed_publication",
-        lambda container, store, day: (None, None),
-    )
-    monkeypatch.setattr(close_session, "_read_release_reference", lambda *_, **__: None)
-    monkeypatch.setattr(close_session, "repair_missing_close_inputs", repair)
-    monkeypatch.setattr(close_session, "_reconcile_after_repair", lambda *_: None)
-    store = _RecordingStore()
-    # A day whose publication time has passed: before 15:00 the session waits.
-    day = date(2026, 11, 20)
+    store = _stub_session(monkeypatch, prior=None, repair=repair)
 
-    receipt = _run_locked_close(
-        cast(Container, object()),
-        cast(CloseSessionEvidence, store),
-        day,
-        2,
-        reconcile_publication=False,
-    )
+    receipt = _close(store, _PAST_DAY, 2)
 
     assert repaired == [2]
     assert receipt.status == "blocked"
-    assert receipt.trade_date == day
+    assert receipt.trade_date == _PAST_DAY
     assert "a" * 40 in (receipt.reason or "")
     assert [prior for prior, _ in store.recorded] == [None]
+
+
+@pytest.mark.parametrize("spelling", ["padded", "tilde"])
+def test_config_root_spelled_as_the_runtime_reads_it_is_still_verified(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch, spelling: str
+) -> None:
+    # The runtime strips and expands the root; read raw, the check was skipped.
+    monkeypatch.setenv(_IDENTITY, "a" * 40)
+    root = f"  {checkout}  " if spelling == "padded" else f"~/{checkout.name}"
+    monkeypatch.setenv("DITTO_CONFIG_ROOT", root)
+    if spelling == "tilde":
+        monkeypatch.setenv("HOME", str(checkout.parent))
+
+    reason = close_session._stale_code_identity()
+
+    assert reason is not None
+    assert "a" * 40 in reason
+
+
+def test_an_identity_that_cannot_be_verified_blocks_with_a_receipt(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An exception here left no receipt, so the overdue mail quoted the reason
+    # of whatever receipt was already on file.
+    monkeypatch.setenv(_IDENTITY, "a" * 40)
+    monkeypatch.setattr(close_session.shutil, "which", lambda name: None)
+
+    receipt = close_session._advance_session(
+        "ready", _PAST_DAY, None, reconcile_publication=False
+    )
+
+    assert receipt.status == "blocked"
+    assert receipt.trade_date == _PAST_DAY
+    assert (receipt.reason or "").startswith(
+        f"code identity cannot be verified against {checkout}:"
+    )
+
+
+def test_a_checkout_git_cannot_read_is_a_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    orphan = tmp_path / "removed-worktree"
+    orphan.mkdir()
+    (orphan / ".git").write_text(
+        "gitdir: /nonexistent/worktrees/removed\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("DITTO_CONFIG_ROOT", str(orphan))
+    monkeypatch.setenv(_IDENTITY, "a" * 40)
+
+    reason = close_session._stale_code_identity()
+
+    assert reason is not None
+    assert reason.startswith("code identity cannot be verified")
+    assert "git rev-parse failed:" in reason
+
+
+def test_a_stale_identity_keeps_the_recovery_record(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_IDENTITY, "a" * 40)
+    invalidated_at = datetime(2026, 11, 20, 8, tzinfo=UTC)
+    prior = ClosePublicationReceipt(
+        trade_date=_PAST_DAY,
+        checked_at=invalidated_at,
+        status="blocked",
+        reason="PUBLICATION_SCOPE_INVALIDATED",
+        data_version_id="a" * 64,
+        etf_data_version_id="b" * 64,
+        scope_issues={"000300.SH": "membership changed"},
+        invalidated_at=invalidated_at,
+    )
+
+    receipt = close_session._advance_session(
+        "ready", _PAST_DAY, prior, reconcile_publication=True
+    )
+
+    assert receipt.status == "blocked"
+    assert "a" * 40 in (receipt.reason or "")
+    assert receipt.scope_issues == prior.scope_issues
+    assert receipt.data_version_id == prior.data_version_id
+    assert receipt.etf_data_version_id == prior.etf_data_version_id
+    assert receipt.invalidated_at == invalidated_at
+
+
+def _published() -> ClosePublicationReceipt:
+    return ClosePublicationReceipt(
+        trade_date=_PAST_DAY,
+        checked_at=datetime.now(UTC),
+        status="published",
+        data_version_id="a" * 64,
+    )
+
+
+def test_a_stale_identity_leaves_close_factors_to_a_fresh_process(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Factor manifests carry the process's code identity, so computing them
+    # with newer code would stamp them with a commit that did not produce them.
+    monkeypatch.setenv(_IDENTITY, "a" * 40)
+    finished: list[ClosePublicationReceipt] = []
+    monkeypatch.setattr(
+        close_session,
+        "_finish_factors",
+        lambda receipt: finished.append(receipt) or receipt,
+    )
+    store = _stub_session(monkeypatch, prior=_published())
+
+    receipt = _close(store, _PAST_DAY, None)
+
+    assert finished == []
+    assert receipt.status == "published"
+    assert receipt.factor_status == "waiting"
+    assert "a" * 40 in (receipt.reason or "")
+    assert store.written == [receipt]
+
+
+def test_a_current_identity_still_finishes_close_factors(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published = _published()
+    finished: list[ClosePublicationReceipt] = []
+    monkeypatch.setattr(
+        close_session,
+        "_finish_factors",
+        lambda receipt: finished.append(receipt) or receipt,
+    )
+    store = _stub_session(monkeypatch, prior=published)
+
+    receipt = _close(store, _PAST_DAY, None)
+
+    assert finished == [published]
+    assert receipt is published

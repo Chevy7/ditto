@@ -15,6 +15,7 @@ __all__ = [
     "ReadinessCheck",
     "RuntimeConfigurationError",
     "RuntimePaths",
+    "configured_config_root",
     "configured_state_root",
     "evaluate_runtime_readiness",
     "load_runtime_paths",
@@ -91,6 +92,14 @@ def resolve_runtime_paths(
         if not path.is_absolute():
             raise RuntimeConfigurationError(f"{name} must be an absolute path")
     return resolved
+
+
+def configured_config_root(
+    environ: Mapping[str, str] | None = None,
+) -> Path | None:
+    """Return the config root as runtime composition reads it, or None."""
+    values = os.environ if environ is None else environ
+    return _configured_path(values, "DITTO_CONFIG_ROOT")
 
 
 def configured_state_root(
