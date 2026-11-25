@@ -94,14 +94,24 @@ def _worker_log(tmp_path: Path) -> str:
     return (tmp_path / "cache/prefect-worker/worker.log").read_text()
 
 
-def _one_commit_checkout(tmp_path: Path, *, lock_inputs: bool = True) -> str:
-    """Give the fake checkout a commit and, unless asked otherwise, the lock inputs."""
+def _git_checkout(tmp_path: Path, *, lock_inputs: bool = True) -> None:
+    """Turn the fake checkout into a Git repository with the launcher's inputs."""
     if lock_inputs:
         for relative in IDENTITY_INPUTS:
             target = tmp_path / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(relative)
     (tmp_path / "tooling").symlink_to(REPO / "tooling")
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run(  # noqa: S603 - isolated throwaway repository
+        [git, "init", "-q"], cwd=tmp_path, check=True, capture_output=True, text=True
+    )
+
+
+def _one_commit_checkout(tmp_path: Path, *, lock_inputs: bool = True) -> str:
+    """Commit the fake checkout and return its HEAD."""
+    _git_checkout(tmp_path, lock_inputs=lock_inputs)
     git = shutil.which("git")
     assert git is not None
     no_hooks = tmp_path / "no-hooks"
@@ -117,7 +127,6 @@ def _one_commit_checkout(tmp_path: Path, *, lock_inputs: bool = True) -> str:
         f"core.hooksPath={no_hooks}",
     ]
     for arguments in (
-        ["init", "-q"],
         ["add", "-A"],
         [*options, "commit", "-q", "-m", "init"],
     ):
@@ -196,22 +205,56 @@ def test_worker_launcher_keeps_an_explicit_identity(tmp_path: Path) -> None:
     assert _exported_identity(_worker_log(tmp_path)) == given
 
 
-def test_worker_launcher_does_not_complete_a_partial_identity(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "partial",
+    [
+        {"DITTO_GIT_SHA": "a" * 40},
+        {"DITTO_RESEARCH_CODE_VERSION": "a" * 40},
+        {"DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH": "c" * 64},
+    ],
+    ids=list(_IDENTITY_KEYS),
+)
+def test_worker_launcher_drops_a_partial_identity_and_names_it(
+    tmp_path: Path, partial: dict[str, str]
+) -> None:
+    # A lone DITTO_GIT_SHA is a common cohort variable. Passed through, it
+    # left the worker without a code version and the release blocked as before,
+    # with nothing on stderr to say why.
     _one_commit_checkout(tmp_path)
 
-    _run_identity_launcher(tmp_path, DITTO_RESEARCH_CODE_VERSION="b" * 40)
+    completed = _run_identity_launcher(tmp_path, **partial)
 
-    assert _exported_identity(_worker_log(tmp_path)) == {
-        "DITTO_GIT_SHA": None,
-        "DITTO_RESEARCH_CODE_VERSION": "b" * 40,
-        "DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH": None,
-    }
+    assert _exported_identity(_worker_log(tmp_path)) == dict.fromkeys(_IDENTITY_KEYS)
+    assert "code identity is incomplete" in completed.stderr
+    assert next(iter(partial)) in completed.stderr
+
+
+def test_worker_launcher_treats_the_env_file_like_the_caller(tmp_path: Path) -> None:
+    _one_commit_checkout(tmp_path)
+    (tmp_path / ".env").write_text(f"DITTO_GIT_SHA={'a' * 40}\n", encoding="utf-8")
+
+    completed = _run_identity_launcher(tmp_path)
+
+    assert _exported_identity(_worker_log(tmp_path)) == dict.fromkeys(_IDENTITY_KEYS)
+    assert "DITTO_GIT_SHA" in completed.stderr
 
 
 def test_worker_launcher_exports_nothing_from_an_incomplete_checkout(
     tmp_path: Path,
 ) -> None:
     _one_commit_checkout(tmp_path, lock_inputs=False)
+
+    completed = _run_identity_launcher(tmp_path)
+
+    assert _exported_identity(_worker_log(tmp_path)) == dict.fromkeys(_IDENTITY_KEYS)
+    assert "code identity is incomplete" in completed.stderr
+
+
+def test_worker_launcher_exports_nothing_from_a_checkout_without_a_commit(
+    tmp_path: Path,
+) -> None:
+    # With no commit, `git rev-parse HEAD` prints the word HEAD.
+    _git_checkout(tmp_path)
 
     completed = _run_identity_launcher(tmp_path)
 
