@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict, dataclass
@@ -648,6 +650,46 @@ def _first_joint_verification(
     return max(proof.verified_at for proof in proofs)
 
 
+# 运行时代码所在的检出路径：其下有未提交改动时，发布身份就说不清了。
+_RUNTIME_SOURCE_PATHS = (":(glob)packages/*/src/**", "apps/backend/src")
+
+
+def _stale_code_identity() -> str | None:
+    """收盘版本只能由与检出同身份的进程发布；身份滞后于检出时说明原因。"""
+    identity = os.getenv("DITTO_RESEARCH_CODE_VERSION")
+    root = Path(os.getenv("DITTO_CONFIG_ROOT", ""))
+    if not identity or not (root / ".git").exists():
+        return None
+    head = _git(root, "rev-parse", "HEAD")
+    if head != identity:
+        return (
+            f"code identity {identity} predates checkout HEAD {head};"
+            " restart the process that holds it"
+        )
+    if _git(
+        root,
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+        "--",
+        *_RUNTIME_SOURCE_PATHS,
+    ):
+        return "checkout has uncommitted runtime sources; commit or revert them first"
+    return None
+
+
+def _git(root: Path, *arguments: str) -> str:
+    git = shutil.which("git")
+    if git is None:
+        raise RuntimeError("git executable is required to verify the code identity")
+    return subprocess.run(  # noqa: S603 - resolved git executable, read-only query
+        (git, "-C", str(root), *arguments),
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
 def _run_locked_close(
     container: Container,
     store: CloseSessionEvidence,
@@ -659,6 +701,18 @@ def _run_locked_close(
     verifier = build_eod_readiness_verifier(container)
     report = verifier.verify(trade_date=day, retry=False)
     prior, _ = _observe_committed_publication(container, store, day)
+    if prior is None or prior.status != "published":
+        # flow 进程每次运行才导入检出，身份却是进程启动时定下的。
+        stale = _stale_code_identity()
+        if stale is not None:
+            receipt = ClosePublicationReceipt(
+                trade_date=day,
+                checked_at=datetime.now(UTC),
+                status="blocked",
+                reason=stale,
+            )
+            store.record_publication(prior, receipt)
+            return receipt
     if repair_attempts is not None and (prior is None or prior.data_version_id is None):
         release = (
             _read_release_reference(store) if report.calendar_status == "open" else None
