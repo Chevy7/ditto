@@ -45,7 +45,7 @@ from ditto_backtest.engine import EngineLoop
 from ditto_data.services.canonical_data import BoundPublication, CanonicalDataService
 from scripts.evidence.canonical_read_baseline import count_object_reads
 from tooling.dev.supervisor import isolated_runtime_environment
-from tooling.release.environment_identity import environment_identity
+from tooling.release.environment_identity import environment_identity, host_platform
 
 
 def _source_revision() -> str:
@@ -157,7 +157,7 @@ def _configure_state(config: dict) -> tuple[Path, str]:
         OTEL_SDK_DISABLED="true",
         DITTO_RESEARCH_CODE_VERSION=code,
         DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH=environment_identity(
-            repo, platform=f"{sys.platform}/{platform.machine()}"
+            repo, platform=host_platform()
         ),
     )
     os.environ.clear()

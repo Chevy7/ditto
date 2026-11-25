@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict, dataclass
@@ -34,7 +36,7 @@ from prefect.runtime import flow_run
 from pydantic import BaseModel
 
 from ditto_apps.close_events import close_event_scope
-from ditto_apps.config.runtime import configured_state_root
+from ditto_apps.config.runtime import configured_config_root, configured_state_root
 from ditto_apps.jobs.close_mail import notify_close_session, read_close_mail
 from ditto_apps.models.close_session import (
     CloseAdjustmentReceipt,
@@ -648,6 +650,57 @@ def _first_joint_verification(
     return max(proof.verified_at for proof in proofs)
 
 
+# 运行时代码所在的检出路径：其下有未提交改动时，发布身份就说不清了。
+_RUNTIME_SOURCE_PATHS = (":(glob)packages/*/src/**", "apps/backend/src")
+
+
+def _stale_code_identity() -> str | None:
+    """收盘版本只能由与检出同身份的进程发布；身份滞后于检出时说明原因。"""
+    # shortcut: 树在发布时核对而不是在导入时，夜间窗口内在主检出改了又还原的运行时代码
+    # 看不到；主检出经常在这个窗口被编辑时，升级为导入时记下树的状态。
+    identity = os.getenv("DITTO_RESEARCH_CODE_VERSION")
+    root = configured_config_root()
+    if not identity or root is None or not (root / ".git").exists():
+        return None
+    try:
+        head = _git(root, "rev-parse", "HEAD")
+        dirty = _git(
+            root,
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--",
+            *_RUNTIME_SOURCE_PATHS,
+        )
+    except RuntimeError as error:
+        # 核对不了就不放行，但要落回执：逃出去的异常只会留下上一条回执的原因。
+        return f"code identity cannot be verified against {root}: {error}"
+    if head != identity:
+        return (
+            f"code identity {identity} predates checkout HEAD {head};"
+            " restart the process that holds it"
+        )
+    if dirty:
+        return "checkout has uncommitted runtime sources; commit or revert them first"
+    return None
+
+
+def _git(root: Path, *arguments: str) -> str:
+    git = shutil.which("git")
+    if git is None:
+        raise RuntimeError("git executable is required to verify the code identity")
+    completed = subprocess.run(  # noqa: S603 - resolved git executable, read-only query
+        (git, "-C", str(root), *arguments),
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        detail = completed.stderr.strip()[:200]
+        raise RuntimeError(f"git {arguments[0]} failed: {detail}")
+    return completed.stdout.strip()
+
+
 def _run_locked_close(
     container: Container,
     store: CloseSessionEvidence,
@@ -680,7 +733,13 @@ def _run_locked_close(
         "waiting",
         "blocked",
     }:
-        receipt = _finish_factors(receipt)
+        # 因子产物的清单盖的是进程的代码身份：身份滞后时不物化，留给重启后的进程。
+        stale = _stale_code_identity()
+        receipt = (
+            receipt.model_copy(update={"reason": stale})
+            if stale is not None
+            else _finish_factors(receipt)
+        )
         store.write(receipt)
 
     if not close_needs_followup(receipt):
@@ -773,6 +832,15 @@ def _advance_session(
         if not reconcile_publication or status != "ready":
             return recovery
     if status == "ready" and now >= datetime.combine(day, time(15), _SHANGHAI):
+        # flow 进程每次运行才导入检出，身份却是进程启动时定下的。只挡发布，
+        # 不挡前面的补数：补数据与版本盖哪个提交无关。
+        stale = _stale_code_identity()
+        if stale is not None:
+            # 与发布失败的处置一致：沿用恢复回执，范围问题和失效时间不丢。
+            blocked = recovery or ClosePublicationReceipt(
+                trade_date=day, checked_at=now, status="blocked"
+            )
+            return blocked.model_copy(update={"reason": stale})
         return _publish_session(day, prior, recovery)
     return ClosePublicationReceipt(
         trade_date=day,

@@ -44,7 +44,7 @@
 | [local-081](local-tickets/local-081.md) | [首批实现及复验](local-081-validation.md)。正式回退点、11 月 23 日夜链与 Fuyao、ETF 补偿及分用途启用依对应门验收。 |
 | [local-082](local-tickets/local-082.md) | 数据侧终审评估地图（wayfinder）：九维研究 local-083~091 与补充研究 local-093/094 全部完成汇入；裁决票 local-092（含 2026-11-23 磁盘/备份预裁：记录不修）待 11-24 晨三段夜链首样与 Fuyao 后由用户签署 |
 | [local-095](local-tickets/local-095.md) | 数据侧终审改进与收口规格（ready-for-agent）：T1 repair 止血 → T2 因子链 → T3 DQ 机制层 → T4 告警链，P1/P2 按序；T1 已合并并发布到正式环境（`5d9bfc04f`），02:00 调度已恢复，11-24 02:00 首夜样本已回填待签收（239 秒、窗口内；当晚取数全部失败，未修复任何项——根因是 Prefect worker 拉起的子进程拿不到系统服务，不是代理；worker 已于 2026-11-24 10:21 重启并经 388 次真实请求实证；11-23 已补到 45 个成功、2 个失败，收盘发布卡在 ETF 规则声明，后续见 local-096）；T2 起待认领 |
-| [local-096](local-tickets/local-096.md) | Prefect worker 子进程的系统服务上下文、收盘发布身份与配置漂移（needs-triage）：worker 已重启并经常规夜链实证；夜间链发不了收盘版本、production 配置缺三组裁定、11-23 的收盘发布卡在 ETF 规则声明、21:55 命令行自动化与夜链互相限流，D1–D5 待用户裁决 |
+| [local-096](local-tickets/local-096.md) | Prefect worker 子进程的系统服务上下文、收盘发布身份与配置漂移（ready-for-agent）：worker 已重启并经常规夜链实证；2026-11-25 D1–D5 已裁决，实现（worker 启动脚本带身份并在发布那一步核对、production 配置补齐三组裁定、预检与取数留证、ETF 声明延至 2027-01-01、21:55 自动化停止并行摄取）在分支 `codex/local-096-identity-rulings`，已通过三轴评审，待用户确认合并；合并后重启 worker、手工入库 `etf_reference` 并补发 11-23、11-24 |
 | [local-039](local-tickets/local-039.md) | 条件票；#779/#780 后仍须逐项核查真实消费者与独有保障才可退役 |
 | [#709/#710 现有证据](../current-acceptance-20261107/README.md) | 严格研究未认证、当前 Paper 资格待验；保留各自的来源、时点和当前交易日门槛 |
 | [#711 本地验收记录](../../data/readiness-711-2026-11.md) | 整体使用前验收开放；按原声明用途、47 项分母、连续运行与低频披露分别举证 |

@@ -8,6 +8,7 @@ import pytest
 from ditto_apps.config.runtime import (
     RuntimeConfigurationError,
     RuntimePaths,
+    configured_config_root,
     configured_state_root,
     load_runtime_paths,
     resolve_runtime_paths,
@@ -96,6 +97,20 @@ def test_explicit_state_root_precedes_legacy_alias(tmp_path: Path) -> None:
     )
 
     assert resolved == explicit
+
+
+def test_config_root_is_read_stripped_and_expanded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reader parsing the variable itself could see another root."""
+    monkeypatch.setenv("HOME", str(tmp_path.parent))
+
+    assert (
+        configured_config_root({"DITTO_CONFIG_ROOT": f"  ~/{tmp_path.name}  "})
+        == tmp_path
+    )
+    assert configured_config_root({"DITTO_CONFIG_ROOT": "   "}) is None
+    assert configured_config_root({}) is None
 
 
 def test_production_rejects_relative_runtime_paths(tmp_path: Path) -> None:
