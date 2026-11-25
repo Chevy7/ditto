@@ -137,13 +137,23 @@ class _RecordingStore:
         self.recorded.append((prior, receipt))
 
 
-def test_stale_identity_blocks_the_close_before_any_build(
+def test_stale_identity_blocks_the_publication_but_not_the_repair(
     checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Repairing missing inputs does not depend on which commit a release would
+    # name, so a stale worker must still be allowed to fetch.
     monkeypatch.setenv(_IDENTITY, "a" * 40)
 
     def ready(**_: object) -> SimpleNamespace:
-        return SimpleNamespace(calendar_status="open")
+        return SimpleNamespace(calendar_status="open", status="ready")
+
+    repaired: list[int | None] = []
+
+    def repair(
+        container: object, report: object, attempts: int, through: str | None
+    ) -> bool:
+        repaired.append(attempts)
+        return False
 
     monkeypatch.setattr(
         close_session,
@@ -155,18 +165,23 @@ def test_stale_identity_blocks_the_close_before_any_build(
         "_observe_committed_publication",
         lambda container, store, day: (None, None),
     )
+    monkeypatch.setattr(close_session, "_read_release_reference", lambda *_, **__: None)
+    monkeypatch.setattr(close_session, "repair_missing_close_inputs", repair)
+    monkeypatch.setattr(close_session, "_reconcile_after_repair", lambda *_: None)
     store = _RecordingStore()
+    # A day whose publication time has passed: before 15:00 the session waits.
+    day = date(2026, 11, 20)
 
     receipt = _run_locked_close(
         cast(Container, object()),
         cast(CloseSessionEvidence, store),
-        _DAY,
-        None,
+        day,
+        2,
         reconcile_publication=False,
     )
 
+    assert repaired == [2]
     assert receipt.status == "blocked"
-    assert receipt.trade_date == _DAY
-    assert receipt.reason is not None
-    assert "a" * 40 in receipt.reason
+    assert receipt.trade_date == day
+    assert "a" * 40 in (receipt.reason or "")
     assert [prior for prior, _ in store.recorded] == [None]

@@ -701,18 +701,6 @@ def _run_locked_close(
     verifier = build_eod_readiness_verifier(container)
     report = verifier.verify(trade_date=day, retry=False)
     prior, _ = _observe_committed_publication(container, store, day)
-    if prior is None or prior.status != "published":
-        # flow 进程每次运行才导入检出，身份却是进程启动时定下的。
-        stale = _stale_code_identity()
-        if stale is not None:
-            receipt = ClosePublicationReceipt(
-                trade_date=day,
-                checked_at=datetime.now(UTC),
-                status="blocked",
-                reason=stale,
-            )
-            store.record_publication(prior, receipt)
-            return receipt
     if repair_attempts is not None and (prior is None or prior.data_version_id is None):
         release = (
             _read_release_reference(store) if report.calendar_status == "open" else None
@@ -827,6 +815,13 @@ def _advance_session(
         if not reconcile_publication or status != "ready":
             return recovery
     if status == "ready" and now >= datetime.combine(day, time(15), _SHANGHAI):
+        # flow 进程每次运行才导入检出，身份却是进程启动时定下的。只挡发布，
+        # 不挡前面的补数：补数据与版本盖哪个提交无关。
+        stale = _stale_code_identity()
+        if stale is not None:
+            return ClosePublicationReceipt(
+                trade_date=day, checked_at=now, status="blocked", reason=stale
+            )
         return _publish_session(day, prior, recovery)
     return ClosePublicationReceipt(
         trade_date=day,
