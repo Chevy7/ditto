@@ -2287,7 +2287,7 @@ def test_suspension_mark_without_a_native_factor_is_isolated_before_the_window()
         provider.require_quote_coverage(
             expected, bars.tail(1), execution_start="2014-10-13"
         )
-    # An observed trade that lost its factor is a contradiction at any date.
+    # An observed trade that lost its factor is a contradiction before the window.
     provider._frames["adj_factor"] = provider._frame_view("adj_factor").filter(
         pl.col("trade_date") != days[0]
     )
