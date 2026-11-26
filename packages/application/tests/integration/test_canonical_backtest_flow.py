@@ -673,7 +673,7 @@ def _assert_carried_mark_gap(prepare, canonical, request):
 
 
 def _assert_prelisting_gaps(prepare, canonical, request):
-    """The vendor no longer factors pre-listing quotes: gaps outside the universe."""
+    """The vendor no longer factors pre-listing quotes: gaps, none left to be read."""
     version = prepare.run(request)
     bound = canonical.bind(version, scope_key="cn_stock")
     gaps = canonical.read(bound, "execution_gaps")
@@ -684,18 +684,25 @@ def _assert_prelisting_gaps(prepare, canonical, request):
     execution = canonical.read(bound, "stock_execution")
     assert execution.filter(pl.col("trade_date") < date(2014, 9, 18)).is_empty()
     assert execution.filter(pl.col("trade_date") == date(2014, 9, 18)).height == 1
+    # A reader of the version never isolates: it must not meet a quote without a factor.
+    reader = FrozenHistoryProvider.from_publication(canonical, bound)
+    reader.freeze(
+        HistoryFreezeRequest(
+            ticker_ids={"000001.SZ": InstrumentId(1000001)},
+            asset_class="stock",
+            start="2014-09-01",
+            end="2014-10-17",
+            financial_datasets=(),
+        )
+    )
+    bars = reader.get_bars(
+        BarQuery(instruments=("000001.SZ",), start="2014-09-01", end="2014-10-17")
+    )
+    assert bars["trade_date"].min() == date(2014, 9, 18)
 
 
-def _listed_from(metadata, day, *, member_from=None):
-    """Registry listing day; the universe follows it only when member_from is given."""
-    if member_from is not None:
-        metadata.universe.get_constituent_history.return_value = [
-            {
-                "instrument_id": 1000001,
-                "effective_from": member_from,
-                "effective_to": None,
-            }
-        ]
+def _listed_from(metadata, day):
+    """The registry only knows the security from its listing day."""
     listed = metadata.instrument.get_instrument(InstrumentId(1000001))
     metadata.instrument.get_instrument.side_effect = None
     metadata.instrument.get_instrument.return_value = {**listed, "list_date": day}
@@ -738,11 +745,7 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
             ("000001.SZ", 1000001, True)
         ]
         if warmup_gap in {"prelisting_zero", "prelisting_factor"}:
-            _listed_from(
-                metadata,
-                "2014-09-18",
-                member_from="2014-09-18" if warmup_gap == "prelisting_factor" else None,
-            )
+            _listed_from(metadata, "2014-09-18")
         canonical = CanonicalDataService(tmp_path / "canonical")
         prepare = PrepareCanonicalHistory(
             metadata,
@@ -775,16 +778,16 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
             _assert_prelisting_gaps(prepare, canonical, request)
             return
         if warmup_gap is not None:
-            day = 24 if warmup_gap == "status" else 17
-            reason = (
-                r"invalid OHLC.*2014, 9, 17"
-                if warmup_gap in {"zero", "nan", "prelisting_zero"}
+            halts = {
+                "quote": r"lacks required quotes.*2014-09-17",
+                "status": r"lacks required quotes.*2014-09-24",
+                "zero": r"invalid OHLC.*2014, 9, 17",
+                "nan": r"invalid OHLC.*2014, 9, 17",
+                "prelisting_zero": r"invalid OHLC.*2014, 9, 17",
                 # A required quote that lost its factor is isolated, then halts here.
-                else rf"lacks required quotes.*2014-09-{day}.*missing_quote_factor"
-                if warmup_gap == "factor"
-                else rf"lacks required quotes.*2014-09-{day}"
-            )
-            with pytest.raises(AppBuilderError, match=reason):
+                "factor": r"lacks required quotes.*2014-09-17.*missing_quote_factor",
+            }
+            with pytest.raises(AppBuilderError, match=halts[warmup_gap]):
                 prepare.run(request)
             return
         version = prepare.run(request)

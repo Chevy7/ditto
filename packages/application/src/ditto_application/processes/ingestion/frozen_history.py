@@ -3199,15 +3199,15 @@ class FrozenHistoryProvider:
             if unresolved.height:
                 self._record_execution_gaps(unresolved, "missing_quote")
             missing = missing.filter(~active)
-        if missing.height and "execution_gaps" in self._frames:
-            # Name the recorded reason when a required quote was dropped upstream.
-            missing = missing.join(
-                self._frame_view("execution_gaps")
-                .select(*keys, "execution_gap")
-                .collect(),
-                on=keys,
-                how="left",
-            )
+            if missing.height and "execution_gaps" in self._frames:
+                # Name the recorded reason when a required quote was dropped upstream.
+                missing = missing.join(
+                    self._frame_view("execution_gaps")
+                    .select(*keys, "execution_gap")
+                    .collect(),
+                    on=keys,
+                    how="left",
+                )
         if missing.height:
             raise AppBuilderError(
                 "canonical publication lacks required quotes: "
@@ -4101,21 +4101,41 @@ class FrozenHistoryProvider:
             )
         if query.with_execution_state:
             return self._execution_bars(bars, factors, query)
-        return self._warmup_bars(bars, factors)
+        return self._warmup_bars(bars, factors, dataset)
 
-    def _warmup_bars(self, bars: pl.DataFrame, factors: pl.DataFrame) -> pl.DataFrame:
+    def _warmup_bars(
+        self, bars: pl.DataFrame, factors: pl.DataFrame, dataset: str
+    ) -> pl.DataFrame:
         """The slice without execution marks: an unfactored quote there is a gap."""
-        # The vendor no longer factors some quotes a security printed before it
-        # entered the universe. Dropping and recording them keeps the halt for any
-        # quote the coverage check still requires (local-100).
-        if self.isolate_active_gaps and self.execution_required_from:
-            bars = self._isolate_unfactored(
-                bars,
-                factors,
-                pl.col("trade_date") < date.fromisoformat(self.execution_required_from),
-                "missing_quote_factor",
+        if not (self.isolate_active_gaps and self.execution_required_from):
+            return self._with_adjustment_factors(bars, factors)
+        keys = ["instrument_id", "trade_date"]
+        kept = self._isolate_unfactored(
+            bars,
+            factors,
+            pl.col("trade_date") < date.fromisoformat(self.execution_required_from),
+            "missing_quote_factor",
+        )
+        if kept.height < bars.height:
+            # The vendor no longer factors some quotes a security printed before it
+            # entered the universe. A reader of the published version never isolates,
+            # so leave it no quote without a factor, as the in-window cleaning does.
+            # A quote the coverage check still required halts there (local-100).
+            dropped = (
+                bars.join(kept.select(keys), on=keys, how="anti")
+                .select(keys)
+                .unique()
+                .lazy()
             )
-        return self._with_adjustment_factors(bars, factors)
+            frame = self._frame_view(dataset)
+            self._append_evidence(
+                "quarantined_quotes",
+                frame.join(dropped, on=keys, how="semi")
+                .collect()
+                .with_columns(pl.lit("missing_quote_factor").alias("execution_gap")),
+            )
+            self._frames[dataset] = frame.join(dropped, on=keys, how="anti")
+        return self._with_adjustment_factors(kept, factors)
 
     def _isolate_unfactored(
         self, bars: pl.DataFrame, factors: pl.DataFrame, selected: pl.Expr, reason: str

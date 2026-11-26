@@ -2287,7 +2287,8 @@ def test_suspension_mark_without_a_native_factor_is_isolated_before_the_window()
         provider.require_quote_coverage(
             expected, bars.tail(1), execution_start="2014-10-13"
         )
-    # An observed trade that lost its factor is a contradiction before the window.
+    # On the execution-state path an observed trade that lost its factor is a
+    # contradiction before the window.
     provider._frames["adj_factor"] = provider._frame_view("adj_factor").filter(
         pl.col("trade_date") != days[0]
     )
@@ -2306,11 +2307,15 @@ def test_quote_without_a_native_factor_is_isolated_only_before_the_window():
     provider._frames["adj_factor"] = provider._frame_view("adj_factor").filter(
         pl.col("trade_date") != days[0]
     )
-    halted = "missing or invalid frozen execution adjustment factors"
+    halt_message = "missing or invalid frozen execution adjustment factors"
     # A reader that does not isolate gaps keeps failing closed.
-    with pytest.raises(AppBuilderError, match=halted):
+    with pytest.raises(AppBuilderError, match=halt_message):
         provider.get_bars(query)
     provider.isolate_active_gaps = True
+    # Inside the window the quote is not the warmup slice's to drop.
+    provider.execution_required_from = "2014-10-13"
+    with pytest.raises(AppBuilderError, match=halt_message):
+        provider.get_bars(query)
     provider.execution_required_from = "2014-10-14"
     assert provider.get_bars(query)["trade_date"].to_list() == days[1:]
     gaps = provider.execution_gaps()
@@ -2318,10 +2323,14 @@ def test_quote_without_a_native_factor_is_isolated_only_before_the_window():
     assert gaps.select("trade_date", "execution_gap").rows() == [
         (days[0], "missing_quote_factor")
     ]
-    # Inside the window the quote is not the warmup slice's to drop.
-    provider.execution_required_from = "2014-10-13"
-    with pytest.raises(AppBuilderError, match=halted):
-        provider.get_bars(query)
+    # The published frame keeps no quote a non-isolating reader would halt on.
+    frozen = provider._frame_view("stock_daily").collect()["trade_date"].to_list()
+    assert days[0] not in frozen
+    assert days[1] in frozen
+    quarantined = provider._frame_view("quarantined_quotes").collect()
+    assert quarantined.select("trade_date", "execution_gap").rows() == [
+        (days[0], "missing_quote_factor")
+    ]
 
 
 def test_preparation_key_changes_when_the_second_issuer_document_becomes_visible():
