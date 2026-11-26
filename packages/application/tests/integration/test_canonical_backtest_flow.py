@@ -630,7 +630,7 @@ def _carried_dividend_frames(missing_baseline, conflicting_print, warmup_gap):
             .otherwise(pl.col("adj_factor"))
             .alias("adj_factor")
         )
-    elif warmup_gap == "carried_factor":
+    elif warmup_gap == "mark_factor":
         frames["adj_factor"] = frames["adj_factor"].filter(
             pl.col("trade_date") != date(2014, 10, 10)
         )
@@ -682,7 +682,7 @@ def _assert_carried_mark_gap(prepare, canonical, request):
         (False, False, "nan"),
         (False, False, "prelisting_zero"),
         (False, False, "factor"),
-        (False, False, "carried_factor"),
+        (False, False, "mark_factor"),
     ],
 )
 def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
@@ -735,7 +735,7 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
             ):
                 prepare.run(request)
             return
-        if warmup_gap == "carried_factor":
+        if warmup_gap == "mark_factor":
             _assert_carried_mark_gap(prepare, canonical, request)
             return
         if warmup_gap is not None:

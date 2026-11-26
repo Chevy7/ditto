@@ -2272,8 +2272,16 @@ def test_suspension_mark_without_a_native_factor_is_isolated_before_the_window()
         (int(_IID), days[1], "missing_valuation_factor")
     ]
     expected = pl.DataFrame({"instrument_id": [int(_IID)] * 3, "trade_date": days})
-    # The seed session feeds the first execution day; the recorded gap explains it.
+    # The seed session feeds the first execution day; the recorded gap explains it,
+    # and only that one reason does.
     provider.require_quote_coverage(expected, bars, execution_start="2014-10-14")
+    recorded = provider._frames["execution_gaps"]
+    provider._frames["execution_gaps"] = gaps.with_columns(
+        pl.lit("missing_quote").alias("execution_gap")
+    )
+    with pytest.raises(AppBuilderError, match="lacks required quotes"):
+        provider.require_quote_coverage(expected, bars, execution_start="2014-10-14")
+    provider._frames["execution_gaps"] = recorded
     # An absence nothing recorded is still unexplained there.
     with pytest.raises(AppBuilderError, match="lacks required quotes"):
         provider.require_quote_coverage(

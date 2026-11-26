@@ -3142,7 +3142,7 @@ class FrozenHistoryProvider:
     def require_quote_coverage(
         self, expected: pl.DataFrame, bars: pl.DataFrame, *, execution_start: str
     ) -> None:
-        """Only verified warmup halts or recorded gaps may lack a trade and a mark."""
+        """Only warmup halts or dropped carried marks may lack a mark."""
         keys = ["instrument_id", "trade_date"]
         try:
             validate_quote_prices(bars)
@@ -3182,13 +3182,16 @@ class FrozenHistoryProvider:
                 )
         if self.isolate_active_gaps and self.execution_required_from and missing.height:
             if "execution_gaps" in self._frames:
-                # A cell already pinned as a gap is an explained absence on any date,
-                # the seed session before the window included (local-099).
-                missing = missing.join(
-                    self._frame_view("execution_gaps").select(keys).collect(),
-                    on=keys,
-                    how="anti",
+                # A carried mark dropped for lack of a native factor is an explained
+                # absence on the seed session too: it never was an observed quote.
+                # Any other reason before the window stays unexplained (local-099).
+                dropped = (
+                    self._frame_view("execution_gaps")
+                    .filter(pl.col("execution_gap") == "missing_valuation_factor")
+                    .select(keys)
+                    .collect()
                 )
+                missing = missing.join(dropped, on=keys, how="anti")
             active = pl.col("trade_date") >= date.fromisoformat(
                 self.execution_required_from
             )
