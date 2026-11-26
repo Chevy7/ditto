@@ -2245,6 +2245,58 @@ def test_issuer_halt_without_vendor_status_marks_only_the_requested_window():
     ]
 
 
+def test_suspension_mark_without_a_native_factor_is_isolated_before_the_window():
+    """A carried mark is derived: its lost factor is a gap in warmup too."""
+    provider, _, _ = _provider(stock=True, halted=True)
+    days = [date(2014, 10, 13) + timedelta(days=i) for i in range(3)]
+    provider.roster = [{"source_ticker": "000001.SZ", "instrument_id": int(_IID)}]
+    provider.isolate_active_gaps = True
+    provider.execution_required_from = "2014-10-15"
+    query = BarQuery(
+        instruments=("000001.SZ",),
+        start="2014-10-13",
+        end="2014-10-15",
+        with_execution_state=True,
+    )
+    provider._frames["adj_factor"] = provider._frame_view("adj_factor").filter(
+        pl.col("trade_date") != days[1]
+    )
+    bars = provider.get_bars(query)
+    assert bars.select("trade_date", "is_valuation_only").rows() == [
+        (days[0], False),
+        (days[2], True),
+    ]
+    gaps = provider.execution_gaps()
+    assert gaps is not None
+    assert gaps.select("instrument_id", "trade_date", "execution_gap").rows() == [
+        (int(_IID), days[1], "missing_valuation_factor")
+    ]
+    expected = pl.DataFrame({"instrument_id": [int(_IID)] * 3, "trade_date": days})
+    # The seed session feeds the first execution day; the recorded gap explains it,
+    # and only that one reason does.
+    provider.require_quote_coverage(expected, bars, execution_start="2014-10-14")
+    recorded = provider._frames["execution_gaps"]
+    provider._frames["execution_gaps"] = gaps.with_columns(
+        pl.lit("missing_quote").alias("execution_gap")
+    )
+    with pytest.raises(AppBuilderError, match="lacks required quotes"):
+        provider.require_quote_coverage(expected, bars, execution_start="2014-10-14")
+    provider._frames["execution_gaps"] = recorded
+    # An absence nothing recorded is still unexplained there.
+    with pytest.raises(AppBuilderError, match="lacks required quotes"):
+        provider.require_quote_coverage(
+            expected, bars.tail(1), execution_start="2014-10-13"
+        )
+    # An observed trade that lost its factor is a contradiction before the window.
+    provider._frames["adj_factor"] = provider._frame_view("adj_factor").filter(
+        pl.col("trade_date") != days[0]
+    )
+    with pytest.raises(
+        AppBuilderError, match="missing or invalid frozen execution adjustment factors"
+    ):
+        provider.get_bars(query)
+
+
 def test_preparation_key_changes_when_the_second_issuer_document_becomes_visible():
     reader = MagicMock(spec=SnapshotReadService)
     reader.list_snapshots.return_value = ()
