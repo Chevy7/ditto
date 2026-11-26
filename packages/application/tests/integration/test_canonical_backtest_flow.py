@@ -630,6 +630,10 @@ def _carried_dividend_frames(missing_baseline, conflicting_print, warmup_gap):
             .otherwise(pl.col("adj_factor"))
             .alias("adj_factor")
         )
+    elif warmup_gap == "carried_factor":
+        frames["adj_factor"] = frames["adj_factor"].filter(
+            pl.col("trade_date") != date(2014, 10, 10)
+        )
     frames["dividend"] = pl.DataFrame(
         {
             "source_ticker": ["000001.SZ"] * 2,
@@ -648,6 +652,22 @@ def _carried_dividend_frames(missing_baseline, conflicting_print, warmup_gap):
     return frames
 
 
+def _assert_carried_mark_gap(prepare, canonical, request):
+    """The seed session's carried mark lost its vendor factor: a recorded gap."""
+    version = prepare.run(request)
+    bound = canonical.bind(version, scope_key="cn_stock")
+    gaps = canonical.read(bound, "execution_gaps")
+    # The factor jump across the dropped mark is unexplained a session later.
+    assert gaps.select("instrument_id", "trade_date", "execution_gap").rows() == [
+        (1000001, date(2014, 10, 10), "missing_valuation_factor"),
+        (1000001, date(2014, 10, 13), "unverified_corporate_action"),
+    ]
+    carried = canonical.read(bound, "stock_execution").filter(
+        pl.col("is_valuation_only").fill_null(False)
+    )
+    assert carried["trade_date"].to_list() == [date(2014, 10, 14)]
+
+
 @pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize(
@@ -662,6 +682,7 @@ def _carried_dividend_frames(missing_baseline, conflicting_print, warmup_gap):
         (False, False, "nan"),
         (False, False, "prelisting_zero"),
         (False, False, "factor"),
+        (False, False, "carried_factor"),
     ],
 )
 def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
@@ -713,6 +734,9 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
                 match=r"lacks required quotes.*2014-10-10",
             ):
                 prepare.run(request)
+            return
+        if warmup_gap == "carried_factor":
+            _assert_carried_mark_gap(prepare, canonical, request)
             return
         if warmup_gap is not None:
             day = 17 if warmup_gap == "quote" else 24
