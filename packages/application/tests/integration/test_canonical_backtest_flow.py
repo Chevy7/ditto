@@ -634,6 +634,13 @@ def _carried_dividend_frames(missing_baseline, conflicting_print, warmup_gap):
         frames["adj_factor"] = frames["adj_factor"].filter(
             pl.col("trade_date") != date(2014, 10, 10)
         )
+    elif warmup_gap == "prelisting_factor":
+        # Pre-listing quotes lose their factor in the warmup; one in-window session
+        # loses its too, so both kinds of isolated quote meet in one evidence frame.
+        frames["adj_factor"] = frames["adj_factor"].filter(
+            (pl.col("trade_date") >= date(2014, 9, 18))
+            & (pl.col("trade_date") != date(2014, 10, 16))
+        )
     frames["dividend"] = pl.DataFrame(
         {
             "source_ticker": ["000001.SZ"] * 2,
@@ -668,6 +675,51 @@ def _assert_carried_mark_gap(prepare, canonical, request):
     assert carried["trade_date"].to_list() == [date(2014, 10, 14)]
 
 
+def _assert_prelisting_gaps(prepare, canonical, request):
+    """The vendor no longer factors pre-listing quotes: gaps, none left to be read."""
+    version = prepare.run(request)
+    bound = canonical.bind(version, scope_key="cn_stock")
+    gaps = canonical.read(bound, "execution_gaps")
+    assert gaps.select("trade_date", "execution_gap").rows() == [
+        *[
+            (date(2014, 9, day), "missing_quote_factor")
+            for day in (1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 15, 16, 17)
+        ],
+        (date(2014, 10, 16), "missing_quote_factor"),
+    ]
+    keys = ["instrument_id", "trade_date"]
+    quarantined = canonical.read(bound, "quarantined_quotes")
+    assert quarantined.select(keys).unique().height == 14
+    assert quarantined.join(gaps.select(keys), on=keys, how="anti").is_empty()
+    execution = canonical.read(bound, "stock_execution")
+    assert execution.filter(pl.col("trade_date") < date(2014, 9, 18)).is_empty()
+    assert execution.filter(pl.col("trade_date") == date(2014, 9, 18)).height == 1
+    # A reader of the version never isolates: it must not meet a quote without a factor.
+    reader = FrozenHistoryProvider.from_publication(canonical, bound)
+    reader.freeze(
+        HistoryFreezeRequest(
+            ticker_ids={"000001.SZ": InstrumentId(1000001)},
+            asset_class="stock",
+            start="2014-09-01",
+            end="2014-10-17",
+            financial_datasets=(),
+        )
+    )
+    bars = reader.get_bars(
+        BarQuery(instruments=("000001.SZ",), start="2014-09-01", end="2014-10-17")
+    )
+    read_dates = bars["trade_date"].to_list()
+    assert min(read_dates) == date(2014, 9, 18)
+    assert date(2014, 10, 16) not in read_dates
+
+
+def _listed_from(metadata, day):
+    """The registry only knows the security from its listing day."""
+    listed = metadata.instrument.get_instrument(InstrumentId(1000001))
+    metadata.instrument.get_instrument.side_effect = None
+    metadata.instrument.get_instrument.return_value = {**listed, "list_date": day}
+
+
 @pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize(
@@ -683,6 +735,7 @@ def _assert_carried_mark_gap(prepare, canonical, request):
         (False, False, "prelisting_zero"),
         (False, False, "factor"),
         (False, False, "mark_factor"),
+        (False, False, "prelisting_factor"),
     ],
 )
 def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
@@ -703,13 +756,8 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
         metadata.instrument.get_ticker_aliases.return_value = [
             ("000001.SZ", 1000001, True)
         ]
-        if warmup_gap == "prelisting_zero":
-            listed = metadata.instrument.get_instrument(InstrumentId(1000001))
-            metadata.instrument.get_instrument.side_effect = None
-            metadata.instrument.get_instrument.return_value = {
-                **listed,
-                "list_date": "2014-09-18",
-            }
+        if warmup_gap in {"prelisting_zero", "prelisting_factor"}:
+            _listed_from(metadata, "2014-09-18")
         canonical = CanonicalDataService(tmp_path / "canonical")
         prepare = PrepareCanonicalHistory(
             metadata,
@@ -738,16 +786,20 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
         if warmup_gap == "mark_factor":
             _assert_carried_mark_gap(prepare, canonical, request)
             return
+        if warmup_gap == "prelisting_factor":
+            _assert_prelisting_gaps(prepare, canonical, request)
+            return
         if warmup_gap is not None:
-            day = 17 if warmup_gap == "quote" else 24
-            reason = (
-                "invalid.*adjustment factors"
-                if warmup_gap == "factor"
-                else r"invalid OHLC.*2014, 9, 17"
-                if warmup_gap in {"zero", "nan", "prelisting_zero"}
-                else rf"lacks required quotes.*2014-09-{day}"
-            )
-            with pytest.raises(AppBuilderError, match=reason):
+            halts = {
+                "quote": r"lacks required quotes.*2014-09-17",
+                "status": r"lacks required quotes.*2014-09-24",
+                "zero": r"invalid OHLC.*2014, 9, 17",
+                "nan": r"invalid OHLC.*2014, 9, 17",
+                "prelisting_zero": r"invalid OHLC.*2014, 9, 17",
+                # A required quote that lost its factor is isolated, then halts here.
+                "factor": r"lacks required quotes.*2014-09-17.*missing_quote_factor",
+            }
+            with pytest.raises(AppBuilderError, match=halts[warmup_gap]):
                 prepare.run(request)
             return
         version = prepare.run(request)

@@ -3199,6 +3199,15 @@ class FrozenHistoryProvider:
             if unresolved.height:
                 self._record_execution_gaps(unresolved, "missing_quote")
             missing = missing.filter(~active)
+            if missing.height and "execution_gaps" in self._frames:
+                # Name the recorded reason when a required quote was dropped upstream.
+                missing = missing.join(
+                    self._frame_view("execution_gaps")
+                    .select(*keys, "execution_gap")
+                    .collect(),
+                    on=keys,
+                    how="left",
+                )
         if missing.height:
             raise AppBuilderError(
                 "canonical publication lacks required quotes: "
@@ -4090,11 +4099,61 @@ class FrozenHistoryProvider:
                 )
                 .alias("adjustment_source_snapshot_id")
             )
-        return (
-            self._execution_bars(bars, factors, query)
-            if query.with_execution_state
-            else self._with_adjustment_factors(bars, factors)
+        if query.with_execution_state:
+            return self._execution_bars(bars, factors, query)
+        return self._warmup_bars(bars, factors, dataset)
+
+    def _warmup_bars(
+        self, bars: pl.DataFrame, factors: pl.DataFrame, dataset: str
+    ) -> pl.DataFrame:
+        """The slice without execution marks: an unfactored quote there is a gap."""
+        if not (self.isolate_active_gaps and self.execution_required_from):
+            return self._with_adjustment_factors(bars, factors)
+        keys = ["instrument_id", "trade_date"]
+        kept = self._isolate_unfactored(
+            bars,
+            factors,
+            pl.col("trade_date") < date.fromisoformat(self.execution_required_from),
+            "missing_quote_factor",
         )
+        if kept.height < bars.height:
+            # The vendor no longer factors some quotes a security printed before it
+            # entered the universe. A reader of the published version never isolates,
+            # so leave it no quote without a factor, as the in-window cleaning does.
+            # A quote the coverage check still required halts there (local-100).
+            dropped = (
+                bars.join(kept.select(keys), on=keys, how="anti")
+                .select(keys)
+                .unique()
+                .lazy()
+            )
+            frame = self._frame_view(dataset)
+            self._append_evidence(
+                "quarantined_quotes",
+                frame.join(dropped, on=keys, how="semi")
+                .collect()
+                .with_columns(pl.lit("missing_quote_factor").alias("execution_gap")),
+            )
+            self._frames[dataset] = frame.join(dropped, on=keys, how="anti")
+        return self._with_adjustment_factors(kept, factors)
+
+    def _isolate_unfactored(
+        self, bars: pl.DataFrame, factors: pl.DataFrame, selected: pl.Expr, reason: str
+    ) -> pl.DataFrame:
+        """Drop selected rows without a native factor, recording each as a gap."""
+        keys = ["instrument_id", "trade_date"]
+        native = factors.filter(
+            pl.col("adj_factor").is_finite() & (pl.col("adj_factor") > 0)
+        )
+        missing = (
+            bars.filter(selected)
+            .select(keys)
+            .join(native.select(keys), on=keys, how="anti")
+        )
+        if not missing.height:
+            return bars
+        self._record_execution_gaps(missing, reason)
+        return bars.join(missing, on=keys, how="anti")
 
     def _execution_bars(
         self, bars: pl.DataFrame, factors: pl.DataFrame, query: BarQuery
@@ -4165,20 +4224,11 @@ class FrozenHistoryProvider:
             and self.execution_required_from
             and "is_valuation_only" in bars.columns
         ):
-            keys = ["instrument_id", "trade_date"]
-            native = factors.filter(
-                pl.col("adj_factor").is_finite() & (pl.col("adj_factor") > 0)
-            )
             # A carried mark is derived, not observed: a vendor that dropped its factor
             # leaves a gap wherever the mark falls, warmup included (local-099).
-            missing = (
-                bars.filter(pl.col("is_valuation_only"))
-                .select(keys)
-                .join(native.select(keys), on=keys, how="anti")
+            bars = self._isolate_unfactored(
+                bars, factors, pl.col("is_valuation_only"), "missing_valuation_factor"
             )
-            if missing.height:
-                self._record_execution_gaps(missing, "missing_valuation_factor")
-                bars = bars.join(missing, on=keys, how="anti")
         bars = self._with_adjustment_factors(bars, factors)
         return (
             self._apply_suspended_stock_references(bars)
