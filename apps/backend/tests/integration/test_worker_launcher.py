@@ -22,6 +22,7 @@ _IDENTITY_KEYS = (
     "DITTO_RESEARCH_CODE_VERSION",
     "DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH",
 )
+_PUBLISH_FLAG = "DITTO_PUBLISH_A_SHARE_HISTORY"
 
 # Replace only the long-lived worker CLI; execute a real Prefect flow and lazy
 # application logging in its child, without API observability setup.
@@ -48,6 +49,7 @@ _IDENTITY_WORKER_CLI = (
     "import json, os\n"
     f"for key in {_IDENTITY_KEYS!r}:\n"
     "    print('identity', key, json.dumps(os.environ.get(key)))\n"
+    f"print('publication', json.dumps(os.environ.get({_PUBLISH_FLAG!r})))\n"
 )
 
 
@@ -76,6 +78,7 @@ def _run_launcher(
         for key, value in os.environ.items()
         if not key.startswith("GIT_")
         and key not in _IDENTITY_KEYS
+        and key != _PUBLISH_FLAG
         and key not in {"LOGURU_LEVEL", "PREFECT_LOGGING_LEVEL"}
     }
     env.update(
@@ -157,6 +160,13 @@ def _exported_identity(output: str) -> dict[str, str | None]:
     return exported
 
 
+def _exported_publication(output: str) -> str | None:
+    for line in output.splitlines():
+        if line.startswith("publication "):
+            return json.loads(line.removeprefix("publication "))
+    raise AssertionError("the launcher output does not name the publication flag")
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("diagnostic", [False, True])
 def test_worker_launcher_logging(
@@ -203,6 +213,48 @@ def test_worker_launcher_keeps_an_explicit_identity(tmp_path: Path) -> None:
     _run_identity_launcher(tmp_path, **given)
 
     assert _exported_identity(_worker_log(tmp_path)) == given
+
+
+@pytest.mark.parametrize(
+    ("given", "expected", "named"),
+    [
+        ({}, "true", False),
+        ({_PUBLISH_FLAG: "false"}, "false", False),
+        # The runtime reads a blank as off. A `:-true` default would have
+        # switched it back on behind the operator's back.
+        ({_PUBLISH_FLAG: ""}, "", True),
+        ({_PUBLISH_FLAG: "yes"}, "yes", True),
+    ],
+    ids=[
+        "default-on",
+        "explicit-opt-out",
+        "explicit-blank-stays-off",
+        "unrecognized-value-is-named",
+    ],
+)
+def test_worker_launcher_enables_close_sessions_unless_the_caller_opts_out(
+    tmp_path: Path, given: dict[str, str], expected: str, named: bool
+) -> None:
+    # Without the flag the 02:00 repair never re-evaluated an unpublished close,
+    # while the 21:55 chain published on its own.
+    _one_commit_checkout(tmp_path)
+
+    completed = _run_identity_launcher(tmp_path, **given)
+
+    assert _exported_publication(_worker_log(tmp_path)) == expected
+    assert (f"{_PUBLISH_FLAG} is" in completed.stderr) is named
+
+
+def test_worker_launcher_treats_a_blank_switch_in_the_env_file_like_the_caller(
+    tmp_path: Path,
+) -> None:
+    _one_commit_checkout(tmp_path)
+    (tmp_path / ".env").write_text(f"{_PUBLISH_FLAG}=\n", encoding="utf-8")
+
+    completed = _run_identity_launcher(tmp_path)
+
+    assert _exported_publication(_worker_log(tmp_path)) == ""
+    assert f"{_PUBLISH_FLAG} is" in completed.stderr
 
 
 @pytest.mark.parametrize(

@@ -8,6 +8,15 @@ set +a
 export PREFECT_API_URL="${PREFECT_API_URL:-http://127.0.0.1:4200/api}"
 export PREFECT_LOGGING_LEVEL="${PREFECT_LOGGING_LEVEL:-INFO}"
 export LOGURU_LEVEL="${LOGURU_LEVEL:-INFO}"
+# 收盘会话开关（票 local-096）：只管两处——02:00 修补流程末尾的收盘会话恢复，以及夜间链按日历证据判断交易日的严格口径。
+# 21:55 夜间链自己的收盘发布不受它控制。未设置时默认开启；显式给出的值（包括空白）原样传出。
+# 运行时只把 1 和 true 读作开启，空白或别的写法等于关闭，这里在 stderr 点名。
+publish="${DITTO_PUBLISH_A_SHARE_HISTORY-true}"
+case "$publish" in
+  1|[Tt][Rr][Uu][Ee]|0|[Ff][Aa][Ll][Ss][Ee]) ;;
+  *) echo "start-prefect-worker: DITTO_PUBLISH_A_SHARE_HISTORY is '$publish'; only 1 and true switch close sessions on" >&2 ;;
+esac
+export DITTO_PUBLISH_A_SHARE_HISTORY="$publish"
 export DITTO_CONFIG_ROOT="${DITTO_CONFIG_ROOT:-$repo}"
 export DITTO_STATE_ROOT="${DITTO_STATE_ROOT:-$repo/data}"
 export DITTO_CACHE_ROOT="${DITTO_CACHE_ROOT:-$repo/.cache}"
