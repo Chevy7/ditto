@@ -634,6 +634,10 @@ def _carried_dividend_frames(missing_baseline, conflicting_print, warmup_gap):
         frames["adj_factor"] = frames["adj_factor"].filter(
             pl.col("trade_date") != date(2014, 10, 10)
         )
+    elif warmup_gap == "prelisting_factor":
+        frames["adj_factor"] = frames["adj_factor"].filter(
+            pl.col("trade_date") >= date(2014, 9, 18)
+        )
     frames["dividend"] = pl.DataFrame(
         {
             "source_ticker": ["000001.SZ"] * 2,
@@ -668,6 +672,35 @@ def _assert_carried_mark_gap(prepare, canonical, request):
     assert carried["trade_date"].to_list() == [date(2014, 10, 14)]
 
 
+def _assert_prelisting_gaps(prepare, canonical, request):
+    """The vendor no longer factors pre-listing quotes: gaps outside the universe."""
+    version = prepare.run(request)
+    bound = canonical.bind(version, scope_key="cn_stock")
+    gaps = canonical.read(bound, "execution_gaps")
+    assert gaps.select("trade_date", "execution_gap").rows() == [
+        (date(2014, 9, day), "missing_quote_factor")
+        for day in (1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 15, 16, 17)
+    ]
+    execution = canonical.read(bound, "stock_execution")
+    assert execution.filter(pl.col("trade_date") < date(2014, 9, 18)).is_empty()
+    assert execution.filter(pl.col("trade_date") == date(2014, 9, 18)).height == 1
+
+
+def _listed_from(metadata, day, *, member_from=None):
+    """Registry listing day; the universe follows it only when member_from is given."""
+    if member_from is not None:
+        metadata.universe.get_constituent_history.return_value = [
+            {
+                "instrument_id": 1000001,
+                "effective_from": member_from,
+                "effective_to": None,
+            }
+        ]
+    listed = metadata.instrument.get_instrument(InstrumentId(1000001))
+    metadata.instrument.get_instrument.side_effect = None
+    metadata.instrument.get_instrument.return_value = {**listed, "list_date": day}
+
+
 @pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize(
@@ -683,6 +716,7 @@ def _assert_carried_mark_gap(prepare, canonical, request):
         (False, False, "prelisting_zero"),
         (False, False, "factor"),
         (False, False, "mark_factor"),
+        (False, False, "prelisting_factor"),
     ],
 )
 def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
@@ -703,13 +737,12 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
         metadata.instrument.get_ticker_aliases.return_value = [
             ("000001.SZ", 1000001, True)
         ]
-        if warmup_gap == "prelisting_zero":
-            listed = metadata.instrument.get_instrument(InstrumentId(1000001))
-            metadata.instrument.get_instrument.side_effect = None
-            metadata.instrument.get_instrument.return_value = {
-                **listed,
-                "list_date": "2014-09-18",
-            }
+        if warmup_gap in {"prelisting_zero", "prelisting_factor"}:
+            _listed_from(
+                metadata,
+                "2014-09-18",
+                member_from="2014-09-18" if warmup_gap == "prelisting_factor" else None,
+            )
         canonical = CanonicalDataService(tmp_path / "canonical")
         prepare = PrepareCanonicalHistory(
             metadata,
@@ -738,13 +771,17 @@ def test_warmup_keeps_real_quotes_and_carried_dividends_at_execution_boundary(
         if warmup_gap == "mark_factor":
             _assert_carried_mark_gap(prepare, canonical, request)
             return
+        if warmup_gap == "prelisting_factor":
+            _assert_prelisting_gaps(prepare, canonical, request)
+            return
         if warmup_gap is not None:
-            day = 17 if warmup_gap == "quote" else 24
+            day = 24 if warmup_gap == "status" else 17
             reason = (
-                "invalid.*adjustment factors"
-                if warmup_gap == "factor"
-                else r"invalid OHLC.*2014, 9, 17"
+                r"invalid OHLC.*2014, 9, 17"
                 if warmup_gap in {"zero", "nan", "prelisting_zero"}
+                # A required quote that lost its factor is isolated, then halts here.
+                else rf"lacks required quotes.*2014-09-{day}.*missing_quote_factor"
+                if warmup_gap == "factor"
                 else rf"lacks required quotes.*2014-09-{day}"
             )
             with pytest.raises(AppBuilderError, match=reason):
