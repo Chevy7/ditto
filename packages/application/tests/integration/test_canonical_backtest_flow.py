@@ -635,8 +635,11 @@ def _carried_dividend_frames(missing_baseline, conflicting_print, warmup_gap):
             pl.col("trade_date") != date(2014, 10, 10)
         )
     elif warmup_gap == "prelisting_factor":
+        # Pre-listing quotes lose their factor in the warmup; one in-window session
+        # loses its too, so both kinds of isolated quote meet in one evidence frame.
         frames["adj_factor"] = frames["adj_factor"].filter(
-            pl.col("trade_date") >= date(2014, 9, 18)
+            (pl.col("trade_date") >= date(2014, 9, 18))
+            & (pl.col("trade_date") != date(2014, 10, 16))
         )
     frames["dividend"] = pl.DataFrame(
         {
@@ -678,9 +681,16 @@ def _assert_prelisting_gaps(prepare, canonical, request):
     bound = canonical.bind(version, scope_key="cn_stock")
     gaps = canonical.read(bound, "execution_gaps")
     assert gaps.select("trade_date", "execution_gap").rows() == [
-        (date(2014, 9, day), "missing_quote_factor")
-        for day in (1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 15, 16, 17)
+        *[
+            (date(2014, 9, day), "missing_quote_factor")
+            for day in (1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 15, 16, 17)
+        ],
+        (date(2014, 10, 16), "missing_quote_factor"),
     ]
+    keys = ["instrument_id", "trade_date"]
+    quarantined = canonical.read(bound, "quarantined_quotes")
+    assert quarantined.select(keys).unique().height == 14
+    assert quarantined.join(gaps.select(keys), on=keys, how="anti").is_empty()
     execution = canonical.read(bound, "stock_execution")
     assert execution.filter(pl.col("trade_date") < date(2014, 9, 18)).is_empty()
     assert execution.filter(pl.col("trade_date") == date(2014, 9, 18)).height == 1
@@ -698,7 +708,9 @@ def _assert_prelisting_gaps(prepare, canonical, request):
     bars = reader.get_bars(
         BarQuery(instruments=("000001.SZ",), start="2014-09-01", end="2014-10-17")
     )
-    assert bars["trade_date"].min() == date(2014, 9, 18)
+    read_dates = bars["trade_date"].to_list()
+    assert min(read_dates) == date(2014, 9, 18)
+    assert date(2014, 10, 16) not in read_dates
 
 
 def _listed_from(metadata, day):
