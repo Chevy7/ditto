@@ -218,7 +218,7 @@
 - 13 行是限流，错误码 `RATE_LIMIT`，供应商原文「请不要超过 10 个线程」，全部发生在 21:55:53 至 21:55:58 这 5 秒内，各 1 次尝试：`cash_flow`、`commodity_daily`、`corporate_actions`、`etf_daily`、`etf_nav`、`fund_share`、`futures_daily`、`fx_daily`、`income_statement`、`index_weight`、`industry_classification`、`macro_indicators`、`namechange`。
 - 1 行是 `global_index_daily`，`UNKNOWN_ERROR`，「Duplicate data conflict: retry contains changed values」，21:56:47。
 - 前四个交易日（11-20、11-23、11-24、11-25）没有一次限流。两晚的扇出时刻相同（都在 21:55:50 前后），区别是 11-26 这晚请求一发出就被拒。
-- 原因没有查实。agent 的按日重取分片当时在暂停窗口内，台账里 21:50 至 22:10 没有别的写入，所以不是它们在发请求。剩下的可能是供应商侧那晚的并发额度被别的消耗占满，或这台机器上另一个使用同一令牌的进程；没有证据能区分。
+- 原因当时没有查实。agent 的按日重取分片当时在暂停窗口内，台账里 21:50 至 22:10 没有别的写入，所以不是它们在发请求。**2026-11-27 23 时查实（[local-102](local-102.md)）**：既不是外部占用、也不是本机他进程——是夜链自己的扇出（~20 个数据集任务并行、每任务一个独立客户端、并发无上限）撞上代理从 11-26 起开始执行的 10 并发硬上限（受控探针实测：10 并发全过、14 并发恰好拒 4）；且 `SourceRateLimitError` 不在 tenacity 重试范围内，被拒即落账。11-27 晚同一形态复发（7 个数据集）。修复=客户端层进程级并发信号量（8 槽）。
 - 02:00 的修补流程重试了这 14 个数据集：13 个限流的修好 11 个；`etf_daily` 仍失败（新 ETF 158088.SZ 的上市日期为空，见 [local-100](local-100.md)）；`fund_share` 供应商未发布；`global_index_daily` 没有被重试（错误码归为不可自动重试，见 [local-101](local-101.md)）。修补流程以 `RepairIncomplete` 收尾，是既定终态。
 
 ### 2026-11-27 上午：按用户指示收尾
