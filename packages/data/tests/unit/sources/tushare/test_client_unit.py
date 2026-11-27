@@ -1,5 +1,9 @@
 """Tests for TushareClient."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
+
 import httpx
 import orjson
 import pytest
@@ -13,7 +17,7 @@ from ditto_data.sources.base import (
     SourceFetchError,
     SourceRateLimitError,
 )
-from ditto_data.sources.tushare.client import TushareClient
+from ditto_data.sources.tushare.client import _MAX_INFLIGHT_REQUESTS, TushareClient
 from ditto_data.sources.tushare.utils import pagination
 from ditto_data.sources.tushare.utils.pagination import resolve_page_size
 from ditto_data.sources.tushare.utils.rate_limiter import (
@@ -109,6 +113,46 @@ def test_transport_quota_errors_do_not_use_network_retry(respx_mock, message):
     with pytest.raises(SourceRateLimitError, match=message):
         TushareClient(settings=_settings()).query("fund_nav", "ts_code")
     assert route.call_count == 1
+
+
+@pytest.mark.slow
+def test_concurrent_clients_never_exceed_the_inflight_cap(respx_mock):
+    """The proxy in front of Tushare rejects the 11th concurrent request outright."""
+    lock = Lock()
+    inflight = 0
+    peak = 0
+
+    def respond(request):
+        nonlocal inflight, peak
+        with lock:
+            inflight += 1
+            peak = max(peak, inflight)
+        time.sleep(0.15)
+        with lock:
+            inflight -= 1
+        return httpx.Response(
+            200,
+            json={
+                "code": 0,
+                "data": {"fields": ["ts_code"], "items": [["000001.SZ"]]},
+            },
+        )
+
+    respx_mock.post("http://api.tushare.pro").mock(side_effect=respond)
+    clients = [TushareClient(settings=_settings()) for _ in range(14)]
+    with ThreadPoolExecutor(max_workers=len(clients)) as pool:
+        frames = list(
+            pool.map(
+                lambda client: client.query(
+                    "top_list", "ts_code", start_date="20261104"
+                ),
+                clients,
+            )
+        )
+    assert all(frame.height == 1 for frame in frames)
+    # Overlap must actually happen, or the cap assertion below is vacuous.
+    assert peak >= 2
+    assert peak <= _MAX_INFLIGHT_REQUESTS
 
 
 def test_corrupt_page_at_retry_floor_stops(respx_mock, fake_time):

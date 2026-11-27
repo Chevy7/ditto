@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from threading import BoundedSemaphore
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -146,6 +147,15 @@ def _get_tushare_token(token: str | None) -> str:
             "Tushare token not configured. Provide token via settings or parameter."
         )
     )
+
+
+# 代理 transport（t.xiaodefa.top）只放行 10 个并发请求，第 11 个起立刻被拒
+# （msg「请不要超过10个线程」，不重试即失败）。夜链按数据集并行扇出、每任务
+# 各建一个 client，所以并发上限必须进程级共享而非 per-client；8 留出余量。
+# 官方直连档（official_*）不经此代理、本无 10 线程约束；统一限 8 是更简单
+# 的设计，直连下 8 并发也远超取数需要。
+_MAX_INFLIGHT_REQUESTS = 8
+_inflight_requests = BoundedSemaphore(_MAX_INFLIGHT_REQUESTS)
 
 
 def _rate_limit_config(settings: DataSourceSettings) -> TushareRateLimitConfig:
@@ -324,10 +334,13 @@ class TushareClient:
                 "fields": fields,
             }
 
-            # 发送 HTTP POST 请求
-            response = observe_provider_request(
-                "tushare", api_name, lambda: self._client.post("/", json=request_body)
-            )
+            # 发送 HTTP POST 请求（进程级并发上限：见 _inflight_requests 注释）
+            with _inflight_requests:
+                response = observe_provider_request(
+                    "tushare",
+                    api_name,
+                    lambda: self._client.post("/", json=request_body),
+                )
 
             # 检查 HTTP 状态码 (会针对 4xx/5xx 抛出 HTTPStatusError)
             response.raise_for_status()
