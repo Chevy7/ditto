@@ -56,6 +56,7 @@ class CreateFactorEvaluationRunRequest:
     cost_bps: float = 0.0
     idempotency: MutationIdempotency | None = None
     corrects_run_id: str | None = None
+    legacy_omitted_adj_hash: str | None = None
 
 
 class CreateFactorEvaluationRun:
@@ -88,7 +89,9 @@ class CreateFactorEvaluationRun:
         """Evaluate, freeze, and append one run; replays return the stored run."""
         factor_id = _text(request.factor_id, field_name="factor_id")
         if request.idempotency is not None:
-            replayed = self._replay(request.idempotency)
+            replayed = self._replay(
+                request.idempotency, request.legacy_omitted_adj_hash
+            )
             if replayed is not None:
                 return replayed
         self._validate_correction_target(factor_id, request.corrects_run_id)
@@ -180,22 +183,11 @@ class CreateFactorEvaluationRun:
             )
         except EvaluationRunIntegrityError as exc:
             if request.idempotency is not None:
-                fence = self._store.find_fence(
-                    request.idempotency.operation_id,
-                    request.idempotency.key_hash,
+                replayed = self._replay(
+                    request.idempotency, request.legacy_omitted_adj_hash
                 )
-                if (
-                    fence is not None
-                    and fence.request_hash != request.idempotency.request_hash
-                ):
-                    raise AppCommandError(
-                        "Idempotency-Key was reused with a different request",
-                        details={
-                            "code": "IDEMPOTENCY_KEY_REUSED",
-                            "reason": "idempotency_key_request_hash_mismatch",
-                            "factor_id": factor_id,
-                        },
-                    ) from exc
+                if replayed is not None:
+                    return replayed
             raise AppCommandError(
                 f"评价运行工件写入被拒绝: {exc}",
                 details={
@@ -222,19 +214,15 @@ class CreateFactorEvaluationRun:
     def _replay(
         self,
         idempotency: MutationIdempotency,
+        legacy_omitted_adj_hash: str | None,
     ) -> FactorEvaluationRunRecord | None:
         """Return the run a completed key already owns; reject key reuse."""
         fence = self._store.find_fence(idempotency.operation_id, idempotency.key_hash)
         if fence is None:
             return None
-        if fence.request_hash != idempotency.request_hash:
-            raise AppCommandError(
-                "Idempotency-Key was reused with a different request",
-                details={
-                    "code": "IDEMPOTENCY_KEY_REUSED",
-                    "reason": "idempotency_key_request_hash_mismatch",
-                },
-            )
+        legacy = fence.request_hash != idempotency.request_hash
+        if legacy and fence.request_hash != legacy_omitted_adj_hash:
+            raise _idempotency_key_reused()
         stored = self._store.get(fence.run_id)
         if stored is None:
             raise AppCommandError(
@@ -245,8 +233,26 @@ class CreateFactorEvaluationRun:
                     "run_id": fence.run_id,
                 },
             )
+        if legacy and (
+            stored.adj != "none"
+            or (
+                stored.sample is not None
+                and stored.sample.unpriced_label_count is not None
+            )
+        ):
+            raise _idempotency_key_reused()
         validate_evaluation_input(self._canonical, stored.input_identity)
         return stored
+
+
+def _idempotency_key_reused() -> AppCommandError:
+    return AppCommandError(
+        "Idempotency-Key was reused with a different request",
+        details={
+            "code": "IDEMPOTENCY_KEY_REUSED",
+            "reason": "idempotency_key_request_hash_mismatch",
+        },
+    )
 
 
 def _text(value: str, *, field_name: str) -> str:

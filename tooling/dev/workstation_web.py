@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import cast
 
 from ditto_apps.api.app_metadata import SUPPORTED_API_CONTRACT_VERSION, BuildMetadata
+from ditto_apps.models.system import SystemStatusResponse
 from ditto_platform.foundation.util.io import atomic_bytes_write
 
 from tooling.dev.platform_smoke import validate_payload
@@ -113,6 +114,7 @@ def configure_workstation_web(dist: Path, *, api_port: int, web_port: int) -> No
     cohort = _web_cohort(dist)
     status = _production_status(api_port, f"http://{_HOST}:{web_port}")
     validate_payload(_STATUS_PATH, status, cohort)
+    SystemStatusResponse.model_validate(status, strict=True)
     write_live_runtime_config(dist, api_port)
 
 

@@ -124,6 +124,7 @@ class FactorEvaluator:
         end: str | None = None,
         rolling_ir_window: int = DEFAULT_ROLLING_IR_WINDOW,
         gross_only: bool = False,
+        diagnostic_dates: pl.DataFrame | None = None,
     ) -> FactorEvaluationSeries:
         """
         Per-date series variant of :meth:`evaluate`.
@@ -165,6 +166,17 @@ class FactorEvaluator:
             prepared.return_df,
             n_quantiles=effective_config.n_quantiles,
         )
+        if gross_only and diagnostic_dates is not None:
+            ic_df = (
+                diagnostic_dates.filter(
+                    pl.col("trade_date").is_between(
+                        pl.lit(effective_start).cast(pl.Date),
+                        pl.lit(effective_end).cast(pl.Date),
+                    )
+                )
+                .join(ic_df, on="trade_date", how="left", validate="1:1")
+                .sort("trade_date")
+            )
         dates = ic_df.select("trade_date")
         if gross_only:
             quantile_frame = gross_quantile_series(

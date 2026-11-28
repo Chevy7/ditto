@@ -15,6 +15,7 @@ from typing import Annotated, Literal, Never, cast
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppCommandError, AppQueryError
+from ditto_application.mutation_idempotency import canonical_request_hash
 from ditto_application.processes.research.create_factor_evaluation_run import (
     CreateFactorEvaluationRun,
     CreateFactorEvaluationRunRequest,
@@ -159,20 +160,24 @@ async def create_factor_evaluation_run(
     idempotency_key: IdempotencyKeyHeader,
 ) -> APIResponse[FactorEvaluationRunSummaryResponse]:
     """Explicitly evaluate one factor once and save the complete run artifact."""
+    payload = {
+        "factor_id": factor_id,
+        **body.model_dump(
+            mode="json",
+            exclude={"corrects_run_id"} if body.corrects_run_id is None else None,
+        ),
+    }
     try:
         idempotency = mutation_idempotency(
             operation_id=_OPERATION_ID,
             resource_id=f"factor-evaluation:{factor_id}",
             raw_key=idempotency_key,
-            request_payload={
-                "factor_id": factor_id,
-                **body.model_dump(
-                    mode="json",
-                    exclude={"corrects_run_id"}
-                    if body.corrects_run_id is None
-                    else None,
-                ),
-            },
+            request_payload=payload,
+        )
+        legacy_hash = (
+            canonical_request_hash({**payload, "adj": "none"})
+            if "adj" not in body.model_fields_set
+            else None
         )
     except AppCommandError as exc:
         _raise_evaluation_run_error(exc)
@@ -195,6 +200,7 @@ async def create_factor_evaluation_run(
                 cost_bps=body.cost_bps,
                 idempotency=idempotency,
                 corrects_run_id=body.corrects_run_id,
+                legacy_omitted_adj_hash=legacy_hash,
             ),
         )
     except AppCommandError as exc:

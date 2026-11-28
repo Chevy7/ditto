@@ -107,6 +107,30 @@ def _request(**overrides: object) -> CreateFactorEvaluationRunRequest:
     return replace(_base_request(), **overrides)
 
 
+def test_replay_for_omitted_adjustment_can_reopen_legacy_raw_request(
+    process: CreateFactorEvaluationRun,
+    facade: MagicMock,
+) -> None:
+    def key(adj: str):
+        return build_mutation_idempotency(
+            operation_id=_OPERATION,
+            resource_id="factor-evaluation:fx-momentum-20",
+            raw_key="legacy-omission",
+            request_payload={"adj": adj},
+        )
+
+    old = key("none")
+    saved = process.create(_request(adj="none", idempotency=old))
+    reopened = process.create(
+        _request(idempotency=key("hfq"), legacy_omitted_adj_hash=old.request_hash)
+    )
+    assert reopened.run_id == saved.run_id
+    assert reopened.adj == "none"
+    facade.evaluate_series.assert_called_once()
+    with pytest.raises(AppCommandError, match="different request"):
+        process.create(_request(idempotency=key("hfq")))
+
+
 def _base_request() -> CreateFactorEvaluationRunRequest:
     return CreateFactorEvaluationRunRequest(
         factor_id="fx-momentum-20",

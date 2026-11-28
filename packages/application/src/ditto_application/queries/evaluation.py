@@ -201,6 +201,11 @@ class FactorEvaluationFacade:
                 end=options.end,
                 rolling_ir_window=rolling_ir_window,
                 gross_only=saved_diagnostics,
+                diagnostic_dates=forward_returns.diagnostic_dates(
+                    options.holding_period
+                )
+                if saved_diagnostics
+                else None,
             )
             quantiles = series.quantile_returns
             if quantiles is not None and not quantiles.is_empty():

@@ -385,6 +385,22 @@ def test_overnight_fallback_leaves_active_close_to_its_owner(tmp_path, monkeypat
     publish.assert_not_called()
 
 
+def test_unexpected_error_from_deadline_cannot_complete_the_flow(
+    tmp_path, monkeypatch, time_machine
+):
+    time_machine.move_to("2026-11-20T22:46:00+08:00", tick=False)
+    monkeypatch.setattr(close_session, "make_app_container", Mock())
+    monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
+    monkeypatch.setattr(
+        close_session,
+        "run_close_session",
+        Mock(side_effect=RuntimeError("verifier unavailable")),
+    )
+
+    with pytest.raises(RuntimeError, match="verifier unavailable"):
+        close_session.run_close_deadline("2026-11-20", morning=False)
+
+
 def test_readiness_reads_release_time_only_for_the_matching_version(
     tmp_path, monkeypatch
 ):

@@ -8,6 +8,8 @@ import pytest
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.forward_return_service import ForwardReturnService
 from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_features.evaluation.evaluator._orchestrator import FactorEvaluator
+from ditto_features.evaluation.evaluator._report_builder import EvaluationConfig
 from ditto_features.evaluation.metrics.ic_computation import rank_ic
 from ditto_platform.foundation.json_types import JsonValue
 from packages.application.tests.published_materialization_support import (
@@ -25,6 +27,7 @@ def _published(
     future_close: float = 88.0,
     third_member: dict[str, JsonValue] | None = None,
     split_and_missing_exit: bool = False,
+    include_adjustment: bool = True,
 ):
     canonical = CanonicalDataService(tmp_path / "canonical")
     days = [date(2026, 1, d) for d in (2, 5, 6, 7, 8, 9, 12)]
@@ -97,7 +100,11 @@ def _published(
         {
             f"{asset_class}_daily": bars,
             "calendar": calendar,
-            "adj_factor" if asset_class == "stock" else "fund_adj": factors,
+            **(
+                {"adj_factor" if asset_class == "stock" else "fund_adj": factors}
+                if include_adjustment
+                else {}
+            ),
         },
         asset_class=asset_class,
         membership=(
@@ -221,6 +228,46 @@ def test_saved_labels_adjust_the_split_and_retain_the_unpriced_candidate(
     assert sample.labeled_count == 1
     assert sample.immature_label_count == 0
     assert sample.unpriced_label_count == 1
+
+
+def test_adjusted_labels_refuse_missing_publication_inputs(tmp_path: Path):
+    canonical, bound = _published(tmp_path, include_adjustment=False)
+    service = ForwardReturnService(
+        canonical=canonical,
+        publication=bound,
+        factor_frame=_factor(),
+        saved_diagnostics=True,
+    )
+    with pytest.raises(AppQueryError, match="adj_factor") as failure:
+        service.compute("stock", "2026-01-05", "2026-01-05", 1, "hfq")
+    assert failure.value.details["data_version_id"] == bound.version_id
+
+
+def test_diagnostic_axis_covers_a_mature_day_with_no_exit_prices(tmp_path: Path):
+    canonical, bound = _published(tmp_path, missing_session=True)
+    service = ForwardReturnService(
+        canonical=canonical,
+        publication=bound,
+        factor_frame=_factor(),
+        saved_diagnostics=True,
+    )
+    series = FactorEvaluator(service).evaluate_series(
+        service.factor_frame,
+        config=EvaluationConfig(holding_period=1, adj="hfq"),
+        start="2026-01-05",
+        end="2026-01-05",
+        gross_only=True,
+        diagnostic_dates=service.candidate_frame.select("trade_date").unique(),
+    )
+    assert series.ic.select("trade_date", "ic").rows() == [(date(2026, 1, 5), None)]
+    assert series.quantile_returns is not None
+    assert series.quantile_returns["n_1"].to_list() == [0]
+    sample, _ = service.sample("2026-01-05", "2026-01-05", 1, adj="hfq")
+    assert (
+        sample.candidate_count,
+        sample.labeled_count,
+        sample.unpriced_label_count,
+    ) == (2, 0, 2)
 
 
 @pytest.mark.pit

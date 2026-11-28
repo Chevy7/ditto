@@ -213,6 +213,18 @@ class ForwardReturnService:
             .select("trade_date", "exit_date", "session_ordinal")
         )
 
+    def diagnostic_dates(self, holding_period: int) -> pl.DataFrame:
+        """Keep mature decision dates even when every endpoint lacks a price."""
+        return (
+            self.label_sessions(holding_period)
+            .select("trade_date")
+            .join(
+                self.candidate_frame.select("trade_date"),
+                on="trade_date",
+                how="semi",
+            )
+        )
+
     def sample(
         self, start: str, end: str, holding_period: int, *, adj: str = "none"
     ) -> tuple[FactorEvaluationSample, tuple[str, ...]]:
@@ -382,17 +394,15 @@ class ForwardReturnService:
         )
 
     def _label_prices(self, query: CanonicalRead, adjustment: AdjType) -> pl.DataFrame:
-        cutoff = self._publication.manifest.inputs.source_cutoff
-        bars = visible_daily_facts(
-            self._canonical.read(self._publication, f"{self.asset_class}_daily", query),
-            cutoff,
-        ).select("instrument_id", "trade_date", pl.col("close").alias("price"))
+        bars = self._visible_label_dataset(f"{self.asset_class}_daily", query).select(
+            "instrument_id", "trade_date", pl.col("close").alias("price")
+        )
         if adjustment == AdjType.NONE:
             return bars
         dataset = "adj_factor" if self.asset_class == "stock" else "fund_adj"
-        factors = visible_daily_facts(
-            self._canonical.read(self._publication, dataset, query), cutoff
-        ).select("instrument_id", "trade_date", "adj_factor")
+        factors = self._visible_label_dataset(dataset, query).select(
+            "instrument_id", "trade_date", "adj_factor"
+        )
         factor = pl.col("adj_factor")
         # QFQ and HFQ give the same return: the common baseline cancels.
         return bars.join(
@@ -404,3 +414,22 @@ class ForwardReturnService:
             .then(pl.col("price") * factor)
             .alias("price"),
         )
+
+    def _visible_label_dataset(
+        self, dataset: str, query: CanonicalRead
+    ) -> pl.DataFrame:
+        try:
+            return visible_daily_facts(
+                self._canonical.read(self._publication, dataset, query),
+                self._publication.manifest.inputs.source_cutoff,
+            )
+        except (OSError, ValueError) as error:
+            version = self._publication.version_id
+            raise AppQueryError(
+                f"unable to verify label input {dataset} from publication {version}",
+                details={
+                    "reason": "LABEL_INPUT_UNAVAILABLE",
+                    "dataset": dataset,
+                    "data_version_id": version,
+                },
+            ) from error

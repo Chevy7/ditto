@@ -246,7 +246,8 @@ class CloseSessionEvidence:
                     and prior.reason == reason
                 ):
                     return prior
-                atomic_bytes_write(report.model_dump_json().encode(), path)
+                if prior is None or prior.recovered_at is not None:
+                    atomic_bytes_write(report.model_dump_json().encode(), path)
         except (OSError, LockAcquisitionError) as write_error:
             reason = (
                 f"{reason} | CLOSE_RECOVERY_RECEIPT_WRITE_FAILED "
@@ -985,7 +986,10 @@ def resume_close_sessions(
         container.close()
     return [
         _close_recovery_outcome(
-            store, day, partial(_run_nightly_repair, day, max_attempts)
+            store,
+            day,
+            partial(_run_nightly_repair, day, max_attempts),
+            isolate_unexpected=True,
         )
         for day in days
     ]
@@ -1021,6 +1025,8 @@ def _close_recovery_outcome(
     store: CloseSessionEvidence,
     day: date,
     run: Callable[[], ClosePublicationReceipt],
+    *,
+    isolate_unexpected: bool = False,
 ) -> dict[str, object]:
     phase = "read_evidence"
     try:
@@ -1029,10 +1035,12 @@ def _close_recovery_outcome(
         store.adjustments(day)
         phase = "run_session"
         receipt = run()
-        if receipt.reason not in {"PUBLICATION_IN_PROGRESS", "CLOSE_ALREADY_RUNNING"}:
+        if not close_needs_followup(receipt):
             phase = "resolve_recovery_error"
             store.resolve_recovery_error(day)
     except Exception as error:
+        if not isolate_unexpected and not isinstance(error, CloseEvidenceError):
+            raise
         receipt = store.record_recovery_error(day, error, phase=phase)
     return receipt.model_dump(mode="json")
 

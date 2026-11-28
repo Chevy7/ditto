@@ -15,6 +15,7 @@ from tooling.dev.workstation_web import configure_workstation_web
         ("development", "a" * 40, True, "production"),
         ("production", "c" * 40, True, "git_sha"),
         ("production", "a" * 40, False, "CORS"),
+        ("production", "a" * 40, True, "observability"),
         ("production", "a" * 40, True, None),
     ],
 )
@@ -53,18 +54,22 @@ def test_installs_runtime_config_only_for_the_exact_production_peer(
             self.send_header("Content-Type", "application/json")
             self.send_header("Access-Control-Allow-Origin", web_origin)
             self.end_headers()
-            self.wfile.write(
-                json.dumps(
-                    {
-                        "status": "running",
-                        "environment": environment,
-                        "product_version": "0.1.0",
-                        "git_sha": api_sha,
-                        "api_contract_version": "v1",
-                        "api_contract_sha256": "b" * 64,
-                    }
-                ).encode()
-            )
+            status = {
+                "status": "running",
+                "version": "0.1.0",
+                "environment": environment,
+                "product_version": "0.1.0",
+                "git_sha": api_sha,
+                "api_contract_version": "v1",
+                "api_contract_sha256": "b" * 64,
+                "features": dict.fromkeys(
+                    ("data_collection", "data_validation", "backtest", "trading"), True
+                ),
+                "observability": {"level": "INFO", "structured": True},
+            }
+            if error == "observability":
+                status.pop("observability")
+            self.wfile.write(json.dumps(status).encode())
 
     with HTTPServer(("127.0.0.1", 0), API) as server:
         thread = Thread(target=server.serve_forever)
@@ -80,7 +85,7 @@ def test_installs_runtime_config_only_for_the_exact_production_peer(
                     "apiOrigin": f"http://127.0.0.1:{server.server_port}",
                 }
             else:
-                with pytest.raises(RuntimeError, match=error):
+                with pytest.raises((RuntimeError, ValueError), match=error):
                     configure_workstation_web(
                         tmp_path, api_port=server.server_port, web_port=5173
                     )
