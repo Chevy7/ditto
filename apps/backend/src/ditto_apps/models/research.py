@@ -570,6 +570,17 @@ class QuantileForwardReturnsResponse(BaseModel):
     sample_counts: list[int] | None = None
 
 
+class FactorLabelExclusionResponse(BaseModel):
+    """Exact decision, exit, reason and affected instrument identities."""
+
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    trade_date: date
+    exit_date: date | None
+    reason: str
+    instrument_ids: list[int]
+
+
 class GrossForwardReturnsResponse(BaseModel):
     """H-session observations on the Rank IC dates. Holding windows may overlap."""
 
@@ -579,6 +590,7 @@ class GrossForwardReturnsResponse(BaseModel):
     quantiles: list[QuantileForwardReturnsResponse]
     spread: list[float | None]
     instruments: list[str]
+    label_exclusions: list[FactorLabelExclusionResponse] | None = None
 
 
 class FactorEvaluationSeriesResponse(BaseModel):

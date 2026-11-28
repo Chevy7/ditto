@@ -215,16 +215,26 @@ it("keeps missing IC empty and exports measured quantile sample counts", () => {
 				quantiles: [{ quantile: 1, returns: [0, 0], sampleCounts: [2, 3] }],
 				spread: [null, null],
 				instruments: ["1", "2", "3"],
+				labelExclusions: [
+					{ tradeDate: "2026-01-05", exitDate: "2026-01-08", instrumentIds: [113, 114], reason: "exit_suspended" },
+				],
 			},
 		},
 	};
 	expect(factorRunMetricsRow(saved).icMean).toBe("—");
 	expect(factorRunMetricsRow(saved).pValue).toBe("—");
-	const [header, row] = toFactorRunSeriesCsv(saved).split("\r\n");
+	const [header, row, ...remaining] = toFactorRunSeriesCsv(saved).split("\r\n");
 	const columns = header?.split(",") ?? [];
 	const values = row?.split(",") ?? [];
 	expect(values[columns.indexOf("q_1_sample_count")]).toBe("2");
 	expect(values[columns.indexOf("candidate_count")]).toBe("60");
 	expect(values[columns.indexOf("eligible_count")]).toBe("61");
 	expect(values[columns.indexOf("missing_row_count")]).toBe("1");
+	const exclusions = remaining
+		.map((line) => line.split(","))
+		.filter((fields) => fields[columns.indexOf("record_type")] === "label_exclusion");
+	expect(exclusions.map((fields) => fields[columns.indexOf("excluded_instrument_id")])).toEqual(["113", "114"]);
+	expect(exclusions.every((fields) => fields[columns.indexOf("label_exclusion_reason")] === "exit_suspended")).toBe(
+		true,
+	);
 });

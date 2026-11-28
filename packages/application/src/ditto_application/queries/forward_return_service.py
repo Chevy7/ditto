@@ -13,9 +13,13 @@ from ditto_data.services.canonical_data import (
     CanonicalDataService,
     CanonicalRead,
 )
+from ditto_data.services.market_status import is_full_day_suspension
 from ditto_data.services.market_types import AdjType
 from ditto_features.evaluation.research_labels import priced_forward_return
-from ditto_features.evaluation.sample import FactorEvaluationSample
+from ditto_features.evaluation.sample import (
+    FactorEvaluationSample,
+    FactorLabelExclusion,
+)
 from ditto_features.materialization.time_evidence import section_membership_refused
 from ditto_platform.foundation import get_environment
 
@@ -227,7 +231,9 @@ class ForwardReturnService:
 
     def sample(
         self, start: str, end: str, holding_period: int, *, adj: str = "none"
-    ) -> tuple[FactorEvaluationSample, tuple[str, ...]]:
+    ) -> tuple[
+        FactorEvaluationSample, tuple[str, ...], tuple[FactorLabelExclusion, ...] | None
+    ]:
         """Describe the exact aligned candidates and the subset used for labels."""
         first, last = date.fromisoformat(start), date.fromisoformat(end)
         candidates = (
@@ -240,7 +246,7 @@ class ForwardReturnService:
             )
             .join(self.label_sessions(holding_period), on="trade_date", how="left")
             .join(
-                self.compute(self.asset_class, start, end, holding_period, adj),
+                self._labels(self.asset_class, start, end, holding_period, adj),
                 on=["trade_date", "instrument_id"],
                 how="left",
                 validate="1:1",
@@ -289,25 +295,32 @@ class ForwardReturnService:
             & (decision_close() <= inputs.source_cutoff)
         )
         eligible = eligible_member_count(self._membership, coverage_sessions)
-        return FactorEvaluationSample(
-            asset_class=self.asset_class,
-            scope_key=inputs.scope_key,
-            source=self._scope.source,
-            source_observations=inputs.source_observations,
-            knowledge_cutoff=inputs.source_cutoff,
-            sample_hash=digest.hexdigest(),
-            instrument_count=len(ids),
-            candidate_count=candidates.height,
-            valid_value_count=finite,
-            labeled_count=labeled,
-            null_value_count=missing,
-            nonfinite_value_count=candidates.height - finite - missing,
-            unaligned_count=unaligned,
-            eligible_count=eligible,
-            missing_row_count=eligible - candidates.height,
-            immature_label_count=immature,
-            unpriced_label_count=finite - immature - labeled,
-        ), tuple(sorted(tickers.get(iid, str(iid)) for iid in ids))
+        exclusions = (
+            self._label_exclusions(candidates) if self._saved_diagnostics else None
+        )
+        return (
+            FactorEvaluationSample(
+                asset_class=self.asset_class,
+                scope_key=inputs.scope_key,
+                source=self._scope.source,
+                source_observations=inputs.source_observations,
+                knowledge_cutoff=inputs.source_cutoff,
+                sample_hash=digest.hexdigest(),
+                instrument_count=len(ids),
+                candidate_count=candidates.height,
+                valid_value_count=finite,
+                labeled_count=labeled,
+                null_value_count=missing,
+                nonfinite_value_count=candidates.height - finite - missing,
+                unaligned_count=unaligned,
+                eligible_count=eligible,
+                missing_row_count=eligible - candidates.height,
+                immature_label_count=immature,
+                unpriced_label_count=finite - immature - labeled,
+            ),
+            tuple(sorted(tickers.get(iid, str(iid)) for iid in ids)),
+            exclusions,
+        )
 
     def compute(
         self,
@@ -323,6 +336,15 @@ class ForwardReturnService:
         Unmatured or unpriced rows have no label. Saved diagnostics count the
         excluded rows separately and never extend the holding period.
         """
+        return (
+            self._labels(asset_class, start, end, holding_period, adj)
+            .drop_nulls("forward_return")
+            .select("instrument_id", "trade_date", "forward_return")
+        )
+
+    def _labels(
+        self, asset_class: str, start: str, end: str, holding_period: int, adj: str
+    ) -> pl.DataFrame:
         if get_environment().is_production and not self._saved_diagnostics:
             raise AppQueryError(
                 "forward_return_service.compute() not available in production "
@@ -344,13 +366,12 @@ class ForwardReturnService:
         else:
             rows = self._mature_labels(*key)
             self._label_cache = (key, rows)
-        priced = rows.drop_nulls("forward_return")
-        if not self._saved_diagnostics and priced.height != rows.height:
+        if not self._saved_diagnostics and rows["forward_return"].null_count():
             raise AppQueryError(
                 "canonical label price missing or invalid at an exact session"
             )
         self._canonical.assert_usable(self._publication.version_id)
-        return priced
+        return rows
 
     def _mature_labels(
         self, start_date: date, end_date: date, holding_period: int, adjustment: AdjType
@@ -368,6 +389,8 @@ class ForwardReturnService:
                     "instrument_id": pl.Int64,
                     "trade_date": pl.Date,
                     "forward_return": pl.Float64,
+                    "entry_priced": pl.Boolean,
+                    "exit_priced": pl.Boolean,
                 }
             )
         ids = tuple(sorted(candidates["instrument_id"].unique().to_list()))
@@ -388,10 +411,101 @@ class ForwardReturnService:
         return result.select(
             "instrument_id",
             "trade_date",
+            (pl.col("price").is_finite() & (pl.col("price") > 0))
+            .fill_null(False)
+            .alias("entry_priced"),
+            (pl.col("exit_price").is_finite() & (pl.col("exit_price") > 0))
+            .fill_null(False)
+            .alias("exit_priced"),
             priced_forward_return(pl.col("price"), pl.col("exit_price")).alias(
                 "forward_return"
             ),
         )
+
+    def _label_exclusions(
+        self, candidates: pl.DataFrame
+    ) -> tuple[FactorLabelExclusion, ...]:
+        rejected = candidates.filter(
+            pl.col("finite") & pl.col("forward_return").is_null()
+        )
+        mature = rejected.drop_nulls("exit_date")
+        suspended = self._suspended_endpoints(mature)
+        for date_column, label in (
+            ("trade_date", "entry_suspended"),
+            ("exit_date", "exit_suspended"),
+        ):
+            rejected = rejected.join(
+                suspended.rename({"trade_date": date_column}).with_columns(
+                    pl.lit(True).alias(label)
+                ),
+                on=["instrument_id", date_column],
+                how="left",
+                validate="m:1",
+            )
+        delisting_dates = {
+            int(str(row["instrument_id"])): date.fromisoformat(str(row["delist_date"]))
+            for row in self._scope.roster
+            if row.get("delist_date")
+        }
+        delist = pl.col("instrument_id").replace_strict(
+            delisting_dates, default=None, return_dtype=pl.Date
+        )
+        groups = (
+            rejected.with_columns(
+                pl.when(pl.col("exit_date").is_null())
+                .then(pl.lit("immature"))
+                .when(pl.col("entry_suspended"))
+                .then(pl.lit("entry_suspended"))
+                .when(~pl.col("entry_priced"))
+                .then(pl.lit("entry_unpriced"))
+                .when(pl.col("exit_date") >= delist)
+                .then(pl.lit("exit_delisted"))
+                .when(pl.col("exit_suspended"))
+                .then(pl.lit("exit_suspended"))
+                .when(~pl.col("exit_priced"))
+                .then(pl.lit("exit_unpriced"))
+                .otherwise(pl.lit("invalid_return"))
+                .alias("reason")
+            )
+            .group_by("trade_date", "exit_date", "reason")
+            .agg(pl.col("instrument_id").sort().alias("instrument_ids"))
+            .sort("trade_date", "exit_date", "reason")
+        )
+        return tuple(
+            FactorLabelExclusion.model_validate(row) for row in groups.to_dicts()
+        )
+
+    def _suspended_endpoints(self, mature: pl.DataFrame) -> pl.DataFrame:
+        dataset = f"{self.asset_class}_execution"
+        keys = ("instrument_id", "trade_date")
+        if mature.is_empty() or dataset not in self._publication.manifest.datasets:
+            return pl.DataFrame(
+                schema={"instrument_id": pl.Int64, "trade_date": pl.Date}
+            )
+        history = self._canonical.read(
+            self._publication,
+            dataset,
+            CanonicalRead(
+                start=date.fromisoformat(str(mature["trade_date"].min())),
+                end=date.fromisoformat(str(mature["exit_date"].max())),
+                instrument_ids=tuple(
+                    sorted(mature["instrument_id"].unique().to_list())
+                ),
+            ),
+        )
+        observed = visible_daily_facts(
+            history.filter(
+                pl.col("is_suspended") & pl.col("source_snapshot_id").is_not_null()
+            ),
+            self._publication.manifest.inputs.source_cutoff,
+        )
+        if "suspend_timing" in observed.columns:
+            observed = observed.filter(
+                pl.struct("is_suspended", "suspend_timing").map_elements(
+                    _full_day_suspension, return_dtype=pl.Boolean
+                )
+            )
+        return observed.select(*keys)
 
     def _label_prices(self, query: CanonicalRead, adjustment: AdjType) -> pl.DataFrame:
         bars = self._visible_label_dataset(
@@ -445,3 +559,7 @@ class ForwardReturnService:
                     "data_version_id": version,
                 },
             ) from error
+
+
+def _full_day_suspension(row: dict[str, object]) -> bool:
+    return is_full_day_suspension(row["is_suspended"], row["suspend_timing"])

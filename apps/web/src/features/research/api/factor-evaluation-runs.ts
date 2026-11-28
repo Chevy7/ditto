@@ -47,6 +47,12 @@ export type FactorEvaluationSeries = {
 		}>;
 		readonly spread: EvaluationValues;
 		readonly instruments: readonly string[];
+		readonly labelExclusions?: ReadonlyArray<{
+			readonly tradeDate: string;
+			readonly exitDate: string | null;
+			readonly reason: string;
+			readonly instrumentIds: readonly number[];
+		}> | null;
 	} | null;
 };
 
@@ -288,6 +294,13 @@ export function toFactorEvaluationRunDetail(value: RunDetailDTO): FactorEvaluati
 						})),
 						spread: gross.spread,
 						instruments: gross.instruments,
+						labelExclusions:
+							gross.label_exclusions?.map(({ trade_date, exit_date, reason, instrument_ids }) => ({
+								tradeDate: trade_date,
+								exitDate: exit_date,
+								reason,
+								instrumentIds: instrument_ids,
+							})) ?? null,
 					}
 				: null,
 		},

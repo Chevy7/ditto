@@ -70,6 +70,34 @@ class QuantileForwardReturns(BaseModel):
     sample_counts: tuple[Annotated[int, Field(ge=0)], ...] | None = None
 
 
+class FactorLabelExclusion(BaseModel):
+    """Instruments sharing the same exact decision, exit and exclusion reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    trade_date: date
+    exit_date: date | None = None
+    reason: Literal[
+        "immature",
+        "entry_suspended",
+        "exit_suspended",
+        "exit_delisted",
+        "entry_unpriced",
+        "exit_unpriced",
+        "invalid_return",
+    ]
+    instrument_ids: tuple[int, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_endpoint(self) -> "FactorLabelExclusion":
+        """An unresolved exit is available only for an immature label."""
+        if (self.reason == "immature") != (self.exit_date is None) or (
+            self.exit_date is not None and self.exit_date <= self.trade_date
+        ):
+            raise ValueError("invalid label exclusion endpoint")
+        return self
+
+
 class GrossForwardReturns(BaseModel):
     """Per-date diagnostics on the saved Rank IC axis."""
 
@@ -79,3 +107,4 @@ class GrossForwardReturns(BaseModel):
     quantiles: tuple[QuantileForwardReturns, ...]
     spread: tuple[float | None, ...]
     instruments: tuple[str, ...]
+    label_exclusions: tuple[FactorLabelExclusion, ...] | None = None

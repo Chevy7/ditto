@@ -59,17 +59,22 @@ FACTOR_EVALUATION_LABEL_DEFINITION_V5 = (
 FACTOR_EVALUATION_LABEL_DEFINITION_V6 = (
     "factor-evaluation.label.priced_decision_section.close_to_close.v6"
 )
+FACTOR_EVALUATION_LABEL_DEFINITION_V7 = (
+    "factor-evaluation.label.priced_decision_section.close_to_close.v7"
+)
 _LEGACY_SCHEMA_VERSION = 2
 _DIAGNOSTIC_SCHEMA_VERSION = 3
 _DECISION_MEMBERSHIP_SCHEMA_VERSION = 4
 _ELIGIBILITY_SCHEMA_VERSION = 5
 _PRICED_LABEL_SCHEMA_VERSION = 6
+_EXCLUDED_LABEL_SCHEMA_VERSION = 7
 _LABEL_DEFINITIONS = {
     _LEGACY_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V2,
     _DIAGNOSTIC_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V3,
     _DECISION_MEMBERSHIP_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V4,
     _ELIGIBILITY_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V5,
     _PRICED_LABEL_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V6,
+    _EXCLUDED_LABEL_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V7,
 }
 _RUN_ID_PREFIX = "factor-evaluation:sha256:"
 _MONTHS_PER_YEAR = 12
@@ -301,6 +306,31 @@ class FactorEvaluationRunRecord:
                 != sample.labeled_count
             ):
                 raise ValueError("quantile sample counts differ from labeled sample")
+        self._validate_label_exclusions(sample, gross)
+
+    def _validate_label_exclusions(
+        self, sample: FactorEvaluationSample, gross: GrossForwardReturns
+    ) -> None:
+        exclusions = gross.label_exclusions
+        if (exclusions is not None) != (
+            self.schema_version >= _EXCLUDED_LABEL_SCHEMA_VERSION
+        ):
+            raise ValueError(
+                "factor evaluation label exclusions differ from its schema"
+            )
+        if exclusions is None:
+            return
+        immature = sum(
+            len(row.instrument_ids) for row in exclusions if row.reason == "immature"
+        )
+        total = sum(len(row.instrument_ids) for row in exclusions)
+        if (
+            immature != sample.immature_label_count
+            or total - immature != sample.unpriced_label_count
+        ):
+            raise ValueError(
+                "factor evaluation label exclusions differ from sample counts"
+            )
 
     def _validate_quantile_paths(self, axis_length: int) -> None:
         """Require complete, unique, ordered quantile NAV paths."""
@@ -376,7 +406,11 @@ class FactorEvaluationRunRecord:
                     else _DECISION_MEMBERSHIP_SCHEMA_VERSION
                 )
                 if series.sample.unpriced_label_count is not None:
-                    schema_version = _PRICED_LABEL_SCHEMA_VERSION
+                    schema_version = (
+                        _EXCLUDED_LABEL_SCHEMA_VERSION
+                        if gross.label_exclusions is not None
+                        else _PRICED_LABEL_SCHEMA_VERSION
+                    )
         ic_summary = ic_summary_value
         if (
             schema_version >= _DECISION_MEMBERSHIP_SCHEMA_VERSION

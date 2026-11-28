@@ -21076,6 +21076,47 @@
         "title": "FactorEvaluationSeriesResponse",
         "type": "object"
       },
+      "FactorLabelExclusionResponse": {
+        "description": "Exact decision, exit, reason and affected instrument identities.",
+        "properties": {
+          "exit_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Date"
+          },
+          "instrument_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Instrument Ids",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "trade_date": {
+            "format": "date",
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_date",
+          "exit_date",
+          "reason",
+          "instrument_ids"
+        ],
+        "title": "FactorLabelExclusionResponse",
+        "type": "object"
+      },
       "FeeBillResponse": {
         "description": "One actual fill, including entries that remain open at the end of the run.",
         "properties": {
@@ -21976,6 +22017,20 @@
             },
             "title": "Label End Dates",
             "type": "array"
+          },
+          "label_exclusions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FactorLabelExclusionResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Exclusions"
           },
           "quantiles": {
             "items": {

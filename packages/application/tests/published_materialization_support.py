@@ -18,6 +18,7 @@ def publish_market_inputs(
     asset_class: str = "stock",
     scope_key: str = "equities",
     membership: list[dict[str, JsonValue]] | None = None,
+    roster: list[dict[str, JsonValue]] | None = None,
     source_observations: tuple[str, ...] = ("test-source",),
     source_cutoff: datetime = datetime(2027, 1, 1, tzinfo=UTC),
 ) -> str:
@@ -82,7 +83,9 @@ def publish_market_inputs(
                 "benchmark_ids": {},
                 "members": [str(iid) for iid in ids],
                 "sample_pool": {},
-                "roster": [{"instrument_id": iid} for iid in ids],
+                "roster": list[JsonValue](roster)
+                if roster is not None
+                else [{"instrument_id": iid} for iid in ids],
                 "membership_intervals": list[JsonValue](membership)
                 if membership is not None
                 else [

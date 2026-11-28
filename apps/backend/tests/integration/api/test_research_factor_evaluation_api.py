@@ -511,6 +511,23 @@ def test_default_window_keeps_all_null_warmup_sessions_in_coverage(
     assert data["sample"]["null_value_count"] == 2 * N_INSTRUMENTS
     assert data["sample"]["valid_value_count"] == 27 * N_INSTRUMENTS
     assert data["sample"]["labeled_count"] == 22 * N_INSTRUMENTS
+    saved = web.get(f"{path}/{data['run_id']}")
+    assert saved.status_code == 200, saved.text
+    exclusions = saved.json()["data"]["series"]["gross_forward_returns"][
+        "label_exclusions"
+    ]
+    assert [group["trade_date"] for group in exclusions] == [
+        day.isoformat() for day in _TRADING_DAYS[-5:]
+    ]
+    assert all(
+        group["reason"] == "immature" and group["exit_date"] is None
+        for group in exclusions
+    )
+    assert (
+        sum(len(group["instrument_ids"]) for group in exclusions)
+        == data["sample"]["immature_label_count"]
+        == 5 * N_INSTRUMENTS
+    )
 
 
 def test_saved_constant_cross_section_records_unavailable_ic_and_group_counts(
@@ -551,7 +568,7 @@ def test_http_reports_missing_member_row_at_the_saved_decision(web: TestClient) 
     )
     assert response.status_code == 201, response.text
     saved = response.json()["data"]
-    assert saved["label_definition"].endswith(".v6")
+    assert saved["label_definition"].endswith(".v7")
     assert saved["sample"]["candidate_count"] == 5
     assert saved["sample"]["eligible_count"] == 6
     assert saved["sample"]["missing_row_count"] == 1

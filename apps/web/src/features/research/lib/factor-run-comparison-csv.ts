@@ -170,6 +170,8 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 		"data_limitations",
 		"record_type",
 		"source_observation",
+		"excluded_instrument_id",
+		"label_exclusion_reason",
 	];
 	const rows = series.dates.map((date, i) =>
 		[
@@ -208,6 +210,8 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 			detail.inputIdentity.dataLimitations.join("; "),
 			"observation",
 			"",
+			"",
+			"",
 		]
 			.map((cell) => csvCell(String(cell ?? "")))
 			.join(","),
@@ -221,5 +225,20 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 		};
 		return header.map((column) => csvCell(fields[column] ?? "")).join(",");
 	});
-	return [header.join(","), ...rows, ...sourceRows].join("\r\n");
+	const excludedRows =
+		gross.labelExclusions?.flatMap((group) =>
+			group.instrumentIds.map((instrumentId) => {
+				const fields: Record<string, string> = {
+					trade_date: group.tradeDate,
+					label_end_date: group.exitDate ?? "",
+					run_id: detail.runId,
+					sample_hash: sample.sampleHash,
+					record_type: "label_exclusion",
+					excluded_instrument_id: String(instrumentId),
+					label_exclusion_reason: group.reason,
+				};
+				return header.map((column) => csvCell(fields[column] ?? "")).join(",");
+			}),
+		) ?? [];
+	return [header.join(","), ...rows, ...sourceRows, ...excludedRows].join("\r\n");
 }

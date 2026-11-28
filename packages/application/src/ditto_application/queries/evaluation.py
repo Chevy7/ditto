@@ -209,7 +209,7 @@ class FactorEvaluationFacade:
             )
             quantiles = series.quantile_returns
             if quantiles is not None and not quantiles.is_empty():
-                sample, instruments = forward_returns.sample(
+                sample, instruments, exclusions = forward_returns.sample(
                     *series.period, series.holding_period, adj=options.adj
                 )
                 endpoints = quantiles.select("trade_date").join(
@@ -243,6 +243,7 @@ class FactorEvaluationFacade:
                         ),
                         spread=tuple(quantiles["spread"].to_list()),
                         instruments=instruments,
+                        label_exclusions=exclusions,
                     ),
                 )
             self._canonical.assert_usable(identity.data_version_id)

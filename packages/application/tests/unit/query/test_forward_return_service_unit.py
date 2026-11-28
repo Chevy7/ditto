@@ -29,6 +29,8 @@ def _published(
     split_and_missing_exit: bool = False,
     include_adjustment: bool = True,
     adjustment_column: str = "adj_factor",
+    suspension_at: date | None = None,
+    delisted: bool = False,
 ):
     canonical = CanonicalDataService(tmp_path / "canonical")
     days = [date(2026, 1, d) for d in (2, 5, 6, 7, 8, 9, 12)]
@@ -106,8 +108,29 @@ def _published(
                 if include_adjustment
                 else {}
             ),
+            **(
+                {
+                    "stock_execution": pl.DataFrame(
+                        {
+                            "instrument_id": [2],
+                            "trade_date": [days[2]],
+                            "knowledge_date": [suspension_at],
+                            "is_suspended": [True],
+                            "suspend_timing": ["09:30-15:00"],
+                        }
+                    )
+                }
+                if suspension_at is not None
+                else {}
+            ),
         },
         asset_class=asset_class,
+        roster=[
+            {"instrument_id": 1},
+            {"instrument_id": 2, "delist_date": days[2].isoformat()},
+        ]
+        if delisted
+        else None,
         membership=(
             [
                 *[
@@ -224,11 +247,48 @@ def test_saved_labels_adjust_the_split_and_retain_the_unpriced_candidate(
     assert labels.select("instrument_id", "forward_return").rows() == [(1, 0.0)]
     raw = service.compute("stock", day, day, 1, "none")
     assert raw["forward_return"].to_list() == [-0.5]
-    sample, _ = service.sample(day, day, 1, adj="hfq")
+    sample, _, _ = service.sample(day, day, 1, adj="hfq")
     assert sample.candidate_count == 2
     assert sample.labeled_count == 1
     assert sample.immature_label_count == 0
     assert sample.unpriced_label_count == 1
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("suspension_at", "delisted", "expected"),
+    [
+        (date(2026, 1, 6), False, "exit_suspended"),
+        (date(2026, 1, 9), False, "exit_unpriced"),
+        (None, True, "exit_delisted"),
+    ],
+)
+def test_label_exclusion_uses_visible_endpoint_evidence(
+    tmp_path: Path, suspension_at: date | None, delisted: bool, expected: str
+):
+    canonical, bound = _published(
+        tmp_path,
+        split_and_missing_exit=True,
+        suspension_at=suspension_at,
+        delisted=delisted,
+        cutoff=datetime(2026, 1, 8, tzinfo=UTC),
+    )
+    service = ForwardReturnService(
+        canonical=canonical,
+        publication=bound,
+        factor_frame=_factor(),
+        saved_diagnostics=True,
+    )
+    day = "2026-01-05"
+    sample, _, exclusions = service.sample(day, day, 1, adj="hfq")
+    assert exclusions is not None
+    (exclusion,) = exclusions
+    assert sample.labeled_count == 1
+    assert sample.unpriced_label_count == 1
+    assert exclusion.trade_date == date.fromisoformat(day)
+    assert exclusion.exit_date == date(2026, 1, 6)
+    assert exclusion.instrument_ids == (2,)
+    assert exclusion.reason == expected
 
 
 @pytest.mark.parametrize("include_adjustment", [False, True])
@@ -275,7 +335,7 @@ def test_diagnostic_axis_covers_a_mature_day_without_usable_inputs(
     assert series.ic.select("trade_date", "ic").rows() == [(date(2026, 1, 5), None)]
     assert series.quantile_returns is not None
     assert series.quantile_returns["n_1"].to_list() == [0]
-    sample, _ = service.sample("2026-01-05", "2026-01-05", 1, adj="hfq")
+    sample, _, _ = service.sample("2026-01-05", "2026-01-05", 1, adj="hfq")
     assert (
         sample.candidate_count,
         sample.labeled_count,
@@ -349,7 +409,7 @@ def test_cutoff_includes_exact_close_and_excludes_future_label_and_signal(
         labels = service.compute("stock", "2026-01-05", "2026-01-06", 1)
         assert labels["trade_date"].to_list() == [date(2026, 1, 5)] * 2
         assert labels["forward_return"].to_list() == pytest.approx([0.1, 0.1])
-        sample, instruments = service.sample("2026-01-05", "2026-01-06", 1)
+        sample, instruments, _ = service.sample("2026-01-05", "2026-01-06", 1)
         assert sample.knowledge_cutoff == cutoff
         assert instruments == ("1", "2")
         assert sample.candidate_count == 4
@@ -403,7 +463,7 @@ def test_evaluation_uses_members_at_aligned_decision(
         canonical=canonical, publication=bound, factor_frame=frame
     )
     labels = service.compute("stock", "2026-01-05", "2026-01-05", 1)
-    sample, _ = service.sample("2026-01-05", "2026-01-05", 1)
+    sample, _, _ = service.sample("2026-01-05", "2026-01-05", 1)
     assert sample.candidate_count == sample.labeled_count == len(expected)
     assert labels["instrument_id"].to_list() == expected
     assert rank_ic(service.factor_frame, labels)["ic"].item() == pytest.approx(
@@ -487,7 +547,7 @@ def test_future_member_cannot_delay_decision_and_missing_row_counts(tmp_path: Pa
     missing = ForwardReturnService(
         canonical=canonical, publication=bound, factor_frame=frame.tail(1)
     )
-    sample, _ = missing.sample("2026-01-05", "2026-01-05", 1)
+    sample, _, _ = missing.sample("2026-01-05", "2026-01-05", 1)
     assert sample.candidate_count == 1
     assert sample.eligible_count == 2
     assert sample.missing_row_count == 1
@@ -504,7 +564,7 @@ def test_coverage_keeps_a_session_with_no_artifact_rows(tmp_path: Path):
     service = ForwardReturnService(
         canonical=canonical, publication=bound, factor_frame=pl.concat([first, last])
     )
-    sample, _ = service.sample("2026-01-05", "2026-01-07", 1)
+    sample, _, _ = service.sample("2026-01-05", "2026-01-07", 1)
     assert sample.candidate_count == 4
     assert sample.eligible_count == 6
     assert sample.missing_row_count == 2
