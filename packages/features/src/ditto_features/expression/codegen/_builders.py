@@ -193,14 +193,12 @@ def compile_call(
         raw_arguments=raw_arguments,
         source=source,
         time_keys=time_keys,
-        eligible=eligible,
     )
     if cross_section is None:
         cross_section = compile_grouped_cross_section(
             name=name,
             arguments=arguments,
             time_keys=time_keys,
-            eligible=eligible,
         )
     if cross_section is not None:
         # Missing input is not a zero observation, even when the group sum/std is zero.

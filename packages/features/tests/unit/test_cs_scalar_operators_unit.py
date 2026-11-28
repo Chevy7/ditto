@@ -71,7 +71,7 @@ class TestCsRank:
     """Tests for cs_rank cross-section operator."""
 
     def test_basic_ranking(self) -> None:
-        """cs_rank returns ordinal rank / count."""
+        """Distinct values receive their rank divided by the finite count."""
         node = CallNode(
             name="cs_rank",
             arguments=(_col("close"),),
@@ -86,13 +86,13 @@ class TestCsRank:
             }
         )
         result = df.select(expr.alias("rank")).to_series().to_list()
-        # ordinal ranks: 3, 1, 2 -> divided by 3
+        # Ranks 3, 1, 2 divided by 3.
         assert result[0] == pytest.approx(3.0 / 3)
         assert result[1] == pytest.approx(1.0 / 3)
         assert result[2] == pytest.approx(2.0 / 3)
 
     def test_equal_values_rank(self) -> None:
-        """Equal values get consecutive ordinal ranks."""
+        """Equal values receive the average rank 2/3."""
         node = CallNode(
             name="cs_rank",
             arguments=(_col("close"),),
@@ -107,9 +107,7 @@ class TestCsRank:
             }
         )
         result = df.select(expr.alias("rank")).to_series().to_list()
-        # All same value -> all get some rank / 3
-        for v in result:
-            assert 0 < v <= 1.0
+        assert result == pytest.approx([2 / 3] * 3)
 
     def test_single_entity(self) -> None:
         """Single entity gets rank 1/1 = 1.0."""

@@ -2465,10 +2465,10 @@ def test_nested_cross_section_uses_complete_history_before_grouping(
     value = pl.col("history")
     mean, std = value.mean().over("trade_date"), value.std().over("trade_date")
     reference = {
-        "cs_rank": value.rank(method="ordinal").over("trade_date")
-        / pl.len().over("trade_date"),
-        "group_rank": value.rank(method="ordinal").over(["trade_date", "volume"])
-        / pl.len().over(["trade_date", "volume"]),
+        "cs_rank": value.rank(method="average").over("trade_date")
+        / value.count().over("trade_date"),
+        "group_rank": value.rank(method="average").over(["trade_date", "volume"])
+        / value.count().over(["trade_date", "volume"]),
         "cs_zscore": (value - mean) / std,
         "group_zscore": (value - value.mean().over(["trade_date", "volume"]))
         / value.std().over(["trade_date", "volume"]),

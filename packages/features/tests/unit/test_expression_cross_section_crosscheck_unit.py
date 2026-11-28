@@ -18,8 +18,8 @@ _TIME = "trade_date"
 
 
 def _cs_rank(x: pl.Expr) -> pl.Expr:
-    ranked = x.rank(method="ordinal").over(_TIME).cast(pl.Float64)
-    group_len = pl.len().over(_TIME).cast(pl.Float64)
+    ranked = x.rank(method="average").over(_TIME)
+    group_len = x.count().over(_TIME)
     return ranked / group_len
 
 
@@ -51,7 +51,7 @@ def _cs_winsorize_quantile(x: pl.Expr, lo: float, hi: float) -> pl.Expr:
 
 
 def test_cs_rank_single_date_matches_reference(cx: SimpleNamespace) -> None:
-    """cs_rank basic mapping: ordinal rank / count within a single date group.
+    """cs_rank divides ranks by the finite count within one date group.
 
     A single date isolates the rank/len mapping from partition-boundary behavior.
     """
@@ -63,8 +63,7 @@ def test_cs_rank_single_date_matches_reference(cx: SimpleNamespace) -> None:
         }
     )
     (engine,) = cx.compile_call("cs_rank", cx.col("close"))
-    reference = _cs_rank(pl.col("close"))
-    cx.assert_expr_matches_reference(df, engine=engine, reference=reference)
+    assert df.select(engine.alias("rank"))["rank"].to_list() == [1.0, 0.25, 0.75, 0.5]
 
 
 @pytest.mark.pit
@@ -73,8 +72,9 @@ def test_cs_rank_multi_date_matches_reference(
 ) -> None:
     """Later trade dates must not participate in an earlier date's rank."""
     (engine,) = cx.compile_call("cs_rank", cx.col("close"))
-    reference = _cs_rank(pl.col("close"))
-    cx.assert_expr_matches_reference(sample_frame, engine=engine, reference=reference)
+    assert sample_frame.select(engine.alias("rank"))["rank"].to_list() == pytest.approx(
+        [1 / 3] * 6 + [2 / 3] * 6 + [1.0] * 6
+    )
 
 
 @pytest.mark.pit
@@ -120,24 +120,58 @@ def test_cs_rank_excludes_future_date_and_includes_same_date_peer(
 def test_cs_rank_with_nulls_matches_reference(
     sample_frame: pl.DataFrame, cx: SimpleNamespace
 ) -> None:
-    """Null inputs stay null and do not consume an ordinal rank within a date."""
-    engine = cx.compile_call("cs_rank", cx.col("nullable"))
-    reference = _cs_rank(pl.col("nullable"))
-    cx.assert_expr_matches_reference(sample_frame, engine=engine, reference=reference)
+    """Null inputs receive no rank and leave the finite denominator."""
+    (engine,) = cx.compile_call("cs_rank", cx.col("nullable"))
+    assert sample_frame.select(engine.alias("rank"))["rank"].to_list() == pytest.approx(
+        [
+            0.75,
+            None,
+            1.0,
+            None,
+            0.75,
+            5 / 6,
+            None,
+            0.75,
+            None,
+            1.0,
+            None,
+            5 / 6,
+            0.75,
+            0.75,
+            None,
+            None,
+            0.75,
+            1 / 3,
+        ]
+    )
 
 
-def test_cs_rank_preserves_ordinal_tie_order(cx: SimpleNamespace) -> None:
-    """Tied values retain their input order when the rank sort exceeds 20 rows."""
+@pytest.mark.parametrize("name", ["cs_rank", "group_rank"])
+def test_rank_averages_finite_ties_in_either_input_order(
+    cx: SimpleNamespace, name: str
+) -> None:
+    """Two 10s share ranks 1 and 2 out of three finite observations."""
     df = pl.DataFrame(
         {
-            "instrument_id": [str(index) for index in range(21)],
-            "trade_date": [1] * 21,
-            "close": [float(index % 2) for index in range(21)],
+            "instrument_id": list("ABCDEFG"),
+            "trade_date": [1] * 7,
+            "close": [
+                10.0,
+                10.0,
+                20.0,
+                float("nan"),
+                float("inf"),
+                -float("inf"),
+                None,
+            ],
+            "sector": ["tech"] * 7,
         }
     )
-    (engine,) = cx.compile_call("cs_rank", cx.col("close"))
-    reference = _cs_rank(pl.col("close"))
-    cx.assert_expr_matches_reference(df, engine=engine, reference=reference)
+    group = [cx.col("sector")] if name == "group_rank" else []
+    (engine,) = cx.compile_call(name, cx.col("close"), *group)
+    for frame in (df, df.reverse()):
+        result = frame.with_columns(engine.alias("rank")).sort("instrument_id")
+        assert result["rank"].to_list() == [0.5, 0.5, 1.0, None, None, None, None]
 
 
 @pytest.mark.pit
@@ -252,12 +286,8 @@ def group_frame() -> pl.DataFrame:
 def test_group_rank_matches_reference(
     group_frame: pl.DataFrame, cx: SimpleNamespace
 ) -> None:
-    engine = cx.compile_call("group_rank", cx.col("close"), cx.col("sector"))
-    sector = [pl.col("trade_date"), pl.col("sector")]
-    reference = pl.col("close").rank(method="ordinal").over(sector).cast(
-        pl.Float64
-    ) / pl.len().over(sector).cast(pl.Float64)
-    cx.assert_expr_matches_reference(group_frame, engine=engine, reference=reference)
+    (engine,) = cx.compile_call("group_rank", cx.col("close"), cx.col("sector"))
+    assert group_frame.select(engine.alias("rank"))["rank"].to_list() == [0.5, 1.0] * 4
 
 
 def test_group_zscore_matches_reference(

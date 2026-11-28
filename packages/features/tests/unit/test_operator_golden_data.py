@@ -594,7 +594,7 @@ class TestTsArgmin:
 
 
 class TestCsRank:
-    """cs_rank(x): ordinal rank / row count within each trade date."""
+    """cs_rank(x): average rank / finite count within each trade date."""
 
     def test_cs_rank_close_on_sample_frame(self) -> None:
         """The larger close ranks 1.0 and the smaller ranks 0.5 per date."""
@@ -750,8 +750,8 @@ class TestGroupRank:
     def test_group_rank_sector(self) -> None:
         """Three instruments with sector groupings:
         inst1, inst2 in sector A (x=10, 20), inst3 in sector B (x=30).
-        Sector A: ordinal rank [1,2], size=2, result [0.5, 1.0].
-        Sector B: ordinal rank [1], size=1, result [1.0].
+        Sector A: ranks [1,2], size=2, result [0.5, 1.0].
+        Sector B: rank [1], size=1, result [1.0].
         """
         df = pl.DataFrame(
             {

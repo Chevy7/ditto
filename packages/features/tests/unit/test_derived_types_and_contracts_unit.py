@@ -152,9 +152,10 @@ class TestP0OperatorSpecs:
         """Cross-section operators are registered."""
         assert name in P0_OPERATOR_SPECS
 
-    def test_cs_rank_version_records_partitioned_semantics(self) -> None:
-        """The cache identity changes with cs_rank's corrected time partitioning."""
-        assert P0_OPERATOR_SPECS["cs_rank"].version == "2.0.0"
+    def test_rank_versions_record_finite_average_ranks(self) -> None:
+        """Compiled and materialized identities reflect the rank semantics."""
+        assert P0_OPERATOR_SPECS["cs_rank"].version == "3.0.0"
+        assert P0_OPERATOR_SPECS["group_rank"].version == "2.0.0"
 
     @pytest.mark.parametrize(
         "name",

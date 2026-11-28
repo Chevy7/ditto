@@ -27,10 +27,9 @@ def compile_cross_section(
     raw_arguments: tuple[ExpressionNode, ...],
     source: str,
     time_keys: list[str],
-    eligible: pl.Expr | None = None,
 ) -> pl.Expr | None:
     if name == "cs_rank":
-        return _compile_rank(arguments[0], [pl.col(key) for key in time_keys], eligible)
+        return _compile_rank(arguments[0], [pl.col(key) for key in time_keys])
     if name == "cs_scale":
         denominator = arguments[0].abs().sum().over(time_keys)
         return pl.when(denominator == 0).then(0.0).otherwise(arguments[0] / denominator)
@@ -45,13 +44,12 @@ def compile_cross_section(
     return None
 
 
-def _compile_rank(
-    argument: pl.Expr, group_keys: list[pl.Expr], eligible: pl.Expr | None = None
-) -> pl.Expr:
-    """Rank an already evaluated argument within its current groups."""
-    group_size = (eligible.sum() if eligible is not None else pl.len()).over(group_keys)
-    return (
-        argument.rank(method="ordinal").over(group_keys).cast(pl.Float64) / group_size
+def _compile_rank(argument: pl.Expr, group_keys: list[pl.Expr]) -> pl.Expr:
+    """Normalize average ranks by the number of eligible finite inputs."""
+    finite = argument.cast(pl.Float64, strict=False).is_finite().fill_null(True)
+    values = pl.when(finite).then(argument)
+    return values.rank(method="average").over(group_keys) / values.count().over(
+        group_keys
     )
 
 
@@ -90,13 +88,12 @@ def compile_grouped_cross_section(
     name: str,
     arguments: tuple[pl.Expr, ...],
     time_keys: list[str],
-    eligible: pl.Expr | None = None,
 ) -> pl.Expr | None:
     if name not in {"group_rank", "group_zscore"}:
         return None
     groups = [*[pl.col(key) for key in time_keys], arguments[1]]
     if name == "group_rank":
-        return _compile_rank(arguments[0], groups, eligible)
+        return _compile_rank(arguments[0], groups)
     if name == "group_zscore":
         mean = arguments[0].mean().over(groups)
         std = arguments[0].std().over(groups)
