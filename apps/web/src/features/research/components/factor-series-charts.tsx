@@ -28,6 +28,11 @@ export function FactorSeriesCharts({
 	}
 
 	const gross = series.grossForwardReturns;
+	const countedQuantiles = gross?.quantiles.filter(({ sampleCounts }) => sampleCounts != null) ?? [];
+	const labeledDays = countedQuantiles.length
+		? series.dates.filter((_, index) => countedQuantiles.some(({ sampleCounts }) => (sampleCounts?.[index] ?? 0) > 0))
+				.length
+		: null;
 	const labelEnds = gross ? `${gross.labelEndDates[0]} → ${gross.labelEndDates.at(-1)}` : "未知";
 	const period = `${detail.periodStart} → ${detail.periodEnd}`;
 	const returnDefinition = `收盘到收盘 · ${detail.holdingPeriod} 个交易日 · ${detail.adj}`;
@@ -57,7 +62,8 @@ export function FactorSeriesCharts({
 					评估窗口 {period} · 信息截止 {sample?.knowledgeCutoff ?? "未知"} · 标签终点 {labelEnds}
 				</p>
 				<p>
-					{detail.nDates} 个标签已到期的评估日 · {returnDefinition}
+					{detail.nDates} 个标签已到期的评估日
+					{labeledDays != null && ` · ${labeledDays} 个有标签交易日`} · {returnDefinition}
 				</p>
 				{detail.correctsRunId && (
 					<p>
