@@ -35,6 +35,46 @@ def empty_release_registrations(monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    ("sunday_known", "monday_open", "due"),
+    [
+        (True, True, "2026-11-30"),
+        (True, False, "2026-12-01"),
+        (False, True, None),
+    ],
+)
+def test_close_margin_follows_the_next_proven_open_session(
+    tmp_path, sunday_known, monday_open, due
+):
+    sql = Mock()
+    sql.fetchall.return_value = [
+        {"trade_date": "2026-11-27", "is_open": True},
+        {"trade_date": "2026-11-28", "is_open": False},
+        {"trade_date": "2026-11-30", "is_open": monday_open},
+        {"trade_date": "2026-12-01", "is_open": True},
+    ]
+    if sunday_known:
+        sql.fetchall.return_value.append({"trade_date": "2026-11-29", "is_open": False})
+    margin = Mock()
+    margin.read.return_value = {"status": "pending_publication"}
+    receipts = ingestion.CloseReceiptContext(
+        tmp_path, Mock(), Mock(), ingestion.CalendarSessionQuery(sql), margin
+    )
+    result = receipts.margin(date(2026, 11, 27))
+    if due is None:
+        assert result == {
+            "status": "calendar_missing",
+            "trade_date": date(2026, 11, 27),
+        }
+        margin.read.assert_not_called()
+    else:
+        assert result["trade_date"] == date(2026, 11, 27)
+        release = datetime.fromisoformat(f"{due}T08:30:00+08:00")
+        deadline = datetime.fromisoformat(f"{due}T09:15:00+08:00")
+        assert result["deadline"] == deadline
+        margin.read.assert_called_once_with("2026-11-27", release, deadline, cutoff=ANY)
+
+
 @pytest.fixture
 def close_verified_archive(monkeypatch):
     """Adapt the job's proof store to the unit fixtures' archive behavior."""

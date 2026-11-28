@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -18,12 +18,12 @@ from ditto_platform.foundation import traced
 from ditto_data.storage.metadata.calendar import CalendarReader, CalendarWriter
 
 
-def previous_session_from_flags(
-    first: date, open_by_day: Mapping[str, bool | None]
+def session_from_flags(
+    first: date, open_by_day: Mapping[str, bool | None], *, step_days: Literal[-1, 1]
 ) -> tuple[date, bool]:
     """Walk the 31-day window without crossing a missing date."""
     for offset in range(31):
-        day = first - timedelta(days=offset)
+        day = first + timedelta(days=step_days * offset)
         opened = open_by_day.get(day.isoformat())
         if opened is None or opened:
             return day, bool(opened)

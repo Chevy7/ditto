@@ -3,7 +3,7 @@
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
@@ -29,6 +29,7 @@ from ditto_application.processes.ingestion.evidence_commit import (
     IngestionEvidenceCommitter,
 )
 from ditto_application.processes.ingestion.published_refresh import (
+    MARGIN_MORNING_WINDOW,
     SHANGHAI,
     MarginReadinessQuery,
     PublishedRefreshProcess,
@@ -410,11 +411,11 @@ def _ingestion_origin() -> Generator[None]:
         yield
 
 
-def read_close_margin(container: Container, scheduled: date) -> dict[str, object]:
+def read_close_margin(container: Container, trade_date: date) -> dict[str, object]:
     """Read the published-refresh projection without invoking ingestion."""
     return _close_margin(
         container.get(CalendarSessionQuery),
-        scheduled,
+        trade_date,
         lambda: MarginReadinessQuery(
             container.get(ProviderSnapshotReader),
             container.get(PartitionLifecycleReader),
@@ -425,24 +426,24 @@ def read_close_margin(container: Container, scheduled: date) -> dict[str, object
 
 def _close_margin(
     calendar: CalendarSessionQuery,
-    scheduled: date,
+    trade_date: date,
     query: Callable[[], MarginReadinessQuery],
 ) -> dict[str, object]:
-    status = calendar.calendar_status(scheduled.isoformat())
+    status = calendar.calendar_status(trade_date.isoformat())
     if status != "open":
         return {
             "status": "not_trading_day" if status == "closed" else "calendar_missing"
         }
-    target, known = calendar.previous_session_or_gap(scheduled)
+    scheduled, known = calendar.next_session_or_gap(trade_date)
     if not known:
-        return {"status": "calendar_missing", "trade_date": target}
-    deadline = datetime.combine(scheduled, time(9, 15), SHANGHAI)
+        return {"status": "calendar_missing", "trade_date": trade_date}
+    deadline = datetime.combine(scheduled, MARGIN_MORNING_WINDOW[1], SHANGHAI)
     return {
-        "trade_date": target,
+        "trade_date": trade_date,
         "deadline": deadline,
         **query().read(
-            target.isoformat(),
-            datetime.combine(scheduled, time(8, 30), SHANGHAI),
+            trade_date.isoformat(),
+            datetime.combine(scheduled, MARGIN_MORNING_WINDOW[0], SHANGHAI),
             deadline,
             cutoff=datetime.now(SHANGHAI),
         ),

@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, time
+from time import sleep
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -37,6 +38,7 @@ from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.provider_snapshot import ProviderSnapshotQuery
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
+MARGIN_MORNING_WINDOW = (time(8, 30), time(9, 15))
 
 # 票 local-020：B1 晨窗（08:30–09:15）自 2026-11-06 起与供应商实际发布
 # 时刻失配（漂移到 D+1 晚间甚至更晚，11-14 03:05 对 11-13 仍 SUCCESS 0 行
@@ -91,14 +93,14 @@ class PublishedRefreshProcess:
                 "trade_date": target_day.isoformat(),
             }
         target = target_day.isoformat()
-        release = datetime.combine(day, time(8, 30), SHANGHAI)
-        deadline = datetime.combine(day, time(9, 15), SHANGHAI)
+        release = datetime.combine(day, MARGIN_MORNING_WINDOW[0], SHANGHAI)
+        deadline = datetime.combine(day, MARGIN_MORNING_WINDOW[1], SHANGHAI)
         evening_open = datetime.combine(day, MARGIN_EVENING_WINDOW[0], SHANGHAI)
         evening_close = datetime.combine(day, MARGIN_EVENING_WINDOW[1], SHANGHAI)
         if now < release:
             raise AppProcessError("margin refresh cannot run before publication window")
         if finalize and now < deadline:
-            raise AppProcessError("final margin evidence cannot precede the deadline")
+            now = self._wait_for_margin_cutoff(scheduled_day, target, now, deadline)
         in_morning = release <= now < deadline
         in_evening = evening_open <= now < evening_close
         # phase 报告「本次观察所处档口」：窗口外（午后/深夜）的留证运行
@@ -147,6 +149,29 @@ class PublishedRefreshProcess:
                 f"margin {target}: not ready by {deadline.isoformat()}"
             )
         return report
+
+    def _wait_for_margin_cutoff(
+        self, scheduled_day: str, target: str, now: datetime, deadline: datetime
+    ) -> datetime:
+        self._evidence.record(
+            "margin",
+            {
+                "dataset": "margin_trading",
+                "source": "tushare",
+                "trade_date": target,
+                "scheduled_day": scheduled_day,
+                "recorded_at": now.isoformat(),
+                "deadline": deadline.isoformat(),
+                "phase": "morning",
+                "status": "waiting_for_cutoff",
+                "final": False,
+                "attempted": False,
+            },
+        )
+        while now < deadline:
+            sleep((deadline - now).total_seconds())
+            now = datetime.now(SHANGHAI)
+        return now
 
     def _margin_evidence(
         self, target: str, release: datetime, deadline: datetime, *, now: datetime

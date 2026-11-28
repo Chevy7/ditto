@@ -23,7 +23,7 @@ from ditto_data.models.metadata import InstrumentRegistration
 from ditto_data.runtime.instrument_id_allocator import InstrumentIdAllocator
 from ditto_data.services.metadata.calendar import (
     CalendarService,
-    previous_session_from_flags,
+    session_from_flags,
 )
 from ditto_data.services.metadata.instrument import (
     InstrumentService,
@@ -90,11 +90,23 @@ class CalendarSessionQuery:
     def previous_session_or_gap(self, before: date) -> tuple[date, bool]:
         """Resolve the prior session using at most 31 retained dates."""
         first = before - timedelta(days=1)
-        return previous_session_from_flags(
+        return session_from_flags(
             first,
             self._open_flags(
                 (first - timedelta(days=30)).isoformat(), first.isoformat()
             ),
+            step_days=-1,
+        )
+
+    def next_session_or_gap(self, after: date) -> tuple[date, bool]:
+        """Resolve the next session using at most 31 retained dates."""
+        first = after + timedelta(days=1)
+        return session_from_flags(
+            first,
+            self._open_flags(
+                first.isoformat(), (first + timedelta(days=30)).isoformat()
+            ),
+            step_days=1,
         )
 
 

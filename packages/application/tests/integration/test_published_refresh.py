@@ -9,6 +9,7 @@ import orjson
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppProcessError
+from ditto_application.processes.ingestion import published_refresh
 from ditto_application.processes.ingestion.published_refresh import (
     PublishedRefreshProcess,
 )
@@ -159,6 +160,7 @@ def test_completed_source_is_on_time_only_before_deadline(
 def test_pending_refresh_is_one_attempt_and_final_never_fetches(
     tmp_path: Path,
     time_machine: TimeMachineFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calendar = MagicMock()
     calendar.calendar_status.return_value = "open"
@@ -186,13 +188,31 @@ def test_pending_refresh_is_one_attempt_and_final_never_fetches(
     coordinator.ingest_date.assert_called_once_with(
         "margin_trading", "2026-11-06", force=True
     )
-    with pytest.raises(AppProcessError, match="cannot precede"):
-        process.margin(scheduled_day="2026-11-09", finalize=True)
-    time_machine.move_to(datetime(2026, 11, 9, 9, 15, tzinfo=SHANGHAI), tick=False)
+    time_machine.move_to("2026-11-09T09:14:59+08:00", tick=False)
+
+    def wait_for_deadline(seconds: float) -> None:
+        assert seconds == 1.0
+        receipts = [
+            orjson.loads(path.read_bytes())
+            for path in (tmp_path / "margin").glob("*.json")
+        ]
+        (early,) = [item for item in receipts if item["status"] == "waiting_for_cutoff"]
+        assert early["recorded_at"] == "2026-11-09T09:14:59+08:00"
+        assert early["trade_date"] == "2026-11-06"
+        assert early["final"] is False
+        time_machine.move_to("2026-11-09T09:15:00+08:00", tick=False)
+
+    monkeypatch.setattr(published_refresh, "sleep", wait_for_deadline)
     with pytest.raises(AppProcessError, match="not ready by"):
         process.margin(scheduled_day="2026-11-09", finalize=True)
     assert coordinator.ingest_date.call_count == 1
-    assert len(list((tmp_path / "margin").glob("*.json"))) == 2
+    receipts = [
+        orjson.loads(path.read_bytes()) for path in (tmp_path / "margin").glob("*.json")
+    ]
+    assert len(receipts) == 3
+    (final,) = [item for item in receipts if item["final"]]
+    assert final["recorded_at"] == "2026-11-09T09:15:00+08:00"
+    assert final["status"] == "pending_or_late"
     calendar.calendar_status.return_value = "closed"
     assert (
         process.margin(scheduled_day="2026-11-09", finalize=False)["status"]
