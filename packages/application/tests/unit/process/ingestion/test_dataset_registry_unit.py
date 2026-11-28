@@ -473,7 +473,7 @@ class TestIndexWeightUniverse:
 
 
 class TestNightlyOnDuplicatePolicy:
-    """#661:窗口旧日值供应商例行修订的写入策略选择."""
+    """#661 窗口修订 KEEP_LAST 与 local-101 kd 键修订链 KEEP_FIRST 的写入策略选择."""
 
     def test_force_always_keep_last(self) -> None:
         """force 通道不受数据集例外影响(与 B2 现场处置同语义)."""
@@ -547,3 +547,45 @@ class TestNightlyOnDuplicatePolicy:
             assert "knowledge_date" not in spec.primary_key, dataset_id
             assert spec.revision_policy != "append_only", dataset_id
             assert spec.knowledge_date_field is None, dataset_id
+
+    def test_kd_keyed_window_dataset_keeps_first_observation(self) -> None:
+        """同日两代取数共享 kd:夜链写入保当日首见快照,不回写已记录证据."""
+        from ditto_application.processes.ingestion.dataset_registry import (
+            nightly_on_duplicate,
+        )
+        from ditto_platform.foundation import OnDuplicate
+
+        assert (
+            nightly_on_duplicate("global_index_daily", force=False)
+            is OnDuplicate.KEEP_FIRST
+        )
+        assert (
+            nightly_on_duplicate("global_index_daily", force=True)
+            is OnDuplicate.KEEP_LAST
+        )
+
+    def test_keep_first_members_carry_knowledge_date_key(self) -> None:
+        """KEEP_FIRST 集的安全前提:成员主键必须含 kd(修订链,一键一日一版本)."""
+        from ditto_application.processes.ingestion.dataset_registry import (
+            NIGHTLY_KEEP_FIRST_DATASETS,
+        )
+        from ditto_data.catalog.dataset_spec import resolve_dataset_spec
+
+        assert NIGHTLY_KEEP_FIRST_DATASETS
+        for dataset_id in sorted(NIGHTLY_KEEP_FIRST_DATASETS):
+            spec = resolve_dataset_spec(dataset_id)
+            assert "knowledge_date" in spec.primary_key, dataset_id
+            assert spec.revision_policy == "append_only", dataset_id
+
+    def test_keep_first_members_declare_window_request_bounds(self) -> None:
+        """KEEP_FIRST 集成员必须声明回看窗口(修订暴露面=窗口覆盖旧日)."""
+        from ditto_application.processes.ingestion.dataset_registry import (
+            NIGHTLY_KEEP_FIRST_DATASETS,
+        )
+
+        registry = default_dataset_registry()
+        for dataset_id in sorted(NIGHTLY_KEEP_FIRST_DATASETS):
+            registration = registry.require(Dataset(dataset_id))
+            assert registration.request_bounds is not None, dataset_id
+            start, end = registration.request_bounds("2026-11-26")
+            assert start < end, dataset_id

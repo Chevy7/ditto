@@ -678,6 +678,22 @@ class TestToWriteResult:
         assert result.blocked is False
         assert result.rows_written == 3
 
+    def test_to_write_result_payload_anchored_for_dedup_strategies(self):
+        """VERIFY/KEEP_FIRST 的台账与证据绑定锚定已接受载荷,而非合并增量.
+
+        KEEP_FIRST 全重叠日返回 added=0——rows 若记增量会让证据的
+        canonical_row_count 随历史漂移（local-101 正确性轴 W1）。
+        """
+        from ditto_application.processes.ingestion.data_writer import _to_write_result
+        from ditto_platform.foundation import OnDuplicate
+
+        df = pl.DataFrame({"a": [1, 2, 3]})
+        for strategy in (OnDuplicate.VERIFY_IDENTICAL, OnDuplicate.KEEP_FIRST):
+            result = _to_write_result(
+                "global_index_daily", 2024, df, rows_written=0, on_duplicate=strategy
+            )
+            assert result.rows_written == 3, strategy
+
 
 def test_fuyao_unsorted_bars_preserve_early_identity(
     mock_metadata_service,

@@ -382,6 +382,12 @@ def fx_commodity_request_bounds(trade_date: str) -> tuple[str, str]:
 # permanent 不入夜修重试。KEEP_LAST 与 force 通道（B2 现场处置）同语义。
 # etf_nav 有 kd 列且窗口翻页损坏未根治（#661 票），保持 fail-closed 不入集。
 NIGHTLY_KEEP_LAST_DATASETS: frozenset[str] = frozenset({"fx_daily", "commodity_daily"})
+# 票 local-101：kd 键修订链数据集的夜链写入策略。同一交易日会有两代取数共享
+# 同一 knowledge_date（02:00 修补重试与 21:55 夜链），晚间一代对回看窗内旧日
+# 的值漂移让 VERIFY_IDENTICAL 确定性失败，且该冲突归类 UNKNOWN_ERROR 不入
+# 夜修（2026-11-26 实况，卡死一整天）。KEEP_FIRST 保当日首见快照——已记录
+# 证据不回写，次日 kd+1 自然追加新版本；force 通道仍是 KEEP_LAST（纠错语义）。
+NIGHTLY_KEEP_FIRST_DATASETS: frozenset[str] = frozenset({"global_index_daily"})
 _VERIFIED_DISCLOSURES = frozenset(
     {
         "balance_sheet",
@@ -403,6 +409,8 @@ def nightly_on_duplicate(dataset: str, *, force: bool) -> OnDuplicate:
         return OnDuplicate.VERIFY_IDENTICAL
     if force or dataset in NIGHTLY_KEEP_LAST_DATASETS:
         return OnDuplicate.KEEP_LAST
+    if dataset in NIGHTLY_KEEP_FIRST_DATASETS:
+        return OnDuplicate.KEEP_FIRST
     return OnDuplicate.VERIFY_IDENTICAL
 
 
