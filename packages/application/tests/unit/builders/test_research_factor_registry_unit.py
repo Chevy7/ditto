@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import polars as pl
 import pytest
@@ -30,7 +30,9 @@ def test_default_registry_copies_all_specs_into_immutable_registrations() -> Non
     for factor_id, source_spec in ALL_FACTOR_SPECS.items():
         registration = registry.registrations[factor_id]
         assert registration.factor_id == factor_id
-        assert registration.version == (3 if factor_id == "value_pe" else 1)
+        assert registration.version == {"value_pe": 3, "momentum_1m": 2}.get(
+            factor_id, 1
+        )
         assert registration.spec == source_spec
         assert registration.spec is not source_spec
         assert len(registration.spec_hash) == 64
@@ -48,6 +50,7 @@ def _custom_registration(
     dependencies: tuple[str, ...] = ("market.close",),
     computation_type: str = "expression",
     calendar_context: FactorContext | None = None,
+    price_adjustment: Literal["none", "qfq", "hfq"] = "none",
 ) -> object:
     from ditto_application.builders.research_factor_registry import (
         ResearchFactorRegistration,
@@ -62,6 +65,7 @@ def _custom_registration(
             dependencies=dependencies,
             computation_type=cast(Any, computation_type),
             calendar_context=calendar_context,
+            price_adjustment=price_adjustment,
         ),
     )
 
@@ -83,6 +87,7 @@ def _custom_registration(
             id="calendar",
         ),
         pytest.param(_custom_registration(version=2), id="version"),
+        pytest.param(_custom_registration(price_adjustment="hfq"), id="price mode"),
     ],
 )
 def test_registry_manifest_covers_every_execution_bearing_factor_field(

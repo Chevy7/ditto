@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 643e301976d03500f814819ccb56f8be3f949a513c6258a4fe575670884711d8
+ * Schema SHA-256: 29d90091f0c496f62a12c808d7681eda6088dac84e0f9c00675b45678c77c03b
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -12766,6 +12766,31 @@ export interface components {
             updated_at: string;
         };
         /**
+         * FactorDailyCoverageResponse
+         * @description Observed and eligible security-session counts for a decision day.
+         */
+        FactorDailyCoverageResponse: {
+            /** Candidate Count */
+            candidate_count: number;
+            /** Eligible Count */
+            eligible_count: number;
+            /** Immature Label Count */
+            immature_label_count: number;
+            /** Labeled Count */
+            labeled_count: number;
+            /** Nontradable Label Count */
+            nontradable_label_count: number;
+            /**
+             * Trade Date
+             * Format: date
+             */
+            trade_date: string;
+            /** Unpriced Label Count */
+            unpriced_label_count: number;
+            /** Valid Value Count */
+            valid_value_count: number;
+        };
+        /**
          * FactorDescriptorResponse
          * @description API view of one governed core-factor descriptor.
          */
@@ -12853,6 +12878,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Daily Coverage */
+            daily_coverage?: components["schemas"]["FactorDailyCoverageResponse"][] | null;
             /** Dataset Id */
             dataset_id: string;
             /** Factor Id */
@@ -12861,7 +12888,7 @@ export interface components {
             factor_version: number;
             /** Holding Period */
             holding_period: number;
-            /** @description 可计算 Rank IC 汇总。无有效交易日时为空。 */
+            /** @description 可计算 Rank IC 汇总。有效日或时序变异不足时为空。 */
             ic_statistics?: components["schemas"]["ICSummaryResponse"] | null;
             /** @description 旧版兼容统计。可计算性和展示数值使用 ic_statistics。 */
             ic_summary: components["schemas"]["ICSummaryResponse"];

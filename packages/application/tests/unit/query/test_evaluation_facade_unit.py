@@ -175,17 +175,21 @@ def test_actual_cost_option_changes_metrics_without_forging_input(evaluation_run
     assert costly.net_return_after_cost <= plain.net_return_after_cost
 
 
+@pytest.mark.pit
 def test_saved_evaluation_and_idempotent_replay_recheck_input(
     evaluation_runtime, sqlite_client, monkeypatch
 ):
-    from datetime import UTC, datetime
+    from datetime import UTC, datetime, timedelta
 
     from ditto_application.mutation_idempotency import MutationIdempotency
     from ditto_application.processes.research.create_factor_evaluation_run import (
         CreateFactorEvaluationRun,
         CreateFactorEvaluationRunRequest,
     )
-    from ditto_application.queries.evidence_contracts import FactorEvidenceQuery
+    from ditto_application.queries.evidence_contracts import (
+        EvidenceTemporalContext,
+        FactorEvidenceQuery,
+    )
     from ditto_application.queries.factor_evaluation_runs import (
         FactorEvaluationRunQueryService,
     )
@@ -196,11 +200,13 @@ def test_saved_evaluation_and_idempotent_replay_recheck_input(
     facade, canonical, version, _ = evaluation_runtime
     store = SQLiteFactorEvaluationRunStore(sqlite_client)
     store.init_schema()
+    at = datetime(2027, 1, 1, tzinfo=UTC)
+    written = at
     process = CreateFactorEvaluationRun(
         facade=facade,
         canonical=canonical,
         store=store,
-        clock=lambda: datetime(2027, 1, 1, tzinfo=UTC),
+        clock=lambda: written,
     )
     request = CreateFactorEvaluationRunRequest(
         factor_id="factor.test",
@@ -220,6 +226,8 @@ def test_saved_evaluation_and_idempotent_replay_recheck_input(
     )
     record = process.create(request)
     query = FactorEvaluationRunQueryService(store, canonical)
+    assert record.ic_summary is None
+    assert query.get("factor.test", record.run_id).ic_summary.valid_days
     assert (
         query.get("factor.test", record.run_id).summary.input_identity
         == record.input_identity
@@ -232,14 +240,20 @@ def test_saved_evaluation_and_idempotent_replay_recheck_input(
         "equities",
         *record.provenance.evaluation_period,
     )
-    assert query.get_matching_diagnostic(evidence) == record
+    context = EvidenceTemporalContext(at, at, at, version)
+    assert query.get_matching_diagnostic(evidence, context) == record
     with pytest.raises(AppQueryError, match="factor_report_not_saved"):
-        query.get_matching_diagnostic(replace(evidence, start="2026-01-06"))
+        query.get_matching_diagnostic(replace(evidence, start="2026-01-06"), context)
+    written = at + timedelta(microseconds=1)
+    later = replace(context, knowledge_cutoff=written)
+    process.create(replace(request, n_quantiles=3, idempotency=None))
+    assert query.get_matching_diagnostic(evidence, context) == record
+    with pytest.raises(AppQueryError, match="factor_report_ambiguous"):
+        query.get_matching_diagnostic(evidence, later)
     other = replace(request, universe="other", idempotency=None)
     process.create(other)
-    process.create(replace(other, n_quantiles=3))
-    with pytest.raises(AppQueryError, match="factor_report_ambiguous"):
-        query.get_matching_diagnostic(replace(evidence, universe="other"))
+    with pytest.raises(AppQueryError, match="factor_report_future"):
+        query.get_matching_diagnostic(replace(evidence, universe="other"), context)
     bind = canonical.bind
 
     def withdraw_after_binding(version_id, **kwargs):
@@ -259,7 +273,7 @@ def test_saved_evaluation_and_idempotent_replay_recheck_input(
         query.get("factor.test", record.run_id)
     assert query.list_recent("factor.test") == listed
     with pytest.raises(AppQueryError, match="revoked"):
-        query.get_matching_diagnostic(evidence)
+        query.get_matching_diagnostic(evidence, context)
     with pytest.raises(AppQueryError, match="revoked"):
         process.create(request)
     assert store.get(record.run_id) == record

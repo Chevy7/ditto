@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime
+from math import isfinite
+from statistics import fmean, stdev
 
 from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_features.evaluation.input_identity import FactorEvaluationInput
@@ -15,7 +18,10 @@ from ditto_features.storage.sqlite.evaluation_run_store import (
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.evaluation import validate_evaluation_input
-from ditto_application.queries.evidence_contracts import FactorEvidenceQuery
+from ditto_application.queries.evidence_contracts import (
+    EvidenceTemporalContext,
+    FactorEvidenceQuery,
+)
 
 __all__ = [
     "FactorEvaluationRunDetailView",
@@ -153,18 +159,36 @@ def to_factor_evaluation_run_detail(
 ) -> FactorEvaluationRunDetailView:
     """Project one saved run with its summary and complete saved series."""
     summary = to_factor_evaluation_run_summary(record)
+    observed_ic = tuple(
+        value for value in record.ic if value is not None and isfinite(value)
+    )
+    valid_days = len(observed_ic)
     statistics = record.ic_summary
+    if statistics is None:
+        stats_view = IcSummaryView(
+            mean=fmean(observed_ic) if valid_days else None,
+            std=stdev(observed_ic) if valid_days > 1 else None,
+            icir=None,
+            t_stat=None,
+            p_value=None,
+            win_rate=sum(value > 0 for value in observed_ic) / valid_days
+            if valid_days
+            else None,
+            valid_days=valid_days,
+        )
+    else:
+        stats_view = IcSummaryView(
+            mean=statistics.mean,
+            std=statistics.std,
+            icir=statistics.icir,
+            t_stat=statistics.t_stat,
+            p_value=statistics.p_value,
+            win_rate=statistics.win_rate,
+            valid_days=valid_days,
+        )
     return FactorEvaluationRunDetailView(
         summary=summary,
-        ic_summary=IcSummaryView(
-            mean=statistics.mean if statistics is not None else None,
-            std=statistics.std if statistics is not None else None,
-            icir=statistics.icir if statistics is not None else None,
-            t_stat=statistics.t_stat if statistics is not None else None,
-            p_value=statistics.p_value if statistics is not None else None,
-            win_rate=statistics.win_rate if statistics is not None else None,
-            valid_days=sum(value is not None for value in record.ic),
-        ),
+        ic_summary=stats_view,
         series=FactorEvaluationRunSeriesView(
             factor_id=summary.factor_id,
             input_identity=record.input_identity,
@@ -222,10 +246,10 @@ class FactorEvaluationRunQueryService:
         return to_factor_evaluation_run_detail(record)
 
     def get_matching_diagnostic(
-        self, query: FactorEvidenceQuery
+        self, query: FactorEvidenceQuery, context: EvidenceTemporalContext
     ) -> FactorEvaluationRunRecord:
-        """Resolve one saved diagnostic from its declared scope, without a fallback."""
-        records = self._store.find_diagnostics(
+        """Resolve one diagnostic from the eligible reports at the caller's cutoff."""
+        records = self._store.iter_diagnostics(
             factor_id=query.factor_id,
             factor_version=query.factor_version,
             dataset_id=query.dataset_id,
@@ -233,19 +257,40 @@ class FactorEvaluationRunQueryService:
             data_version_id=query.catalog_snapshot_id,
             period=(query.start, query.end),
         )
-        if len(records) != 1:
+        visible: FactorEvaluationRunRecord | None = None
+        future = False
+        with closing(records):
+            for record in records:
+                if record.sample is None:
+                    continue
+                if (
+                    record.sample.knowledge_cutoff > context.publication_cutoff
+                    or record.created_at > context.knowledge_cutoff
+                ):
+                    future = True
+                    continue
+                if visible is not None:
+                    raise AppQueryError(
+                        "saved factor evidence unavailable: factor_report_ambiguous",
+                        details={
+                            "code": "EVIDENCE_IDENTITY_REQUIRED",
+                            "reason": "factor_report_ambiguous",
+                            "factor_id": query.factor_id,
+                        },
+                    )
+                visible = record
+        if visible is None:
             code, reason = (
-                ("EVIDENCE_IDENTITY_REQUIRED", "factor_report_ambiguous")
-                if records
+                ("EVIDENCE_TEMPORAL_INVALID", "factor_report_future")
+                if future
                 else ("EVIDENCE_NOT_FOUND", "factor_report_not_saved")
             )
             raise AppQueryError(
                 f"saved factor evidence unavailable: {reason}",
                 details={"code": code, "reason": reason, "factor_id": query.factor_id},
             )
-        record = records[0]
-        validate_evaluation_input(self._canonical, record.input_identity)
-        return record
+        validate_evaluation_input(self._canonical, visible.input_identity)
+        return visible
 
     def list_recent(
         self,

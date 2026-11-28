@@ -31,6 +31,7 @@ def _published(
     adjustment_column: str = "adj_factor",
     suspension_at: date | None = None,
     delisted: bool = False,
+    native_status_only: bool = False,
 ):
     canonical = CanonicalDataService(tmp_path / "canonical")
     days = [date(2026, 1, d) for d in (2, 5, 6, 7, 8, 9, 12)]
@@ -110,13 +111,16 @@ def _published(
             ),
             **(
                 {
-                    "stock_execution": pl.DataFrame(
+                    (
+                        "stock_status" if native_status_only else "stock_execution"
+                    ): pl.DataFrame(
                         {
                             "instrument_id": [2],
                             "trade_date": [days[2]],
                             "knowledge_date": [suspension_at],
                             "is_suspended": [True],
-                            "suspend_timing": ["09:30-15:00"],
+                            "suspend_timing": ["09:30-09:30"],
+                            "is_valuation_only": [True],
                         }
                     )
                 }
@@ -130,6 +134,16 @@ def _published(
             {"instrument_id": 2, "delist_date": days[2].isoformat()},
         ]
         if delisted
+        else None,
+        sources=[
+            {
+                "dataset": "stock_status",
+                "verified": True,
+                "snapshot_id": "test-source",
+                "observed_at": f"{suspension_at}T13:00:00Z",
+            }
+        ]
+        if native_status_only
         else None,
         membership=(
             [
@@ -256,21 +270,28 @@ def test_saved_labels_adjust_the_split_and_retain_the_unpriced_candidate(
 
 @pytest.mark.pit
 @pytest.mark.parametrize(
-    ("suspension_at", "delisted", "expected"),
+    ("suspension_at", "delisted", "native_status_only", "expected"),
     [
-        (date(2026, 1, 6), False, "exit_suspended"),
-        (date(2026, 1, 9), False, "exit_unpriced"),
-        (None, True, "exit_delisted"),
+        (date(2026, 1, 6), False, False, "exit_suspended"),
+        (date(2026, 1, 9), False, False, "exit_unpriced"),
+        (date(2026, 1, 6), False, True, "exit_suspended"),
+        (date(2026, 1, 9), False, True, "exit_unpriced"),
+        (None, True, False, "exit_delisted"),
     ],
 )
 def test_label_exclusion_uses_visible_endpoint_evidence(
-    tmp_path: Path, suspension_at: date | None, delisted: bool, expected: str
+    tmp_path: Path,
+    suspension_at: date | None,
+    delisted: bool,
+    native_status_only: bool,
+    expected: str,
 ):
     canonical, bound = _published(
         tmp_path,
         split_and_missing_exit=True,
         suspension_at=suspension_at,
         delisted=delisted,
+        native_status_only=native_status_only,
         cutoff=datetime(2026, 1, 8, tzinfo=UTC),
     )
     service = ForwardReturnService(

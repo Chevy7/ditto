@@ -320,7 +320,7 @@ def test_research_runtime_exposes_exact_used_factor_and_registry_bindings() -> N
 
     assert runtime.factor_registry_manifest == registry.manifest
     assert runtime.factor_registry_manifest_hash == registry.manifest_hash
-    assert runtime.factor_versions == (("momentum_1m", 1), ("reversal_1w", 1))
+    assert runtime.factor_versions == (("momentum_1m", 2), ("reversal_1w", 1))
     assert tuple(item.factor_id for item in runtime.used_factor_bindings) == factor_ids
     assert runtime.compiled_expressions is not None
     for binding, compiled in zip(
@@ -1029,7 +1029,8 @@ def test_every_default_seed_builds_with_exact_registered_factor_bindings(
         == spec.signal_expressions
     )
     expected_versions = tuple(
-        3 if factor_id == "value_pe" else 1 for factor_id in spec.signal_expressions
+        {"value_pe": 3, "momentum_1m": 2}.get(factor_id, 1)
+        for factor_id in spec.signal_expressions
     )
     assert (
         tuple(item.version for item in runtime.used_factor_bindings)

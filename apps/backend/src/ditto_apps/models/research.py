@@ -560,6 +560,21 @@ class FactorEvaluationSampleResponse(BaseModel):
     unpriced_label_count: int | None = None
 
 
+class FactorDailyCoverageResponse(BaseModel):
+    """Observed and eligible security-session counts for a decision day."""
+
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    trade_date: date
+    eligible_count: int
+    candidate_count: int
+    valid_value_count: int
+    labeled_count: int
+    immature_label_count: int
+    unpriced_label_count: int
+    nontradable_label_count: int
+
+
 class QuantileForwardReturnsResponse(BaseModel):
     """Equal-weight gross close-to-close returns as fractions."""
 
@@ -762,8 +777,9 @@ class FactorEvaluationRunDetailResponse(BaseModel):
         description="旧版兼容统计。可计算性和展示数值使用 ic_statistics。"
     )
     ic_statistics: ICSummaryResponse | None = Field(
-        default=None, description="可计算 Rank IC 汇总。无有效交易日时为空。"
+        default=None, description="可计算 Rank IC 汇总。有效日或时序变异不足时为空。"
     )
+    daily_coverage: list[FactorDailyCoverageResponse] | None = None
     series: FactorEvaluationSeriesResponse
 
 

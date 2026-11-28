@@ -339,6 +339,7 @@ def test_http_evaluation_run_create_readback_and_idempotent_replay(
     assert positive_ic
     assert all(value > 0 for value in positive_ic)
     assert payload["ic_summary"]["win_rate"] == pytest.approx(1.0)
+    assert payload["ic_statistics"] is None
     assert [column["quantile"] for column in payload["series"]["quantile_nav"]] == [
         1,
         2,
@@ -577,6 +578,18 @@ def test_http_reports_missing_member_row_at_the_saved_decision(web: TestClient) 
     detail = reopened.json()["data"]
     assert detail["sample"] == saved["sample"]
     assert detail["series"]["dates"] == [decision]
+    assert detail["daily_coverage"] == [
+        {
+            "trade_date": decision,
+            "eligible_count": 6,
+            "candidate_count": 5,
+            "valid_value_count": 5,
+            "labeled_count": 5,
+            "immature_label_count": 0,
+            "unpriced_label_count": 0,
+            "nontradable_label_count": 0,
+        }
+    ]
     assert (
         sum(
             group["sample_counts"][0]

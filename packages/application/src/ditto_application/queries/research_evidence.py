@@ -248,7 +248,7 @@ class ResearchEvidenceQueryFacade:
             raise _error("EVIDENCE_IDENTITY_REQUIRED", "factor_version_invalid")
         if catalog_snapshot_id != context.source_snapshot_id:
             raise _error("EVIDENCE_SNAPSHOT_MISMATCH", "factor_snapshot_mismatch")
-        record = self._factor_evaluation.get_matching_diagnostic(query)
+        record = self._factor_evaluation.get_matching_diagnostic(query, context)
         provenance = record.provenance
         if (
             provenance.factor_id != factor_id

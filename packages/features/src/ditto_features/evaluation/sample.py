@@ -6,6 +6,35 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 
+class FactorDailyCoverage(BaseModel):
+    """Decision-day denominator, retained values and label outcomes."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    trade_date: date
+    eligible_count: int = Field(ge=0)
+    candidate_count: int = Field(ge=0)
+    valid_value_count: int = Field(ge=0)
+    labeled_count: int = Field(ge=0)
+    immature_label_count: int = Field(ge=0)
+    unpriced_label_count: int = Field(ge=0)
+    nontradable_label_count: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_counts(self) -> "FactorDailyCoverage":
+        """Reconcile label outcomes and member counts on one decision date."""
+        if (
+            not self.valid_value_count <= self.candidate_count <= self.eligible_count
+            or self.valid_value_count
+            != self.labeled_count
+            + self.immature_label_count
+            + self.unpriced_label_count
+            or self.nontradable_label_count > self.unpriced_label_count
+        ):
+            raise ValueError("inconsistent daily factor coverage")
+        return self
+
+
 class FactorEvaluationSample(BaseModel):
     """Sample and label source verified against an immutable publication."""
 
@@ -28,6 +57,7 @@ class FactorEvaluationSample(BaseModel):
     missing_row_count: int | None = Field(default=None, ge=0)
     immature_label_count: int | None = Field(default=None, ge=0)
     unpriced_label_count: int | None = Field(default=None, ge=0)
+    daily_coverage: tuple[FactorDailyCoverage, ...] | None = None
 
     @model_validator(mode="after")
     def validate_counts(self) -> "FactorEvaluationSample":
@@ -57,6 +87,25 @@ class FactorEvaluationSample(BaseModel):
                 - (self.unpriced_label_count or 0)
             ):
                 raise ValueError("inconsistent decision membership coverage")
+        if self.daily_coverage is not None:
+            if len({row.trade_date for row in self.daily_coverage}) != len(
+                self.daily_coverage
+            ):
+                raise ValueError("duplicate factor coverage date")
+            for field in (
+                "eligible_count",
+                "candidate_count",
+                "valid_value_count",
+                "labeled_count",
+                "immature_label_count",
+                "unpriced_label_count",
+            ):
+                if sum(getattr(row, field) for row in self.daily_coverage) != getattr(
+                    self, field
+                ):
+                    raise ValueError(
+                        f"daily and total factor coverage differ for {field}"
+                    )
         return self
 
 

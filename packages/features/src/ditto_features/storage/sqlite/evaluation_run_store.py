@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime
 from typing import NamedTuple
 
@@ -76,17 +76,18 @@ _MATCH_DIAGNOSTICS = """
 SELECT run_id, payload_hash, payload_json
 FROM factor_evaluation_run
 WHERE factor_id = ?
-  AND json_extract(payload_json, '$.provenance.factor_version') = ?
-  AND json_extract(payload_json, '$.provenance.dataset_id') = ?
-  AND json_extract(payload_json, '$.provenance.universe') = ?
-  AND json_extract(payload_json, '$.provenance.catalog_snapshot_id') = ?5
-  AND json_extract(payload_json, '$.input_identity.data_version_id') = ?5
-  AND (?6 IS NULL
-       OR json_extract(payload_json, '$.provenance.evaluation_period[0]') = ?6)
-  AND (?7 IS NULL
-       OR json_extract(payload_json, '$.provenance.evaluation_period[1]') = ?7)
-  AND json_extract(payload_json, '$.sample.unpriced_label_count') IS NOT NULL
-LIMIT 2
+  AND CASE WHEN json_valid(payload_json) THEN (
+    json_extract(payload_json, '$.provenance.factor_version') = ?
+    AND json_extract(payload_json, '$.provenance.dataset_id') = ?
+    AND json_extract(payload_json, '$.provenance.universe') = ?
+    AND json_extract(payload_json, '$.provenance.catalog_snapshot_id') = ?5
+    AND json_extract(payload_json, '$.input_identity.data_version_id') = ?5
+    AND (?6 IS NULL
+         OR json_extract(payload_json, '$.provenance.evaluation_period[0]') = ?6)
+    AND (?7 IS NULL
+         OR json_extract(payload_json, '$.provenance.evaluation_period[1]') = ?7)
+    AND json_extract(payload_json, '$.sample.unpriced_label_count') IS NOT NULL
+  ) ELSE 1 END
 """
 
 _GET_FENCE = """
@@ -272,7 +273,7 @@ class SQLiteFactorEvaluationRunStore:
             for row in rows
         )
 
-    def find_diagnostics(
+    def iter_diagnostics(
         self,
         *,
         factor_id: str,
@@ -281,20 +282,27 @@ class SQLiteFactorEvaluationRunStore:
         universe: str,
         data_version_id: str,
         period: tuple[str | None, str | None],
-    ) -> tuple[FactorEvaluationRunRecord, ...]:
-        """Read up to two exact saved diagnostics to detect an ambiguous scope."""
-        rows = self._sqlite_client.fetchall(
-            _MATCH_DIAGNOSTICS,
-            (factor_id, factor_version, dataset_id, universe, data_version_id, *period),
-        )
-        return tuple(
-            _decode(
-                str(row["payload_json"]),
-                payload_hash=str(row["payload_hash"]),
-                expected_run_id=str(row["run_id"]),
+    ) -> Generator[FactorEvaluationRunRecord]:
+        """Stream matching stored diagnostics through the existing integrity check."""
+        with closing(
+            self._sqlite_client.execute(
+                _MATCH_DIAGNOSTICS,
+                (
+                    factor_id,
+                    factor_version,
+                    dataset_id,
+                    universe,
+                    data_version_id,
+                    *period,
+                ),
             )
-            for row in rows
-        )
+        ) as rows:
+            for row in rows:
+                yield _decode(
+                    str(row["payload_json"]),
+                    payload_hash=str(row["payload_hash"]),
+                    expected_run_id=str(row["run_id"]),
+                )
 
     def find_fence(
         self,

@@ -134,6 +134,16 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 	const gross = series.grossForwardReturns;
 	if (!gross || !sample) return "";
 	const countedGroups = gross.quantiles.filter(({ sampleCounts }) => sampleCounts != null);
+	const coverageColumns = [
+		"daily_eligible_count",
+		"daily_candidate_count",
+		"daily_valid_value_count",
+		"daily_labeled_count",
+		"daily_immature_label_count",
+		"daily_nontradable_label_count",
+		"daily_unpriced_label_count",
+		"rank_ic_unavailable_reason",
+	];
 	const header = [
 		"trade_date",
 		"label_end_date",
@@ -172,6 +182,7 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 		"source_observation",
 		"excluded_instrument_id",
 		"label_exclusion_reason",
+		...coverageColumns,
 	];
 	const rows = series.dates.map((date, i) =>
 		[
@@ -212,6 +223,7 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 			"",
 			"",
 			"",
+			...coverageColumns.map(() => ""),
 		]
 			.map((cell) => csvCell(String(cell ?? "")))
 			.join(","),
@@ -240,5 +252,32 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 				return header.map((column) => csvCell(fields[column] ?? "")).join(",");
 			}),
 		) ?? [];
-	return [header.join(","), ...rows, ...sourceRows, ...excludedRows].join("\r\n");
+	const positionByDate = new Map(series.dates.map((day, index) => [day, index]));
+	const coverageRows =
+		detail.dailyCoverage?.map((day) => {
+			const seriesIndex = positionByDate.get(day.tradeDate);
+			let reason = "";
+			if (seriesIndex == null) {
+				reason = day.immatureLabelCount > 0 ? "label_immature" : "no_decision_cross_section";
+			} else if (series.ic[seriesIndex] == null) {
+				reason = day.labeledCount < 3 ? "insufficient_labeled_samples" : "rank_variance_unavailable";
+			}
+			const fields: Record<string, string> = {
+				trade_date: day.tradeDate,
+				label_end_date: seriesIndex == null ? "" : (gross.labelEndDates[seriesIndex] ?? ""),
+				run_id: detail.runId,
+				sample_hash: sample.sampleHash,
+				record_type: "daily_coverage",
+				daily_eligible_count: String(day.eligibleCount),
+				daily_candidate_count: String(day.candidateCount),
+				daily_valid_value_count: String(day.validValueCount),
+				daily_labeled_count: String(day.labeledCount),
+				daily_immature_label_count: String(day.immatureLabelCount),
+				daily_nontradable_label_count: String(day.nontradableLabelCount),
+				daily_unpriced_label_count: String(day.unpricedLabelCount),
+				rank_ic_unavailable_reason: reason,
+			};
+			return header.map((column) => csvCell(fields[column] ?? "")).join(",");
+		}) ?? [];
+	return [header.join(","), ...rows, ...coverageRows, ...sourceRows, ...excludedRows].join("\r\n");
 }

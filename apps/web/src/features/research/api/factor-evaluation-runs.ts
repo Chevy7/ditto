@@ -57,6 +57,16 @@ export type FactorEvaluationSeries = {
 };
 
 export type FactorEvaluationRunDetail = FactorEvaluationRunSummary & {
+	readonly dailyCoverage?: ReadonlyArray<{
+		readonly tradeDate: string;
+		readonly eligibleCount: number;
+		readonly candidateCount: number;
+		readonly validValueCount: number;
+		readonly labeledCount: number;
+		readonly immatureLabelCount: number;
+		readonly unpricedLabelCount: number;
+		readonly nontradableLabelCount: number;
+	}> | null;
 	readonly icSummary: {
 		readonly mean: number | null;
 		readonly std: number | null;
@@ -264,15 +274,27 @@ export function toFactorEvaluationRunDetail(value: RunDetailDTO): FactorEvaluati
 		throw new Error("评价序列标签证据无效");
 	}
 	const statistics = value.ic_statistics === undefined ? value.ic_summary : value.ic_statistics;
+	const descriptive = statistics ?? ((value.ic_summary.valid_days ?? 0) > 0 ? value.ic_summary : null);
 	return {
 		...summary,
+		dailyCoverage:
+			value.daily_coverage?.map((day) => ({
+				tradeDate: day.trade_date,
+				eligibleCount: day.eligible_count,
+				candidateCount: day.candidate_count,
+				validValueCount: day.valid_value_count,
+				labeledCount: day.labeled_count,
+				immatureLabelCount: day.immature_label_count,
+				unpricedLabelCount: day.unpriced_label_count,
+				nontradableLabelCount: day.nontradable_label_count,
+			})) ?? null,
 		icSummary: {
-			mean: statistics?.mean ?? null,
-			std: statistics?.std ?? null,
+			mean: descriptive?.mean ?? null,
+			std: descriptive?.std ?? null,
 			icir: statistics?.icir ?? null,
 			tStat: statistics?.t_stat ?? null,
 			pValue: statistics?.p_value ?? null,
-			winRate: statistics?.win_rate ?? null,
+			winRate: descriptive?.win_rate ?? null,
 			validDays: value.ic_summary.valid_days ?? null,
 		},
 		series: {

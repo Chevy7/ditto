@@ -20400,6 +20400,56 @@
         "title": "ExperimentSummaryResponse",
         "type": "object"
       },
+      "FactorDailyCoverageResponse": {
+        "description": "Observed and eligible security-session counts for a decision day.",
+        "properties": {
+          "candidate_count": {
+            "title": "Candidate Count",
+            "type": "integer"
+          },
+          "eligible_count": {
+            "title": "Eligible Count",
+            "type": "integer"
+          },
+          "immature_label_count": {
+            "title": "Immature Label Count",
+            "type": "integer"
+          },
+          "labeled_count": {
+            "title": "Labeled Count",
+            "type": "integer"
+          },
+          "nontradable_label_count": {
+            "title": "Nontradable Label Count",
+            "type": "integer"
+          },
+          "trade_date": {
+            "format": "date",
+            "title": "Trade Date",
+            "type": "string"
+          },
+          "unpriced_label_count": {
+            "title": "Unpriced Label Count",
+            "type": "integer"
+          },
+          "valid_value_count": {
+            "title": "Valid Value Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "trade_date",
+          "eligible_count",
+          "candidate_count",
+          "valid_value_count",
+          "labeled_count",
+          "immature_label_count",
+          "unpriced_label_count",
+          "nontradable_label_count"
+        ],
+        "title": "FactorDailyCoverageResponse",
+        "type": "object"
+      },
       "FactorDescriptorResponse": {
         "description": "API view of one governed core-factor descriptor.",
         "properties": {
@@ -20565,6 +20615,20 @@
             "title": "Created At",
             "type": "string"
           },
+          "daily_coverage": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FactorDailyCoverageResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Coverage"
+          },
           "dataset_id": {
             "title": "Dataset Id",
             "type": "string"
@@ -20590,7 +20654,7 @@
                 "type": "null"
               }
             ],
-            "description": "可计算 Rank IC 汇总。无有效交易日时为空。"
+            "description": "可计算 Rank IC 汇总。有效日或时序变异不足时为空。"
           },
           "ic_summary": {
             "$ref": "#/components/schemas/ICSummaryResponse",

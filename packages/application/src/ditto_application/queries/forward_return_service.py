@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import date
+from collections import Counter
+from datetime import date, datetime
 from typing import Literal
 
 import orjson
@@ -17,6 +18,7 @@ from ditto_data.services.market_status import is_full_day_suspension
 from ditto_data.services.market_types import AdjType
 from ditto_features.evaluation.research_labels import priced_forward_return
 from ditto_features.evaluation.sample import (
+    FactorDailyCoverage,
     FactorEvaluationSample,
     FactorLabelExclusion,
 )
@@ -33,7 +35,7 @@ from ditto_application.published_membership import (
     active_member_keys,
     assert_aligned_membership,
     decision_close,
-    eligible_member_count,
+    eligible_member_counts,
     member_at,
     membership_timeline,
 )
@@ -294,7 +296,8 @@ class ForwardReturnService:
             pl.col("trade_date").is_between(first, last)
             & (decision_close() <= inputs.source_cutoff)
         )
-        eligible = eligible_member_count(self._membership, coverage_sessions)
+        eligible = eligible_member_counts(self._membership, coverage_sessions)
+        eligible_total = int(eligible["eligible_count"].sum())
         exclusions = (
             self._label_exclusions(candidates) if self._saved_diagnostics else None
         )
@@ -313,13 +316,53 @@ class ForwardReturnService:
                 null_value_count=missing,
                 nonfinite_value_count=candidates.height - finite - missing,
                 unaligned_count=unaligned,
-                eligible_count=eligible,
-                missing_row_count=eligible - candidates.height,
+                eligible_count=eligible_total,
+                missing_row_count=eligible_total - candidates.height,
                 immature_label_count=immature,
                 unpriced_label_count=finite - immature - labeled,
+                daily_coverage=self._daily_coverage(candidates, eligible, exclusions)
+                if exclusions is not None
+                else None,
             ),
             tuple(sorted(tickers.get(iid, str(iid)) for iid in ids)),
             exclusions,
+        )
+
+    @staticmethod
+    def _daily_coverage(
+        candidates: pl.DataFrame,
+        eligible: pl.DataFrame,
+        exclusions: tuple[FactorLabelExclusion, ...],
+    ) -> tuple[FactorDailyCoverage, ...]:
+        measured = candidates.group_by("trade_date").agg(
+            pl.len().alias("candidate_count"),
+            pl.col("finite").sum().alias("valid_value_count"),
+            pl.col("forward_return").is_not_null().sum().alias("labeled_count"),
+            (pl.col("finite") & pl.col("exit_date").is_null())
+            .sum()
+            .alias("immature_label_count"),
+        )
+        daily = (
+            eligible.join(measured, on="trade_date", how="left", validate="1:1")
+            .fill_null(0)
+            .with_columns(
+                (
+                    pl.col("valid_value_count")
+                    - pl.col("labeled_count")
+                    - pl.col("immature_label_count")
+                ).alias("unpriced_label_count")
+            )
+            .sort("trade_date")
+        )
+        untradable: Counter[date] = Counter()
+        for group in exclusions:
+            if group.reason in ("entry_suspended", "exit_suspended", "exit_delisted"):
+                untradable[group.trade_date] += len(group.instrument_ids)
+        return tuple(
+            FactorDailyCoverage.model_validate(
+                {**row, "nontradable_label_count": untradable[row["trade_date"]]}
+            )
+            for row in daily.iter_rows(named=True)
         )
 
     def compute(
@@ -391,6 +434,8 @@ class ForwardReturnService:
                     "forward_return": pl.Float64,
                     "entry_priced": pl.Boolean,
                     "exit_priced": pl.Boolean,
+                    "entry_quote": pl.Boolean,
+                    "exit_quote": pl.Boolean,
                 }
             )
         ids = tuple(sorted(candidates["instrument_id"].unique().to_list()))
@@ -403,7 +448,13 @@ class ForwardReturnService:
         result = candidates.join(
             prices, on=["instrument_id", "trade_date"], how="left", validate="1:1"
         ).join(
-            prices.rename({"trade_date": "exit_date", "price": "exit_price"}),
+            prices.rename(
+                {
+                    "trade_date": "exit_date",
+                    "price": "exit_price",
+                    "entry_quote": "exit_quote",
+                }
+            ),
             on=["instrument_id", "exit_date"],
             how="left",
             validate="m:1",
@@ -411,6 +462,8 @@ class ForwardReturnService:
         return result.select(
             "instrument_id",
             "trade_date",
+            pl.col("entry_quote").fill_null(False),
+            pl.col("exit_quote").fill_null(False),
             (pl.col("price").is_finite() & (pl.col("price") > 0))
             .fill_null(False)
             .alias("entry_priced"),
@@ -478,21 +531,64 @@ class ForwardReturnService:
     def _suspended_endpoints(self, mature: pl.DataFrame) -> pl.DataFrame:
         dataset = f"{self.asset_class}_execution"
         keys = ("instrument_id", "trade_date")
-        if mature.is_empty() or dataset not in self._publication.manifest.datasets:
-            return pl.DataFrame(
-                schema={"instrument_id": pl.Int64, "trade_date": pl.Date}
-            )
-        history = self._canonical.read(
-            self._publication,
-            dataset,
-            CanonicalRead(
-                start=date.fromisoformat(str(mature["trade_date"].min())),
-                end=date.fromisoformat(str(mature["exit_date"].max())),
-                instrument_ids=tuple(
-                    sorted(mature["instrument_id"].unique().to_list())
-                ),
-            ),
+        empty = pl.DataFrame(schema={"instrument_id": pl.Int64, "trade_date": pl.Date})
+        if mature.is_empty():
+            return empty
+        query = CanonicalRead(
+            start=date.fromisoformat(str(mature["trade_date"].min())),
+            end=date.fromisoformat(str(mature["exit_date"].max())),
+            instrument_ids=tuple(sorted(mature["instrument_id"].unique().to_list())),
         )
+        datasets = self._publication.manifest.datasets
+        confirmed = (
+            self._execution_suspensions(dataset, query)
+            if dataset in datasets
+            else empty
+        )
+        if self.asset_class != "stock" or "stock_status" not in datasets:
+            return confirmed
+        without_quotes = pl.concat(
+            [
+                mature.filter(~pl.col("entry_quote")).select(*keys),
+                mature.filter(~pl.col("exit_quote")).select(
+                    "instrument_id", pl.col("exit_date").alias("trade_date")
+                ),
+            ]
+        ).unique()
+        pending = without_quotes.join(confirmed, on=list(keys), how="anti")
+        if pending.is_empty():
+            return confirmed
+        native = self._canonical.read(self._publication, "stock_status", query).join(
+            pending, on=list(keys), how="semi"
+        )
+        snapshot_ids = self._visible_status_source_ids()
+        native = native.filter(
+            pl.col("is_suspended") & pl.col("source_snapshot_id").is_in(snapshot_ids)
+        ).select(*keys)
+        return pl.concat([confirmed, native]).unique()
+
+    def _visible_status_source_ids(self) -> list[str]:
+        inputs = self._publication.manifest.inputs
+        observations = set(inputs.source_observations)
+        visible: list[str] = []
+        for row in self._scope.sources:
+            identity, observed = row.get("snapshot_id"), row.get("observed_at")
+            if (
+                row.get("dataset") == "stock_status"
+                and row.get("verified") is True
+                and isinstance(identity, str)
+                and identity in observations
+                and isinstance(observed, str)
+            ):
+                at = datetime.fromisoformat(observed)
+                if at.utcoffset() is not None and at <= inputs.source_cutoff:
+                    visible.append(identity)
+        return visible
+
+    def _execution_suspensions(
+        self, dataset: str, query: CanonicalRead
+    ) -> pl.DataFrame:
+        history = self._canonical.read(self._publication, dataset, query)
         observed = visible_daily_facts(
             history.filter(
                 pl.col("is_suspended") & pl.col("source_snapshot_id").is_not_null()
@@ -500,17 +596,22 @@ class ForwardReturnService:
             self._publication.manifest.inputs.source_cutoff,
         )
         if "suspend_timing" in observed.columns:
-            observed = observed.filter(
-                pl.struct("is_suspended", "suspend_timing").map_elements(
-                    _full_day_suspension, return_dtype=pl.Boolean
-                )
+            full_day = pl.struct("is_suspended", "suspend_timing").map_elements(
+                _full_day_suspension, return_dtype=pl.Boolean
             )
-        return observed.select(*keys)
+            if "is_valuation_only" in observed.columns:
+                full_day = full_day | pl.col("is_valuation_only")
+            observed = observed.filter(full_day)
+        return observed.select("instrument_id", "trade_date")
 
     def _label_prices(self, query: CanonicalRead, adjustment: AdjType) -> pl.DataFrame:
-        bars = self._visible_label_dataset(
-            f"{self.asset_class}_daily", query, price_column="close"
-        ).rename({"close": "price"})
+        bars = (
+            self._visible_label_dataset(
+                f"{self.asset_class}_daily", query, price_column="close"
+            )
+            .rename({"close": "price"})
+            .with_columns(pl.lit(True).alias("entry_quote"))
+        )
         if adjustment == AdjType.NONE:
             return bars
         dataset = "adj_factor" if self.asset_class == "stock" else "fund_adj"
@@ -522,6 +623,7 @@ class ForwardReturnService:
         ).select(
             "instrument_id",
             "trade_date",
+            "entry_quote",
             pl.when(factor.is_finite() & (factor > 0))
             .then(pl.col("price") * factor)
             .alias("price"),
@@ -530,6 +632,15 @@ class ForwardReturnService:
     def _visible_label_dataset(
         self, dataset: str, query: CanonicalRead, *, price_column: str
     ) -> pl.DataFrame:
+        version = self._publication.version_id
+        unavailable = AppQueryError(
+            f"unable to verify label input {dataset} from publication {version}",
+            details={
+                "reason": "LABEL_INPUT_UNAVAILABLE",
+                "dataset": dataset,
+                "data_version_id": version,
+            },
+        )
         try:
             frame = self._canonical.read(self._publication, dataset, query)
             columns = ("instrument_id", "trade_date", price_column)
@@ -537,9 +648,7 @@ class ForwardReturnService:
                 not set(columns).issubset(frame.columns)
                 or not frame.schema[price_column].is_numeric()
             ):
-                raise ValueError(
-                    f"label frame requires {columns} with numeric {price_column}"
-                )
+                raise unavailable
             return visible_daily_facts(
                 frame,
                 self._publication.manifest.inputs.source_cutoff,
@@ -550,15 +659,7 @@ class ForwardReturnService:
             pl.exceptions.ComputeError,
             pl.exceptions.InvalidOperationError,
         ) as error:
-            version = self._publication.version_id
-            raise AppQueryError(
-                f"unable to verify label input {dataset} from publication {version}",
-                details={
-                    "reason": "LABEL_INPUT_UNAVAILABLE",
-                    "dataset": dataset,
-                    "data_version_id": version,
-                },
-            ) from error
+            raise unavailable from error
 
 
 def _full_day_suspension(row: dict[str, object]) -> bool:

@@ -206,6 +206,18 @@ it("keeps missing IC empty and exports measured quantile sample counts", () => {
 	const saved: FactorEvaluationRunDetail = {
 		...original,
 		sample: { ...sample, eligibleCount: 61, missingRowCount: 1, immatureLabelCount: 10 },
+		dailyCoverage: [
+			{
+				tradeDate: dates[0] ?? "",
+				eligibleCount: 4,
+				candidateCount: 3,
+				validValueCount: 3,
+				labeledCount: 2,
+				immatureLabelCount: 0,
+				unpricedLabelCount: 1,
+				nontradableLabelCount: 1,
+			},
+		],
 		icSummary: { ...original.icSummary, mean: null, pValue: null, validDays: 0 },
 		series: {
 			...original.series,
@@ -237,4 +249,9 @@ it("keeps missing IC empty and exports measured quantile sample counts", () => {
 	expect(exclusions.every((fields) => fields[columns.indexOf("label_exclusion_reason")] === "exit_suspended")).toBe(
 		true,
 	);
+	const coverage = remaining
+		.map((line) => line.split(","))
+		.find((fields) => fields[columns.indexOf("record_type")] === "daily_coverage");
+	expect(coverage?.[columns.indexOf("daily_candidate_count")]).toBe("3");
+	expect(coverage?.[columns.indexOf("rank_ic_unavailable_reason")]).toBe("insufficient_labeled_samples");
 });

@@ -57,7 +57,7 @@ export function FactorSeriesCharts({
 					评估窗口 {period} · 信息截止 {sample?.knowledgeCutoff ?? "未知"} · 标签终点 {labelEnds}
 				</p>
 				<p>
-					{detail.nDates} 个因子评估日 · {series.dates.length} 个有标签交易日 · {returnDefinition}
+					{detail.nDates} 个标签已到期的评估日 · {returnDefinition}
 				</p>
 				{detail.correctsRunId && (
 					<p>
@@ -71,7 +71,9 @@ export function FactorSeriesCharts({
 						{sample.unpricedLabelCount != null && (
 							<p>
 								Rank IC 每日最少 3 个有效样本 · {detail.icSummary.validDays ?? 0} 个有效交易日
-								{detail.holdingPeriod > 1 && ` · Newey–West 滞后 ${detail.holdingPeriod - 1} 个交易日`}
+								{detail.icSummary.pValue == null
+									? " · 显著性不可评估"
+									: detail.holdingPeriod > 1 && ` · Newey–West 滞后 ${detail.holdingPeriod - 1} 个交易日`}
 							</p>
 						)}
 						<p>

@@ -177,7 +177,14 @@ def active_member_keys(
 
 
 def eligible_member_count(timeline: pl.DataFrame, sessions: pl.DataFrame) -> int:
-    """Sweep the disjoint membership periods without building security-session keys."""
+    """Count all eligible security-sessions."""
+    return int(eligible_member_counts(timeline, sessions)["eligible_count"].sum())
+
+
+def eligible_member_counts(
+    timeline: pl.DataFrame, sessions: pl.DataFrame
+) -> pl.DataFrame:
+    """Sweep disjoint membership periods for each session without a dense join."""
     events = (
         pl.concat(
             [
@@ -197,12 +204,12 @@ def eligible_member_count(timeline: pl.DataFrame, sessions: pl.DataFrame) -> int
         .sort("event")
         .with_columns(pl.col("delta").cum_sum().alias("count"))
     )
-    return int(
-        sessions.select(decision_close().alias("close"))
+    return (
+        sessions.select("trade_date", decision_close().alias("close"))
         .unique()
         .sort("close")
-        .join_asof(events, left_on="close", right_on="event")["count"]
-        .sum()
+        .join_asof(events, left_on="close", right_on="event")
+        .select("trade_date", pl.col("count").fill_null(0).alias("eligible_count"))
     )
 
 

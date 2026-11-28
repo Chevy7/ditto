@@ -36,6 +36,7 @@ from ditto_apps.api.mutation_idempotency import (
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.research import (
     CreateFactorEvaluationRunBody,
+    FactorDailyCoverageResponse,
     FactorEvaluationInputResponse,
     FactorEvaluationRunDetailResponse,
     FactorEvaluationRunSummaryResponse,
@@ -95,6 +96,7 @@ def _to_detail_dto(
 ) -> FactorEvaluationRunDetailResponse:
     """Project one saved run with its summary and stored series."""
     stats = view.ic_summary
+    sample = view.summary.sample
     summary = ICSummaryResponse(
         mean=stats.mean if stats.mean is not None else 0.0,
         std=stats.std if stats.std is not None else 0.0,
@@ -107,7 +109,13 @@ def _to_detail_dto(
     return FactorEvaluationRunDetailResponse(
         **_to_summary_dto(view.summary).model_dump(exclude={"unavailable_reason"}),
         ic_summary=summary,
-        ic_statistics=summary if stats.valid_days != 0 else None,
+        ic_statistics=summary if stats.p_value is not None else None,
+        daily_coverage=[
+            FactorDailyCoverageResponse.model_validate(item)
+            for item in sample.daily_coverage
+        ]
+        if sample is not None and sample.daily_coverage is not None
+        else None,
         series=FactorEvaluationSeriesResponse(
             input_identity=FactorEvaluationInputResponse.model_validate(
                 view.series.input_identity

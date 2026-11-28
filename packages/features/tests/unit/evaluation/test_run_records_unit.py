@@ -231,6 +231,22 @@ def test_store_tampered_payload_fails_closed(
     client.commit()
     with pytest.raises(EvaluationRunIntegrityError):
         store.get(record.run_id)
+    client.execute(
+        "UPDATE factor_evaluation_run SET payload_json = ? WHERE run_id = ?",
+        ("{broken", record.run_id),
+    )
+    client.commit()
+    with pytest.raises(EvaluationRunIntegrityError):
+        tuple(
+            store.iter_diagnostics(
+                factor_id="fx-momentum-20",
+                factor_version=1,
+                dataset_id="dataset-fx",
+                universe="etf-fixture",
+                data_version_id="1" * 64,
+                period=(None, None),
+            )
+        )
 
 
 def test_store_idempotency_fence_binds_and_rejects_foreign_requests(

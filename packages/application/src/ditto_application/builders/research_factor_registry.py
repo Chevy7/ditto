@@ -181,6 +181,13 @@ def _validate_spec(spec: object, *, factor_id: str) -> FactorSpec:
             field_name="spec.description",
         )
     _validate_calendar(cast(object, spec.calendar_context), factor_id=factor_id)
+    if spec.price_adjustment not in ("none", "qfq", "hfq"):
+        raise _registry_error(
+            "invalid research factor price adjustment",
+            reason="invalid_research_factor_registration",
+            factor_id=factor_id,
+            field_name="spec.price_adjustment",
+        )
     return spec
 
 
@@ -201,6 +208,11 @@ def _factor_spec_payload(spec: FactorSpec) -> dict[str, object]:
         "description": spec.description,
         "expression": spec.expression,
         "id": spec.id,
+        **(
+            {"price_adjustment": spec.price_adjustment}
+            if spec.price_adjustment != "none"
+            else {}
+        ),
     }
 
 
@@ -358,6 +370,7 @@ def _copy_spec(spec: FactorSpec) -> FactorSpec:
         description=spec.description,
         calendar_context=calendar_copy,
         computation_type=spec.computation_type,
+        price_adjustment=spec.price_adjustment,
     )
 
 

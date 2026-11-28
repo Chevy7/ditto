@@ -11,6 +11,7 @@ payload is the artifact.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
@@ -78,6 +79,19 @@ _LABEL_DEFINITIONS = {
 }
 _RUN_ID_PREFIX = "factor-evaluation:sha256:"
 _MONTHS_PER_YEAR = 12
+_MIN_IC_SPREAD = 1e-12
+
+
+def _ic_inference_available(
+    schema_version: int, values: tuple[float | None, ...]
+) -> bool:
+    if schema_version < _DECISION_MEMBERSHIP_SCHEMA_VERSION:
+        return True
+    finite = [value for value in values if value is not None and math.isfinite(value)]
+    return bool(finite) and (
+        schema_version < _EXCLUDED_LABEL_SCHEMA_VERSION
+        or max(finite) - min(finite) > _MIN_IC_SPREAD
+    )
 
 
 def _text(value: object, *, field_name: str) -> str:
@@ -223,9 +237,7 @@ class FactorEvaluationRunRecord:
         object.__setattr__(self, "created_at", self.created_at.astimezone(UTC))
 
     def _validate_ic_summary(self) -> None:
-        if self.schema_version >= _DECISION_MEMBERSHIP_SCHEMA_VERSION and not any(
-            value is not None for value in self.ic
-        ):
+        if not _ic_inference_available(self.schema_version, self.ic):
             if self.ic_summary is not None:
                 raise ValueError("undefined IC must not have a statistical summary")
         elif type(self.ic_summary) is not ICSummary:
@@ -411,12 +423,11 @@ class FactorEvaluationRunRecord:
                         if gross.label_exclusions is not None
                         else _PRICED_LABEL_SCHEMA_VERSION
                     )
-        ic_summary = ic_summary_value
-        if (
-            schema_version >= _DECISION_MEMBERSHIP_SCHEMA_VERSION
-            and not series.ic["ic"].is_finite().fill_null(False).any()
-        ):
-            ic_summary = None
+        ic = tuple(
+            None if value is None else float(value)
+            for value in series.ic["ic"].to_list()
+        )
+        available = _ic_inference_available(schema_version, ic)
         return cls(
             provenance=provenance,
             input_identity=series.input_identity,
@@ -428,10 +439,7 @@ class FactorEvaluationRunRecord:
             label_definition=_LABEL_DEFINITIONS[schema_version],
             n_dates=series.n_dates,
             dates=dates,
-            ic=tuple(
-                None if value is None else float(value)
-                for value in series.ic["ic"].to_list()
-            ),
+            ic=ic,
             rolling_ir=tuple(
                 None if value is None else float(value)
                 for value in series.rolling_ir["rolling_ir"].to_list()
@@ -442,7 +450,7 @@ class FactorEvaluationRunRecord:
                 for value in series.ls_nav["ls_nav"].to_list()
             ),
             monthly_ic=monthly,
-            ic_summary=ic_summary,
+            ic_summary=ic_summary_value if available else None,
             created_at=created_at,
             schema_version=schema_version,
             sample=series.sample,
