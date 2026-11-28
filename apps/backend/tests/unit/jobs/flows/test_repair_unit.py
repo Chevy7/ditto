@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import polars as pl
 import pytest
 import time_machine
 from ditto_application.processes.ingestion.retry_manager import (
@@ -20,6 +21,7 @@ from ditto_application.processes.ingestion.sparse_recovery_models import (
     SparsePITReattestationResult,
 )
 from ditto_apps.jobs.close_run_evidence import load_close_events
+from ditto_apps.models.close_session import ClosePublicationReceipt
 from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
 from ditto_data.models.ingestion import (
     BackfillResult,
@@ -583,6 +585,70 @@ def _close_events(tmp_path: Path) -> list[dict[str, object]]:
 @pytest.mark.unit
 class TestDailyRepairWindowAndBudget:
     """local-095 T1：夜链只处理必需窗口、近端优先、窗口外耗尽键隔离、带时长预算。"""
+
+    @pytest.mark.parametrize(
+        "failure", [RuntimeError, OSError, pl.exceptions.ColumnNotFoundError]
+    )
+    def test_close_recovery_processes_later_dates_before_failing_the_night(
+        self, mocker: MockerFixture, tmp_path: Path, failure: type[Exception]
+    ) -> None:
+        from ditto_apps.jobs import close_session
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        _nightly(mocker, tmp_path)
+        earlier = date(2026, 11, 23)
+        later = date(2026, 11, 24)
+        checked_at = datetime(2026, 11, 25, 2, tzinfo=UTC)
+        store = close_session.CloseSessionEvidence(tmp_path)
+        store.write(
+            ClosePublicationReceipt(
+                trade_date=earlier, checked_at=checked_at, status="waiting"
+            )
+        )
+        mocker.patch.object(
+            repair_module, "close_publication_enabled", return_value=True
+        )
+        mocker.patch.object(close_session, "make_app_container")
+        mocker.patch.object(
+            close_session, "close_operations_root", return_value=tmp_path
+        )
+        mocker.patch.object(close_session, "resolve_previous_close", return_value=later)
+        verifications = mocker.patch.object(
+            close_session.CloseReleaseVerifications, "from_container"
+        )
+        verifications.return_value.registered_days.return_value = ()
+        publish = mocker.patch.object(
+            close_session,
+            "run_close_session",
+            side_effect=[
+                failure("first session failed"),
+                ClosePublicationReceipt(
+                    trade_date=later,
+                    checked_at=checked_at,
+                    status="published",
+                    data_version_id="a" * 64,
+                    etf_data_version_id="e" * 64,
+                ),
+            ],
+        )
+
+        with pytest.raises(RuntimeError, match="close recovery blocked: 2026-11-23"):
+            _prefect_runner(repair_module.daily_repair_flow)()
+
+        assert [call.args[0] for call in publish.call_args_list] == [earlier, later]
+        diagnostic = ClosePublicationReceipt.model_validate_json(
+            (tmp_path / "recovery-errors" / f"{earlier.isoformat()}.json").read_bytes()
+        )
+        assert diagnostic.status == "blocked"
+        assert (
+            diagnostic.reason == f"CLOSE_RECOVERY_ERROR run_session {failure.__name__}"
+        )
+        (summary,) = [
+            event
+            for event in _close_events(tmp_path)
+            if event["event"] == "repair_nightly_summary"
+        ]
+        assert summary["close_blocked_dates"] == [earlier.isoformat()]
 
     def test_nightly_scan_stops_at_the_window_and_runs_refresh_first(
         self, mocker: MockerFixture, tmp_path: Path

@@ -492,6 +492,11 @@ def daily_repair_flow(
         and close_publication_enabled()
         else []
     )
+    close_blocked_dates = [
+        str(receipt["trade_date"])
+        for receipt in close_publications
+        if receipt["status"] == "blocked"
+    ]
     # #658 批次1B：终态按账本当前未解决行判定——三个 flow 全部执行后重查
     # (dataset, source, trade_date)，先 retry 失败后 holes/refresh 成功的不算
     # 最终失败；耗尽/非瞬态持续可见，不以本轮尝试次数加总冒充终态。
@@ -526,6 +531,7 @@ def daily_repair_flow(
             "isolated_count": isolated_count,
             "isolated_skipped": isolated_skipped,
             "pending_beyond_budget": pending_beyond_budget,
+            "close_blocked_dates": close_blocked_dates,
             "budget_deferred_datasets": deferred_datasets,
             "max_nights_since_first_attempt": required_nights,
             "message": message,
@@ -541,6 +547,7 @@ def daily_repair_flow(
             isolated_skipped=isolated_skipped,
             pending_beyond_budget=pending_beyond_budget,
             max_nights_since_first_attempt=required_nights,
+            close_blocked_dates=close_blocked_dates,
         )
         required_state = bundle.retry_manager.require_resolved(
             datasets=datasets,
@@ -548,11 +555,7 @@ def daily_repair_flow(
             end=required_end,
             accepted_gaps=accepted_gaps,
         )
-    if orchestration_errors:
-        raise RuntimeError(
-            f"repair orchestration failed: {sorted(orchestration_errors)}"
-        )
-
+    _require_successful_repair(orchestration_errors, close_blocked_dates)
     return {
         "close_publications": close_publications,
         "required_state": required_state,
@@ -561,6 +564,17 @@ def daily_repair_flow(
         "refresh_result": refresh_results,
         "summary": summary,
     }
+
+
+def _require_successful_repair(
+    orchestration_errors: set[str], close_blocked_dates: list[str]
+) -> None:
+    if orchestration_errors:
+        raise RuntimeError(
+            f"repair orchestration failed: {sorted(orchestration_errors)}"
+        )
+    if close_blocked_dates:
+        raise RuntimeError(f"close recovery blocked: {', '.join(close_blocked_dates)}")
 
 
 def _count(results: dict[str, dict[str, object]], key: str) -> int:

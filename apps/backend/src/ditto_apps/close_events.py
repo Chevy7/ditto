@@ -69,6 +69,7 @@ CLOSE_EVENT_FIELDS = frozenset(
         "isolated_skipped",
         "history_debt",
         "pending_beyond_budget",
+        "close_blocked_dates",
         "max_nights_since_first_attempt",
         "retry_limit",
         "max_attempts",

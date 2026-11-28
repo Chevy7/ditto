@@ -219,30 +219,49 @@ class CloseSessionEvidence:
             return None
 
     def record_recovery_error(
-        self, day: date, error: CloseEvidenceError
+        self, day: date, error: Exception, *, phase: str = "read_evidence"
     ) -> ClosePublicationReceipt:
-        """Keep one active report per damaged business day and preserve its source."""
+        """Keep the diagnostic for this day even if its receipt cannot be persisted."""
+        reason = (
+            str(error)
+            if isinstance(error, CloseEvidenceError)
+            else f"CLOSE_RECOVERY_ERROR {phase} {type(error).__name__}"
+        )
+        report = ClosePublicationReceipt(
+            trade_date=day,
+            checked_at=datetime.now(UTC),
+            status="blocked",
+            reason=reason,
+        )
         path = self._recovery_path(day)
-        with self.lock(day, lane="recovery"):
-            try:
-                prior = self._read_recovery_error(day)
-            except CloseEvidenceError:
-                prior = None
-            reason = str(error)
-            if (
-                prior is not None
-                and prior.recovered_at is None
-                and prior.reason == reason
-            ):
-                return prior
-            report = ClosePublicationReceipt(
-                trade_date=day,
-                checked_at=datetime.now(UTC),
-                status="blocked",
-                reason=reason,
+        try:
+            with self.lock(day, lane="recovery"):
+                try:
+                    prior = self._read_recovery_error(day)
+                except CloseEvidenceError:
+                    prior = None
+                if (
+                    prior is not None
+                    and prior.recovered_at is None
+                    and prior.reason == reason
+                ):
+                    return prior
+                atomic_bytes_write(report.model_dump_json().encode(), path)
+        except (OSError, LockAcquisitionError) as write_error:
+            reason = (
+                f"{reason} | CLOSE_RECOVERY_RECEIPT_WRITE_FAILED "
+                f"{type(write_error).__name__}"
             )
-            atomic_bytes_write(report.model_dump_json().encode(), path)
-        logger.warning("Close recovery evidence invalid", trade_date=day, reason=reason)
+            logger.error(
+                "Close recovery receipt write failed", trade_date=day, reason=reason
+            )
+            return report.model_copy(update={"reason": reason})
+        if not isinstance(error, CloseEvidenceError):
+            logger.error("Close recovery session failed", trade_date=day, reason=reason)
+        else:
+            logger.warning(
+                "Close recovery evidence invalid", trade_date=day, reason=reason
+            )
         return report
 
     def resolve_recovery_error(self, day: date) -> None:
@@ -276,11 +295,11 @@ class CloseSessionEvidence:
                     prior = self.read(day)
                     if prior is not None and prior.status == "published":
                         self.record_publication(prior, _recheck_publication(prior))
-            except CloseEvidenceError as error:
-                self.record_recovery_error(day, error)
             except LockAcquisitionError:
                 # The active publisher owns qualification for this business day.
                 continue
+            except Exception as error:
+                self.record_recovery_error(day, error, phase="recheck_publication")
 
     def open_days(self, through: date) -> tuple[date, ...]:
         """List unresolved or damaged targets through the repair window."""
@@ -304,7 +323,7 @@ class CloseSessionEvidence:
             diagnostic = self._read_recovery_error(day)
             cutoffs = self.read_cutoffs(day)
             self.publications(day)
-        except CloseEvidenceError as error:
+        except Exception as error:
             self.record_recovery_error(day, error)
             return True
         return (
@@ -1003,15 +1022,18 @@ def _close_recovery_outcome(
     day: date,
     run: Callable[[], ClosePublicationReceipt],
 ) -> dict[str, object]:
+    phase = "read_evidence"
     try:
         store.read_cutoffs(day)
         store.publications(day)
         store.adjustments(day)
+        phase = "run_session"
         receipt = run()
         if receipt.reason not in {"PUBLICATION_IN_PROGRESS", "CLOSE_ALREADY_RUNNING"}:
+            phase = "resolve_recovery_error"
             store.resolve_recovery_error(day)
-    except CloseEvidenceError as error:
-        receipt = store.record_recovery_error(day, error)
+    except Exception as error:
+        receipt = store.record_recovery_error(day, error, phase=phase)
     return receipt.model_dump(mode="json")
 
 
