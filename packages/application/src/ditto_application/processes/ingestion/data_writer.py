@@ -114,7 +114,9 @@ def _to_write_result(
         WriteResult 对象
 
     """
-    if on_duplicate is OnDuplicate.VERIFY_IDENTICAL:
+    if on_duplicate in (OnDuplicate.VERIFY_IDENTICAL, OnDuplicate.KEEP_FIRST):
+        # 重试校验/保首见模式都按已接受载荷记录行数：VERIFY 兜底即 KEEP_FIRST，
+        # 两者同以增量返回——台账与证据绑定须锚定载荷而非合并增量（local-101）。
         rows_written = len(df)
     checksum = ChecksumCompute.from_dataframe(df, dataset_sort_keys(dataset))
     return WriteResult(
