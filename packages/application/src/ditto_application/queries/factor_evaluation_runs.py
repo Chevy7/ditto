@@ -15,6 +15,7 @@ from ditto_features.storage.sqlite.evaluation_run_store import (
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.evaluation import validate_evaluation_input
+from ditto_application.queries.evidence_contracts import FactorEvidenceQuery
 
 __all__ = [
     "FactorEvaluationRunDetailView",
@@ -219,6 +220,32 @@ class FactorEvaluationRunQueryService:
             )
         validate_evaluation_input(self._canonical, record.input_identity)
         return to_factor_evaluation_run_detail(record)
+
+    def get_matching_diagnostic(
+        self, query: FactorEvidenceQuery
+    ) -> FactorEvaluationRunRecord:
+        """Resolve one saved diagnostic from its declared scope, without a fallback."""
+        records = self._store.find_diagnostics(
+            factor_id=query.factor_id,
+            factor_version=query.factor_version,
+            dataset_id=query.dataset_id,
+            universe=query.universe,
+            data_version_id=query.catalog_snapshot_id,
+            period=(query.start, query.end),
+        )
+        if len(records) != 1:
+            code, reason = (
+                ("EVIDENCE_IDENTITY_REQUIRED", "factor_report_ambiguous")
+                if records
+                else ("EVIDENCE_NOT_FOUND", "factor_report_not_saved")
+            )
+            raise AppQueryError(
+                f"saved factor evidence unavailable: {reason}",
+                details={"code": code, "reason": reason, "factor_id": query.factor_id},
+            )
+        record = records[0]
+        validate_evaluation_input(self._canonical, record.input_identity)
+        return record
 
     def list_recent(
         self,

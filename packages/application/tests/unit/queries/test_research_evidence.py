@@ -13,7 +13,6 @@ from ditto_application.contracts import StrategyVersionDetailInfo
 from ditto_application.exceptions import AppQueryError
 from ditto_application.providers_strategy import AppStrategyQueryProvider
 from ditto_application.queries.backtest import BacktestQueryFacade, RunSummary
-from ditto_application.queries.evaluation import FactorEvaluationFacade
 from ditto_application.queries.evidence_contracts import (
     EvidenceTemporalContext,
     FactorEvidenceQuery,
@@ -27,12 +26,21 @@ from ditto_application.queries.experiments import (
     ExperimentGateReadModel,
     ExperimentQueryFacade,
 )
+from ditto_application.queries.factor_evaluation_runs import (
+    FactorEvaluationRunQueryService,
+)
 from ditto_application.queries.research_evidence import ResearchEvidenceQueryFacade
 from ditto_application.queries.strategy import StrategyQueryFacade
+from ditto_features.evaluation.input_identity import FactorEvaluationInput
+from ditto_features.evaluation.r3_diagnostics_identity import (
+    R3FactorDiagnosticsProvenance,
+)
+from ditto_features.evaluation.sample import FactorEvaluationSample
 
 _NOW = datetime(2026, 8, 16, 8, tzinfo=UTC)
 _HASH_A = "a" * 64
 _HASH_B = "b" * 64
+_FACTOR_SNAPSHOT = "c" * 64
 
 
 def _context(*, snapshot_id: str = "snapshot-1") -> EvidenceTemporalContext:
@@ -92,20 +100,29 @@ def _experiment_detail() -> ExperimentDetailReadModel:
     )
 
 
-@dataclass(frozen=True)
-class _FactorReportFixture:
-    factor_id: str = "momentum"
-    factor_version: int = 4
-    evaluation_period: tuple[str, str] = ("2024-01-01", "2024-12-31")
-    holding_period: int = 5
-    n_quantiles: int = 5
-    dataset_id: str = "etf-daily"
-    catalog_snapshot_id: str = "snapshot-1"
-    universe: str = "cn-etf"
-    cost_bps: float = 5.0
-    n_observations: int = 100
-    n_dates: int = 20
-    computed_at: str = "2026-08-16T07:00:00Z"
+def _saved_factor(
+    *, version: int = 4, publication_cutoff: datetime | None = None
+) -> MagicMock:
+    record = MagicMock()
+    record.provenance = R3FactorDiagnosticsProvenance(
+        factor_id="momentum",
+        factor_version=version,
+        evaluation_period=("2024-01-01", "2024-12-31"),
+        dataset_id="etf-daily",
+        catalog_snapshot_id=_FACTOR_SNAPSHOT,
+        universe="cn-etf",
+        cost_bps=0.0,
+    )
+    record.input_identity = FactorEvaluationInput(
+        _FACTOR_SNAPSHOT, "run-1", _HASH_B, ()
+    )
+    record.sample = MagicMock(spec=FactorEvaluationSample)
+    record.sample.knowledge_cutoff = publication_cutoff or _context().publication_cutoff
+    record.sample.unpriced_label_count = 1
+    record.created_at = _context().knowledge_cutoff
+    record.run_id = "saved-evaluation-1"
+    record.payload = {"gross_forward_returns": {"spread": [0.1]}}
+    return record
 
 
 @dataclass(frozen=True)
@@ -161,8 +178,8 @@ def _research_harness() -> _ResearchHarness:
     )
     experiments.get_review_packet.return_value = None
 
-    factor = MagicMock(spec=FactorEvaluationFacade)
-    factor.evaluate.return_value = _FactorReportFixture()
+    factor = MagicMock(spec=FactorEvaluationRunQueryService)
+    factor.get_matching_diagnostic.return_value = _saved_factor()
 
     strategy = MagicMock(spec=StrategyQueryFacade)
     strategy.get_version_detail.return_value = StrategyVersionDetailInfo(
@@ -200,7 +217,7 @@ def _research_harness() -> _ResearchHarness:
     return _ResearchHarness(
         facade=ResearchEvidenceQueryFacade(
             experiment_query=cast(ExperimentQueryFacade, experiments),
-            factor_evaluation=cast(FactorEvaluationFacade, factor),
+            factor_evaluation=cast(FactorEvaluationRunQueryService, factor),
             strategy_query=cast(StrategyQueryFacade, strategy),
             backtest_query=cast(BacktestQueryFacade, backtest),
         ),
@@ -226,10 +243,10 @@ def test_research_facade_returns_typed_exact_evidence_for_all_capabilities() -> 
             factor_id="momentum",
             factor_version=4,
             dataset_id="etf-daily",
-            catalog_snapshot_id="snapshot-1",
+            catalog_snapshot_id=_FACTOR_SNAPSHOT,
             universe="cn-etf",
         ),
-        context=context,
+        context=replace(context, source_snapshot_id=_FACTOR_SNAPSHOT),
     )
     strategy = harness.facade.get_strategy_evidence(
         strategy_id="strategy-1",
@@ -258,8 +275,9 @@ def test_research_facade_returns_typed_exact_evidence_for_all_capabilities() -> 
         "replay_proof",
         "research_snapshot_manifest",
     }
-    harness.factor.evaluate.assert_called_once()
-    assert harness.factor.evaluate.call_args.args == ("momentum", 4)
+    assert factor_result.artifact_refs[0].artifact_id == "saved-evaluation-1"
+    assert "gross_forward_returns" in str(factor_result.payload.value)
+    harness.factor.get_matching_diagnostic.assert_called_once()
     harness.backtest.get_run.assert_called_once_with("run-1")
 
 
@@ -271,16 +289,16 @@ def _invoke_drift_case(operation: str, harness: _ResearchHarness) -> None:
         )
         return
     if operation == "factor_version":
-        harness.factor.evaluate.return_value = _FactorReportFixture(factor_version=5)
+        harness.factor.get_matching_diagnostic.return_value = _saved_factor(version=5)
         harness.facade.get_factor_evidence(
             query=FactorEvidenceQuery(
                 factor_id="momentum",
                 factor_version=4,
                 dataset_id="etf-daily",
-                catalog_snapshot_id="snapshot-1",
+                catalog_snapshot_id=_FACTOR_SNAPSHOT,
                 universe="cn-etf",
             ),
-            context=_context(),
+            context=_context(snapshot_id=_FACTOR_SNAPSHOT),
         )
         return
     if operation == "strategy_identity":
@@ -343,7 +361,7 @@ def test_strategy_provider_wires_research_evidence_facade() -> None:
 
     wired = provider.research_evidence_query_facade(
         experiment_query=cast(ExperimentQueryFacade, harness.experiments),
-        factor_evaluation=cast(FactorEvaluationFacade, harness.factor),
+        factor_evaluation=cast(FactorEvaluationRunQueryService, harness.factor),
         strategy_query=cast(StrategyQueryFacade, harness.strategy),
         backtest_query=cast(BacktestQueryFacade, harness.backtest),
     )
@@ -364,6 +382,23 @@ def _expect_evidence_error(
 
 class TestResearchEvidenceFailureMatrix:
     pytestmark = pytest.mark.pit
+
+    def test_factor_evidence_refuses_late_saved_inputs(self) -> None:
+        harness = _research_harness()
+        context = _context(snapshot_id=_FACTOR_SNAPSHOT)
+        harness.factor.get_matching_diagnostic.return_value = _saved_factor(
+            publication_cutoff=datetime(2026, 8, 16, 6, 0, 0, 1, tzinfo=UTC),
+        )
+        _expect_evidence_error(
+            "EVIDENCE_TEMPORAL_INVALID",
+            "factor_report_future",
+            lambda: harness.facade.get_factor_evidence(
+                query=FactorEvidenceQuery(
+                    "momentum", 4, "etf-daily", _FACTOR_SNAPSHOT, "cn-etf"
+                ),
+                context=context,
+            ),
+        )
 
     def test_rejects_noncanonical_identity_and_versions(self) -> None:
         harness = _research_harness()

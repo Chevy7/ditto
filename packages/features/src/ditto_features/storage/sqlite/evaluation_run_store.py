@@ -72,6 +72,23 @@ ORDER BY created_at DESC, run_id DESC
 LIMIT ?
 """
 
+_MATCH_DIAGNOSTICS = """
+SELECT run_id, payload_hash, payload_json
+FROM factor_evaluation_run
+WHERE factor_id = ?
+  AND json_extract(payload_json, '$.provenance.factor_version') = ?
+  AND json_extract(payload_json, '$.provenance.dataset_id') = ?
+  AND json_extract(payload_json, '$.provenance.universe') = ?
+  AND json_extract(payload_json, '$.provenance.catalog_snapshot_id') = ?5
+  AND json_extract(payload_json, '$.input_identity.data_version_id') = ?5
+  AND (?6 IS NULL
+       OR json_extract(payload_json, '$.provenance.evaluation_period[0]') = ?6)
+  AND (?7 IS NULL
+       OR json_extract(payload_json, '$.provenance.evaluation_period[1]') = ?7)
+  AND json_extract(payload_json, '$.sample.unpriced_label_count') IS NOT NULL
+LIMIT 2
+"""
+
 _GET_FENCE = """
 SELECT request_hash, run_id
 FROM factor_evaluation_idempotency
@@ -245,6 +262,30 @@ class SQLiteFactorEvaluationRunStore:
         rows = self._sqlite_client.fetchall(
             _LIST_BY_FACTOR,
             (factor_id, _positive_limit(limit)),
+        )
+        return tuple(
+            _decode(
+                str(row["payload_json"]),
+                payload_hash=str(row["payload_hash"]),
+                expected_run_id=str(row["run_id"]),
+            )
+            for row in rows
+        )
+
+    def find_diagnostics(
+        self,
+        *,
+        factor_id: str,
+        factor_version: int,
+        dataset_id: str,
+        universe: str,
+        data_version_id: str,
+        period: tuple[str | None, str | None],
+    ) -> tuple[FactorEvaluationRunRecord, ...]:
+        """Read up to two exact saved diagnostics to detect an ambiguous scope."""
+        rows = self._sqlite_client.fetchall(
+            _MATCH_DIAGNOSTICS,
+            (factor_id, factor_version, dataset_id, universe, data_version_id, *period),
         )
         return tuple(
             _decode(

@@ -9,10 +9,6 @@ import orjson
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.backtest import BacktestQueryFacade
-from ditto_application.queries.evaluation import (
-    EvaluationOptions,
-    FactorEvaluationFacade,
-)
 from ditto_application.queries.evidence_contracts import (
     EvidenceArtifactReference,
     EvidencePayloadReadModel,
@@ -25,6 +21,9 @@ from ditto_application.queries.experiments import (
     ExperimentArtifactReadModel,
     ExperimentDetailReadModel,
     ExperimentQueryFacade,
+)
+from ditto_application.queries.factor_evaluation_runs import (
+    FactorEvaluationRunQueryService,
 )
 from ditto_application.queries.strategy import StrategyQueryFacade
 
@@ -113,7 +112,7 @@ class ResearchEvidenceQueryFacade:
         self,
         *,
         experiment_query: ExperimentQueryFacade,
-        factor_evaluation: FactorEvaluationFacade,
+        factor_evaluation: FactorEvaluationRunQueryService,
         strategy_query: StrategyQueryFacade,
         backtest_query: BacktestQueryFacade,
     ) -> None:
@@ -236,7 +235,7 @@ class ResearchEvidenceQueryFacade:
         query: FactorEvidenceQuery,
         context: EvidenceTemporalContext,
     ) -> ResearchEvidenceReadModel:
-        """Evaluate one exact factor artifact; version fallback is impossible."""
+        """Read an existing diagnostic within the caller's time and input bounds."""
         factor_id = _required(query.factor_id, field_name="factor_id")
         dataset_id = _required(query.dataset_id, field_name="dataset_id")
         catalog_snapshot_id = _required(
@@ -245,37 +244,42 @@ class ResearchEvidenceQueryFacade:
         )
         universe = _required(query.universe, field_name="universe")
         factor_version = query.factor_version
-        if isinstance(factor_version, bool) or factor_version < 1:
+        if type(factor_version) is not int or factor_version < 1:
             raise _error("EVIDENCE_IDENTITY_REQUIRED", "factor_version_invalid")
         if catalog_snapshot_id != context.source_snapshot_id:
             raise _error("EVIDENCE_SNAPSHOT_MISMATCH", "factor_snapshot_mismatch")
-        report = self._factor_evaluation.evaluate(
-            factor_id,
-            factor_version,
-            options=EvaluationOptions(
-                start=query.start,
-                end=query.end,
-                dataset_id=dataset_id,
-                catalog_snapshot_id=catalog_snapshot_id,
-                universe=universe,
-            ),
-        )
+        record = self._factor_evaluation.get_matching_diagnostic(query)
+        provenance = record.provenance
         if (
-            report.factor_id != factor_id
-            or report.factor_version != factor_version
-            or report.dataset_id != dataset_id
-            or report.catalog_snapshot_id != catalog_snapshot_id
-            or report.universe != universe
+            provenance.factor_id != factor_id
+            or provenance.factor_version != factor_version
+            or provenance.dataset_id != dataset_id
+            or provenance.catalog_snapshot_id != catalog_snapshot_id
+            or provenance.universe != universe
+            or record.input_identity.data_version_id != catalog_snapshot_id
+            or (
+                query.start is not None
+                and provenance.evaluation_period[0] != query.start
+            )
+            or (query.end is not None and provenance.evaluation_period[1] != query.end)
         ):
             raise _error(
                 "EVIDENCE_IDENTITY_MISMATCH", "factor_report_identity_mismatch"
             )
+        sample = record.sample
+        if sample is None or sample.unpriced_label_count is None:
+            raise _error("EVIDENCE_PROVENANCE_INCOMPLETE", "factor_sample_missing")
+        if (
+            sample.knowledge_cutoff > context.publication_cutoff
+            or record.created_at > context.knowledge_cutoff
+        ):
+            raise _error("EVIDENCE_TEMPORAL_INVALID", "factor_report_future")
         payload = EvidencePayloadReadModel.seal(
-            schema_version=1,
-            value={"factor_evaluation": report},
+            schema_version=2,
+            value={"factor_evaluation": record.payload},
         )
         reference = EvidenceArtifactReference(
-            artifact_id=f"factor:{factor_id}:v{factor_version}:{catalog_snapshot_id}",
+            artifact_id=record.run_id,
             artifact_kind="factor_evaluation",
             content_hash=payload.payload_hash,
         )
@@ -292,6 +296,7 @@ class ResearchEvidenceQueryFacade:
             lineage=(
                 f"factor:{factor_id}:v{factor_version}",
                 f"snapshot:{catalog_snapshot_id}",
+                f"evaluation:{record.run_id}",
             ),
         )
 

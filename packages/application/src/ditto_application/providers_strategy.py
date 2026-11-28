@@ -35,8 +35,10 @@ from ditto_application.queries.backtest import (
 )
 from ditto_application.queries.backtest_trade import BacktestTradeQueryFacade
 from ditto_application.queries.comparison import ComparisonQueryFacade
-from ditto_application.queries.evaluation import FactorEvaluationFacade
 from ditto_application.queries.experiments import ExperimentQueryFacade
+from ditto_application.queries.factor_evaluation_runs import (
+    FactorEvaluationRunQueryService,
+)
 from ditto_application.queries.lineage import LineageQueryFacade
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.portfolio_actual import PortfolioActualQueryFacade
@@ -128,7 +130,7 @@ class AppStrategyQueryProvider(Provider):
     def research_evidence_query_facade(
         self,
         experiment_query: ExperimentQueryFacade,
-        factor_evaluation: FactorEvaluationFacade,
+        factor_evaluation: FactorEvaluationRunQueryService,
         strategy_query: StrategyQueryFacade,
         backtest_query: BacktestQueryFacade,
     ) -> ResearchEvidenceQueryFacade:

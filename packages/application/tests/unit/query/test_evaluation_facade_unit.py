@@ -1,5 +1,6 @@
 """Factor evaluation through actual canonical data and immutable factor runs."""
 
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -184,6 +185,7 @@ def test_saved_evaluation_and_idempotent_replay_recheck_input(
         CreateFactorEvaluationRun,
         CreateFactorEvaluationRunRequest,
     )
+    from ditto_application.queries.evidence_contracts import FactorEvidenceQuery
     from ditto_application.queries.factor_evaluation_runs import (
         FactorEvaluationRunQueryService,
     )
@@ -191,7 +193,7 @@ def test_saved_evaluation_and_idempotent_replay_recheck_input(
         SQLiteFactorEvaluationRunStore,
     )
 
-    facade, canonical, _version, _ = evaluation_runtime
+    facade, canonical, version, _ = evaluation_runtime
     store = SQLiteFactorEvaluationRunStore(sqlite_client)
     store.init_schema()
     process = CreateFactorEvaluationRun(
@@ -207,7 +209,7 @@ def test_saved_evaluation_and_idempotent_replay_recheck_input(
         rolling_ir_window=2,
         asset_class="stock",
         dataset_id="daily",
-        catalog_snapshot_id="requested-sample",
+        catalog_snapshot_id=version,
         universe="equities",
         idempotency=MutationIdempotency(
             operation_id="evaluation",
@@ -222,6 +224,22 @@ def test_saved_evaluation_and_idempotent_replay_recheck_input(
         query.get("factor.test", record.run_id).summary.input_identity
         == record.input_identity
     )
+    evidence = FactorEvidenceQuery(
+        "factor.test",
+        1,
+        "daily",
+        version,
+        "equities",
+        *record.provenance.evaluation_period,
+    )
+    assert query.get_matching_diagnostic(evidence) == record
+    with pytest.raises(AppQueryError, match="factor_report_not_saved"):
+        query.get_matching_diagnostic(replace(evidence, start="2026-01-06"))
+    other = replace(request, universe="other", idempotency=None)
+    process.create(other)
+    process.create(replace(other, n_quantiles=3))
+    with pytest.raises(AppQueryError, match="factor_report_ambiguous"):
+        query.get_matching_diagnostic(replace(evidence, universe="other"))
     bind = canonical.bind
 
     def withdraw_after_binding(version_id, **kwargs):
@@ -231,15 +249,17 @@ def test_saved_evaluation_and_idempotent_replay_recheck_input(
 
     with monkeypatch.context() as patch:
         patch.setattr(canonical, "bind", withdraw_after_binding)
-        (listed,) = query.list_recent("factor.test")
+        listed = query.list_recent("factor.test")
         assert (
-            listed.unavailable_reason
+            listed[0].unavailable_reason
             == "canonical version revoked: withdrawn while listing results"
         )
-        assert listed.sample is None
+        assert all(item.sample is None for item in listed)
     with pytest.raises(AppQueryError, match="revoked"):
         query.get("factor.test", record.run_id)
-    assert query.list_recent("factor.test") == (listed,)
+    assert query.list_recent("factor.test") == listed
+    with pytest.raises(AppQueryError, match="revoked"):
+        query.get_matching_diagnostic(evidence)
     with pytest.raises(AppQueryError, match="revoked"):
         process.create(request)
     assert store.get(record.run_id) == record
