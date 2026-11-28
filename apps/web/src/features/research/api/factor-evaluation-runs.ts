@@ -20,6 +20,7 @@ export type FactorEvaluationSample = {
 	readonly eligibleCount?: number | null;
 	readonly missingRowCount?: number | null;
 	readonly immatureLabelCount?: number | null;
+	readonly unpricedLabelCount?: number | null;
 };
 
 type EvaluationValues = ReadonlyArray<number | null>;
@@ -160,6 +161,7 @@ function toSample(value: RunSummaryDTO): FactorEvaluationSample | null {
 		eligibleCount: sample.eligible_count ?? null,
 		missingRowCount: sample.missing_row_count ?? null,
 		immatureLabelCount: sample.immature_label_count ?? null,
+		unpricedLabelCount: sample.unpriced_label_count ?? null,
 	};
 }
 
@@ -207,7 +209,7 @@ export async function createFactorEvaluationRun(
 		n_quantiles: request.nQuantiles ?? 5,
 		rolling_ir_window: request.rollingIrWindow ?? 20,
 		asset_class: request.assetClass ?? "etf",
-		adj: request.adj ?? "none",
+		adj: request.adj ?? "hfq",
 		...(request.datasetId ? { dataset_id: request.datasetId } : {}),
 		...(request.catalogSnapshotId ? { catalog_snapshot_id: request.catalogSnapshotId } : {}),
 		...(request.universe ? { universe: request.universe } : {}),

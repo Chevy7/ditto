@@ -228,6 +228,17 @@ class TestPearsonICExtended:
 # ---------------------------------------------------------------------------
 
 
+def test_ic_inference_counts_only_exact_trading_session_lags() -> None:
+    ic = pl.DataFrame({"ic": [0.1, 0.2, 0.3, 0.4], "session_ordinal": [0, 1, 2, 4]})
+    stats = ic_summary(ic, overlap_sessions=1)
+    assert stats.mean == pytest.approx(0.25)
+    # Residual squares sum to 0.05. The two adjacent pairs contribute 0.005
+    # after the lag-1 Bartlett weight; session 4 has no partner on session 3.
+    expected_t = 0.25 / math.sqrt(0.055 / 3 / 4)
+    assert stats.t_stat == pytest.approx(expected_t)
+    assert stats.p_value == pytest.approx(math.erfc(expected_t / math.sqrt(2)))
+
+
 class TestICSummaryExtended:
     """Extended tests for ic_summary."""
 

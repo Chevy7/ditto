@@ -157,7 +157,9 @@ class FactorEvaluator:
                 ls_nav=empty,
                 monthly_ic=empty,
             )
-        ic_df = rank_ic(prepared.factor_df, prepared.return_df)
+        ic_df = rank_ic(
+            prepared.factor_df, prepared.return_df, min_samples=3 if gross_only else 2
+        )
         q_ret_df = quantile_returns(
             prepared.factor_df,
             prepared.return_df,

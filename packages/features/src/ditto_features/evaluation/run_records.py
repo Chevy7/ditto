@@ -56,15 +56,20 @@ FACTOR_EVALUATION_LABEL_DEFINITION_V4 = (
 FACTOR_EVALUATION_LABEL_DEFINITION_V5 = (
     "factor-evaluation.label.eligible_decision_section.close_to_close.v5"
 )
+FACTOR_EVALUATION_LABEL_DEFINITION_V6 = (
+    "factor-evaluation.label.priced_decision_section.close_to_close.v6"
+)
 _LEGACY_SCHEMA_VERSION = 2
 _DIAGNOSTIC_SCHEMA_VERSION = 3
 _DECISION_MEMBERSHIP_SCHEMA_VERSION = 4
 _ELIGIBILITY_SCHEMA_VERSION = 5
+_PRICED_LABEL_SCHEMA_VERSION = 6
 _LABEL_DEFINITIONS = {
     _LEGACY_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V2,
     _DIAGNOSTIC_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V3,
     _DECISION_MEMBERSHIP_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V4,
     _ELIGIBILITY_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V5,
+    _PRICED_LABEL_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V6,
 }
 _RUN_ID_PREFIX = "factor-evaluation:sha256:"
 _MONTHS_PER_YEAR = 12
@@ -196,7 +201,7 @@ class FactorEvaluationRunRecord:
         if self.label_definition != expected_label:
             raise ValueError("unsupported factor evaluation label definition")
         if self.corrects_run_id is not None and (
-            self.schema_version != _ELIGIBILITY_SCHEMA_VERSION
+            self.schema_version < _ELIGIBILITY_SCHEMA_VERSION
             or not re.fullmatch(f"{_RUN_ID_PREFIX}[a-f0-9]{{64}}", self.corrects_run_id)
         ):
             raise ValueError("invalid factor evaluation correction identity")
@@ -269,8 +274,12 @@ class FactorEvaluationRunRecord:
         ):
             raise ValueError("factor evaluation diagnostics axes are inconsistent")
 
-        if (self.schema_version == _ELIGIBILITY_SCHEMA_VERSION) != (
-            sample.eligible_count is not None
+        if (
+            sample.eligible_count is not None,
+            sample.unpriced_label_count is not None,
+        ) != (
+            self.schema_version >= _ELIGIBILITY_SCHEMA_VERSION,
+            self.schema_version >= _PRICED_LABEL_SCHEMA_VERSION,
         ):
             raise ValueError(
                 "factor evaluation coverage differs from its interpretation"
@@ -366,6 +375,8 @@ class FactorEvaluationRunRecord:
                     if series.sample.eligible_count is not None
                     else _DECISION_MEMBERSHIP_SCHEMA_VERSION
                 )
+                if series.sample.unpriced_label_count is not None:
+                    schema_version = _PRICED_LABEL_SCHEMA_VERSION
         ic_summary = ic_summary_value
         if (
             schema_version >= _DECISION_MEMBERSHIP_SCHEMA_VERSION

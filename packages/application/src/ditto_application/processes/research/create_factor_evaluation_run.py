@@ -29,9 +29,12 @@ from ditto_application.queries.evaluation import (
 )
 
 __all__ = [
+    "DEFAULT_DIAGNOSTIC_ADJUSTMENT",
     "CreateFactorEvaluationRun",
     "CreateFactorEvaluationRunRequest",
 ]
+
+DEFAULT_DIAGNOSTIC_ADJUSTMENT = "hfq"
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +49,7 @@ class CreateFactorEvaluationRunRequest:
     n_quantiles: int = 5
     rolling_ir_window: int = 20
     asset_class: str | None = None
-    adj: str = "none"
+    adj: str = DEFAULT_DIAGNOSTIC_ADJUSTMENT
     dataset_id: str = ""
     catalog_snapshot_id: str = ""
     universe: str = ""
@@ -144,7 +147,12 @@ class CreateFactorEvaluationRun:
                 asset_class=asset_class,
                 adj=request.adj,
                 rolling_ir_window=request.rolling_ir_window,
-                ic_summary_value=ic_summary(series.ic),
+                ic_summary_value=ic_summary(
+                    series.ic,
+                    overlap_sessions=request.holding_period - 1
+                    if sample.unpriced_label_count is not None
+                    else 0,
+                ),
                 created_at=self._clock(),
             )
             if request.corrects_run_id is not None:

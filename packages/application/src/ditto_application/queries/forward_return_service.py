@@ -13,8 +13,8 @@ from ditto_data.services.canonical_data import (
     CanonicalDataService,
     CanonicalRead,
 )
-from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_types import AdjType
+from ditto_features.evaluation.research_labels import priced_forward_return
 from ditto_features.evaluation.sample import FactorEvaluationSample
 from ditto_features.materialization.time_evidence import section_membership_refused
 from ditto_platform.foundation import get_environment
@@ -63,6 +63,9 @@ class ForwardReturnService:
         ).with_columns(pl.col("trade_date").str.to_date())
         self.asset_class: Literal["stock", "etf"] = self._scope.asset_class
         self._factor_frame = factor_frame
+        self._label_cache: (
+            tuple[tuple[date, date, int, AdjType], pl.DataFrame] | None
+        ) = None
         self._membership = membership_timeline(self._scope)
         aligned = self._align_cross_sections(factor_frame)
         self._aligned_dates = aligned.select(
@@ -201,16 +204,17 @@ class ForwardReturnService:
         """D and D+H exact closes within the publication's information cutoff."""
         cutoff = self._publication.manifest.inputs.source_cutoff
         return (
-            self._schedule.with_columns(
+            self._schedule.with_row_index("session_ordinal")
+            .with_columns(
                 pl.col("trade_date").shift(-holding_period).alias("exit_date"),
                 decision_close().shift(-holding_period).alias("exit_time"),
             )
             .filter(pl.col("exit_time") <= cutoff)
-            .select("trade_date", "exit_date")
+            .select("trade_date", "exit_date", "session_ordinal")
         )
 
     def sample(
-        self, start: str, end: str, holding_period: int
+        self, start: str, end: str, holding_period: int, *, adj: str = "none"
     ) -> tuple[FactorEvaluationSample, tuple[str, ...]]:
         """Describe the exact aligned candidates and the subset used for labels."""
         first, last = date.fromisoformat(start), date.fromisoformat(end)
@@ -223,11 +227,22 @@ class ForwardReturnService:
                 pl.col("value").is_finite().fill_null(False).alias("finite"),
             )
             .join(self.label_sessions(holding_period), on="trade_date", how="left")
+            .join(
+                self.compute(self.asset_class, start, end, holding_period, adj),
+                on=["trade_date", "instrument_id"],
+                how="left",
+                validate="1:1",
+            )
             .sort("trade_date", "instrument_id")
         )
         digest = hashlib.sha256()
         keys = candidates.select(
-            "trade_date", "instrument_id", "missing", "finite", "exit_date"
+            "trade_date",
+            "instrument_id",
+            "missing",
+            "finite",
+            "exit_date",
+            "forward_return",
         )
         for batch in keys.iter_slices(n_rows=16_384):
             digest.update(orjson.dumps(batch.rows(), option=orjson.OPT_APPEND_NEWLINE))
@@ -240,9 +255,13 @@ class ForwardReturnService:
         }
         finite = int(candidates["finite"].sum())
         missing = int(candidates["missing"].sum())
-        labeled = candidates.filter(
-            pl.col("finite") & pl.col("exit_date").is_not_null()
+        labeled = (
+            candidates["forward_return"].len()
+            - candidates["forward_return"].null_count()
         )
+        immature = candidates.filter(
+            pl.col("finite") & pl.col("exit_date").is_null()
+        ).height
         original = self._factor_frame.select(
             pl.col("trade_date").cast(pl.Date),
             pl.col("instrument_id").cast(pl.Int64),
@@ -268,13 +287,14 @@ class ForwardReturnService:
             instrument_count=len(ids),
             candidate_count=candidates.height,
             valid_value_count=finite,
-            labeled_count=labeled.height,
+            labeled_count=labeled,
             null_value_count=missing,
             nonfinite_value_count=candidates.height - finite - missing,
             unaligned_count=unaligned,
             eligible_count=eligible,
             missing_row_count=eligible - candidates.height,
-            immature_label_count=finite - labeled.height,
+            immature_label_count=immature,
+            unpriced_label_count=finite - immature - labeled,
         ), tuple(sorted(tickers.get(iid, str(iid)) for iid in ids))
 
     def compute(
@@ -288,8 +308,8 @@ class ForwardReturnService:
         """
         Close[D+T]/close[D]-1, with D+T counted on the published calendar.
 
-        Unmatured tail sessions have no label. A mature label missing either
-        endpoint is refused instead of silently extending its holding period.
+        Unmatured or unpriced rows have no label. Saved diagnostics count the
+        excluded rows separately and never extend the holding period.
         """
         if get_environment().is_production and not self._saved_diagnostics:
             raise AppQueryError(
@@ -304,6 +324,25 @@ class ForwardReturnService:
         start_date, end_date = date.fromisoformat(start), date.fromisoformat(end)
         if not self._scope.start <= start_date <= end_date <= self._scope.end:
             raise AppQueryError("label window exceeds canonical coverage")
+        key = (start_date, end_date, holding_period, adjustment)
+        self._canonical.assert_usable(self._publication.version_id)
+        cached = self._label_cache
+        if cached is not None and cached[0] == key:
+            rows = cached[1]
+        else:
+            rows = self._mature_labels(*key)
+            self._label_cache = (key, rows)
+        priced = rows.drop_nulls("forward_return")
+        if not self._saved_diagnostics and priced.height != rows.height:
+            raise AppQueryError(
+                "canonical label price missing or invalid at an exact session"
+            )
+        self._canonical.assert_usable(self._publication.version_id)
+        return priced
+
+    def _mature_labels(
+        self, start_date: date, end_date: date, holding_period: int, adjustment: AdjType
+    ) -> pl.DataFrame:
         dates = self.label_sessions(holding_period).filter(
             pl.col("trade_date").is_between(start_date, end_date)
         )
@@ -325,45 +364,43 @@ class ForwardReturnService:
             end=date.fromisoformat(str(dates["exit_date"].max())),
             instrument_ids=ids,
         )
-        cutoff = self._publication.manifest.inputs.source_cutoff
-        bars = visible_daily_facts(
-            self._canonical.read(self._publication, f"{asset_class}_daily", query),
-            cutoff,
-        )
-        if adjustment != AdjType.NONE:
-            factors = self._canonical.read(
-                self._publication,
-                "adj_factor" if asset_class == "stock" else "fund_adj",
-                query,
-            )
-            bars = adjust_retained_bars(
-                bars, visible_daily_facts(factors, cutoff), adj=adjustment, asof=None
-            )
-        prices = bars.select("instrument_id", "trade_date", "close")
+        prices = self._label_prices(query, adjustment)
         result = candidates.join(
             prices, on=["instrument_id", "trade_date"], how="left", validate="1:1"
         ).join(
-            prices.rename({"trade_date": "exit_date", "close": "exit_close"}),
+            prices.rename({"trade_date": "exit_date", "price": "exit_price"}),
             on=["instrument_id", "exit_date"],
             how="left",
             validate="m:1",
         )
-        if result.filter(
-            pl.any_horizontal(
-                pl.col("close", "exit_close").is_null()
-                | ~pl.col("close", "exit_close").is_finite()
-                | (pl.col("close", "exit_close") <= 0)
-            )
-        ).height:
-            raise AppQueryError(
-                "canonical label price missing or invalid at an exact session"
-            )
-        labels = result.select(
+        return result.select(
             "instrument_id",
             "trade_date",
-            (pl.col("exit_close") / pl.col("close") - 1).alias("forward_return"),
+            priced_forward_return(pl.col("price"), pl.col("exit_price")).alias(
+                "forward_return"
+            ),
         )
-        if not labels["forward_return"].is_finite().all():
-            raise AppQueryError("canonical forward label is not finite")
-        self._canonical.assert_usable(self._publication.version_id)
-        return labels
+
+    def _label_prices(self, query: CanonicalRead, adjustment: AdjType) -> pl.DataFrame:
+        cutoff = self._publication.manifest.inputs.source_cutoff
+        bars = visible_daily_facts(
+            self._canonical.read(self._publication, f"{self.asset_class}_daily", query),
+            cutoff,
+        ).select("instrument_id", "trade_date", pl.col("close").alias("price"))
+        if adjustment == AdjType.NONE:
+            return bars
+        dataset = "adj_factor" if self.asset_class == "stock" else "fund_adj"
+        factors = visible_daily_facts(
+            self._canonical.read(self._publication, dataset, query), cutoff
+        ).select("instrument_id", "trade_date", "adj_factor")
+        factor = pl.col("adj_factor")
+        # QFQ and HFQ give the same return: the common baseline cancels.
+        return bars.join(
+            factors, on=["instrument_id", "trade_date"], how="left", validate="1:1"
+        ).select(
+            "instrument_id",
+            "trade_date",
+            pl.when(factor.is_finite() & (factor > 0))
+            .then(pl.col("price") * factor)
+            .alias("price"),
+        )

@@ -153,8 +153,13 @@ def evaluation_runtime(
     ).with_columns(
         pl.col("trade_date").dt.weekday().le(5).cast(pl.Int64).alias("is_open")
     )
+    fund_adj = bars.select(
+        "instrument_id", "trade_date", pl.lit(1.0).alias("adj_factor")
+    )
     version_id = publish_market_inputs(
-        canonical, {"etf_daily": bars, "calendar": calendar}, asset_class="etf"
+        canonical,
+        {"etf_daily": bars, "calendar": calendar, "fund_adj": fund_adj},
+        asset_class="etf",
     )
     reader, _ = materialize_factor(
         client,
@@ -203,7 +208,9 @@ def evaluation_runtime(
         | (pl.col("trade_date") != _TRADING_DAYS[0])
     )
     sparse_version = publish_market_inputs(
-        canonical, {"etf_daily": sparse_bars, "calendar": calendar}, asset_class="etf"
+        canonical,
+        {"etf_daily": sparse_bars, "calendar": calendar, "fund_adj": fund_adj},
+        asset_class="etf",
     )
     materialize_factor(
         client,
@@ -219,7 +226,7 @@ def evaluation_runtime(
     def republish() -> str:
         corrected = publish_market_inputs(
             canonical,
-            {"etf_daily": bars, "calendar": calendar},
+            {"etf_daily": bars, "calendar": calendar, "fund_adj": fund_adj},
             asset_class="etf",
             source_observations=("corrected-source",),
         )
@@ -461,12 +468,14 @@ def test_http_saved_diagnostics_are_gross_and_bound_to_the_actual_sample(
         assert saved.status_code == 200, saved.text
         results.append(saved.json()["data"])
     plain, annotated = results
+    assert plain["adj"] == "hfq"
     assert plain["sample"] == annotated["sample"]
     assert plain["sample"]["scope_key"] == "equities"
     assert plain["sample"]["knowledge_cutoff"].startswith("2027-01-01")
     assert plain["sample"]["candidate_count"] == 30
     assert plain["sample"]["valid_value_count"] == 30
     assert plain["sample"]["labeled_count"] == 30
+    assert plain["sample"]["unpriced_label_count"] == 0
     assert plain["period_end"] == end
 
     series = plain["series"]
@@ -542,7 +551,7 @@ def test_http_reports_missing_member_row_at_the_saved_decision(web: TestClient) 
     )
     assert response.status_code == 201, response.text
     saved = response.json()["data"]
-    assert saved["label_definition"].endswith(".v5")
+    assert saved["label_definition"].endswith(".v6")
     assert saved["sample"]["candidate_count"] == 5
     assert saved["sample"]["eligible_count"] == 6
     assert saved["sample"]["missing_row_count"] == 1

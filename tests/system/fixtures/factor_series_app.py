@@ -133,7 +133,15 @@ def _seed() -> None:
             pl.col("trade_date").dt.weekday().le(5).cast(pl.Int64).alias("is_open")
         )
         version_id = publish_market_inputs(
-            canonical, {"etf_daily": bars, "calendar": calendar}, asset_class="etf"
+            canonical,
+            {
+                "etf_daily": bars,
+                "calendar": calendar,
+                "fund_adj": bars.select(
+                    "instrument_id", "trade_date", pl.lit(1.0).alias("adj_factor")
+                ),
+            },
+            asset_class="etf",
         )
         materialize_factor(
             SQLiteClient(pool),

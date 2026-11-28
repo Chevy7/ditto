@@ -74,6 +74,7 @@ describe("factor evaluation run api client", () => {
 		const body = (await requestJson(request)) as Record<string, unknown>;
 		expect(body["dataset_id"]).toBe("dataset-fx");
 		expect(body["holding_period"]).toBe(5);
+		expect(body["adj"]).toBe("hfq");
 		expect("version" in body).toBe(false);
 	});
 

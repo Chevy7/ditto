@@ -24,6 +24,7 @@ def _published(
     cutoff: datetime | None = None,
     future_close: float = 88.0,
     third_member: dict[str, JsonValue] | None = None,
+    split_and_missing_exit: bool = False,
 ):
     canonical = CanonicalDataService(tmp_path / "canonical")
     days = [date(2026, 1, d) for d in (2, 5, 6, 7, 8, 9, 12)]
@@ -57,6 +58,15 @@ def _published(
         )
     if missing_session:
         bars = bars.filter(pl.col("trade_date") != date(2026, 1, 6))
+    if split_and_missing_exit:
+        bars = bars.filter(
+            (pl.col("trade_date") != days[2]) | (pl.col("instrument_id") == 1)
+        ).with_columns(
+            pl.when(pl.col("trade_date") == days[2])
+            .then(10.0)
+            .otherwise(pl.col("close"))
+            .alias("close")
+        )
     calendar = pl.DataFrame(
         {"trade_date": pl.date_range(days[0], days[-1], eager=True)}
     ).with_columns(
@@ -189,6 +199,28 @@ def test_adjusted_labels_use_bound_factor_at_each_endpoint(
     )
     labels = service.compute(asset_class, "2026-01-05", "2026-01-05", 1, adj)
     assert labels["forward_return"].to_list() == pytest.approx([1.2, 1.2])
+
+
+def test_saved_labels_adjust_the_split_and_retain_the_unpriced_candidate(
+    tmp_path: Path,
+):
+    canonical, bound = _published(tmp_path, split_and_missing_exit=True)
+    service = ForwardReturnService(
+        canonical=canonical,
+        publication=bound,
+        factor_frame=_factor(),
+        saved_diagnostics=True,
+    )
+    day = "2026-01-05"
+    labels = service.compute("stock", day, day, 1, "hfq")
+    assert labels.select("instrument_id", "forward_return").rows() == [(1, 0.0)]
+    raw = service.compute("stock", day, day, 1, "none")
+    assert raw["forward_return"].to_list() == [-0.5]
+    sample, _ = service.sample(day, day, 1, adj="hfq")
+    assert sample.candidate_count == 2
+    assert sample.labeled_count == 1
+    assert sample.immature_label_count == 0
+    assert sample.unpriced_label_count == 1
 
 
 @pytest.mark.pit

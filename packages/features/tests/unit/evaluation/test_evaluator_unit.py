@@ -169,6 +169,16 @@ def evaluator(
 class TestFactorEvaluatorEvaluate:
     """Tests for FactorEvaluator.evaluate()."""
 
+    def test_gross_series_keeps_two_priced_members_without_claiming_rank_ic(
+        self,
+    ) -> None:
+        factor_df, return_df = _make_factor_and_return(n_dates=1, n_entities=2)
+        evaluator = FactorEvaluator(MockForwardReturnProvider(return_df))
+        series = evaluator.evaluate_series(factor_df, gross_only=True)
+        assert series.ic["ic"].to_list() == [None]
+        assert series.quantile_returns is not None
+        assert sum(series.quantile_returns[f"n_{i}"].sum() for i in range(1, 6)) == 2
+
     def test_returns_factor_evaluation_report(
         self,
         evaluator: FactorEvaluator,

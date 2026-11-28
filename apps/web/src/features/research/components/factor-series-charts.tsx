@@ -68,12 +68,19 @@ export function FactorSeriesCharts({
 
 				{sample && gross ? (
 					<>
+						{sample.unpricedLabelCount != null && (
+							<p>
+								Rank IC 每日最少 3 个有效样本 · {detail.icSummary.validDays ?? 0} 个有效交易日
+								{detail.holdingPeriod > 1 && ` · Newey–West 滞后 ${detail.holdingPeriod - 1} 个交易日`}
+							</p>
+						)}
 						<p>
 							{sample.scopeKey} · {sample.instrumentCount} 只证券 · 已观测 {sample.candidateCount} 个证券日
 							{" · "}有限值 {sample.validValueCount} · 有成熟标签 {sample.labeledCount}
 						</p>
 						<p>
-							未成熟标签 {sample.immatureLabelCount ?? sample.validValueCount - sample.labeledCount} · 缺值{" "}
+							未成熟标签 {sample.immatureLabelCount ?? sample.validValueCount - sample.labeledCount}
+							{sample.unpricedLabelCount != null && ` · 不可定价 ${sample.unpricedLabelCount}`} · 缺值{" "}
 							{sample.nullValueCount}
 							{" · "}非有限值 {sample.nonfiniteValueCount} · 未进入可用截面 {sample.unalignedCount}
 						</p>

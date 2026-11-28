@@ -5,6 +5,9 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
+from ditto_application.processes.research.create_factor_evaluation_run import (
+    DEFAULT_DIAGNOSTIC_ADJUSTMENT,
+)
 from ditto_platform.foundation.json_types import JsonValue
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -554,6 +557,7 @@ class FactorEvaluationSampleResponse(BaseModel):
     eligible_count: int | None = None
     missing_row_count: int | None = None
     immature_label_count: int | None = None
+    unpriced_label_count: int | None = None
 
 
 class QuantileForwardReturnsResponse(BaseModel):
@@ -658,7 +662,9 @@ class CreateFactorEvaluationRunBody(BaseModel):
         default=20, ge=2, le=250, description="滚动 IR 窗口(交易日)"
     )
     asset_class: Literal["stock", "etf"] = Field(default="etf", description="资产类别")
-    adj: Literal["none", "qfq", "hfq"] = Field(default="none", description="复权类型")
+    adj: Literal["none", "qfq", "hfq"] = Field(
+        default=DEFAULT_DIAGNOSTIC_ADJUSTMENT, description="复权类型"
+    )
     dataset_id: str | None = Field(
         default=None, min_length=1, description="人工数据集标签"
     )

@@ -70,7 +70,14 @@ def evaluation_runtime(sqlite_client, tmp_path):
     )
     canonical = CanonicalDataService(tmp_path / "canonical")
     version = publish_market_inputs(
-        canonical, {"stock_daily": frame, "calendar": calendar}
+        canonical,
+        {
+            "stock_daily": frame,
+            "calendar": calendar,
+            "adj_factor": frame.select(
+                "instrument_id", "trade_date", pl.lit(1.0).alias("adj_factor")
+            ),
+        },
     )
     reader, result = materialize_factor(
         sqlite_client,

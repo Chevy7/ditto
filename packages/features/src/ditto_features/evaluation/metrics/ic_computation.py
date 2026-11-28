@@ -39,6 +39,7 @@ def rank_ic(
     return_col: str = "forward_return",
     date_col: str = "trade_date",
     entity_col: str = "instrument_id",
+    min_samples: int = 2,
 ) -> pl.DataFrame:
     """
     Compute daily Spearman Rank IC.
@@ -53,6 +54,7 @@ def rank_ic(
         return_col: Name of the forward return column.
         date_col: Name of the date column.
         entity_col: Name of the entity identifier column.
+        min_samples: Minimum paired observations for a date's Rank IC.
 
     Returns:
         ``pl.DataFrame[date, ic]`` sorted ascending by date.
@@ -66,10 +68,8 @@ def rank_ic(
     result = (
         joined.group_by(date_col)
         .agg(
-            ic=pl.corr(
-                pl.col(factor_col),
-                pl.col(return_col),
-                method="spearman",
+            ic=pl.when(pl.len() >= min_samples).then(
+                pl.corr(pl.col(factor_col), pl.col(return_col), method="spearman")
             ),
         )
         .sort(date_col)
@@ -133,6 +133,7 @@ def ic_summary(
     *,
     ic_col: str = "ic",
     date_col: str = "trade_date",
+    overlap_sessions: int = 0,
 ) -> ICSummary:
     """
     Compute IC time-series statistical summary.
@@ -145,14 +146,14 @@ def ic_summary(
             :func:`pearson_ic`.
         ic_col: Name of the IC column.
         date_col: Name of the date column.
+        overlap_sessions: Bartlett lag for Newey–West inference. A nonzero
+            lag requires exact ``session_ordinal`` values from the calendar.
 
     Returns:
         An :class:`~ditto_features.evaluation.report.ICSummary` instance.
 
     """
-    clean = (
-        ic_df.select(pl.col(ic_col)).drop_nulls().filter(pl.col(ic_col).is_not_nan())
-    )
+    clean = ic_df.filter(pl.col(ic_col).is_finite())
     n = clean.height
     if n == 0:
         return ICSummary(
@@ -164,7 +165,7 @@ def ic_summary(
             win_rate=0.0,
         )
 
-    ic_vals = clean.to_series()
+    ic_vals = clean[ic_col]
     mean_val = scalar_to_float(ic_vals.mean())
     std_raw = ic_vals.std(ddof=1)
     std_val = scalar_to_float(std_raw)
@@ -181,9 +182,13 @@ def ic_summary(
         )
 
     icir = mean_val / std_val
-    t_stat = mean_val / (std_val / math.sqrt(n))
-    # Two-sided p-value from t-distribution with n-1 degrees of freedom.
-    p_value = two_sided_p_value(t_stat, n - 1)
+    if overlap_sessions:
+        error = _overlap_standard_error(clean, ic_col, mean_val, overlap_sessions)
+        t_stat = mean_val / error if error > 0 else 0.0
+        p_value = math.erfc(abs(t_stat) / math.sqrt(2))
+    else:
+        t_stat = mean_val / (std_val / math.sqrt(n))
+        p_value = two_sided_p_value(t_stat, n - 1)
     win_rate = scalar_to_float((ic_vals > 0).mean())
 
     return ICSummary(
@@ -194,6 +199,24 @@ def ic_summary(
         p_value=p_value,
         win_rate=win_rate,
     )
+
+
+def _overlap_standard_error(
+    clean: pl.DataFrame, ic_col: str, mean: float, lag: int
+) -> float:
+    rows = clean.select("session_ordinal", ic_col)
+    ordinals = rows["session_ordinal"]
+    if ordinals.null_count() or ordinals.n_unique() != rows.height:
+        raise ValueError("IC inference requires unique trading session ordinals")
+    residuals = {ordinal: value - mean for ordinal, value in rows.iter_rows()}
+    variance_sum = math.fsum(value * value for value in residuals.values())
+    for offset in range(1, lag + 1):
+        covariance_sum = math.fsum(
+            value * residuals.get(ordinal - offset, 0.0)
+            for ordinal, value in residuals.items()
+        )
+        variance_sum += 2 * (1 - offset / (lag + 1)) * covariance_sum
+    return math.sqrt(max(0.0, variance_sum) / (rows.height - 1) / rows.height)
 
 
 # ---------------------------------------------------------------------------

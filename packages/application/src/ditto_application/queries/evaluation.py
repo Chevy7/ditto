@@ -205,7 +205,7 @@ class FactorEvaluationFacade:
             quantiles = series.quantile_returns
             if quantiles is not None and not quantiles.is_empty():
                 sample, instruments = forward_returns.sample(
-                    *series.period, series.holding_period
+                    *series.period, series.holding_period, adj=options.adj
                 )
                 endpoints = quantiles.select("trade_date").join(
                     forward_returns.label_sessions(series.holding_period),
@@ -216,6 +216,12 @@ class FactorEvaluationFacade:
                 )
                 series = replace(
                     series,
+                    ic=series.ic.join(
+                        endpoints.select("trade_date", "session_ordinal"),
+                        on="trade_date",
+                        validate="1:1",
+                        maintain_order="left",
+                    ),
                     sample=sample,
                     gross_forward_returns=GrossForwardReturns(
                         label_end_dates=tuple(

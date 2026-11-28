@@ -14122,7 +14122,7 @@
         "description": "Explicit evaluation-run creation body.\n\nPins evaluation options. The saved sample is derived from the materialized\nfactor and its canonical publication. Legacy caller labels are annotations.",
         "properties": {
           "adj": {
-            "default": "none",
+            "default": "hfq",
             "description": "复权类型",
             "enum": [
               "none",
@@ -20905,6 +20905,17 @@
           "unaligned_count": {
             "title": "Unaligned Count",
             "type": "integer"
+          },
+          "unpriced_label_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpriced Label Count"
           },
           "valid_value_count": {
             "title": "Valid Value Count",

@@ -33,6 +33,7 @@ __all__ = [
     "ResearchLabelFrame",
     "build_forward_return_labels",
     "label_spec_payload",
+    "priced_forward_return",
 ]
 
 RESEARCH_LABEL_FORWARD_RETURN_V1 = "research.label.forward_return.next_open_hold5.v1"
@@ -98,6 +99,17 @@ def label_spec_hash() -> str:
     """Return the SHA-256 identity of the v1 label definition."""
     encoded = orjson.dumps(label_spec_payload(), option=orjson.OPT_SORT_KEYS)
     return hashlib.sha256(encoded).hexdigest()
+
+
+def priced_forward_return(entry_price: pl.Expr, exit_price: pl.Expr) -> pl.Expr:
+    """Return an exact endpoint return when both scaled prices are usable."""
+    value = exit_price / entry_price - 1.0
+    valid = pl.all_horizontal(
+        entry_price.is_finite() & (entry_price > 0),
+        exit_price.is_finite() & (exit_price > 0),
+        value.is_finite(),
+    )
+    return pl.when(valid).then(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,13 +305,9 @@ def build_forward_return_labels(
 
     entry_value = pl.col("entry_open") * pl.col("entry_adj_factor")
     exit_value = pl.col("exit_close") * pl.col("exit_adj_factor")
-    label_value = exit_value / entry_value - 1.0
-    priced_path = pl.all_horizontal(
-        value.is_finite().fill_null(False) & (value > 0.0).fill_null(False)
-        for value in (entry_value, exit_value)
-    ) & label_value.is_finite().fill_null(False)
+    label_value = priced_forward_return(entry_value, exit_value)
     labels = decisions.with_columns(
-        pl.when(~priced_path)
+        pl.when(label_value.is_null())
         .then(pl.lit(LABEL_STATUS_PATH_INCOMPLETE))
         .when(pl.col("entry_buy_fillable").ne_missing(True))
         .then(pl.lit(LABEL_STATUS_UNFILLABLE_ENTRY))

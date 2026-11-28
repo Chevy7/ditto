@@ -30,6 +30,7 @@ export function factorRunMetricsRow(detail: FactorEvaluationRunDetail): FactorRu
 		available && value !== null ? value.toFixed(4) : "—";
 	const hasIc = !sample || icDays > 0;
 	const hasVariation = !sample || (icDays > 1 && (icSummary.std ?? 0) > 0);
+	const hasInference = hasVariation && (!sample || detail.holdingPeriod === 1 || sample.unpricedLabelCount != null);
 	return {
 		runId: detail.runId,
 		dataLimitations: detail.inputIdentity.dataLimitations.join("; "),
@@ -39,8 +40,8 @@ export function factorRunMetricsRow(detail: FactorEvaluationRunDetail): FactorRu
 		icMean: decimals(icSummary.mean, hasIc),
 		icStd: decimals(icSummary.std, !sample || icDays > 1),
 		icir: decimals(icSummary.icir, hasVariation),
-		tStat: decimals(icSummary.tStat, hasVariation && (!sample || detail.holdingPeriod === 1)),
-		pValue: decimals(icSummary.pValue, hasVariation && (!sample || detail.holdingPeriod === 1)),
+		tStat: decimals(icSummary.tStat, hasInference),
+		pValue: decimals(icSummary.pValue, hasInference),
 		winRate: decimals(icSummary.winRate, hasIc),
 		nDates: detail.nDates,
 		nSeriesDates: detail.series.dates.length,
@@ -162,6 +163,7 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 		"valid_value_count",
 		"labeled_count",
 		"unmatured_count",
+		"unpriced_label_count",
 		"null_value_count",
 		"nonfinite_value_count",
 		"unaligned_count",
@@ -199,6 +201,7 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 			sample.validValueCount,
 			sample.labeledCount,
 			sample.immatureLabelCount ?? sample.validValueCount - sample.labeledCount,
+			sample.unpricedLabelCount,
 			sample.nullValueCount,
 			sample.nonfiniteValueCount,
 			sample.unalignedCount,
