@@ -376,6 +376,11 @@ def _qualified_input() -> Generator[None]:
     try:
         yield
     except (AppQueryError, ValueError, AdjustmentFactorMissingError) as exc:
+        if (
+            isinstance(exc, AppQueryError)
+            and exc.details.get("reason") == "LABEL_INPUT_UNAVAILABLE"
+        ):
+            raise
         raise AppQueryError(
             str(exc), details={"reason": "EVALUATION_INPUT_REFUSED"}
         ) from exc

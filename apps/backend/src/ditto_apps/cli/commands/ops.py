@@ -15,7 +15,6 @@ from ditto_application.commands.quality_reconciliation import (
     ReconcileSourcesHandler,
 )
 from ditto_application.config import get_all_datasets
-from ditto_application.exceptions import AppError
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
@@ -26,11 +25,6 @@ from ditto_application.processes.quality.coverage_audit import (
 )
 from ditto_application.processes.quality.patrol import QualityPatrolService
 from ditto_application.queries.backtest import BacktestHistoricalCoverageQuery
-from ditto_application.queries.evaluation import (
-    EvaluationOptions,
-    FactorEvaluationFacade,
-)
-from ditto_application.queries.factor_ic_report import render_factor_ic_markdown
 from ditto_application.queries.ingestion_status import (
     DatasetMaturitySummary,
     IngestionStatusQueryFacade,
@@ -845,19 +839,8 @@ def factor_materialize(
 
 
 # ---------------------------------------------------------------------------
-# factor-ic: 离线因子 IC 诊断报告
+# factor-ic: 旧版诊断入口
 # ---------------------------------------------------------------------------
-
-
-def _fetch_factor_evaluation_facade() -> tuple[Container, FactorEvaluationFacade]:
-    """获取因子评估 facade, 失败时退出."""
-    container: Container = make_app_container()
-    try:
-        return container, container.get(FactorEvaluationFacade)
-    except Exception as exc:
-        typer.secho(f"获取服务失败: {exc}", fg=typer.colors.RED, err=True)
-        container.close()
-        raise typer.Exit(1) from exc
 
 
 @app.command("factor-ic")
@@ -885,33 +868,10 @@ def factor_ic(  # noqa: PLR0913 — CLI 命令回调，参数由 Typer 注入
         None, "--output", help="写入文件路径 (默认 stdout)"
     ),
 ) -> None:
-    """因子 IC 诊断: IC/ICIR/分层/多空/换手成本 Markdown 报告 (仅限非生产环境)."""
-    container, facade = _fetch_factor_evaluation_facade()
-    options = EvaluationOptions(
-        start=start,
-        end=end,
-        holding_period=holding_period,
-        n_quantiles=n_quantiles,
-        asset_class=asset_class,
-        run_regime_ic=regime,
-        run_performance_attribution=attribution,
-        dataset_id=dataset_id,
-        catalog_snapshot_id=catalog_snapshot_id,
-        universe=universe,
-        cost_bps=cost_bps,
+    """旧版入口。已保存的因子诊断可在研究工作台查看和导出。"""
+    typer.secho(
+        f"{factor} 在 {start} 至 {end} 不可评估。请在研究工作台查看已保存的因子诊断。",
+        fg=typer.colors.RED,
+        err=True,
     )
-    try:
-        report = facade.evaluate(factor, version=version, options=options)
-    except AppError as exc:
-        typer.secho(f"诊断失败: {exc}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(1) from exc
-    finally:
-        container.close()
-    markdown = render_factor_ic_markdown(report)
-    if output:
-        path = Path(output)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(markdown, encoding="utf-8")
-        typer.echo(str(path))
-    else:
-        typer.echo(markdown)
+    raise typer.Exit(1)

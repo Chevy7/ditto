@@ -66,6 +66,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 from ditto_data.provider import BarQuery, DataProvider
 from ditto_features.expression.compiler import ExpressionCompiler
+from ditto_features.factors.alpha import ALPHAS
 from ditto_features.factors.spec import FactorSpec
 from ditto_kernel.identity import InstrumentId
 
@@ -738,7 +739,7 @@ class AssembleSelectionFacts:
                 asof=as_of_date.isoformat(),
                 # Governed stock-lane price factors require adjusted prices;
                 # the adjustment lineage binds separately below.
-                adj="hfq",
+                adj=ALPHAS["momentum_1m"].price_adjustment,
                 # Lineage must come from this dataset's catalog entries, not
                 # any daily-bar dataset sharing the source/ticker/date keys.
                 dataset_id="stock_daily",

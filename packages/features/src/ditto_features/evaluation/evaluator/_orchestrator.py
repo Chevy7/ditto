@@ -141,6 +141,7 @@ class FactorEvaluator:
             effective_config,
             start=effective_start,
             end=effective_end,
+            keep_empty=gross_only and diagnostic_dates is not None,
         )
         if isinstance(prepared, FactorEvaluationReport):
             # 空输入：返回携带空帧的序列（调用方以 n_dates=0 呈现空态）。
@@ -212,7 +213,7 @@ class FactorEvaluator:
             period=(effective_start, effective_end),
             holding_period=effective_config.holding_period,
             n_quantiles=effective_config.n_quantiles,
-            n_dates=prepared.n_dates,
+            n_dates=max(prepared.n_dates, dates.height),
             ic=ic_df,
             rolling_ir=rolling,
             quantile_nav=quantile_nav,
@@ -282,6 +283,7 @@ class FactorEvaluator:
         *,
         start: str,
         end: str,
+        keep_empty: bool = False,
     ) -> FactorEvaluationReport | _PreparedData:
         """计算远期收益、清洗数据；空数据时返回空报告。"""
         return_df = self._fr_provider.compute(
@@ -297,7 +299,7 @@ class FactorEvaluator:
             start=start,
             end=end,
         )
-        if factor_df_clean.height == 0:
+        if factor_df_clean.is_empty() and not keep_empty:
             return empty_report(
                 factor_id="unknown",
                 factor_version=1,

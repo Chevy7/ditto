@@ -394,15 +394,13 @@ class ForwardReturnService:
         )
 
     def _label_prices(self, query: CanonicalRead, adjustment: AdjType) -> pl.DataFrame:
-        bars = self._visible_label_dataset(f"{self.asset_class}_daily", query).select(
-            "instrument_id", "trade_date", pl.col("close").alias("price")
-        )
+        bars = self._visible_label_dataset(
+            f"{self.asset_class}_daily", query, price_column="close"
+        ).rename({"close": "price"})
         if adjustment == AdjType.NONE:
             return bars
         dataset = "adj_factor" if self.asset_class == "stock" else "fund_adj"
-        factors = self._visible_label_dataset(dataset, query).select(
-            "instrument_id", "trade_date", "adj_factor"
-        )
+        factors = self._visible_label_dataset(dataset, query, price_column="adj_factor")
         factor = pl.col("adj_factor")
         # QFQ and HFQ give the same return: the common baseline cancels.
         return bars.join(
@@ -416,14 +414,28 @@ class ForwardReturnService:
         )
 
     def _visible_label_dataset(
-        self, dataset: str, query: CanonicalRead
+        self, dataset: str, query: CanonicalRead, *, price_column: str
     ) -> pl.DataFrame:
         try:
+            frame = self._canonical.read(self._publication, dataset, query)
+            columns = ("instrument_id", "trade_date", price_column)
+            if (
+                not set(columns).issubset(frame.columns)
+                or not frame.schema[price_column].is_numeric()
+            ):
+                raise ValueError(
+                    f"label frame requires {columns} with numeric {price_column}"
+                )
             return visible_daily_facts(
-                self._canonical.read(self._publication, dataset, query),
+                frame,
                 self._publication.manifest.inputs.source_cutoff,
-            )
-        except (OSError, ValueError) as error:
+            ).select(*columns)
+        except (
+            OSError,
+            ValueError,
+            pl.exceptions.ComputeError,
+            pl.exceptions.InvalidOperationError,
+        ) as error:
             version = self._publication.version_id
             raise AppQueryError(
                 f"unable to verify label input {dataset} from publication {version}",

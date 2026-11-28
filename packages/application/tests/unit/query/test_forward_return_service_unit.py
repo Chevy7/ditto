@@ -28,6 +28,7 @@ def _published(
     third_member: dict[str, JsonValue] | None = None,
     split_and_missing_exit: bool = False,
     include_adjustment: bool = True,
+    adjustment_column: str = "adj_factor",
 ):
     canonical = CanonicalDataService(tmp_path / "canonical")
     days = [date(2026, 1, d) for d in (2, 5, 6, 7, 8, 9, 12)]
@@ -93,7 +94,7 @@ def _published(
         pl.when(pl.col("trade_date") >= days[2])
         .then(2.0)
         .otherwise(1.0)
-        .alias("adj_factor"),
+        .alias(adjustment_column),
     )
     identity = publish_market_inputs(
         canonical,
@@ -230,8 +231,15 @@ def test_saved_labels_adjust_the_split_and_retain_the_unpriced_candidate(
     assert sample.unpriced_label_count == 1
 
 
-def test_adjusted_labels_refuse_missing_publication_inputs(tmp_path: Path):
-    canonical, bound = _published(tmp_path, include_adjustment=False)
+@pytest.mark.parametrize("include_adjustment", [False, True])
+def test_adjusted_labels_refuse_missing_publication_inputs(
+    tmp_path: Path, include_adjustment: bool
+):
+    canonical, bound = _published(
+        tmp_path,
+        include_adjustment=include_adjustment,
+        adjustment_column="wrong_factor",
+    )
     service = ForwardReturnService(
         canonical=canonical,
         publication=bound,
@@ -243,12 +251,17 @@ def test_adjusted_labels_refuse_missing_publication_inputs(tmp_path: Path):
     assert failure.value.details["data_version_id"] == bound.version_id
 
 
-def test_diagnostic_axis_covers_a_mature_day_with_no_exit_prices(tmp_path: Path):
+@pytest.mark.parametrize("finite_values", [True, False])
+def test_diagnostic_axis_covers_a_mature_day_without_usable_inputs(
+    tmp_path: Path, finite_values: bool
+):
     canonical, bound = _published(tmp_path, missing_session=True)
     service = ForwardReturnService(
         canonical=canonical,
         publication=bound,
-        factor_frame=_factor(),
+        factor_frame=_factor()
+        if finite_values
+        else _factor().with_columns(pl.lit(None, dtype=pl.Float64).alias("value")),
         saved_diagnostics=True,
     )
     series = FactorEvaluator(service).evaluate_series(
@@ -267,7 +280,7 @@ def test_diagnostic_axis_covers_a_mature_day_with_no_exit_prices(tmp_path: Path)
         sample.candidate_count,
         sample.labeled_count,
         sample.unpriced_label_count,
-    ) == (2, 0, 2)
+    ) == (2, 0, 2 if finite_values else 0)
 
 
 @pytest.mark.pit

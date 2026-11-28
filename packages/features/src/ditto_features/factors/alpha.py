@@ -12,6 +12,7 @@ ALPHAS: dict[str, FactorSpec] = {
         expression="ts_pct_change(market.close, 20)",
         dependencies=("market.close",),
         description="1-month price momentum (20-day return)",
+        price_adjustment="hfq",
     ),
     "momentum_12m": FactorSpec(
         id="momentum_12m",

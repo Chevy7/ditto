@@ -55,6 +55,8 @@ class FactorSpec:
     computation_type:
         ``"expression"`` (default) for DSL-based factors,
         ``"python"`` for factors requiring Python computation.
+    price_adjustment:
+        Price mode used for prepared market inputs in the current definition.
 
     """
 
@@ -64,3 +66,4 @@ class FactorSpec:
     description: str = ""
     calendar_context: FactorContext | None = None
     computation_type: Literal["expression", "python"] = "expression"
+    price_adjustment: Literal["none", "qfq", "hfq"] = "none"

@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 
 import orjson
+from ditto_kernel.strategy import ExecutionPolicy
 
 from ditto_features.derived_types import (
     DerivedRole,
@@ -62,6 +63,9 @@ def build_factor_derived_spec(factor_id: str, *, version: int = 1) -> DerivedSpe
         materialization_profile=MaterializationProfile.SERIES,
         expression=factor.expression,
         description=factor.description,
+        execution_policy=ExecutionPolicy(
+            adj_type="none" if version == 1 else factor.price_adjustment
+        ),
     )
 
 

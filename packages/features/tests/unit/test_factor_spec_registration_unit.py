@@ -34,6 +34,18 @@ def test_build_factor_derived_spec_uses_governed_expression() -> None:
     assert spec.effective_time_keys == ("trade_date",)
 
 
+def test_momentum_v2_uses_the_declared_adjusted_prices_and_keeps_v1_identity() -> None:
+    original = build_factor_derived_spec("momentum_1m", version=1)
+    updated = build_factor_derived_spec("momentum_1m", version=2)
+    assert original.execution_policy.adj_type == "none"
+    assert (
+        factor_spec_hash(original)
+        == "15779e8992702d584c39a7f0bcab493de0cfb52c781955d7a6841a0ca796392f"
+    )
+    assert updated.execution_policy.adj_type == "hfq"
+    assert updated.expression == original.expression
+
+
 def test_register_creates_draft_spec_and_is_idempotent(derived_sqlite_client) -> None:
     catalog = _catalog_service(derived_sqlite_client)
     first = register_governed_factor(catalog, "momentum_1m")
