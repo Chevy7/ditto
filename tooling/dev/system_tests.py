@@ -25,6 +25,7 @@ from tooling.dev.supervisor import (
     write_isolated_data_source_configuration,
 )
 from tooling.dev.toolchain import node_executable, validate_toolchain
+from tooling.dev.workstation_web import write_live_runtime_config
 
 _ISOLATED_OBSERVABILITY_CONFIG = """\
 LOG_LEVEL=WARNING
@@ -150,19 +151,7 @@ def _isolated_system_environment(
 
 
 def _write_runtime_config(web_root: Path, api_port: int) -> None:
-    target = web_root / "dist" / "ditto-runtime-config.json"
-    target.write_text(
-        json.dumps(
-            {
-                "schemaVersion": 1,
-                "runtime": "live",
-                "apiOrigin": f"http://127.0.0.1:{api_port}",
-            },
-            separators=(",", ":"),
-        )
-        + "\n",
-        encoding="utf-8",
-    )
+    write_live_runtime_config(web_root / "dist", api_port)
 
 
 def _preview_command(root: Path, node: str, web_port: int) -> list[str]:

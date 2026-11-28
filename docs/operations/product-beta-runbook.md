@@ -34,6 +34,18 @@ or rollback. Feature rollback is to disable the five Agent flags listed in
 [the R5 runbook](r5-agent-runbook.md#feature-flags-and-rollback) and restart the
 backend. Core research and paper trading remain usable without Agent model calls.
 
+For the production workstation, run this from the repository root after each Web
+build and before serving `dist`. Pass the ports of the deployed API and Web.
+
+```bash
+uv run --no-sync python -m tooling.dev.workstation_web \
+  --dist apps/web/dist --api-port 18059 --web-port 5173
+```
+
+The command checks the API environment, build identity, contract hash and CORS
+against the Web artifact before replacing `ditto-runtime-config.json`. Open the
+deployed Web URL in a fresh browser and check the Home and System pages.
+
 ## 3. Data update and acceptance
 
 For a deterministic certified-data check that performs no provider call:
