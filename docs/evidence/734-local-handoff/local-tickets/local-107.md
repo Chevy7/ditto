@@ -2,7 +2,7 @@
 
 - 本地 ID：local-107
 - 标签：ready-for-agent
-- 状态：实施中。正式 Web/API 与首份 T2 报告已验收，T3 机制实现已合入本地 `main`，正式 DQ、自然运行、告警及分用途签收待验
+- 状态：实施中。正式 Web/API 和 Prefect 已切到 T3 候选，首份 T2 报告读回及休市 worker 探针通过。正式开市摄取、自然窗口、告警及分用途签收待验
 - 负责人：Codex 认领首批实施整合。发布运维、量化研究和产品验收按下表分工
 - 父票：[数据侧终审评估地图](local-082.md)
 - 关联：[终审判决](local-092.md) · [原收口规格与实施回执](local-095.md) · [分用途验收规格](local-081.md) · [日用任务与签收](local-074.md)
@@ -299,3 +299,26 @@ P0 估算 **4.5–9 人日**，P1 **5–9 人日**。人日含开发和技术验
 | P1 · 覆盖和复发治理 | 待按 T5、T7–T10、T14 完成已存待验和未尝试分诊、缺口普查、ETF 身份及份额分母与分页、参考表空载荷、复权及 Fuyao 下钻、来源总览归因与接入守卫。台账迁移和历史证据升级保留 T6、T16 的触发及授权。 |
 | P1 · 实际用途与性能 | 已有短窗预检、正式 T2 保存读回和样本对账。待正式 UI 完成成功的 A 股价格回测、两财务表值级资格与适格短窗回放、ETF 事件回放及错误恢复。首页和系统页连到同版资格，补长窗首个缺口、冷暖装载及自然写入重叠实测。按各自前置条件验收资金画像、次日建议、Paper EOD 和 Manual 对账。 |
 | 按用途触发及整版签收 | 因子门补齐 T12 剩余金标与截面限制，有实际消费者再验自动因子同版对拍。严格历史、NAV、替代来源和故障域恢复沿原触发。待候选的正式自然与用途证据齐备后核销 47 项、四场景和本人签收。 |
+
+## 2026-11-29 T3 两融逐日完成凭据
+
+- **代码候选**为 `61019c4a0724fe153a4c8b5349155b6e76da392c`，在 `af511bd0d` 上从隔离分支 `codex/local-107-next` 续做。日更和分块共用市场完成规则。凭据绑定实际请求、逐日写入行数和沪深两市覆盖，北交所有记录时一并披露。逐证券完整率等待具备日期效力的两融名册，实际规模仍按晨窗专项逐日核验。
+- **拒绝与恢复**覆盖供应商零行、沪市单边、无法解析的深市身份、供应商重复行和同键异值。批次部分应答留存供应商载荷并维持原规范值。确定性身份和行级校验先于写入意图，未知写入结果维持阻断。单日补齐可以取得新完成凭据，09:16 恢复继续保留 09:15 的判定。首页对旧晨窗证据显示待核验，既有原截止回执按原件追溯。 [定向回归](/Users/chevy/Desktop/code/ditto-local-107-review/.cache/local-107-next/prewrite-recheck.log) · [候选 PIT 回归](/Users/chevy/Desktop/code/ditto-local-107-review/.cache/local-107-next/pit-reviewed.log)
+- **双轴复审**在固定提交上复验。标准轴闭合部分应答覆盖规范值、分块阻挡单日恢复、写前校验留下意图和混合快照身份问题。规格轴闭合分块吞重复行和旧晨窗显示问题。
+- **验证**在固定候选上运行后端 `task test`，18,934 通过、71 跳过。此前首轮出现一次 Typer `I/O operation on closed file`，基线和候选的该文件各 5 项复验通过。Web 质量门 2,289 项通过，行覆盖率 89.19%。本批契约无生成差异，严格检查和预期的 4 项一致性用例通过。 [后端全量](/Users/chevy/Desktop/code/ditto-local-107-review/.cache/local-107-next/backend-reviewed-full.log) · [Web 质量门](/Users/chevy/Desktop/code/ditto-local-107-review/.cache/local-107-next/web-quality-final.log) · [契约](/Users/chevy/Desktop/code/ditto-local-107-review/.cache/local-107-next/contract-final.log)
+- **系统回归**在固定候选上通过全部 121 项隔离 Chromium 用例。最后一次源码和测试类型检查均为 0 错误、0 警告，架构保留 43 项导入契约。 [Chromium 全量](/Users/chevy/Desktop/code/ditto-local-107-live/.cache/local-107-live/system-e2e.log) · [类型](/Users/chevy/Desktop/code/ditto-local-107-review/.cache/local-107-next/type-final-61019c4.log) · [架构](/Users/chevy/Desktop/code/ditto-local-107-live/.cache/local-107-live/architecture-final.log)
+
+### 旧回执影响与处置
+
+同一份北京时间 20:07 冻结的正式元数据上，日历 5,539 日、ETF 名册 27 日的覆盖计数一致。两融旧判定覆盖 2,369 个开市日，均缺新版逐日写入及市场范围凭据。最近五个开市日中，11 月 23–26 日原凭据受到影响，11 月 27 日仍只有零行观察。逐证券核对 11 月 23–26 日，每日 4,492 条留存应答均与实际规范值及下一开市日可知日期相符，其中沪市 2,019、深市 2,119、北交所 354 条。该轮为只读核验。 [覆盖差异](/Users/chevy/Desktop/code/ditto-local-107-review/.cache/local-107-next/coverage-impact.json) · [近窗规范行对账](/Users/chevy/Desktop/code/ditto-local-107-review/.cache/local-107-next/near-window-canonical-audit.json)
+
+近窗保留原回执，按恢复后的既定范围再核当日完成。11 月 27 日的原晨窗仍归 11 月 30 日 09:15。其余 2,365 个开市日的旧原件保持可审计，存在实际用途时沿 T16 核证或追加凭据，夜链沿原近五交易日预算运行。
+
+使用 11 月 26 日留存原件在候选的隔离 SQLite 和实际摄取入口复放，写入 4,492 行并取得新版逐日凭据，来源健康为 `fresh`。可知日为 11 月 27 日，重复摄取跳过。 [真实原件隔离复放](/Users/chevy/Desktop/code/ditto-local-107-live/.cache/local-107-live/isolated-real-margin.json)
+
+### 正式切换与排程恢复
+
+- **正式 Web/API**按用户当次授权于北京时间 21:09:31 完成切换。旧 API 关闭时遥测重试超过首轮 30 秒等待，原监听退出后启动新候选。正式 `127.0.0.1:5173` 指向 `127.0.0.1:18059`，CORS、就绪和同制品身份读回通过。API 与 worker 使用正式 `data` 状态根，从固定候选加载配置及规则，A 股和 ETF 规范指针及版本原件通过核对。 [切换回执](/Users/chevy/Desktop/code/ditto-local-107-live/.cache/local-107-live/formal-web-api.json) · [状态根及规范版本读回](/Users/chevy/Desktop/code/ditto-local-107-live/.cache/local-107-live/formal-state-readback.json)
+- **正式浏览器**从原 URL 读回 11 月 29 日首页、系统页 48 项来源健康及原动量 v2 报告 `b1608d5f…`，报告身份与原保存回执相符。 [浏览器读回](/Users/chevy/Desktop/code/ditto-local-107-live/.cache/local-107-live/formal-chromium.json)
+- **正式 Prefect**用原数据库恢复 `4200`，13 条部署显式绑定 `61019c4a0`，10 条原 cron 的参数、时区和启用状态逐项对账。11 月 29 日 02:00 修补及 07:30 的两条逾期排程保留原 ID，状态记为 `Cancelled` 并附停机错过说明。Worker `ditto-data-1` 发出新心跳，池为 `READY`，实际领取的休市探针在 21:10:37 完成。 [部署读回](/Users/chevy/Desktop/code/ditto-local-107-live/.cache/local-107-live/prefect-deployments.json) · [错过的原排程](/Users/chevy/Desktop/code/ditto-local-107-live/.cache/local-107-live/prefect-missed-schedules.json) · [实际领取](/Users/chevy/Desktop/code/ditto-local-107-live/.cache/local-107-live/prefect-smoke.json)
+- **后续硬截止**均为北京时间。11 月 30 日首个 02:00 修补、07:30 复查、08:35 起两融和 09:15 收口、21:55 夜链及 22:45 截止均已按候选排队。需按实际领取和正式源应答完成开市 DQ、三日自然发布及晨窗、分用途五日验收。若从 11 月 30 日起连续达标，收盘五日最早于 12 月 4 日 22:45 和 12 月 5 日 07:30 各自集齐。T4 告警、P1 日用旅程、47 项及本人签收沿原条件推进。 [下一轮自然排程](/Users/chevy/Desktop/code/ditto-local-107-live/.cache/local-107-live/prefect-next-runs.json)
