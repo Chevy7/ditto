@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
@@ -386,7 +387,11 @@ def deploy_all_flows(
     # entrypoint_type=MODULE_PATH: worker 以本机 venv 按模块导入 flow，
     # 无需 Docker 镜像或远端存储（process work pool 的本地部署形态）
     configs = _get_flow_configs(scope, include_backtest=include_backtest)
+    version = None
     if close_preflight_api_origin is not None:
+        version = os.getenv("DITTO_GIT_SHA")
+        if version is None or re.fullmatch(r"[0-9a-f]{40}", version) is None:
+            raise ValueError("Close alerts require the full deployment DITTO_GIT_SHA")
         configs.extend(_close_alert_config(close_preflight_api_origin, configs))
     deployments: list[Any] = []
     for config in configs:
@@ -398,6 +403,7 @@ def deploy_all_flows(
             parameters=config.parameters,
             schedule=config.schedule,
             entrypoint_type=EntrypointType.MODULE_PATH,
+            version=version,
         )
         deployments.append(deployment)
 

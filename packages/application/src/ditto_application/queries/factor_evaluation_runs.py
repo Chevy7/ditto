@@ -292,6 +292,13 @@ class FactorEvaluationRunQueryService:
         validate_evaluation_input(self._canonical, visible.input_identity)
         return visible
 
+    def recent_page(
+        self, factor_id: str, *, limit: int
+    ) -> tuple[tuple[FactorEvaluationRunSummaryView, ...], int]:
+        """Return the recent runs and the count of saved ledger entries."""
+        summaries = self.list_recent(factor_id, limit=limit)
+        return summaries, self._store.count_for_factor(factor_id)
+
     def list_recent(
         self,
         factor_id: str,

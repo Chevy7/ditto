@@ -109,7 +109,7 @@ describe("ordinary versioned backtest submission", () => {
 		fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-11-19" } });
 		expect(await screen.findByRole("alert")).toHaveTextContent("balance_sheet, income_statement");
 		expect(screen.getByRole("button", { name: "提交回测" })).toBeDisabled();
-		await user.click(screen.getByRole("button", { name: /选择版本/ }));
+		await user.click(screen.getByRole("button", { name: /选择版本 A 股价格与执行/ }));
 		await screen.findByText("所选规范数据覆盖至 2026-11-19。");
 		expect(screen.getByLabelText("规范数据版本（选填）")).toHaveValue(alternative);
 		expect(screen.getByRole("button", { name: "提交回测" })).toBeEnabled();

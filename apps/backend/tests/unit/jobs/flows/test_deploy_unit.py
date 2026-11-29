@@ -394,7 +394,10 @@ class TestDeployAllFlows:
         call_args = mock_deploy.call_args
         assert call_args.kwargs["work_pool_name"] == "test-pool"
 
-    def test_deploy_passes_schedule_to_deployment(self, mocker: MockerFixture):
+    @pytest.mark.parametrize("alerts", [False, True])
+    def test_deploy_passes_schedule_to_deployment(
+        self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, alerts: bool
+    ) -> None:
         """测试 schedule 被传递给 to_deployment。"""
         # Arrange
         mocker.patch("ditto_apps.jobs.flows.deploy.deploy")
@@ -414,8 +417,19 @@ class TestDeployAllFlows:
 
         mock_get_configs.return_value = [mock_config]
 
-        # Act
-        deploy_all_flows(work_pool_name="test-pool")
+        sha = "a" * 40
+        if alerts:
+            monkeypatch.setenv("DITTO_GIT_SHA", sha)
+            mocker.patch(
+                "ditto_apps.jobs.flows.deploy._close_alert_config", return_value=()
+            )
+            mocker.patch(
+                "ditto_apps.jobs.flows.deploy.install_close_failure_automation"
+            )
+        deploy_all_flows(
+            work_pool_name="test-pool",
+            close_preflight_api_origin="http://formal.local" if alerts else None,
+        )
 
         # Assert
         mock_config.flow.to_deployment.assert_called_once_with(
@@ -425,6 +439,7 @@ class TestDeployAllFlows:
             parameters={},
             schedule=SCHEDULE_EOD,
             entrypoint_type=EntrypointType.MODULE_PATH,
+            version=sha if alerts else None,
         )
 
     def test_deploy_all_flows_with_image(self, mocker: MockerFixture):

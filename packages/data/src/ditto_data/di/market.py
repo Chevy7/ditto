@@ -76,6 +76,10 @@ class MarketProvider(Provider):
 
     scope = Scope.APP
 
+    def __init__(self, *, read_only_metadata: bool = False) -> None:
+        super().__init__()
+        self._read_only_metadata = read_only_metadata
+
     @provide
     def market_readers(
         self,
@@ -101,7 +105,11 @@ class MarketProvider(Provider):
             stock_limit=StockLimitReader(_disclosed_market_parquet_store(settings)),
             index_bars=IndexBarsReader(store),
             global_index_bars=GlobalIndexBarsReader(global_store),
-            index_constituent=IndexConstituentReader(data_root=settings.data_root),
+            index_constituent=(
+                None
+                if self._read_only_metadata
+                else IndexConstituentReader(data_root=settings.data_root)
+            ),
             fx_bars=FxBarsReader(store),
             commodity_bars=CommodityBarsReader(store),
             futures_daily=FuturesDailyReader(futures_store),

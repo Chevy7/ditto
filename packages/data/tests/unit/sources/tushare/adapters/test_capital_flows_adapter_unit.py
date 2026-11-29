@@ -109,6 +109,7 @@ class TestCapitalFlowsAdapters:
             "vol",
             "ratio",
             "exchange",
+            "hk_hold_rows_before_collapse",
         ]
 
     def test_hsgt_top10_preserves_stopped_disclosure_nulls(self) -> None:

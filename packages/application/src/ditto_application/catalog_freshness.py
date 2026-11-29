@@ -248,8 +248,9 @@ def has_pending_date(
     dataset: str,
     source: str,
     trade_date: str,
+    snapshots: ProviderSnapshotReader | None = None,
 ) -> bool:
-    """Fence unresolved writes until a newer, attested market repair covers the day."""
+    """Fence unresolved writes until a newer market receipt attests this day."""
     as_of = _utcnow()
     pending = tuple(
         item
@@ -258,13 +259,16 @@ def has_pending_date(
     )
     if not pending:
         return False
-    if any(item.is_active_write_intent(as_of) for item in pending):
+    if snapshots is None or any(item.is_active_write_intent(as_of) for item in pending):
         return True
+    covering = covering_snapshots(
+        snapshots, dataset=dataset, source=source, trade_date=trade_date
+    )
+    completed = _completion_times(
+        covering, lifecycle.list_complete(dataset_id=dataset, source=source)
+    )
     return _pending_after_repair(
-        pending,
-        lifecycle.list_complete(dataset_id=dataset, source=source),
-        trade_date,
-        as_of,
+        pending, covering, completed, dataset, trade_date, as_of
     )
 
 
@@ -293,19 +297,21 @@ def _pending_for_date(item: PartitionCheckpoint, trade_date: str) -> bool:
 
 def _pending_after_repair(
     pending: tuple[PartitionCheckpoint, ...],
-    completions: tuple[PartitionCheckpoint, ...],
+    observed: tuple[ProviderSnapshot, ...],
+    completed: Mapping[str, datetime],
+    dataset: str,
     trade_date: str,
     as_of: datetime,
 ) -> bool:
     if not pending:
         return False
+    covering = _market_snapshots(observed, dataset=dataset, trade_date=trade_date)
     latest_repair = max(
         (
-            item.updated_at
-            for item in completions
-            if item.complete_evidence_id is not None
-            and item.request_start <= trade_date <= item.request_end
-            and not _instrument_partition(item.chunk_id, item.source, item.dataset_id)
+            completed[item.snapshot_id]
+            for item in covering
+            if item.snapshot_id in completed
+            and _market_scope_qualified(item, trade_date)
         ),
         default=datetime.min.replace(tzinfo=UTC),
     )
@@ -413,7 +419,11 @@ def completed_covering_snapshot(
 ) -> ProviderSnapshot | None:
     """Latest observed completed snapshot covering one date, if any."""
     if has_pending_date(
-        lifecycle, dataset=dataset, source=source, trade_date=trade_date
+        lifecycle,
+        dataset=dataset,
+        source=source,
+        trade_date=trade_date,
+        snapshots=snapshots,
     ):
         return None
     completed = completed_snapshots(
@@ -475,7 +485,11 @@ def source_coverage_evidence(
         candidates,
         completed,
         pending=has_pending_date(
-            lifecycle, dataset=dataset, source=source, trade_date=trade_date
+            lifecycle,
+            dataset=dataset,
+            source=source,
+            trade_date=trade_date,
+            snapshots=snapshots,
         ),
     )
 
@@ -581,13 +595,10 @@ def source_coverage_for_scope(
     facts = reader(keys, trade_dates)
     pending: dict[tuple[str, str], list[PartitionCheckpoint]] = defaultdict(list)
     snapshots: dict[tuple[str, str], list[ProviderSnapshot]] = defaultdict(list)
-    completions: dict[tuple[str, str], list[PartitionCheckpoint]] = defaultdict(list)
     for item in facts.pending:
         pending[item.dataset_id, item.source].append(item)
     for item in facts.snapshots:
         snapshots[item.dataset_id, item.source].append(item)
-    for item in facts.completions:
-        completions[item.dataset_id, item.source].append(item)
     completed = _completion_times(facts.snapshots, facts.completions)
     logs = {(log.dataset, log.source, log.trade_date): log for log in facts.logs}
     assessments: dict[tuple[str, str, str], SourceCoverageEvidence] = {}
@@ -595,7 +606,6 @@ def source_coverage_for_scope(
         metadata = default_dataset_metadata().get(dataset)
         sla_hours = metadata.freshness_sla_hours if metadata is not None else None
         observed = tuple(snapshots[dataset, source])
-        repairs = tuple(completions[dataset, source])
         for day in trade_dates:
             if sla_hours is None:
                 evidence = SourceCoverageEvidence(source, "not_applicable", None)
@@ -613,7 +623,9 @@ def source_coverage_for_scope(
                             for item in pending[dataset, source]
                             if _pending_for_date(item, day)
                         ),
-                        repairs,
+                        observed,
+                        completed,
+                        dataset,
                         day,
                         as_of,
                     ),
@@ -861,7 +873,11 @@ class PersistedIngestionEvidenceVerifier:
     ) -> ProviderSnapshot | None:
         """Return the exact completed snapshot attested by the date log."""
         if has_pending_date(
-            self.lifecycle, dataset=dataset, source=source, trade_date=trade_date
+            self.lifecycle,
+            dataset=dataset,
+            source=source,
+            trade_date=trade_date,
+            snapshots=self.snapshots,
         ):
             return None
         if type(checksum) is not str or not checksum:

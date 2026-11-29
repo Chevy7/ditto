@@ -33,7 +33,7 @@ from ditto_apps.api.mutation_idempotency import (
     IdempotencyKeyHeader,
     mutation_idempotency,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.common import APIResponse, PaginationResponse
 from ditto_apps.models.research import (
     CreateFactorEvaluationRunBody,
     FactorDailyCoverageResponse,
@@ -233,11 +233,16 @@ async def list_factor_evaluation_runs(
 ) -> APIResponse[tuple[FactorEvaluationRunSummaryResponse, ...]]:
     """List saved evaluation runs for one factor; missing artifacts stay empty."""
     try:
-        summaries = await asyncio.to_thread(query.list_recent, factor_id, limit=limit)
+        summaries, total = await asyncio.to_thread(
+            query.recent_page, factor_id, limit=limit
+        )
     except AppQueryError as exc:
         _raise_evaluation_run_error(exc)
     response.headers["Cache-Control"] = "no-store"
-    return APIResponse(data=tuple(_to_summary_dto(view) for view in summaries))
+    return APIResponse(
+        data=tuple(_to_summary_dto(view) for view in summaries),
+        pagination=PaginationResponse(total=total, limit=limit, offset=0),
+    )
 
 
 @router.get(

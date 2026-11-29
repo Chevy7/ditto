@@ -500,7 +500,8 @@ export function FactorEvaluationWorkbench({
 	const [showCreate, setShowCreate] = useState(false);
 	const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 	const [compareIds, setCompareIds] = useState<readonly string[]>([]);
-	const runs = runsQuery.data ?? [];
+	const runs = runsQuery.data?.items ?? [];
+	const savedRunTotal = runsQuery.data?.total ?? null;
 	const availableRuns = runs.filter((run) => !run.unavailableReason);
 	const activeRunId =
 		selectedRunId && !runs.some((run) => run.runId === selectedRunId && run.unavailableReason)
@@ -587,7 +588,9 @@ export function FactorEvaluationWorkbench({
 				<>
 					<div className="min-w-0 overflow-x-auto">
 						<table className="w-full min-w-3xl border-collapse text-xs" data-testid="factor-evaluation-runs-table">
-						<caption className="mb-2 text-left text-(--color-foreground-tertiary)">已保存 {runs.length} 次评价</caption>
+							<caption className="mb-2 text-left text-(--color-foreground-tertiary)">
+								{savedRunTotal === null ? `最近 ${runs.length} 次评价` : `已保存 ${savedRunTotal} 次评价`}
+							</caption>
 							<thead>
 								<tr className="border-b border-(--color-border-subtle) text-left text-(--color-foreground-tertiary)">
 									<th className="px-2 py-1.5 font-medium">比较</th>

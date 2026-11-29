@@ -112,6 +112,15 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 	const coveragePending = checkCoverage && (coverageQuery.isPending || coverageQuery.isFetching);
 	const coverage = checkCoverage && !coveragePending && coverageQuery.isSuccess ? coverageQuery.data : undefined;
 	const coverageEnd = coverage?.end_date;
+	const releaseName =
+		coverage?.scope_key === "csi_a_share"
+			? "A 股价格与执行"
+			: coverage?.scope_key === "csi_etf_broad"
+				? "ETF 价格与执行"
+				: "策略样本池规范发布";
+	const financialCoverage = coverage?.financial_coverage;
+	const financialDecision =
+		financialCoverage?.find((row) => row.candidate_count > 0 && row.common_count === 0) ?? financialCoverage?.[0];
 	const endOutsideCoverage = Boolean(coverageEnd && endDate > coverageEnd);
 	const candidateOnly = coverage?.alternatives?.some((item) => item.data_version_id === coverage.data_version_id);
 	const coverageBlocked = !key && (!coverage?.eligible || endOutsideCoverage);
@@ -267,9 +276,20 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 						) : null}
 						{coverage ? (
 							<>
-								<p className="break-all">
-									范围 {coverage.scope_key ?? "未记录"} · 版本 {coverage.data_version_id}
-								</p>
+								<p>{releaseName}</p>
+								<details>
+									<summary>版本详情</summary>
+									<p className="break-all">
+										范围 {coverage.scope_key ?? "未记录"} · 版本 {coverage.data_version_id}
+									</p>
+								</details>
+								{financialDecision ? (
+									<p>
+										{financialDecision.decision_date} 财务共同覆盖 {financialDecision.common_count}/
+										{financialDecision.eligible_candidate_count ?? financialDecision.candidate_count} · 信息截止{" "}
+										{financialDecision.knowledge_cutoff}
+									</p>
+								) : null}
 								{coverage.start_date ? <p>价格与执行覆盖起点 {coverage.start_date}。</p> : null}
 								{coverage.rebalance_freq && (
 									<p>
@@ -292,7 +312,8 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 										className="block break-all text-left underline"
 										onClick={() => setDataVersionId(option.data_version_id)}
 									>
-										选择版本 {option.data_version_id}（{option.start_date} 至 {option.end_date}）
+										选择版本 {releaseName}（{option.start_date} 至 {option.end_date}，
+										{option.data_version_id.slice(0, 8)}）
 									</button>
 								))}
 							</>
@@ -338,8 +359,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 					/>
 				</label>
 				<p id="backtest-data-version-help" className="text-xs text-(--color-foreground-secondary)">
-					准备数据可运行 <code>uv run python -m ditto_apps.cli.main data-products prepare-history 请求.json</code>
-					，再填入返回的数据版本。
+					留空使用当前发布。选择上方候选可固定到合格版本。
 				</p>
 				<label className="block">
 					初始资金（元）

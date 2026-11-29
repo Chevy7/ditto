@@ -229,6 +229,65 @@ def test_unresolved_writes_suspend_prior_completion(
         )
 
 
+def test_targeted_completion_cannot_unfence_a_market_write() -> None:
+    day = "2026-11-20"
+    with _evidence_support.evidence_stores() as stores:
+        original = datetime(2026, 11, 20, 13, tzinfo=UTC)
+        _evidence_support.commit_snapshot(
+            stores,
+            dataset="stock_daily",
+            request_start=day,
+            request_end=day,
+            row_count=1,
+            schema_version="market.stock_daily.v1",
+            checksum="a" * 32,
+            observed_at=original,
+        )
+        interrupted = original + timedelta(minutes=5)
+        stores.lifecycle.plan_partition(
+            PartitionCheckpoint(
+                chunk_id="interrupted-market",
+                dataset_id="stock_daily",
+                source="tushare",
+                request_start=day,
+                request_end=day,
+                status=PartitionLifecycleStatus.PLANNED,
+                payload_id="intent:revision",
+                complete_evidence_id=None,
+                error_code=None,
+                updated_at=interrupted,
+            )
+        )
+        stores.lifecycle.advance_partition(
+            "interrupted-market",
+            PartitionLifecycleStatus.PAYLOAD_COMMITTED,
+            occurred_at=interrupted,
+            evidence_id="payload:revision",
+        )
+        _evidence_support.commit_snapshot(
+            stores,
+            dataset="stock_daily",
+            request_start=day,
+            request_end=day,
+            row_count=1,
+            schema_version="market.stock_daily.v1",
+            checksum="b" * 32,
+            observed_at=interrupted + timedelta(minutes=5),
+            source_ticker="600000.SH",
+            chunk_id="later-narrow-observation",
+        )
+        assert (
+            source_coverage_evidence(
+                stores.snapshots,
+                stores.lifecycle,
+                dataset="stock_daily",
+                source="tushare",
+                trade_date=day,
+            ).status
+            == "stale"
+        )
+
+
 @pytest.mark.parametrize(
     ("dataset", "rows", "canonical_rows"),
     [

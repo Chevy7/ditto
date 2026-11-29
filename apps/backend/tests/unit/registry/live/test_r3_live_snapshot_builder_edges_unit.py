@@ -43,6 +43,7 @@ def _snapshot(
         request_end=request_end,
         checksum=f"checksum-{snapshot_id}",
         payload_retained=retained,
+        row_count=1,
         payload_uri=payload_uri,
         created_at=created_at,
         observations=(created_at,),

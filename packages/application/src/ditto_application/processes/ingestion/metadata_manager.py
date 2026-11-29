@@ -138,6 +138,7 @@ class MetadataManager:
             dataset=dataset,
             source=source,
             trade_date=trade_date,
+            snapshots=self._snapshot_reader,
         ):
             return IngestionSkipDecision(should_skip=False)
 

@@ -245,11 +245,17 @@ export async function createFactorEvaluationRun(
 }
 
 /** 列出已保存评价运行（只读，不触发计算）；空列表 = 无工件的诚实空态。 */
-export async function fetchFactorEvaluationRuns(factorId: string, limit = 20): Promise<FactorEvaluationRunSummary[]> {
-	const result = await apiClient.get("/api/v1/research/factors/{factor_id}/evaluation-runs", {
+export async function fetchFactorEvaluationRuns(
+	factorId: string,
+	limit = 20,
+): Promise<{ items: FactorEvaluationRunSummary[]; total: number | null }> {
+	const result = await apiClient.getPayload("/api/v1/research/factors/{factor_id}/evaluation-runs", {
 		params: { path: { factor_id: factorId }, query: { limit } },
 	});
-	return result.map((item: RunSummaryDTO) => toSummary(item));
+	return {
+		items: result.data.map((item: RunSummaryDTO) => toSummary(item)),
+		total: result.pagination?.total ?? null,
+	};
 }
 
 /** 读取单个已保存运行的序列与汇总（按存储原样，不重算）。 */

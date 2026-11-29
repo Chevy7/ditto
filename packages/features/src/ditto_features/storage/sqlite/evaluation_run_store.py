@@ -253,6 +253,14 @@ class SQLiteFactorEvaluationRunStore:
             expected_run_id=run_id,
         )
 
+    def count_for_factor(self, factor_id: str) -> int:
+        """Count all saved runs through the same per-factor ledger index."""
+        row = self._sqlite_client.fetchone(
+            "SELECT COUNT(*) AS total FROM factor_evaluation_run WHERE factor_id = ?",
+            (factor_id,),
+        )
+        return int(row["total"]) if row is not None else 0
+
     def list_for_factor(
         self,
         factor_id: str,

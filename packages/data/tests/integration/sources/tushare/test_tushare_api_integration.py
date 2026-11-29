@@ -50,7 +50,7 @@ class TestTushareEndToEnd:
         # 2. 测试 calendar 获取
         calendar = source.fetch_calendar("2024-01-01", "2024-01-05")
         assert calendar.height > 0, "Calendar 数据不应为空"
-        assert calendar.schema == {
+        assert calendar.select("trade_date", "is_open").schema == {
             "trade_date": pl.Date,
             "is_open": pl.Boolean,
         }

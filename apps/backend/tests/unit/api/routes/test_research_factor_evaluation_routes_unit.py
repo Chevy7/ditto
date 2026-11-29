@@ -159,12 +159,17 @@ async def test_create_maps_command_errors_to_unprocessable() -> None:
 
 async def test_list_projects_summaries() -> None:
     query = MagicMock(spec=FactorEvaluationRunQueryService)
-    query.list_recent.return_value = (to_factor_evaluation_run_summary(_record()),)
+    query.recent_page.return_value = (
+        (to_factor_evaluation_run_summary(_record()),),
+        21,
+    )
     route = cast(_ListRoute, _unwrap(routes.list_factor_evaluation_runs))
 
     result = await route(FACTOR_ID, Response(), query, limit=5)
 
-    query.list_recent.assert_called_once_with(FACTOR_ID, limit=5)
+    query.recent_page.assert_called_once_with(FACTOR_ID, limit=5)
+    assert result.pagination is not None
+    assert result.pagination.total == 21
     assert len(result.data) == 1
     assert result.data[0].factor_id == FACTOR_ID
     assert result.data[0].n_dates == 2

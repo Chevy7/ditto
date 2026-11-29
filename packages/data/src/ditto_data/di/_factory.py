@@ -29,7 +29,7 @@ def get_data_providers(*, read_only_metadata: bool = False) -> list[Provider]:
         SourcesProvider(),
         RuntimeProvider(read_only_metadata=read_only_metadata),
         MetadataProvider(),
-        MarketProvider(),
+        MarketProvider(read_only_metadata=read_only_metadata),
         FundamentalProvider(),
         CapitalProvider(),
         MacroProvider(),

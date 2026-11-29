@@ -79,13 +79,16 @@ describe("factor evaluation run api client", () => {
 	});
 
 	it("lists saved runs and maps every summary", async () => {
-		const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ data: [summaryDto()] }));
+		const fetchMock = vi.fn<typeof fetch>(async () =>
+			jsonResponse({ data: [summaryDto()], pagination: { total: 21, limit: 20, offset: 0, has_more: true } }),
+		);
 		vi.stubGlobal("fetch", fetchMock);
 
 		const runs = await fetchFactorEvaluationRuns(FACTOR_ID);
-		expect(runs).toHaveLength(1);
-		expect(runs[0]?.periodStart).toBe("2026-01-05");
-		expect(runs[0]?.rollingIrWindow).toBe(20);
+		expect(runs.items).toHaveLength(1);
+		expect(runs.total).toBe(21);
+		expect(runs.items[0]?.periodStart).toBe("2026-01-05");
+		expect(runs.items[0]?.rollingIrWindow).toBe(20);
 		expect(requestPath(capturedRequest(fetchMock.mock.calls))).toBe(
 			`/api/v1/research/factors/${FACTOR_ID}/evaluation-runs?limit=20`,
 		);
