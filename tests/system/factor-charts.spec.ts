@@ -145,9 +145,13 @@ test.describe
 			expect(seriesCsv).toContain("2027-01-01T00:00:00Z");
 			expect(seriesCsv).toContain("q_5_gross_forward_return");
 			expect(seriesCsv).toContain("record_type,source_observation");
-			const rows = seriesCsv.split("\r\n").slice(1);
-			expect(rows.filter((row) => row.endsWith(",observation,"))).toHaveLength(74);
-			expect(rows.filter((row) => row.includes(",source_observation,")).length).toBeGreaterThan(0);
+			const [columns = "", ...rows] = seriesCsv.split("\r\n");
+			const typeColumn = columns.split(",").indexOf("record_type");
+			const recordTypes = rows.map((row) => row.split(",")[typeColumn]);
+			expect(recordTypes.filter((type) => type === "observation")).toHaveLength(74);
+			expect(recordTypes).toContain("source_observation");
+			expect(recordTypes).toContain("daily_coverage");
+			expect(recordTypes).toContain("label_exclusion");
 
 			// 重复提交幂等：同请求身份再次生成 → 同一 run id，列表仍只有一行。
 			const duplicateRunId = await generateRun(page);

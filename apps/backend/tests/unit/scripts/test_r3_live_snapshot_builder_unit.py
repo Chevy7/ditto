@@ -888,7 +888,7 @@ def test_factor_evidence_freezes_every_versioned_code_registration() -> None:
     evidence = {item.input_id: item for item, _payload in factors}
 
     assert {
-        "momentum_1m@1",
+        "momentum_1m@2",
         "quality_roe@1",
         "value_pe@3",
         "volatility_factor@1",
