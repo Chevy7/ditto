@@ -92,6 +92,30 @@ beforeEach(() => {
 	server.use(...homeHandlers, ...portfolioHandlers);
 });
 
+it("shows legacy margin evidence as unverified at the original cutoff", async () => {
+	server.use(
+		http.get("*/api/v1/ingestion/close-readiness", () =>
+			HttpResponse.json({
+				data: {
+					trade_date: "2026-11-26",
+					checked_at: "2026-11-27T02:00:00Z",
+					calendar_status: "open",
+					datasets: [],
+					deadlines: [],
+					mail: [],
+					margin: {
+						trade_date: "2026-11-26",
+						status: "stored_unverified",
+						latest_status: "stored_unverified",
+					},
+				},
+			}),
+		),
+	);
+	render(<CloseDataHealth />, { wrapper: createWrapper() });
+	expect(await screen.findByText("两融 2026-11-26 · 09:15 待核验 · 旧凭据待核验")).toBeInTheDocument();
+});
+
 it.each([
 	["late registration", "2026-11-19T16:01:02.003Z", "20261120-000102.003 · 数据截至 2026-11-19 · 01234567"],
 	["missing registration time", null, "数据截至 2026-11-19 · 01234567"],

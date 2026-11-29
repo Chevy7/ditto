@@ -40,6 +40,13 @@ const DEADLINE_LABELS = {
 	unknown_at_deadline: "原截止状态未知",
 };
 
+const MARGIN_LATEST_LABELS: Record<string, string> = {
+	complete: "现已齐备",
+	late_complete: "已逾期补齐",
+	incomplete_market: "部分交易所待补",
+	stored_unverified: "旧凭据待核验",
+};
+
 const releaseClock = new Intl.DateTimeFormat("en-CA", {
 	timeZone: "Asia/Shanghai",
 	year: "numeric",
@@ -367,11 +374,7 @@ export function CloseDataHealth() {
 									两融 {margin.trade_date} · 09:15{" "}
 									{margin.status === "complete" ? "达标" : margin.status === "pending_or_late" ? "未达标" : "待核验"}
 									{" · "}
-									{margin.latest_status === "late_complete"
-										? "已逾期补齐"
-										: margin.latest_status === "complete"
-											? "现已齐备"
-											: "最新数据待齐"}
+									{MARGIN_LATEST_LABELS[margin.latest_status ?? ""] ?? "最新数据待齐"}
 								</p>
 							)}
 							{margin &&
@@ -379,7 +382,7 @@ export function CloseDataHealth() {
 									(receipt, index) =>
 										receipt && (
 											<p key={index === 0 ? "morning" : "latest"}>
-												{index === 0 ? "晨窗" : "最新"} · {receipt.rows} 行 · {receipt.exchanges.join("、")}
+												{index === 0 ? "晨窗" : "最近完成"} · {receipt.rows} 行 · {receipt.exchanges.join("、")}
 												<code className="block break-all">{receipt.snapshot_id}</code>
 											</p>
 										),

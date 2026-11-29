@@ -172,7 +172,7 @@ def margin_capital(metadata_db):
 @pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize("chunked", [False, True])
-@pytest.mark.parametrize("initial", ["empty", "sh_only", "unmapped_sz"])
+@pytest.mark.parametrize("initial", ["empty", "sh_only", "unmapped_sz", "duplicate"])
 def test_margin_requires_verified_rows_from_both_markets_per_day(
     tmp_path,
     service,
@@ -215,7 +215,9 @@ def test_margin_requires_verified_rows_from_both_markets_per_day(
         if initial == "empty":
             return frame.clear()
         if initial == "sh_only":
-            return frame.head(1)
+            return frame.head(1).with_columns(rzye=pl.lit(888.0))
+        if initial == "duplicate":
+            return pl.concat([frame, frame.head(1)])
         return frame.with_columns(ts_code=pl.Series(["600247.SH", "999999.SZ"]))
 
     adapter = CapitalTushareAdapter(_client=Mock(query=Mock(side_effect=query)))
@@ -289,7 +291,12 @@ def test_margin_requires_verified_rows_from_both_markets_per_day(
 
         ready = True
         time_machine.move_to(f"{next_open} 09:16:00+08:00", tick=False)
-        result = ingest()
+        # A failed chunk can heal one date through the regular daily repair entry.
+        result = (
+            coordinator.ingest_date(dataset, day, force=True)
+            if chunked and initial == "sh_only"
+            else ingest()
+        )
         assert result.status == "success", result
         (complete,) = ports.lifecycle_reader.list_complete(dataset_id=dataset)
         for observation in observations:
@@ -305,11 +312,12 @@ def test_margin_requires_verified_rows_from_both_markets_per_day(
             "WHERE trade_date = ? AND instrument_id = 4",
             [day],
         ) == {"margin_buy_balance": 100.0, "knowledge_date": next_open}
-        skipped = coordinator.ingest_date(dataset, day)
-        assert skipped.status == "skipped", skipped
-        assert skipped.quality_evidence is not None
-        assert skipped.quality_evidence.kind == "persisted_ingestion_l1_l2"
-        assert skipped.quality_evidence.levels == ("l1", "l2")
+        _assert_margin_skip(coordinator.ingest_date(dataset, day))
+        if initial == "sh_only":
+            ready = False
+            _assert_partial_margin_preserves_recovery(
+                coordinator, metadata_db, margin, day, release, deadline, time_machine
+            )
 
 
 def _assert_incomplete_margin(
@@ -333,6 +341,8 @@ def _assert_incomplete_margin(
         assert log is not None
         assert log.status is IngestionStatus.FAIL
         assert "缺少交易所 ['SZ']" in (log.error_message or "")
+    elif initial == "duplicate":
+        assert result.error == "DQ_BLOCKED"
 
 
 def _assert_late_margin_recovery(margin, day, release, deadline, at_deadline):
@@ -358,6 +368,31 @@ def _assert_margin_source_health(ports, day):
     )
     assert source_health.selected_source_health is not None
     assert source_health.selected_source_health.row_count == 2
+
+
+def _assert_margin_skip(skipped):
+    assert skipped.status == "skipped", skipped
+    assert skipped.quality_evidence is not None
+    assert skipped.quality_evidence.kind == "persisted_ingestion_l1_l2"
+    assert skipped.quality_evidence.levels == ("l1", "l2")
+
+
+def _assert_partial_margin_preserves_recovery(
+    coordinator, metadata_db, margin, day, release, deadline, time_machine
+):
+    cutoff = deadline + timedelta(minutes=2)
+    time_machine.move_to(cutoff, tick=False)
+    rejected = coordinator.ingest_date("margin_trading", day, force=True)
+    assert rejected.error == "MARGIN_COVERAGE_PENDING"
+    assert metadata_db.fetchone(
+        "SELECT margin_buy_balance FROM margin_trading "
+        "WHERE trade_date = ? AND instrument_id = 4",
+        [day],
+    ) == {"margin_buy_balance": 100.0}
+    readback = margin.read(day, release, deadline, cutoff=cutoff)
+    assert readback["ready"] is False
+    assert readback["latest_ready"] is False
+    assert readback["latest_status"] == "incomplete_market"
 
 
 def _assert_empty_margin_readback(

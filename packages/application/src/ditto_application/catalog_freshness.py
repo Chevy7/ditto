@@ -46,6 +46,7 @@ from ditto_data.catalog.source_snapshot import (
 from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
     PartitionLifecycleReader,
+    PartitionLifecycleStatus,
 )
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
 from ditto_data.quality.quality_types import WriteQualityLevel
@@ -213,6 +214,13 @@ def has_pending_date(
 
 
 def _pending_for_date(item: PartitionCheckpoint, trade_date: str) -> bool:
+    if (
+        item.dataset_id == "margin_trading"
+        and item.status is PartitionLifecycleStatus.PAYLOAD_COMMITTED
+        and item.error_code in {"MARGIN_COVERAGE_PENDING", "CHUNK_DAY_FETCH_FAILED"}
+    ):
+        # The rejected input is retained without an unfinished canonical write.
+        return False
     return item.request_start <= trade_date <= item.request_end and (
         item.dataset_id not in MARKET_ONLY_INGESTION_LOG_DATASETS
         or not _instrument_partition(item.chunk_id, item.source, item.dataset_id)

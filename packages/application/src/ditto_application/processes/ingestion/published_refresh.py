@@ -288,8 +288,9 @@ class MarginReadinessQuery:
         morning: list[tuple[datetime, MarginReceipt]] = []
         latest: list[tuple[datetime, MarginReceipt]] = []
         empty: list[tuple[datetime, str]] = []
-        incomplete_market = False
+        incomplete_market: list[datetime] = []
         stored_unverified = False
+        deadline_unverified = False
         for snapshot in covering_snapshots(
             self._snapshots,
             dataset="margin_trading",
@@ -308,7 +309,7 @@ class MarginReadinessQuery:
                     empty.extend((time, snapshot.snapshot_id) for time in observations)
                 continue
             if snapshot.margin_observed_market_gap(target):
-                incomplete_market = True
+                incomplete_market.extend(observations)
                 continue
             completed = min(
                 (
@@ -324,40 +325,51 @@ class MarginReadinessQuery:
             )
             if completed is None:
                 continue
+            on_time = (
+                [
+                    observed
+                    for observed in observations
+                    if release <= observed <= deadline
+                ]
+                if completed <= deadline
+                else []
+            )
             row_count = margin_market_row_count(snapshot, target)
             if row_count is None:
                 stored_unverified = True
+                deadline_unverified |= bool(on_time)
                 continue
             receipt = self._receipt(snapshot, target, max(observations), completed)
             if receipt is None or receipt.rows != row_count:
                 stored_unverified = True
+                deadline_unverified |= bool(on_time)
                 continue
             # Re-observing identical bytes preserves the original availability.
             latest.append(
                 (
-                    max(observations),
+                    max((*observations, completed)),
                     replace(receipt, observed_at=min(observations).isoformat()),
                 )
             )
-            on_time = [
-                observed for observed in observations if release <= observed <= deadline
-            ]
-            if on_time and completed <= deadline and snapshot.created_at <= deadline:
-                morning.extend(
-                    (moment, replace(receipt, observed_at=moment.isoformat()))
-                    for moment in sorted(set(on_time))
-                )
+            morning.extend(
+                (moment, replace(receipt, observed_at=moment.isoformat()))
+                for moment in sorted(set(on_time))
+            )
 
         morning_receipt = _margin_best(morning)
         latest_receipt = _margin_best(latest)
         ready = morning_receipt is not None and morning_receipt.market_complete
-        latest_ready = latest_receipt is not None and latest_receipt.market_complete
+        latest_ready = _margin_currently_complete(latest, incomplete_market)
         return {
             "ready": ready,
             "on_time": ready,
             "status": "complete"
             if ready
-            else ("pending_publication" if cutoff < deadline else "pending_or_late"),
+            else "stored_unverified"
+            if deadline_unverified
+            else "pending_publication"
+            if cutoff < deadline
+            else "pending_or_late",
             "latest_ready": latest_ready,
             "latest_status": (
                 _margin_latest_status(latest_receipt, deadline)
@@ -424,6 +436,16 @@ def _margin_latest_status(receipt: MarginReceipt, deadline: datetime) -> str:
         datetime.fromisoformat(receipt.completed_at),
     )
     return "complete" if available <= deadline else "late_complete"
+
+
+def _margin_currently_complete(
+    candidates: list[tuple[datetime, MarginReceipt]], gaps: list[datetime]
+) -> bool:
+    last_complete = max(
+        (available for available, receipt in candidates if receipt.market_complete),
+        default=None,
+    )
+    return last_complete is not None and (not gaps or last_complete > max(gaps))
 
 
 def _margin_best(

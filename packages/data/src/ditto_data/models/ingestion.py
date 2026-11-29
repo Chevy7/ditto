@@ -83,6 +83,7 @@ INGESTION_ERROR_CODE_KINDS: Mapping[str, IngestionFailureKind] = MappingProxyTyp
         "EMPTY_DATA_UNEXPECTED": IngestionFailureKind.TRANSIENT,
         "ETF_COVERAGE_PENDING": IngestionFailureKind.TRANSIENT,
         "MARGIN_COVERAGE_PENDING": IngestionFailureKind.TRANSIENT,
+        "CHUNK_DAY_FETCH_FAILED": IngestionFailureKind.TRANSIENT,
         # 永久：重试不改变结果
         "UNKNOWN_ERROR": IngestionFailureKind.PERMANENT,
         "WRITE_ERROR": IngestionFailureKind.PERMANENT,

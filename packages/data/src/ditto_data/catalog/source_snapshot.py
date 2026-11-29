@@ -244,7 +244,9 @@ class ProviderSnapshot:
         scope = margin_market_identity_scope(metadata.get(MARGIN_VERIFIED_MARKET_ROWS))
         if metadata.get("identity_scope") == "source_ticker":
             scope = metadata.get("source_ticker")
-        elif legacy_days := metadata.get(_LEGACY_MARGIN_MARKET_TRADE_DATES):
+        elif scope is None and (
+            legacy_days := metadata.get(_LEGACY_MARGIN_MARKET_TRADE_DATES)
+        ):
             scope = f"{_LEGACY_MARGIN_MARKET_TRADE_DATES}={legacy_days}"
         if metadata.get(SNAPSHOT_WRITE_QUALITY_BASIS) == EQUIVALENT_QUALITY_BASIS:
             scope = equivalent_quality_identity_scope(scope)

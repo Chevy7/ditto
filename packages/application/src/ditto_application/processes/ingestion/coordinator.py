@@ -127,6 +127,9 @@ def _merge_day_fetches(
     供应商重复——整行去重后再进 DQ；单帧内的真实重复不受影响（#196）。
     """
     merged = pl.concat(frames, how="diagonal_relaxed")
+    if dataset == "margin_trading":
+        # Margin fetches one exact trade date per frame; a duplicate is a DQ error.
+        return merged
     deduped = merged.unique(maintain_order=True)
     if deduped.height != merged.height:
         logger.info(

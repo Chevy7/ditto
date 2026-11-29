@@ -363,6 +363,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
 
     coverage_gaps: tuple[tuple[str, str], ...] = ()
     margin_verified_rows: str | None = None
+    write_frame = df
     if dataset == "margin_trading" and ctx.source_name == "tushare":
         days = partition_days or (trade_date,)
         session_rows = _margin_session_rows(df)
@@ -384,6 +385,14 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
             f"{day}:{sum(session_rows[day].values()) if day not in gap_days else 0}"
             for day in days
         )
+        if block_complete_error is not None:
+            # A rejected market batch retains observations and leaves prior rows intact.
+            write_frame = df.clear()
+            coverage_gaps += tuple(
+                (day, f"两融 {day} 所在批次待补, 已保留供应商应答")
+                for day in days
+                if day not in gap_days
+            )
     provider_payload: ProviderPayloadArtifact | None = None
     if ctx.evidence_committer is not None:
         retained = retain_provider_payload(
@@ -421,7 +430,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         write_result = write_data_safe(
             DataWriteContext(
                 dataset=dataset,
-                df=df,
+                df=write_frame,
                 trade_date=processing_date,
                 on_duplicate=on_duplicate,
             ),
@@ -434,11 +443,16 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
     if write_result.blocked:
         return ctx.result_handler.handle_dq_blocked(dataset, trade_date, write_result)
 
-    if margin_verified_rows is not None and write_result.rows_written != df.height:
+    if (
+        margin_verified_rows is not None
+        and write_result.rows_written != write_frame.height
+    ):
         return ctx.result_handler.handle_write_error(
             dataset,
             trade_date,
-            AppProcessError(f"两融实际写入 {write_result.rows_written}/{df.height} 行"),
+            AppProcessError(
+                f"两融实际写入 {write_result.rows_written}/{write_frame.height} 行"
+            ),
         )
     if dataset == "fund_share":
         coverage_gaps = _fund_share_coverage_gaps(

@@ -240,6 +240,7 @@ def test_legacy_margin_checkpoint_without_target_rows_cannot_qualify_or_skip(
             )
             audit.assert_not_called()
             assert receipt["latest_status"] == "stored_unverified"
+            assert receipt["status"] == "stored_unverified"
             assert receipt["morning_observations"] == []
             assert receipt["empty_observations"] == []
 
