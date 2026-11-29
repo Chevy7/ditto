@@ -84,10 +84,15 @@ def test_etf_paper_market_excludes_future_publication_and_wrong_instrument(
     )
     if serialized_times:
         frame = frame.with_columns(
-            pl.col("event_time", "published_at", "available_at").dt.to_string()
+            pl.col("published_at", "available_at").dt.to_string()
         )
     store = FilesystemProviderPayloadStore(tmp_path)
-    snapshot = _snapshot(frame, store, created_at=visible, dataset_id="etf_daily")
+    snapshot = _snapshot(
+        frame,
+        store,
+        created_at=visible.astimezone(ZoneInfo("Asia/Shanghai")),
+        dataset_id="etf_daily",
+    )
     context = PITQueryContext(
         as_of=cutoff,
         knowledge_cutoff=cutoff,

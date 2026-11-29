@@ -118,6 +118,8 @@ def _times(
     name: str,
     fallback: datetime | None,
 ) -> pl.Expr | pl.Series:
+    if fallback is not None:
+        fallback = fallback.astimezone(UTC)
     column = _column(frame, candidates, field="PIT time", required=False)
     if column is None:
         if fallback is None:
