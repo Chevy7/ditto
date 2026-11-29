@@ -14,9 +14,10 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadWriter,
 )
 from ditto_data.catalog.source_observation import source_observation_scope
+from ditto_data.catalog.source_snapshot import equivalent_quality_identity_scope
 from ditto_data.errors import SourceTransformationError
 from ditto_data.models import Dataset
-from ditto_data.models.ingestion import IngestionQualityEvidence, IngestionResult
+from ditto_data.models.ingestion import IngestionResult
 from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
@@ -43,6 +44,9 @@ from ditto_application.processes.ingestion.evidence_commit import (
 )
 from ditto_application.processes.ingestion.fetch_handlers import (
     build_instrument_fetch_handlers,
+)
+from ditto_application.processes.ingestion.ingestion_evidence import (
+    write_quality_evidence,
 )
 from ditto_application.processes.ingestion.ports import QualityCheckerProtocol
 from ditto_application.processes.ingestion.post_ingest import (
@@ -322,9 +326,10 @@ def _process_fetched_data_by_instrument(  # noqa: PLR0911 - fail-closed stages
     if prerequisite_failure is not None:
         return prerequisite_failure
 
-    df, quality_levels, quality_failure = run_write_quality_gate(
+    df, quality_levels, quality_equivalent, quality_failure = run_write_quality_gate(
         df,
         dataset=dataset,
+        source=ctx.source_name,
         trade_date=params.start_date,
         quality_checker=ctx.quality_checker,
         result_handler=ctx.result_handler,
@@ -336,11 +341,11 @@ def _process_fetched_data_by_instrument(  # noqa: PLR0911 - fail-closed stages
     retained = _retain_instrument_provider_payload(
         df,
         dataset=dataset,
-        trade_date=params.start_date,
         ctx=ctx,
-        request_end=params.end_date,
+        params=params,
         chunk_id=chunk_id,
         source_ticker=source_ticker,
+        quality_equivalent=quality_equivalent,
     )
     if isinstance(retained, IngestionResult):
         return retained
@@ -377,6 +382,7 @@ def _process_fetched_data_by_instrument(  # noqa: PLR0911 - fail-closed stages
         source_ticker=source_ticker,
         end_date=params.end_date,
         quality_levels=quality_levels,
+        quality_equivalent=quality_equivalent,
         chunk_id=chunk_id,
         provider_payload=provider_payload,
     )
@@ -398,19 +404,7 @@ def _process_fetched_data_by_instrument(  # noqa: PLR0911 - fail-closed stages
         params.start_date,
         df,
         write_result,
-        quality_evidence=(
-            IngestionQualityEvidence(
-                kind="write_time_l1_l2",
-                status="passed",
-                source=ctx.source_name,
-                trade_date=params.start_date,
-                levels=quality_levels,
-                row_count=write_result.rows_written,
-                checksum=write_result.checksum,
-            )
-            if quality_levels
-            else None
-        ),
+        quality_evidence=write_quality_evidence(catalog_ctx),
         persist_log=ctx.evidence_committer is None,
     )
     if ctx.evidence_committer is None:
@@ -476,11 +470,11 @@ def _retain_instrument_provider_payload(
     df: pl.DataFrame,
     *,
     dataset: str,
-    trade_date: str,
     ctx: InstrumentPostIngestContext,
-    request_end: str,
+    params: InstrumentIngestParams,
     chunk_id: str | None,
     source_ticker: str,
+    quality_equivalent: bool,
 ) -> ProviderPayloadArtifact | IngestionResult | None:
     """Retain R2 payloads while leaving non-evidence ingestion unchanged."""
     if ctx.evidence_committer is None:
@@ -488,7 +482,7 @@ def _retain_instrument_provider_payload(
     retained = retain_provider_payload(
         df,
         dataset=dataset,
-        trade_date=trade_date,
+        trade_date=params.start_date,
         source_name=ctx.source_name,
         writer=ctx.provider_payload_writer,
     )
@@ -499,10 +493,13 @@ def _retain_instrument_provider_payload(
         prepare_payload_write(
             retained,
             committer=ctx.evidence_committer,
-            trade_date=trade_date,
-            request_window=RequestWindow(None, request_end),
+            trade_date=params.start_date,
+            request_window=RequestWindow(None, params.end_date),
             chunk_id=chunk_id,
             source_ticker=source_ticker,
+            identity_scope=equivalent_quality_identity_scope(source_ticker)
+            if quality_equivalent
+            else None,
         )
         or retained
     )

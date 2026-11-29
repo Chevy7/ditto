@@ -258,6 +258,7 @@ _EXPERIMENTAL_PROMOTION_CRITERIA: tuple[str, ...] = (
     "complete PIT/replay coverage for the dataset",
     "document runtime owner, freshness SLA, and source failover policy",
     "pass catalog-backed runtime/read-model tests without research opt-in",
+    "configure executable write-time DQ rules before promotion",
 )
 
 
@@ -518,6 +519,16 @@ def _validate_storage_uri_prefixes(
             raise ValueError(msg)
 
 
+@dataclass(frozen=True, slots=True)
+class EquivalentQualityConstraints:
+    """Existing ingestion constraints accepted in place of YAML checks."""
+
+    layers: tuple[str, ...]
+    residual_gap: str
+    review_trigger: str
+    experimental_only: bool = False
+
+
 @dataclass(frozen=True)
 class DatasetMetadata:
     """
@@ -528,7 +539,7 @@ class DatasetMetadata:
         domain: Logical data domain.
         maturity: Capability maturity level.
         schedule: Date scheduling strategy for ingestion.
-        quality_profile: DQ configuration profile name.
+        quality_profile: Write-time DQ profile or registered equivalent constraints.
         default_source: Primary runtime source that drives ingestion.
         supported_sources: Runtime sources allowed to drive ingestion.
         auxiliary_sources: Optional secondary sources used by a blended route.
@@ -545,7 +556,7 @@ class DatasetMetadata:
     domain: DatasetDomain
     maturity: DatasetMaturity
     schedule: DatasetSchedule
-    quality_profile: str = "default"
+    quality_profile: str | EquivalentQualityConstraints = "default"
     default_source: str | None = "tushare"
     supported_sources: tuple[str, ...] = ("tushare",)
     auxiliary_sources: tuple[str, ...] = ()
@@ -565,6 +576,14 @@ class DatasetMetadata:
         if self.maturity not in _VALID_MATURITIES:
             msg = f"Invalid maturity: {self.maturity!r}"
             raise ValueError(msg)
+        if (
+            isinstance(self.quality_profile, EquivalentQualityConstraints)
+            and self.quality_profile.experimental_only
+            and self.maturity != "experimental"
+        ):
+            raise ValueError(
+                f"{self.dataset_id} requires write-time DQ rules before promotion"
+            )
         if self.schedule not in _VALID_SCHEDULES:
             msg = f"Invalid schedule: {self.schedule!r}"
             raise ValueError(msg)
@@ -787,6 +806,126 @@ def _resolve_freshness_sla_hours(dataset_id: str) -> int | None:
     return 36
 
 
+_EQUIVALENT_QUALITY_PROFILES = {
+    "stock_basic": EquivalentQualityConstraints(
+        ("SQLite identity and mapping keys with per-instrument transactions",),
+        "Existing identifiers are reused; full roster coverage is checked separately.",
+        "Instrument identity, exchange mapping or registration transaction changes.",
+    ),
+    "etf_basic": EquivalentQualityConstraints(
+        (
+            "Provider listed ETF filter",
+            "SQLite identity and ETF observation constraints",
+        ),
+        "Filtered or unlisted rows are outside the validated roster.",
+        "ETF/LOF classification, listing filters or observation schema changes.",
+    ),
+    "index_basic": EquivalentQualityConstraints(
+        (
+            "Provider field normalization",
+            "SQLite index identity and mapping constraints",
+        ),
+        "The provider may return a structurally valid but incomplete roster.",
+        "Provider coverage, index identity or mapping schema changes.",
+    ),
+    "global_index_daily": EquivalentQualityConstraints(
+        (
+            "Provider code allowlist and date validation",
+            "Parquet partition keys and date anchor",
+        ),
+        "Storage can coalesce duplicate keys; required market coverage is separate.",
+        "A provider, index code, date contract or duplicate policy changes.",
+    ),
+    "stock_status": EquivalentQualityConstraints(
+        (
+            "Provider session guards and keyed merge",
+            "Identity resolution and Parquet keys",
+        ),
+        "A structurally valid row does not prove suspend/ST source agreement.",
+        "Status merge, covered asset classes or execution-frame keys change.",
+    ),
+    "etf_reference": EquivalentQualityConstraints(
+        (
+            "Reference declaration schema and version checks",
+            "Identity resolution and SQLite constraints",
+        ),
+        "Value provenance depends on the maintainer-confirmed declaration.",
+        "A field, declaration source or trading-rule consumer changes.",
+    ),
+    "industry_classification": EquivalentQualityConstraints(
+        ("Service required-field and null guards", "SQLite classification keys"),
+        "Registration replaces repeated codes in the read model.",
+        "Classification version, code normalization or storage changes.",
+    ),
+    "industry_mapping": EquivalentQualityConstraints(
+        (
+            "Provider member filtering",
+            "Service required columns and identity resolution",
+            "Effective-dated storage",
+        ),
+        "Unresolved members are logged and skipped; storage has logical keys.",
+        "Membership schema, unresolved-member policy or publication consumer changes.",
+    ),
+    "etf_dividend": EquivalentQualityConstraints(
+        (
+            "Provider ETF and disclosure checks",
+            "Sparse PIT gate",
+            "Dividend table constraints",
+        ),
+        "The adapter coalesces duplicate disclosures; ETF domain coverage is separate.",
+        "Before promotion, the first dividend replay, or when disclosure keys change.",
+        experimental_only=True,
+    ),
+    "index_valuation": EquivalentQualityConstraints(
+        (
+            "Provider session validation",
+            "Identity resolution and Parquet partition keys",
+        ),
+        "Unmapped indices may be dropped and the provider universe may be partial.",
+        "Before promotion or when the source, keys or identity policy changes.",
+        experimental_only=True,
+    ),
+    "top10_holders": EquivalentQualityConstraints(
+        (
+            "Provider disclosure-key coalescing",
+            "Sparse PIT gate",
+            "Identity resolution and Parquet keys",
+        ),
+        "Unresolved and conflicting disclosures may be skipped or coalesced.",
+        "Before promotion or when the provider disclosure or PIT policy changes.",
+        experimental_only=True,
+    ),
+    "top10_floatholders": EquivalentQualityConstraints(
+        (
+            "Provider float-holder disclosure-key coalescing",
+            "Sparse PIT gate",
+            "Identity resolution and Parquet keys",
+        ),
+        "Float-holder coverage is limited to the disclosures the provider returned.",
+        "Before promotion or when float-holder keys, visibility or source changes.",
+        experimental_only=True,
+    ),
+    "namechange": EquivalentQualityConstraints(
+        (
+            "Provider keyed coalescing",
+            "Identity and effective-date validation",
+            "SQLite history keys",
+        ),
+        "Ambiguous names and unresolved identifiers can be dropped with an alert.",
+        "Name history consumers, effective-date keys or conflict policies change.",
+    ),
+    "st_history": EquivalentQualityConstraints(
+        (
+            "Provider keyed coalescing",
+            "Effective and knowledge date validation",
+            "SQLite unique history index",
+        ),
+        "Coverage is limited to available changes in the provider history.",
+        "The history source, date semantics or uniqueness policy changes.",
+    ),
+}
+
+
 @cache
 def default_dataset_metadata() -> dict[str, DatasetMetadata]:
     """
@@ -802,6 +941,7 @@ def default_dataset_metadata() -> dict[str, DatasetMetadata]:
             domain=_resolve_domain(dataset_id),
             maturity=_resolve_maturity(dataset_id),
             schedule=_resolve_schedule(dataset_id),
+            quality_profile=_EQUIVALENT_QUALITY_PROFILES.get(dataset_id, "default"),
             default_source=_resolve_default_source(dataset_id),
             supported_sources=_resolve_supported_sources(dataset_id),
             auxiliary_sources=_resolve_auxiliary_sources(dataset_id),
@@ -813,6 +953,16 @@ def default_dataset_metadata() -> dict[str, DatasetMetadata]:
             dataset_spec=dataset_spec,
         )
     return registry
+
+
+def has_equivalent_quality_constraints(dataset_id: str, source: str) -> bool:
+    """Only allow catalog-approved substitutes on their registered sources."""
+    metadata = default_dataset_metadata().get(dataset_id)
+    return (
+        metadata is not None
+        and isinstance(metadata.quality_profile, EquivalentQualityConstraints)
+        and metadata.supports_source(source)
+    )
 
 
 def dataset_asset_class(dataset_id: str) -> DatasetAssetClass | None:

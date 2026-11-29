@@ -438,15 +438,19 @@ class IngestionCoordinator:
                 return None
             quality_evidence = (
                 IngestionQualityEvidence(
-                    kind="persisted_ingestion_l1_l2",
-                    status="passed",
+                    kind="equivalent_constraints"
+                    if decision.quality_equivalent
+                    else "persisted_ingestion_l1_l2",
+                    status="equivalent_constraints"
+                    if decision.quality_equivalent
+                    else "passed",
                     source=self._source_name,
                     trade_date=trade_date,
                     levels=decision.quality_levels,
                     row_count=decision.row_count,
                     checksum=decision.checksum,
                 )
-                if decision.quality_levels
+                if (decision.quality_levels or decision.quality_equivalent)
                 and isinstance(decision.checksum, str)
                 and decision.checksum
                 and isinstance(decision.row_count, int)

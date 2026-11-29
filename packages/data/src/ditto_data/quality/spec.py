@@ -4,13 +4,21 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    ValidationInfo,
+    field_validator,
+)
 
 
 class RuleType(StrEnum):
     """Rule type enum."""
 
     NOT_NULL = "not_null"
+    REQUIRED_COLUMNS = "required_columns"
     UNIQUE = "unique"
     FOREIGN_KEY = "foreign_key"
     TYPE_CHECK = "type_check"
@@ -18,8 +26,10 @@ class RuleType(StrEnum):
     EXPRESSION = "expression"
     RANGE_CHECK = "range_check"
     NO_ZERO_VOLUME = "no_zero_volume"
+    VOLUME_AMOUNT_CONSISTENCY = "volume_amount_consistency"
     ZSCORE = "zscore"
-    COMPLETENESS = "COMPLETENESS"
+    COMPLETENESS = "completeness"
+    SUSPENSION_CONTRADICTION = "suspension_contradiction"
     STALE_PRICE = "stale_price"
     CONSISTENCY = "consistency"
     MONOTONIC_DECREASE = "monotonic_decrease"
@@ -42,7 +52,7 @@ class CompareMethod(StrEnum):
 class ToleranceRule:
     """容差规则."""
 
-    method: CompareMethod
+    method: CompareMethod = CompareMethod.RELATIVE
     tick_size: float | None = None  # Tick 对齐时的 tick 大小
     relative_tol: float | None = None  # 相对容差（如 0.001 = 0.1%）
     absolute_tol: float | None = None  # 绝对容差
@@ -61,6 +71,7 @@ class BaseRule(BaseModel):
 
     rule: RuleType
     message: str
+    enabled: StrictBool = True
 
     model_config = {"extra": "allow"}
 
@@ -68,7 +79,7 @@ class BaseRule(BaseModel):
 class ColumnRule(BaseRule):
     """Rule that operates on columns."""
 
-    columns: list[str] = Field(default_factory=list)
+    columns: list[str] = Field(min_length=1)
 
 
 class SingleColumnRule(BaseRule):
@@ -89,7 +100,7 @@ class TypeCheckRule(BaseRule):
     """Type checking rule."""
 
     rule: RuleType = RuleType.TYPE_CHECK
-    columns: dict[str, str]  # column: type
+    columns: dict[str, str] = Field(min_length=1)  # column: type
 
 
 class ExpressionRule(BaseRule):
@@ -105,8 +116,8 @@ class RangeCheckRule(BaseRule):
 
     rule: RuleType = RuleType.RANGE_CHECK
     column: str
-    min: float | None = None
-    max: float | None = None
+    min: int | float | str | None = None
+    max: int | float | str | None = None
     min_ratio: float | None = None
     max_ratio: float | None = None
 
@@ -115,7 +126,7 @@ class ZScoreRule(BaseRule):
     """Z-score anomaly detection rule."""
 
     rule: RuleType = RuleType.ZSCORE
-    name: str
+    name: str = "zscore"
     column: str
     window: int = Field(default=60, ge=1)
     threshold: float = Field(default=3.0, gt=0)
@@ -126,8 +137,8 @@ class CompletenessRule(BaseRule):
     """Data completeness check rule."""
 
     rule: RuleType = RuleType.COMPLETENESS
-    name: str
-    expected_dates: str
+    name: str = "completeness"
+    expected_dates: str = "trade_calendar"
     lookback_days: int = Field(default=5, ge=1)
 
 
@@ -210,13 +221,33 @@ class CrossSourceRule(BaseRule):
     """跨源对比规则（L3 统计检查）."""
 
     rule: RuleType = RuleType.CROSS_SOURCE_COMPARE
-    fields: list[str]  # 要对比的字段（如 [open, high, low, close, volume]）
-    key_columns: list[str]  # 对比键（如 [source_ticker, trade_date]）
-    tolerance_rules: dict[str, dict[str, Any]] | None = None  # 字段 → 容差配置
-    enabled: bool = True  # 开关控制
+    fields: list[str] = Field(min_length=1)
+    key_columns: list[str] = Field(min_length=1)
+    tolerance_rules: dict[str, ToleranceRule] = Field(default_factory=dict)
 
 
-# Dataset Configuration
+_RULE_MODELS: dict[str, dict[str, type[BaseRule]]] = {
+    "technical": {
+        RuleType.REQUIRED_COLUMNS: ColumnRule,
+        RuleType.NOT_NULL: NotNullRule,
+        RuleType.UNIQUE: UniqueRule,
+        RuleType.FOREIGN_KEY: ForeignKeyRule,
+        RuleType.TYPE_CHECK: TypeCheckRule,
+    },
+    "business": {
+        RuleType.POSITIVE: PositiveRule,
+        RuleType.EXPRESSION: ExpressionRule,
+        RuleType.RANGE_CHECK: RangeCheckRule,
+        RuleType.NO_ZERO_VOLUME: NoZeroVolumeRule,
+        RuleType.VOLUME_AMOUNT_CONSISTENCY: BaseRule,
+    },
+    "statistical": {
+        RuleType.ZSCORE: ZScoreRule,
+        RuleType.COMPLETENESS: CompletenessRule,
+        RuleType.SUSPENSION_CONTRADICTION: BaseRule,
+        RuleType.CROSS_SOURCE_COMPARE: CrossSourceRule,
+    },
+}
 
 
 class DatasetRules(BaseModel):
@@ -226,17 +257,38 @@ class DatasetRules(BaseModel):
     配置文件解析模型：使用 lax 模式允许 YAML 类型转换。
     """
 
-    dataset: str
+    model_config = ConfigDict(extra="forbid")
+
+    dataset: str = Field(min_length=1)
     description: str
     technical: list[dict[str, Any]] = Field(default_factory=list)  # 技术类规则
     business: list[dict[str, Any]] = Field(default_factory=list)  # 业务类规则
     statistical: list[dict[str, Any]] = Field(default_factory=list)  # 统计类规则
 
-    @field_validator("technical", "business", "statistical", mode="before")
+    @field_validator("technical", "business", "statistical")
     @classmethod
-    def parse_rules(cls, v: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Parse rule dicts into proper models."""
-        return v
+    def validate_rules(
+        cls, rules: list[dict[str, Any]], info: ValidationInfo
+    ) -> list[dict[str, Any]]:
+        """Require a runnable rule in its execution group."""
+        models = _RULE_MODELS[info.field_name or ""]
+        checked: list[dict[str, Any]] = []
+        for index, rule in enumerate(rules):
+            name = rule.get("rule")
+            if not isinstance(name, str) or name not in models:
+                raise ValueError(f"rule {index + 1}: unsupported rule {name!r}")
+            try:
+                parsed = models[name].model_validate({"message": "", **rule})
+            except ValueError as error:
+                raise ValueError(f"rule {index + 1} ({name}): {error}") from error
+            checked.append(
+                parsed.model_dump(
+                    mode="json",
+                    exclude_unset=True,
+                    exclude=None if "message" in rule else {"message"},
+                )
+            )
+        return checked
 
 
 class DQSpec(BaseModel):

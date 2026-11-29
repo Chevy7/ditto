@@ -31,6 +31,14 @@ from ditto_data.sources.schemas.commodity_schemas import COMMODITY_SOURCE_SCHEMA
 from ditto_data.sources.tushare.adapters.capital_corporate import (
     _empty_corporate_actions,
 )
+from ditto_data.sources.tushare.adapters.fundamental import (
+    EARNINGS_EXPRESS_SCHEMA,
+    EARNINGS_FORECAST_SCHEMA,
+)
+from ditto_data.sources.tushare.adapters.futures import (
+    FUTURES_BASIC_SCHEMA,
+    FUTURES_DAILY_SCHEMA,
+)
 from ditto_data.sources.tushare.processors.mappings import (
     ADJ_FACTOR_MAPPING,
     BALANCE_SHEET_MAPPING,
@@ -121,6 +129,10 @@ def _mapping_schema(mapping, *, add_pit: bool = False) -> dict[str, _DType]:
 
 def _frame_dtype_table() -> dict[str, dict[str, _DType]]:
     table: dict[str, dict[str, _DType]] = {
+        "earnings_express": dict(EARNINGS_EXPRESS_SCHEMA),
+        "earnings_forecast": dict(EARNINGS_FORECAST_SCHEMA),
+        "futures_basic": dict(FUTURES_BASIC_SCHEMA),
+        "futures_daily": dict(FUTURES_DAILY_SCHEMA),
         "calendar": {**_mapping_schema(CALENDAR_MAPPING), "exchange": pl.String},
         "adj_factor": _mapping_schema(ADJ_FACTOR_MAPPING),
         "fund_adj": _mapping_schema(FUND_ADJ_MAPPING),
@@ -166,6 +178,33 @@ def _type_check_columns(rules: DatasetRules) -> dict[str, str]:
 
 @pytest.mark.unit
 class TestTypeCheckWiring:
+    @pytest.mark.parametrize(
+        "dataset",
+        ["futures_basic", "futures_daily", "earnings_forecast", "earnings_express"],
+    )
+    def test_previously_unchecked_identity_is_required(self, dataset: str) -> None:
+        rules = _load_yml_specs()[dataset]
+        engine = QualityEngine(DQSpec(datasets={dataset: rules}))
+        types = _type_check_columns(rules)
+        values: dict[str, date | str | None] = {
+            column: (date(2026, 11, 26) if dtype == "date" else "fixture")
+            for column, dtype in types.items()
+        }
+        values["source_ticker"] = None
+        schema = _frame_dtype_table()[dataset]
+        frame = pl.DataFrame(
+            [values], schema={column: schema[column] for column in values}
+        )
+        assert engine.check(frame, dataset).passed is False
+
+        clean = frame.with_columns(pl.lit("fixture").alias("source_ticker"))
+        if dataset == "earnings_forecast":
+            clean = clean.with_columns(
+                pl.lit(None, dtype=pl.String).alias("update_flag")
+            )
+        assert engine.check(clean, dataset).passed is True
+        assert engine.check(pl.concat([clean, clean]), dataset).passed is False
+
     def test_expected_dtypes_match_source_frame_contract(self) -> None:
         """yml type_check 期望必须与摄取帧权威 dtype 契约逐列一致.
 

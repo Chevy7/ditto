@@ -767,6 +767,8 @@ class InstrumentService:
             raise ValueError(
                 f"industry classification missing columns: {sorted(missing)}"
             )
+        if any(df[column].null_count() for column in required):
+            raise ValueError("industry classification has null required values")
         for row in df.to_dicts():
             raw_level = row["industry_level"]
             level = (

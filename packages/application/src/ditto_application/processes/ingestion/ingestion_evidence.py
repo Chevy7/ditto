@@ -24,13 +24,19 @@ from ditto_data.catalog.provider_payload import (
 )
 from ditto_data.catalog.snapshot_completion import SNAPSHOT_WRITE_QUALITY_LEVELS
 from ditto_data.catalog.source_snapshot import (
+    EQUIVALENT_QUALITY_BASIS,
     MARGIN_MARKET_TRADE_DATES,
+    SNAPSHOT_WRITE_QUALITY_BASIS,
     ProviderSnapshot,
     ProviderSnapshotDraft,
     request_parameters_hash,
     snapshot_identity,
 )
-from ditto_data.models.ingestion import IngestionLog, IngestionStatus
+from ditto_data.models.ingestion import (
+    IngestionLog,
+    IngestionQualityEvidence,
+    IngestionStatus,
+)
 from ditto_data.quality.quality_types import WriteQualityLevel
 from ditto_platform.foundation import WriteResult
 
@@ -57,6 +63,7 @@ class CatalogWriteContext:
     start_date: str | None = None
     end_date: str | None = None
     quality_levels: tuple[WriteQualityLevel, ...] = ()
+    quality_equivalent: bool = False
     margin_market_trade_dates: tuple[str, ...] = ()
     chunk_id: str | None = None
     payload_retained: bool = True
@@ -216,6 +223,11 @@ def build_evidence_commit_request(
                         ),
                         *_etf_market_classification(ctx),
                         *(
+                            ((SNAPSHOT_WRITE_QUALITY_BASIS, EQUIVALENT_QUALITY_BASIS),)
+                            if ctx.quality_equivalent
+                            else ()
+                        ),
+                        *(
                             (
                                 (
                                     MARGIN_MARKET_TRADE_DATES,
@@ -248,7 +260,11 @@ def build_evidence_commit_request(
                         *(
                             (("identity_scope", "source_ticker"),)
                             if ctx.source_ticker is not None
-                            and (payload_row_count == 0 or ctx.dataset == "fund_share")
+                            and (
+                                payload_row_count == 0
+                                or ctx.dataset == "fund_share"
+                                or ctx.quality_equivalent
+                            )
                             else ()
                         ),
                     )
@@ -309,6 +325,21 @@ def build_evidence_commit_request(
         partition_days=ctx.partition_days,
         block_complete_error=ctx.block_complete_error,
         market_coverage_gaps=ctx.market_coverage_gaps,
+    )
+
+
+def write_quality_evidence(ctx: CatalogWriteContext) -> IngestionQualityEvidence | None:
+    """Describe the actual source of a successful canonical write's eligibility."""
+    if not (ctx.quality_levels or ctx.quality_equivalent):
+        return None
+    return IngestionQualityEvidence(
+        kind="equivalent_constraints" if ctx.quality_equivalent else "write_time_l1_l2",
+        status="equivalent_constraints" if ctx.quality_equivalent else "passed",
+        source=ctx.source_name,
+        trade_date=ctx.trade_date,
+        levels=ctx.quality_levels,
+        row_count=ctx.write_result.rows_written,
+        checksum=ctx.write_result.checksum,
     )
 
 

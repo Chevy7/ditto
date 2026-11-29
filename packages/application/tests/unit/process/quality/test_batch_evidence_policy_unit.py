@@ -83,7 +83,7 @@ def test_exact_evidence_requires_matching_durable_catalog_and_log() -> None:
         trade_date="2026-07-16",
         checksum="sha256:stock",
         row_count=5_000,
-        expected_quality_levels=("l1", "l2"),
+        expected_quality=("l1", "l2"),
     )
 
 
@@ -128,6 +128,48 @@ def test_exact_evidence_does_not_invent_unrecorded_levels(levels, error):
         )
         assert decision.error == error
         assert (decision.evidence is None) == (error is not None)
+
+
+def test_equivalent_quality_payload_cannot_upgrade_a_legacy_receipt() -> None:
+    dataset, day, checksum = "etf_basic", "2026-07-16", "sha256:etfs"
+    with snapshot_evidence_support.evidence_stores() as stores:
+        snapshot_evidence_support.commit_snapshot(
+            stores,
+            dataset=dataset,
+            request_start=day,
+            request_end=day,
+            checksum=checksum,
+            row_count=5,
+            schema_version="market.etf_basic.v1",
+        )
+        stores.logs.save_log(
+            IngestionLog(dataset, "tushare", day, IngestionStatus.SUCCESS, checksum, 5)
+        )
+        decision = verify_batch_ingestion_evidence(
+            {
+                "dataset": dataset,
+                "trade_date": day,
+                "status": "success",
+                "checksum": checksum,
+                "row_count": 5,
+                "quality_evidence": {
+                    "kind": "equivalent_constraints",
+                    "status": "equivalent_constraints",
+                    "source": "tushare",
+                    "trade_date": day,
+                    "row_count": 5,
+                    "checksum": checksum,
+                    "levels": [],
+                },
+            },
+            dataset=dataset,
+            trade_date=day,
+            verifier=PersistedIngestionEvidenceVerifier(
+                stores.snapshots, stores.lifecycle, stores.logs
+            ),
+        )
+    assert decision.evidence is None
+    assert decision.error == "INGESTION_COMPONENT_QUALITY_EVIDENCE_INVALID"
 
 
 @pytest.mark.unit
@@ -182,7 +224,7 @@ def test_sparse_delta_quality_must_match_same_date_write() -> None:
         trade_date="2026-07-16",
         checksum="unrelated-delta",
         row_count=2,
-        expected_quality_levels=("l2",),
+        expected_quality=("l2",),
     )
 
 

@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
+from ditto_data.catalog.source_snapshot import EQUIVALENT_QUALITY_BASIS
+
 from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifier
 from ditto_application.processes.ingestion.result_handler import (
     PersistedIngestionDQEvidence,
@@ -101,7 +103,7 @@ def _verify_asof_evidence(
     if (
         durable
         and quality_evidence is not None
-        and quality_evidence["status"] == "passed"
+        and quality_evidence["status"] != "not_applicable_no_new_rows"
     ):
         durable = _verify_write_evidence(
             quality_evidence, dataset=dataset, trade_date=trade_date, verifier=verifier
@@ -136,7 +138,11 @@ def _verify_write_evidence(
     source = quality_evidence.get("source")
     checksum = quality_evidence.get("checksum")
     row_count = quality_evidence.get("row_count")
-    levels = tuple(cast(list[str], quality_evidence["levels"]))
+    expected_quality = (
+        EQUIVALENT_QUALITY_BASIS
+        if quality_evidence["status"] == EQUIVALENT_QUALITY_BASIS
+        else tuple(cast(list[str], quality_evidence["levels"]))
+    )
     return bool(
         isinstance(source, str)
         and isinstance(checksum, str)
@@ -147,6 +153,6 @@ def _verify_write_evidence(
             trade_date=trade_date,
             checksum=checksum,
             row_count=row_count,
-            expected_quality_levels=levels,
+            expected_quality=expected_quality,
         )
     )

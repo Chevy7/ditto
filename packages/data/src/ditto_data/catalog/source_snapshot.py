@@ -24,6 +24,8 @@ __all__ = [
 ]
 
 MARGIN_MARKET_TRADE_DATES = "margin_market_trade_dates"
+SNAPSHOT_WRITE_QUALITY_BASIS = "write_quality_basis"
+EQUIVALENT_QUALITY_BASIS = "equivalent_constraints"
 _SECRET_MARKERS: tuple[str, ...] = (
     "api_key",
     "authorization",
@@ -241,6 +243,8 @@ class ProviderSnapshot:
             if metadata.get("identity_scope") == "source_ticker"
             else margin_market_identity_scope(self.margin_market_trade_dates)
         )
+        if metadata.get(SNAPSHOT_WRITE_QUALITY_BASIS) == EQUIVALENT_QUALITY_BASIS:
+            scope = equivalent_quality_identity_scope(scope)
         return snapshot_identity(
             self.dataset_id,
             self.source,
@@ -295,6 +299,11 @@ def margin_market_identity_scope(trade_dates: tuple[str, ...]) -> str | None:
     return (
         f"{MARGIN_MARKET_TRADE_DATES}={','.join(trade_dates)}" if trade_dates else None
     )
+
+
+def equivalent_quality_identity_scope(scope: str | None) -> str:
+    """Give newly attested equivalent writes a separate receipt from legacy bytes."""
+    return f"{SNAPSHOT_WRITE_QUALITY_BASIS}={EQUIVALENT_QUALITY_BASIS}:{scope or ''}"
 
 
 @runtime_checkable

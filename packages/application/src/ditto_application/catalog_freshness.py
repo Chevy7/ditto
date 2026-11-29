@@ -30,6 +30,7 @@ from ditto_data.catalog.dataset_spec import (
 )
 from ditto_data.catalog.snapshot_completion import (
     SNAPSHOT_WRITE_QUALITY_LEVELS,
+    attests_equivalent_quality,
     canonical_write_identity,
     completed_snapshots,
     is_completed_checkpoint,
@@ -37,6 +38,7 @@ from ditto_data.catalog.snapshot_completion import (
 )
 from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from ditto_data.catalog.source_snapshot import (
+    EQUIVALENT_QUALITY_BASIS,
     ProviderSnapshot,
     ProviderSnapshotReader,
     report_period_gaps_for_snapshot,
@@ -653,7 +655,9 @@ class PersistedIngestionEvidenceVerifier:
         trade_date: str,
         checksum: str,
         row_count: int,
-        expected_quality_levels: tuple[str, ...] | None = None,
+        expected_quality: tuple[str, ...]
+        | Literal["equivalent_constraints"]
+        | None = None,
     ) -> bool:
         """Verify one non-sparse result against its completed snapshot facts."""
         snapshot = self.matching_snapshot(
@@ -663,9 +667,13 @@ class PersistedIngestionEvidenceVerifier:
             checksum=checksum,
             row_count=row_count,
         )
-        return snapshot is not None and (
-            expected_quality_levels is None
-            or snapshot_write_quality_levels(snapshot) == expected_quality_levels
+        if snapshot is None:
+            return False
+        if expected_quality == EQUIVALENT_QUALITY_BASIS:
+            return attests_equivalent_quality(snapshot)
+        return (
+            expected_quality is None
+            or snapshot_write_quality_levels(snapshot) == expected_quality
         )
 
     def matching_snapshot(

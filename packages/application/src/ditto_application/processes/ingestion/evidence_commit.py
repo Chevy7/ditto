@@ -17,6 +17,7 @@ from ditto_data.catalog.provider_payload import ProviderPayloadArtifact
 from ditto_data.catalog.snapshot_completion import (
     SNAPSHOT_WRITE_QUALITY_LEVELS,
     attests_empty_provider_response,
+    attests_equivalent_quality,
     market_response_missing_required_rows,
 )
 from ditto_data.catalog.source_snapshot import (
@@ -543,8 +544,11 @@ class IngestionEvidenceCommitter:
         )
 
     def _evidence_error(self, request: EvidenceCommitRequest) -> str | None:
-        if request.quality_levels or attests_empty_provider_response(
-            request.provider_snapshot
+        snapshot = request.provider_snapshot
+        if (
+            request.quality_levels
+            or attests_empty_provider_response(snapshot)
+            or attests_equivalent_quality(snapshot)
         ):
             return None
         return "DQ_EVIDENCE_MISSING"

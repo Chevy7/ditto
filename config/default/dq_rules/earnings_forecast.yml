@@ -1,0 +1,16 @@
+dataset: earnings_forecast
+description: "业绩预告按身份、公告键和版本验证，允许 update_flag 为空"
+
+technical:
+  - rule: not_null
+    columns: [source_ticker, ann_date, report_date, forecast_type, knowledge_date]
+  - rule: unique
+    columns: [source_ticker, ann_date, report_date, forecast_type, update_flag, knowledge_date]
+  - rule: type_check
+    columns:
+      source_ticker: string
+      ann_date: date
+      report_date: date
+      forecast_type: string
+      update_flag: string
+      knowledge_date: date

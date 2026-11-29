@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ditto_data.catalog.source_snapshot import EQUIVALENT_QUALITY_BASIS
 from ditto_data.quality.quality_types import DQIssue
 from ditto_platform.foundation import logger
 from ditto_platform.services import AlertManager, NotificationLevel
@@ -135,12 +136,24 @@ class QualityBatchCoordinator:
             return self._error_result(error), ()
 
         persisted_evidence = evidence_decision.evidence
+        quality_evidence = (
+            persisted_evidence.quality_evidence
+            if persisted_evidence is not None
+            else None
+        )
         passed = l3_result.passed
         l3_status: str | None = None
         result_error: str | None = None
         if not l3_result.applicable:
-            passed = True if persisted_evidence is not None else None
-            l3_status = "not_applicable" if passed else "not_configured"
+            l3_status = (
+                "not_applicable" if persisted_evidence is not None else "not_configured"
+            )
+            passed = (
+                True
+                if quality_evidence is not None
+                and quality_evidence["status"] != EQUIVALENT_QUALITY_BASIS
+                else None
+            )
         elif persisted_evidence is not None:
             l3_status = "passed"
             if l3_result.passed is False:
@@ -152,11 +165,7 @@ class QualityBatchCoordinator:
                 issue_count=l3_result.issue_count,
                 alert_count=l3_result.alert_count,
                 l3_status=l3_status,
-                quality_evidence=(
-                    persisted_evidence.quality_evidence
-                    if persisted_evidence is not None
-                    else None
-                ),
+                quality_evidence=quality_evidence,
                 evidence=(
                     persisted_evidence.evidence
                     if persisted_evidence is not None

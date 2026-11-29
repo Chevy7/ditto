@@ -1,0 +1,14 @@
+dataset: earnings_express
+description: "业绩快报按身份、公告日期、报告期与版本验证"
+
+technical:
+  - rule: not_null
+    columns: [source_ticker, ann_date, report_date, knowledge_date]
+  - rule: unique
+    columns: [source_ticker, ann_date, report_date, knowledge_date]
+  - rule: type_check
+    columns:
+      source_ticker: string
+      ann_date: date
+      report_date: date
+      knowledge_date: date

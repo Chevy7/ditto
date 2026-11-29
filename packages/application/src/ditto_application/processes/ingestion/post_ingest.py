@@ -29,6 +29,7 @@ from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
+    equivalent_quality_identity_scope,
     margin_market_identity_scope,
     snapshot_identity,
 )
@@ -69,6 +70,7 @@ from ditto_application.processes.ingestion.ingestion_evidence import (
     dataset_schema_version,
     display_snapshot_id,
     ingestion_partition_id,
+    write_quality_evidence,
 )
 from ditto_application.processes.ingestion.list_date_inference import (
     ListDateInferenceService,
@@ -349,13 +351,16 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         return ctx.result_handler.handle_quality_check_required(dataset, trade_date)
 
     with _ingestion_stage("dq", dataset, trade_date, ctx.source_name):
-        df, quality_levels, quality_failure = run_write_quality_gate(
-            df,
-            dataset=dataset,
-            trade_date=processing_date,
-            quality_checker=ctx.quality_checker,
-            result_handler=ctx.result_handler,
-            require_evidence=sparse_pit or ctx.evidence_committer is not None,
+        df, quality_levels, quality_equivalent, quality_failure = (
+            run_write_quality_gate(
+                df,
+                dataset=dataset,
+                source=ctx.source_name,
+                trade_date=processing_date,
+                quality_checker=ctx.quality_checker,
+                result_handler=ctx.result_handler,
+                require_evidence=sparse_pit or ctx.evidence_committer is not None,
+            )
         )
     if quality_failure is not None:
         return quality_failure
@@ -388,7 +393,11 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
             trade_date=trade_date,
             request_window=RequestWindow(request_start, request_end),
             chunk_id=chunk_id,
-            margin_market_trade_dates=margin_days,
+            identity_scope=(
+                equivalent_quality_identity_scope(None)
+                if quality_equivalent
+                else margin_market_identity_scope(margin_days)
+            ),
         )
         if failure is not None:
             return failure
@@ -430,6 +439,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         start_date=request_start,
         end_date=request_end,
         quality_levels=quality_levels,
+        quality_equivalent=quality_equivalent,
         margin_market_trade_dates=margin_days,
         chunk_id=chunk_id,
         provider_payload=provider_payload,
@@ -523,19 +533,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         df,
         write_result,
         snapshot_evidence=snapshot_evidence,
-        quality_evidence=(
-            IngestionQualityEvidence(
-                kind="write_time_l1_l2",
-                status="passed",
-                source=ctx.source_name,
-                trade_date=trade_date,
-                levels=quality_levels,
-                row_count=write_result.rows_written,
-                checksum=write_result.checksum,
-            )
-            if quality_levels
-            else None
-        ),
+        quality_evidence=write_quality_evidence(catalog_ctx),
         persist_log=ctx.evidence_committer is None,
     )
     if partition_days and ctx.evidence_committer is None:
@@ -1022,7 +1020,7 @@ def prepare_payload_write(
     request_window: RequestWindow,
     chunk_id: str | None,
     source_ticker: str | None = None,
-    margin_market_trade_dates: tuple[str, ...] = (),
+    identity_scope: str | None = None,
 ) -> IngestionResult | None:
     """Refuse canonical mutation unless its retained input is durably resumable."""
     effective_start = request_window.start or trade_date
@@ -1048,11 +1046,8 @@ def prepare_payload_write(
                     effective_end,
                     dataset_schema_version(payload.dataset_id),
                     payload.checksum,
-                    scope=(
-                        source_ticker
-                        if payload.row_count == 0
-                        else margin_market_identity_scope(margin_market_trade_dates)
-                    ),
+                    scope=identity_scope
+                    or (source_ticker if payload.row_count == 0 else None),
                 ),
             )
         )

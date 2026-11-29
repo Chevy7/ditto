@@ -5,7 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import polars as pl
-from ditto_data.catalog.snapshot_completion import canonical_write_identity
+from ditto_data.catalog.metadata import has_equivalent_quality_constraints
+from ditto_data.catalog.snapshot_completion import (
+    attests_equivalent_quality,
+    canonical_write_identity,
+)
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
@@ -39,6 +43,7 @@ class IngestionSkipDecision:
     checksum: str | None = None
     row_count: int | None = None
     quality_levels: tuple[WriteQualityLevel, ...] = ()
+    quality_equivalent: bool = False
 
 
 class MetadataManager:
@@ -249,6 +254,15 @@ class MetadataManager:
             )
             return IngestionSkipDecision(should_skip=False)
 
+        levels = snapshot_write_quality_levels(matched)
+        equivalent = matched is not None and attests_equivalent_quality(matched)
+        if (
+            matched is not None
+            and row_count > 0
+            and not (levels or equivalent)
+            and has_equivalent_quality_constraints(dataset, source)
+        ):
+            return IngestionSkipDecision(should_skip=False)
         reason = (
             f"数据已存在且摄取成功({trade_date}, "
             f"checksum={checksum[:8]}..., rows={row_count})"
@@ -266,7 +280,8 @@ class MetadataManager:
             reason=reason,
             checksum=checksum,
             row_count=row_count,
-            quality_levels=snapshot_write_quality_levels(matched),
+            quality_levels=levels,
+            quality_equivalent=equivalent,
         )
 
     def _has_known_gap_receipt(self, log: IngestionLog) -> bool:

@@ -9,6 +9,8 @@ from datetime import date, datetime
 from typing import cast
 
 import polars as pl
+from ditto_data.catalog.metadata import has_equivalent_quality_constraints
+from ditto_data.catalog.source_snapshot import EQUIVALENT_QUALITY_BASIS
 from ditto_data.errors import (
     AuthError,
     NetworkError,
@@ -63,7 +65,7 @@ def classified_fetch_error_code(error: SourceFetchError) -> str:
 
 @dataclass(frozen=True)
 class PersistedIngestionDQEvidence:
-    """Exact-date L1/L2 evidence implied by a persisted ingestion outcome."""
+    """Write-time checks or registered constraints on a persisted result."""
 
     passed: bool
     trade_date: str
@@ -175,13 +177,35 @@ def persisted_ingestion_dq_evidence(  # noqa: PLR0911 - fail-closed parser
         row_count=row_count,
         snapshot_id=checksum,
         evidence={
-            "kind": "persisted_ingestion_l1_l2",
+            "kind": quality_evidence["kind"],
             "trade_date": trade_date,
             "checksum": checksum,
             "row_count": row_count,
         },
         quality_evidence=quality_evidence,
     )
+
+
+def matching_equivalent_quality_kind(
+    payload: Mapping[str, object],
+    quality: object,
+    *,
+    dataset: str,
+    trade_date: str,
+) -> str | None:
+    """Match a consumer's serialized constraint receipt to its ingestion result."""
+    if (
+        not isinstance(quality, dict)
+        or cast(Mapping[object, object], quality).get("status")
+        != EQUIVALENT_QUALITY_BASIS
+    ):
+        return None
+    ingestion = persisted_ingestion_dq_evidence(
+        payload, dataset=dataset, trade_date=trade_date
+    )
+    if ingestion.passed and quality == ingestion.quality_evidence:
+        return EQUIVALENT_QUALITY_BASIS
+    return None
 
 
 def _validated_quality_evidence(
@@ -212,13 +236,23 @@ def _validated_quality_evidence(
     ):
         return None, "INGESTION_QUALITY_EVIDENCE_INVALID"
     levels = tuple(cast(list[object] | tuple[object, ...], raw_levels))
-    declared_levels = levels in (("l1",), ("l2",), ("l1", "l2"))
+    rule_evidence = (
+        kind in {"write_time_l1_l2", "persisted_ingestion_l1_l2"}
+        and status == "passed"
+        and levels in (("l1",), ("l2",), ("l1", "l2"))
+    )
+    equivalent_evidence = (
+        kind == EQUIVALENT_QUALITY_BASIS
+        and status == EQUIVALENT_QUALITY_BASIS
+        and levels == ()
+        and has_equivalent_quality_constraints(dataset, source)
+    )
     payload_rows = payload.get("row_count")
     raw_snapshot = payload.get("snapshot_evidence")
     if isinstance(raw_snapshot, dict):
         if not isinstance(payload_rows, int) or isinstance(payload_rows, bool):
             return None, "INGESTION_QUALITY_EVIDENCE_INVALID"
-        if payload_rows == 0:
+        if payload_rows == 0 and not equivalent_evidence:
             valid = (
                 kind == "no_new_rows"
                 and status == "not_applicable_no_new_rows"
@@ -235,9 +269,7 @@ def _validated_quality_evidence(
                 "source_snapshot_ids"
             )
             valid = (
-                kind in {"write_time_l1_l2", "persisted_ingestion_l1_l2"}
-                and status == "passed"
-                and declared_levels
+                (rule_evidence or equivalent_evidence)
                 and evidence_rows == payload_rows
                 and isinstance(checksum, str)
                 and bool(checksum)
@@ -246,9 +278,7 @@ def _validated_quality_evidence(
             )
     else:
         valid = (
-            kind in {"write_time_l1_l2", "persisted_ingestion_l1_l2"}
-            and status == "passed"
-            and declared_levels
+            (rule_evidence or equivalent_evidence)
             and evidence_rows == payload_rows
             and checksum == payload.get("checksum")
             and isinstance(checksum, str)
@@ -257,7 +287,7 @@ def _validated_quality_evidence(
     if not valid:
         return None, "INGESTION_QUALITY_EVIDENCE_INVALID"
     return {
-        "kind": ("persisted_ingestion_l1_l2" if status == "passed" else "no_new_rows"),
+        "kind": "persisted_ingestion_l1_l2" if rule_evidence else kind,
         "status": cast(str, status),
         "source": source,
         "trade_date": trade_date,

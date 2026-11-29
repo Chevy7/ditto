@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 from contextlib import closing
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,6 +13,8 @@ import httpx
 import polars as pl
 import pytest
 from ditto_application.queries.metadata import MetadataQueryFacade
+from ditto_apps.jobs.eod_evidence import dataset_states_from_ingestion
+from ditto_apps.jobs.tasks.dq_batch import run_dq_batch_check
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.ingestion import create_ingestion_bundle
 from ditto_apps.registry.infra.init_providers import MetadataDbInitProvider
@@ -94,16 +97,33 @@ def test_provider_inputs_preserve_prices_and_missing_rules(
     root = tmp_path / "state"
     root.mkdir()
     assert MetadataDbInitProvider().initialize(root).success
-    _configure_etf_fixture_quality(root)
     respx_mock.post("http://api.tushare.pro").mock(side_effect=_response)
     with create_ingestion_bundle("tushare") as bundle:
         for dataset in ("calendar", "etf_basic", "etf_daily"):
             result = bundle.coordinator.ingest_date(dataset, "2026-09-30")
             assert result.status == "success", result
+            if dataset == "etf_basic":
+                assert result.quality_evidence is not None
+                assert result.quality_evidence.status == "equivalent_constraints"
+                assert result.quality_evidence.levels == ()
+        repeat = bundle.coordinator.ingest_date("etf_basic", "2026-09-30")
+        assert repeat.status == "skipped"
+        assert repeat.quality_evidence is not None
+        assert repeat.quality_evidence.status == "equivalent_constraints"
         assert (
             bundle.coordinator.ingest_date("etf_daily", "2026-09-30").status
             == "skipped"
         )
+
+    inputs = {"etf_basic": asdict(repeat)}
+    dq = run_dq_batch_check("2026-09-30", ["etf_basic"], ingestion_results=inputs)
+    assert dq["results_by_dataset"]["etf_basic"]["passed"] is None
+    assert dq["results_by_dataset"]["etf_basic"]["l3_status"] == "not_applicable"
+    readiness = dataset_states_from_ingestion(
+        {"trade_date": "2026-09-30", "t0_results": inputs, "dqc_results": dq},
+        signal_date="2026-09-30",
+    )
+    assert readiness["etf_basic"].status == "ready"
 
     with closing(make_app_container()) as container:
         snapshots = container.get(ProviderSnapshotReader)
@@ -213,23 +233,6 @@ _DECLARATION = {
 }
 
 
-def _configure_etf_fixture_quality(root: Path) -> None:
-    """Declare write-time rules for the two reference feeds used by these fixtures."""
-    rules_dir = root / "config" / "dq"
-    rules_dir.mkdir(parents=True)
-    for dataset in ("etf_basic", "etf_reference"):
-        (rules_dir / f"{dataset}.yml").write_text(
-            json.dumps(
-                {
-                    "dataset": dataset,
-                    "description": "Require source identity in the recorded fixture",
-                    "technical": [{"rule": "not_null", "columns": ["source_ticker"]}],
-                }
-            ),
-            encoding="utf-8",
-        )
-
-
 @pytest.mark.integration
 @pytest.mark.pit
 def test_config_declaration_supplements_paper_reference_facts(
@@ -252,7 +255,6 @@ def test_config_declaration_supplements_paper_reference_facts(
     root = tmp_path / "state"
     root.mkdir()
     assert MetadataDbInitProvider().initialize(root).success
-    _configure_etf_fixture_quality(root)
     respx_mock.post("http://api.tushare.pro").mock(side_effect=_response)
     with create_ingestion_bundle("tushare") as bundle:
         for dataset in ("calendar", "etf_basic", "etf_daily"):
@@ -261,6 +263,8 @@ def test_config_declaration_supplements_paper_reference_facts(
     with create_ingestion_bundle("config") as bundle:
         result = bundle.coordinator.ingest_date("etf_reference", "2026-09-30")
         assert result.status == "success", result
+        assert result.quality_evidence is not None
+        assert result.quality_evidence.status == "equivalent_constraints"
         assert result.row_count == 10
         assert (
             bundle.coordinator.ingest_date("etf_reference", "2026-09-30").status
@@ -362,7 +366,6 @@ def test_config_declaration_refuses_unresolved_identity(
     root = tmp_path / "state"
     root.mkdir()
     assert MetadataDbInitProvider().initialize(root).success
-    _configure_etf_fixture_quality(root)
     respx_mock.post("http://api.tushare.pro").mock(side_effect=_response)
     with create_ingestion_bundle("tushare") as bundle:
         for dataset in ("calendar", "etf_basic", "etf_daily"):

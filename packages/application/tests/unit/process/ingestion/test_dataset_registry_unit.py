@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from pathlib import Path
 from unittest.mock import MagicMock
 
+import polars as pl
 import pytest
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.dataset_registry import (
@@ -14,7 +17,44 @@ from ditto_application.processes.ingestion.dataset_registry import (
     default_dataset_registry,
 )
 from ditto_data.catalog import default_dataset_metadata
+from ditto_data.catalog.metadata import EquivalentQualityConstraints
+from ditto_data.di.quality import QualityProvider
 from ditto_data.models import Dataset, DateScheduleType
+from ditto_data.quality.config import DQSettings
+from ditto_data.quality.engine import QualityEngine
+
+
+def test_all_datasets_have_active_write_rules_or_documented_constraints(
+    tmp_path: Path,
+) -> None:
+    root = Path(__file__).resolve().parents[6]
+    config = QualityProvider().dq_spec(DQSettings(config_root=root), tmp_path)
+    catalog = default_dataset_metadata()
+    datasets = set(Dataset)
+    assert datasets == set(catalog)
+    assert not (set(config.datasets) - datasets)
+    checked = set()
+    equivalents = set()
+    for dataset in datasets:
+        rules = config.get_rules(dataset)
+        profile = catalog[dataset].quality_profile
+        if isinstance(profile, EquivalentQualityConstraints):
+            equivalents.add(dataset)
+            assert profile.layers
+            assert all(profile.layers)
+            assert profile.residual_gap
+            assert profile.review_trigger
+            assert QualityEngine(config).check(pl.DataFrame(), dataset).passed is None
+            if profile.experimental_only:
+                with pytest.raises(ValueError, match="requires write-time DQ rules"):
+                    replace(catalog[dataset], maturity="initial-focus")
+        if rules is not None and any(
+            rule.get("enabled", True) and rule["rule"] != "foreign_key"
+            for rule in rules.technical + rules.business
+        ):
+            checked.add(dataset)
+    assert not (checked & equivalents)
+    assert not (datasets - checked - equivalents)
 
 
 @pytest.mark.unit

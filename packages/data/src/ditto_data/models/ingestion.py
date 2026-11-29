@@ -275,8 +275,13 @@ class IngestionSnapshotEvidence:
 class IngestionQualityEvidence:
     """Explicit write-time quality-gate attestation for one ingestion outcome."""
 
-    kind: Literal["write_time_l1_l2", "persisted_ingestion_l1_l2", "no_new_rows"]
-    status: Literal["passed", "not_applicable_no_new_rows"]
+    kind: Literal[
+        "write_time_l1_l2",
+        "persisted_ingestion_l1_l2",
+        "no_new_rows",
+        "equivalent_constraints",
+    ]
+    status: Literal["passed", "not_applicable_no_new_rows", "equivalent_constraints"]
     source: str
     trade_date: str
     levels: tuple[Literal["l1", "l2"], ...]

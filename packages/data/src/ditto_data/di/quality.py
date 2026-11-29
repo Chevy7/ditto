@@ -5,7 +5,6 @@ from pathlib import Path
 
 import yaml
 from dishka import Provider, Scope, provide
-from ditto_platform.foundation import logger
 from pydantic import ValidationError
 
 from ditto_data.quality import QualityEngine
@@ -14,6 +13,23 @@ from ditto_data.quality.config_paths import get_default_dq_rules_dir
 from ditto_data.quality.spec import DatasetRules, DQSpec
 
 __all__ = ["QualityProvider"]
+
+
+class _RuleYamlLoader(yaml.SafeLoader):
+    """Reject duplicate keys before YAML merges can rewrite the mapping."""
+
+    def flatten_mapping(self, node: yaml.MappingNode) -> None:
+        keys: set[tuple[str, str]] = set()
+        for key, _ in node.value:
+            if not isinstance(key, yaml.ScalarNode):
+                continue
+            identity = (key.tag, key.value)
+            if identity in keys:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"duplicate key {key.value!r}", key.start_mark
+                )
+            keys.add(identity)
+        super().flatten_mapping(node)
 
 
 class QualityProvider(Provider):
@@ -42,30 +58,27 @@ class QualityProvider(Provider):
 
         datasets: dict[str, DatasetRules] = {}
 
-        for yaml_file in config_dir.glob("*.yml"):
+        for yaml_file in sorted(config_dir.iterdir()):
+            if yaml_file.suffix not in {".yml", ".yaml"}:
+                continue
             try:
                 with yaml_file.open(encoding="utf-8") as f:
-                    data = yaml.safe_load(f)
-
-                if data and "dataset" in data:
-                    dataset_rules = DatasetRules(**data)
-                    datasets[dataset_rules.dataset] = dataset_rules
-            except (ValidationError, ValueError) as e:
-                logger.warning(
-                    "Invalid DQ config file, skipping",
-                    event="dq_config_invalid",
-                    file=str(yaml_file),
-                    error=str(e),
+                    # The subclass retains SafeLoader's allowlisted constructors.
+                    rule_data = yaml.load(f, Loader=_RuleYamlLoader)  # noqa: S506
+                dataset_rules = DatasetRules.model_validate(rule_data)
+            except (OSError, UnicodeError, yaml.YAMLError) as error:
+                raise ValueError(
+                    f"Cannot parse DQ rule file {yaml_file}: {error}"
+                ) from error
+            except ValidationError as error:
+                raise ValueError(
+                    f"Invalid DQ rule file {yaml_file}: {error}"
+                ) from error
+            if dataset_rules.dataset in datasets:
+                raise ValueError(
+                    f"Duplicate DQ dataset {dataset_rules.dataset!r} in {yaml_file}"
                 )
-                continue
-            except yaml.YAMLError as e:
-                logger.warning(
-                    "Failed to parse YAML config, skipping",
-                    event="dq_config_parse_error",
-                    file=str(yaml_file),
-                    error=str(e),
-                )
-                continue
+            datasets[dataset_rules.dataset] = dataset_rules
 
         return DQSpec(datasets=datasets)
 

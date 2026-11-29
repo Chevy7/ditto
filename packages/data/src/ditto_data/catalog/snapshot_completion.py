@@ -5,7 +5,13 @@ from collections.abc import Iterable
 from datetime import datetime
 
 from ditto_data.catalog.dataset_spec import expects_rows_for_market_request
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, request_parameters_hash
+from ditto_data.catalog.metadata import has_equivalent_quality_constraints
+from ditto_data.catalog.source_snapshot import (
+    EQUIVALENT_QUALITY_BASIS,
+    SNAPSHOT_WRITE_QUALITY_BASIS,
+    ProviderSnapshot,
+    request_parameters_hash,
+)
 from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
     PartitionLifecycleReader,
@@ -130,6 +136,24 @@ def canonical_write_identity(snapshot: ProviderSnapshot) -> tuple[str, int] | No
     if not checksum or not rows.isdecimal():
         return None
     return checksum, int(rows)
+
+
+def attests_equivalent_quality(snapshot: ProviderSnapshot) -> bool:
+    """Verify an explicit substitute receipt for the audited ingestion path."""
+    write = canonical_write_identity(snapshot)
+    metadata = dict(snapshot.response_metadata)
+    return (
+        has_equivalent_quality_constraints(snapshot.dataset_id, snapshot.source)
+        and snapshot.payload_retained
+        and metadata.get(SNAPSHOT_WRITE_QUALITY_BASIS) == EQUIVALENT_QUALITY_BASIS
+        and SNAPSHOT_WRITE_QUALITY_LEVELS not in metadata
+        and snapshot.snapshot_id == snapshot.expected_snapshot_id()
+        and write is not None
+        and (
+            write[1] > 0
+            or (snapshot.dataset_id == "etf_dividend" and snapshot.row_count == 0)
+        )
+    )
 
 
 def attests_empty_ticker_response(snapshot: ProviderSnapshot) -> bool:
