@@ -7,7 +7,10 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_data.catalog.snapshot_completion import attests_empty_provider_response
+from ditto_data.catalog.snapshot_completion import (
+    attests_empty_provider_response,
+    market_response_missing_required_rows,
+)
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.quality.checkers.adjustment_events import (
@@ -106,9 +109,17 @@ def _select_primary_days(
     completed = reader.completed_ids(
         tuple(snapshot for _, snapshot in candidates.values()), cutoff
     )
+    # An observed empty calendar revision voids that day's earlier session claim.
+    empty_calendar = {
+        identity
+        for identity, (_, snapshot) in candidates.items()
+        if dataset == "calendar" and market_response_missing_required_rows(snapshot)
+    }
     by_day: dict[str, tuple[datetime, str]] = {}
     ambiguous: set[str] = set()
-    for identity in sorted(completed, key=lambda item: candidates[item][0]):
+    for identity in sorted(
+        completed | empty_calendar, key=lambda item: candidates[item][0]
+    ):
         seen, snapshot = candidates[identity]
         lo = max(start, date.fromisoformat(snapshot.request_start))
         hi = min(target, date.fromisoformat(snapshot.request_end))
@@ -136,7 +147,9 @@ def _select_primary_days(
     return (
         days_by_snapshot,
         target_snapshot.snapshot_id
-        if target_snapshot and target_snapshot.payload_retained
+        if target_snapshot
+        and target_snapshot.payload_retained
+        and not market_response_missing_required_rows(target_snapshot)
         else None,
     )
 
@@ -164,7 +177,9 @@ def _load_primary_window(
         days_by_snapshot.items(), key=lambda item: item[0].snapshot_id
     ):
         # An attested empty revision leaves its selected dates without rows.
-        if not snapshot.payload_retained:
+        if not snapshot.payload_retained or market_response_missing_required_rows(
+            snapshot
+        ):
             continue
         frame = reader.read(snapshot.snapshot_id, completed_before=cutoff).frame
         if any(

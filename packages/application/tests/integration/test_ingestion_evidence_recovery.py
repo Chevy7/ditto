@@ -912,10 +912,12 @@ def test_instrument_snapshot_does_not_complete_market_dates(tmp_path: Path) -> N
 
 @pytest.mark.integration
 @pytest.mark.parametrize("recovery", ["daily", "missing"])
+@pytest.mark.parametrize("interruption", ["checksum", "snapshot"])
 def test_daily_retry_recovers_pending_revision_over_old_success(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     recovery: str,
+    interruption: str,
 ) -> None:
     from ditto_application.catalog_freshness import source_coverage_evidence
 
@@ -938,19 +940,36 @@ def test_daily_retry_recovers_pending_revision_over_old_success(
             ).success_count
             == 1
         )
-        digest = parquet_store.file_md5
-
-        def fail_checksum(path: Path) -> str:
-            raise OSError("crash after canonical replacement")
-
-        monkeypatch.setattr(parquet_store, "file_md5", fail_checksum)
-        source.payload = source.payload.with_columns(pl.lit(999.0).alias("close"))
-        assert (
-            coordinator.ingest_date("stock_daily", "2026-07-17", force=True).status
-            == "failed"
-        )
-        monkeypatch.setattr(parquet_store, "file_md5", digest)
         ports = runtime.ports
+        source.payload = source.payload.with_columns(pl.lit(999.0).alias("close"))
+        with monkeypatch.context() as patch:
+            if interruption == "checksum":
+
+                def fail_checksum(path: Path) -> str:
+                    raise OSError("crash after canonical replacement")
+
+                patch.setattr(parquet_store, "file_md5", fail_checksum)
+                assert (
+                    coordinator.ingest_date(
+                        "stock_daily", "2026-07-17", force=True
+                    ).status
+                    == "failed"
+                )
+            else:
+
+                class HaltAfterWrite(BaseException):
+                    pass
+
+                def halt_append(snapshot: ProviderSnapshot) -> None:
+                    raise HaltAfterWrite()
+
+                patch.setattr(ports.snapshot_writer, "append_snapshot", halt_append)
+                with pytest.raises(HaltAfterWrite):
+                    coordinator.ingest_date("stock_daily", "2026-07-17", force=True)
+                assert any(
+                    item.status is PartitionLifecycleStatus.PAYLOAD_COMMITTED
+                    for item in ports.lifecycle_reader.list_incomplete()
+                )
         assert (
             source_coverage_evidence(
                 ports.snapshot_reader,

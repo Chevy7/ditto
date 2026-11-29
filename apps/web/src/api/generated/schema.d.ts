@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 068e480ad51ef274ace05863a28378778c577e40ce986a162147914d6e6cbdef
+ * Schema SHA-256: 120117afb06db3e240e60da37aa72c50ca9bf1be0149567936757eae39671d63
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9573,7 +9573,7 @@ export interface components {
             version: number;
         };
         /** @enum {string} */
-        CloseMailEvent: "overdue" | "recovered" | "preflight_failed" | "nightly_failed";
+        CloseMailEvent: "overdue" | "recovered";
         /**
          * CloseMailReceipt
          * @description One independently deduplicated SMTP handoff.

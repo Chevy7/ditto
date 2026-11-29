@@ -12,6 +12,7 @@ from datetime import date, timedelta
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
 
+from ditto_data.catalog.dataset_spec import HK_HOLD_ROWS_BEFORE_COLLAPSE
 from ditto_data.sources.tushare.adapters._guards import assert_single_trade_date
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
 from ditto_data.sources.tushare.processors.column_mapping import ColumnMapping
@@ -102,6 +103,9 @@ def _collapse_same_key_rows(
             rows_before=rows_before,
             rows_after=collapsed.height,
         )
+    if dataset == "hk_hold":
+        counts = frame.group_by("trade_date").len(name=HK_HOLD_ROWS_BEFORE_COLLAPSE)
+        return collapsed.join(counts, on="trade_date", how="left")
     return collapsed
 
 

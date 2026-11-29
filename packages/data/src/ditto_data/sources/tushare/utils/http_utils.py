@@ -44,7 +44,7 @@ def validate_tushare_response(response_json: dict[str, object]) -> dict[str, obj
     # 40101: 用户Token格式错误或无效
     if code in (2002, 40101):
         raise SourceAuthenticationError(
-            message=(msg if isinstance(msg, str) else None) or "Tushare 认证失败",
+            message=f"Tushare 认证失败或没有权限 (code={code})",
             source="tushare",
         )
 

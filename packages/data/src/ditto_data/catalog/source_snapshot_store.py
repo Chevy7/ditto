@@ -148,10 +148,12 @@ class SQLiteProviderSnapshotStore:
         client: SQLiteClient,
         *,
         now: Callable[[], datetime] | None = None,
+        initialize: bool = True,
     ) -> None:
         self._client = client
         self._now = now or (lambda: datetime.now(UTC))
-        self._create_tables()
+        if initialize:
+            self._create_tables()
 
     def _create_tables(self) -> None:
         self._client.execute(

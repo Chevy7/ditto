@@ -28,11 +28,13 @@ from .research_judgment import ResearchJudgmentCompositionProvider
 __all__ = ["Container", "make_app_container", "make_async_app_container"]
 
 
-def _get_base_providers() -> tuple[Provider, ...]:
+def _get_base_providers(*, read_only_metadata: bool = False) -> tuple[Provider, ...]:
     """获取所有 Provider（按层级组装）."""
     return (
         *get_infra_providers(),  # Infrastructure 层
-        *get_data_providers(),  # Data 层（含原 Core + Data DQ）
+        *get_data_providers(
+            read_only_metadata=read_only_metadata
+        ),  # Data 层（含原 Core + Data DQ）
         *get_strategy_providers(),  # Strategy 存储层
         *get_features_providers(),  # Features 存储层
         *get_analysis_providers(),  # Analysis 存储层
@@ -50,9 +52,9 @@ def _get_base_providers() -> tuple[Provider, ...]:
     )
 
 
-def make_app_container() -> Container:
+def make_app_container(*, read_only_metadata: bool = False) -> Container:
     """创建同步容器."""
-    return make_container(*_get_base_providers())
+    return make_container(*_get_base_providers(read_only_metadata=read_only_metadata))
 
 
 def make_async_app_container() -> AsyncContainer:

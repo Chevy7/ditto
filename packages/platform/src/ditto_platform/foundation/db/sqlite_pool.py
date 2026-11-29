@@ -49,6 +49,7 @@ class SQLitePool:
         db_path: str,
         schema_path: Path | None = None,
         *,
+        read_only: bool = False,
         validate_schema_shape: bool = False,
         schema_drift_allowlist: frozenset[str] = frozenset(),
     ) -> None:
@@ -57,6 +58,7 @@ class SQLitePool:
 
         Args:
             db_path: 数据库文件路径
+            read_only: 通过 SQLite mode=ro 打开既有数据库。
             schema_path: 可选的 Schema 文件路径。如果提供，init_schema() 将使用该文件
                         初始化数据库结构。如果为 None，init_schema() 将不执行任何操作。
             validate_schema_shape: init_schema() 是否做影子库结构漂移校验（响亮
@@ -69,6 +71,7 @@ class SQLitePool:
         """
         self._db_path = Path(db_path)
         self._schema_path = schema_path
+        self._read_only = read_only
         self._validate_schema_shape_enabled = validate_schema_shape
         self._schema_drift_allowlist = schema_drift_allowlist
         self._local = threading.local()
@@ -109,14 +112,22 @@ class SQLitePool:
                 need_new_conn = True
 
         if need_new_conn:
+            database = (
+                f"{self._db_path.resolve().as_uri()}?mode=ro"
+                if self._read_only
+                else str(self._db_path)
+            )
             conn = sqlite3.connect(
-                str(self._db_path), check_same_thread=False, timeout=30.0
+                database, uri=self._read_only, check_same_thread=False, timeout=30.0
             )
             conn.row_factory = sqlite3.Row
             # 启用外键约束 + WAL 模式（并发读写性能 + 数据安全）
             conn.execute("PRAGMA foreign_keys = ON;")
-            conn.execute("PRAGMA journal_mode=WAL;")
-            conn.execute("PRAGMA synchronous=NORMAL;")
+            if self._read_only:
+                conn.execute("PRAGMA query_only=ON;")
+            else:
+                conn.execute("PRAGMA journal_mode=WAL;")
+                conn.execute("PRAGMA synchronous=NORMAL;")
             conn.execute("PRAGMA busy_timeout=5000;")
             self._local.conn = conn
 

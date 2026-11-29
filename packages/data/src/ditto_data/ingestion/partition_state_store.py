@@ -39,9 +39,10 @@ _REVISION_ROOT = (
 class SQLitePartitionLifecycleStore:
     """Durable R2 partition lifecycle and recovery checkpoint store."""
 
-    def __init__(self, client: SQLiteClient) -> None:
+    def __init__(self, client: SQLiteClient, *, initialize: bool = True) -> None:
         self._client = client
-        self._create_tables()
+        if initialize:
+            self._create_tables()
 
     def _create_tables(self) -> None:
         self._client.execute(

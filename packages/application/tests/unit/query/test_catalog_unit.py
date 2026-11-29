@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from unittest.mock import Mock
 
+import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.catalog import (
@@ -237,6 +239,40 @@ class TestCatalogQueryFacadeSourceHealth:
         assert report.selected_freshness_status == "fresh"
         assert report.unsupported_sources == ("fred",)
         assert report.attention_reasons == ("unsupported_sources_present",)
+
+    def test_distinguishes_closure_from_missing_initial_reference(self) -> None:
+        with _evidence_support.evidence_stores() as stores:
+            calendar = Mock()
+            calendar.list_calendar_range.return_value = pl.DataFrame(
+                {"is_open": [False]}
+            )
+            facade = CatalogQueryFacade(
+                InMemoryDataCatalog(),
+                snapshot_reader=stores.snapshots,
+                lifecycle_reader=stores.lifecycle,
+                calendar=calendar,
+            )
+            closed = facade.get_source_health_report(
+                dataset_id="stock_daily",
+                trade_date="2026-11-28",
+                available_sources=("tushare",),
+            ).selected_source_health
+            reference = facade.get_source_health_report(
+                dataset_id="etf_reference",
+                trade_date="2026-11-27",
+                available_sources=("config",),
+            ).selected_source_health
+
+        assert closed is not None
+        assert (closed.freshness_status, closed.coverage_reason) == (
+            "not_applicable",
+            "market_closed",
+        )
+        assert reference is not None
+        assert (reference.freshness_status, reference.coverage_reason) == (
+            "missing",
+            "never_attempted",
+        )
 
     def test_reports_single_source_dataset_without_cross_source_fallback(self) -> None:
         with _evidence_support.evidence_stores() as stores:

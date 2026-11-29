@@ -5,20 +5,25 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, Field
 
-type CloseMailEvent = Literal[
-    "overdue", "recovered", "preflight_failed", "nightly_failed"
-]
+type CloseMailEvent = Literal["overdue", "recovered"]
+type CloseAlertEvent = Literal["preflight_failed", "nightly_failed"]
 
 
-class CloseMailReceipt(BaseModel):
-    """One independently deduplicated SMTP handoff."""
-
-    event: CloseMailEvent
+class _CloseNotificationReceipt[EventT](BaseModel):
+    event: EventT
     message_id: str
     checked_at: datetime
     status: Literal["not_configured", "failed", "smtp_accepted", "pending_confirmation"]
     reason: str | None = None
     gaps: tuple[str, ...] = ()
+
+
+class CloseMailReceipt(_CloseNotificationReceipt[CloseMailEvent]):
+    """One independently deduplicated SMTP handoff."""
+
+
+class CloseAlertMailReceipt(_CloseNotificationReceipt[CloseAlertEvent]):
+    """Operational alert handoff stored independently of deadline mail."""
 
 
 class CloseFactorReceipt(BaseModel):

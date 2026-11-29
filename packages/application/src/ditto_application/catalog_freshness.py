@@ -47,6 +47,7 @@ from ditto_data.catalog.source_snapshot import (
 from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
     PartitionLifecycleReader,
+    PartitionLifecycleStatus,
 )
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
 from ditto_data.quality.quality_types import WriteQualityLevel
@@ -157,7 +158,7 @@ def observation_exemption(
 ) -> ObservationExemption | None:
     """Identify documented days without a required daily observation."""
     day = date.fromisoformat(trade_date)
-    if dataset in {"futures_basic", "industry_classification", "etf_reference"}:
+    if dataset in {"futures_basic", "industry_classification"}:
         return "cycle_not_applicable"
     tomorrow = day + timedelta(days=1)
     if (
@@ -248,24 +249,69 @@ def has_pending_date(
     source: str,
     trade_date: str,
 ) -> bool:
-    """Check for active market-wide write intents overlapping this request."""
+    """Fence unresolved writes until a newer, attested market repair covers the day."""
     as_of = _utcnow()
-    return any(
-        _pending_for_date(item, trade_date, as_of)
+    pending = tuple(
+        item
         for item in lifecycle.list_incomplete(dataset_id=dataset, source=source)
+        if _pending_for_date(item, trade_date)
+    )
+    if not pending:
+        return False
+    if any(item.is_active_write_intent(as_of) for item in pending):
+        return True
+    return _pending_after_repair(
+        pending,
+        lifecycle.list_complete(dataset_id=dataset, source=source),
+        trade_date,
+        as_of,
     )
 
 
-def _pending_for_date(
-    item: PartitionCheckpoint, trade_date: str, as_of: datetime
+def _pending_for_date(item: PartitionCheckpoint, trade_date: str) -> bool:
+    if item.status is PartitionLifecycleStatus.PLANNED:
+        if item.error_code in {"DQ_BLOCKED", "WRITE_REJECTED"}:
+            return False
+        if item.payload_id is None and item.error_code in {
+            "RATE_LIMIT",
+            "NETWORK_ERROR",
+            "FETCH_ERROR",
+            "FUND_DISCLOSURE_TAIL_UNVERIFIED",
+        }:
+            return False  # The fetch failed before a payload write was planned.
+    if (
+        item.dataset_id == "margin_trading"
+        and item.status is PartitionLifecycleStatus.PAYLOAD_COMMITTED
+        and item.error_code in {"MARGIN_COVERAGE_PENDING", "CHUNK_DAY_FETCH_FAILED"}
+    ):
+        return False  # The rejected margin batch retains raw evidence only.
+    return item.request_start <= trade_date <= item.request_end and (
+        item.dataset_id not in MARKET_ONLY_INGESTION_LOG_DATASETS
+        or not _instrument_partition(item.chunk_id, item.source, item.dataset_id)
+    )
+
+
+def _pending_after_repair(
+    pending: tuple[PartitionCheckpoint, ...],
+    completions: tuple[PartitionCheckpoint, ...],
+    trade_date: str,
+    as_of: datetime,
 ) -> bool:
-    return (
-        item.request_start <= trade_date <= item.request_end
-        and item.is_active_write_intent(as_of)
-        and (
-            item.dataset_id not in MARKET_ONLY_INGESTION_LOG_DATASETS
-            or not _instrument_partition(item.chunk_id, item.source, item.dataset_id)
-        )
+    if not pending:
+        return False
+    latest_repair = max(
+        (
+            item.updated_at
+            for item in completions
+            if item.complete_evidence_id is not None
+            and item.request_start <= trade_date <= item.request_end
+            and not _instrument_partition(item.chunk_id, item.source, item.dataset_id)
+        ),
+        default=datetime.min.replace(tzinfo=UTC),
+    )
+    return any(
+        item.is_active_write_intent(as_of) or item.updated_at >= latest_repair
+        for item in pending
     )
 
 
@@ -535,10 +581,13 @@ def source_coverage_for_scope(
     facts = reader(keys, trade_dates)
     pending: dict[tuple[str, str], list[PartitionCheckpoint]] = defaultdict(list)
     snapshots: dict[tuple[str, str], list[ProviderSnapshot]] = defaultdict(list)
+    completions: dict[tuple[str, str], list[PartitionCheckpoint]] = defaultdict(list)
     for item in facts.pending:
         pending[item.dataset_id, item.source].append(item)
     for item in facts.snapshots:
         snapshots[item.dataset_id, item.source].append(item)
+    for item in facts.completions:
+        completions[item.dataset_id, item.source].append(item)
     completed = _completion_times(facts.snapshots, facts.completions)
     logs = {(log.dataset, log.source, log.trade_date): log for log in facts.logs}
     assessments: dict[tuple[str, str, str], SourceCoverageEvidence] = {}
@@ -546,6 +595,7 @@ def source_coverage_for_scope(
         metadata = default_dataset_metadata().get(dataset)
         sla_hours = metadata.freshness_sla_hours if metadata is not None else None
         observed = tuple(snapshots[dataset, source])
+        repairs = tuple(completions[dataset, source])
         for day in trade_dates:
             if sla_hours is None:
                 evidence = SourceCoverageEvidence(source, "not_applicable", None)
@@ -557,9 +607,15 @@ def source_coverage_for_scope(
                     sla_hours,
                     observed,
                     completed,
-                    pending=any(
-                        _pending_for_date(item, day, as_of)
-                        for item in pending[dataset, source]
+                    pending=_pending_after_repair(
+                        tuple(
+                            item
+                            for item in pending[dataset, source]
+                            if _pending_for_date(item, day)
+                        ),
+                        repairs,
+                        day,
+                        as_of,
                     ),
                 )
             assessments[dataset, source, day] = replace(

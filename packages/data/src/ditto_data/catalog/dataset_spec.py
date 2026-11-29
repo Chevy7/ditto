@@ -11,6 +11,7 @@ __all__ = [
     "ETF_DAILY_MARKET_RAW_ROWS",
     "ETF_TRADE_IDENTITY_REQUIRED_DATASETS",
     "HK_HOLD_QUARTERLY_REGIME_START",
+    "HK_HOLD_ROWS_BEFORE_COLLAPSE",
     "REQUIRED_REFERENCE_MARKET_DATASETS",
     "DatasetSpec",
     "expects_rows_for_market_request",
@@ -30,6 +31,7 @@ MARKET_ONLY_INGESTION_LOG_DATASETS = frozenset(
 )
 ETF_DAILY_MARKET_CLASSIFIED_DATES = "etf_market_classified_dates"
 ETF_DAILY_MARKET_RAW_ROWS = "etf_market_raw_rows"
+HK_HOLD_ROWS_BEFORE_COLLAPSE = "hk_hold_rows_before_collapse"
 ETF_TRADE_IDENTITY_REQUIRED_DATASETS = frozenset({"etf_daily", "fund_adj"})
 # 2024-08-19 is the first day under the quarterly Northbound disclosure regime.
 HK_HOLD_QUARTERLY_REGIME_START = date(2024, 8, 19)

@@ -17,6 +17,7 @@ from ditto_data.catalog import (
 from ditto_data.catalog.dataset_spec import (
     ETF_DAILY_MARKET_CLASSIFIED_DATES,
     ETF_DAILY_MARKET_RAW_ROWS,
+    HK_HOLD_ROWS_BEFORE_COLLAPSE,
 )
 from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
@@ -176,6 +177,23 @@ def _etf_market_classification(ctx: CatalogWriteContext) -> tuple[tuple[str, str
     )
 
 
+def _hk_hold_convergence(ctx: CatalogWriteContext) -> tuple[tuple[str, str], ...]:
+    if ctx.dataset != "hk_hold" or HK_HOLD_ROWS_BEFORE_COLLAPSE not in ctx.df:
+        return ()
+    before = int(
+        ctx.df.select("trade_date", HK_HOLD_ROWS_BEFORE_COLLAPSE)
+        .unique()
+        .get_column(HK_HOLD_ROWS_BEFORE_COLLAPSE)
+        .sum()
+    )
+    after = ctx.df.height
+    return (
+        ("hk_hold_rows_before_collapse", str(before)),
+        ("hk_hold_rows_after_collapse", str(after)),
+        ("hk_hold_collapsed_rows", str(before - after)),
+    )
+
+
 def build_evidence_commit_request(
     ctx: CatalogWriteContext,
 ) -> EvidenceCommitRequest:
@@ -223,6 +241,7 @@ def build_evidence_commit_request(
                             ),
                         ),
                         *_etf_market_classification(ctx),
+                        *_hk_hold_convergence(ctx),
                         *(
                             ((SNAPSHOT_WRITE_QUALITY_BASIS, EQUIVALENT_QUALITY_BASIS),)
                             if ctx.quality_equivalent

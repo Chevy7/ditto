@@ -13,6 +13,7 @@ import polars as pl
 from ditto_data.catalog.dataset_spec import (
     ETF_DAILY_MARKET_RAW_ROWS,
     ETF_TRADE_IDENTITY_REQUIRED_DATASETS,
+    HK_HOLD_ROWS_BEFORE_COLLAPSE,
 )
 from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
@@ -1727,6 +1728,8 @@ class IngestionDataWriter:
         year: int,
         on_duplicate: OnDuplicate = OnDuplicate.ERROR,
     ) -> WriteResult:
+        if dataset_enum is Dataset.HK_HOLD:
+            df = df.drop(HK_HOLD_ROWS_BEFORE_COLLAPSE, strict=False)
         enriched_df = self._enrich_and_filter_fk_dataframe(df, dataset, year)
         if enriched_df is None:
             return _to_write_result(dataset, year, df, 0)

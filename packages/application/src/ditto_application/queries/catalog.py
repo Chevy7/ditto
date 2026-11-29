@@ -24,6 +24,7 @@ from ditto_data.catalog.snapshot_completion import (
 from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.services.metadata.calendar import CalendarService
 
 from ditto_application.catalog_freshness import (
     CatalogFreshnessStatus,
@@ -133,7 +134,7 @@ class CatalogQueryFacade:
         ]
         | None = None,
         stored_rows: Callable[[str, str], int | None] | None = None,
-        trading_days: Callable[[str, str], list[str]] | None = None,
+        calendar: CalendarService | None = None,
     ) -> None:
         self._data_catalog_reader = data_catalog_reader
         self._snapshot_reader = snapshot_reader
@@ -141,7 +142,7 @@ class CatalogQueryFacade:
         self._source_health_reader = source_health_reader
         self._fund_share_assess = fund_share_assess
         self._stored_rows = stored_rows
-        self._trading_days = trading_days
+        self._calendar = calendar
 
     def list_assets(
         self,
@@ -201,8 +202,10 @@ class CatalogQueryFacade:
         now = datetime.now(ZoneInfo("Asia/Shanghai"))
         day = now.date() - timedelta(days=now.time() < time(15))
         dates = (
-            self._trading_days((day - timedelta(days=31)).isoformat(), day.isoformat())
-            if self._trading_days is not None
+            self._calendar.list_trading_days(
+                (day - timedelta(days=31)).isoformat(), day.isoformat()
+            )
+            if self._calendar is not None
             else ()
         )
         if not dates:
@@ -461,9 +464,10 @@ class CatalogQueryFacade:
             "cycle_not_applicable",
             "regime_not_applicable",
             "registered_not_live",
+            "market_closed",
         }:
             status = "not_applicable"
-        elif reason == "stored_pending_verification":
+        elif reason in {"stored_pending_verification", "partial_market"}:
             status = "stale"
         return CatalogSourceHealth(
             source=source,
@@ -532,22 +536,49 @@ class CatalogQueryFacade:
                 and attests_empty_provider_response(evidence.snapshot)
                 else None
             )
-        exemption = observation_exemption(dataset, day, self._trading_days)
-        if exemption and not (
-            dataset == "etf_reference" and evidence.snapshot is not None
-        ):
-            return exemption
-        if (stored_rows or 0) > 0 or (
-            evidence.latest_log is not None and (evidence.latest_log.rows or 0) > 0
-        ):
-            return "stored_pending_verification"
+        metadata = default_dataset_metadata().get(dataset)
         if (
-            dataset == "pledge_ratio"
-            and evidence.latest_log is not None
-            and evidence.latest_log.error_code == "EMPTY_DATA_UNEXPECTED"
+            metadata is not None
+            and metadata.schedule == "trading_days"
+            and dataset != "etf_reference"
+            and self._calendar is not None
         ):
-            return "suspected_supply_stop"
-        return "unknown" if evidence.observed else "never_attempted"
+            calendar_rows = self._calendar.list_calendar_range(
+                day, day, only_open=False
+            )
+            if calendar_rows.height == 1 and calendar_rows["is_open"].item() is False:
+                return "market_closed"
+        trading_days = self._calendar.list_trading_days if self._calendar else None
+        return observation_exemption(dataset, day, trading_days) or _incomplete_reason(
+            dataset, evidence, stored_rows
+        )
+
+
+def _incomplete_reason(
+    dataset: str, evidence: SourceCoverageEvidence, stored_rows: int | None
+) -> CatalogCoverageReason:
+    log = evidence.latest_log
+    error = log.error_code if log is not None else None
+    if error in {"ETF_COVERAGE_PENDING", "MARGIN_COVERAGE_PENDING"}:
+        return "partial_market"
+    if (
+        evidence.write_pending
+        or (stored_rows or 0) > 0
+        or (log is not None and (log.rows or 0) > 0)
+    ):
+        return "stored_pending_verification"
+    if dataset == "pledge_ratio" and error == "EMPTY_DATA_UNEXPECTED":
+        return "suspected_supply_stop"
+    if error in {
+        "FETCH_ERROR",
+        "NETWORK_ERROR",
+        "RATE_LIMIT",
+        "SOURCE_AUTH_ERROR",
+        "SOURCE_PERMISSION_DENIED",
+        "CHUNK_DAY_FETCH_FAILED",
+    }:
+        return "fetch_failed"
+    return "unknown" if evidence.observed else "never_attempted"
 
 
 def _supported_sources(dataset: str, sources: tuple[str, ...]) -> tuple[str, ...]:

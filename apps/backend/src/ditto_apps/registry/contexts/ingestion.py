@@ -13,7 +13,10 @@ from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.fund_share_coverage import FundShareCoverage
 from ditto_application.processes.ingestion.advance_history import PublishCloseHistory
-from ditto_application.processes.ingestion.backfill_manager import BackfillManager
+from ditto_application.processes.ingestion.backfill_manager import (
+    BackfillManager,
+    audit_repair_holes,
+)
 from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
 from ditto_application.processes.ingestion.coordinator_factory import (
     CoordinatorRuntimeContext,
@@ -268,6 +271,40 @@ def create_ingestion_bundle(
     finally:
         if _container is None:
             container.close()
+
+
+def read_repair_holes(
+    datasets: tuple[str, ...], source: str, start: str, end: str
+) -> dict[str, tuple[int, tuple[str, ...]]]:
+    """Use the repair planner and retained facts in a read-only metadata session."""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        reader = container.get(SourceHealthEvidenceReader)
+        metadata = container.get(MetadataService)
+        if not metadata.get_last_trading_day():
+            raise ValueError("repair census requires a populated trading calendar")
+        planner = container.get(BootstrapPlanner)
+        share_qualifies = FundShareCoverage(
+            container.get(MarketService),
+            metadata,
+            container.get(ProviderSnapshotReader),
+            container.get(PartitionLifecycleReader),
+            container.get(ProviderPayloadReader),
+        ).qualifies
+        return {
+            dataset: audit_repair_holes(
+                planner,
+                reader,
+                share_qualifies,
+                dataset=dataset,
+                source=source,
+                start=start,
+                end=end,
+            )
+            for dataset in datasets
+        }
+    finally:
+        container.close()
 
 
 def publish_close_history(

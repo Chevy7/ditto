@@ -66,4 +66,4 @@
 
 ## 刷新方法
 
-复测按 YAML `meta.measurement_method` 重做：`ops status --json`（带 `DITTO_STATE_ROOT`）+ Parquet 逐目录扫描 + SQLite 只读 URI 表级统计 + 每接口一次最小探针；产出回填 YAML 后由守卫测试 `apps/backend/tests/unit/data/test_coverage_contract_unit.py` 校验结构与注册表一致性。刷新属有界实施动作，随 P1/P5 票走，不在本合同内自动进行。
+复测按 YAML `meta.measurement_method` 重做：`ops status --json`（带 `DITTO_STATE_ROOT`）+ Parquet 逐目录扫描 + SQLite 只读 URI 表级统计 + 每接口一次最小探针；产出回填 YAML 后由守卫测试 `apps/backend/tests/unit/data/test_coverage_contract_unit.py` 校验结构与注册表一致性。每个连续五交易日验收窗完成后复测一次。将当次实测结束时间、来源及适用分母登记在实跑回执，按同一口径更新有新实测的 YAML 字段。

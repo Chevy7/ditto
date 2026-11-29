@@ -350,6 +350,7 @@ class TestEventKeyCollapse:
         monkeypatch.setattr(capital_flows.logger, "warning", fake_warning)
         adapter, _ = _adapter_with_response(self._hk_hold_rows())
         frame = adapter.fetch_hk_hold(trade_date="2026-06-30")
+        assert frame["hk_hold_rows_before_collapse"].unique().to_list() == [2]
         assert frame.height == 1
         conflicting = [w for w in warnings if "conflicting" in str(w[0])]
         assert conflicting, "真冲突形态必须留下 warning 痕迹"

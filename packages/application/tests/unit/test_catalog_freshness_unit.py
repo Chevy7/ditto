@@ -135,16 +135,39 @@ def test_observed_at_prefers_latest_observation_event() -> None:
 
 
 @pytest.mark.parametrize(
-    ("age", "intent", "error", "expected"),
+    ("age", "intent", "error", "payload_committed", "newer_repair", "expected"),
     [
-        (timedelta(minutes=5), "intent:revision", None, "stale"),
-        (timedelta(hours=25), "intent:revision", None, "fresh"),
-        (timedelta(minutes=5), "intent:revision", "DQ_BLOCKED", "fresh"),
-        (timedelta(minutes=5), None, None, "fresh"),
+        (timedelta(minutes=5), "intent:revision", None, False, False, "stale"),
+        (timedelta(hours=25), "intent:revision", None, False, False, "stale"),
+        (timedelta(hours=25), "intent:revision", None, False, True, "fresh"),
+        (timedelta(minutes=5), "intent:revision", "DQ_BLOCKED", False, False, "fresh"),
+        (
+            timedelta(minutes=5),
+            "intent:revision",
+            "WRITE_REJECTED",
+            False,
+            False,
+            "fresh",
+        ),
+        (timedelta(minutes=5), "intent:revision", None, True, False, "stale"),
+        (
+            timedelta(minutes=5),
+            "intent:revision",
+            "SNAPSHOT_WRITE_FAILED",
+            True,
+            False,
+            "stale",
+        ),
+        (timedelta(minutes=5), None, "RATE_LIMIT", False, False, "fresh"),
     ],
 )
-def test_only_open_write_intents_suspend_prior_completion(
-    age: timedelta, intent: str | None, error: str | None, expected: str
+def test_unresolved_writes_suspend_prior_completion(
+    age: timedelta,
+    intent: str | None,
+    error: str | None,
+    payload_committed: bool,
+    newer_repair: bool,
+    expected: str,
 ) -> None:
     day = "2026-11-20"
     with _evidence_support.evidence_stores() as stores:
@@ -172,6 +195,24 @@ def test_only_open_write_intents_suspend_prior_completion(
                 updated_at=observed,
             )
         )
+        if payload_committed:
+            stores.lifecycle.advance_partition(
+                "separate-revision",
+                PartitionLifecycleStatus.PAYLOAD_COMMITTED,
+                occurred_at=observed,
+                evidence_id="payload:revision",
+            )
+        if newer_repair:
+            _evidence_support.commit_snapshot(
+                stores,
+                dataset="stock_daily",
+                request_start=day,
+                request_end=day,
+                checksum="b" * 32,
+                row_count=1,
+                schema_version="market.stock_daily.v1",
+                observed_at=observed + timedelta(minutes=1),
+            )
         if error is not None:
             stores.lifecycle.record_partition_error(
                 "separate-revision", error_code=error, occurred_at=observed

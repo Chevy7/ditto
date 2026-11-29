@@ -38,9 +38,8 @@ Boundaries kept honest on purpose:
   the retained replay lane. The exchange price-limit band is judged on a
   separate raw (unadjusted) read because hfq keeps ``pre_close`` as the
   ex-rights reference.
-  Expressions nesting a time-series operator under a cross-sectional one
-  are rejected — the governed production recipes with materialized
-  intermediates remain the future execution path.
+  Nested expressions use the governed compiler and the same completed
+  input window. The published recipe pins its factor version and provenance.
 - Every consumed bar date must sit inside a completed stock_daily window
   and every consumed row must carry catalog lineage; per-row catalog
   identities are ticker/date-granular and differ from the registry

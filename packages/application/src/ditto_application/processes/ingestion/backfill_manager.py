@@ -129,25 +129,6 @@ class BackfillManager:
             and observation_exemption(dataset, day, trading_days) is None
         )
 
-    def audit_holes(
-        self, dataset: str, source: str, start: str, end: str
-    ) -> tuple[int, tuple[str, ...]]:
-        """Count the repair planner's expected dates and unqualified dates."""
-        if not self._metadata_service.get_last_trading_day():
-            raise AppProcessError("repair census requires a populated trading calendar")
-        plan = self._bootstrap_planner.plan(
-            dataset_id=dataset,
-            source=source,
-            start_date=start,
-            end_date=min(end, repair_scan_horizon()),
-            include_complete=True,
-        )
-        expected = _planned_dates(plan)
-        covered = self._completed_snapshot_dates(
-            dataset=dataset, source=source, expected_dates=expected
-        )
-        return len(expected), tuple(day for day in expected if day not in covered)
-
     def backfill_range(
         self,
         dataset: str,
@@ -505,21 +486,13 @@ class BackfillManager:
         if self._snapshot_reader is None or self._lifecycle_reader is None:
             return set()
         if self._source_health_reader is not None:
-            scoped = source_coverage_for_scope(
-                self._source_health_reader, ((dataset, source),), tuple(expected_dates)
+            return _scoped_completed_dates(
+                self._source_health_reader,
+                self._fund_share_qualifies,
+                dataset,
+                source,
+                expected_dates,
             )
-            return {
-                day
-                for day in expected_dates
-                if (snapshot := scoped[dataset, source, day].snapshot) is not None
-                and (
-                    dataset != "fund_share"
-                    or (
-                        self._fund_share_qualifies is not None
-                        and self._fund_share_qualifies(snapshot, day)
-                    )
-                )
-            }
         evidenced_dates: set[str] = set()
         for day in expected_dates:
             snapshot = completed_covering_snapshot(
@@ -685,6 +658,53 @@ class BackfillManager:
             failed_count=result.failed_count,
         )
         return result
+
+
+def audit_repair_holes(
+    planner: BootstrapPlanner,
+    reader: SourceHealthEvidenceReader,
+    share_qualifies: Callable[[ProviderSnapshot, str], bool],
+    *,
+    dataset: str,
+    source: str,
+    start: str,
+    end: str,
+) -> tuple[int, tuple[str, ...]]:
+    """Count expected dates and uncovered dates using the active repair policy."""
+    horizon = min(end, repair_scan_horizon())
+    if start > horizon:
+        return 0, ()
+    plan = planner.plan(
+        dataset_id=dataset,
+        source=source,
+        start_date=start,
+        end_date=horizon,
+        include_complete=True,
+    )
+    expected = _planned_dates(plan)
+    covered = _scoped_completed_dates(
+        reader, share_qualifies, dataset, source, expected
+    )
+    return len(expected), tuple(day for day in expected if day not in covered)
+
+
+def _scoped_completed_dates(
+    reader: SourceHealthEvidenceReader,
+    share_qualifies: Callable[[ProviderSnapshot, str], bool] | None,
+    dataset: str,
+    source: str,
+    expected: list[str],
+) -> set[str]:
+    scoped = source_coverage_for_scope(reader, ((dataset, source),), tuple(expected))
+    return {
+        day
+        for day in expected
+        if (snapshot := scoped[dataset, source, day].snapshot) is not None
+        and (
+            dataset != "fund_share"
+            or (share_qualifies is not None and share_qualifies(snapshot, day))
+        )
+    }
 
 
 def _planned_dates(plan: BootstrapPlan) -> list[str]:

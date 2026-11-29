@@ -487,9 +487,11 @@ def test_evaluation_uses_members_at_aligned_decision(
     sample, _, _ = service.sample("2026-01-05", "2026-01-05", 1)
     assert sample.candidate_count == sample.labeled_count == len(expected)
     assert labels["instrument_id"].to_list() == expected
-    assert rank_ic(service.factor_frame, labels)["ic"].item() == pytest.approx(
-        1.0 if len(expected) == 2 else -0.5
-    )
+    ic = rank_ic(service.factor_frame, labels)["ic"].item()
+    if len(expected) == 2:
+        assert ic is None
+    else:
+        assert ic == pytest.approx(-0.5)
 
 
 def test_evaluation_refuses_an_unobserved_membership_exit(tmp_path: Path) -> None:
@@ -563,7 +565,7 @@ def test_future_member_cannot_delay_decision_and_missing_row_counts(tmp_path: Pa
     assert baseline.factor_frame.equals(polluted.factor_frame)
     labels = polluted.compute("stock", "2026-01-05", "2026-01-05", 1)
     assert labels["forward_return"].to_list() == pytest.approx([0.1, 0.2])
-    assert rank_ic(polluted.factor_frame, labels)["ic"].item() == pytest.approx(1.0)
+    assert rank_ic(polluted.factor_frame, labels)["ic"].item() is None
 
     missing = ForwardReturnService(
         canonical=canonical, publication=bound, factor_frame=frame.tail(1)

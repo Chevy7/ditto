@@ -598,6 +598,7 @@ class _SnapshotBook:
                 request_end=covered_end,
                 checksum=f"checksum-{dataset_id}",
                 payload_retained=True,
+                row_count=1,
                 payload_uri=f"artifact://{dataset_id}",
                 created_at=datetime(2026, 10, 1, tzinfo=UTC),
                 observations=(datetime(2026, 10, 1, tzinfo=UTC),),

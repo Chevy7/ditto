@@ -8,7 +8,7 @@ import polars as pl
 from ditto_data.errors.network import SourceFetchError
 
 
-def reit_codes(ticker: pl.Expr, compact_day: str) -> pl.Expr:
+def _reit_codes(ticker: pl.Expr, compact_day: str) -> pl.Expr:
     """Check known trading ranges from the Shanghai and Shenzhen exchanges."""
     return (
         (
@@ -30,7 +30,8 @@ def reit_codes(ticker: pl.Expr, compact_day: str) -> pl.Expr:
     ) & ticker.str.contains(r"^[0-9]{6}\.(SH|SZ)$")
 
 
-def _non_etf_quotes(ticker: pl.Expr, trade_date: str) -> pl.Expr:
+def known_non_etf(ticker: pl.Expr, trade_date: str) -> pl.Expr:
+    """Recognize dated non-ETF codes without inferring the identity of unknown rows."""
     # SSE 2026 code allocation guide and SZSE LOF business guide.
     lof_or_closed_end = ticker.str.contains(
         r"^(50[012][0-9]{3}|5058[0-9]{2}|5060[0-9]{2})\.SH$|^16[0-9]{4}\.SZ$"
@@ -49,7 +50,7 @@ def _non_etf_quotes(ticker: pl.Expr, trade_date: str) -> pl.Expr:
         | otc
         | split_fund
         | penghua_closed_end
-        | reit_codes(ticker, trade_date.replace("-", ""))
+        | _reit_codes(ticker, trade_date.replace("-", ""))
     )
 
 
@@ -134,7 +135,7 @@ def classify_market_quotes(
     is_etf = ticker.is_in(universe).fill_null(False)
     has_etf_claim = ticker.is_in(list(aliases)).fill_null(False)
     excluded = (
-        ~is_etf & ~has_etf_claim & _non_etf_quotes(ticker, trade_date).fill_null(False)
+        ~is_etf & ~has_etf_claim & known_non_etf(ticker, trade_date).fill_null(False)
     )
     quotes = response.filter(is_etf)
     unresolved = response.filter(~(is_etf | excluded | has_etf_claim)).select("ts_code")

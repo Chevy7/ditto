@@ -1,6 +1,7 @@
 """Check the evening handoff and surface terminal close failures."""
 
 from datetime import UTC, date, datetime, time, timedelta
+from os import getenv
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -22,7 +23,7 @@ from prefect.exceptions import ObjectNotFound
 from ditto_apps.jobs.close_mail import notify_close_session
 from ditto_apps.jobs.close_session import CloseSessionEvidence
 from ditto_apps.jobs.flows.daily import resolve_trade_date
-from ditto_apps.models.close_session import CloseMailEvent
+from ditto_apps.models.close_session import CloseAlertEvent
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.ingestion import close_operations_root
 
@@ -42,6 +43,9 @@ def _orchestration_gaps(
     except ObjectNotFound:
         return ("NIGHTLY_DEPLOYMENT_MISSING",)
     gaps: list[str] = []
+    code_version = getenv("DITTO_GIT_SHA")
+    if not code_version or deployment.version != code_version:
+        gaps.append("NIGHTLY_DEPLOYMENT_VERSION_MISMATCH")
     pool = deployment.work_pool_name
     workers = client.read_workers_for_work_pool(pool) if pool else []
     recent_worker = any(
@@ -71,7 +75,8 @@ def _orchestration_gaps(
         for run in runs
         if run.auto_scheduled
         and run.expected_start_time == scheduled
-        and run.state_type not in {StateType.CANCELLED, StateType.CANCELLING}
+        and run.state_type is StateType.SCHEDULED
+        and run.deployment_version == code_version
     ]
     if deployment.paused or len(scheduled_runs) != 1:
         gaps.append("NIGHTLY_SCHEDULE_MISSING")
@@ -80,14 +85,25 @@ def _orchestration_gaps(
 
 def _api_ready(api_origin: str) -> bool:
     try:
-        with httpx.Client(timeout=5, trust_env=False) as client:
-            response = client.get(f"{api_origin.rstrip('/')}/readyz")
-            return response.is_success and response.json().get("status") == "ready"
+        with httpx.Client(base_url=api_origin, timeout=5, trust_env=False) as client:
+            readiness = client.get("/readyz")
+            if not readiness.is_success or readiness.json().get("status") != "ready":
+                return False
+            response = client.get("/api/v1/status")
+            if not response.is_success:
+                return False
+            identity = response.json()
+            code_version = getenv("DITTO_GIT_SHA")
+            return (
+                identity.get("environment") == "production"
+                and bool(code_version)
+                and identity.get("git_sha") == code_version
+            )
     except (httpx.HTTPError, ValueError, AttributeError):
         return False
 
 
-def _send_notification(day: date, event: CloseMailEvent, gaps: tuple[str, ...]) -> str:
+def _send_notification(day: date, event: CloseAlertEvent, gaps: tuple[str, ...]) -> str:
     container = make_app_container()
     try:
         store = CloseSessionEvidence(close_operations_root(container))
@@ -147,10 +163,14 @@ def nightly_close_failure_flow(flow_run_resource: str) -> dict[str, str]:
         raise ValueError("Expected a run from the nightly close deployment")
     if run.state_type not in _TERMINAL_FAILURE:
         return {"status": "no_longer_failed", "flow_run_id": str(run_id)}
-    event_time = run.expected_start_time or run.start_time
-    if event_time is None:
-        raise ValueError("Nightly close run has no business date")
-    day = event_time.astimezone(_SHANGHAI).date()
+    explicit_day = run.parameters.get("trade_date")
+    if isinstance(explicit_day, str) and explicit_day:
+        day = date.fromisoformat(explicit_day)
+    else:
+        event_time = run.expected_start_time or run.start_time
+        if event_time is None:
+            raise ValueError("Nightly close run has no business date")
+        day = event_time.astimezone(_SHANGHAI).date()
     receipt = _send_notification(
         day, "nightly_failed", (f"{run.state_name}: {run_id}",)
     )

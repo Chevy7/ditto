@@ -17,7 +17,7 @@ from .sources import SourcesProvider
 __all__ = ["get_data_providers"]
 
 
-def get_data_providers() -> list[Provider]:
+def get_data_providers(*, read_only_metadata: bool = False) -> list[Provider]:
     """
     返回 Data 层的所有 Provider.
 
@@ -27,7 +27,7 @@ def get_data_providers() -> list[Provider]:
     """
     return [
         SourcesProvider(),
-        RuntimeProvider(),
+        RuntimeProvider(read_only_metadata=read_only_metadata),
         MetadataProvider(),
         MarketProvider(),
         FundamentalProvider(),

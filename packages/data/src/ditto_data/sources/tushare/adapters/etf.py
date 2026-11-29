@@ -14,8 +14,8 @@ from ditto_data.errors.network import SourceFetchError
 from ditto_data.sources.tushare.adapters._etf_market import (
     classify_market_quotes,
     exchange_listings,
+    known_non_etf,
     listing_tickers,
-    reit_codes,
     venue_aliases,
 )
 from ditto_data.sources.tushare.adapters._guards import assert_single_trade_date
@@ -471,7 +471,7 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 dataset="fund_adj",
             )
 
-            response = self._filter_non_etf_rows(response)
+            response = self._filter_non_etf_rows(response, trade_date=trade_date)
             return TushareDataTransformer.transform(
                 response, "fund_adj", FUND_ADJ_MAPPING
             )
@@ -673,12 +673,16 @@ class ETFTushareAdapter(BaseTushareAdapter):
         if market_day is not None and not result.is_empty():
             ticker = pl.col("source_ticker")
             market = pl.col("exchange")
-            reit = reit_codes(ticker, market_day.replace("-", "")) & (
+            venue_matches = (
                 ((market == "SH") & ticker.str.ends_with(".SH"))
                 | ((market == "SZ") & ticker.str.ends_with(".SZ"))
+                | ((market == "O") & ticker.str.ends_with(".OF"))
             )
-            otc = (market == "O") & ticker.str.contains(r"^[A-Z0-9]+\.OF$")
-            out_of_scope = (reit | otc) & (pl.col("fund_type") != "ETF").fill_null(True)
+            out_of_scope = (
+                known_non_etf(ticker, market_day)
+                & venue_matches
+                & (pl.col("fund_type") != "ETF").fill_null(True)
+            )
             source_rows = result.height
             result = result.filter(~out_of_scope.fill_null(False))
             excluded = source_rows - result.height
@@ -696,7 +700,7 @@ class ETFTushareAdapter(BaseTushareAdapter):
                     raise SourceFetchError(
                         message=(
                             "ETF coverage pending: received only "
-                            f"{excluded} out-of-scope REIT or OTC rows. "
+                            f"{excluded} out-of-scope fund rows. "
                             f"Source observations: {', '.join(observations) or 'none'}"
                         ),
                         source="tushare",

@@ -13105,9 +13105,7 @@
       "CloseMailEvent": {
         "enum": [
           "overdue",
-          "recovered",
-          "preflight_failed",
-          "nightly_failed"
+          "recovered"
         ],
         "type": "string"
       },

@@ -1,23 +1,29 @@
 """Test the close alert flows without a real recipient or schedule registration."""
 
 from contextlib import nullcontext
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
+import httpx
 import pytest
 from ditto_apps.jobs.flows import close_alerts
 from prefect.client.schemas.objects import StateType, WorkerStatus
 
 
-@pytest.mark.parametrize("defect", [None, "worker", "schedule", "api"])
-def test_preflight_checks_the_current_nightly_handoff(mocker, defect) -> None:
+@pytest.mark.parametrize("defect", [None, "worker", "schedule", "terminal", "api"])
+def test_preflight_checks_the_current_nightly_handoff(
+    mocker, monkeypatch, defect
+) -> None:
+    code_version = "a" * 40
+    monkeypatch.setenv("DITTO_GIT_SHA", code_version)
     now = datetime.now(UTC)
     target = datetime(2026, 11, 30, 13, 55, tzinfo=UTC)
     client = mocker.Mock()
     client.read_deployment_by_name.return_value = SimpleNamespace(
         id=uuid4(),
         work_pool_name="data",
+        version=code_version,
         last_polled=now,
         paused=False,
     )
@@ -35,8 +41,11 @@ def test_preflight_checks_the_current_nightly_handoff(mocker, defect) -> None:
         else [
             SimpleNamespace(
                 auto_scheduled=True,
+                deployment_version=code_version,
                 expected_start_time=target,
-                state_type=StateType.SCHEDULED,
+                state_type=StateType.FAILED
+                if defect == "terminal"
+                else StateType.SCHEDULED,
             )
         ]
     )
@@ -59,6 +68,7 @@ def test_preflight_checks_the_current_nightly_handoff(mocker, defect) -> None:
         expected = {
             "worker": "NIGHTLY_WORKER_POLL_MISSING",
             "schedule": "NIGHTLY_SCHEDULE_MISSING",
+            "terminal": "NIGHTLY_SCHEDULE_MISSING",
             "api": "FORMAL_API_NOT_READY",
         }
         with pytest.raises(RuntimeError, match=expected[defect]):
@@ -88,3 +98,54 @@ def test_close_failure_automation_scopes_replay_to_one_deployment(mocker) -> Non
         "prefect.flow-run.Crashed",
     }
     assert payload.actions[0].deployment_id == notifier
+
+
+def test_failure_alert_uses_explicit_business_day(mocker) -> None:
+    deployment, run_id = uuid4(), uuid4()
+    client = mocker.Mock()
+    client.read_deployment_by_name.return_value = SimpleNamespace(id=deployment)
+    client.read_flow_run.return_value = SimpleNamespace(
+        deployment_id=deployment,
+        state_type=StateType.FAILED,
+        state_name="Failed",
+        parameters={"trade_date": "2026-11-27"},
+        expected_start_time=datetime(2026, 11, 30, 13, 55, tzinfo=UTC),
+    )
+    mocker.patch.object(close_alerts, "get_client", return_value=nullcontext(client))
+    mail = mocker.patch.object(
+        close_alerts, "_send_notification", return_value="smtp_accepted"
+    )
+
+    assert close_alerts.nightly_close_failure_flow(f"prefect.flow-run.{run_id}") == {
+        "status": "smtp_accepted",
+        "flow_run_id": str(run_id),
+    }
+    mail.assert_called_once_with(
+        date(2026, 11, 27), "nightly_failed", (f"Failed: {run_id}",)
+    )
+
+
+@pytest.mark.parametrize(
+    ("environment", "match", "ready"),
+    [
+        ("production", True, True),
+        ("development", True, False),
+        ("production", False, False),
+    ],
+)
+def test_api_preflight_checks_exact_production_cohort(
+    respx_mock, monkeypatch, environment: str, match: bool, ready: bool
+) -> None:
+    code_version = "a" * 40
+    monkeypatch.setenv("DITTO_GIT_SHA", code_version)
+    respx_mock.get("http://formal.local/readyz").respond(200, json={"status": "ready"})
+    respx_mock.get("http://formal.local/api/v1/status").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "environment": environment,
+                "git_sha": code_version if match else "b" * 40,
+            },
+        )
+    )
+    assert close_alerts._api_ready("http://formal.local") is ready

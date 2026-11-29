@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -12,6 +13,25 @@ from ditto_platform.foundation.db import SQLitePool
 
 class _LowWarningThresholdPool(SQLitePool):
     WARN_CONNECTION_COUNT = 1
+
+
+def test_read_only_pool_leaves_database_and_missing_path_intact(tmp_path: Path) -> None:
+    database = tmp_path / "state.sqlite"
+    pool = SQLitePool(str(database), read_only=True)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="unable to open"):
+            pool.get_connection()
+        assert not database.exists()
+
+        with sqlite3.connect(database) as writer:
+            writer.execute("CREATE TABLE held (quantity INTEGER)")
+            writer.execute("INSERT INTO held VALUES (3)")
+        connection = pool.get_connection()
+        assert connection.execute("SELECT quantity FROM held").fetchone()[0] == 3
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            connection.execute("UPDATE held SET quantity=0")
+    finally:
+        pool.close()
 
 
 def test_pool_replaces_a_thread_local_connection_closed_out_of_band(

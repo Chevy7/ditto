@@ -218,7 +218,7 @@ market_context 请求校验三序 `publication <= knowledge <= as_of`
 
 利润表现场写入保留披露锚并追加观察版本，自写入观察后的上海时间下一自然日起参与 PIT。新观察采用开放版本，同日按观察时刻择新；保留同一组原始响应的引用，精确重放不产生新版本，重放时值发生变化则拒绝。业务查询按 SQLite 的供应商观察区间读回，发行人复原值随新冻结制品发布。旧 SQLite 行沿用原区间。上线前备份元数据库并用 `sqlite3 -bail` 执行 [利润表观察迁移](../../packages/data/src/ditto_data/scripts/migration_income_statement_observations.sql)。
 
-股票历史冻结在运行范围内一份披露都冻不到时显式拒绝（`missing retained income_statement/balance_sheet`），不再静默空帧成全现金运行；补证走 #751 恢复入口，重跑产生新身份，旧运行报告不变。行业分类尚未进入历史冻结输入（`sector_id` 仅活车道注入），按当时生效版本参与历史选股留档于 #801。固定样例旅程、真实库代表案例与已知边界见 [验收记录](../evidence/financial-factors-765.md)。
+股票历史冻结在运行范围内一份披露都冻不到时显式拒绝（`missing retained income_statement/balance_sheet`），不再静默空帧成全现金运行；补证走 #751 恢复入口，重跑产生新身份，旧运行报告不变。含 `industry_mapping` 的规范发布将申万行业成员区间、分类版本和实际 `knowledge_date` 一并冻结。`sector_id` 依固定数据版本中决策时可知、当日生效的区间分配。缺这张表的旧版本仍按各用途的资格判定；没有历史公告时间的分类定义沿来源观察时点留证。固定样例旅程、真实库代表案例与已知边界见 [验收记录](../evidence/financial-factors-765.md)。
 
 ## 科创板历史执行（#755）
 

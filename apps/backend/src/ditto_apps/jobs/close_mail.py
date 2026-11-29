@@ -13,7 +13,12 @@ from ditto_platform.services.notification.message import (
 )
 from ditto_platform.services.notification.template import TemplateEngine
 
-from ditto_apps.models.close_session import CloseMailEvent, CloseMailReceipt
+from ditto_apps.models.close_session import (
+    CloseAlertEvent,
+    CloseAlertMailReceipt,
+    CloseMailEvent,
+    CloseMailReceipt,
+)
 
 
 def read_close_mail(
@@ -31,14 +36,21 @@ def read_close_mail(
 def notify_close_session(
     root: Path,
     day: date,
-    event: CloseMailEvent,
+    event: CloseMailEvent | CloseAlertEvent,
     *,
     gaps: tuple[str, ...],
     settings: NotificationSettings,
     templates: TemplateEngine,
-) -> CloseMailReceipt:
+) -> CloseMailReceipt | CloseAlertMailReceipt:
     """Dispatch once per known result, preserving an ambiguous handoff."""
-    previous = read_close_mail(root, day, event)
+    path = _path(root, day, event)
+    receipt_type = (
+        CloseMailReceipt if event in {"overdue", "recovered"} else CloseAlertMailReceipt
+    )
+    try:
+        previous = receipt_type.model_validate_json(path.read_bytes())
+    except FileNotFoundError:
+        previous = None
     if previous is not None and (
         previous.status in {"pending_confirmation", "smtp_accepted"}
         or (previous.status == "not_configured" and not settings.email_to)
@@ -61,14 +73,15 @@ def notify_close_session(
         timestamp=now.astimezone(ZoneInfo("Asia/Shanghai")),
     )
     rendered = templates.render(message, "email")
-    path = _path(root, day, event)
-    receipt = CloseMailReceipt(
-        event=event,
-        message_id=message_id,
-        checked_at=now,
-        status="pending_confirmation",
-        reason="SMTP_HANDOFF_UNCONFIRMED",
-        gaps=gaps,
+    receipt = receipt_type.model_validate(
+        {
+            "event": event,
+            "message_id": message_id,
+            "checked_at": now,
+            "status": "pending_confirmation",
+            "reason": "SMTP_HANDOFF_UNCONFIRMED",
+            "gaps": gaps,
+        }
     )
     outcome = EmailSender(settings).send_with_receipt(
         rendered,
@@ -84,5 +97,5 @@ def notify_close_session(
     return receipt
 
 
-def _path(root: Path, day: date, event: CloseMailEvent) -> Path:
+def _path(root: Path, day: date, event: str) -> Path:
     return root / "mail" / day.isoformat() / f"{event}.json"

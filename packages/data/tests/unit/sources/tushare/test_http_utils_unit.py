@@ -45,7 +45,7 @@ class TestValidateTushareResponse:
         # Arrange
         response_json: dict[str, object] = {
             "code": 2002,
-            "msg": "没有权限",
+            "msg": "token不对, 您传过来的是sensitive-token请确认",
         }
 
         # Act & Assert
@@ -53,6 +53,8 @@ class TestValidateTushareResponse:
             validate_tushare_response(response_json)
 
         assert "没有权限" in str(exc_info.value)
+        assert "code=2002" in str(exc_info.value)
+        assert "sensitive-token" not in str(exc_info.value)
 
     def test_business_error_raises_fetch_error(self):
         """其他非零 code 抛出 SourceFetchError."""

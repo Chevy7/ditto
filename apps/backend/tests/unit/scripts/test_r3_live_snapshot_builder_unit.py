@@ -983,6 +983,7 @@ def test_observed_source_snapshots_use_only_completed_history() -> None:
             request_end="2026-07-31",
             checksum=f"checksum-{snapshot_id}",
             payload_retained=True,
+            row_count=1,
             payload_uri=f"artifact://{snapshot_id}",
             created_at=datetime(2026, 8, 1, tzinfo=UTC),
             observations=(datetime(2026, 8, 1, tzinfo=UTC),),

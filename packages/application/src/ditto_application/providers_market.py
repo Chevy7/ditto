@@ -327,7 +327,7 @@ class AppMarketQueryProvider(Provider):
             source_health_reader=source_health_reader,
             fund_share_assess=coverage.catalog_coverage,
             stored_rows=market.etf_storage_row_count,
-            trading_days=metadata.list_trading_days,
+            calendar=metadata.calendar,
         )
 
     @provide

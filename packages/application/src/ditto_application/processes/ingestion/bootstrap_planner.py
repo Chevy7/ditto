@@ -154,7 +154,7 @@ class BootstrapPlanner:
         for chunk in all_chunks:
             checkpoint = (
                 self._partition_lifecycle_reader.get_latest_checkpoint(chunk.chunk_id)
-                if self._partition_lifecycle_reader is not None
+                if not include_complete and self._partition_lifecycle_reader is not None
                 else None
             )
             if (

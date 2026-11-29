@@ -367,6 +367,9 @@ def _process_fetched_data_by_instrument(  # noqa: PLR0911 - fail-closed stages
         ),
         result_handler=ctx.result_handler,
         data_writer=ctx.data_writer,
+        on_rejected=lambda: record_write_rejection(
+            ctx.evidence_committer, write_intent, "WRITE_REJECTED"
+        ),
     )
     if isinstance(write_result, IngestionResult):
         return write_result

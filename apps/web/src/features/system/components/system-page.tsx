@@ -104,9 +104,12 @@ function SystemHealthStrip({
 
 const COVERAGE_REASON: Readonly<Record<string, string>> = {
 	cycle_not_applicable: "周期不适用",
+	market_closed: "休市",
 	regime_not_applicable: "制度不适用",
 	no_events: "已证实无事件",
 	stored_pending_verification: "已存待验",
+	partial_market: "市场覆盖不全",
+	fetch_failed: "获取失败",
 	never_attempted: "从未尝试",
 	suspected_supply_stop: "疑似停供",
 	registered_not_live: "登记未投产",

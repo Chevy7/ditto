@@ -448,6 +448,9 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
             result_handler=ctx.result_handler,
             data_writer=ctx.data_writer,
             prepared_write=prepared_write,
+            on_rejected=lambda: record_write_rejection(
+                ctx.evidence_committer, write_intent, "WRITE_REJECTED"
+            ),
         )
     if isinstance(write_result, IngestionResult):
         return write_result
@@ -979,6 +982,7 @@ def write_data_safe(
     result_handler: IngestionResultHandler,
     data_writer: IngestionDataWriter,
     prepared_write: Callable[[], WriteResult] | None = None,
+    on_rejected: Callable[[], None] | None = None,
 ) -> WriteResult | IngestionResult:
     """安全写入数据，统一异常处理。"""
     try:
@@ -991,6 +995,8 @@ def write_data_safe(
             ctx.on_duplicate,
         )
     except FundShareWriteError as error:
+        if on_rejected is not None:
+            on_rejected()
         return result_handler.handle_write_error(ctx.dataset, ctx.trade_date, error)
     except (
         pl.exceptions.ComputeError,
@@ -1135,11 +1141,13 @@ def prepare_payload_write(
 
 
 def record_write_rejection(
-    committer: IngestionEvidenceCommitter | None, write_intent: str | None
+    committer: IngestionEvidenceCommitter | None,
+    write_intent: str | None,
+    error_code: str = "DQ_BLOCKED",
 ) -> None:
     """Close the intent when a storage guard rejects a frame before mutation."""
     if write_intent is not None and committer is not None:
-        committer.reject_payload_write(write_intent, "DQ_BLOCKED")
+        committer.reject_payload_write(write_intent, error_code)
 
 
 @contextmanager

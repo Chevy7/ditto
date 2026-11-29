@@ -6,6 +6,7 @@ import datetime
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
+from sqlite3 import OperationalError
 from typing import Any, cast
 
 import polars as pl
@@ -55,6 +56,7 @@ from ditto_apps.jobs.flows.eod import run_eod_pipeline
 from ditto_apps.jobs.flows.repair import run_sparse_pit_reattestation
 from ditto_apps.registry import create_ingestion_bundle
 from ditto_apps.registry.container import Container, make_app_container
+from ditto_apps.registry.contexts.ingestion import read_repair_holes
 
 app = typer.Typer(help="运维命令")
 
@@ -167,20 +169,22 @@ def audit_repair_holes(
         raise typer.BadParameter("需要 ISO 日期") from error
     if first > last:
         raise typer.BadParameter("起始日期晚于结束日期")
-    reports = []
-    with create_ingestion_bundle(source=source) as bundle:
-        for name in dict.fromkeys(dataset):
-            expected, holes = bundle.backfill_manager.audit_holes(
-                name, source, first.isoformat(), last.isoformat()
-            )
-            reports.append(
-                {
-                    "dataset": name,
-                    "expected": expected,
-                    "hole_count": len(holes),
-                    "dates": holes,
-                }
-            )
+    source = source.lower()
+    try:
+        coverage = read_repair_holes(
+            tuple(dict.fromkeys(dataset)), source, first.isoformat(), last.isoformat()
+        )
+    except (OperationalError, ValueError) as error:
+        raise typer.BadParameter(f"现有状态库无法普查: {error}") from error
+    reports = [
+        {
+            "dataset": name,
+            "expected": expected,
+            "hole_count": len(holes),
+            "dates": holes,
+        }
+        for name, (expected, holes) in coverage.items()
+    ]
     output_json_dict({"source": source, "start": start, "end": end, "reports": reports})
 
 

@@ -1441,16 +1441,17 @@ class FrozenHistoryProvider:
         bound: BoundPublication,
     ) -> None:
         """Prove a common eligible member has the required inputs at each decision."""
-        decisions = request.financial_decisions
-        if len(decisions) > _LONG_FINANCIAL_WINDOWS:
-            # The first decision only needs data and warmup through that date.
-            # Avoid opening the full price and execution window for an early blocker.
-            first = min(decisions)
+        decisions = tuple(sorted(request.financial_decisions))
+        prefix_size = 1
+        while prefix_size < len(decisions) and len(decisions) > _LONG_FINANCIAL_WINDOWS:
+            # Grow the dated input prefix only after the preceding decisions qualify.
+            prefix = decisions[:prefix_size]
             self._assess_financial_coverage(
-                replace(request, end=first, financial_decisions=(first,)),
+                replace(request, end=prefix[-1], financial_decisions=prefix),
                 service,
                 bound,
             )
+            prefix_size *= 4
         self._assess_financial_coverage(request, service, bound)
 
     def _assess_financial_coverage(

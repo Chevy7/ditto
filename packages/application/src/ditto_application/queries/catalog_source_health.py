@@ -22,9 +22,12 @@ type CatalogSourceSelectionBlocker = Literal["selected_source_unsupported"]
 type CatalogSourceSelectionStatus = Literal["ready", "blocked"]
 type CatalogCoverageReason = Literal[
     "cycle_not_applicable",
+    "market_closed",
     "regime_not_applicable",
     "no_events",
     "stored_pending_verification",
+    "partial_market",
+    "fetch_failed",
     "never_attempted",
     "suspected_supply_stop",
     "registered_not_live",

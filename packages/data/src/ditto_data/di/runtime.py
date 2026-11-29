@@ -70,6 +70,10 @@ class RuntimeProvider(Provider):
 
     scope = Scope.APP
 
+    def __init__(self, *, read_only_metadata: bool = False) -> None:
+        super().__init__()
+        self._read_only_metadata = read_only_metadata
+
     @provide
     def canonical_data(self, settings: DataStoreSettings) -> CanonicalDataService:
         """Immutable publications share the host-configured state root."""
@@ -94,6 +98,15 @@ class RuntimeProvider(Provider):
         层首用时惰性迁移（见 StrategyStorageProvider），init 须容忍。
         """
         db_path = settings.resolved_sqlite_path
+        if self._read_only_metadata:
+            pool = SQLitePool(str(db_path), read_only=True)
+            try:
+                # Reject a missing database before resolving dependent stores.
+                pool.get_connection()
+                yield pool
+            finally:
+                pool.close()
+            return
         db_path.parent.mkdir(parents=True, exist_ok=True)
 
         schema_traversable = files("ditto_data.scripts") / "schema.sql"
@@ -142,7 +155,9 @@ class RuntimeProvider(Provider):
         sqlite_client: SQLiteClient,
     ) -> SQLiteProviderSnapshotStore:
         """Append-only provider snapshot evidence store."""
-        return SQLiteProviderSnapshotStore(sqlite_client)
+        return SQLiteProviderSnapshotStore(
+            sqlite_client, initialize=not self._read_only_metadata
+        )
 
     @provide
     def provider_snapshot_writer(
@@ -190,7 +205,9 @@ class RuntimeProvider(Provider):
         sqlite_client: SQLiteClient,
     ) -> SQLitePartitionLifecycleStore:
         """Durable ingestion partition lifecycle store."""
-        return SQLitePartitionLifecycleStore(sqlite_client)
+        return SQLitePartitionLifecycleStore(
+            sqlite_client, initialize=not self._read_only_metadata
+        )
 
     @provide
     def partition_lifecycle_writer(

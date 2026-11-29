@@ -69,9 +69,8 @@ def is_completed_checkpoint(
 def market_response_missing_required_rows(snapshot: ProviderSnapshot) -> bool:
     """Refute zero-row margin and required reference receipts."""
     return (
-        snapshot.row_count == 0
-        and snapshot.dataset_id
-        in REQUIRED_REFERENCE_MARKET_DATASETS | {"margin_trading"}
+        snapshot.dataset_id in REQUIRED_REFERENCE_MARKET_DATASETS | {"margin_trading"}
+        and snapshot.row_count == 0
         and snapshot.market_wide
     )
 
