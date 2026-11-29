@@ -364,12 +364,10 @@ def retained_calendar_window(
     """
     Combine cutoff-visible retained calendar shards into one window.
 
-    Production calendar evidence arrives as annual bootstrap chunks plus
-    current-year daily shards, so shards are selected by payload coverage,
-    not request bounds. Revisions apply oldest-to-newest and the newest
-    revision wins per date, so a corrected closure can never be masked by a
-    stale open day. Whether shards come from one provider source is judged
-    by the caller over the sessions a window actually consumes.
+    Annual bootstrap chunks and current-year shards can only supply dates
+    inside their declared request bounds. Consider intersecting shards and
+    apply their revisions oldest-to-newest. The caller checks source
+    consistency over the dates it consumes.
 
     A newer verified-empty calendar observation carries no payload but is
     still revision evidence: every already-authored day it supersedes
@@ -392,6 +390,8 @@ def retained_calendar_window(
             snapshot
             for snapshot in snapshots.list_snapshots(dataset_id="calendar")
             if snapshot.created_at <= cutoff
+            and snapshot.request_start <= last_day
+            and first_day <= snapshot.request_end
             and (snapshot.payload_retained or _is_verified_empty_observation(snapshot))
             and _calendar_serves_exchange(snapshot, exchange)
         ),

@@ -2946,11 +2946,12 @@ def test_chart_rejects_tied_calendar_omissions(tmp_path: Path) -> None:
 
 
 @pytest.mark.pit
-def test_chart_rejects_calendar_rows_outside_snapshot_bounds(
+@pytest.mark.parametrize("overlaps", [True, False])
+def test_chart_checks_bounds_of_calendar_shards_in_the_requested_window(
     tmp_path: Path,
+    overlaps: bool,
 ) -> None:
-    """A calendar payload row outside its snapshot's request bounds was
-    never covered by that observation and fails closed before folding."""
+    """A malformed shard can only invalidate a window it claims to cover."""
     from ditto_application.queries.retained_calendar import (
         RetainedCalendarAbsent,
         retained_calendar_window,
@@ -2963,20 +2964,16 @@ def test_chart_rejects_calendar_rows_outside_snapshot_bounds(
     out_of_bounds = replace(
         calendar_only,
         snapshot_id="out-of-bounds-calendar",
-        request_start="2026-03-10",
-        request_end="2026-03-10",
+        request_start="2026-03-10" if overlaps else "2012-11-01",
+        request_end="2026-03-10" if overlaps else "2012-12-31",
     )
     reader = cast(
         ProviderSnapshotReader,
-        _Snapshots(
-            (
-                *(item for item in fixture if item.dataset_id != "calendar"),
-                out_of_bounds,
-            )
-        ),
+        _Snapshots((*fixture, out_of_bounds)),
     )
-    with pytest.raises(RetainedCalendarAbsent, match="outside snapshot request bounds"):
-        retained_calendar_window(
+
+    def load():
+        return retained_calendar_window(
             snapshots=reader,
             payloads=store,
             cutoff=datetime(2026, 3, 12, 9, tzinfo=UTC),
@@ -2984,6 +2981,16 @@ def test_chart_rejects_calendar_rows_outside_snapshot_bounds(
             last_day="2026-03-11",
             allow_closed_window=True,
         )
+
+    if overlaps:
+        with pytest.raises(
+            RetainedCalendarAbsent, match="outside snapshot request bounds"
+        ):
+            load()
+    else:
+        calendar = load()
+        assert calendar.days == ["2026-03-09", "2026-03-10", "2026-03-11"]
+        assert set(calendar.authority.values()) == {calendar_only.snapshot_id}
 
 
 @pytest.mark.pit
