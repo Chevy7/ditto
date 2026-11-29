@@ -41,6 +41,7 @@ from ditto_data.catalog.provider_payload import (
 from ditto_data.catalog.source_snapshot import snapshot_identity
 from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
 from ditto_data.models.ingestion import IngestionLog
+from ditto_data.quality.quality_types import DQResult
 from ditto_platform.foundation import ChecksumCompute, OnDuplicate, WriteResult
 from packages.application.tests.unit.process.ingestion import (
     snapshot_evidence_support as _evidence_support,
@@ -100,8 +101,8 @@ class _PassingQualityChecker:
     def handle(
         self,
         cmd: CheckDataQualityCommand,
-    ) -> tuple[pl.DataFrame, bool]:
-        return cmd.df, False
+    ) -> tuple[pl.DataFrame, DQResult]:
+        return cmd.df, DQResult(cmd.dataset, passed=True, write_levels=("l1", "l2"))
 
 
 class _IngestionLogRecorder:
@@ -1142,7 +1143,7 @@ def test_process_fetched_data_marks_market_empty_as_failed() -> None:
 
 
 @pytest.mark.parametrize(
-    "dataset", ["stock_status", "pledge_ratio", "valuation_metrics"]
+    "dataset", ["stock_status", "pledge_ratio", "valuation_metrics", "calendar"]
 )
 def test_empty_market_snapshot_fails_without_committing_observation(
     dataset: str,

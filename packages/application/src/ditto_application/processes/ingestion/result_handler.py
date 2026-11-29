@@ -727,6 +727,17 @@ class IngestionResultHandler:
             message="稀疏数据写入前必须通过 L1/L2 质量检查",
         )
 
+    def handle_quality_rules_not_configured(
+        self, dataset: str, trade_date: str
+    ) -> IngestionResult:
+        """Leave the partition pending when no write-time rule can attest it."""
+        return self._handle_evidence_failure(
+            dataset,
+            trade_date,
+            error="DQ_NOT_CONFIGURED",
+            message="未配置可执行的写入质量规则",
+        )
+
     def _handle_evidence_failure(
         self,
         dataset: str,

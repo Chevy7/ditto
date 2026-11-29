@@ -134,6 +134,7 @@ def _request(
         ingestion_date=_START,
         provider_snapshot=snapshot,
         catalog_entry=catalog_entry,
+        quality_levels=("l1", "l2"),
         success_log=IngestionLog(
             dataset="index_weight",
             source="tushare",

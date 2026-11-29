@@ -43,10 +43,10 @@ class TestCheckDataQualityHandler:
         from ditto_application.contracts import CheckDataQualityCommand
 
         cmd = CheckDataQualityCommand(df=df, dataset="stock_daily")
-        result_df, has_errors = handler.handle(cmd)
+        result_df, result = handler.handle(cmd)
 
         assert result_df is df
-        assert has_errors is False
+        assert result.has_errors is False
         mock_engine.check.assert_called_once_with(
             df=df,
             dataset="stock_daily",
@@ -97,9 +97,9 @@ class TestCheckDataQualityHandler:
         from ditto_application.contracts import CheckDataQualityCommand
 
         cmd = CheckDataQualityCommand(df=df, dataset="test")
-        result_df, has_errors = handler.handle(cmd)
+        result_df, result = handler.handle(cmd)
 
-        assert has_errors is True
+        assert result.has_errors is True
         assert result_df is df
 
     def test_handle_maps_engine_error(self) -> None:

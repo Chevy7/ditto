@@ -205,11 +205,13 @@ class AppProcessProvider(Provider):
         self,
         metadata_service: MetadataService,
         partition_lifecycle_reader: PartitionLifecycleReader,
+        snapshots: ProviderSnapshotReader,
     ) -> BootstrapPlanner:
         """Build resumable R2 chunks behind the application composition boundary."""
         return BootstrapPlanner(
             metadata_service=metadata_service,
             partition_lifecycle_reader=partition_lifecycle_reader,
+            snapshot_reader=snapshots,
         )
 
     @provide

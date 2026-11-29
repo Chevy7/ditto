@@ -14,6 +14,11 @@ from ditto_data.catalog import (
 )
 from ditto_data.catalog.dataset_spec import MARKET_ONLY_INGESTION_LOG_DATASETS
 from ditto_data.catalog.provider_payload import ProviderPayloadArtifact
+from ditto_data.catalog.snapshot_completion import (
+    SNAPSHOT_WRITE_QUALITY_LEVELS,
+    attests_empty_provider_response,
+    market_response_missing_required_rows,
+)
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
@@ -26,6 +31,7 @@ from ditto_data.ingestion.partition_state import (
     PartitionLifecycleWriter,
 )
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
+from ditto_data.quality.quality_types import WriteQualityLevel
 
 from ditto_application.exceptions import AppProcessError
 
@@ -82,7 +88,7 @@ class EvidenceCommitRequest:
     provider_snapshot: ProviderSnapshot
     catalog_entry: DataCatalogEntry
     success_log: IngestionLog
-    quality_attested: bool = True
+    quality_levels: tuple[WriteQualityLevel, ...] = ()
     # 摄取/处理日，默认等于覆盖起点。success log 的 trade_date 必须等于它，
     # 而不是等于 provider 覆盖区间的起点（日历日更的覆盖起点是年初）。
     ingestion_date: str | None = None
@@ -176,6 +182,8 @@ class IngestionEvidenceCommitter:
             ),
         )
         self._validate_request(request)
+        if market_response_missing_required_rows(request.provider_snapshot):
+            return self._record_unexpected_empty(request)
         request = self._versioned_request(request)
         preparation = self._prepare_payload(request)
         if preparation is not None:
@@ -190,6 +198,23 @@ class IngestionEvidenceCommitter:
         if request.block_complete_error is not None:
             return self._block_incomplete(request, request.block_complete_error)
         return self._complete(request)
+
+    def _record_unexpected_empty(
+        self, request: EvidenceCommitRequest
+    ) -> EvidenceCommitOutcome:
+        snapshot = request.provider_snapshot
+        if attests_empty_provider_response(snapshot):
+            try:
+                self._ports.snapshot_writer.append_snapshot(snapshot)
+            except Exception:
+                return EvidenceCommitOutcome(
+                    request.chunk_id,
+                    completed=False,
+                    error_code="SNAPSHOT_WRITE_FAILED",
+                )
+        return EvidenceCommitOutcome(
+            request.chunk_id, completed=False, error_code="EMPTY_DATA_UNEXPECTED"
+        )
 
     def _versioned_request(
         self, request: EvidenceCommitRequest
@@ -262,7 +287,7 @@ class IngestionEvidenceCommitter:
             and checkpoint.payload_id != payload_evidence_id
         )
 
-    def _assert_no_canonical_drift(self, snapshot: ProviderSnapshot) -> None:
+    def _append_provider_snapshot(self, snapshot: ProviderSnapshot) -> None:
         """
         拒绝同 id 快照上的 canonical 绑定漂移（#602）.
 
@@ -277,6 +302,7 @@ class IngestionEvidenceCommitter:
         """
         stored = self._ports.snapshot_reader.get_snapshot(snapshot.snapshot_id)
         if stored is None:
+            self._ports.snapshot_writer.append_snapshot(snapshot)
             return
         if _canonical_binding(stored.response_metadata) != _canonical_binding(
             snapshot.response_metadata
@@ -284,6 +310,18 @@ class IngestionEvidenceCommitter:
             raise AppProcessError(
                 f"canonical write drifted on immutable snapshot: {snapshot.snapshot_id}"
             )
+        # Quality levels describe the original write. Re-observation cannot
+        # retroactively attest the original receipt or alter its validation.
+        metadata = dict(snapshot.response_metadata)
+        metadata.pop(SNAPSHOT_WRITE_QUALITY_LEVELS, None)
+        original_levels = dict(stored.response_metadata).get(
+            SNAPSHOT_WRITE_QUALITY_LEVELS
+        )
+        if original_levels is not None:
+            metadata[SNAPSHOT_WRITE_QUALITY_LEVELS] = original_levels
+        self._ports.snapshot_writer.append_snapshot(
+            replace(snapshot, response_metadata=tuple(sorted(metadata.items())))
+        )
 
     def _prepare_payload(
         self, request: EvidenceCommitRequest
@@ -297,17 +335,13 @@ class IngestionEvidenceCommitter:
                         request.chunk_id, completed=False, error_code=evidence_error
                     )
                 try:
-                    self._assert_no_canonical_drift(request.provider_snapshot)
+                    self._append_provider_snapshot(request.provider_snapshot)
                 except AppProcessError:
                     return EvidenceCommitOutcome(
                         request.chunk_id,
                         completed=False,
                         error_code="SNAPSHOT_CANONICAL_DRIFT",
                     )
-                # The idempotent append also backfills the observation ledger
-                # for upgraded stores whose legacy snapshot rows predate
-                # observations.
-                self._ports.snapshot_writer.append_snapshot(request.provider_snapshot)
                 log_failure = self._commit_success_log(request)
                 if log_failure is not None:
                     return log_failure
@@ -331,9 +365,8 @@ class IngestionEvidenceCommitter:
             # The idempotent append also backfills the observation ledger for
             # upgraded stores whose legacy snapshot rows predate observations.
             # #602：崩溃重试同载荷时注入的 canonical 元数据若漂移，先响亮
-            # 拒绝（见 _assert_no_canonical_drift）再触碰不可变端口。
-            self._assert_no_canonical_drift(request.provider_snapshot)
-            self._ports.snapshot_writer.append_snapshot(request.provider_snapshot)
+            # 拒绝再触碰不可变端口。
+            self._append_provider_snapshot(request.provider_snapshot)
         except AppProcessError:
             return self._fail(request, error_code="SNAPSHOT_CANONICAL_DRIFT")
         except Exception:
@@ -510,7 +543,11 @@ class IngestionEvidenceCommitter:
         )
 
     def _evidence_error(self, request: EvidenceCommitRequest) -> str | None:
-        return None if request.quality_attested else "DQ_EVIDENCE_MISSING"
+        if request.quality_levels or attests_empty_provider_response(
+            request.provider_snapshot
+        ):
+            return None
+        return "DQ_EVIDENCE_MISSING"
 
     def _advance(
         self,

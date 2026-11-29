@@ -5,6 +5,9 @@ from pathlib import Path
 
 from ditto_data.quality.quality_types import DQIssue, DQLevel, DQResult, DQSeverity
 
+_STATUS_LABELS = {True: "✅ 通过", False: "❌ 失败", None: "未配置"}
+_STATUS_CLASSES = {True: "pass", False: "fail", None: "unconfigured"}
+
 
 class DQReportGenerator:
     """DQ 检查报告生成器。"""
@@ -25,7 +28,9 @@ class DQReportGenerator:
         # 标题
         buffer.write("# 数据质量检查报告\n\n")
         buffer.write(f"**数据集**: {result.dataset}\n")
-        buffer.write(f"**状态**: {'✅ 通过' if result.passed else '❌ 失败'}\n")
+        buffer.write(f"**状态**: {_STATUS_LABELS[result.passed]}\n")
+        if result.passed is None:
+            return buffer.getvalue()
         buffer.write(f"**问题总数**: {result.total_count}\n\n")
 
         # 按级别分组
@@ -109,11 +114,15 @@ class DQReportGenerator:
 </head>
 <body>
     <h1>数据质量检查报告</h1>
-    <div class="status {"pass" if result.passed else "fail"}">
-        <strong>状态:</strong> {"&#10003; 通过" if result.passed else "&#10060; 失败"}
+    <div class="status {_STATUS_CLASSES[result.passed]}">
+        <strong>状态:</strong> {_STATUS_LABELS[result.passed]}
         <strong>数据集:</strong> {result.dataset}
     </div>
+"""
+        if result.passed is None:
+            return html + "\n</body>\n</html>"
 
+        html += f"""
     <div class="summary">
         <div class="summary-item">
             <div>ERROR</div>
@@ -249,11 +258,14 @@ class DQReportGenerator:
         total_warnings = sum(r.warn_count for r in results.values())
         total_alerts = sum(r.alert_count for r in results.values())
         passed_count = sum(1 for r in results.values() if r.passed)
+        failed_count = sum(1 for r in results.values() if r.passed is False)
+        unconfigured_count = len(results) - passed_count - failed_count
 
         buffer.write("\n## 总体统计\n\n")
-        buffer.write(f"- 检查数据集: {len(results)}\n")
+        buffer.write(f"- 检查数据集: {passed_count + failed_count}\n")
         buffer.write(f"- 通过数据集: {passed_count}\n")
-        buffer.write(f"- 失败数据集: {len(results) - passed_count}\n")
+        buffer.write(f"- 失败数据集: {failed_count}\n")
+        buffer.write(f"- 未配置数据集: {unconfigured_count}\n")
         buffer.write(f"- ERROR 总数: {total_errors}\n")
         buffer.write(f"- WARNING 总数: {total_warnings}\n")
         buffer.write(f"- ALERT 总数: {total_alerts}\n")
@@ -262,7 +274,7 @@ class DQReportGenerator:
         # 各数据集详情
         buffer.write("## 数据集详情\n\n")
         for dataset, result in results.items():
-            status = "✅" if result.passed else "❌"
+            status = _STATUS_LABELS[result.passed]
             buffer.write(f"### {status} {dataset}\n")
             buffer.write(f"- ERROR: {result.error_count}\n")
             buffer.write(f"- WARNING: {result.warn_count}\n")

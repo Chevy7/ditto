@@ -22,6 +22,7 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     schema_fingerprint,
 )
+from ditto_data.catalog.snapshot_completion import SNAPSHOT_WRITE_QUALITY_LEVELS
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotDraft,
@@ -29,6 +30,7 @@ from ditto_data.catalog.source_snapshot import (
     snapshot_identity,
 )
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
+from ditto_data.quality.quality_types import WriteQualityLevel
 from ditto_platform.foundation import WriteResult
 
 from ditto_application.exceptions import AppProcessError
@@ -53,7 +55,7 @@ class CatalogWriteContext:
     source_ticker: str | None = None
     start_date: str | None = None
     end_date: str | None = None
-    l1_l2_attested: bool = False
+    quality_levels: tuple[WriteQualityLevel, ...] = ()
     chunk_id: str | None = None
     payload_retained: bool = True
     provider_payload: ProviderPayloadArtifact | None = None
@@ -211,6 +213,16 @@ def build_evidence_commit_request(
                             ),
                         ),
                         *_etf_market_classification(ctx),
+                        *(
+                            (
+                                (
+                                    SNAPSHOT_WRITE_QUALITY_LEVELS,
+                                    ",".join(ctx.quality_levels),
+                                ),
+                            )
+                            if ctx.quality_levels
+                            else ()
+                        ),
                         # 数据集级 canonical asset 不再携带标的维度;按标的写入
                         # 仍把标的事实留在响应元数据里,行级 lineage 据此区分
                         # 标的专属窗口与全市场窗口。
@@ -281,7 +293,7 @@ def build_evidence_commit_request(
             checksum=ctx.write_result.checksum,
             rows=ctx.write_result.rows_written,
         ),
-        quality_attested=ctx.l1_l2_attested,
+        quality_levels=ctx.quality_levels,
         partition_days=ctx.partition_days,
         block_complete_error=ctx.block_complete_error,
         market_coverage_gaps=ctx.market_coverage_gaps,

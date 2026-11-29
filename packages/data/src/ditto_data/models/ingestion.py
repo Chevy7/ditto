@@ -105,6 +105,8 @@ INGESTION_ERROR_CODE_KINDS: Mapping[str, IngestionFailureKind] = MappingProxyTyp
         "PIT_KNOWLEDGE_DATE_AFTER_CUTOFF": IngestionFailureKind.PERMANENT,
         "INGESTION_QUALITY_CHECK_REQUIRED": IngestionFailureKind.PERMANENT,
         "QUALITY_CHECK_REQUIRED": IngestionFailureKind.PERMANENT,
+        "DQ_NOT_CONFIGURED": IngestionFailureKind.PERMANENT,
+        "DQ_EVIDENCE_MISSING": IngestionFailureKind.PERMANENT,
         "EVIDENCE_COMMITTER_REQUIRED": IngestionFailureKind.PERMANENT,
         "R2_PROVIDER_PAYLOAD_STORE_REQUIRED": IngestionFailureKind.PERMANENT,
         "R2_PROVIDER_PAYLOAD_RETENTION_FAILED": IngestionFailureKind.PERMANENT,

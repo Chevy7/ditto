@@ -283,7 +283,9 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
             )
     # Cash-account reconstruction must verify empty announcement payloads too.
     if df.is_empty() and dataset not in ANNOUNCEMENT_PAYLOAD_DATASETS:
-        if expects_rows_for_market_request(dataset, processing_date):
+        if expects_rows_for_market_request(dataset, processing_date) and (
+            dataset != "margin_trading" or ctx.evidence_committer is None
+        ):
             # A full-market trading-day snapshot answering "no rows" means
             # the provider has not published yet (or an outage): fail
             # closed instead of committing a verified-empty observation
@@ -346,12 +348,13 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         return ctx.result_handler.handle_quality_check_required(dataset, trade_date)
 
     with _ingestion_stage("dq", dataset, trade_date, ctx.source_name):
-        df, quality_failure = run_write_quality_gate(
+        df, quality_levels, quality_failure = run_write_quality_gate(
             df,
             dataset=dataset,
             trade_date=processing_date,
             quality_checker=ctx.quality_checker,
             result_handler=ctx.result_handler,
+            require_evidence=sparse_pit or ctx.evidence_committer is not None,
         )
     if quality_failure is not None:
         return quality_failure
@@ -417,7 +420,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         df=df,
         start_date=request_start,
         end_date=request_end,
-        l1_l2_attested=ctx.quality_checker is not None,
+        quality_levels=quality_levels,
         chunk_id=chunk_id,
         provider_payload=provider_payload,
         partition_days=partition_days,
@@ -516,11 +519,11 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
                 status="passed",
                 source=ctx.source_name,
                 trade_date=trade_date,
-                levels=("l1", "l2"),
+                levels=quality_levels,
                 row_count=write_result.rows_written,
                 checksum=write_result.checksum,
             )
-            if ctx.quality_checker is not None
+            if quality_levels
             else None
         ),
         persist_log=ctx.evidence_committer is None,
@@ -607,7 +610,9 @@ def commit_zero_row_provider_observation(
     直接判 EMPTY_DATA 失败）。返回 None 表示证据已提交；返回错误码表示
     守卫失败，由调用方落失败结果。
     """
-    if ports.quality_checker is None:
+    if ports.quality_checker is None and not (
+        dataset == "margin_trading" and source_ticker is None
+    ):
         return "QUALITY_CHECK_REQUIRED"
     if ports.evidence_committer is None:
         return "EVIDENCE_COMMITTER_REQUIRED"
@@ -641,7 +646,6 @@ def commit_zero_row_provider_observation(
         df=df,
         start_date=request_start,
         end_date=request_end,
-        l1_l2_attested=True,
         chunk_id=chunk_id,
         payload_retained=False,
         source_ticker=source_ticker,
@@ -681,6 +685,12 @@ def _commit_empty_provider_observation(
         return ctx.result_handler.handle_quality_check_required(dataset, trade_date)
     if error_code == "EVIDENCE_COMMITTER_REQUIRED":
         raise AppProcessError("empty provider observation requires evidence committer")
+    if error_code == "EMPTY_DATA_UNEXPECTED":
+        return ctx.result_handler.handle_unexpected_empty(dataset, trade_date)
+    if error_code == "SNAPSHOT_WRITE_FAILED" and dataset == "margin_trading":
+        return ctx.result_handler.handle_unexpected_empty(
+            dataset, trade_date, message="两融零行应答, 供应商观察记录写入失败"
+        )
     if error_code is not None:
         return IngestionResult(
             dataset=dataset,

@@ -131,6 +131,7 @@ def _request(
         request_end="2026-07-17",
         provider_snapshot=snapshot,
         catalog_entry=catalog_entry,
+        quality_levels=("l1", "l2"),
         # Canonical output is explicitly bound in the retained snapshot metadata.
         success_log=IngestionLog(
             dataset="stock_daily",

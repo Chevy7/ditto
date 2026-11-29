@@ -20,6 +20,7 @@ from ditto_application.processes.ingestion.ports import QualityCheckerProtocol
 from ditto_application.processes.ingestion.result_handler import IngestionResultHandler
 from ditto_application.processes.ingestion.types import SourceFetchers
 from ditto_data.catalog import DataAssetRef, InMemoryDataCatalog
+from ditto_data.quality.quality_types import DQResult
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_data.sources.protocols import (
@@ -433,7 +434,7 @@ def test_empty_distribution_history_retains_exact_readable_source(tmp_path, mock
         chunk_id="cash-empty", completed=True
     )
     checker = mocker.Mock(spec=QualityCheckerProtocol)
-    checker.handle.return_value = (frame, False)
+    checker.handle.return_value = (frame, DQResult(dataset, True, write_levels=("l1",)))
     payloads = FilesystemProviderPayloadStore(tmp_path)
     ctx = InstrumentPostIngestContext(
         result_handler=IngestionResultHandler(None, "tushare"),
@@ -500,7 +501,7 @@ def test_empty_stock_dividend_history_retains_exact_readable_source(tmp_path, mo
         chunk_id="dividend-empty", completed=True
     )
     checker = mocker.Mock(spec=QualityCheckerProtocol)
-    checker.handle.return_value = (frame, False)
+    checker.handle.return_value = (frame, DQResult(dataset, True, write_levels=("l1",)))
     payloads = FilesystemProviderPayloadStore(tmp_path)
     result = _process_fetched_data_by_instrument(
         frame,

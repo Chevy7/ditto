@@ -9,7 +9,10 @@ from datetime import date, timedelta
 from typing import Literal, Protocol
 
 from ditto_data.catalog import default_dataset_metadata
+from ditto_data.catalog.snapshot_completion import is_completed_checkpoint
+from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import (
+    PartitionCheckpoint,
     PartitionLifecycleReader,
     PartitionLifecycleStatus,
 )
@@ -82,10 +85,12 @@ class BootstrapPlanner:
         metadata_service: _TradingCalendar,
         source_schedule_resolver: SourceScheduleResolver | None = None,
         partition_lifecycle_reader: PartitionLifecycleReader | None = None,
+        snapshot_reader: ProviderSnapshotReader | None = None,
     ) -> None:
         self._metadata_service = metadata_service
         self._source_schedule_resolver = source_schedule_resolver
         self._partition_lifecycle_reader = partition_lifecycle_reader
+        self._snapshot_reader = snapshot_reader
 
     def plan(
         self,
@@ -152,7 +157,7 @@ class BootstrapPlanner:
             if (
                 not include_complete
                 and checkpoint is not None
-                and checkpoint.status is PartitionLifecycleStatus.COMPLETE
+                and self._is_complete(dataset_id, checkpoint)
             ):
                 skipped.append(chunk.chunk_id)
             else:
@@ -164,6 +169,18 @@ class BootstrapPlanner:
             target_end=end.isoformat(),
             chunks=tuple(pending),
             skipped_complete_chunk_ids=tuple(skipped),
+        )
+
+    def _is_complete(self, dataset_id: str, checkpoint: PartitionCheckpoint) -> bool:
+        if checkpoint.status is not PartitionLifecycleStatus.COMPLETE:
+            return False
+        if dataset_id not in {"margin_trading", "calendar"}:
+            return True
+        if self._snapshot_reader is None or checkpoint.complete_evidence_id is None:
+            return False
+        snapshot = self._snapshot_reader.get_snapshot(checkpoint.complete_evidence_id)
+        return snapshot is not None and is_completed_checkpoint(
+            checkpoint, snapshot, None
         )
 
     def chunk_period_start(self, dataset_id: str, day: str) -> str:

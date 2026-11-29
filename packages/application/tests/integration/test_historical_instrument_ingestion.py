@@ -8,7 +8,10 @@ from unittest.mock import Mock
 import polars as pl
 import pytest
 import yaml
-from ditto_application.catalog_freshness import covering_snapshots
+from ditto_application.catalog_freshness import (
+    covering_snapshots,
+    source_coverage_evidence,
+)
 from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.contracts import CheckDataQualityCommand
 from ditto_application.exceptions import AppProcessError
@@ -33,19 +36,30 @@ from ditto_application.queries.snapshot_readiness import (
 )
 from ditto_data.catalog.dataset_spec import ETF_DAILY_MARKET_RAW_ROWS
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
+from ditto_data.catalog.snapshot_completion import attests_empty_provider_response
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.errors import SourceRateLimitError
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
+from ditto_data.models.ingestion import IngestionStatus
 from ditto_data.quality import QualityEngine
 from ditto_data.quality.spec import DatasetRules, DQSpec
 from ditto_data.services.canonical_data import CanonicalDataService
-from ditto_data.services.deps import FundamentalWriters
+from ditto_data.services.capital_store import CapitalStore
+from ditto_data.services.deps import CapitalWriters, FundamentalWriters
 from ditto_data.services.fundamental_store import FundamentalStore
-from ditto_data.sources.protocols import FundamentalFetcher, MarketFetcher
+from ditto_data.sources.protocols import (
+    CapitalFetcher,
+    FundamentalFetcher,
+    MarketFetcher,
+)
+from ditto_data.sources.tushare.adapters.capital import CapitalTushareAdapter
 from ditto_data.sources.tushare.adapters.etf import ETFTushareAdapter
+from ditto_data.sources.tushare.fundamental_source import fetch_margin_trading
 from ditto_data.sources.tushare.processors.transformer import TushareDataTransformer
+from ditto_data.storage.capital.margin.margin_trading_writer import MarginTradingWriter
+from ditto_data.storage.capital.specs import MARGIN_TRADING_SPEC
 from ditto_data.storage.fundamental.corporate.corporate_actions_reader import (
     CorporateActionsReader,
 )
@@ -120,10 +134,136 @@ def fundamental_store(metadata_db):
     )
 
 
-def _quality_checker(dataset: str) -> CheckDataQualityHandler:
-    path = Path(__file__).parents[4] / "config/default/dq_rules" / f"{dataset}.yml"
-    rules = DatasetRules.model_validate(yaml.safe_load(path.read_text()))
-    return CheckDataQualityHandler(QualityEngine(DQSpec(datasets={dataset: rules})))
+def _quality_checker(*datasets: str) -> CheckDataQualityHandler:
+    rules_dir = Path(__file__).parents[4] / "config/default/dq_rules"
+    rules = {
+        dataset: DatasetRules.model_validate(
+            yaml.safe_load((rules_dir / f"{dataset}.yml").read_text())
+        )
+        for dataset in datasets
+    }
+    return CheckDataQualityHandler(QualityEngine(DQSpec(datasets=rules)))
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize("chunked", [False, True])
+def test_empty_market_margin_is_observed_and_same_day_retry_completes(
+    tmp_path, service, metadata_db, monkeypatch, chunked
+):
+    dataset = "margin_trading"
+    day = "2026-11-27"
+    earlier = "2026-11-26"
+    next_open = "2026-11-30"
+    trading_days = (earlier, day, next_open)
+    monkeypatch.setattr(service.calendar, "is_trading_day", trading_days.__contains__)
+    monkeypatch.setattr(
+        service.calendar,
+        "list_trading_days",
+        lambda start, end, only_open=True: [
+            date for date in trading_days if start <= date <= end
+        ],
+    )
+    writer = MarginTradingWriter(MARGIN_TRADING_SPEC, metadata_db)
+    capital = CapitalStore(
+        Mock(),
+        CapitalWriters(
+            margin_trading=writer,
+            pledge_ratio=Mock(),
+            valuation_metrics=Mock(),
+            index_composition=Mock(),
+        ),
+    )
+
+    ready = False
+
+    def query(**params):
+        trade_date = params["trade_date"]
+        frame = pl.DataFrame(
+            {
+                "ts_code": ["600247.SH"],
+                "trade_date": [trade_date],
+                "rzye": [100.0],
+                "rqye": [200.0],
+                "rzmre": [30.0],
+                "rqmcl": [40.0],
+            }
+        )
+        return frame if ready or trade_date == "20261126" else frame.clear()
+
+    adapter = CapitalTushareAdapter(_client=Mock(query=Mock(side_effect=query)))
+    fetcher = Mock(
+        spec=CapitalFetcher,
+        fetch_margin_trading=lambda trade_date: fetch_margin_trading(
+            adapter, trade_date=trade_date
+        ),
+    )
+    with _pipeline(
+        tmp_path, dataset, quality_checker=_quality_checker(dataset)
+    ) as runtime:
+        coordinator, _ = _coordinator(
+            runtime,
+            _MarketSource(),
+            service,
+            capital_fetcher=fetcher,
+            capital_store=capital,
+        )
+
+        def ingest():
+            if not chunked:
+                return coordinator.ingest_date(dataset, day)
+            return coordinator.ingest_chunk(
+                dataset,
+                chunk_id=f"chunk:tushare:{dataset}:2026-11:{earlier}:{day}",
+                request_start=earlier,
+                request_end=day,
+                partition_dates=(earlier, day),
+            )
+
+        empty = ingest()
+        assert empty.status == "failed", empty
+        assert empty.error == (
+            "CHUNK_DAY_FETCH_FAILED" if chunked else "EMPTY_DATA_UNEXPECTED"
+        )
+        ports = runtime.ports
+        observations = ports.snapshot_reader.list_snapshots(
+            dataset_id=dataset, covering_date=date.fromisoformat(day)
+        )
+        assert len(observations) == 1
+        assert attests_empty_provider_response(observations[0])
+        observed_id = observations[0].snapshot_id
+        assert ports.lifecycle_reader.list_complete(dataset_id=dataset) == ()
+        assert (
+            source_coverage_evidence(
+                ports.snapshot_reader,
+                ports.lifecycle_reader,
+                dataset=dataset,
+                source="tushare",
+                trade_date=day,
+            ).status
+            == "stale"
+        )
+        log = runtime.logs.get_log(dataset, "tushare", day)
+        assert log is not None
+        assert log.status is IngestionStatus.FAIL
+        assert log.error_code == "EMPTY_DATA_UNEXPECTED"
+
+        ready = True
+        result = ingest()
+        assert result.status == "success", result
+        (complete,) = ports.lifecycle_reader.list_complete(dataset_id=dataset)
+        assert complete.complete_evidence_id != observed_id
+        assert ports.snapshot_reader.get_snapshot(observed_id) == observations[0]
+        assert metadata_db.fetchone(
+            "SELECT margin_buy_balance, knowledge_date FROM margin_trading "
+            "WHERE trade_date = ?",
+            [day],
+        ) == {"margin_buy_balance": 100.0, "knowledge_date": next_open}
+        skipped = coordinator.ingest_date(dataset, day)
+        assert skipped.status == "skipped", skipped
+        assert skipped.quality_evidence is not None
+        assert skipped.quality_evidence.kind == "persisted_ingestion_l1_l2"
+        assert skipped.quality_evidence.levels == ("l1", "l2")
 
 
 @pytest.mark.parametrize(
@@ -150,6 +290,7 @@ def _quality_checker(dataset: str) -> CheckDataQualityHandler:
                 "trade_date": date(2026, 11, 19),
                 "knowledge_date": date(2026, 11, 20),
                 "fd_share": 4.0,
+                "fund_type": "股票型",
             },
             None,
         ),
@@ -160,6 +301,7 @@ def _quality_checker(dataset: str) -> CheckDataQualityHandler:
                 "knowledge_date": date(2026, 11, 19),
                 "ex_dividend_date": date(2026, 11, 20),
                 "dividend_per_share": 0.1,
+                "dividend_yield": 0.0,
                 "div_proc": "实施",
                 "report_date": date(2026, 6, 30),
                 "implementation_date": date(2026, 11, 19),
@@ -176,9 +318,9 @@ def test_ingestion_quality_requires_identity_and_unique_key_columns(
 
     def blocked(frame: pl.DataFrame) -> bool:
         _, rejected = gate.handle(CheckDataQualityCommand(df=frame, dataset=dataset))
-        return rejected
+        return rejected.has_errors
 
-    assert not blocked(valid)  # Optional non-key columns may be omitted.
+    assert not blocked(valid)
     assert blocked(pl.DataFrame({"unrelated": [1, 2]}))
     assert blocked(valid.drop("source_ticker"))
     assert blocked(valid.with_columns(pl.lit(None).alias("source_ticker")))
@@ -675,7 +817,7 @@ def test_fund_share_repair_waits_for_etf_coverage(
 ):
     dataset, day, rows, archive, observations, market = fund_share_repair_source
     with _pipeline(
-        tmp_path, dataset, quality_checker=_quality_checker(dataset)
+        tmp_path, dataset, quality_checker=_quality_checker(dataset, "etf_daily")
     ) as runtime:
         market.fetch_etf_daily.return_value = _quote_rows(
             day, ["159915.SZ"]
@@ -827,7 +969,7 @@ def test_unresolved_fund_daily_roster_prevents_legacy_market_receipt_reuse(
 
     adapter = ETFTushareAdapter(_client=Mock(query=Mock(side_effect=query)))
     with _pipeline(
-        tmp_path, dataset, quality_checker=_quality_checker(dataset)
+        tmp_path, dataset, quality_checker=_quality_checker(dataset, "etf_daily")
     ) as runtime:
         market = Mock(
             spec=MarketFetcher,
@@ -1010,7 +1152,7 @@ def test_fund_share_market_coverage_uses_quoted_identities(
         day, ["159915.SZ", "562720.SH"]
     ).with_columns(pl.lit(2, dtype=pl.UInt32).alias(ETF_DAILY_MARKET_RAW_ROWS))
     with _pipeline(
-        tmp_path, dataset, quality_checker=_quality_checker(dataset)
+        tmp_path, dataset, quality_checker=_quality_checker(dataset, "etf_daily")
     ) as runtime:
         stored_quotes = Mock(return_value=pl.DataFrame({"instrument_id": [5]}))
         coordinator, _ = _coordinator(

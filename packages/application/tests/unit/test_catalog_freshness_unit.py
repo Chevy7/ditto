@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from unittest.mock import Mock
 
 import pytest
 from ditto_application.catalog_freshness import (
@@ -20,7 +21,9 @@ from ditto_application.catalog_freshness import (
     snapshot_repair_priority,
     source_coverage_evidence,
 )
+from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
 from ditto_data.catalog import DataAssetRef, DataCatalogEntry, DataSchemaFingerprint
+from ditto_data.catalog.snapshot_completion import snapshot_completed
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
 from packages.application.tests.unit.process.ingestion import (
     snapshot_evidence_support as _evidence_support,
@@ -150,6 +153,66 @@ def test_market_coverage_rejects_preexisting_partial_receipts(
         )
         assert not covering_snapshots(
             stores.snapshots, dataset=dataset, source="tushare", trade_date=day
+        )
+
+
+def test_legacy_zero_row_margin_checkpoint_cannot_qualify_or_skip() -> None:
+    dataset = "margin_trading"
+    day = "2026-11-27"
+    with _evidence_support.evidence_stores() as stores:
+        planner = BootstrapPlanner(
+            metadata_service=Mock(list_trading_days=Mock(return_value=[day])),
+            partition_lifecycle_reader=stores.lifecycle,
+            snapshot_reader=stores.snapshots,
+        )
+
+        def plan():
+            return planner.plan(
+                dataset_id=dataset,
+                source="tushare",
+                start_date=day,
+                end_date=day,
+            )
+
+        (chunk,) = plan().chunks
+        observation = _evidence_support.commit_snapshot(
+            stores,
+            dataset=dataset,
+            request_start=day,
+            request_end=day,
+            checksum="legacy-empty",
+            row_count=0,
+            schema_version="capital.margin_trading.v1",
+            namespace="capital",
+            chunk_id=chunk.chunk_id,
+            payload_retained=False,
+        )
+        stores.logs.save_log(
+            IngestionLog(
+                dataset, "tushare", day, IngestionStatus.SUCCESS, "legacy-empty", 0
+            )
+        )
+        assert len(stores.lifecycle.list_complete(dataset_id=dataset)) == 1
+        assert not snapshot_completed(observation, stores.lifecycle)
+        assert plan().chunks == (chunk,)
+        assert not PersistedIngestionEvidenceVerifier(
+            stores.snapshots, stores.lifecycle, stores.logs
+        ).verify_exact_date(
+            dataset=dataset,
+            source="tushare",
+            trade_date=day,
+            checksum="legacy-empty",
+            row_count=0,
+        )
+        assert (
+            source_coverage_evidence(
+                stores.snapshots,
+                stores.lifecycle,
+                dataset=dataset,
+                source="tushare",
+                trade_date=day,
+            ).status
+            == "stale"
         )
 
 

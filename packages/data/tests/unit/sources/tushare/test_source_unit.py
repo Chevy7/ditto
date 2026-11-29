@@ -84,13 +84,14 @@ class TestTushareSourceCalendar:
         assert dict(result.schema) == {
             "trade_date": pl.Date,
             "is_open": pl.Boolean,
+            "exchange": pl.String,
         }
 
         # Verify data transformation
         assert result.to_dicts() == [
-            {"trade_date": date(2024, 1, 1), "is_open": False},
-            {"trade_date": date(2024, 1, 2), "is_open": True},
-            {"trade_date": date(2024, 1, 3), "is_open": True},
+            {"trade_date": date(2024, 1, 1), "is_open": False, "exchange": "SSE"},
+            {"trade_date": date(2024, 1, 2), "is_open": True, "exchange": "SSE"},
+            {"trade_date": date(2024, 1, 3), "is_open": True, "exchange": "SSE"},
         ]
 
     def test_fetch_calendar_empty_response(self, respx_mock) -> None:

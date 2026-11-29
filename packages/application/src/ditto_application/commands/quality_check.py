@@ -35,7 +35,7 @@ class CheckDataQualityHandler:
         self._engine = engine
         self._quarantine_writer = quarantine_writer
 
-    def handle(self, cmd: CheckDataQualityCommand) -> tuple[pl.DataFrame, bool]:
+    def handle(self, cmd: CheckDataQualityCommand) -> tuple[pl.DataFrame, DQResult]:
         """执行 L1/L2 质量检查，必要时隔离不良数据."""
         try:
             result = self._engine.check(
@@ -56,13 +56,19 @@ class CheckDataQualityHandler:
         if result.issues:
             self._quarantine_data(cmd.df, result, cmd.dataset)
 
-        return cmd.df, result.has_errors
+        return cmd.df, result
 
     # -- Private helpers (absorbed from QualityService)
 
     def _log_check_result(self, result: DQResult, dataset: str) -> None:
         """记录 DQ 检查结果."""
-        if result.issues:
+        if result.passed is None:
+            logger.info(
+                "DQ rules not configured for write",
+                event="dq_write_not_configured",
+                dataset=dataset,
+            )
+        elif result.issues:
             logger.warning(
                 "DQ issues found during write",
                 event="dq_write_check",

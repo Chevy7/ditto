@@ -101,16 +101,19 @@ class QualityProvider(Provider):
         return DQSpec(datasets=merged_datasets)
 
     @provide
-    def dq_engine(self, dq_spec: DQSpec) -> Iterator[QualityEngine]:
+    def dq_engine(
+        self, dq_spec: DQSpec, dq_settings: DQSettings
+    ) -> Iterator[QualityEngine]:
         """
         数据质量引擎（应用层 DQ 检查使用）.
 
         Args:
             dq_spec: DQ 配置规范（通过 DI 注入）
+            dq_settings: 全局检查级别开关
 
         Yields:
             QualityEngine: DQ 引擎实例
 
         """
-        engine = QualityEngine(config=dq_spec)
+        engine = QualityEngine(config=dq_spec, dq_settings=dq_settings)
         yield engine

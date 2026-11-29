@@ -34,6 +34,7 @@ from ditto_data.sources.tushare.adapters.capital_corporate import (
 from ditto_data.sources.tushare.processors.mappings import (
     ADJ_FACTOR_MAPPING,
     BALANCE_SHEET_MAPPING,
+    CALENDAR_MAPPING,
     CASH_FLOW_MAPPING,
     CYQ_PERF_MAPPING,
     DAILY_OHLCV_MAPPING,
@@ -120,6 +121,7 @@ def _mapping_schema(mapping, *, add_pit: bool = False) -> dict[str, _DType]:
 
 def _frame_dtype_table() -> dict[str, dict[str, _DType]]:
     table: dict[str, dict[str, _DType]] = {
+        "calendar": {**_mapping_schema(CALENDAR_MAPPING), "exchange": pl.String},
         "adj_factor": _mapping_schema(ADJ_FACTOR_MAPPING),
         "fund_adj": _mapping_schema(FUND_ADJ_MAPPING),
         "etf_nav": _mapping_schema(ETF_NAV_MAPPING),
@@ -191,19 +193,13 @@ class TestTypeCheckWiring:
         assert checked > 100  # 防接线表整体失效的哨兵
 
     def test_key_rule_columns_exist_on_gate_frame(self) -> None:
-        """not_null/unique 引用的每一列必须真实存在于门禁帧.
-
-        checker 对缺列静默跳过（not_null 逐列 continue / unique 整条
-        return None）——键列写错名等于规则死亡。此守卫使任何缺列引用
-        在测试侧立即红（Spec 轴评审 a1 收口：防 instrument_id 之外的
-        同类静默惰性复发）。
-        """
+        """键规则须引用门禁帧真实输出的字段."""
         table = _frame_dtype_table()
         for dataset, rules in _load_yml_specs().items():
             if dataset not in table:
                 continue  # index_weight：帧 dtype 随 API 推断，另行治理
             for rule in rules.technical:
-                if rule.get("rule") not in {"not_null", "unique"}:
+                if rule.get("rule") not in {"not_null", "unique", "required_columns"}:
                     continue
                 for column in rule.get("columns") or []:
                     assert column in table[dataset], (
@@ -364,12 +360,3 @@ class TestTypeCheckMatchingSemantics:
         df = pl.DataFrame({"v": pl.Series([1], dtype=pl.Int64)})
         rule = {"rule": "type_check", "columns": {"v": "float"}, "message": "mismatch"}
         assert len(self.checker.check(df, [rule])) == 1
-
-    def test_missing_column_still_skips(self) -> None:
-        df = pl.DataFrame({"v": [1.5]})
-        rule = {
-            "rule": "type_check",
-            "columns": {"instrument_id": "int", "v": "float"},
-            "message": "mismatch",
-        }
-        assert self.checker.check(df, [rule]) == []

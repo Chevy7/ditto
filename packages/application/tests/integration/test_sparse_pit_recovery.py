@@ -41,6 +41,7 @@ from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.models.ingestion import IngestionResult
 from ditto_data.quality import DQSpec, QualityEngine
+from ditto_data.quality.spec import DatasetRules
 from ditto_data.storage.runtime.ingestion import IngestionLogReader, IngestionLogWriter
 from ditto_platform.foundation import (
     ChecksumCompute,
@@ -203,7 +204,15 @@ def _recovery_process(
     root: Path,
     frames: dict[str, pl.DataFrame],
 ) -> tuple[SparsePITReattestationProcess, _PostIngestSparsePort]:
-    quality_checker = CheckDataQualityHandler(QualityEngine(DQSpec()))
+    rules = DatasetRules(
+        dataset="balance_sheet",
+        description="Quality checks for the sparse writer fixture",
+        technical=[{"rule": "not_null", "columns": ["knowledge_date"]}],
+        business=[{"rule": "positive", "columns": ["total_assets"]}],
+    )
+    quality_checker = CheckDataQualityHandler(
+        QualityEngine(DQSpec(datasets={"balance_sheet": rules}))
+    )
     context = PostIngestContext(
         result_handler=IngestionResultHandler(runtime.logs, "tushare"),
         data_writer=cast(IngestionDataWriter, _PhysicalSparseWriter(root)),

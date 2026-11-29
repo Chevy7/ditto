@@ -252,7 +252,11 @@ def _market_snapshots(
             snapshot.ambiguous_dividend_day
             or snapshot.known_report_period_gaps
             or not snapshot.market_wide
-            or (requires_rows and snapshot.row_count == 0)
+            or (
+                requires_rows
+                and snapshot.row_count == 0
+                and dataset != "margin_trading"
+            )
             or (
                 dataset == "fund_share"
                 and (written is None or written[1] != snapshot.row_count)
@@ -630,14 +634,35 @@ class PersistedIngestionEvidenceVerifier:
         row_count: int,
     ) -> bool:
         """Verify one non-sparse result against its completed snapshot facts."""
+        return (
+            self.matching_snapshot(
+                dataset=dataset,
+                source=source,
+                trade_date=trade_date,
+                checksum=checksum,
+                row_count=row_count,
+            )
+            is not None
+        )
+
+    def matching_snapshot(
+        self,
+        *,
+        dataset: str,
+        source: str,
+        trade_date: str,
+        checksum: str,
+        row_count: int,
+    ) -> ProviderSnapshot | None:
+        """Return the exact completed snapshot attested by the date log."""
         if has_pending_date(
             self.lifecycle, dataset=dataset, source=source, trade_date=trade_date
         ):
-            return False
+            return None
         if type(checksum) is not str or not checksum:
-            return False
+            return None
         if type(row_count) is not int:
-            return False
+            return None
         log = self.ingestion_logs.get_log(
             dataset=dataset,
             source=source,
@@ -649,19 +674,24 @@ class PersistedIngestionEvidenceVerifier:
             or log.checksum != checksum
             or log.rows != row_count
         ):
-            return False
-        return any(
-            _market_scope_qualified(snapshot, trade_date)
-            and canonical_write_identity(snapshot) == (checksum, row_count)
-            for snapshot in completed_snapshots(
-                covering_snapshots(
-                    self.snapshots,
-                    dataset=dataset,
-                    source=source,
-                    trade_date=trade_date,
-                ),
-                self.lifecycle,
-            )
+            return None
+        return max(
+            (
+                snapshot
+                for snapshot in completed_snapshots(
+                    covering_snapshots(
+                        self.snapshots,
+                        dataset=dataset,
+                        source=source,
+                        trade_date=trade_date,
+                    ),
+                    self.lifecycle,
+                )
+                if _market_scope_qualified(snapshot, trade_date)
+                and canonical_write_identity(snapshot) == (checksum, row_count)
+            ),
+            key=lambda item: (observed_at(item), item.snapshot_id),
+            default=None,
         )
 
     def verify_asof_snapshot(

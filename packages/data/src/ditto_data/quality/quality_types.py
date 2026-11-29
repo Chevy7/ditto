@@ -12,14 +12,17 @@
 
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Literal
 
 type JsonValue = str | int | float | bool | None
+type WriteQualityLevel = Literal["l1", "l2"]
 
 __all__ = [
     "DQIssue",
     "DQLevel",
     "DQResult",
     "DQSeverity",
+    "WriteQualityLevel",
 ]
 
 
@@ -67,8 +70,9 @@ class DQResult:
     """DQ check result."""
 
     dataset: str
-    passed: bool
+    passed: bool | None  # None when no rule was available for the requested check.
     issues: list[DQIssue] = field(default_factory=lambda: [])
+    write_levels: tuple[WriteQualityLevel, ...] = ()
 
     @property
     def has_errors(self) -> bool:

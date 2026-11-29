@@ -228,7 +228,7 @@ class QualityPatrolService:
         return L3CheckResult(
             dataset=dataset,
             trade_date=trade_date,
-            passed=result.passed,
+            passed=result.passed is True,
             issue_count=len(result.issues),
             alert_count=result.alert_count,
             issues=tuple(result.issues),

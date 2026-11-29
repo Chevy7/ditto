@@ -11,6 +11,20 @@ class TestDQReportGenerator:
         """Set up test environment."""
         self.generator = DQReportGenerator()
 
+    def test_unconfigured_result_is_reported_separately(self) -> None:
+        result = DQResult(dataset="test_dataset", passed=None)
+        for report in (
+            self.generator.generate_markdown_report(result),
+            self.generator.generate_html_report(result),
+        ):
+            assert "未配置" in report
+            assert "通过" not in report
+            assert "无问题" not in report
+        summary = self.generator.generate_batch_summary({result.dataset: result})
+        assert "未配置数据集: 1" in summary
+        assert "通过数据集: 0" in summary
+        assert "失败数据集: 0" in summary
+
     def test_generate_markdown_report_passed(self) -> None:
         """Test generating markdown report for passed result."""
         result = DQResult(

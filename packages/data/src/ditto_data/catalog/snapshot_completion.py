@@ -4,12 +4,15 @@ import re
 from collections.abc import Iterable
 from datetime import datetime
 
+from ditto_data.catalog.dataset_spec import expects_rows_for_market_request
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, request_parameters_hash
 from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
     PartitionLifecycleReader,
     PartitionLifecycleStatus,
 )
+
+SNAPSHOT_WRITE_QUALITY_LEVELS = "write_quality_levels"
 
 
 def checkpoint_matches_snapshot(
@@ -51,6 +54,17 @@ def is_completed_checkpoint(
         and checkpoint.complete_evidence_id == snapshot.snapshot_id
         and (completed_before is None or checkpoint.updated_at <= completed_before)
         and checkpoint_matches_snapshot(checkpoint, snapshot)
+        and not market_response_missing_required_rows(snapshot)
+    )
+
+
+def market_response_missing_required_rows(snapshot: ProviderSnapshot) -> bool:
+    """Refute zero-row market receipts for margin trading and calendars."""
+    return (
+        snapshot.dataset_id in {"margin_trading", "calendar"}
+        and snapshot.row_count == 0
+        and expects_rows_for_market_request(snapshot.dataset_id, snapshot.request_end)
+        and snapshot.market_wide
     )
 
 

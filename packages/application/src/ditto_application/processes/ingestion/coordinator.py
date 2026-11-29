@@ -442,11 +442,12 @@ class IngestionCoordinator:
                     status="passed",
                     source=self._source_name,
                     trade_date=trade_date,
-                    levels=("l1", "l2"),
+                    levels=decision.quality_levels,
                     row_count=decision.row_count,
                     checksum=decision.checksum,
                 )
-                if isinstance(decision.checksum, str)
+                if decision.quality_levels
+                and isinstance(decision.checksum, str)
                 and decision.checksum
                 and isinstance(decision.row_count, int)
                 and not isinstance(decision.row_count, bool)
@@ -461,7 +462,7 @@ class IngestionCoordinator:
                     snapshots=self._snapshot_reader,
                     lifecycle=self._lifecycle_reader,
                 )
-                if snapshot_evidence is None or quality_evidence is None:
+                if snapshot_evidence is None:
                     return None
                 return IngestionResult(
                     dataset=dataset,
@@ -551,27 +552,30 @@ class IngestionCoordinator:
             dataset,
             trade_date,
             force,
-            ctx=PostIngestContext(
-                result_handler=self._result_handler,
-                data_writer=self._data_writer,
-                quality_checker=self._quality_checker,
-                list_date_inference=self._list_date_inference,
-                catalog_reader=self._catalog_reader,
-                cursor_store=self._ingestion_cursor_store,
-                catalog_writer=self._catalog_writer,
-                source_name=self._source_name,
-                evidence_committer=self._evidence_committer,
-                provider_payload_writer=self._provider_payload_writer,
-                provider_payload_reader=self._provider_payload_reader,
-                snapshot_reader=self._snapshot_reader,
-                lifecycle_reader=self._lifecycle_reader,
-                fund_share_coverage=self._fund_share_coverage,
-            ),
+            ctx=self._post_ingest_context(),
             request_window=(
                 RequestWindow(*request_bounds, advance_cursor=False)
                 if request_bounds
                 else None
             ),
+        )
+
+    def _post_ingest_context(self) -> PostIngestContext:
+        return PostIngestContext(
+            result_handler=self._result_handler,
+            data_writer=self._data_writer,
+            quality_checker=self._quality_checker,
+            list_date_inference=self._list_date_inference,
+            catalog_reader=self._catalog_reader,
+            cursor_store=self._ingestion_cursor_store,
+            catalog_writer=self._catalog_writer,
+            source_name=self._source_name,
+            evidence_committer=self._evidence_committer,
+            provider_payload_writer=self._provider_payload_writer,
+            provider_payload_reader=self._provider_payload_reader,
+            snapshot_reader=self._snapshot_reader,
+            lifecycle_reader=self._lifecycle_reader,
+            fund_share_coverage=self._fund_share_coverage,
         )
 
     def _try_fetch_data(
@@ -732,35 +736,19 @@ class IngestionCoordinator:
         # answered: trailing failed/unpublished partition days are trimmed
         # from the declared interval so snapshot attestation cannot cover
         # a day with no rows (#583 correctness F1).
-        answered = [day for day in normalized_dates if day not in set(failed_days)]
+        answered = [day for day in normalized_dates if day not in failed_days]
         committed_end = answered[-1] if answered else request_end
         # #640：日级 fetch 失败（代理瞬断等）意味着「未能问到源」，无依据
         # 声明整月完成——证据链照常提交但阻断 COMPLETE，chunk 保持可重试
         # （#626 实证：hsgt 2015-01-22 被块 COMPLETE 吞没后 planner 永不
-        # 再取、空洞扫描不可见）。供应商空应答不在此列（有明确答案，维持
-        # #583 的 trim 语义）。
+        # 再取、空洞扫描不可见）。需覆盖的两融和份额空应答也阻断 COMPLETE。
         block_complete_error = CHUNK_DAY_FETCH_FAILED if fetch_error_days else None
         result = _process_fetched_data(
             combined,
             dataset,
             request_start,
             force,
-            ctx=PostIngestContext(
-                result_handler=self._result_handler,
-                data_writer=self._data_writer,
-                quality_checker=self._quality_checker,
-                list_date_inference=self._list_date_inference,
-                catalog_reader=self._catalog_reader,
-                cursor_store=self._ingestion_cursor_store,
-                catalog_writer=self._catalog_writer,
-                source_name=self._source_name,
-                evidence_committer=self._evidence_committer,
-                provider_payload_writer=self._provider_payload_writer,
-                provider_payload_reader=self._provider_payload_reader,
-                snapshot_reader=self._snapshot_reader,
-                lifecycle_reader=self._lifecycle_reader,
-                fund_share_coverage=self._fund_share_coverage,
-            ),
+            ctx=self._post_ingest_context(),
             request_window=RequestWindow(None, committed_end),
             chunk_id=chunk_id,
             # 稀疏 PIT 数据集的日级证据走 as-of 快照链（#394/#521），
@@ -773,8 +761,10 @@ class IngestionCoordinator:
             # chunk SUCCESS 日志锚在 request_start，会覆盖首个失败日的
             # FAIL 日志（同 ingestion_log 主键）——提交后重写失败日标记，
             # 让 retry_failed 持续可见（correctness review #196）。
-            for failed_day in failed_days:
-                self._result_handler.persist_failed_day_marker(dataset, failed_day)
+            for failed_day, error_code in failed_days.items():
+                self._result_handler.persist_failed_day_marker(
+                    dataset, failed_day, error_code=error_code
+                )
         if block_complete_error and result.status == "success":
             # 无 evidence committer 的降级路径没有 checkpoint 可挡——结果
             # 层面判失败，让 BackfillResult/编排层看见可重试缺口。
@@ -788,7 +778,7 @@ class IngestionCoordinator:
         *,
         request_start: str,
         request_end: str,
-    ) -> tuple[pl.DataFrame | IngestionResult, tuple[str, ...], tuple[str, ...]]:
+    ) -> tuple[pl.DataFrame | IngestionResult, dict[str, str], tuple[str, ...]]:
         """
         Fetch one planned range, preserving typed failures and skipped days.
 
@@ -804,7 +794,7 @@ class IngestionCoordinator:
                     request_end=request_end,
                     sparse=False,
                 ),
-                (),
+                {},
                 (),
             )
         if dataset in {
@@ -822,7 +812,7 @@ class IngestionCoordinator:
                     request_end=request_end,
                     sparse=True,
                 ),
-                (),
+                {},
                 (),
             )
         frames, first_failure, failed_dates, fetch_error_dates = (
@@ -832,7 +822,7 @@ class IngestionCoordinator:
             # 全月失败维持 fail-closed，整 chunk 判败可整体重试。
             return (
                 first_failure if first_failure is not None else pl.DataFrame(),
-                tuple(failed_dates),
+                failed_dates,
                 tuple(fetch_error_dates),
             )
         if failed_dates:
@@ -846,20 +836,20 @@ class IngestionCoordinator:
                 failed_dates=failed_dates,
             )
         if not frames:
-            return pl.DataFrame(), tuple(failed_dates), tuple(fetch_error_dates)
+            return pl.DataFrame(), failed_dates, tuple(fetch_error_dates)
         return (
             _merge_day_fetches(frames, dataset, request_start, request_end),
-            tuple(failed_dates),
+            failed_dates,
             tuple(fetch_error_dates),
         )
 
     def _collect_day_fetches(
         self, dataset: str, partition_dates: tuple[str, ...]
-    ) -> tuple[list[pl.DataFrame], IngestionResult | None, list[str], list[str]]:
+    ) -> tuple[list[pl.DataFrame], IngestionResult | None, dict[str, str], list[str]]:
         """Fetch each partition day, classifying typed failures and empties."""
         frames: list[pl.DataFrame] = []
         first_failure: IngestionResult | None = None
-        failed_dates: list[str] = []
+        failed_dates: dict[str, str] = {}
         fetch_error_dates: list[str] = []
         for partition_date in partition_dates:
             fetched = self._try_fetch_data(dataset, partition_date)
@@ -869,7 +859,7 @@ class IngestionCoordinator:
                 # fina_indicator 51 个月全部无法提交）。
                 if first_failure is None:
                     first_failure = fetched
-                failed_dates.append(partition_date)
+                failed_dates[partition_date] = "FETCH_ERROR"
                 # #640：取数错误日单列——chunk 不得 COMPLETE 的依据。
                 fetch_error_dates.append(partition_date)
                 continue
@@ -879,7 +869,17 @@ class IngestionCoordinator:
                 # 全市场交易日快照的空应答=供应商未发布（#583 切片 B 的
                 # 日粒度形态）：记类型化失败日，chunk 的声明区间与重试
                 # 通道都能看见该日——否则滚动日/verify-eod 会越过无行日。
-                if dataset == "fund_share":
+                if dataset == "margin_trading":
+                    failure = _process_fetched_data(
+                        fetched,
+                        dataset,
+                        partition_date,
+                        False,
+                        ctx=self._post_ingest_context(),
+                    )
+                    first_failure = first_failure or failure
+                    fetch_error_dates.append(partition_date)
+                elif dataset == "fund_share":
                     failure = self._result_handler.handle_unexpected_empty(
                         dataset, partition_date
                     )
@@ -893,7 +893,11 @@ class IngestionCoordinator:
                         error="EMPTY_DATA_UNEXPECTED",
                         message="全市场交易日快照空响应: 供应商未发布或供给缺口 (#583)",
                     )
-                failed_dates.append(partition_date)
+                failed_dates[partition_date] = (
+                    "EMPTY_DATA_UNEXPECTED"
+                    if dataset == "margin_trading"
+                    else "FETCH_ERROR"
+                )
                 continue
             if not fetched.is_empty():
                 frames.append(fetched)

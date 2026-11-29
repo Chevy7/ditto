@@ -42,11 +42,11 @@ class TestCheckAndQuarantine:
         cmd = CheckDataQualityCommand(df=sample_primary_df, dataset="stock_daily")
 
         # Act
-        result_df, should_block = handler.handle(cmd)
+        result_df, result = handler.handle(cmd)
 
         # Assert
         assert result_df.equals(sample_primary_df)
-        assert should_block is False
+        assert result.has_errors is False
         mock_quality_engine.check.assert_called_once_with(
             df=sample_primary_df,
             dataset="stock_daily",
@@ -76,11 +76,11 @@ class TestCheckAndQuarantine:
         cmd = CheckDataQualityCommand(df=sample_primary_df, dataset="stock_daily")
 
         # Act
-        result_df, should_block = handler.handle(cmd)
+        result_df, result = handler.handle(cmd)
 
         # Assert
         assert result_df.equals(sample_primary_df)
-        assert should_block is False
+        assert result.has_errors is False
         mock_quality_engine.check.assert_called_once()
 
     def test_with_l1_errors_blocks(
@@ -105,11 +105,11 @@ class TestCheckAndQuarantine:
         cmd = CheckDataQualityCommand(df=sample_primary_df, dataset="stock_daily")
 
         # Act
-        result_df, should_block = handler.handle(cmd)
+        result_df, result = handler.handle(cmd)
 
         # Assert
         assert result_df.equals(sample_primary_df)
-        assert should_block is True
+        assert result.has_errors is True
 
     def test_empty_dataframe_handled(self, mock_quality_engine) -> None:
         """空 DataFrame 处理."""
@@ -122,11 +122,11 @@ class TestCheckAndQuarantine:
         cmd = CheckDataQualityCommand(df=empty_df, dataset="stock_daily")
 
         # Act
-        result_df, should_block = handler.handle(cmd)
+        result_df, result = handler.handle(cmd)
 
         # Assert
         assert result_df.equals(empty_df)
-        assert should_block is False
+        assert result.has_errors is False
         mock_quality_engine.check.assert_called_once()
 
     def test_with_context_passed_to_engine(

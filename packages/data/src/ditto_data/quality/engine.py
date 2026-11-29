@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
 import polars as pl
 
@@ -14,7 +14,12 @@ from ditto_data.quality.checkers.cross_source import (
 from ditto_data.quality.checkers.statistical import StatisticalChecker
 from ditto_data.quality.checkers.technical import TechnicalChecker
 from ditto_data.quality.config import DQSettings
-from ditto_data.quality.quality_types import DQIssue, DQResult, DQSeverity
+from ditto_data.quality.quality_types import (
+    DQIssue,
+    DQResult,
+    DQSeverity,
+    WriteQualityLevel,
+)
 from ditto_data.quality.spec import CompareMethod, DQSpec, ToleranceRule
 
 
@@ -53,7 +58,7 @@ class QualityEngine:
         self,
         df: pl.DataFrame,
         dataset: str,
-        levels: list[Literal["l1", "l2"]] | None = None,
+        levels: list[WriteQualityLevel] | None = None,
         context: dict[str, Any] | None = None,
     ) -> DQResult:
         """
@@ -73,47 +78,42 @@ class QualityEngine:
             levels = ["l1", "l2"]
 
         issues: list[DQIssue] = []
-
-        # Get dataset rules
+        checked_levels: list[WriteQualityLevel] = []
         dataset_rules = self.config.get_rules(dataset)
         if dataset_rules is None:
-            # No rules configured, return passing result
-            return DQResult(dataset=dataset, passed=True, issues=[])
+            return DQResult(dataset=dataset, passed=None)
 
-        # Run technical class checks (L1)
-        if "l1" in levels and dataset_rules.technical:
-            # ✅ 检查技术类开关
-            if self._dq_settings and not self._dq_settings.l1_enabled:
-                pass  # 跳过技术类检查
-            else:
-                l1_issues = self.technical_checker.check(
-                    df=df,
-                    rules=dataset_rules.technical,
-                    context=context,
-                )
-                issues.extend(l1_issues)
+        technical = [
+            rule for rule in dataset_rules.technical if rule.get("enabled", True)
+        ]
+        if (
+            "l1" in levels
+            and technical
+            and (self._dq_settings is None or self._dq_settings.l1_enabled)
+        ):
+            issues.extend(self.technical_checker.check(df, technical, context))
+            checked_levels.append("l1")
 
-        # Run business class checks (L2)
-        if "l2" in levels and dataset_rules.business:
-            # ✅ 检查业务类开关
-            if self._dq_settings and not self._dq_settings.l2_enabled:
-                pass  # 跳过业务类检查
-            else:
-                l2_issues = self.business_checker.check(
-                    df=df,
-                    rules=dataset_rules.business,
-                    context=context,
-                )
-                issues.extend(l2_issues)
-
-        # Determine if passed (technical class errors cause failure)
-        has_errors = any(i.severity == DQSeverity.ERROR for i in issues)
-        passed = not has_errors
+        business = [
+            rule for rule in dataset_rules.business if rule.get("enabled", True)
+        ]
+        if (
+            "l2" in levels
+            and business
+            and (self._dq_settings is None or self._dq_settings.l2_enabled)
+        ):
+            issues.extend(self.business_checker.check(df, business, context))
+            checked_levels.append("l2")
 
         return DQResult(
             dataset=dataset,
-            passed=passed,
+            passed=(
+                not any(issue.severity is DQSeverity.ERROR for issue in issues)
+                if checked_levels
+                else None
+            ),
             issues=issues,
+            write_levels=tuple(checked_levels),
         )
 
     def check_statistical(
@@ -139,35 +139,35 @@ class QualityEngine:
             DQResult with statistical class check results
 
         """
-        issues: list[DQIssue] = []
+        rules = self._statistical_rules(dataset)
+        if not rules:
+            return DQResult(dataset=dataset, passed=None)
 
-        # Get dataset rules
-        dataset_rules = self.config.get_rules(dataset)
-        if dataset_rules is None:
-            return DQResult(dataset=dataset, passed=True, issues=[])
-
-        # Run statistical class checks
-        if dataset_rules.statistical:
-            l3_issues = self.statistical_checker.check(
-                current=current,
-                historical=historical,
-                calendar=calendar,
-                rules=dataset_rules.statistical,
-                reference=reference,
-            )
-            issues.extend(l3_issues)
-
-        # Statistical class checks always pass (alerts only)
         return DQResult(
             dataset=dataset,
             passed=True,  # 统计类不阻塞
-            issues=issues,
+            issues=self.statistical_checker.check(
+                current=current,
+                historical=historical,
+                calendar=calendar,
+                rules=rules,
+                reference=reference,
+            ),
         )
 
     def has_statistical_rules(self, dataset: str) -> bool:
-        """Return whether ``dataset`` has configured statistical rules."""
-        dataset_rules = self.config.get_rules(dataset)
-        return bool(dataset_rules is not None and dataset_rules.statistical)
+        """Return whether this dataset has enabled patrol rules."""
+        return bool(self._statistical_rules(dataset))
+
+    def _statistical_rules(self, dataset: str) -> list[dict[str, Any]]:
+        rules = self.config.get_rules(dataset)
+        if rules is None or (self._dq_settings and not self._dq_settings.l3_enabled):
+            return []
+        return [
+            rule
+            for rule in rules.statistical
+            if rule.get("rule") != "cross_source_compare" and rule.get("enabled", True)
+        ]
 
     def check_cross_source(
         self,
@@ -189,13 +189,14 @@ class QualityEngine:
             DQResult with cross-source comparison results
 
         """
-        if self._dq_settings and not self._dq_settings.l3_enabled:
-            return DQResult(dataset=dataset, passed=True, issues=[])
+        rules = self._cross_source_rules(dataset)
+        if not rules:
+            return DQResult(dataset=dataset, passed=None)
 
         issues = self.cross_source_checker.check(
             primary=primary,
             secondary=secondary,
-            rules=self._cross_source_rules(dataset),
+            rules=rules,
             context=context,
         )
         # 统计类检查始终通过（仅告警）——零交集/重复键是显式 WARNING
@@ -242,7 +243,9 @@ class QualityEngine:
     def _cross_source_rules(self, dataset: str) -> list[dict[str, Any]]:
         """返回数据集配置中启用的 cross_source 规则。"""
         dataset_rules = self.config.get_rules(dataset)
-        if dataset_rules is None:
+        if dataset_rules is None or (
+            self._dq_settings and not self._dq_settings.l3_enabled
+        ):
             return []
         return [
             rule

@@ -43,6 +43,7 @@ class CalendarTushareAdapter(BaseTushareAdapter):
             包含以下列的 DataFrame:
             - trade_date: 日期
             - is_open: 是否开市 (Boolean)
+            - exchange: 请求明确指定的交易所
 
         Raises:
             SourceFetchError: 获取失败.
@@ -67,4 +68,4 @@ class CalendarTushareAdapter(BaseTushareAdapter):
 
             return TushareDataTransformer.transform(
                 response, "calendar", CALENDAR_MAPPING
-            )
+            ).with_columns(pl.lit(exchange).alias("exchange"))

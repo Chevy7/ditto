@@ -175,8 +175,8 @@ class TestTechnicalChecker:
         assert "not_null" in rule_names
         assert "unique" in rule_names
 
-    def test_check_missing_column(self) -> None:
-        """Test checking with missing column."""
+    @pytest.mark.parametrize("rule", ["not_null", "unique", "type_check"])
+    def test_check_missing_column(self, rule: str) -> None:
         df = pl.DataFrame(
             {
                 "instrument_id": [1, 2, 3],
@@ -186,16 +186,22 @@ class TestTechnicalChecker:
 
         rules = [
             {
-                "rule": "not_null",
-                "columns": ["instrument_id", "trade_date"],
+                "rule": rule,
+                "columns": (
+                    {"instrument_id": "int", "trade_date": "date"}
+                    if rule == "type_check"
+                    else ["instrument_id", "trade_date"]
+                ),
                 "message": "Required",
             }
         ]
 
         issues = self.checker.check(df, rules)
 
-        # Should only check instrument_id column, skip missing trade_date
-        assert len(issues) == 0  # All instrument_id values are not null
+        assert len(issues) == 1
+        assert issues[0].rule_name == rule
+        assert issues[0].severity is DQSeverity.ERROR
+        assert "trade_date" in issues[0].message
 
     def test_check_empty_dataframe(self) -> None:
         """Test checking with empty dataframe."""

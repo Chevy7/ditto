@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ditto_data.catalog.contracts import DataAssetRef
+from ditto_data.catalog.snapshot_completion import SNAPSHOT_WRITE_QUALITY_LEVELS
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotDraft,
@@ -115,6 +116,7 @@ def commit_snapshot(
     partition_keys: tuple[str, ...] = (),
     complete: bool = True,
     chunk_id: str | None = None,
+    checked_levels: str | None = None,
 ) -> ProviderSnapshot:
     """Append one snapshot and drive its lifecycle to COMPLETE (or stop short)."""
     observed = observed_at or datetime(2026, 7, 1, 9, tzinfo=UTC)
@@ -129,6 +131,8 @@ def commit_snapshot(
     )
     if source_ticker is not None:
         metadata = (*metadata, ("source_ticker", source_ticker))
+    if checked_levels is not None:
+        metadata = (*metadata, (SNAPSHOT_WRITE_QUALITY_LEVELS, checked_levels))
     snapshot = ProviderSnapshot.create(
         ProviderSnapshotDraft(
             dataset_id=dataset,

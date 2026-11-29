@@ -23,13 +23,12 @@ ETF_DAILY_MARKET_CLASSIFIED_DATES = "etf_market_classified_dates"
 ETF_DAILY_MARKET_RAW_ROWS = "etf_market_raw_rows"
 ETF_TRADE_IDENTITY_REQUIRED_DATASETS = frozenset({"etf_daily", "fund_adj"})
 
-# Full-market per-trading-day snapshots with whole-history coverage: every
-# A-share session yields rows for the whole market, so a zero-row
-# trading-day frame can only mean the provider has not published yet (or
-# an outage) — never a legitimate "verified no data" answer (#583).
+# Market requests for the calendar or an applicable trading session require rows.
 # Event endpoints such as limit_list and top_list can be genuinely empty.
 _FULL_MARKET_DAILY_DATASETS = frozenset(
     {
+        "calendar",
+        "margin_trading",
         "stock_daily",
         "etf_daily",
         "index_daily",

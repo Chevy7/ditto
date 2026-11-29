@@ -1,0 +1,22 @@
+dataset: calendar
+description: "交易日历 DQ 规则"
+
+technical:
+  - rule: required_columns
+    columns: [exchange, trade_date, is_open]
+    message: "交易日历必须包含交易所、交易日期和开市标记"
+
+  - rule: not_null
+    columns: [exchange, trade_date, is_open]
+    message: "交易日历的交易所、交易日期和开市标记不能为空"
+
+  - rule: unique
+    columns: [exchange, trade_date]
+    message: "同一交易所的交易日期不得重复"
+
+  - rule: type_check
+    columns:
+      exchange: string
+      trade_date: date
+      is_open: boolean
+    message: "日历字段类型不匹配"

@@ -27,6 +27,7 @@ from ditto_data.errors import (
     SourceRateLimitError,
 )
 from ditto_data.models.ingestion import IngestionLog, IngestionResult, IngestionStatus
+from ditto_data.quality.quality_types import DQIssue, DQLevel, DQResult, DQSeverity
 from ditto_platform.foundation import (
     Environment,
     ObservabilityConfig,
@@ -194,7 +195,10 @@ def mock_ingestion_log_store(mocker):
 def mock_quality_checker(mocker):
     """Create a passing write-time L1/L2 gate for production-like ingestion."""
     checker = mocker.Mock()
-    checker.handle.side_effect = lambda command: (command.df, False)
+    checker.handle.side_effect = lambda command: (
+        command.df,
+        DQResult(command.dataset, passed=True, write_levels=("l1", "l2")),
+    )
     return checker
 
 
@@ -357,9 +361,7 @@ class TestIngestDate:
         )
         assert result.checksum == "abc123"
         assert result.row_count == 1000
-        assert result.quality_evidence is not None
-        assert result.quality_evidence.kind == "persisted_ingestion_l1_l2"
-        assert result.quality_evidence.checksum == "abc123"
+        assert result.quality_evidence is None  # Legacy receipt has no rule evidence.
         # 不应该调用 source
         mock_source.fetch_stock_daily.assert_not_called()
 
@@ -389,6 +391,7 @@ class TestIngestDate:
                         row_count=rows,
                         schema_version="fundamental.balance_sheet.v1",
                         namespace="fundamental",
+                        checked_levels="l1,l2",
                         # 观察事件必须不晚于信号日,否则按 #393 事件语义不可见。
                         observed_at=datetime(
                             2024, 12, int(partition_date[-2:]), 9, tzinfo=UTC
@@ -1248,7 +1251,14 @@ class TestIngestDate:
         mock_quality_checker = mocker.Mock(spec=CheckDataQualityHandler)
         mock_quality_checker.handle.return_value = (
             source_df,
-            True,  # has_errors=True
+            DQResult(
+                "stock_daily",
+                passed=False,
+                issues=[
+                    DQIssue(DQLevel.TECHNICAL, DQSeverity.ERROR, "not_null", "bad key")
+                ],
+                write_levels=("l1",),
+            ),
         )
 
         mock_ingestion_log_store.save_log.return_value = IngestionLog(

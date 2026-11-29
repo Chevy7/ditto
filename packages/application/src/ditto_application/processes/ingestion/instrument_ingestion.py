@@ -322,12 +322,13 @@ def _process_fetched_data_by_instrument(  # noqa: PLR0911 - fail-closed stages
     if prerequisite_failure is not None:
         return prerequisite_failure
 
-    df, quality_failure = run_write_quality_gate(
+    df, quality_levels, quality_failure = run_write_quality_gate(
         df,
         dataset=dataset,
         trade_date=params.start_date,
         quality_checker=ctx.quality_checker,
         result_handler=ctx.result_handler,
+        require_evidence=ctx.evidence_committer is not None,
     )
     if quality_failure is not None:
         return quality_failure
@@ -375,7 +376,7 @@ def _process_fetched_data_by_instrument(  # noqa: PLR0911 - fail-closed stages
         df=df,
         source_ticker=source_ticker,
         end_date=params.end_date,
-        l1_l2_attested=ctx.quality_checker is not None,
+        quality_levels=quality_levels,
         chunk_id=chunk_id,
         provider_payload=provider_payload,
     )
@@ -403,11 +404,11 @@ def _process_fetched_data_by_instrument(  # noqa: PLR0911 - fail-closed stages
                 status="passed",
                 source=ctx.source_name,
                 trade_date=params.start_date,
-                levels=("l1", "l2"),
+                levels=quality_levels,
                 row_count=write_result.rows_written,
                 checksum=write_result.checksum,
             )
-            if ctx.quality_checker is not None
+            if quality_levels
             else None
         ),
         persist_log=ctx.evidence_committer is None,

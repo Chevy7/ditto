@@ -1,16 +1,40 @@
 """Tests for QualityEngine."""
 
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Literal
 
 import polars as pl
 import pytest
+from ditto_data.di.quality import QualityProvider
 from ditto_data.quality import QualityEngine
+from ditto_data.quality.config import DQSettings
 from ditto_data.quality.quality_types import DQResult
 from ditto_data.quality.spec import (
     DatasetRules,
     DQSpec,
 )
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected_passed"),
+    [
+        ({"exchange": ["SSE", "SZSE"]}, True),
+        ({"exchange": ["SSE", "SSE"]}, False),
+        ({"exchange": ["SSE", None]}, False),
+        ({}, False),
+    ],
+)
+def test_default_calendar_rules_enforce_keys(rows, expected_passed) -> None:
+    config_dir = Path(__file__).resolve().parents[5] / "config/default/dq_rules"
+    engine = QualityEngine(config=QualityProvider()._load_dq_spec(config_dir))
+    frame = pl.DataFrame(
+        {"trade_date": [date(2026, 11, 27)] * 2, "is_open": [True] * 2, **rows}
+    )
+
+    result = engine.check(frame, "calendar")
+
+    assert result.passed is expected_passed, result
 
 
 class TestQualityEngine:
@@ -106,9 +130,22 @@ class TestQualityEngine:
 
         result = engine.check(df, "unknown_dataset")
 
-        # Unknown dataset should pass with no issues
-        assert result.passed is True
+        assert result.passed is None
         assert len(result.issues) == 0
+
+    def test_disabled_write_levels_are_unconfigured(self, tmp_path: Path) -> None:
+        engine = QualityEngine(
+            self.config,
+            dq_settings=DQSettings(config_root=tmp_path, l1_enabled=False),
+        )
+        frame = pl.DataFrame({"instrument_id": [1], "value": [10.0]})
+        skipped = engine.check(frame, "test_dataset", levels=["l1"])
+        assert skipped.passed is None
+        assert skipped.write_levels == ()
+
+        checked = engine.check(frame, "test_dataset")
+        assert checked.passed is True
+        assert checked.write_levels == ("l2",)
 
     @pytest.mark.parametrize(
         ("levels", "expected_has_warnings", "expected_has_errors"),
@@ -225,8 +262,7 @@ class TestQualityEngineStatistical:
             calendar=None,
         )
 
-        # Unknown dataset should pass with no issues
-        assert result.passed is True
+        assert result.passed is None
         assert len(result.issues) == 0
 
     def test_check_statistical_detects_anomalies(self, historical_data) -> None:
@@ -285,8 +321,7 @@ class TestQualityEngineEdgeCases:
 
         result = engine.check(df, "test_dataset")
 
-        # Should pass with no issues
-        assert result.passed is True
+        assert result.passed is None
         assert len(result.issues) == 0
 
     def test_check_with_levels_none(self) -> None:

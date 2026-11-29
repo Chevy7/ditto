@@ -14,6 +14,7 @@ from unittest.mock import Mock
 import polars as pl
 import pytest
 from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifier
+from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.contracts import CheckDataQualityCommand
 from ditto_application.processes.ingestion.backfill_manager import BackfillManager
 from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
@@ -52,6 +53,7 @@ from ditto_data.catalog.provider_payload import (
     FilesystemProviderPayloadStore,
     ProviderPayloadArtifact,
 )
+from ditto_data.catalog.snapshot_completion import attests_empty_provider_response
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
 from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
 from ditto_data.catalog.sqlite_store import SQLiteDataCatalog
@@ -60,6 +62,9 @@ from ditto_data.ingestion.partition_state import PartitionLifecycleStatus
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
 from ditto_data.observability.metrics import register_metrics
+from ditto_data.quality.engine import QualityEngine
+from ditto_data.quality.quality_types import DQResult
+from ditto_data.quality.spec import DQSpec
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.deps import MarketWriters
 from ditto_data.services.fundamental_store import FundamentalStore
@@ -130,6 +135,7 @@ def _request() -> EvidenceCommitRequest:
             freshness_at=now,
             source_snapshot_id=snapshot.snapshot_id,
         ),
+        quality_levels=("l1", "l2"),
         # #394:log 内容与 provider snapshot 的 checksum/row_count 逐字节一致。
         success_log=IngestionLog(
             dataset="stock_daily",
@@ -205,7 +211,7 @@ def test_evidence_chain_persists_and_completed_replay_is_idempotent(
         assert stored.observations == (store_now, observed_again)
         unattested = replace(
             replay,
-            quality_attested=False,
+            quality_levels=(),
             provider_snapshot=replace(
                 replay.provider_snapshot, created_at=observed_again.replace(hour=11)
             ),
@@ -370,13 +376,13 @@ def _pipeline(
     quality_checker: QualityCheckerProtocol | None = None,
 ) -> Iterator[_Pipeline]:
     class QualityChecker:
-        def handle(self, cmd: CheckDataQualityCommand) -> tuple[pl.DataFrame, bool]:
+        def handle(self, cmd: CheckDataQualityCommand) -> tuple[pl.DataFrame, DQResult]:
             minimum = cmd.df["close"].min()
             assert minimum is not None
             # close 列最小值是数值字面量（运行时校验窄化 PythonLiteral 联合）.
             assert isinstance(minimum, (int, float))
             assert minimum > 0
-            return cmd.df, False
+            return cmd.df, DQResult(cmd.dataset, passed=True, write_levels=("l1", "l2"))
 
     register_metrics()
     pool = SQLitePool(str(tmp_path / "runtime.sqlite"))
@@ -441,6 +447,37 @@ def _bars() -> pl.DataFrame:
             "close": [10.0, 20.0],
         }
     )
+
+
+@pytest.mark.integration
+def test_no_rules_cannot_complete_write_but_verified_zero_event_can(tmp_path):
+    day = "2026-07-16"
+    gate = CheckDataQualityHandler(QualityEngine(DQSpec()))
+    with _pipeline(tmp_path, "stock_daily", quality_checker=gate) as runtime:
+        df = _bars().head(1)
+        result = process_fetched_data(
+            df, "stock_daily", day, False, ctx=runtime.context
+        )
+        assert result.error == "DQ_NOT_CONFIGURED"
+        assert result.quality_evidence is None
+        assert runtime.ports.snapshot_reader.list_snapshots() == ()
+        assert runtime.ports.lifecycle_reader.list_complete() == ()
+        assert list(tmp_path.rglob("*.parquet")) == []
+        log = runtime.logs.get_log("stock_daily", "tushare", day)
+        assert log is not None
+        assert log.error_code == "DQ_NOT_CONFIGURED"
+
+        result = process_fetched_data(
+            pl.DataFrame(), "top_list", day, False, ctx=runtime.context
+        )
+        assert result.status == "success", result
+        assert result.quality_evidence is not None
+        assert result.quality_evidence.status == "not_applicable_no_new_rows"
+        assert result.quality_evidence.levels == ()
+        (snapshot,) = runtime.ports.snapshot_reader.list_snapshots()
+        (checkpoint,) = runtime.ports.lifecycle_reader.list_complete()
+        assert attests_empty_provider_response(snapshot)
+        assert checkpoint.complete_evidence_id == snapshot.snapshot_id
 
 
 @pytest.mark.integration
@@ -632,6 +669,8 @@ def _coordinator(
     *,
     fundamental_store: FundamentalStore | None = None,
     fundamental_fetcher: FundamentalFetcher | None = None,
+    capital_store: CapitalStore | None = None,
+    capital_fetcher: CapitalFetcher | None = None,
     market_fetcher: MarketFetcher | None = None,
     market_query: MarketService | None = None,
 ):
@@ -651,7 +690,7 @@ def _coordinator(
                 query=market_query or cast(MarketService, None), write=runtime.market
             ),
             fundamental=fundamental_store or cast(FundamentalStore, None),
-            capital=cast(CapitalStore, None),
+            capital=capital_store or cast(CapitalStore, None),
             macro=cast(MacroService, None),
         ),
         fetchers=SourceFetchers(
@@ -659,7 +698,7 @@ def _coordinator(
             market=market_fetcher
             or Mock(spec=MarketFetcher, fetch_stock_daily=source.fetch_stock_daily),
             fundamental=fundamental_fetcher or Mock(spec=FundamentalFetcher),
-            capital=Mock(spec=CapitalFetcher),
+            capital=capital_fetcher or Mock(spec=CapitalFetcher),
             macro=Mock(spec=MacroFetcher),
         ),
         config=IngestionCoordinatorConfig(
@@ -827,7 +866,7 @@ def test_instrument_snapshot_does_not_complete_market_dates(tmp_path: Path) -> N
                 df=frame,
                 source_ticker="600000.SH",
                 end_date="2026-07-17",
-                l1_l2_attested=True,
+                quality_levels=("l1", "l2"),
                 provider_payload=payload,
             )
         )

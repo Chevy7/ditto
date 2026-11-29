@@ -5,7 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import polars as pl
-from ditto_data.catalog.snapshot_completion import canonical_write_identity
+from ditto_data.catalog.snapshot_completion import (
+    SNAPSHOT_WRITE_QUALITY_LEVELS,
+    canonical_write_identity,
+)
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
@@ -16,6 +19,7 @@ from ditto_data.ingestion.ingestion_log_store import (
 )
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.models.ingestion import IngestionLog
+from ditto_data.quality.quality_types import WriteQualityLevel
 from ditto_platform.foundation import ChecksumCompute, logger
 
 from ditto_application.catalog_freshness import (
@@ -36,6 +40,23 @@ class IngestionSkipDecision:
     reason: str | None = None
     checksum: str | None = None
     row_count: int | None = None
+    quality_levels: tuple[WriteQualityLevel, ...] = ()
+
+
+def _persisted_quality_levels(
+    snapshot: ProviderSnapshot | None,
+) -> tuple[WriteQualityLevel, ...]:
+    if snapshot is not None:
+        match dict(snapshot.response_metadata).get(SNAPSHOT_WRITE_QUALITY_LEVELS):
+            case "l1":
+                return ("l1",)
+            case "l2":
+                return ("l2",)
+            case "l1,l2":
+                return ("l1", "l2")
+            case _:
+                pass
+    return ()
 
 
 class MetadataManager:
@@ -205,13 +226,18 @@ class MetadataManager:
             return IngestionSkipDecision(should_skip=False)
 
         verifier = self._verifier()
-        verified = verifier is not None and verifier.verify_exact_date(
-            dataset=dataset,
-            source=source,
-            trade_date=trade_date,
-            checksum=checksum,
-            row_count=row_count,
+        matched = (
+            verifier.matching_snapshot(
+                dataset=dataset,
+                source=source,
+                trade_date=trade_date,
+                checksum=checksum,
+                row_count=row_count,
+            )
+            if verifier is not None
+            else None
         )
+        verified = matched is not None
         if (
             not verified
             and verifier is not None
@@ -258,6 +284,7 @@ class MetadataManager:
             reason=reason,
             checksum=checksum,
             row_count=row_count,
+            quality_levels=_persisted_quality_levels(matched),
         )
 
     def _has_known_gap_receipt(self, log: IngestionLog) -> bool:

@@ -11,6 +11,7 @@ from typing import Protocol
 
 import polars as pl
 from ditto_data.models.ingestion import IngestionResult
+from ditto_data.quality.quality_types import DQResult
 
 from ditto_application.contracts import CheckDataQualityCommand, IngestDateCommand
 
@@ -26,7 +27,7 @@ class IngestDateHandlerProtocol(Protocol):
 class QualityCheckerProtocol(Protocol):
     """数据质量检查 Handler 接口."""
 
-    def handle(self, cmd: CheckDataQualityCommand) -> tuple[pl.DataFrame, bool]:
+    def handle(self, cmd: CheckDataQualityCommand) -> tuple[pl.DataFrame, DQResult]:
         """执行数据质量检查."""
         ...
 
