@@ -477,22 +477,13 @@ class IngestionDataWriter:
         trade_date: str,
         on_duplicate: OnDuplicate = OnDuplicate.ERROR,
     ) -> WriteResult:
-        """
-        根据数据集类型写入对应的 Store。
+        """Write the dataset to its configured store."""
+        return self.prepare_write_data(dataset, df, trade_date, on_duplicate)()
 
-        Args:
-            dataset: 数据集名称
-            df: 要写入的数据
-            trade_date: 交易日期
-            on_duplicate: 重复数据处理策略
-
-        Returns:
-            WriteResult: 写入结果
-
-        Raises:
-            AppProcessError: 不支持的数据集
-
-        """
+    def prepare_write_data(
+        self, dataset: str, df: pl.DataFrame, trade_date: str, on_duplicate: OnDuplicate
+    ) -> Callable[[], WriteResult]:
+        """Resolve the input frame and return the storage operation."""
         try:
             dataset_enum = Dataset(dataset)
         except ValueError as e:
@@ -517,8 +508,7 @@ class IngestionDataWriter:
             source_ticker_col="source_ticker",
             trade_date=trade_date,
         )
-        handler = self._build_write_handler(ctx)
-        return handler()
+        return self._build_write_handler(ctx)
 
     def _calibrate_knowledge_dates(
         self, df: pl.DataFrame, *, dataset: str
@@ -707,6 +697,8 @@ class IngestionDataWriter:
         )
 
     def _handler_capital(self, ctx: _WriteContext) -> Callable[[], WriteResult]:
+        if ctx.dataset_enum is Dataset.MARGIN_TRADING:
+            return self._prepare_margin_write(ctx)
         return lambda: self._write_capital(
             ctx.dataset, ctx.dataset_enum, ctx.df, ctx.year, ctx.on_duplicate
         )
@@ -1707,6 +1699,26 @@ class IngestionDataWriter:
             return enriched_df
         return _settle_fund_portfolio_dual_code(enriched_df, holding_id_map)
 
+    def _prepare_margin_write(self, ctx: _WriteContext) -> Callable[[], WriteResult]:
+        df = ctx.df
+        if df.is_empty():
+            return lambda: _to_write_result(ctx.dataset, ctx.year, df, 0)
+        enriched = self._enrich_fk_dataframe(df, ctx.dataset, ctx.source_ticker_col)
+        unresolved = enriched["instrument_id"].null_count()
+        if unresolved:
+            raise AppProcessError(
+                f"margin_trading: {unresolved} rows have unresolved identities"
+            )
+        self._capital_store.validate_margin_trading_rows(enriched)
+
+        def write() -> WriteResult:
+            count = self._capital_store.save_margin_trading(
+                enriched, on_duplicate=ctx.on_duplicate
+            )
+            return _to_write_result(ctx.dataset, ctx.year, enriched, count)
+
+        return write
+
     def _write_capital(
         self,
         dataset: str,
@@ -1722,7 +1734,6 @@ class IngestionDataWriter:
         capital_dataset = cast(
             Literal[
                 "valuation_metrics",
-                "margin_trading",
                 "pledge_ratio",
                 "moneyflow",
                 "cyq_perf",
@@ -1737,7 +1748,6 @@ class IngestionDataWriter:
         )
         capital_methods = {
             "valuation_metrics": self._capital_store.save_valuation_metrics,
-            "margin_trading": self._capital_store.save_margin_trading,
             "pledge_ratio": self._capital_store.save_pledge_ratio,
         }
         capital_parquet_methods = {
@@ -1765,17 +1775,7 @@ class IngestionDataWriter:
                 if capital_dataset in {"top10_holders", "top10_floatholders"}
                 else OnDuplicate.ERROR,
             )
-        # Margin and valuation writers bind retries to the exact PIT key.
-        if capital_dataset == "margin_trading":
-            if enriched_df.height != df.height:
-                unmapped = df.height - enriched_df.height
-                raise AppProcessError(
-                    f"margin_trading: {unmapped} rows have unresolved identities"
-                )
-            records_written = self._capital_store.save_margin_trading(
-                enriched_df, on_duplicate=on_duplicate
-            )
-            return _to_write_result(dataset, year, enriched_df, records_written)
+        # Valuation writes bind retries to the exact PIT key.
         if (
             capital_dataset == "valuation_metrics"
             and on_duplicate is not OnDuplicate.ERROR

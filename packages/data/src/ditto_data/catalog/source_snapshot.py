@@ -242,7 +242,7 @@ class ProviderSnapshot:
         """Return the identity mandated by the R2 provider snapshot contract."""
         metadata = dict(self.response_metadata)
         scope = margin_market_identity_scope(metadata.get(MARGIN_VERIFIED_MARKET_ROWS))
-        if metadata.get("identity_scope") == "source_ticker":
+        if scope is None and metadata.get("identity_scope") == "source_ticker":
             scope = metadata.get("source_ticker")
         elif scope is None and (
             legacy_days := metadata.get(_LEGACY_MARGIN_MARKET_TRADE_DATES)

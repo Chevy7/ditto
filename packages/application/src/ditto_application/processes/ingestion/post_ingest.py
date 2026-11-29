@@ -393,6 +393,17 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
                 for day in days
                 if day not in gap_days
             )
+    # #661 permits rolling-window revisions for fx/commodity without force.
+    on_duplicate = nightly_on_duplicate(dataset, force=force)
+    prepared_write: Callable[[], WriteResult] | None = None
+    if margin_verified_rows is not None:
+        try:
+            prepared_write = ctx.data_writer.prepare_write_data(
+                dataset, write_frame, processing_date, on_duplicate
+            )
+        except Exception as error:
+            return ctx.result_handler.handle_write_error(dataset, trade_date, error)
+
     provider_payload: ProviderPayloadArtifact | None = None
     if ctx.evidence_committer is not None:
         retained = retain_provider_payload(
@@ -422,10 +433,6 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         if failure is not None:
             return failure
 
-    # #661：窗口修订容忍数据集（fx/commodity）非 force 也走 KEEP_LAST，
-    # 其余保持 VERIFY_IDENTICAL fail-closed。
-    on_duplicate = nightly_on_duplicate(dataset, force=force)
-
     with _ingestion_stage("write", dataset, trade_date, ctx.source_name):
         write_result = write_data_safe(
             DataWriteContext(
@@ -436,6 +443,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
             ),
             result_handler=ctx.result_handler,
             data_writer=ctx.data_writer,
+            prepared_write=prepared_write,
         )
     if isinstance(write_result, IngestionResult):
         return write_result
@@ -962,9 +970,12 @@ def write_data_safe(
     *,
     result_handler: IngestionResultHandler,
     data_writer: IngestionDataWriter,
+    prepared_write: Callable[[], WriteResult] | None = None,
 ) -> WriteResult | IngestionResult:
     """安全写入数据，统一异常处理。"""
     try:
+        if prepared_write is not None:
+            return prepared_write()
         return data_writer.write_data(
             ctx.dataset,
             ctx.df,

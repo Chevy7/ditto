@@ -14,10 +14,8 @@ class MarginTradingWriter(SqliteTableWriter):
     def __init__(self, spec: SqliteTableSpec, client: SQLiteClient) -> None:
         super().__init__(spec, client)
 
-    def write(
-        self, df: pl.DataFrame, on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST
-    ) -> int:
-        """Verify accepted rows at the canonical PIT grain after alias resolution."""
+    def validate_rows(self, df: pl.DataFrame) -> None:
+        """Validate canonical rows before a SQLite write is attempted."""
         keys = self._spec.verification_columns
         if (
             keys
@@ -31,4 +29,10 @@ class MarginTradingWriter(SqliteTableWriter):
         nonfinite = ~pl.col(metrics).is_finite().fill_null(True)
         if metrics and df.select(pl.any_horizontal(nonfinite).any()).item():
             raise ValueError("margin_trading: non-finite values in canonical rows")
+
+    def write(
+        self, df: pl.DataFrame, on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST
+    ) -> int:
+        """Verify accepted rows at the canonical PIT grain after alias resolution."""
+        self.validate_rows(df)
         return super().write(df, on_duplicate=on_duplicate)

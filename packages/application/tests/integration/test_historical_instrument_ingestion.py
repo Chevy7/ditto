@@ -294,7 +294,7 @@ def test_margin_requires_verified_rows_from_both_markets_per_day(
         # A failed chunk can heal one date through the regular daily repair entry.
         result = (
             coordinator.ingest_date(dataset, day, force=True)
-            if chunked and initial == "sh_only"
+            if chunked and initial in {"sh_only", "unmapped_sz"}
             else ingest()
         )
         assert result.status == "success", result
@@ -343,6 +343,9 @@ def _assert_incomplete_margin(
         assert "缺少交易所 ['SZ']" in (log.error_message or "")
     elif initial == "duplicate":
         assert result.error == "DQ_BLOCKED"
+    elif initial == "unmapped_sz":
+        assert result.error == "WRITE_ERROR"
+        assert "unresolved identities" in (result.message or "")
 
 
 def _assert_late_margin_recovery(margin, day, release, deadline, at_deadline):

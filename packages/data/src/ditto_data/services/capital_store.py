@@ -112,6 +112,10 @@ class CapitalStore:
 
     # Write methods (save_*)
 
+    def validate_margin_trading_rows(self, df: pl.DataFrame) -> None:
+        """Apply storage row constraints without starting a write."""
+        self._write_ports.margin_trading.validate_rows(df)
+
     def save_margin_trading(
         self,
         df: pl.DataFrame,
