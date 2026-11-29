@@ -155,6 +155,37 @@ def test_sparse_evidence_verifies_every_asof_snapshot_component() -> None:
     )
 
 
+def test_sparse_delta_quality_must_match_same_date_write() -> None:
+    payload = _sparse_payload()
+    payload["row_count"] = 2
+    payload["quality_evidence"] = {
+        "kind": "write_time_l1_l2",
+        "status": "passed",
+        "source": "tushare",
+        "trade_date": "2026-07-16",
+        "levels": ["l2"],
+        "row_count": 2,
+        "checksum": "unrelated-delta",
+    }
+    verifier = MagicMock()
+    verifier.verify_asof_snapshot.return_value = True
+    verifier.verify_exact_date.return_value = False
+
+    decision = verify_batch_ingestion_evidence(
+        payload, dataset="balance_sheet", trade_date="2026-07-16", verifier=verifier
+    )
+    assert decision.evidence is None
+    assert decision.error == "PIT_COMPONENT_QUALITY_EVIDENCE_INVALID"
+    verifier.verify_exact_date.assert_called_once_with(
+        dataset="balance_sheet",
+        source="tushare",
+        trade_date="2026-07-16",
+        checksum="unrelated-delta",
+        row_count=2,
+        expected_quality_levels=("l2",),
+    )
+
+
 @pytest.mark.unit
 def test_sparse_evidence_rejects_quality_source_snapshot_source_mismatch() -> None:
     verifier = MagicMock()

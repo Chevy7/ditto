@@ -318,17 +318,15 @@ class MarginReadinessQuery:
             if completed is None:
                 continue
             receipt = self._receipt(snapshot, target, max(observations), completed)
-            if receipt is None:
+            if receipt is None or receipt.rows == 0:
                 continue
-            if receipt.rows > 0:
-                # The receipt became available at its first observation and
-                # completion; a later observation of identical bytes is not a delay.
-                latest.append(
-                    (
-                        max(observations),
-                        replace(receipt, observed_at=min(observations).isoformat()),
-                    )
+            # Re-observing identical bytes preserves the original availability.
+            latest.append(
+                (
+                    max(observations),
+                    replace(receipt, observed_at=min(observations).isoformat()),
                 )
+            )
             on_time = [
                 observed for observed in observations if release <= observed <= deadline
             ]

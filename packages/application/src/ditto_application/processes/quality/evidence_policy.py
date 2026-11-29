@@ -98,6 +98,14 @@ def _verify_asof_evidence(
             expected_row_count=row_count,
         )
     )
+    if (
+        durable
+        and quality_evidence is not None
+        and quality_evidence["status"] == "passed"
+    ):
+        durable = _verify_write_evidence(
+            quality_evidence, dataset=dataset, trade_date=trade_date, verifier=verifier
+        )
     if durable:
         return QualityEvidenceDecision(evidence=evidence)
     return QualityEvidenceDecision(error="PIT_COMPONENT_QUALITY_EVIDENCE_INVALID")
@@ -111,25 +119,34 @@ def _verify_exact_evidence(
     verifier: PersistedIngestionEvidenceVerifier,
 ) -> QualityEvidenceDecision:
     quality_evidence = evidence.quality_evidence
-    if quality_evidence is None:
-        return QualityEvidenceDecision(
-            error="INGESTION_COMPONENT_QUALITY_EVIDENCE_INVALID"
-        )
+    if quality_evidence is not None and _verify_write_evidence(
+        quality_evidence, dataset=dataset, trade_date=trade_date, verifier=verifier
+    ):
+        return QualityEvidenceDecision(evidence=evidence)
+    return QualityEvidenceDecision(error="INGESTION_COMPONENT_QUALITY_EVIDENCE_INVALID")
+
+
+def _verify_write_evidence(
+    quality_evidence: Mapping[str, object],
+    *,
+    dataset: str,
+    trade_date: str,
+    verifier: PersistedIngestionEvidenceVerifier,
+) -> bool:
     source = quality_evidence.get("source")
+    checksum = quality_evidence.get("checksum")
+    row_count = quality_evidence.get("row_count")
     levels = tuple(cast(list[str], quality_evidence["levels"]))
-    durable = bool(
+    return bool(
         isinstance(source, str)
-        and evidence.checksum is not None
-        and evidence.row_count is not None
+        and isinstance(checksum, str)
+        and isinstance(row_count, int)
         and verifier.verify_exact_date(
             dataset=dataset,
             source=source,
             trade_date=trade_date,
-            checksum=evidence.checksum,
-            row_count=evidence.row_count,
+            checksum=checksum,
+            row_count=row_count,
             expected_quality_levels=levels,
         )
     )
-    if durable:
-        return QualityEvidenceDecision(evidence=evidence)
-    return QualityEvidenceDecision(error="INGESTION_COMPONENT_QUALITY_EVIDENCE_INVALID")

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import Mock
 
+import polars as pl
 import pytest
 from ditto_application.catalog_freshness import (
     PersistedIngestionEvidenceVerifier,
@@ -22,6 +23,7 @@ from ditto_application.catalog_freshness import (
     source_coverage_evidence,
 )
 from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
+from ditto_application.processes.ingestion.published_refresh import MarginReadinessQuery
 from ditto_data.catalog import DataAssetRef, DataCatalogEntry, DataSchemaFingerprint
 from ditto_data.catalog.snapshot_completion import snapshot_completed
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
@@ -219,6 +221,26 @@ def test_legacy_margin_checkpoint_without_target_rows_cannot_qualify_or_skip(
             ).status
             == "stale"
         )
+        if rows:
+            audit = Mock()
+            audit.return_value.frame = pl.DataFrame(
+                {
+                    "trade_date": [date.fromisoformat(start)],
+                    "source_ticker": ["600247.SH"],
+                }
+            )
+            observed = min(observation.observations)
+            receipt = MarginReadinessQuery(
+                stores.snapshots, stores.lifecycle, audit
+            ).read(
+                day,
+                observed - timedelta(minutes=20),
+                observed + timedelta(minutes=25),
+                cutoff=observed,
+            )
+            audit.assert_called_once_with(observation.snapshot_id)
+            assert receipt["morning_observations"] == []
+            assert receipt["empty_observations"] == []
 
 
 def test_source_coverage_evidence_uses_completed_snapshots_only() -> None:

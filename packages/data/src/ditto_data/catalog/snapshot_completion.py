@@ -70,7 +70,11 @@ def market_response_missing_required_rows(snapshot: ProviderSnapshot) -> bool:
 
 def margin_market_covers_date(snapshot: ProviderSnapshot, trade_date: str) -> bool:
     """A market range needs explicit positive row evidence for the target day."""
-    if snapshot.row_count == 0 or not snapshot.market_wide:
+    if (
+        snapshot.row_count == 0
+        or not snapshot.market_wide
+        or not snapshot.request_start <= trade_date <= snapshot.request_end
+    ):
         return False
     if snapshot.request_start == snapshot.request_end:
         return trade_date == snapshot.request_start
