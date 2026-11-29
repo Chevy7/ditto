@@ -121,7 +121,7 @@ class TestQualityPatrolServiceContract:
             market_wide=True,
         )
 
-        assert result.passed is True
+        assert result.passed is None
         assert result.applicable is False
         mock_market_service.find_bars.assert_not_called()
         mock_statistical_engine.check_statistical.assert_not_called()
