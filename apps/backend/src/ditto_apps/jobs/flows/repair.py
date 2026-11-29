@@ -475,7 +475,11 @@ def daily_repair_flow(
     )
 
     close_publications = (
-        resume_close_sessions(scheduled_day, max_attempts=max_attempts)
+        resume_close_sessions(
+            scheduled_day,
+            max_attempts=max_attempts,
+            required_start=date.fromisoformat(required_start),
+        )
         if source == "tushare"
         and datasets is None
         and required_dates is None

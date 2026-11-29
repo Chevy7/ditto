@@ -1142,7 +1142,9 @@ def _assert_restored_close_queue(monkeypatch, time_machine, root, bad, pending, 
 
     def resume():
         return close_session.resume_close_sessions(
-            (target + timedelta(days=1)).isoformat(), max_attempts=1
+            (target + timedelta(days=1)).isoformat(),
+            max_attempts=1,
+            required_start=min(bad, pending),
         )
 
     def morning():

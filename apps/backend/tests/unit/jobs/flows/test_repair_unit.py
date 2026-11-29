@@ -664,6 +664,62 @@ class TestDailyRepairWindowAndBudget:
         ]
         assert summary["close_blocked_dates"] == [earlier.isoformat()]
 
+    def test_close_recovery_keeps_older_receipts_outside_the_required_window(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
+        from ditto_apps.jobs import close_session
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        _nightly(mocker, tmp_path)
+        older, target = date(2026, 11, 17), date(2026, 11, 24)
+        boundary = date(2026, 11, 18)
+        checked_at = datetime(2026, 11, 25, 2, tzinfo=UTC)
+        archived = ClosePublicationReceipt(
+            trade_date=older,
+            checked_at=checked_at,
+            status="blocked",
+            reason="ETF_PUBLICATION_REVIEW_REQUIRED",
+            scope_issues={"csi_etf_broad": "SCOPE_RECEIPT_MISSING"},
+        )
+        store = close_session.CloseSessionEvidence(tmp_path)
+        store.write(archived)
+        store.write(
+            ClosePublicationReceipt(
+                trade_date=boundary, checked_at=checked_at, status="waiting"
+            )
+        )
+        mocker.patch.object(
+            repair_module, "close_publication_enabled", return_value=True
+        )
+        mocker.patch.object(close_session, "make_app_container")
+        mocker.patch.object(
+            close_session, "close_operations_root", return_value=tmp_path
+        )
+        mocker.patch.object(
+            close_session, "resolve_previous_close", return_value=target
+        )
+        verifications = mocker.patch.object(
+            close_session.CloseReleaseVerifications, "from_container"
+        )
+        verifications.return_value.registered_days.return_value = (date(2026, 11, 16),)
+        publish = mocker.patch.object(
+            close_session,
+            "run_close_session",
+            side_effect=lambda day, **_: (
+                archived
+                if day == older
+                else ClosePublicationReceipt(
+                    trade_date=day, checked_at=checked_at, status="published"
+                )
+            ),
+        )
+
+        result = _prefect_runner(repair_module.daily_repair_flow)()
+
+        assert [call.args[0] for call in publish.call_args_list] == [boundary, target]
+        assert result["summary"]["close_blocked_dates"] == []
+        assert store.read(older) == archived
+
     def test_nightly_scan_stops_at_the_window_and_runs_refresh_first(
         self, mocker: MockerFixture, tmp_path: Path
     ) -> None:

@@ -378,7 +378,9 @@ def test_overnight_fallback_leaves_active_close_to_its_owner(tmp_path, monkeypat
 
     with close_session.nightly_close_guard(day) as acquired:
         assert acquired
-        (outcome,) = close_session.resume_close_sessions("2026-11-20", max_attempts=3)
+        (outcome,) = close_session.resume_close_sessions(
+            "2026-11-20", max_attempts=3, required_start=day
+        )
 
     assert outcome["trade_date"] == day.isoformat()
     assert outcome["reason"] == "CLOSE_ALREADY_RUNNING"

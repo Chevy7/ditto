@@ -286,10 +286,12 @@ class CloseSessionEvidence:
                     path=str(path.relative_to(self.root)),
                 )
 
-    def recheck_publications_before(self, target: date) -> None:
+    def recheck_publications_before(
+        self, target: date, *, start: date = date.min
+    ) -> None:
         """Discover older bad releases before scanning the durable repair queue."""
         for day in sorted(self._evidence_days(self.root.glob("????-??-??.json"))):
-            if day >= target:
+            if not start <= day < target:
                 continue
             try:
                 with self.lock(day, timeout=0):
@@ -302,7 +304,7 @@ class CloseSessionEvidence:
             except Exception as error:
                 self.record_recovery_error(day, error, phase="recheck_publication")
 
-    def open_days(self, through: date) -> tuple[date, ...]:
+    def open_days(self, through: date, *, start: date = date.min) -> tuple[date, ...]:
         """List unresolved or damaged targets through the repair window."""
         days = {
             *self._evidence_days(self.root.glob("????-??-??.json")),
@@ -315,7 +317,7 @@ class CloseSessionEvidence:
         return tuple(
             day
             for day in sorted(days)
-            if day <= through and self._day_needs_followup(day)
+            if start <= day <= through and self._day_needs_followup(day)
         )
 
     def _day_needs_followup(self, day: date) -> bool:
@@ -973,15 +975,15 @@ def _finish_factors(receipt: ClosePublicationReceipt) -> ClosePublicationReceipt
 
 
 def resume_close_sessions(
-    scheduled_day: str, *, max_attempts: int
+    scheduled_day: str, *, max_attempts: int, required_start: date
 ) -> list[dict[str, object]]:
-    """Recheck outstanding original days after the independent repair stages."""
+    """Recheck outstanding original days within the nightly repair window."""
     container = make_app_container()
     try:
         target = resolve_previous_close(container, date.fromisoformat(scheduled_day))
         store = CloseSessionEvidence(close_operations_root(container))
-        store.recheck_publications_before(target)
-        days = _close_recovery_days(container, store, target)
+        store.recheck_publications_before(target, start=required_start)
+        days = _close_recovery_days(container, store, target, start=required_start)
     finally:
         container.close()
     return [
@@ -996,15 +998,19 @@ def resume_close_sessions(
 
 
 def _close_recovery_days(
-    container: Container, store: CloseSessionEvidence, target: date
+    container: Container,
+    store: CloseSessionEvidence,
+    target: date,
+    *,
+    start: date = date.min,
 ) -> list[date]:
     verifications = CloseReleaseVerifications.from_container(container, store.root)
     missing = {
         day
         for day in verifications.registered_days(target)
-        if not (store.root / f"{day.isoformat()}.json").is_file()
+        if start <= day and not (store.root / f"{day.isoformat()}.json").is_file()
     }
-    return sorted({target, *store.open_days(through=target), *missing})
+    return sorted({target, *store.open_days(through=target, start=start), *missing})
 
 
 def _run_nightly_repair(day: date, max_attempts: int) -> ClosePublicationReceipt:
