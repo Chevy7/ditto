@@ -115,8 +115,9 @@ def _times(
     frame: pl.DataFrame,
     candidates: tuple[str, ...],
     *,
+    name: str,
     fallback: datetime | None,
-) -> list[datetime]:
+) -> pl.Expr | pl.Series:
     column = _column(frame, candidates, field="PIT time", required=False)
     if column is None:
         if fallback is None:
@@ -124,8 +125,20 @@ def _times(
                 "TECHNICAL_SOURCE_TIME_INVALID",
                 "event_time_missing",
             )
-        return [fallback] * len(frame)
-    return [_parse_datetime(item, fallback=fallback) for item in frame[column]]
+        return pl.Series(name, []) if frame.is_empty() else pl.lit(fallback).alias(name)
+    values = frame[column]
+    if values.dtype in (pl.String(), pl.Date()) and not values.is_empty():
+        # A market shard repeats the same business date for thousands of rows.
+        parsed = {
+            item: _parse_datetime(item, fallback=fallback)
+            for item in values.unique(maintain_order=True)
+        }
+        return values.replace_strict(
+            parsed, return_dtype=pl.Datetime("us", "UTC")
+        ).rename(name)
+    return pl.Series(
+        name, [_parse_datetime(item, fallback=fallback) for item in values]
+    )
 
 
 def _validate_bound_column(
@@ -159,29 +172,23 @@ def _normalize(snapshot: ProviderSnapshot, frame: pl.DataFrame) -> pl.DataFrame:
         expected=snapshot.schema_version,
     )
     return frame.with_columns(
-        pl.Series(
-            "event_time",
-            _times(
-                frame,
-                ("event_time", "trade_date", "date", "occurred_at"),
-                fallback=None,
-            ),
+        _times(
+            frame,
+            ("event_time", "trade_date", "date", "occurred_at"),
+            name="event_time",
+            fallback=None,
         ),
-        pl.Series(
-            "published_at",
-            _times(
-                frame,
-                ("published_at", "publication_at", "ann_date"),
-                fallback=snapshot.created_at,
-            ),
+        _times(
+            frame,
+            ("published_at", "publication_at", "ann_date"),
+            name="published_at",
+            fallback=snapshot.created_at,
         ),
-        pl.Series(
-            "available_at",
-            _times(
-                frame,
-                ("available_at", "knowledge_at", "knowledge_date"),
-                fallback=snapshot.created_at,
-            ),
+        _times(
+            frame,
+            ("available_at", "knowledge_at", "knowledge_date"),
+            name="available_at",
+            fallback=snapshot.created_at,
         ),
         pl.lit(snapshot.snapshot_id).alias("source_snapshot_id"),
         pl.lit(snapshot.schema_version).alias("dataset_version"),
@@ -255,17 +262,24 @@ def _reject_rows_outside_request_bounds(
     Such a row was never covered by that observation; exposing it would
     bypass the per-day revision and absence checks keyed on the bounds.
     """
+    if frame.is_empty():
+        return
     start = snapshot.request_start.replace("-", "")
     end = snapshot.request_end.replace("-", "")
-    for value in frame["event_time"]:
-        day = cast(datetime, value).astimezone(_SHANGHAI).strftime("%Y%m%d")
-        if not start <= day <= end:
-            raise _source_error(
-                "TECHNICAL_SOURCE_LINEAGE_MISMATCH",
-                "payload_row_outside_request_bounds",
-                snapshot_id=snapshot.snapshot_id,
-                day=day,
-            )
+    days = (
+        frame["event_time"]
+        .unique(maintain_order=True)
+        .dt.convert_time_zone(_SHANGHAI.key)
+        .dt.strftime("%Y%m%d")
+    )
+    outside = days.filter(~days.is_between(start, end))
+    if not outside.is_empty():
+        raise _source_error(
+            "TECHNICAL_SOURCE_LINEAGE_MISMATCH",
+            "payload_row_outside_request_bounds",
+            snapshot_id=snapshot.snapshot_id,
+            day=outside[0],
+        )
 
 
 def _overlapping_revisions(
@@ -422,23 +436,21 @@ def _instrument_rows(
             .dt.date()
             .is_between(window[0], window[1])
         )
-    frame_for_tickers = selected
-    expected = (
-        pl.Series(
-            "expected_ticker",
-            [
-                instrument_code(cast(datetime, value).astimezone(_SHANGHAI).date())
-                for value in frame_for_tickers["event_time"]
-            ],
-            dtype=pl.String,
-        )
-        if callable(instrument_code)
-        else instrument_code
-    )
+    expected: str | pl.Series
+    if callable(instrument_code):
+        expected = pl.Series("expected_ticker", [], dtype=pl.String)
+        if not selected.is_empty():
+            days = selected["event_time"].dt.convert_time_zone(_SHANGHAI.key).dt.date()
+            expected = days.replace_strict(
+                {day: instrument_code(day) for day in days.unique(maintain_order=True)},
+                return_dtype=pl.String,
+            )
+    else:
+        expected = instrument_code
     ticker_filters = [
         pl.col(column).cast(pl.String) == expected
         for column in ("source_ticker", "instrument_code", "ts_code", "ticker")
-        if column in frame_for_tickers.columns
+        if column in selected.columns
     ]
     id_filter = (
         pl.col("instrument_id").cast(pl.Int64, strict=False) == int(instrument_id)

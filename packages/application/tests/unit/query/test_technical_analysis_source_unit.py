@@ -57,8 +57,10 @@ class _SnapshotReader:
 
 
 @pytest.mark.pit
+@pytest.mark.parametrize("serialized_times", [False, True], ids=["timestamp", "string"])
 def test_etf_paper_market_excludes_future_publication_and_wrong_instrument(
     tmp_path: Path,
+    serialized_times: bool,
 ) -> None:
     cutoff = datetime(2026, 9, 2, 8, tzinfo=UTC)
     visible = datetime(2026, 9, 2, 7, tzinfo=UTC)
@@ -68,7 +70,7 @@ def test_etf_paper_market_excludes_future_publication_and_wrong_instrument(
             "source_ticker": ["510300.SH", "510300.SH", "159919.SZ"],
             "event_time": [visible] * 3,
             "published_at": [visible, cutoff + timedelta(seconds=1), visible],
-            "available_at": [visible] * 3,
+            "available_at": [None, visible, visible],
             "open": [10.0, 999_999.0, 20.0],
             "high": [10.2, 1_000_000.0, 20.2],
             "low": [9.9, 999_998.0, 19.9],
@@ -80,6 +82,10 @@ def test_etf_paper_market_excludes_future_publication_and_wrong_instrument(
             "down_limit": [9.0, 999_998.0, 18.0],
         }
     )
+    if serialized_times:
+        frame = frame.with_columns(
+            pl.col("event_time", "published_at", "available_at").dt.to_string()
+        )
     store = FilesystemProviderPayloadStore(tmp_path)
     snapshot = _snapshot(frame, store, created_at=visible, dataset_id="etf_daily")
     context = PITQueryContext(
