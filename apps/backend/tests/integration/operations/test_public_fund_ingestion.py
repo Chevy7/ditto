@@ -10,6 +10,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from ditto_application.processes.ingestion.data_writer import IngestionDataWriter
 from ditto_apps.jobs.eod_evidence import dataset_states_from_ingestion
 from ditto_apps.jobs.tasks.dq_batch import run_dq_batch_check
 from ditto_apps.registry.container import make_app_container
@@ -390,6 +391,118 @@ def test_market_fund_disclosures_register_holders_and_expose_market_evidence(
             assert {row["source_ticker"] for row in observations} == {None}
             assert {row["rows"] for row in observations} == {0, 2}
     assert any(call["params"].get("offset", 0) for call in calls)
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_offset_repair_preserves_holder_evidence_without_market_completion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, respx_mock
+) -> None:
+    root = _configure_state(tmp_path, monkeypatch)
+    codes = {"000001.OF": "O", "510300.SH": "E"}
+    reject_offset = True
+    market_prefix = 1
+
+    def response(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        params = body["params"]
+        fields = body["fields"].split(",")
+        offset = params.get("offset", 0)
+        if body["api_name"] == "fund_basic":
+            rows = [
+                {"ts_code": code, "name": code, "market": market, "status": "L"}
+                for code, market in codes.items()
+                if params["market"] == market and params["status"] == "L"
+            ]
+        else:
+            assert body["api_name"] == "fund_portfolio"
+            assert params["ann_date"] == "20261026"
+            group = params.get("ts_code")
+            if group is None and offset and reject_offset:
+                return httpx.Response(
+                    200, json={"code": 50101, "msg": "参数校验失败 offset"}
+                )
+            rows = [
+                {
+                    "ts_code": code,
+                    "ann_date": "20261026",
+                    "end_date": "20260930",
+                    "symbol": "600519.SH",
+                    "mkv": 1000.0,
+                    "amount": 10.0,
+                }
+                for code in (group.split(",") if group else list(codes)[:market_prefix])
+            ]
+        return httpx.Response(
+            200,
+            json={
+                "code": 0,
+                "data": {
+                    "fields": fields,
+                    "items": []
+                    if offset
+                    else [[row.get(field) for field in fields] for row in rows],
+                },
+            },
+        )
+
+    respx_mock.post("http://api.tushare.pro").mock(side_effect=response)
+    with create_ingestion_bundle("tushare") as bundle:
+        result = bundle.coordinator.ingest_date("fund_portfolio", "2026-10-26")
+        assert (result.status, result.row_count) == ("success", 2), result
+        assert (
+            bundle.lifecycle_reader.get_latest_checkpoint(
+                "partition:tushare:fund_portfolio:2026-10-26:2026-10-26"
+            )
+            is None
+        )
+        market_prefix = 2
+        replay = bundle.coordinator.ingest_date(
+            "fund_portfolio", "2026-10-26", force=True
+        )
+        assert replay.status == "success", replay
+    with closing(sqlite3.connect(root / "metadata" / "metadata.sqlite")) as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM ingestion_log WHERE dataset = 'fund_portfolio'"
+        ).fetchone() == (0,)
+    with create_query_context() as query:
+        assert query.fundamental.list_fund_portfolio_observations("999999.OF") == []
+        for code in codes:
+            (observation,) = query.fundamental.list_fund_portfolio_observations(code)
+            assert observation["scope"] == "holder_roster"
+            assert str(observation["roster_scope"]).startswith("2-")
+            assert (
+                query.fundamental.get_fund_portfolio(
+                    code,
+                    "2026-01-01",
+                    "2026-11-05",
+                    "2026-10-26",
+                    allow_experimental_data=True,
+                ).height
+                == 1
+            )
+
+    reject_offset = False
+    with create_ingestion_bundle("tushare") as bundle:
+        market = bundle.coordinator.ingest_date(
+            "fund_portfolio", "2026-10-26", force=True
+        )
+        assert market.status == "success", market
+    reject_offset = True
+
+    def fail_write(*_, **__):
+        raise OSError("injected holder repair write failure")
+
+    monkeypatch.setattr(IngestionDataWriter, "write_data", fail_write)
+    with create_ingestion_bundle("tushare") as bundle:
+        failed = bundle.coordinator.ingest_date(
+            "fund_portfolio", "2026-10-26", force=True
+        )
+        assert failed.status == "failed", failed
+    with closing(sqlite3.connect(root / "metadata" / "metadata.sqlite")) as db:
+        assert db.execute(
+            "SELECT status FROM ingestion_log WHERE dataset = 'fund_portfolio'"
+        ).fetchall() == [("SUCCESS",)]
 
 
 def _mark_fund_day_for_recheck(bundle, suffix: str) -> None:

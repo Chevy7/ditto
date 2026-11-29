@@ -156,7 +156,7 @@ class TestFundPortfolioModes:
         result = fetch_fund_portfolio(fundamental, _compact, trade_date="2026-07-21")
         assert result.height == 2
         fundamental.fetch_fund_portfolio.assert_called_once_with(
-            ts_code=None, ann_date="20260721"
+            ts_code=None, ann_date="20260721", known_holders=None
         )
 
     def test_trade_date_queries_one_fund(self) -> None:
@@ -172,7 +172,7 @@ class TestFundPortfolioModes:
         )
         assert result["source_ticker"].to_list() == ["000001.OF"]
         fundamental.fetch_fund_portfolio.assert_called_once_with(
-            ts_code="000001.OF", ann_date="20260721"
+            ts_code="000001.OF", ann_date="20260721", known_holders=None
         )
 
     def test_instrument_mode_uses_report_range_and_filters_late_disclosure(

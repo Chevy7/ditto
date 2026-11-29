@@ -611,6 +611,7 @@ def fetch_fund_portfolio(
     source_ticker: str | None = None,
     start_date: str | None = None,
     end_date: str | None = None,
+    known_holders: tuple[str, ...] | None = None,
 ) -> pl.DataFrame:
     """Fetch fund quarterly holdings（#522 公告日驱动）."""
     return _fetch_fund_portfolio(
@@ -620,4 +621,5 @@ def fetch_fund_portfolio(
         source_ticker=source_ticker,
         start_date=start_date,
         end_date=end_date,
+        known_holders=known_holders,
     )

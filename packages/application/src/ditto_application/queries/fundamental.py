@@ -6,8 +6,10 @@ from datetime import date
 from typing import Protocol
 
 import polars as pl
+from ditto_data.catalog.dataset_spec import FUND_PORTFOLIO_ROSTER_SCOPE
 from ditto_data.catalog.snapshot_completion import completed_snapshots
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
+from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 
 from ditto_application.exceptions import AppQueryError
@@ -116,10 +118,12 @@ class FundamentalQueryFacade:
         fundamental_store: FundamentalDataPort,
         snapshots: ProviderSnapshotReader | None = None,
         lifecycle: PartitionLifecycleReader | None = None,
+        snapshot_reads: SnapshotReadService | None = None,
     ) -> None:
         self._service = fundamental_store
         self._snapshots = snapshots
         self._lifecycle = lifecycle
+        self._snapshot_reads = snapshot_reads
 
     def list_fund_portfolio_observations(
         self, source_ticker: str
@@ -143,13 +147,30 @@ class FundamentalQueryFacade:
                 "rows": snapshot.row_count,
                 "payload_retained": snapshot.payload_retained,
                 "checksum": snapshot.checksum,
-                "scope": "fund"
-                if dict(snapshot.response_metadata).get("source_ticker")
-                else "market",
+                "scope": "market"
+                if snapshot.market_wide
+                else ("fund" if snapshot.source_ticker_scope else "holder_roster"),
                 "source_ticker": dict(snapshot.response_metadata).get("source_ticker"),
+                "roster_scope": dict(snapshot.response_metadata).get(
+                    FUND_PORTFOLIO_ROSTER_SCOPE
+                ),
             }
             for snapshot in completed_snapshots(snapshots, self._lifecycle)
+            if FUND_PORTFOLIO_ROSTER_SCOPE not in dict(snapshot.response_metadata)
+            or self._roster_contains_holding(snapshot, source_ticker)
         ]
+
+    def _roster_contains_holding(
+        self, snapshot: ProviderSnapshot, source_ticker: str
+    ) -> bool:
+        """Require a verified holding before listing a roster receipt for a fund."""
+        if self._snapshot_reads is None:
+            return False
+        try:
+            frame = self._snapshot_reads.read(snapshot.snapshot_id).frame
+        except (OSError, ValueError):
+            return False
+        return bool((frame["source_ticker"] == source_ticker).any())
 
     def get_balance_sheet(
         self,

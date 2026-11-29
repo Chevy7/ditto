@@ -509,7 +509,9 @@ class TestIndexWeightUniverse:
         )
         assert factory is not None
         factory(context)()
-        fundamental.fetch_fund_portfolio.assert_called_once_with("2026-09-30")
+        fundamental.fetch_fund_portfolio.assert_called_once_with(
+            "2026-09-30", known_holders=None
+        )
 
 
 class TestNightlyOnDuplicatePolicy:

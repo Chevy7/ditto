@@ -14,6 +14,7 @@ import httpx
 import polars as pl
 from ditto_platform.foundation import logger
 from tenacity import (
+    RetryError,
     retry,
     retry_if_exception,
     stop_after_attempt,
@@ -46,6 +47,20 @@ _PAGINATION_RETRY_PAGE_SHIFT = 1000
 # 去重合并模式下连续「整页零新行」的回显上限：达到即判定服务端忽略
 # offset（整页回显无法收敛），fail-closed（#672）。
 _PAGINATION_ZERO_NEW_ECHO_LIMIT = 2
+_TUSHARE_INVALID_REQUEST = 50101
+
+
+class TusharePortfolioOffsetLimit(SourceFetchError):
+    """The gateway refused the next offset after a valid market prefix."""
+
+    def __init__(self, offset: int, pages: list[pl.DataFrame]) -> None:
+        super().__init__(
+            f"fund_portfolio market pagination rejected offset {offset}",
+            source="tushare",
+            details={"offset": offset},
+        )
+        self.offset = offset
+        self.prefix = pl.concat(pages, how="vertical_relaxed")
 
 
 def _page_fingerprint(
@@ -458,6 +473,37 @@ class TushareClient:
                 )
                 page_size = shifted
 
+    def _query_pagination_page(
+        self,
+        api_name: str,
+        fields: str,
+        pages: list[pl.DataFrame],
+        *,
+        limit: int,
+        offset: int,
+        **params: str | int,
+    ) -> dict[str, object]:
+        """Keep the valid prefix if the market portfolio offset has hit the cap."""
+        try:
+            return self._query(api_name, fields, limit=limit, offset=offset, **params)
+        except (SourceFetchError, RetryError) as error:
+            cause = (
+                error.last_attempt.exception()
+                if isinstance(error, RetryError)
+                else error
+            )
+            if (
+                api_name == "fund_portfolio"
+                and "ann_date" in params
+                and "ts_code" not in params
+                and pages
+                and isinstance(cause, SourceFetchError)
+                and cause.details.get("code") == _TUSHARE_INVALID_REQUEST
+                and "offset" in str(cause).casefold()
+            ):
+                raise TusharePortfolioOffsetLimit(offset, pages) from error
+            raise
+
     def _query_with_offset_pagination(
         self,
         api_name: str,
@@ -484,8 +530,8 @@ class TushareClient:
         raw_rows_fetched = 0
         dedup_merge_events = 0
         while True:
-            data = self._query(
-                api_name, fields, limit=active_page_size, offset=offset, **params
+            data = self._query_pagination_page(
+                api_name, fields, pages, limit=active_page_size, offset=offset, **params
             )
             raw_page = response_to_dataframe(data)
             raw_rows_fetched += raw_page.height
@@ -545,8 +591,8 @@ class TushareClient:
                 geometry = self._short_page_next_geometry(
                     api_name,
                     fields,
-                    page=raw_page,
-                    offset=offset,
+                    pages=pages,
+                    received=range(offset, offset + raw_page.height),
                     active_page_size=active_page_size,
                     seen_rows=seen_rows,
                     first_row_hash=first_row_hash,
@@ -641,8 +687,8 @@ class TushareClient:
         api_name: str,
         fields: str,
         *,
-        page: pl.DataFrame,
-        offset: int,
+        pages: list[pl.DataFrame],
+        received: range,
         active_page_size: int,
         seen_rows: set[int],
         first_row_hash: int | None,
@@ -663,7 +709,8 @@ class TushareClient:
             more = self._probe_unseen_row_beyond(
                 api_name,
                 fields,
-                offset=offset + len(page),
+                pages=pages,
+                offset=received.stop,
                 seen_rows=seen_rows,
                 first_row_hash=first_row_hash,
                 **params,
@@ -676,16 +723,16 @@ class TushareClient:
                 "ambiguous tail probe; continuing with guarded full page",
                 event="tushare_pagination_probe_continuation",
                 api_name=api_name,
-                offset=offset + len(page),
+                offset=received.stop,
             )
-            return active_page_size, offset + len(page)
+            return active_page_size, received.stop
         if not more:
             return None
-        if len(page) < _PAGINATION_MIN_PAGE_SIZE:
+        if len(received) < _PAGINATION_MIN_PAGE_SIZE:
             raise SourceFetchError(
                 message=(
                     f"Tushare {api_name} pagination truncated below "
-                    f"floor: page={len(page)} at offset={offset} "
+                    f"floor: page={len(received)} at offset={received.start} "
                     f"but more rows exist (server cap < "
                     f"{_PAGINATION_MIN_PAGE_SIZE})"
                 ),
@@ -696,16 +743,17 @@ class TushareClient:
             event="tushare_pagination_truncation_detected",
             api_name=api_name,
             requested_page_size=active_page_size,
-            server_cap=len(page),
-            offset=offset,
+            server_cap=len(received),
+            offset=received.start,
         )
-        return len(page), offset + len(page)
+        return len(received), received.stop
 
     def _probe_unseen_row_beyond(
         self,
         api_name: str,
         fields: str,
         *,
+        pages: list[pl.DataFrame],
         offset: int,
         seen_rows: set[int],
         first_row_hash: int | None,
@@ -729,7 +777,9 @@ class TushareClient:
         的既有 tenacity 重试传播——一次瞬态失败重试后完整取回，持续
         失败最终以 RetryError 失败，不发布 COMPLETE。
         """
-        data = self._query(api_name, fields, limit=1, offset=offset, **params)
+        data = self._query_pagination_page(
+            api_name, fields, pages, limit=1, offset=offset, **params
+        )
         probe = response_to_dataframe(data)
         if probe.height == 0:
             return False

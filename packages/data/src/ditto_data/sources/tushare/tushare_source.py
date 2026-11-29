@@ -1022,6 +1022,8 @@ class TushareSource:
         source_ticker: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
+        *,
+        known_holders: tuple[str, ...] | None = None,
     ) -> pl.DataFrame:
         """获取基金季度持仓（#522）. 委托给 fundamental_source."""
         return fetch_fund_portfolio(
@@ -1030,6 +1032,7 @@ class TushareSource:
             source_ticker=source_ticker,
             start_date=start_date,
             end_date=end_date,
+            known_holders=known_holders,
         )
 
     def fetch_top10_holders(

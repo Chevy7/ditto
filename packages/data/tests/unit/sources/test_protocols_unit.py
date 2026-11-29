@@ -247,6 +247,8 @@ class _StubFundamentalFetcher:
         source_ticker: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
+        *,
+        known_holders: tuple[str, ...] | None = None,
     ) -> pl.DataFrame:
         raise AssertionError("stub member not exercised by these tests")
 

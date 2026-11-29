@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from time import perf_counter
@@ -19,7 +19,10 @@ from ditto_data.catalog import (
     DataCatalogReader,
     DataCatalogWriter,
 )
-from ditto_data.catalog.dataset_spec import expects_rows_for_market_request
+from ditto_data.catalog.dataset_spec import (
+    FUND_PORTFOLIO_ROSTER_SCOPE,
+    expects_rows_for_market_request,
+)
 from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     ProviderPayloadReader,
@@ -247,6 +250,22 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
     # new independent observation.
     if not trade_date:
         trade_date = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    roster_scope: str | None = None
+    if dataset == "fund_portfolio" and FUND_PORTFOLIO_ROSTER_SCOPE in df.columns:
+        ctx = replace(ctx, result_handler=IngestionResultHandler(None, ctx.source_name))
+        scopes = df[FUND_PORTFOLIO_ROSTER_SCOPE].unique().to_list()
+        if (
+            len(scopes) != 1
+            or not isinstance(scopes[0], str)
+            or not scopes[0]
+            or ctx.evidence_committer is None
+            or chunk_id is not None
+        ):
+            return ctx.result_handler.handle_write_error(
+                dataset, trade_date, AppProcessError("公募持仓名册范围原件不可核验")
+            )
+        roster_scope = scopes[0]
+        df = df.drop(FUND_PORTFOLIO_ROSTER_SCOPE)
     request_start = request_window.start if request_window is not None else None
     request_end = request_window.end if request_window is not None else None
     processing_date = (
@@ -427,10 +446,11 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
             trade_date=trade_date,
             request_window=RequestWindow(request_start, request_end),
             chunk_id=chunk_id,
+            source_ticker=roster_scope,
             identity_scope=(
-                equivalent_quality_identity_scope(None)
+                equivalent_quality_identity_scope(roster_scope)
                 if quality_equivalent
-                else margin_market_identity_scope(margin_verified_rows)
+                else roster_scope or margin_market_identity_scope(margin_verified_rows)
             ),
         )
         if isinstance(intent, IngestionResult):
@@ -485,6 +505,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         source_name=ctx.source_name,
         write_result=write_result,
         df=df,
+        fund_portfolio_roster_scope=roster_scope,
         start_date=request_start,
         end_date=request_end,
         quality_levels=quality_levels,
@@ -569,12 +590,13 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
                 trade_date,
             )
 
-    run_post_ingest_hooks(
-        dataset,
-        processing_date,
-        cursor_store=ctx.cursor_store,
-        source_name=ctx.source_name,
-    )
+    if roster_scope is None:
+        run_post_ingest_hooks(
+            dataset,
+            processing_date,
+            cursor_store=ctx.cursor_store,
+            source_name=ctx.source_name,
+        )
 
     result = ctx.result_handler.handle_success(
         dataset,

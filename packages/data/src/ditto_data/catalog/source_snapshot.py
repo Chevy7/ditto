@@ -10,6 +10,7 @@ from typing import Protocol, runtime_checkable
 import orjson
 
 from ditto_data.catalog.contracts import DataAssetRef
+from ditto_data.catalog.dataset_spec import FUND_PORTFOLIO_ROSTER_SCOPE
 
 __all__ = [
     "MARGIN_VERIFIED_MARKET_ROWS",
@@ -122,9 +123,11 @@ class ProviderSnapshot:
     @property
     def market_wide(self) -> bool:
         """Only an unrestricted source request can attest market coverage."""
+        metadata = dict(self.response_metadata)
         return not (
             self.source_ticker_scope
-            or dict(self.response_metadata).get("exchange")
+            or metadata.get("exchange")
+            or metadata.get(FUND_PORTFOLIO_ROSTER_SCOPE)
             or any(
                 key.startswith("exchange=")
                 for key in self.canonical_asset.partition_keys
@@ -241,7 +244,9 @@ class ProviderSnapshot:
     def expected_snapshot_id(self) -> str:
         """Return the identity mandated by the R2 provider snapshot contract."""
         metadata = dict(self.response_metadata)
-        scope = margin_market_identity_scope(metadata.get(MARGIN_VERIFIED_MARKET_ROWS))
+        scope = metadata.get(
+            FUND_PORTFOLIO_ROSTER_SCOPE
+        ) or margin_market_identity_scope(metadata.get(MARGIN_VERIFIED_MARKET_ROWS))
         if scope is None and metadata.get("identity_scope") == "source_ticker":
             scope = metadata.get("source_ticker")
         elif scope is None and (

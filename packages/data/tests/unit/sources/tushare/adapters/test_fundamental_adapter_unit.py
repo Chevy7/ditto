@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import date
 from typing import Any
 from unittest.mock import MagicMock
@@ -9,8 +10,11 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 import pytest_mock
+from ditto_data.config import DataSourceSettings
+from ditto_data.sources.base import SourceFetchError
 from ditto_data.sources.tushare.adapters import fundamental as fundamental_adapter
 from ditto_data.sources.tushare.adapters.fundamental import FundamentalTushareAdapter
+from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.processors.column_mapping import ColumnMapping
 
 _NOOP_MAPPING = ColumnMapping(
@@ -69,6 +73,68 @@ def test_fund_portfolio_rejects_unbounded_or_multiple_codes(code: str | None) ->
     with pytest.raises(ValueError, match="fund_portfolio requires"):
         adapter.fetch_fund_portfolio(ts_code=code)
     client.query.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("mismatch", [None, "missing", "rounded"])
+def test_fund_portfolio_offset_rejection_checks_disjoint_holder_pages(
+    mocker: pytest_mock.MockFixture, mismatch: str | None
+) -> None:
+    old, listed, tail = "000001.OF", "000002.OF", "000003.OF"
+
+    def query(api_name: str, fields: str, **params: Any) -> dict[str, object]:
+        assert api_name == "fund_portfolio"
+        assert params["ann_date"] == "20260721"
+        offset = params["offset"]
+        holders = params.get("ts_code")
+        if holders:
+            codes = [
+                code
+                for code in holders.split(",")
+                if not (mismatch == "missing" and code == old)
+            ]
+        elif offset:
+            raise SourceFetchError(
+                "offset rejected", "tushare", details={"code": 50101}
+            )
+        else:
+            codes = [old, listed]
+        items = [
+            [
+                code,
+                "20260721",
+                "20260630",
+                "600519.SH",
+                10.9 if code == old and not (holders and mismatch == "rounded") else 10,
+                10.0,
+                None,
+                0.1,
+            ]
+            for code in codes[offset : offset + params["limit"]]
+        ]
+        return {"fields": fields.split(","), "items": items}
+
+    with closing(TushareClient(DataSourceSettings(tushare_token="fixture"))) as client:
+        mocker.patch.object(client, "_query", side_effect=query)
+        mocker.patch(
+            "ditto_data.sources.tushare.client.resolve_page_size", return_value=3
+        )
+        mocker.patch.object(fundamental_adapter, "_PORTFOLIO_HOLDERS_PER_REQUEST", 2)
+        adapter = FundamentalTushareAdapter(_client=client)
+        mocker.patch.object(
+            adapter,
+            "fetch_fund_holders",
+            return_value=pl.DataFrame({"source_ticker": [listed, tail]}),
+        )
+        if mismatch is not None:
+            with pytest.raises(SourceFetchError) as error:
+                adapter.fetch_fund_portfolio(ann_date="20260721", known_holders=(old,))
+            assert "lost the market prefix" in str(error.value.__cause__)
+        else:
+            result = adapter.fetch_fund_portfolio(
+                ann_date="20260721", known_holders=(old,)
+            )
+            assert result["source_ticker"].to_list() == [old, listed, tail]
 
 
 @pytest.mark.unit

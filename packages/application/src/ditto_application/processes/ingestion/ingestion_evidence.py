@@ -17,6 +17,7 @@ from ditto_data.catalog import (
 from ditto_data.catalog.dataset_spec import (
     ETF_DAILY_MARKET_CLASSIFIED_DATES,
     ETF_DAILY_MARKET_RAW_ROWS,
+    FUND_PORTFOLIO_ROSTER_SCOPE,
     HK_HOLD_ROWS_BEFORE_COLLAPSE,
 )
 from ditto_data.catalog.provider_payload import (
@@ -62,6 +63,7 @@ class CatalogWriteContext:
     write_result: WriteResult
     df: pl.DataFrame
     source_ticker: str | None = None
+    fund_portfolio_roster_scope: str | None = None
     start_date: str | None = None
     end_date: str | None = None
     quality_levels: tuple[WriteQualityLevel, ...] = ()
@@ -227,7 +229,7 @@ def build_evidence_commit_request(
                 ctx.source_name,
                 request_start,
                 request_end,
-                ctx.source_ticker,
+                ctx.source_ticker or ctx.fund_portfolio_roster_scope,
             ),
             response_metadata=tuple(
                 sorted(
@@ -242,6 +244,16 @@ def build_evidence_commit_request(
                         ),
                         *_etf_market_classification(ctx),
                         *_hk_hold_convergence(ctx),
+                        *(
+                            (
+                                (
+                                    FUND_PORTFOLIO_ROSTER_SCOPE,
+                                    ctx.fund_portfolio_roster_scope,
+                                ),
+                            )
+                            if ctx.fund_portfolio_roster_scope is not None
+                            else ()
+                        ),
                         *(
                             ((SNAPSHOT_WRITE_QUALITY_BASIS, EQUIVALENT_QUALITY_BASIS),)
                             if ctx.quality_equivalent
@@ -319,7 +331,7 @@ def build_evidence_commit_request(
             dataset=ctx.dataset,
             start=request_start,
             end=request_end,
-            source_ticker=ctx.source_ticker,
+            source_ticker=ctx.source_ticker or ctx.fund_portfolio_roster_scope,
             chunk_id=ctx.chunk_id,
         ),
         dataset_id=ctx.dataset,

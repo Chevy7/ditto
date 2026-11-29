@@ -495,9 +495,9 @@ class TestExtendedHelperFunctions:
         """Test get_parallel_datasets for T0 tier."""
         levels = get_parallel_datasets(TaskTier.T0_META)
 
-        # T0 should have 1 level with all datasets (no dependencies)
-        assert len(levels) == 1
-        assert len(levels[0]) >= 3  # calendar, stock_basic, etf_basic
+        assert len(levels) == 2
+        assert Dataset.ETF_BASIC in levels[0]
+        assert levels[1] == [Dataset.ETF_REFERENCE]
 
     def test_get_parallel_datasets_empty_tier(self) -> None:
         """Test get_parallel_datasets for tier with no datasets."""

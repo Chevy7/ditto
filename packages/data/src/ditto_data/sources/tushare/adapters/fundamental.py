@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 from datetime import date
+from hashlib import sha256
+from itertools import batched
 
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
 from ditto_platform.foundation.storage import CORRECTION_FLAG_COLUMN
 
+from ditto_data.catalog.dataset_spec import FUND_PORTFOLIO_ROSTER_SCOPE
 from ditto_data.sources.base import SourceFetchError
 from ditto_data.sources.stock_distribution_terms import bind_stock_distribution_terms
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
 from ditto_data.sources.tushare.adapters.capital_corporate import (
     CapitalCorporateTushareAdapter,
 )
+from ditto_data.sources.tushare.client import TusharePortfolioOffsetLimit
 from ditto_data.sources.tushare.processors.error_handler import (
     tushare_fetch_error_handler,
 )
@@ -71,6 +75,8 @@ _EXPRESS_FIELDS = (
     "ts_code,ann_date,end_date,revenue,operate_profit,total_profit,"
     "n_income,total_assets,audit_status"
 )
+
+_PORTFOLIO_HOLDERS_PER_REQUEST = 512
 
 EARNINGS_FORECAST_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     "source_ticker": pl.String,
@@ -773,6 +779,7 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
         *,
         start_date: str | None = None,
         end_date: str | None = None,
+        known_holders: tuple[str, ...] | None = None,
     ) -> pl.DataFrame:
         """
         获取基金持仓 (#522，公告日驱动).
@@ -786,6 +793,7 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
             period: 报告期 (YYYYMMDD)
             start_date: 报告期窗口起点 (YYYYMMDD)
             end_date: 报告期窗口末端 (YYYYMMDD)
+            known_holders: Enable a roster-scoped retry with retained holder identities.
 
         """
         if not (ts_code or ann_date or period):
@@ -820,7 +828,21 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
                     if value
                 }
             )
-            response = self._client.query(**params)
+            roster_scope = None
+            try:
+                response = self._client.query(**params)
+            except TusharePortfolioOffsetLimit as error:
+                if known_holders is None:
+                    raise
+                logger.info(
+                    "Tushare fund portfolio offset rejected; querying holder groups",
+                    event="tushare_fund_portfolio_roster_retry",
+                    ann_date=ann_date,
+                    rejected_offset=error.offset,
+                )
+                response, roster_scope = self._fund_portfolio_by_holders(
+                    params, error, known_holders
+                )
             result = TushareDataTransformer.transform(
                 response, "fund_portfolio", FUND_PORTFOLIO_MAPPING
             )
@@ -851,7 +873,53 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
                     "status": "success",
                 },
             )
+            if roster_scope is not None:
+                result = result.with_columns(
+                    pl.lit(roster_scope).alias(FUND_PORTFOLIO_ROSTER_SCOPE)
+                )
             return result
+
+    def _fund_portfolio_by_holders(
+        self,
+        params: dict[str, str],
+        rejection: TusharePortfolioOffsetLimit,
+        known_holders: tuple[str, ...],
+    ) -> tuple[pl.DataFrame, str]:
+        """Re-query holder groups and account for the observed market prefix."""
+        holders = sorted(
+            set(self.fetch_fund_holders()["source_ticker"].to_list())
+            | set(known_holders)
+        )
+        prefix = rejection.prefix
+        if not set(prefix["ts_code"].to_list()) <= set(holders):
+            raise ValueError("fund_portfolio prefix includes unregistered holders")
+        frames: list[pl.DataFrame] = []
+        for group in batched(holders, _PORTFOLIO_HOLDERS_PER_REQUEST, strict=False):
+            frame = self._client.query(**(params | {"ts_code": ",".join(group)}))
+            if frame.is_empty():
+                continue
+            if not set(frame["ts_code"].to_list()) <= set(group):
+                raise ValueError("fund_portfolio returned holdings outside its group")
+            frames.append(frame)
+        if not frames:
+            raise ValueError("fund_portfolio holder queries lost the market prefix")
+        combined = pl.concat(frames, how="vertical_relaxed")
+        comparison = pl.concat(
+            [prefix.clear(), combined.clear()], how="vertical_relaxed"
+        ).schema
+        if (
+            not prefix.cast(comparison)
+            .join(
+                combined.cast(comparison),
+                on=combined.columns,
+                how="anti",
+                nulls_equal=True,
+            )
+            .is_empty()
+        ):
+            raise ValueError("fund_portfolio holder queries lost the market prefix")
+        roster_hash = sha256(",".join(holders).encode()).hexdigest()
+        return combined, f"{len(holders)}-{roster_hash}"
 
     # ========== VIP API 方法（需要 5000+ 积分）==========
     # VIP API 可以按 period 或 ann_date 批量获取全部股票数据，无需 ts_code

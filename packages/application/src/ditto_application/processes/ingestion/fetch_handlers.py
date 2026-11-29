@@ -48,6 +48,7 @@ def build_daily_fetch_handlers(
     *,
     source_name: str = "tushare",
     registry: DatasetRegistry | None = None,
+    known_fund_holders: tuple[str, ...] | None = None,
 ) -> dict[Dataset, Callable[[], pl.DataFrame]]:
     """Build date-level fetch handlers from the dataset registry."""
     active_registry = registry or default_dataset_registry()
@@ -59,6 +60,7 @@ def build_daily_fetch_handlers(
             get_cached_index_codes=callbacks.get_cached_index_codes,
             source_name=source_name,
             fetch_etf_reference_config=callbacks.fetch_etf_reference_config,
+            known_fund_holders=known_fund_holders,
         )
     )
 

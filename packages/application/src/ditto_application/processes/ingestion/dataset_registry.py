@@ -56,6 +56,7 @@ class DailyFetchContext:
     source_name: str = "tushare"
     # 维护者确认的 ETF 参考事实声明读取（#408）；缺配置时 fail closed。
     fetch_etf_reference_config: Callable[[], pl.DataFrame] | None = None
+    known_fund_holders: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -273,6 +274,12 @@ def _daily_fetch(group: str, method: str) -> DailyFetchFactory:
 def _dividend_announcement_day(ctx: DailyFetchContext) -> DailyFetchHandler:
     return lambda: ctx.fetchers.fundamental.fetch_dividend_range(
         ctx.trade_date, ctx.trade_date
+    )
+
+
+def _fund_portfolio_announcement_day(ctx: DailyFetchContext) -> DailyFetchHandler:
+    return lambda: ctx.fetchers.fundamental.fetch_fund_portfolio(
+        ctx.trade_date, known_holders=ctx.known_fund_holders
     )
 
 
@@ -893,7 +900,7 @@ _FUNDAMENTAL_REGISTRATIONS: tuple[DatasetRegistration, ...] = (
         dataset=Dataset.FUND_PORTFOLIO,
         write_kind=WriteKind.FUNDAMENTAL,
         date_schedule=DateScheduleType.NATURAL_DAYS,
-        daily_fetch_factory=_daily_fetch("fundamental", "fetch_fund_portfolio"),
+        daily_fetch_factory=_fund_portfolio_announcement_day,
         instrument_fetch_factory=_announcement_instrument_fetch(
             "fundamental", "fetch_fund_portfolio"
         ),

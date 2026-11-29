@@ -346,6 +346,7 @@ def fetch_fund_portfolio(
     source_ticker: str | None = None,
     start_date: str | None = None,
     end_date: str | None = None,
+    known_holders: tuple[str, ...] | None = None,
 ) -> pl.DataFrame:
     """
     Fetch fund quarterly holdings (#522, ann_date disclosure anchor).
@@ -360,6 +361,7 @@ def fetch_fund_portfolio(
         return fundamental.fetch_fund_portfolio(
             ts_code=source_ticker,
             ann_date=to_compact_date(trade_date),
+            known_holders=known_holders,
         )
     if not source_ticker:
         raise ValueError("fund_portfolio requires source_ticker or trade_date")

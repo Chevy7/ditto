@@ -10,6 +10,7 @@ from ditto_analysis.research.artifact_service import ResearchArtifactService
 from ditto_analysis.research.catalog_service import ResearchCatalogService
 from ditto_data.catalog import DataCatalogReader
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.config.data_source import DataSourceSettings
@@ -372,9 +373,12 @@ class AppMarketQueryProvider(Provider):
         fundamental_store: FundamentalStore,
         snapshots: ProviderSnapshotReader,
         lifecycle: PartitionLifecycleReader,
+        snapshot_reads: SnapshotReadService,
     ) -> FundamentalQueryFacade:
         """基本面查询 facade — 隐藏 CQRS 端口类型."""
-        return FundamentalQueryFacade(fundamental_store, snapshots, lifecycle)
+        return FundamentalQueryFacade(
+            fundamental_store, snapshots, lifecycle, snapshot_reads
+        )
 
     @provide
     def dataset_coverage_query_facade(self) -> DatasetCoverageQueryFacade:

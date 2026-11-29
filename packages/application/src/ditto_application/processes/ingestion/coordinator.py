@@ -529,7 +529,11 @@ class IngestionCoordinator:
         self, dataset: str, trade_date: str, force: bool
     ) -> IngestionResult:
         """获取数据并执行摄取（统一错误处理）。"""
-        df_or_result = self._try_fetch_data(dataset, trade_date)
+        df_or_result = (
+            self._try_fetch_data(dataset, trade_date, allow_roster_scope=True)
+            if dataset == "fund_portfolio"
+            else self._try_fetch_data(dataset, trade_date)
+        )
 
         if isinstance(df_or_result, IngestionResult):
             return df_or_result
@@ -572,11 +576,15 @@ class IngestionCoordinator:
         )
 
     def _try_fetch_data(
-        self, dataset: str, trade_date: str
+        self, dataset: str, trade_date: str, *, allow_roster_scope: bool = False
     ) -> pl.DataFrame | IngestionResult:
         """尝试获取数据，失败时返回 IngestionResult。"""
         try:
-            frame = self._fetch_data(dataset, trade_date)
+            frame = (
+                self._fetch_data(dataset, trade_date, allow_roster_scope=True)
+                if allow_roster_scope
+                else self._fetch_data(dataset, trade_date)
+            )
             if dataset == "fund_portfolio" and not frame.is_empty():
                 codes = frame["source_ticker"].unique().to_list()
                 if not set(codes) <= set(self._fundamental_store.list_fund_holders()):
@@ -1063,7 +1071,9 @@ class IngestionCoordinator:
             "failed": any(result["status"] == "failed" for result in results),
         }
 
-    def _fetch_data(self, dataset: str, trade_date: str) -> pl.DataFrame:
+    def _fetch_data(
+        self, dataset: str, trade_date: str, *, allow_roster_scope: bool = False
+    ) -> pl.DataFrame:
         """根据数据集类型调用对应的 Source 方法获取数据（日期级）。"""
         dataset_enum = _validate_dataset(dataset)
 
@@ -1076,6 +1086,11 @@ class IngestionCoordinator:
                 fetch_etf_reference_config=self._fetch_etf_reference_config,
             ),
             source_name=self._source_name,
+            known_fund_holders=(
+                tuple(self._fundamental_store.list_fund_holders())
+                if dataset_enum is Dataset.FUND_PORTFOLIO and allow_roster_scope
+                else None
+            ),
         )
 
         if dataset_enum not in handlers:

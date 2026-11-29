@@ -274,6 +274,8 @@ class FundamentalFetcher(Protocol):
         source_ticker: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
+        *,
+        known_holders: tuple[str, ...] | None = None,
     ) -> pl.DataFrame:
         """获取基金季度持仓（#522 公告日驱动，kd=公告日）."""
         ...
