@@ -193,22 +193,49 @@ class PublishCloseHistory:
         trade_date: str,
         verify: Callable[[dict[str, str]], None],
         *,
+        historical_stock: str | None = None,
         on_publish: Callable[[dict[str, datetime]], None] | None = None,
     ) -> dict[str, str]:
         """Keep both predecessors visible until all scoped checks complete."""
-        with self._canonical.publication_batch():
-            predecessors = {
-                scope: prior.version_id
-                for scope in (FULL_A_SHARE_HISTORY, CLOSE_ETF_HISTORY)
+        day = date.fromisoformat(trade_date)
+        archive = historical_stock is not None
+        scopes = (FULL_A_SHARE_HISTORY, CLOSE_ETF_HISTORY)
+        with self._canonical.publication_batch(retain_current=archive):
+            previous = {
+                scope: prior
+                for scope in scopes
                 if (prior := self._canonical.current_for_preparation(scope)) is not None
             }
+            if archive and (
+                len(previous) != len(scopes)
+                or any(
+                    PublishedHistoryScope.model_validate(
+                        prior.manifest.inputs.context
+                    ).end
+                    <= day
+                    for prior in previous.values()
+                )
+            ):
+                raise AppProcessError(
+                    "archive repair requires newer active releases in both scopes"
+                )
+            predecessors = {
+                scope: prior.version_id
+                for scope, prior in (
+                    self._canonical.release_registrations(day) if archive else previous
+                ).items()
+            }
             preparing = perf_counter()
-            stock = self._advance.run(
-                trade_date, include_fundamentals=True, include_valuation=True
-            )
+            if historical_stock is not None:
+                stock = historical_stock
+                predecessors[FULL_A_SHARE_HISTORY] = stock
+            else:
+                stock = self._advance.run(
+                    trade_date, include_fundamentals=True, include_valuation=True
+                )
             if stock is None:
                 return {}
-            etf = self._prepare_etf(trade_date, stock)
+            etf = self._prepare_etf(trade_date, stock, archive=archive)
             versions = {FULL_A_SHARE_HISTORY: stock, CLOSE_ETF_HISTORY: etf}
             qualifying = perf_counter()
             for scope_key, version_id in versions.items():
@@ -217,14 +244,14 @@ class PublishCloseHistory:
                 scope = PublishedHistoryScope.model_validate(
                     bound.manifest.inputs.context
                 )
-                if scope.end.isoformat() != trade_date:
+                if scope.end != day:
                     raise AppProcessError(
                         f"{scope_key} has no exact release for {trade_date}"
                     )
-            verify(versions)
+            verify({CLOSE_ETF_HISTORY: etf} if archive else versions)
             registering = perf_counter()
             registration = self._canonical.register_release(
-                date.fromisoformat(trade_date), versions, predecessors
+                day, versions, predecessors, retain_unchanged=archive
             )
         logger.info(
             "Close publication stages completed",
@@ -244,7 +271,9 @@ class PublishCloseHistory:
             )
         return versions
 
-    def _prepare_etf(self, trade_date: str, stock: str) -> str:
+    def _prepare_etf(
+        self, trade_date: str, stock: str, *, archive: bool = False
+    ) -> str:
         day = date.fromisoformat(trade_date)
         previous = self._canonical.current_for_preparation(CLOSE_ETF_HISTORY)
         if previous is not None:
@@ -255,7 +284,7 @@ class PublishCloseHistory:
                 raise AppProcessError(
                     "the current ETF release is not a Tushare history"
                 )
-            if day <= scope.end:
+            if day <= scope.end and not archive:
                 return previous.version_id
             start, trading_from = scope.start, scope.execution_start
         else:

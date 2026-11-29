@@ -264,6 +264,7 @@ def test_config_declaration_supplements_paper_reference_facts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     respx_mock,
+    time_machine,
 ) -> None:
     """config-source etf_reference goes through the real ingestion chain."""
     repo = Path(__file__).parents[5]
@@ -281,11 +282,14 @@ def test_config_declaration_supplements_paper_reference_facts(
     root.mkdir()
     assert MetadataDbInitProvider().initialize(root).success
     respx_mock.post("http://api.tushare.pro").mock(side_effect=_response)
+    time_machine.move_to(datetime(2026, 9, 30, 14, tzinfo=UTC), tick=False)
     with create_ingestion_bundle("tushare") as bundle:
         for dataset in ("calendar", "etf_basic", "etf_daily"):
             result = bundle.coordinator.ingest_date(dataset, "2026-09-30")
             assert result.status == "success", result
     with create_ingestion_bundle("config") as bundle:
+        previous_day = bundle.coordinator.ingest_date("etf_reference", "2026-09-29")
+        assert previous_day.status == "skipped"
         result = bundle.coordinator.ingest_date("etf_reference", "2026-09-30")
         assert result.status == "success", result
         assert result.quality_evidence is not None
@@ -301,6 +305,7 @@ def test_config_declaration_supplements_paper_reference_facts(
         by_dataset = {item.dataset_id: item for item in snapshots.list_snapshots()}
         declaration_snapshot = by_dataset["etf_reference"]
         assert declaration_snapshot.source == "config"
+        assert declaration_snapshot.request_end == "2026-09-30"
         metadata = container.get(MetadataQueryFacade)
         instrument = metadata.list_etf_candidates(
             asof="2026-09-30",
@@ -346,6 +351,7 @@ def test_config_declaration_refuses_unresolved_identity(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     respx_mock,
+    time_machine,
 ) -> None:
     """声明引用未注册标的时摄取 fail closed：无观察行，也无 config 映射残留。"""
     repo = Path(__file__).parents[5]
@@ -392,6 +398,7 @@ def test_config_declaration_refuses_unresolved_identity(
     root.mkdir()
     assert MetadataDbInitProvider().initialize(root).success
     respx_mock.post("http://api.tushare.pro").mock(side_effect=_response)
+    time_machine.move_to(datetime(2026, 9, 30, 14, tzinfo=UTC), tick=False)
     with create_ingestion_bundle("tushare") as bundle:
         for dataset in ("calendar", "etf_basic", "etf_daily"):
             result = bundle.coordinator.ingest_date(dataset, "2026-09-30")

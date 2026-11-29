@@ -604,7 +604,7 @@ def _assert_legacy_publication(report, store, publication):
     }
 
 
-def _publish_fixture_scope(canonical, scope_key, asset, iid, *, day=_DAY):
+def _publish_fixture_scope(canonical, scope_key, asset, iid, *, day=_DAY, start=None):
     past = day.replace(year=2025)
     frame = pl.DataFrame(
         {
@@ -617,9 +617,9 @@ def _publish_fixture_scope(canonical, scope_key, asset, iid, *, day=_DAY):
     scope = PublishedHistoryScope(
         asset_class=asset,
         source="tushare",
-        start=day,
+        start=start or day,
         end=day,
-        execution_start=day,
+        execution_start=start or day,
         ticker_ids={},
         benchmark_ids={"000300.SH": 3},
         members=(),
@@ -679,6 +679,105 @@ def close_publications(tmp_path, monkeypatch):
         stock = _publish_fixture_scope(canonical, FULL_A_SHARE_HISTORY, "stock", 1)
         etf = _publish_fixture_scope(canonical, CLOSE_ETF_HISTORY, "etf", 2)
     return canonical, stock, etf
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_archive_close_repairs_an_exact_pair_and_preserves_the_original_cutoff(
+    tmp_path, monkeypatch, time_machine, close_publications
+):
+    canonical, old_stock, _ = close_publications
+    new_day = _DAY + timedelta(days=1)
+    _publish_fixture_scope(canonical, FULL_A_SHARE_HISTORY, "stock", 3, day=new_day)
+    _publish_fixture_scope(
+        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=new_day, start=_DAY
+    )
+    active = canonical.current_version_ids()
+    observer = CanonicalDataService(canonical.root)
+    store = CloseSessionEvidence(tmp_path)
+    missing_etf = ClosePublicationReceipt(
+        trade_date=_DAY,
+        checked_at=_NOW,
+        status="blocked",
+        factor_status="not_configured",
+        published_at=_NOW,
+        data_version_id=old_stock,
+        scope_issues={CLOSE_ETF_HISTORY: "SCOPE_RECEIPT_MISSING"},
+    )
+    store.write(missing_etf)
+    cutoff = _NOW + timedelta(minutes=35)
+    first = store.record_cutoff(missing_etf, cutoff, cutoff, ())
+    fetched_at = _NOW + timedelta(days=3)
+    time_machine.move_to(fetched_at, tick=False)
+    prepare = Mock(
+        run=Mock(
+            side_effect=lambda request: _publish_fixture_scope(
+                canonical,
+                CLOSE_ETF_HISTORY,
+                "etf",
+                6,
+                day=date.fromisoformat(request.end),
+            )
+        )
+    )
+    advance = Mock()
+    publisher = PublishCloseHistory(canonical, advance, prepare, Mock(), Mock())
+    qualify = Mock(side_effect=ValueError("historical qualification failed"))
+    publish = Mock(
+        side_effect=lambda day, **kwargs: publisher.run(day, qualify, **kwargs)
+    )
+    monkeypatch.setattr(close_session, "publish_close_history", publish)
+    args = [
+        "data-products",
+        "publish-closed-history",
+        "--date",
+        _DAY.isoformat(),
+        "--archive",
+    ]
+    monkeypatch.setattr(close_session, "_stale_code_identity", lambda: "stale")
+    assert CliRunner().invoke(cli_app, args).exit_code == 1
+    publish.assert_not_called()
+    monkeypatch.setattr(close_session, "_stale_code_identity", lambda: None)
+    assert CliRunner().invoke(cli_app, args).exit_code == 1
+    assert observer.release_registrations(_DAY) == {}
+    assert observer.current_version_ids() == active
+
+    def verify_uncommitted(versions):
+        assert observer.current_version_ids() == active
+        assert set(versions) == {CLOSE_ETF_HISTORY}
+        with pytest.raises(ValueError, match="not completed"):
+            observer.bind(versions[CLOSE_ETF_HISTORY])
+
+    qualify.side_effect = verify_uncommitted
+    assert (response := CliRunner().invoke(cli_app, args)).exit_code == 0, (
+        response.output
+    )
+    report = close_session.read_close_session(_DAY)
+    assert report.publication is not None
+    retained = {
+        "status": "published",
+        "factor_status": "not_configured",
+        "data_version_id": old_stock,
+        "published_at": _NOW,
+        "scope_issues": None,
+    }
+    assert report.publication.model_dump(include=set(retained)) == retained
+    assert report.publication.etf_data_version_id is not None
+    assert (
+        observer.bind(report.publication.etf_data_version_id).manifest.inputs.context[
+            "end"
+        ]
+        == _DAY.isoformat()
+    )
+    assert report.publication.etf_published_at == fetched_at
+    assert report.publication.recovered_at == fetched_at
+    assert report.deadlines == [first]
+    assert any(receipt == missing_etf for receipt in report.publication_history)
+    assert observer.current_version_ids() == active
+    assert CliRunner().invoke(cli_app, args).exit_code == 0
+    assert publish.call_count == 2
+    advance.run.assert_not_called()
+    close_session._notify.assert_not_called()
 
 
 @pytest.mark.integration

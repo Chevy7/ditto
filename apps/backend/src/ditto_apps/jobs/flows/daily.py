@@ -26,6 +26,7 @@ from ditto_application.config import (
     DatasetRef,
     IngestionScope,
     TaskTier,
+    get_dataset_config_by_value,
     get_datasets_by_tier,
     get_parallel_datasets,
     resolve_ingestion_scope,
@@ -203,6 +204,13 @@ def resolve_trade_date(trade_date: str) -> str:
     return datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
 
 
+def _daily_metadata_source(dataset: DatasetRef, source: str) -> str:
+    """Observe maintained reference declarations alongside the main-source data."""
+    if dataset.value == "etf_reference" and source == "tushare":
+        return "config"
+    return source
+
+
 def _daily_ingestion_scope(
     required_datasets: tuple[str, ...] | None,
 ) -> IngestionScope:
@@ -374,7 +382,7 @@ def run_daily_ingestion(
         _ingest_isolated(
             dataset=dataset,
             trade_date=trade_date,
-            source=source,
+            source=_daily_metadata_source(dataset, source),
             force=force,
         )
         for dataset in scope.t0_datasets
@@ -472,17 +480,18 @@ def daily_ingestion_flow(
     dump_future = fuyao_dump_adjustment_factors.submit()
 
     # 2. 提交 T0 任务（并行执行）
-    t0_futures: list[PrefectFuture[dict[str, object]]] = []
-    t0_named: list[tuple[PrefectFuture[dict[str, object]], str]] = []
+    t0_tasks: dict[str, PrefectFuture[dict[str, object]]] = {}
     for dataset in scope.t0_datasets:
         t0_task = create_ingest_task_t0(dataset)
-        future = t0_task.submit(
+        dependencies = get_dataset_config_by_value(dataset).depends_on
+        t0_tasks[dataset.value] = t0_task.submit(
             trade_date=trade_date,
-            source=source,
+            source=_daily_metadata_source(dataset, source),
             force=force,
+            wait_for=[t0_tasks[dependency.value] for dependency in dependencies],
         )
-        t0_futures.append(future)
-        t0_named.append((future, _dataset_value(dataset)))
+    t0_futures = list(t0_tasks.values())
+    t0_named = [(future, name) for name, future in t0_tasks.items()]
 
     # 3. 提交 T1 任务（按依赖层级并行执行）
     # T1 数据集按依赖关系分层：

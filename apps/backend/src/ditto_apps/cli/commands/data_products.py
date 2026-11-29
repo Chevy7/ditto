@@ -30,7 +30,7 @@ from ditto_application.queries.provider_snapshot import (
 from pydantic import TypeAdapter, ValidationError
 
 from ditto_apps.cli.utils.output import output_json_dict
-from ditto_apps.jobs.close_session import run_close_session
+from ditto_apps.jobs.close_session import archive_closed_history, run_close_session
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.canonical_recovery import prune_canonical_orphans
 from ditto_apps.registry.contexts.ingestion import create_ingestion_bundle
@@ -55,11 +55,17 @@ def prepare_history(
 
 
 @app.command("publish-closed-history")
-def publish_closed_history(trade_date: str = typer.Option(..., "--date")) -> None:
+def publish_closed_history(
+    trade_date: str = typer.Option(..., "--date"),
+    archive: bool = typer.Option(False, "--archive"),
+) -> None:
     """Recheck the target day and extend the close release when qualified."""
     try:
-        receipt = run_close_session(
-            date.fromisoformat(trade_date), reconcile_publication=True
+        day = date.fromisoformat(trade_date)
+        receipt = (
+            archive_closed_history(day)
+            if archive
+            else run_close_session(day, reconcile_publication=True)
         )
     except (AppBuilderError, AppProcessError, ValueError) as error:
         typer.echo(str(error), err=True)

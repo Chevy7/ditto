@@ -308,13 +308,19 @@ def read_repair_holes(
 
 
 def publish_close_history(
-    trade_date: str, *, on_publish: Callable[[dict[str, datetime]], None]
+    trade_date: str,
+    *,
+    on_publish: Callable[[dict[str, datetime]], None] | None = None,
+    historical_stock: str | None = None,
 ) -> dict[str, str]:
     """Prepare both close scopes and qualify exact versions before their release."""
     container = make_app_container()
     try:
         close = container.get(PublishCloseHistory)
-        if gaps := close.missing_etf_dividend_tails(trade_date):
+        gaps = close.missing_etf_dividend_tails(trade_date)
+        if gaps and historical_stock is not None:
+            raise AppBuilderError("历史 ETF 分红原件尚未齐备")
+        if gaps:
             with create_ingestion_bundle(
                 source="tushare", _container=container
             ) as bundle:
@@ -349,7 +355,12 @@ def publish_close_history(
                 ]
                 raise AppBuilderError("策略发布预检阻断。 " + " | ".join(failures))
 
-        versions = close.run(trade_date, qualify, on_publish=on_publish)
+        versions = close.run(
+            trade_date,
+            qualify,
+            historical_stock=historical_stock,
+            on_publish=on_publish,
+        )
         if not versions:
             return versions
         logger.info(

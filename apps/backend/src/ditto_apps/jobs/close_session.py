@@ -559,6 +559,20 @@ def _registered_publication(
             and prior.etf_published_at == etf_time
         ):
             return prior
+        if (
+            prior.data_version_id == stock.version_id
+            and prior.etf_data_version_id is None
+        ):
+            return prior.model_copy(
+                update={
+                    "checked_at": datetime.now(UTC),
+                    "status": "published",
+                    "reason": None,
+                    "published_at": stock_time,
+                    "etf_data_version_id": etf.version_id,
+                    "etf_published_at": etf_time,
+                }
+            )
     return ClosePublicationReceipt(
         trade_date=day,
         checked_at=datetime.now(UTC),
@@ -1307,6 +1321,39 @@ def refresh_close_verifications(
                 container, store, day, scopes=scopes
             )
             return result
+    finally:
+        container.close()
+
+
+def archive_closed_history(day: date) -> ClosePublicationReceipt:
+    """Repair one historical close from retained evidence without running a deadline."""
+    container = make_app_container()
+    try:
+        store = CloseSessionEvidence(close_operations_root(container))
+        with store.lock(day):
+            report = build_eod_readiness_verifier(container).verify(
+                trade_date=day, retry=False
+            )
+            if report.status != "ready":
+                raise CloseEvidenceError("历史收盘原件尚未齐备")
+            observed, outcome = _observe_committed_publication(container, store, day)
+            if observed is not None and outcome.status == "verified":
+                return observed
+            if (
+                observed is None
+                or observed.data_version_id is None
+                or FULL_A_SHARE_HISTORY not in outcome.verified_at
+            ):
+                raise CloseEvidenceError("历史 A 股发布原件未通过对象核验")
+            if stale := _stale_code_identity():
+                raise CloseEvidenceError(stale)
+            publish_close_history(
+                day.isoformat(), historical_stock=observed.data_version_id
+            )
+            observed, outcome = _observe_committed_publication(container, store, day)
+            if observed is None or outcome.status != "verified":
+                raise CloseEvidenceError("历史双范围发布存档未通过对象核验")
+            return observed
     finally:
         container.close()
 

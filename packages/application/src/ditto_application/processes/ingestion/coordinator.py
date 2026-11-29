@@ -9,6 +9,7 @@ from hashlib import sha256
 from time import perf_counter
 from typing import NamedTuple
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import orjson
 import polars as pl
@@ -417,6 +418,13 @@ class IngestionCoordinator:
     ) -> IngestionResult:
         dataset_enum = _validate_dataset(dataset)
         ensure_source_supported(dataset_enum, self._source_name)
+        if (
+            dataset_enum is Dataset.ETF_REFERENCE
+            and trade_date != datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+        ):
+            return self._create_skipped_result(
+                dataset, trade_date, "ETF 配置只能登记实际观察日"
+            )
 
         if skip_result := self._check_should_skip(dataset, trade_date, force):
             return skip_result

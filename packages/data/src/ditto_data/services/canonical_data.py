@@ -289,8 +289,8 @@ class CanonicalDataService:
             yield
 
     @contextmanager
-    def publication_batch(self) -> Generator[None]:
-        """Commit all prepared pointers only after synchronous qualification."""
+    def publication_batch(self, *, retain_current: bool = False) -> Generator[None]:
+        """Commit qualified versions, retaining active pointers for archive repairs."""
         if self._uncommitted.get() is not None:
             raise ValueError("canonical publication batch cannot be nested")
         acquiring = perf_counter()
@@ -304,7 +304,15 @@ class CanonicalDataService:
                     with connection:
                         connection.execute("BEGIN IMMEDIATE")
                         transaction_wait_seconds = perf_counter() - acquiring
+                        previous = (
+                            self.current_version_ids() if retain_current else None
+                        )
                         yield
+                        if previous is not None:
+                            connection.execute("DELETE FROM current")
+                            connection.executemany(
+                                "INSERT INTO current VALUES (?, ?)", previous.items()
+                            )
                         committing = perf_counter()
                     commit_seconds = perf_counter() - committing
                 finally:
@@ -634,14 +642,24 @@ class CanonicalDataService:
         day: date,
         versions: Mapping[str, str],
         predecessors: Mapping[str, str],
+        *,
+        retain_unchanged: bool = False,
     ) -> dict[str, PublicationRegistration]:
         """Record an exact qualified batch in the transaction changing its pointers."""
         connection = self._uncommitted.get()
         if connection is None or not versions:
             raise ValueError("release registration requires a publication batch")
         current = self.current_version_ids()
-        if any(current.get(scope) != version for scope, version in versions.items()):
-            raise ValueError("release registration differs from the pending pointers")
+        for scope, version in versions.items():
+            if current.get(scope) == version:
+                continue
+            if not retain_unchanged or predecessors.get(scope) != version:
+                raise ValueError(
+                    "release registration differs from the pending pointers"
+                )
+            manifest = self.bind(version, scope_key=scope).manifest
+            if manifest.inputs.context.get("end") != day.isoformat():
+                raise ValueError("retained release belongs to a different session")
         prior_batch, prior = self._release_registration(connection, day)
         changed = {
             scope

@@ -260,12 +260,12 @@ def test_sync_runner_ingests_only_explicit_dependency_closed_scope(
 ) -> None:
     """A strategy-scoped sync run must not call unrelated dataset providers."""
     mocker.patch.object(daily_module, "run_check_trading_day", return_value=True)
-    ingested: list[Dataset] = []
+    ingested: dict[Dataset, object] = {}
 
     def ingest_dataset(**kwargs: object) -> dict[str, object]:
         dataset = kwargs["dataset"]
         assert isinstance(dataset, Dataset)
-        ingested.append(dataset)
+        ingested[dataset] = kwargs["source"]
         return {
             "dataset": dataset.value,
             "trade_date": "2026-07-16",
@@ -298,25 +298,29 @@ def test_sync_runner_ingests_only_explicit_dependency_closed_scope(
     result = daily_module.run_daily_ingestion(
         trade_date="2026-07-16",
         source="tushare",
-        required_datasets=("stock_daily", "adj_factor"),
+        required_datasets=("stock_daily", "adj_factor", "etf_reference"),
     )
 
-    assert ingested == [
-        Dataset.STOCK_BASIC,
-        Dataset.STOCK_DAILY,
-        Dataset.ADJ_FACTOR,
-    ]
+    assert ingested == {
+        Dataset.STOCK_BASIC: "tushare",
+        Dataset.ETF_BASIC: "tushare",
+        Dataset.ETF_REFERENCE: "config",
+        Dataset.STOCK_DAILY: "tushare",
+        Dataset.ADJ_FACTOR: "tushare",
+    }
     t0_results = result["t0_results"]
     t1_results = result["t1_results"]
     assert isinstance(t0_results, dict)
     assert isinstance(t1_results, dict)
-    assert set(t0_results) == {"stock_basic"}
+    assert set(t0_results) == {"stock_basic", "etf_basic", "etf_reference"}
     assert set(t1_results) == {"stock_daily", "adj_factor"}
-    assert dq.call_args.kwargs["datasets"] == [
+    assert set(dq.call_args.kwargs["datasets"]) == {
         "stock_basic",
+        "etf_basic",
+        "etf_reference",
         "stock_daily",
         "adj_factor",
-    ]
+    }
 
 
 def test_sync_runner_uses_plain_business_functions_without_prefect_entrypoints(
@@ -1028,8 +1032,11 @@ class TestDailyIngestionFlowT1Execution:
             return_value=True,
         )
 
+        tasks = {}
+
         def task_for(dataset: Dataset):
             task = mocker.Mock()
+            tasks[dataset] = task
             future = mocker.Mock()
             future.result.return_value = {
                 "dataset": dataset.value,
@@ -1056,13 +1063,29 @@ class TestDailyIngestionFlowT1Execution:
         result = DAILY_INGESTION_FLOW_RUNNER(
             trade_date="2026-07-16",
             source="tushare",
-            required_datasets=("stock_daily", "adj_factor"),
+            required_datasets=("stock_daily", "adj_factor", "etf_reference"),
         )
 
-        assert t0_factory.call_args_list == [mocker.call(Dataset.STOCK_BASIC)]
+        assert t0_factory.call_count == 3
+        assert {call.args[0] for call in t0_factory.call_args_list} == {
+            Dataset.STOCK_BASIC,
+            Dataset.ETF_BASIC,
+            Dataset.ETF_REFERENCE,
+        }
+        assert tasks[Dataset.STOCK_BASIC].submit.call_args.kwargs["source"] == "tushare"
+        assert (
+            tasks[Dataset.ETF_REFERENCE].submit.call_args.kwargs["source"] == "config"
+        )
+        assert tasks[Dataset.ETF_REFERENCE].submit.call_args.kwargs["wait_for"] == [
+            tasks[Dataset.ETF_BASIC].submit.return_value
+        ]
         assert bars_factory.call_args_list == [mocker.call(Dataset.STOCK_DAILY)]
         assert adj_factory.call_args_list == [mocker.call(Dataset.ADJ_FACTOR)]
-        assert set(result["t0_results"]) == {"stock_basic"}
+        assert set(result["t0_results"]) == {
+            "stock_basic",
+            "etf_basic",
+            "etf_reference",
+        }
         assert set(result["t1_results"]) == {"stock_daily", "adj_factor"}
 
     def test_handles_empty_t1_datasets(self, mocker: MockerFixture):

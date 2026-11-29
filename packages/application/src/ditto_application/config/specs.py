@@ -171,6 +171,8 @@ def create_t0_config(
     critical_fields: list[str],
     task_name: str,
     timeout_seconds: int = 300,
+    *,
+    depends_on: list[_Dataset] | None = None,
 ) -> DatasetSpec:
     """
     Create a T0 meta dataset configuration.
@@ -191,6 +193,7 @@ def create_t0_config(
         critical_fields: Critical fields for quality validation
         task_name: Prefect task name to execute
         timeout_seconds: Task timeout in seconds (default: 300)
+        depends_on: Upstream metadata datasets required before this task
 
     Returns:
         DatasetSpec instance
@@ -203,7 +206,7 @@ def create_t0_config(
         update_frequency="每日",
         typical_available_time=typical_available_time,
         priority=10,
-        depends_on=[],
+        depends_on=depends_on or [],
         retry_limit=3,
         timeout_seconds=timeout_seconds,
         quality_checks_enabled=True,
