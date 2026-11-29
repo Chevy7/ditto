@@ -2,7 +2,7 @@
 
 - 本地 ID：local-107
 - 标签：ready-for-agent
-- 状态：实施中。正式 Web/API 和 Prefect 已切到全票候选 `7e23d54d8`，原排程和旧因子报告读回通过。历史补数及正式开市取证按下文登记，告警及分用途签收沿各自条件推进
+- 状态：实施中。正式 Web/API 和 Prefect 已切到全票候选 `4aaa81dd7`，原排程、行情及 CSV、旧报告与三条研究预检已读回。历史补数、自然运行、告警及分用途签收按下文登记
 - 负责人：Codex 认领首批实施整合。发布运维、量化研究和产品验收按下表分工
 - 父票：[数据侧终审评估地图](local-082.md)
 - 关联：[终审判决](local-092.md) · [原收口规格与实施回执](local-095.md) · [分用途验收规格](local-081.md) · [日用任务与签收](local-074.md)
@@ -377,3 +377,18 @@ P0 估算 **4.5–9 人日**，P1 **5–9 人日**。人日含开发和技术验
 - 北京时间 00:32 至 00:44 串行补齐 22 个业务键。10 个 ETF 复权日期、4 个两融日、11 月 20 日的 5 个待观察键、10 月 28 日 ETF 净值、11 月 11 日全球指数及 10 月 23 日 ETF 份额均已核证。已有首试时间逐项保持。11 月 20 日四个不适用键由正式读侧给出周期或制度依据。 [21 键回执](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/formal-recovery.jsonl) · [11 月 20 日正式读侧](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/formal-source-health-1120.json)
 - 正式 `159902.SZ` 定点追加 7,346.0849 万份。市场补数先逐一校验 1,713 个行情标的的身份，再经摄取流水线提交。已存 1,714 只，实际报价分母为 1,713/1,713。单证券与市场快照分别关联原始端点响应，原市场首试仍为 `2026-10-31T21:31:45.797111`。正式来源总览的同日 ETF 行情、复权和份额均为新鲜。 [份额原件与完成凭据](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/formal-etf-share.json) · [正式总览读回](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/formal-source-health-1023.json)
 - 只读普查确认 10 月 23 日的三个 ETF 业务键无空洞，11 月 19–20 日各 2/2。11 月 23–27 日两融覆盖 4/5，只余 11 月 27 日，按 11 月 30 日 09:15 原计划收口。两条规范发布指针仍与切换时一致。质押比例和历史公募持仓保留来源缺证。 [正式空洞普查](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/formal-repair-census.json)
+- 11 月 24 日股票名册的旧规范化原件有 5,898 个代码。同日 13 份留存供应商原件可以逐行重建 5,925 个代码。重建保留首次观察标识及时间，用于核对历史差额。11 月 27 日有 114 个名称与该日不同，历史重建单独保存，现有写入口继续用于刷新当前名册。 [重建回执](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/stock-basic-2026-11-24-raw-reconstruction.json) · [逐行重建](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/stock-basic-2026-11-24-raw-reconstruction.parquet)
+
+## 2026-11-30 正式行情及研究预检追查
+
+- 北京时间 01:14:36 切换至 `c8846dc29`。日历只校验和查询时间窗相交的原件，仍拒绝窗内错误。ETF 复权先分开核对 v1、v2 的快照身份和载荷，再考虑缺行及修订。其他不兼容版本、不同字段类型，以及更新覆盖却遗漏标的仍拒绝。正式数据只读完成 3 个标的的原价、日周月复权共 12 次查询。 [切换回执](/Users/chevy/Desktop/code/ditto-local-107-calendar-live/.cache/local-107-live/formal-web-api.json) · [实际行情查询](/tmp/ditto-107-chart-readonly-candidate.log)
+- 同批正式 Chromium 在并行行情读取时测得系统页首读 13.214 秒，五次重载 p95 为 0.397 秒，48 项来源报告和旧因子报告读回正确。全年行情的时间解析、来源范围校验及证券映射随后改为按唯一值处理。用同一固定信息时点，分别从 `c8846dc29` 和 `0581825e4` 只读正式数据，贵州茅台全年请求为 26.429 秒和 3.464 秒，241 根 K 线、日历、来源和完整返回哈希相同。 [浏览器原始测量](/Users/chevy/Desktop/code/ditto-local-107-calendar-live/.cache/local-107-live/formal-chromium.json) · [性能剖析](/tmp/ditto-107-chart-profile-before.log) · [同口径对拍](/tmp/ditto-107-chart-vectorized-paired.log)
+- 研究表单曾在日期未填写时查询整段财务历史，实际同时发出的查询使指定区间请求触及浏览器 10 秒超时。表单现在以已填且有序的起止日核资格，按该次返回展示具名发布和分母，提交固定同一版本。正式只读预查中，财务长窗首个缺证日为 2014-01-02，财务共同覆盖 0/2,225；10 月 27 日的适格短窗首日为 5,520/5,530。ETF 趋势策略自 11 月 16 日至 27 日通过当前窄池执行资格。三条策略各自仍需实际提交、重开和导出。
+
+### 最终候选与开市前读回
+
+- 北京时间 01:45:46，正式 Web 与 API 读回完整提交 `4aaa81dd777ca8db25baf44b9da94424a95c5d6e` 和完全相同的 OpenAPI 指纹。A 股及 ETF 的两条规范指针、正式数据根及两融 DQ 规则读回通过。第一次切换发现 Web 静态制品尚未复制至发布目录，原 API 继续服务，原 Prefect worker 恢复。补齐制品并将校验移到停 worker 之前后，重试成功。 [首次切换原件](/Users/chevy/Desktop/code/ditto-local-107-final-live/.cache/local-107-live/cohort-cutover.log) · [正式身份及状态根](/Users/chevy/Desktop/code/ditto-local-107-final-live/.cache/local-107-live/formal-state-readback.json)
+- Prefect 的 13 条部署和 10 条启用排程逐项读回，worker `ditto-data-1` 有新心跳，工作池为 READY。第一轮 02:00、07:30、08:35 至 09:15、21:55 及 22:45 继续按原计划，领取和终态采集沿该版本。 [部署读回](/Users/chevy/Desktop/code/ditto-local-107-final-live/.cache/local-107-live/prefect-deployments.json) · [排程与心跳](/Users/chevy/Desktop/code/ditto-local-107-final-live/.cache/local-107-live/prefect-next-runs.json)
+- 后端相同源码树全量 19,001 项通过、59 项跳过；OrbStack 实机项因本机 Docker daemon 不可用单列。Web 2,289 项通过，正式候选跨栈契约、制品构建和 43 项架构约束通过，实际运行同候选的 5 条隔离历史回测与财务披露旅程。补充回归验证旧表单会发送无日期查询，新表单的 6 项定向测试通过。 [后端](/tmp/ditto-107-release-058-backend.log) · [Web](/tmp/ditto-107-research-form-focused.log) · [契约](/tmp/ditto-107-release-4aaa-contract.log) · [架构](/tmp/ditto-107-release-4aaa-arch.log) · [制品](/tmp/ditto-107-release-4aaa-web-build.log) · [隔离 Chromium](/tmp/ditto-107-release-4aaa-system-research.log) · [定向回归](/tmp/ditto-107-research-form-strong-green.log)
+- 正式系统页读取 11 月 27 日的全部 48 项来源报告，首读 1.796 秒，五次重载 p95 为 0.528 秒。旧 T2 因子报告可重开。贵州茅台与沪深 300 ETF 的默认一年窗口分别在 4.256 秒和 3.301 秒取得响应。固定 10 月 27 日至 11 月 27 日的窗口均为原始日频 24 根、前复权日频 24 根、周频 5 根、月频 2 根。前复权与原始末日收盘一致，两个正式 CSV 已对拍来源及截止。 [工作台 Chromium](/Users/chevy/Desktop/code/ditto-local-107-final-live/.cache/local-107-live/formal-chromium.json) · [正式行情和 CSV 回执](/Users/chevy/Desktop/code/ditto-local-107-final-live/.cache/local-107-live/formal-fixed-chart.json)
+- 正式 Chromium 预检合格的三条策略为 A 股价格动量、A 股选股轮动财务短窗和 ETF 趋势追踪。回测表单于 5.021 秒呈现 2014-01-02 的财务缺证分母，修正为合格短窗后可提交。三条仍等实跑的保存、读回及导出；告警启用仍须 T3 正式验证及受控 SMTP 凭据真实到件。 [正式回测预检](/Users/chevy/Desktop/code/ditto-local-107-final-live/.cache/local-107-live/first-research-preflight.jsonl) · [SMTP 前置](local-092.md)
