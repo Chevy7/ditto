@@ -371,11 +371,15 @@ class IngestionEvidenceCommitter:
                     )
                 try:
                     self._append_provider_snapshot(request.provider_snapshot)
-                except AppProcessError:
+                except (AppProcessError, ValueError) as error:
+                    # Conflicting re-observations leave the sealed receipt in place.
+                    code = (
+                        "SNAPSHOT_CANONICAL_DRIFT"
+                        if isinstance(error, AppProcessError)
+                        else "PARTITION_LIFECYCLE_FAILED"
+                    )
                     return EvidenceCommitOutcome(
-                        request.chunk_id,
-                        completed=False,
-                        error_code="SNAPSHOT_CANONICAL_DRIFT",
+                        request.chunk_id, completed=False, error_code=code
                     )
                 log_failure = self._commit_success_log(request)
                 if log_failure is not None:
