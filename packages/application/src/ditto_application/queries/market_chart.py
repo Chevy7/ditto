@@ -694,7 +694,14 @@ class MarketChartQueryFacade:
         selected = self._collapse_revisions(candidates, cutoff)
         if len({item.source for item in selected}) > 1:
             raise AppQueryError("retained chart shards have incompatible sources")
-        if len({item.schema_version for item in selected}) > 1:
+        versions = {item.schema_version for item in selected}
+        # The ETF adjustment version changed the completion proof, not the
+        # factor payload. The reader still checks each exact version separately.
+        same_fund_adj_payload = dataset_id == "fund_adj" and versions == {
+            "market.fund_adj.v1",
+            "market.fund_adj.v2",
+        }
+        if len(versions) > 1 and not same_fund_adj_payload:
             raise AppQueryError("retained chart shards have incompatible schemas")
         for item in selected:
             if not (item.payload_retained and item.payload_uri) and not (
@@ -865,24 +872,10 @@ class MarketChartQueryFacade:
                 consumable_days,
                 window=(request.start_date, request.end_date),
             )
-            factor_context = PITQueryContext(
-                as_of=cutoff,
-                knowledge_cutoff=cutoff,
-                publication_cutoff=cutoff,
-                source_snapshots=(
-                    DatasetSnapshot(
-                        dataset_id=factor_dataset,
-                        dataset_version=factor_snapshots[0].schema_version,
-                        source_snapshot_ids=tuple(
-                            item.snapshot_id for item in factor_snapshots
-                        ),
-                        created_at=max(item.created_at for item in factor_snapshots),
-                    ),
-                ),
-            )
             factors = (
                 self._bars.load_adjustment_factors(
-                    factor_context,
+                    factor_snapshots,
+                    cutoff=cutoff,
                     instrument_id=InstrumentId(request.instrument_id),
                     instrument_code=instrument_code,
                     window=(request.start_date, request.end_date),

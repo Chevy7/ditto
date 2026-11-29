@@ -305,7 +305,8 @@ def _overlapping_revisions(
 
 def _reject_superseded_revision_rows(
     frame: pl.DataFrame,
-    context: PITQueryContext,
+    snapshot_ids: tuple[str, ...],
+    cutoff: datetime,
     snapshot_reader: ProviderSnapshotReader,
     instrument_code: str | Callable[[date], str | None],
     *,
@@ -328,8 +329,7 @@ def _reject_superseded_revision_rows(
     """
     retained = {
         snapshot_id: snapshot_reader.get_snapshot(snapshot_id)
-        for dataset in context.source_snapshots
-        for snapshot_id in dataset.source_snapshot_ids
+        for snapshot_id in snapshot_ids
     }
     scopes = {
         snapshot_id: item.source_ticker_scope
@@ -337,7 +337,7 @@ def _reject_superseded_revision_rows(
         if item is not None
     }
     observed_at = {
-        snapshot_id: snapshot_observed_by(item, context.knowledge_cutoff)
+        snapshot_id: snapshot_observed_by(item, cutoff)
         for snapshot_id, item in retained.items()
         if item is not None
     }
@@ -359,7 +359,7 @@ def _reject_superseded_revision_rows(
             instrument_code(trade_day) if callable(instrument_code) else instrument_code
         )
         candidates = _overlapping_revisions(
-            retained, scopes, observed_at, prior, ticker, day, context.knowledge_cutoff
+            retained, scopes, observed_at, prior, ticker, day, cutoff
         )
         if not candidates:
             continue
@@ -394,7 +394,8 @@ def _reject_superseded_revision_rows(
 def _instrument_rows(
     frame: pl.DataFrame,
     *,
-    context: PITQueryContext,
+    snapshot_ids: tuple[str, ...],
+    cutoff: datetime,
     snapshot_reader: ProviderSnapshotReader,
     instrument_id: InstrumentId,
     instrument_code: str | Callable[[date], str | None],
@@ -454,7 +455,7 @@ def _instrument_rows(
     if id_filter is not None:
         selected = selected.filter(id_filter)
     _reject_superseded_revision_rows(
-        selected, context, snapshot_reader, instrument_code, window=window
+        selected, snapshot_ids, cutoff, snapshot_reader, instrument_code, window=window
     )
     return selected
 
@@ -649,7 +650,8 @@ class ProviderPayloadTechnicalAnalysisSource:
         combined = pl.concat(frames, how="diagonal_relaxed")
         selected = _instrument_rows(
             combined,
-            context=context,
+            snapshot_ids=context.source_snapshot_ids,
+            cutoff=context.knowledge_cutoff,
             snapshot_reader=self._snapshot_reader,
             instrument_id=instrument_id,
             instrument_code=instrument_code,
@@ -657,25 +659,64 @@ class ProviderPayloadTechnicalAnalysisSource:
         ).sort("event_time")
         return _bars(selected)
 
+    def _read_factor_payloads(
+        self,
+        snapshots: tuple[ProviderSnapshot, ...],
+        *,
+        cutoff: datetime,
+        dataset_id: str,
+    ) -> pl.DataFrame:
+        """Read each factor schema under its own exact snapshot binding."""
+        by_version: dict[str, list[ProviderSnapshot]] = {}
+        for snapshot in snapshots:
+            by_version.setdefault(snapshot.schema_version, []).append(snapshot)
+        frames = [
+            self._query.query(
+                dataset_id=dataset_id,
+                context=PITQueryContext(
+                    as_of=cutoff,
+                    knowledge_cutoff=cutoff,
+                    publication_cutoff=cutoff,
+                    source_snapshots=(
+                        DatasetSnapshot(
+                            dataset_id=dataset_id,
+                            dataset_version=version,
+                            source_snapshot_ids=tuple(
+                                item.snapshot_id for item in group
+                            ),
+                            created_at=max(item.created_at for item in group),
+                        ),
+                    ),
+                ),
+            )
+            for version, group in by_version.items()
+            if any(item.payload_retained for item in group)
+        ]
+        if not frames:
+            raise _source_error(
+                "TECHNICAL_SOURCE_PAYLOAD_UNAVAILABLE", "retained_payload_set_empty"
+            )
+        if any(frame.schema != frames[0].schema for frame in frames[1:]):
+            raise AppQueryError(
+                "retained chart factor payloads have incompatible schemas"
+            )
+        return pl.concat(frames)
+
     def load_adjustment_factors(
         self,
-        context: PITQueryContext,
+        snapshots: tuple[ProviderSnapshot, ...],
         *,
+        cutoff: datetime,
         instrument_id: InstrumentId,
         instrument_code: str | Callable[[date], str | None],
         window: tuple[date, date] | None = None,
         dataset_id: str = "adj_factor",
     ) -> dict[str, AdjustmentFactor]:
-        """
-        Read exact visible adjustment factors without a latest-store fallback.
-
-        dataset_id 参数化：stock=adj_factor、etf=fund_adj（列名同源
-        adj_factor，#658 批次3）。
-        """
-        frame = self._query.query(dataset_id=dataset_id, context=context)
+        """Include all selected snapshots in revision checks, even empty ones."""
         selected = _instrument_rows(
-            frame,
-            context=context,
+            self._read_factor_payloads(snapshots, cutoff=cutoff, dataset_id=dataset_id),
+            snapshot_ids=tuple(item.snapshot_id for item in snapshots),
+            cutoff=cutoff,
             snapshot_reader=self._snapshot_reader,
             instrument_id=instrument_id,
             instrument_code=instrument_code,
@@ -712,11 +753,11 @@ class ProviderPayloadTechnicalAnalysisSource:
             prior_snapshot = (
                 self._snapshot_reader.get_snapshot(prior.snapshot_id) if prior else None
             )
-            observed = snapshot_observed_by(snapshot, context.as_of)
+            observed = snapshot_observed_by(snapshot, cutoff)
             if (
                 prior is None
                 or prior_snapshot is None
-                or observed > snapshot_observed_by(prior_snapshot, context.as_of)
+                or observed > snapshot_observed_by(prior_snapshot, cutoff)
             ):
                 factors[day] = AdjustmentFactor(
                     factor,
@@ -724,7 +765,7 @@ class ProviderPayloadTechnicalAnalysisSource:
                     cast(datetime, row["available_at"]),
                     cast(datetime, row["published_at"]),
                 )
-            elif observed == snapshot_observed_by(prior_snapshot, context.as_of):
+            elif observed == snapshot_observed_by(prior_snapshot, cutoff):
                 # Same authoritative artifact may carry multiple revisions of
                 # one day (the dataset key includes knowledge_date); the
                 # latest visible knowledge time wins and equal-time rows
@@ -770,7 +811,8 @@ class ProviderPayloadTechnicalAnalysisSource:
         frame = self._query.query(dataset_id="stock_status", context=context)
         selected = _instrument_rows(
             frame,
-            context=context,
+            snapshot_ids=context.source_snapshot_ids,
+            cutoff=context.knowledge_cutoff,
             snapshot_reader=self._snapshot_reader,
             instrument_id=instrument_id,
             instrument_code=instrument_code,

@@ -4991,3 +4991,89 @@ def test_chart_etf_adjustment_uses_fund_adj_factors(tmp_path: Path) -> None:
         AppQueryError, match="retained chart fund_adj snapshots are unavailable"
     ):
         chart.get_chart(_etf_chart_request("hfq"))
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    "revision",
+    [
+        "new_value",
+        "omitted",
+        "verified_empty",
+        "payload_mismatch",
+        "unsupported_schema",
+    ],
+)
+def test_chart_etf_adjustment_reads_compatible_receipt_versions(
+    tmp_path: Path,
+    revision: str,
+) -> None:
+    chart = _etf_fund_adj_chart(tmp_path)
+    store = cast(FilesystemProviderPayloadStore, chart._payloads)
+    baseline = chart.get_chart(_etf_chart_request("qfq"))
+    observed = datetime(2026, 3, 13, 7, tzinfo=UTC)
+    day = "2026-03-12"
+    new = replace(
+        _snapshot(
+            store,
+            "fund_adj",
+            pl.DataFrame(
+                {
+                    "source_ticker": [
+                        "510500.SH" if revision == "omitted" else "510300.SH"
+                    ],
+                    "trade_date": [day],
+                    "published_at": [observed],
+                    "available_at": [observed],
+                    "adj_factor": ["0.9"] if revision == "payload_mismatch" else [0.9],
+                }
+            ),
+            observed,
+            bounds=(day, day),
+        ),
+        schema_version="market.fund_adj.v3"
+        if revision == "unsupported_schema"
+        else "market.fund_adj.v2",
+    )
+    if revision == "verified_empty":
+        new = replace(
+            new,
+            snapshot_id="empty-v2-factor-observation",
+            row_count=0,
+            payload_retained=False,
+            payload_uri=None,
+            response_metadata=(
+                ("snapshot_layer", "verified_empty_provider_observation"),
+            ),
+        )
+    snapshots = tuple(
+        replace(item, schema_version="market.fund_adj.v1")
+        if item.dataset_id == "fund_adj"
+        else item
+        for item in chart._snapshots.list_snapshots()
+    )
+    chart = MarketChartQueryFacade(
+        cast(ProviderSnapshotReader, _Snapshots((*snapshots, new))),
+        store,
+        chart._metadata,
+        chart._market,
+    )
+    if revision in {"unsupported_schema", "payload_mismatch"}:
+        with pytest.raises(AppQueryError, match="incompatible schemas"):
+            chart.get_chart(_etf_chart_request("qfq"))
+    elif revision == "verified_empty":
+        with pytest.raises(
+            AppQueryError, match="visible row overlaps newer empty revision"
+        ):
+            chart.get_chart(_etf_chart_request("qfq"))
+    elif revision == "omitted":
+        with pytest.raises(
+            AppQueryError, match="newer overlapping revision omits the instrument day"
+        ):
+            chart.get_chart(_etf_chart_request("qfq"))
+    else:
+        view = chart.get_chart(_etf_chart_request("qfq"))
+        assert view.bars[-2].trade_date == day
+        assert view.bars[-2].close == pytest.approx(baseline.bars[-2].close * 0.9)
+        assert new.snapshot_id in view.bars[-2].source_snapshot_ids
+        assert view.bars[-1] == baseline.bars[-1]
