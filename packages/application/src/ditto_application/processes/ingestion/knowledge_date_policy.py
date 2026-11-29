@@ -34,6 +34,7 @@ from datetime import date
 from typing import Literal
 
 import polars as pl
+from ditto_data.catalog.dataset_spec import HK_HOLD_QUARTERLY_REGIME_START
 from ditto_platform.foundation import logger
 
 from ditto_application.exceptions import AppProcessError
@@ -43,16 +44,12 @@ from ditto_application.processes.ingestion.hk_hold_disclosure import (
 
 __all__ = [
     "CALENDAR_LOOKAHEAD_DAYS",
-    "HK_HOLD_QUARTERLY_REGIME_START",
     "KnowledgeDatePolicy",
     "calibrate_knowledge_dates",
     "knowledge_date_policy_for",
 ]
 
 KnowledgeDatePolicy = Literal["next_trading_day", "hk_hold_segmented"]
-
-# hk_hold 制度分段（#626 裁决留档：2024-08-19 起北向改季度披露）。
-HK_HOLD_QUARTERLY_REGIME_START = date(2024, 8, 19)
 
 # 日频发布制度数据集：交易日开市前公布前一交易日数据。
 _NEXT_TRADING_DAY_DATASETS: frozenset[str] = frozenset(

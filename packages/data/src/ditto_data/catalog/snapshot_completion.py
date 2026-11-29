@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable
 from datetime import datetime
 
-from ditto_data.catalog.dataset_spec import expects_rows_for_market_request
+from ditto_data.catalog.dataset_spec import REQUIRED_REFERENCE_MARKET_DATASETS
 from ditto_data.catalog.metadata import has_equivalent_quality_constraints
 from ditto_data.catalog.source_snapshot import (
     EQUIVALENT_QUALITY_BASIS,
@@ -67,11 +67,11 @@ def is_completed_checkpoint(
 
 
 def market_response_missing_required_rows(snapshot: ProviderSnapshot) -> bool:
-    """Refute old zero-row market receipts for margin trading."""
+    """Refute zero-row margin and required reference receipts."""
     return (
-        snapshot.dataset_id == "margin_trading"
-        and snapshot.row_count == 0
-        and expects_rows_for_market_request(snapshot.dataset_id, snapshot.request_end)
+        snapshot.row_count == 0
+        and snapshot.dataset_id
+        in REQUIRED_REFERENCE_MARKET_DATASETS | {"margin_trading"}
         and snapshot.market_wide
     )
 

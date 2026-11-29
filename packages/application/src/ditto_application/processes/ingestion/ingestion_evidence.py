@@ -32,6 +32,7 @@ from ditto_data.catalog.source_snapshot import (
     request_parameters_hash,
     snapshot_identity,
 )
+from ditto_data.ingestion.partition_state import ingestion_partition_id
 from ditto_data.models.ingestion import (
     IngestionLog,
     IngestionQualityEvidence,
@@ -341,17 +342,3 @@ def write_quality_evidence(ctx: CatalogWriteContext) -> IngestionQualityEvidence
         row_count=ctx.write_result.rows_written,
         checksum=ctx.write_result.checksum,
     )
-
-
-def ingestion_partition_id(
-    *,
-    source: str,
-    dataset: str,
-    start: str,
-    end: str,
-    source_ticker: str | None = None,
-    chunk_id: str | None = None,
-) -> str:
-    """Share request identity between write intent and committed evidence."""
-    range_key = f":{source_ticker}" if source_ticker is not None else ""
-    return chunk_id or f"partition:{source}:{dataset}{range_key}:{start}:{end}"

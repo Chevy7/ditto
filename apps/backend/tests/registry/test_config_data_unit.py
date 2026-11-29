@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from typing import cast
 
+import pytest
 from dishka import make_container
 from ditto_apps.registry.infra import ConfigProvider
 from ditto_apps.registry.infra import config as config_module
@@ -95,8 +96,21 @@ class TestConfigProviderData:
         assert settings.tushare_token == ""
         assert settings.fred_api_key == ""
 
+    def test_workstation_tushare_endpoint_overrides_repository_default(
+        self, monkeypatch
+    ):
+        monkeypatch.setenv("TUSHARE_HTTP_BASE_URL", "https://tushare-gateway.example")
+        monkeypatch.setattr(config_module, "_load_keyring_secret", lambda *_: None)
+        monkeypatch.setattr(
+            config_module,
+            "load_env_file",
+            lambda *_: {"http_base_url": "http://api.tushare.pro"},
+        )
+        settings = ConfigProvider().data_source_settings(cast(ConfigLoader, object()))
+        assert settings.http_base_url == "https://tushare-gateway.example"
+
     def test_runtime_secret_preload_populates_parent_memory(self, monkeypatch) -> None:
-        """The server parent resolves both provider secrets before worker fork."""
+        """The server parent resolves provider and SMTP secrets before worker fork."""
         monkeypatch.setattr(config_module, "_PRELOADED_KEYRING_SECRETS", {})
         monkeypatch.setattr(
             config_module,
@@ -109,7 +123,34 @@ class TestConfigProviderData:
         assert config_module._PRELOADED_KEYRING_SECRETS == {
             ("tushare", "token"): "tushare-token-secret",
             ("fred", "api_key"): "fred-api_key-secret",
+            ("notification", "email_password"): "notification-email_password-secret",
         }
+
+    @pytest.mark.parametrize(
+        ("env", "keychain", "expected"),
+        [
+            ("env", "keychain", "env"),
+            (None, "keychain", "keychain"),
+            (None, None, "file"),
+        ],
+    )
+    def test_notification_secret_precedence(
+        self, monkeypatch, env: str | None, keychain: str | None, expected: str
+    ) -> None:
+        if env is None:
+            monkeypatch.delenv("EMAIL_PASSWORD", raising=False)
+        else:
+            monkeypatch.setenv("EMAIL_PASSWORD", env)
+        monkeypatch.setattr(
+            config_module, "_load_keyring_secret", lambda _service, _key: keychain
+        )
+        monkeypatch.setattr(
+            config_module,
+            "load_env_file",
+            lambda _loader, _name: {"email_password": "file"},
+        )
+        settings = ConfigProvider().notification_settings(cast(ConfigLoader, object()))
+        assert settings.email_password == expected
 
     def test_preloaded_secret_avoids_worker_keychain_io(self, monkeypatch) -> None:
         """Forked workers inherit parent memory and do not reopen Keychain."""

@@ -1223,8 +1223,7 @@ def _assert_legacy_etf_scope_repair(
         ports.catalog_writer,
         snapshot_reader=ports.snapshot_reader,
         lifecycle_reader=ports.lifecycle_reader,
-        fund_share_qualifies=coverage.qualifies,
-        fund_share_gap=coverage.stored_gap,
+        fund_share_assess=coverage.catalog_coverage,
     )
     for dataset in ("etf_daily", "fund_share"):
         health = facade.get_source_health_report(

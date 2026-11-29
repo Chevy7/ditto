@@ -55,9 +55,9 @@ def notify_close_session(
             "gaps": gaps,
             "details_path": f"/?data-health-date={day.isoformat()}",
         },
-        level=NotificationLevel.WARNING
-        if event == "overdue"
-        else NotificationLevel.INFO,
+        level=NotificationLevel.INFO
+        if event == "recovered"
+        else NotificationLevel.WARNING,
         timestamp=now.astimezone(ZoneInfo("Asia/Shanghai")),
     )
     rendered = templates.render(message, "email")

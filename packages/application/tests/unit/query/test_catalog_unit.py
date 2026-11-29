@@ -302,7 +302,7 @@ def _assert_source_health_summary_rollups(
     ]
     assert [(item.status, item.count) for item in summary.status_counts] == [
         ("fresh", 1),
-        ("stale", 1),
+        ("stale", 0),
         ("missing", 1),
         ("not_applicable", 0),
     ]
@@ -450,9 +450,9 @@ class TestCatalogQueryFacadeSourceHealthSummary:
                     snapshot_reader=stores.snapshots,
                     lifecycle_reader=stores.lifecycle,
                     source_health_reader=health_reader,
-                    fund_share_qualifies=lambda _snapshot, _day: False,
-                    fund_share_gap=lambda _source, day: (
-                        "ETF 行情分母待验" if day == dates[0] else None
+                    fund_share_assess=lambda _receipt, _quotes, _source, day: (
+                        False,
+                        "ETF 行情分母待验" if day == dates[0] else None,
                     ),
                 )
 

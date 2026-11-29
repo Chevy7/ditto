@@ -5,7 +5,9 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, Field
 
-type CloseMailEvent = Literal["overdue", "recovered"]
+type CloseMailEvent = Literal[
+    "overdue", "recovered", "preflight_failed", "nightly_failed"
+]
 
 
 class CloseMailReceipt(BaseModel):

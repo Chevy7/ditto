@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Literal
 
 __all__ = [
     "ETF_DAILY_MARKET_CLASSIFIED_DATES",
     "ETF_DAILY_MARKET_RAW_ROWS",
     "ETF_TRADE_IDENTITY_REQUIRED_DATASETS",
+    "HK_HOLD_QUARTERLY_REGIME_START",
+    "REQUIRED_REFERENCE_MARKET_DATASETS",
     "DatasetSpec",
     "expects_rows_for_market_request",
     "resolve_dataset_spec",
@@ -28,13 +31,24 @@ MARKET_ONLY_INGESTION_LOG_DATASETS = frozenset(
 ETF_DAILY_MARKET_CLASSIFIED_DATES = "etf_market_classified_dates"
 ETF_DAILY_MARKET_RAW_ROWS = "etf_market_raw_rows"
 ETF_TRADE_IDENTITY_REQUIRED_DATASETS = frozenset({"etf_daily", "fund_adj"})
+# 2024-08-19 is the first day under the quarterly Northbound disclosure regime.
+HK_HOLD_QUARTERLY_REGIME_START = date(2024, 8, 19)
 
-# Market requests for these reference tables and daily datasets require rows.
-# Event endpoints such as limit_list and top_list can be genuinely empty.
-_MARKET_ROWS_REQUIRED = frozenset(
+# These reference endpoints return a roster or calendar for the full scope.
+REQUIRED_REFERENCE_MARKET_DATASETS = frozenset(
     {
         "calendar",
         "etf_basic",
+        "futures_basic",
+        "index_basic",
+        "industry_classification",
+        "stock_basic",
+    }
+)
+
+# Event endpoints such as limit_list and top_list can be genuinely empty.
+_MARKET_ROWS_REQUIRED = frozenset(
+    {
         "margin_trading",
         "stock_daily",
         "etf_daily",
@@ -59,8 +73,10 @@ def expects_rows_for_market_request(
 ) -> bool:
     """Whether a full-market request must contain rows in its coverage window."""
     first = _MARKET_ROWS_REQUIRED_FROM.get(dataset_id)
-    return dataset_id in _MARKET_ROWS_REQUIRED or (
-        first is not None and trade_date is not None and trade_date >= first
+    return (
+        dataset_id in REQUIRED_REFERENCE_MARKET_DATASETS
+        or dataset_id in _MARKET_ROWS_REQUIRED
+        or (first is not None and trade_date is not None and trade_date >= first)
     )
 
 
@@ -432,6 +448,8 @@ _SCHEMA_VERSION_OVERRIDES: dict[str, str] = {
     "adj_factor": "market.adj_factor.v1",
     "stock_status": "market.stock_status.v1",
     "etf_daily": "etf.daily.v1",
+    # ETF adjustment receipts now bind the fully resolved market identities.
+    "fund_adj": "market.fund_adj.v2",
     "valuation_metrics": "capital.valuation_metrics.v2",
     "corporate_actions": "fundamental.corporate_actions.v3",
     "dividend": "fundamental.dividend.v5",

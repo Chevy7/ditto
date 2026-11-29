@@ -14,7 +14,10 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshotReader,
     request_parameters_hash,
 )
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.ingestion.partition_state import (
+    PartitionLifecycleReader,
+    ingestion_partition_id,
+)
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 
@@ -277,6 +280,13 @@ class FundShareCoverage:
             or identity is None
             or identity[1] != snapshot.row_count
         ):
+            return None
+        current = self._lifecycle.get_latest_checkpoint(
+            ingestion_partition_id(
+                source=snapshot.source, dataset="fund_share", start=day, end=day
+            )
+        )
+        if current is not None and current.error_code == "ETF_COVERAGE_PENDING":
             return None
         return self._share_rows(
             self._reader.read(snapshot.snapshot_id).frame, day, snapshot.source

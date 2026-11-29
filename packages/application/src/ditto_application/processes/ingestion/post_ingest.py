@@ -46,7 +46,10 @@ from ditto_data.errors import (
 from ditto_data.ingestion.ingestion_cursor_store import (
     IngestionCursorStore,
 )
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.ingestion.partition_state import (
+    PartitionLifecycleReader,
+    ingestion_partition_id,
+)
 from ditto_data.models.ingestion import (
     IngestionQualityEvidence,
     IngestionResult,
@@ -70,7 +73,6 @@ from ditto_application.processes.ingestion.ingestion_evidence import (
     build_evidence_commit_request,
     dataset_schema_version,
     display_snapshot_id,
-    ingestion_partition_id,
     write_quality_evidence,
 )
 from ditto_application.processes.ingestion.list_date_inference import (
@@ -417,8 +419,9 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
             return retained
         provider_payload = retained
 
+    write_intent: str | None = None
     if provider_payload is not None and ctx.evidence_committer is not None:
-        failure = prepare_payload_write(
+        intent = prepare_payload_write(
             provider_payload,
             committer=ctx.evidence_committer,
             trade_date=trade_date,
@@ -430,8 +433,9 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
                 else margin_market_identity_scope(margin_verified_rows)
             ),
         )
-        if failure is not None:
-            return failure
+        if isinstance(intent, IngestionResult):
+            return intent
+        write_intent = intent
 
     with _ingestion_stage("write", dataset, trade_date, ctx.source_name):
         write_result = write_data_safe(
@@ -449,7 +453,11 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         return write_result
 
     if write_result.blocked:
-        return ctx.result_handler.handle_dq_blocked(dataset, trade_date, write_result)
+        rejected = ctx.result_handler.handle_dq_blocked(
+            dataset, trade_date, write_result
+        )
+        record_write_rejection(ctx.evidence_committer, write_intent)
+        return rejected
 
     if (
         margin_verified_rows is not None
@@ -1085,12 +1093,12 @@ def prepare_payload_write(
     chunk_id: str | None,
     source_ticker: str | None = None,
     identity_scope: str | None = None,
-) -> IngestionResult | None:
+) -> IngestionResult | str:
     """Refuse canonical mutation unless its retained input is durably resumable."""
     effective_start = request_window.start or trade_date
     effective_end = request_window.end or trade_date
     try:
-        committer.prepare_payload_write(
+        return committer.prepare_payload_write(
             PartitionWriteIntent(
                 chunk_id=ingestion_partition_id(
                     source=payload.source,
@@ -1124,7 +1132,14 @@ def prepare_payload_write(
             error="PARTITION_INTENT_FAILED",
             message="写入意图持久化失败, 尚未修改数据, 可重试原回补请求",
         )
-    return None
+
+
+def record_write_rejection(
+    committer: IngestionEvidenceCommitter | None, write_intent: str | None
+) -> None:
+    """Close the intent when a storage guard rejects a frame before mutation."""
+    if write_intent is not None and committer is not None:
+        committer.reject_payload_write(write_intent, "DQ_BLOCKED")
 
 
 @contextmanager

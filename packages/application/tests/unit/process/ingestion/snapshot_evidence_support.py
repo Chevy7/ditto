@@ -73,7 +73,9 @@ class _MemoryIngestionLogs:
             for trade_date in (key[2],)
         )
 
-    def save_log(self, log: IngestionLog) -> IngestionLog:
+    def save_log(
+        self, log: IngestionLog, *, count_attempt: bool = True
+    ) -> IngestionLog:
         self._logs[(log.dataset, log.source, log.trade_date)] = log
         return log
 

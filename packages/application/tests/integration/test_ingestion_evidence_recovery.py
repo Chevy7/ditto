@@ -338,6 +338,11 @@ def test_retry_after_evidence_write_before_checkpoint_does_not_duplicate(
     monkeypatch.setattr(lifecycle, "advance_partition", fail_once)
     try:
         assert not committer.commit(request).completed
+        failure = logs.get_log("stock_daily", "tushare", "2026-07-17")
+        assert failure is not None
+        assert failure.status is IngestionStatus.FAIL
+        assert failure.attempts == 1
+        assert failure.rows == 1
         retry = replace(
             request,
             provider_snapshot=replace(
@@ -348,9 +353,10 @@ def test_retry_after_evidence_write_before_checkpoint_does_not_duplicate(
         assert len(snapshots.list_snapshots()) == 1
         log = logs.get_log("stock_daily", "tushare", "2026-07-17")
         assert log is not None
-        assert log.attempts == 1
+        assert log.attempts == 2
         events = lifecycle.list_events(request.chunk_id)
         assert committer.commit(retry).completed
+        assert logs.get_log("stock_daily", "tushare", "2026-07-17") == log
         assert lifecycle.list_events(request.chunk_id) == events
     finally:
         pool.close()

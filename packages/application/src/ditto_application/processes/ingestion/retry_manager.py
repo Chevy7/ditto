@@ -117,6 +117,12 @@ class RetryManager:
 
         self._source = source
 
+    def release_failed_key(self, dataset: str, day: str, *, max_attempts: int) -> bool:
+        """Reopen one exhausted key for future repair."""
+        return self._ingestion_log_store.release_failed_key(
+            dataset, self._source, day, max_attempts=max_attempts
+        )
+
     def get_failed_dates(
         self,
         dataset: str,

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
+from functools import partial
+from zoneinfo import ZoneInfo
 
 from ditto_data.catalog import (
     DataAssetRef,
@@ -14,7 +16,9 @@ from ditto_data.catalog import (
 )
 from ditto_data.catalog.dataset_spec import MARKET_ONLY_INGESTION_LOG_DATASETS
 from ditto_data.catalog.snapshot_completion import (
+    attests_empty_provider_response,
     canonical_write_identity,
+    is_completed_checkpoint,
     margin_market_row_count,
 )
 from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
@@ -22,8 +26,10 @@ from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapsho
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 
 from ditto_application.catalog_freshness import (
+    CatalogFreshnessStatus,
     SourceCoverageEvidence,
     dataset_namespace,
+    observation_exemption,
     observed_at,
     select_source_from_coverage,
     source_coverage_evidence,
@@ -31,6 +37,7 @@ from ditto_application.catalog_freshness import (
 )
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.catalog_source_health import (
+    CatalogCoverageReason,
     CatalogSourceHealth,
     CatalogSourceHealthAttentionItem,
     CatalogSourceHealthAttentionReason,
@@ -125,16 +132,16 @@ class CatalogQueryFacade:
             tuple[bool, str | None],
         ]
         | None = None,
-        fund_share_qualifies: Callable[[ProviderSnapshot, str], bool] | None = None,
-        fund_share_gap: Callable[[str, str], str | None] | None = None,
+        stored_rows: Callable[[str, str], int | None] | None = None,
+        trading_days: Callable[[str, str], list[str]] | None = None,
     ) -> None:
         self._data_catalog_reader = data_catalog_reader
         self._snapshot_reader = snapshot_reader
         self._lifecycle_reader = lifecycle_reader
         self._source_health_reader = source_health_reader
         self._fund_share_assess = fund_share_assess
-        self._fund_share_qualifies = fund_share_qualifies
-        self._fund_share_gap = fund_share_gap
+        self._stored_rows = stored_rows
+        self._trading_days = trading_days
 
     def list_assets(
         self,
@@ -189,6 +196,19 @@ class CatalogQueryFacade:
             dataset_id, trade_date, normalized_sources, evidence
         )
 
+    def latest_source_health_date(self) -> str:
+        """Choose the most recent applicable A-share session for the overview."""
+        now = datetime.now(ZoneInfo("Asia/Shanghai"))
+        day = now.date() - timedelta(days=now.time() < time(15))
+        dates = (
+            self._trading_days((day - timedelta(days=31)).isoformat(), day.isoformat())
+            if self._trading_days is not None
+            else ()
+        )
+        if not dates:
+            raise AppQueryError("source health requires a populated trading calendar")
+        return max(dates)
+
     def _source_health_report(
         self,
         dataset_id: str,
@@ -225,7 +245,9 @@ class CatalogQueryFacade:
             source for source in candidate_sources if source != default_source
         )
         unsupported_sources = tuple(
-            source for source in normalized_sources if source not in candidate_sources
+            source
+            for source in normalized_sources
+            if source not in candidate_sources and source != "config"
         )
         failover_from_default = selected_source != default_source
         selected_source_health = source_health_for_source(
@@ -326,34 +348,84 @@ class CatalogQueryFacade:
             for dataset in datasets
             for source in _supported_sources(dataset, sources)
         )
+        if self._fund_share_assess is not None:
+            quote_keys = (
+                ("etf_daily", source)
+                for dataset, source in keys
+                if dataset == "fund_share"
+            )
+            keys = tuple(dict.fromkeys((*keys, *quote_keys)))
         if self._source_health_reader is not None:
-            if self._fund_share_assess is not None:
-                keys = tuple(
-                    dict.fromkeys(
-                        (
-                            *keys,
-                            *(
-                                ("etf_daily", source)
-                                for dataset, source in keys
-                                if dataset == "fund_share"
-                            ),
-                        )
-                    )
+            evidence = source_coverage_for_scope(self._source_health_reader, keys, days)
+        elif self._snapshot_reader is not None and self._lifecycle_reader is not None:
+            coverage_for_date = partial(
+                source_coverage_evidence, self._snapshot_reader, self._lifecycle_reader
+            )
+            evidence = {
+                (dataset, source, day): coverage_for_date(
+                    dataset=dataset, source=source, trade_date=day
                 )
-            return source_coverage_for_scope(self._source_health_reader, keys, days)
+                for dataset, source in keys
+                for day in days
+            }
+        else:
+            evidence = {}
+        if ("etf_reference", "config") in keys:
+            evidence.update(self._reference_coverage(days))
+        return evidence
+
+    def _reference_coverage(
+        self, days: tuple[str, ...]
+    ) -> dict[tuple[str, str, str], SourceCoverageEvidence]:
+        """An observed static reference carries forward within its freshness SLA."""
         if self._snapshot_reader is None or self._lifecycle_reader is None:
             return {}
-        return {
-            (dataset, source, day): source_coverage_evidence(
-                self._snapshot_reader,
-                self._lifecycle_reader,
-                dataset=dataset,
-                source=source,
-                trade_date=day,
+        spec = default_dataset_metadata()["etf_reference"]
+        sla = spec.freshness_sla_hours
+        if sla is None:
+            return {}
+        results: dict[tuple[str, str, str], SourceCoverageEvidence] = {}
+        zone = ZoneInfo("Asia/Shanghai")
+        samples = self._snapshot_reader.list_snapshots(
+            dataset_id="etf_reference", source="config"
+        )
+        samples_by_id = {item.snapshot_id: item for item in samples}
+        completed = [
+            (snapshot, checkpoint.updated_at)
+            for checkpoint in self._lifecycle_reader.list_complete(
+                dataset_id="etf_reference", source="config"
             )
-            for dataset, source in keys
-            for day in days
-        }
+            if (snapshot := samples_by_id.get(checkpoint.complete_evidence_id or ""))
+            is not None
+            and is_completed_checkpoint(checkpoint, snapshot, None)
+        ]
+        now = datetime.now(zone)
+        for day in days:
+            cutoff = min(
+                datetime.combine(date.fromisoformat(day), time.max, tzinfo=zone),
+                now,
+            )
+            visible = [
+                (moment, snapshot)
+                for snapshot, completed_at in completed
+                if snapshot.request_end <= day and completed_at <= cutoff
+                for moment in snapshot.observations
+                if moment <= cutoff
+            ]
+            key = ("etf_reference", "config", day)
+            if visible:
+                observation, snapshot = max(
+                    visible, key=lambda pair: (pair[0], pair[1].snapshot_id)
+                )
+                status = (
+                    "fresh" if cutoff - observation <= timedelta(hours=sla) else "stale"
+                )
+                results[key] = SourceCoverageEvidence(
+                    "config", status, sla, snapshot, observation, snapshot
+                )
+            else:
+                results[key] = SourceCoverageEvidence("config", "missing", sla)
+        return results
 
     def _to_source_health(
         self,
@@ -371,59 +443,111 @@ class CatalogQueryFacade:
                 supported=True,
                 freshness_status="missing",
                 freshness_sla_hours=None,
+                coverage_reason="unknown",
             )
         snapshot = evidence.snapshot
-        status = evidence.status
-        freshness_at = observed_at(snapshot) if snapshot is not None else None
-        row_count = _source_health_rows(snapshot, trade_date)
-        if snapshot is not None and dataset_id in MARKET_ONLY_INGESTION_LOG_DATASETS:
-            freshness_at = evidence.completed_at
-        coverage_gap = None
-        if dataset_id == "fund_share":
-            if self._fund_share_assess is not None:
-                qualifies, coverage_gap = self._fund_share_assess(
-                    snapshot,
-                    quote_evidence.snapshot if quote_evidence else None,
-                    source,
-                    trade_date,
-                )
-            else:
-                qualifies = (
-                    snapshot is not None
-                    and self._fund_share_qualifies is not None
-                    and self._fund_share_qualifies(snapshot, trade_date)
-                )
-                if self._fund_share_gap is not None:
-                    coverage_gap = self._fund_share_gap(source, trade_date)
-            if snapshot is not None and not qualifies:
-                status = "stale"
-        if coverage_gap is not None:
+        status, coverage_gap = self._etf_coverage(
+            dataset_id, trade_date, evidence, quote_evidence
+        )
+        stored_row_count = (
+            self._stored_rows(dataset_id, trade_date)
+            if source == "tushare" and self._stored_rows is not None
+            else None
+        )
+        reason = self._coverage_reason(
+            dataset_id, trade_date, evidence, status, stored_row_count
+        )
+        if reason in {
+            "cycle_not_applicable",
+            "regime_not_applicable",
+            "registered_not_live",
+        }:
+            status = "not_applicable"
+        elif reason == "stored_pending_verification":
             status = "stale"
-        elif dataset_id == "etf_daily" and source == "tushare" and status == "stale":
-            coverage_gap = "ETF 行情市场回执的原始候选分类待验。"
-        elif (
-            dataset_id == "fund_share"
-            and (
-                self._fund_share_gap is not None or self._fund_share_assess is not None
-            )
-            and status != "fresh"
-        ):
-            coverage_gap = "报价 ETF 的已存份额已覆盖。市场范围完成回执待核验。"
         return CatalogSourceHealth(
             source=source,
             supported=True,
             freshness_status=status,
             freshness_sla_hours=evidence.sla_hours,
-            freshness_at=freshness_at,
+            freshness_at=_source_health_time(dataset_id, evidence),
             storage_uri=snapshot.payload_uri if snapshot is not None else None,
             schema_hash=(
                 snapshot.schema_fingerprint or snapshot.schema_version
                 if snapshot is not None
                 else None
             ),
-            row_count=row_count,
+            row_count=_source_health_rows(snapshot, trade_date),
             coverage_gap=coverage_gap,
+            coverage_reason=reason,
+            stored_row_count=stored_row_count,
+            last_error_code=evidence.latest_log.error_code
+            if evidence.latest_log
+            else None,
         )
+
+    def _etf_coverage(
+        self,
+        dataset: str,
+        day: str,
+        evidence: SourceCoverageEvidence,
+        quotes: SourceCoverageEvidence | None,
+    ) -> tuple[CatalogFreshnessStatus, str | None]:
+        if (
+            dataset == "etf_daily"
+            and evidence.source == "tushare"
+            and evidence.status == "stale"
+        ):
+            return "stale", "ETF 行情市场回执的原始候选分类待验。"
+        if dataset != "fund_share":
+            return evidence.status, None
+        if self._fund_share_assess is None:
+            return ("stale" if evidence.snapshot is not None else evidence.status), None
+        qualified, gap = self._fund_share_assess(
+            evidence.snapshot, quotes.snapshot if quotes else None, evidence.source, day
+        )
+        if gap is not None:
+            return "stale", gap
+        if qualified:
+            return evidence.status, None
+        return (
+            "stale" if evidence.snapshot is not None else evidence.status,
+            "ETF 市场份额完成回执待核验。",
+        )
+
+    def _coverage_reason(
+        self,
+        dataset: str,
+        day: str,
+        evidence: SourceCoverageEvidence,
+        status: CatalogFreshnessStatus,
+        stored_rows: int | None,
+    ) -> CatalogCoverageReason | None:
+        if dataset == "etf_dividend":
+            return "registered_not_live"
+        if status == "fresh":
+            return (
+                "no_events"
+                if evidence.snapshot
+                and attests_empty_provider_response(evidence.snapshot)
+                else None
+            )
+        exemption = observation_exemption(dataset, day, self._trading_days)
+        if exemption and not (
+            dataset == "etf_reference" and evidence.snapshot is not None
+        ):
+            return exemption
+        if (stored_rows or 0) > 0 or (
+            evidence.latest_log is not None and (evidence.latest_log.rows or 0) > 0
+        ):
+            return "stored_pending_verification"
+        if (
+            dataset == "pledge_ratio"
+            and evidence.latest_log is not None
+            and evidence.latest_log.error_code == "EMPTY_DATA_UNEXPECTED"
+        ):
+            return "suspected_supply_stop"
+        return "unknown" if evidence.observed else "never_attempted"
 
 
 def _supported_sources(dataset: str, sources: tuple[str, ...]) -> tuple[str, ...]:
@@ -443,6 +567,14 @@ def _source_health_rows(
         written = canonical_write_identity(snapshot)
         return written[1] if written is not None else None
     return snapshot.row_count
+
+
+def _source_health_time(
+    dataset: str, evidence: SourceCoverageEvidence
+) -> datetime | None:
+    if dataset == "etf_reference" or dataset in MARKET_ONLY_INGESTION_LOG_DATASETS:
+        return evidence.completed_at
+    return observed_at(evidence.snapshot) if evidence.snapshot is not None else None
 
 
 def _to_catalog_asset(entry: DataCatalogEntry) -> CatalogAsset:

@@ -13,8 +13,10 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 from ditto_platform.foundation import logger
+from ditto_platform.services.notification.config import NotificationSettings
 from prefect import Flow, deploy
 from prefect.schedules import Cron, Schedule
 from prefect.types.entrypoint import EntrypointType
@@ -28,6 +30,12 @@ from ditto_apps.jobs.flows import (
     retry_failed_flow,
 )
 from ditto_apps.jobs.flows.backtest import run_backtest_flow
+from ditto_apps.jobs.flows.close_alerts import (
+    CLOSE_FAILURE_NOTIFIER,
+    install_close_failure_automation,
+    nightly_close_failure_flow,
+    nightly_close_preflight_flow,
+)
 from ditto_apps.jobs.flows.history_publication import (
     close_session_deadline_flow,
     nightly_close_flow,
@@ -36,6 +44,7 @@ from ditto_apps.jobs.flows.repair import (
     fred_published_refresh_flow,
     margin_published_refresh_flow,
 )
+from ditto_apps.registry.container import make_app_container
 
 # ---------------------------------------------------------------------------
 # Cron 调度定义
@@ -341,6 +350,7 @@ def deploy_all_flows(
     scope: str = "all",
     *,
     include_backtest: bool = False,
+    close_preflight_api_origin: str | None = None,
 ) -> None:
     """
     部署 Flows 到 Prefect (3.x)。
@@ -351,6 +361,7 @@ def deploy_all_flows(
         push: 是否推送镜像到注册表
         scope: "all"=全部部署（EOD 门槛生效）；"ingestion"=数据-only（无 EOD/backtest）
         include_backtest: ingestion 范围下追加 backtest 部署
+        close_preflight_api_origin: 真实到件确认后启用告警时传正式 API origin。
 
     该函数会：
     1. scope=all 时部署 EOD 编排流程（定时: 交易日 22:45，需 EOD sleeve 环境变量）
@@ -374,8 +385,11 @@ def deploy_all_flows(
     # 准备部署列表 (使用 to_deployment 方法)
     # entrypoint_type=MODULE_PATH: worker 以本机 venv 按模块导入 flow，
     # 无需 Docker 镜像或远端存储（process work pool 的本地部署形态）
+    configs = _get_flow_configs(scope, include_backtest=include_backtest)
+    if close_preflight_api_origin is not None:
+        configs.extend(_close_alert_config(close_preflight_api_origin, configs))
     deployments: list[Any] = []
-    for config in _get_flow_configs(scope, include_backtest=include_backtest):
+    for config in configs:
         flow_obj = _resolve_flow(config.flow)
         deployment = flow_obj.to_deployment(
             name=config.deployment_name,
@@ -394,8 +408,56 @@ def deploy_all_flows(
         image=image,
         push=push,
     )
+    if close_preflight_api_origin is not None:
+        install_close_failure_automation()
 
     logger.info("Prefect Flows 部署完成", event="deploy_complete")
+
+
+def _close_alert_config(
+    api_origin: str, existing: list[FlowDeploymentConfig]
+) -> tuple[FlowDeploymentConfig, FlowDeploymentConfig]:
+    """Require the formal close and the enabled SMTP channel before registration."""
+    parsed = urlsplit(api_origin)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("Close preflight requires a formal HTTP API origin")
+    if not any(item.deployment_name == "nightly-close-prod" for item in existing):
+        raise ValueError("Close preflight requires nightly-close-prod")
+    container = make_app_container()
+    try:
+        settings = container.get(NotificationSettings)
+        if not (
+            settings.email_to and settings.email_username and settings.email_password
+        ):
+            raise ValueError(
+                "Close alerts require configured SMTP credentials and recipients"
+            )
+    finally:
+        container.close()
+    return (
+        FlowDeploymentConfig(
+            flow=nightly_close_preflight_flow,
+            deployment_name="nightly-close-preflight-prod",
+            description="交易日 21:45 预检夜链、worker 与正式 API",
+            parameters={"api_origin": api_origin},
+            tags=["production", "close-alerts"],
+            schedule=Cron("45 21 * * 1-5", timezone="Asia/Shanghai"),
+        ),
+        FlowDeploymentConfig(
+            flow=nightly_close_failure_flow,
+            deployment_name=CLOSE_FAILURE_NOTIFIER.split("/", 1)[1],
+            description="收盘夜链失败或崩溃时发送一次告警",
+            parameters={},
+            tags=["production", "close-alerts"],
+        ),
+    )
 
 
 def list_flows() -> dict[str, str]:
@@ -441,6 +503,11 @@ def main() -> None:
         default="my-work-pool",
         help="目标 work pool 名称(须预先创建)",
     )
+    parser.add_argument(
+        "--enable-close-alerts",
+        metavar="FORMAL_API_ORIGIN",
+        help="真实到件确认后启用 21:45 预检和失败告警",
+    )
     args = parser.parse_args()
 
     if args.command == "list":
@@ -453,6 +520,7 @@ def main() -> None:
         work_pool_name=args.work_pool,
         scope=args.scope,
         include_backtest=args.with_backtest,
+        close_preflight_api_origin=args.enable_close_alerts,
     )
 
 

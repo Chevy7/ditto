@@ -59,6 +59,7 @@ from ditto_application.processes.ingestion.post_ingest import (
     handle_fetch_error,
     prepare_payload_write,
     record_data_catalog_entry,
+    record_write_rejection,
     retain_provider_payload,
     write_data_safe,
 )
@@ -350,7 +351,7 @@ def _process_fetched_data_by_instrument(  # noqa: PLR0911 - fail-closed stages
     )
     if isinstance(retained, IngestionResult):
         return retained
-    provider_payload = retained
+    provider_payload, write_intent = retained
 
     # #661：与 post_ingest 同源策略（窗口修订容忍数据集 KEEP_LAST）。
     on_duplicate = nightly_on_duplicate(dataset, force=force)
@@ -371,9 +372,11 @@ def _process_fetched_data_by_instrument(  # noqa: PLR0911 - fail-closed stages
         return write_result
 
     if write_result.blocked:
-        return ctx.result_handler.handle_dq_blocked(
+        rejected = ctx.result_handler.handle_dq_blocked(
             dataset, params.start_date, write_result
         )
+        record_write_rejection(ctx.evidence_committer, write_intent)
+        return rejected
     catalog_ctx = CatalogWriteContext(
         dataset=dataset,
         trade_date=params.start_date,
@@ -476,10 +479,10 @@ def _retain_instrument_provider_payload(
     chunk_id: str | None,
     source_ticker: str,
     quality_equivalent: bool,
-) -> ProviderPayloadArtifact | IngestionResult | None:
-    """Retain R2 payloads while leaving non-evidence ingestion unchanged."""
+) -> tuple[ProviderPayloadArtifact | None, str | None] | IngestionResult:
+    """Retain the input and its exact write intent for an instrument range."""
     if ctx.evidence_committer is None:
-        return None
+        return None, None
     retained = retain_provider_payload(
         df,
         dataset=dataset,
@@ -487,23 +490,20 @@ def _retain_instrument_provider_payload(
         source_name=ctx.source_name,
         writer=ctx.provider_payload_writer,
     )
-
     if isinstance(retained, IngestionResult):
         return retained
-    return (
-        prepare_payload_write(
-            retained,
-            committer=ctx.evidence_committer,
-            trade_date=params.start_date,
-            request_window=RequestWindow(None, params.end_date),
-            chunk_id=chunk_id,
-            source_ticker=source_ticker,
-            identity_scope=equivalent_quality_identity_scope(source_ticker)
-            if quality_equivalent
-            else None,
-        )
-        or retained
+    intent = prepare_payload_write(
+        retained,
+        committer=ctx.evidence_committer,
+        trade_date=params.start_date,
+        request_window=RequestWindow(None, params.end_date),
+        chunk_id=chunk_id,
+        source_ticker=source_ticker,
+        identity_scope=equivalent_quality_identity_scope(source_ticker)
+        if quality_equivalent
+        else None,
     )
+    return intent if isinstance(intent, IngestionResult) else (retained, intent)
 
 
 def _fetch_by_dataset(

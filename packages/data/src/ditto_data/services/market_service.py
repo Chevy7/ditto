@@ -282,6 +282,25 @@ class MarketService:
         )
         return df
 
+    def etf_storage_row_count(self, dataset: str, day: str) -> int | None:
+        """Count physical ETF market rows for a single business date."""
+        readers = {
+            "etf_daily": self.get_etf_bars,
+            "fund_adj": self.get_fund_adj,
+            "fund_share": self.get_fund_share,
+        }
+        reader = readers.get(dataset)
+        if reader is None:
+            return None
+        try:
+            rows = reader(day, day)
+        except (OSError, ValueError, pl.exceptions.PolarsError):
+            logger.exception(
+                "etf_storage_count_failed", dataset=dataset, trade_date=day
+            )
+            return None
+        return rows.height if rows is not None else None
+
     def get_limit_list(self, start: str, end: str) -> pl.DataFrame:
         """Read disclosed limit events; absent ST rows are not negative events."""
         if self._read_ports.limit_list is None:

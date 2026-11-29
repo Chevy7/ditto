@@ -479,19 +479,19 @@ datasets:
     declared:
       frequency: source_defined
       update_frequency: 每日
-      coverage_start_rule: 观察起点 2013-01-04
+      coverage_start_rule: 以可核验的观察起点为准
       currency: null
       timezone: source_defined
       typical_available_time: 08:30:00
       scope: 现有真实参考观察及后续；不伪造历史 config
     measured:
       storage: sqlite:etf_reference_observation
-      rows: 1774103
-      instruments: 1870
-      start: '2013-01-04'
-      end: '2026-11-06'
+      rows: 2384402
+      instruments: 1896
+      start: '2012-01-04'
+      end: '2026-11-27'
       date_axis: observed_on
-      measured_at: '2026-11-07T02:01:16.375443+00:00'
+      measured_at: '2026-11-29T14:15:54.437347+00:00'
     catalog_latest:
       date: null
       partition_rows: null

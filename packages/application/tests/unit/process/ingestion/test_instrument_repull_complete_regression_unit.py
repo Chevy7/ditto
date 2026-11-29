@@ -52,7 +52,7 @@ class _Recorder:
     def upsert_asset(self, value: object) -> None:
         self.values.append(value)
 
-    def save_log(self, value: object) -> object:
+    def save_log(self, value: object, *, count_attempt: bool = True) -> object:
         self.values.append(value)
         return value
 

@@ -12265,6 +12265,18 @@
             "description": "目标业务日实际 ETF 份额覆盖与缺项",
             "title": "Coverage Gap"
           },
+          "coverage_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "业务日覆盖归因",
+            "title": "Coverage Reason"
+          },
           "freshness_at": {
             "anyOf": [
               {
@@ -12293,6 +12305,18 @@
             "description": "该来源在指定交易日的 freshness 状态",
             "title": "Freshness Status",
             "type": "string"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次摄取失败代码",
+            "title": "Last Error Code"
           },
           "row_count": {
             "anyOf": [
@@ -12334,6 +12358,18 @@
             ],
             "description": "Catalog asset storage URI",
             "title": "Storage Uri"
+          },
+          "stored_row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "目标业务日已存规范行数",
+            "title": "Stored Row Count"
           },
           "supported": {
             "description": "该来源是否被数据集 metadata 支持",
@@ -12458,7 +12494,7 @@
             "type": "array"
           },
           "status_counts": {
-            "description": "按 freshness 状态聚合的 source health 数量",
+            "description": "每个数据集和日期按所选来源 freshness 状态计一份",
             "items": {
               "$ref": "#/components/schemas/CatalogSourceHealthStatusCountResponse"
             },
@@ -13069,7 +13105,9 @@
       "CloseMailEvent": {
         "enum": [
           "overdue",
-          "recovered"
+          "recovered",
+          "preflight_failed",
+          "nightly_failed"
         ],
         "type": "string"
       },
@@ -43754,31 +43792,45 @@
         "operationId": "ingestion_get_catalog_source_health_summary_report",
         "parameters": [
           {
-            "description": "数据集 ID 列表",
+            "description": "缺省使用全部登记数据集",
             "in": "query",
             "name": "dataset_ids",
-            "required": true,
+            "required": false,
             "schema": {
-              "description": "数据集 ID 列表",
-              "items": {
-                "type": "string"
-              },
-              "title": "Dataset Ids",
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "缺省使用全部登记数据集",
+              "title": "Dataset Ids"
             }
           },
           {
-            "description": "交易日期列表",
+            "description": "缺省使用最近适用的交易日",
             "in": "query",
             "name": "trade_dates",
-            "required": true,
+            "required": false,
             "schema": {
-              "description": "交易日期列表",
-              "items": {
-                "type": "string"
-              },
-              "title": "Trade Dates",
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "缺省使用最近适用的交易日",
+              "title": "Trade Dates"
             }
           },
           {

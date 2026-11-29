@@ -8,6 +8,8 @@ from datetime import date, datetime, timedelta
 from time import perf_counter
 from zoneinfo import ZoneInfo
 
+from ditto_data.catalog import default_dataset_metadata
+from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import (
     PartitionLifecycleReader,
@@ -21,7 +23,11 @@ from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.instrument import InstrumentIngestParams
 from ditto_platform.foundation import logger
 
-from ditto_application.catalog_freshness import completed_covering_snapshot
+from ditto_application.catalog_freshness import (
+    completed_covering_snapshot,
+    observation_exemption,
+    source_coverage_for_scope,
+)
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.bootstrap_planner import (
     BootstrapChunk,
@@ -72,6 +78,7 @@ class BackfillManager:
         snapshot_reader: ProviderSnapshotReader | None = None,
         lifecycle_reader: PartitionLifecycleReader | None = None,
         fund_share_qualifies: Callable[[ProviderSnapshot, str], bool] | None = None,
+        source_health_reader: SourceHealthEvidenceReader | None = None,
     ) -> None:
         """
         初始化 BackfillManager。
@@ -84,6 +91,7 @@ class BackfillManager:
                 构成空洞发现的完成事实。
             lifecycle_reader: 分区生命周期读端口。
             fund_share_qualifies: 基金份额市场回执与现行值的资格判断。
+            source_health_reader: 目标范围内的原件、检查点与摄取尝试。
 
         """
         self._coordinator = coordinator
@@ -94,6 +102,51 @@ class BackfillManager:
         self._snapshot_reader = snapshot_reader
         self._lifecycle_reader = lifecycle_reader
         self._fund_share_qualifies = fund_share_qualifies
+        self._source_health_reader = source_health_reader
+
+    def unobserved_required_keys(
+        self, datasets: Collection[str], source: str, start: str, end: str
+    ) -> tuple[tuple[str, str], ...]:
+        """Return missing day-level attempts, newest business dates first."""
+        if self._source_health_reader is None:
+            return ()
+        metadata = default_dataset_metadata()
+        keys = tuple(
+            (dataset, source)
+            for dataset in sorted(set(datasets))
+            if (spec := metadata.get(dataset)) is not None
+            and spec.supports_source(source)
+            and spec.supports_date_ingestion
+        )
+        trading_days = self._metadata_service.list_trading_days
+        days = tuple(reversed(trading_days(start, end)))
+        evidence = source_coverage_for_scope(self._source_health_reader, keys, days)
+        return tuple(
+            (dataset, day)
+            for day in days
+            for dataset, provider in keys
+            if not evidence[dataset, provider, day].attempted_on_request_date
+            and observation_exemption(dataset, day, trading_days) is None
+        )
+
+    def audit_holes(
+        self, dataset: str, source: str, start: str, end: str
+    ) -> tuple[int, tuple[str, ...]]:
+        """Count the repair planner's expected dates and unqualified dates."""
+        if not self._metadata_service.get_last_trading_day():
+            raise AppProcessError("repair census requires a populated trading calendar")
+        plan = self._bootstrap_planner.plan(
+            dataset_id=dataset,
+            source=source,
+            start_date=start,
+            end_date=min(end, repair_scan_horizon()),
+            include_complete=True,
+        )
+        expected = _planned_dates(plan)
+        covered = self._completed_snapshot_dates(
+            dataset=dataset, source=source, expected_dates=expected
+        )
+        return len(expected), tuple(day for day in expected if day not in covered)
 
     def backfill_range(
         self,
@@ -451,6 +504,22 @@ class BackfillManager:
         """
         if self._snapshot_reader is None or self._lifecycle_reader is None:
             return set()
+        if self._source_health_reader is not None:
+            scoped = source_coverage_for_scope(
+                self._source_health_reader, ((dataset, source),), tuple(expected_dates)
+            )
+            return {
+                day
+                for day in expected_dates
+                if (snapshot := scoped[dataset, source, day].snapshot) is not None
+                and (
+                    dataset != "fund_share"
+                    or (
+                        self._fund_share_qualifies is not None
+                        and self._fund_share_qualifies(snapshot, day)
+                    )
+                )
+            }
         evidenced_dates: set[str] = set()
         for day in expected_dates:
             snapshot = completed_covering_snapshot(

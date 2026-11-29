@@ -26,6 +26,10 @@ from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPla
 from ditto_application.processes.ingestion.published_refresh import MarginReadinessQuery
 from ditto_data.catalog import DataAssetRef, DataCatalogEntry, DataSchemaFingerprint
 from ditto_data.catalog.snapshot_completion import snapshot_completed
+from ditto_data.ingestion.partition_state import (
+    PartitionCheckpoint,
+    PartitionLifecycleStatus,
+)
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
 from packages.application.tests.unit.process.ingestion import (
     snapshot_evidence_support as _evidence_support,
@@ -128,6 +132,60 @@ def test_observed_at_prefers_latest_observation_event() -> None:
         assert first.observations
         assert observed_at(first) == first.created_at
         assert observed_at(first) == first.observations[-1]
+
+
+@pytest.mark.parametrize(
+    ("age", "intent", "error", "expected"),
+    [
+        (timedelta(minutes=5), "intent:revision", None, "stale"),
+        (timedelta(hours=25), "intent:revision", None, "fresh"),
+        (timedelta(minutes=5), "intent:revision", "DQ_BLOCKED", "fresh"),
+        (timedelta(minutes=5), None, None, "fresh"),
+    ],
+)
+def test_only_open_write_intents_suspend_prior_completion(
+    age: timedelta, intent: str | None, error: str | None, expected: str
+) -> None:
+    day = "2026-11-20"
+    with _evidence_support.evidence_stores() as stores:
+        _evidence_support.commit_snapshot(
+            stores,
+            dataset="stock_daily",
+            request_start=day,
+            request_end=day,
+            checksum="a" * 32,
+            row_count=1,
+            schema_version="market.stock_daily.v1",
+        )
+        observed = datetime.now(UTC) - age
+        stores.lifecycle.plan_partition(
+            PartitionCheckpoint(
+                chunk_id="separate-revision",
+                dataset_id="stock_daily",
+                source="tushare",
+                request_start=day,
+                request_end=day,
+                status=PartitionLifecycleStatus.PLANNED,
+                payload_id=intent,
+                complete_evidence_id=None,
+                error_code=None,
+                updated_at=observed,
+            )
+        )
+        if error is not None:
+            stores.lifecycle.record_partition_error(
+                "separate-revision", error_code=error, occurred_at=observed
+            )
+        assert (
+            source_coverage_evidence(
+                stores.snapshots,
+                stores.lifecycle,
+                dataset="stock_daily",
+                source="tushare",
+                trade_date=day,
+            ).status
+            == expected
+        )
 
 
 @pytest.mark.parametrize(
@@ -305,7 +363,11 @@ def test_source_coverage_evidence_uses_completed_snapshots_only() -> None:
             sla_hours=36,
             snapshot=tushare.snapshot,
             completed_at=datetime(2026, 7, 1, 9, tzinfo=UTC),
+            latest_observation=tushare.latest_observation,
+            exact_observation=True,
         )
+        assert tushare.latest_observation is not None
+        assert tushare.latest_observation.checksum == "b" * 32
         assert tushare.snapshot is not None
         assert tushare.snapshot.row_count == 5
         assert (akshare.status, akshare.snapshot) == ("stale", None)

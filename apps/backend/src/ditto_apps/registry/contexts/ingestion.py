@@ -219,6 +219,7 @@ def create_ingestion_bundle(
                 bootstrap_planner=container.get(BootstrapPlanner),
                 snapshot_reader=snapshot_reader,
                 lifecycle_reader=lifecycle_reader,
+                source_health_reader=container.get(SourceHealthEvidenceReader),
                 fund_share_qualifies=FundShareCoverage(
                     market_service,
                     metadata_service,

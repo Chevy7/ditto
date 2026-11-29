@@ -183,6 +183,37 @@ class TestFundDailyUniverseIntersection:
             ETFTushareAdapter(_client=client).fetch_etf_daily(trade_date="2024-03-29")
 
     @pytest.mark.parametrize(
+        ("day", "ticker", "excluded"),
+        [
+            ("2020-12-31", "150012.SZ", True),
+            ("2021-01-05", "150012.SZ", False),
+            ("2020-12-31", "1500011.SZ", False),
+            ("2025-07-07", "184801.SZ", True),
+            ("2025-07-08", "184801.SZ", False),
+        ],
+    )
+    def test_classifies_historical_non_etf_quotes(self, mocker, day, ticker, excluded):
+        quotes = pl.concat(
+            [
+                _fund_daily_response(),
+                _fund_daily_response()
+                .head(1)
+                .with_columns(pl.lit(ticker).alias("ts_code")),
+            ]
+        ).with_columns(pl.lit(day.replace("-", "")).alias("trade_date"))
+        adapter = ETFTushareAdapter(
+            _client=_client_mock(
+                mocker, {"etf_basic": _etf_basic_response(), "fund_daily": quotes}
+            )
+        )
+        if excluded:
+            result = adapter.fetch_etf_daily(trade_date=day)
+            assert result["source_ticker"].to_list() == [_ETF, _ETF_2]
+        else:
+            with pytest.raises(SourceFetchError, match=escape(ticker)):
+                adapter.fetch_etf_daily(trade_date=day)
+
+    @pytest.mark.parametrize(
         "exchange_quote",
         [
             "missing",

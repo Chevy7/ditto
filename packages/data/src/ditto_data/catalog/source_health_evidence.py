@@ -5,6 +5,7 @@ from typing import Protocol
 
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.ingestion.partition_state import PartitionCheckpoint
+from ditto_data.models.ingestion import IngestionLog
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,6 +15,7 @@ class SourceHealthFacts:
     snapshots: tuple[ProviderSnapshot, ...]
     pending: tuple[PartitionCheckpoint, ...]
     completions: tuple[PartitionCheckpoint, ...]
+    logs: tuple[IngestionLog, ...] = ()
 
 
 class SourceHealthEvidenceReader(Protocol):

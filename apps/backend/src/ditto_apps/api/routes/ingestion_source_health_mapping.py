@@ -43,6 +43,9 @@ def to_catalog_source_health_response(
         schema_hash=item.schema_hash,
         row_count=item.row_count,
         coverage_gap=item.coverage_gap,
+        coverage_reason=item.coverage_reason,
+        stored_row_count=item.stored_row_count,
+        last_error_code=item.last_error_code,
     )
 
 

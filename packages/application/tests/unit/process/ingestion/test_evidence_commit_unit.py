@@ -40,7 +40,7 @@ class _Recorder:
     def upsert_asset(self, value: object) -> None:
         self._record(value)
 
-    def save_log(self, value: object) -> object:
+    def save_log(self, value: object, *, count_attempt: bool = True) -> object:
         self._record(value)
         return value
 
@@ -377,7 +377,15 @@ def test_rerun_recovers_failure_without_rewriting_payload(tmp_path: Path) -> Non
             and event.evidence_id is not None
         ]
         assert len(payload_events) == 1
-        assert len(logs.values) == 1
+        assert logs.values == [
+            replace(
+                request.success_log,
+                status=IngestionStatus.FAIL,
+                error_code="CATALOG_WRITE_FAILED",
+                error_message=request.chunk_id,
+            ),
+            request.success_log,
+        ]
     finally:
         pool.close()
 

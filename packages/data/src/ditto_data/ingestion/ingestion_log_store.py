@@ -47,18 +47,21 @@ class IngestionLogStore:
         self._reader = ingestion_log_reader
         self._writer = ingestion_log_writer
 
-    def save_log(self, log: IngestionLog) -> IngestionLog:
+    def save_log(
+        self, log: IngestionLog, *, count_attempt: bool = True
+    ) -> IngestionLog:
         """
         保存或更新摄入日志记录.
 
         Args:
             log: 摄入日志对象
+            count_attempt: 同一次操作内补记终态时为 False。
 
         Returns:
             保存后的摄入日志对象（包含更新的时间戳和尝试次数）
 
         """
-        return self._writer.save_log(log)
+        return self._writer.save_log(log, count_attempt=count_attempt)
 
     def get_log(
         self,
@@ -79,6 +82,16 @@ class IngestionLogStore:
 
         """
         return self._reader.get_log(dataset, source, trade_date)
+
+    def release_failed_key(
+        self, dataset: str, source: str, trade_date: str, *, max_attempts: int
+    ) -> bool:
+        """Reopen an exhausted failure for future repair attempts."""
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be positive")
+        return self._writer.release_failed_key(
+            dataset, source, trade_date, max_attempts=max_attempts
+        )
 
     def list_failed_dates(
         self,

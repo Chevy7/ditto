@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 29d90091f0c496f62a12c808d7681eda6088dac84e0f9c00675b45678c77c03b
+ * Schema SHA-256: 068e480ad51ef274ace05863a28378778c577e40ce986a162147914d6e6cbdef
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9201,6 +9201,11 @@ export interface components {
              */
             coverage_gap?: string | null;
             /**
+             * Coverage Reason
+             * @description 业务日覆盖归因
+             */
+            coverage_reason?: string | null;
+            /**
              * Freshness At
              * @description Catalog freshness 时间
              */
@@ -9215,6 +9220,11 @@ export interface components {
              * @description 该来源在指定交易日的 freshness 状态
              */
             freshness_status: string;
+            /**
+             * Last Error Code
+             * @description 最近一次摄取失败代码
+             */
+            last_error_code?: string | null;
             /**
              * Row Count
              * @description Catalog asset row count
@@ -9235,6 +9245,11 @@ export interface components {
              * @description Catalog asset storage URI
              */
             storage_uri?: string | null;
+            /**
+             * Stored Row Count
+             * @description 目标业务日已存规范行数
+             */
+            stored_row_count?: number | null;
             /**
              * Supported
              * @description 该来源是否被数据集 metadata 支持
@@ -9321,7 +9336,7 @@ export interface components {
             source_selection_status_counts?: components["schemas"]["CatalogSourceSelectionStatusCountResponse"][];
             /**
              * Status Counts
-             * @description 按 freshness 状态聚合的 source health 数量
+             * @description 每个数据集和日期按所选来源 freshness 状态计一份
              */
             status_counts: components["schemas"]["CatalogSourceHealthStatusCountResponse"][];
             /**
@@ -9558,7 +9573,7 @@ export interface components {
             version: number;
         };
         /** @enum {string} */
-        CloseMailEvent: "overdue" | "recovered";
+        CloseMailEvent: "overdue" | "recovered" | "preflight_failed" | "nightly_failed";
         /**
          * CloseMailReceipt
          * @description One independently deduplicated SMTP handoff.
@@ -25244,11 +25259,11 @@ export interface operations {
     };
     ingestion_get_catalog_source_health_summary_report: {
         parameters: {
-            query: {
-                /** @description 数据集 ID 列表 */
-                dataset_ids: string[];
-                /** @description 交易日期列表 */
-                trade_dates: string[];
+            query?: {
+                /** @description 缺省使用全部登记数据集 */
+                dataset_ids?: string[] | null;
+                /** @description 缺省使用最近适用的交易日 */
+                trade_dates?: string[] | null;
                 /** @description source=auto 可用来源列表; 缺省使用当前后端默认数据源集合 */
                 available_sources?: string[] | null;
             };

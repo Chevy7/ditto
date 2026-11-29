@@ -15,6 +15,7 @@ from ditto_application.commands.quality_reconciliation import (
     ReconcileSourcesHandler,
 )
 from ditto_application.config import get_all_datasets
+from ditto_application.processes.ingestion.retry_manager import DEFAULT_MAX_ATTEMPTS
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
@@ -52,6 +53,7 @@ from ditto_apps.jobs.close_session import CloseScope, refresh_close_verification
 from ditto_apps.jobs.eod_evidence import run_eod_readiness_verification
 from ditto_apps.jobs.flows.eod import run_eod_pipeline
 from ditto_apps.jobs.flows.repair import run_sparse_pit_reattestation
+from ditto_apps.registry import create_ingestion_bundle
 from ditto_apps.registry.container import Container, make_app_container
 
 app = typer.Typer(help="运维命令")
@@ -114,6 +116,72 @@ def verify_sqlite(
         _output_sqlite_failure("SQLITE_VERIFY_FAILED", error)
         return
     output_json_dict({"status": "completed", **asdict(report)})
+
+
+@app.command("release-repair-key")
+def release_repair_key(
+    dataset: str = typer.Option(..., "--dataset"),
+    source: str = typer.Option(..., "--source"),
+    trade_date: str = typer.Option(..., "--trade-date"),
+    max_attempts: int = typer.Option(DEFAULT_MAX_ATTEMPTS, min=1),
+) -> None:
+    """重置指定失败键的尝试计数，保留已记录的证据。"""
+    if dataset not in _KNOWN_DATASETS:
+        raise typer.BadParameter("未知数据集", param_hint="--dataset")
+    try:
+        day = date.fromisoformat(trade_date).isoformat()
+    except ValueError as error:
+        raise typer.BadParameter("需要 ISO 日期", param_hint="--trade-date") from error
+    with create_ingestion_bundle(source=source.lower()) as bundle:
+        changed = bundle.retry_manager.release_failed_key(
+            dataset, day, max_attempts=max_attempts
+        )
+    output_json_dict(
+        {
+            "dataset": dataset,
+            "source": source.lower(),
+            "trade_date": day,
+            "released": changed,
+        }
+    )
+    if not changed:
+        raise typer.Exit(1)
+
+
+@app.command("audit-repair-holes")
+def audit_repair_holes(
+    start: str = typer.Option(..., "--start", help="起始日期"),
+    end: str = typer.Option(..., "--end", help="结束日期"),
+    dataset: list[str] = typer.Option(..., "--dataset", help="可重复指定数据集"),
+    source: str = typer.Option("tushare", "--source"),
+) -> None:
+    """按正式修补规则普查明确范围内的空洞。"""
+    unknown = set(dataset) - set(_KNOWN_DATASETS)
+    if unknown:
+        raise typer.BadParameter(
+            f"未知数据集 {sorted(unknown)}", param_hint="--dataset"
+        )
+    try:
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+    except ValueError as error:
+        raise typer.BadParameter("需要 ISO 日期") from error
+    if first > last:
+        raise typer.BadParameter("起始日期晚于结束日期")
+    reports = []
+    with create_ingestion_bundle(source=source) as bundle:
+        for name in dict.fromkeys(dataset):
+            expected, holes = bundle.backfill_manager.audit_holes(
+                name, source, first.isoformat(), last.isoformat()
+            )
+            reports.append(
+                {
+                    "dataset": name,
+                    "expected": expected,
+                    "hole_count": len(holes),
+                    "dates": holes,
+                }
+            )
+    output_json_dict({"source": source, "start": start, "end": end, "reports": reports})
 
 
 @app.command("restore-sqlite")

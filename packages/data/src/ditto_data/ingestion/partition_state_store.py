@@ -135,12 +135,23 @@ class SQLitePartitionLifecycleStore:
         if existing is not None:
             if existing == checkpoint:
                 return
-            raise ValueError(f"partition checkpoint conflict: {checkpoint.chunk_id}")
+            if not (
+                checkpoint.is_active_write_intent(checkpoint.updated_at)
+                and replace(existing, updated_at=checkpoint.updated_at, error_code=None)
+                == checkpoint
+                and existing.updated_at <= checkpoint.updated_at
+            ):
+                raise ValueError(
+                    f"partition checkpoint conflict: {checkpoint.chunk_id}"
+                )
         try:
-            self._insert_checkpoint(checkpoint)
+            if existing is None:
+                self._insert_checkpoint(checkpoint)
+            else:
+                self._update_checkpoint(checkpoint)
             self._insert_event(
                 chunk_id=checkpoint.chunk_id,
-                from_status=None,
+                from_status=existing.status if existing is not None else None,
                 to_status=checkpoint.status,
                 evidence_id=None,
                 error_code=None,

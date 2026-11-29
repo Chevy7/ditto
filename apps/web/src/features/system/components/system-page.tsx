@@ -31,10 +31,6 @@ function sourceHealthLabel(state: SourceHealthState): string {
 	}
 }
 
-function today(): string {
-	return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", dateStyle: "short" }).format(new Date());
-}
-
 function formatTimestamp(value: string, timeZone?: string): string {
 	const date = new Date(value);
 	return Number.isNaN(date.getTime())
@@ -106,13 +102,24 @@ function SystemHealthStrip({
 	);
 }
 
+const COVERAGE_REASON: Readonly<Record<string, string>> = {
+	cycle_not_applicable: "周期不适用",
+	regime_not_applicable: "制度不适用",
+	no_events: "已证实无事件",
+	stored_pending_verification: "已存待验",
+	never_attempted: "从未尝试",
+	suspected_supply_stop: "疑似停供",
+	registered_not_live: "登记未投产",
+	unknown: "原因待查",
+};
+
 function SourceHealthCard({ state }: { readonly state: SourceHealthState }) {
 	const data = state.kind === "measured" || state.kind === "previous" ? state.data : undefined;
 	const variant =
 		state.kind === "unavailable"
 			? "critical"
 			: state.kind === "measured"
-				? state.data.attentionRequiredCount > 0
+				? state.data.attentionItems.some(({ severity }) => severity !== "info")
 					? "warning"
 					: "healthy"
 				: "idle";
@@ -170,8 +177,8 @@ function SourceHealthCard({ state }: { readonly state: SourceHealthState }) {
 								{data.fundShare.gap && <p className="break-words">{data.fundShare.gap}</p>}
 							</section>
 						)}
-						<ul className="mt-3 space-y-2" aria-label="需要关注的来源健康项">
-							{data.attentionItems.slice(0, 4).map((item) => (
+						<ul className="mt-3 max-h-80 space-y-2 overflow-y-auto" aria-label="需要关注的来源健康项">
+							{data.attentionItems.map((item) => (
 								<li
 									key={`${item.datasetId}-${item.selectedSource}`}
 									className="rounded-(--radius-sm) border border-(--color-border-subtle) p-2"
@@ -181,7 +188,12 @@ function SourceHealthCard({ state }: { readonly state: SourceHealthState }) {
 										<StatusBadge label={item.severity} variant={severityVariant(item.severity)} size="sm" />
 									</div>
 									<p className="mt-1 truncate font-data text-xs text-(--color-foreground-tertiary)">
-										{item.selectedSource} · {item.reasons.join(" · ") || item.status}
+										{item.selectedSource} ·{" "}
+										{(item.coverageReason && COVERAGE_REASON[item.coverageReason]) ||
+											item.reasons.join(" · ") ||
+											item.status}
+										{item.rows != null && ` · 已存 ${item.rows.toLocaleString()} 行`}
+										{item.errorCode && ` · ${item.errorCode}`}
 									</p>
 								</li>
 							))}
@@ -194,7 +206,7 @@ function SourceHealthCard({ state }: { readonly state: SourceHealthState }) {
 }
 
 export function SystemPage() {
-	const [tradeDate, setTradeDate] = useState(today);
+	const [tradeDate, setTradeDate] = useState<string>();
 	const [activeOverlay, setActiveOverlay] = useState<SystemOverlayId | null>(null);
 	const overview = useSystemOverview(tradeDate);
 	const assets = overview.assets.data ?? [];
@@ -202,24 +214,17 @@ export function SystemPage() {
 	let health: SourceHealthState = { kind: "unmeasured" };
 	if (sourceHealth.isError || overview.assets.isError) {
 		health = { kind: "unavailable", error: sourceHealth.error };
-	} else if (overview.assets.isLoading) {
+	} else if (sourceHealth.isLoading) {
 		health = { kind: "loading" };
-	} else if (overview.datasetIds.length > 0 && tradeDate) {
-		if (sourceHealth.data) {
-			health = {
-				kind: sourceHealth.isPlaceholderData || sourceHealth.data.tradeDate !== tradeDate ? "previous" : "measured",
-				data: sourceHealth.data,
-			};
-		} else if (sourceHealth.isFetching) {
-			health = { kind: "loading" };
-		}
+	} else if (sourceHealth.data) {
+		health = { kind: sourceHealth.isPlaceholderData ? "previous" : "measured", data: sourceHealth.data };
 	}
 	const isRefreshing = [overview.assets, sourceHealth].some((query) => query.isFetching && query.data !== undefined);
 	const focusedTask = health.kind === "measured" ? health.data.attentionItems[0] : undefined;
 
 	function refresh(): void {
 		void overview.assets.refetch();
-		if (overview.datasetIds.length > 0 && tradeDate) void sourceHealth.refetch();
+		void sourceHealth.refetch();
 	}
 
 	return (
@@ -233,15 +238,15 @@ export function SystemPage() {
 							<div className="min-w-0 flex-1">
 								<p className="text-xs font-medium text-(--color-foreground)">Catalog-backed operations</p>
 								<p className="truncate text-xs text-(--color-foreground-tertiary)">
-									{overview.datasetIds.length} datasets · exact trade date scope
+									{sourceHealth.data?.totalReports ?? overview.datasetIds.length} datasets · exact trade date scope
 								</p>
 							</div>
 							<label className="flex items-center gap-2 text-xs text-(--color-foreground-secondary)">
 								<span>交易日</span>
 								<input
 									type="date"
-									value={tradeDate}
-									onChange={(event) => setTradeDate(event.currentTarget.value)}
+									value={tradeDate ?? sourceHealth.data?.tradeDate ?? ""}
+									onChange={(event) => setTradeDate(event.currentTarget.value || undefined)}
 									className="h-7 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 font-data text-xs text-(--color-foreground)"
 								/>
 							</label>

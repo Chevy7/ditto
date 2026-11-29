@@ -159,9 +159,7 @@ class FactorEvaluator:
                 ls_nav=empty,
                 monthly_ic=empty,
             )
-        ic_df = rank_ic(
-            prepared.factor_df, prepared.return_df, min_samples=3 if gross_only else 2
-        )
+        ic_df = rank_ic(prepared.factor_df, prepared.return_df)
         q_ret_df = quantile_returns(
             prepared.factor_df,
             prepared.return_df,
@@ -176,6 +174,7 @@ class FactorEvaluator:
                     )
                 )
                 .join(ic_df, on="trade_date", how="left", validate="1:1")
+                .with_columns(pl.col("paired_count").fill_null(0))
                 .sort("trade_date")
             )
         dates = ic_df.select("trade_date")

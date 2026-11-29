@@ -34,6 +34,7 @@ from ditto_data.storage.base.sqlite_helpers import (
     partition_keys_from_json,
     partition_keys_json,
 )
+from ditto_data.storage.runtime.ingestion.ingestion_log_reader import IngestionLogReader
 
 __all__ = ["SQLiteProviderSnapshotStore", "verify_recovery_payloads"]
 
@@ -556,6 +557,7 @@ class SQLiteProviderSnapshotStore:
         trade_dates: tuple[str, ...],
         *,
         lifecycle: SQLitePartitionLifecycleStore,
+        log_reader: IngestionLogReader | None = None,
     ) -> SourceHealthFacts:
         """Read scoped observations, current revisions and exact receipts together."""
         if not keys or not trade_dates:
@@ -582,7 +584,12 @@ class SQLiteProviderSnapshotStore:
             completions = lifecycle.list_complete_for_snapshots(
                 tuple(item.snapshot_id for item in snapshots)
             )
-            return SourceHealthFacts(snapshots, pending, completions)
+            logs = (
+                ()
+                if log_reader is None
+                else log_reader.list_for_scope(keys, trade_dates)
+            )
+            return SourceHealthFacts(snapshots, pending, completions, logs)
         finally:
             if owns_transaction:
                 connection.rollback()

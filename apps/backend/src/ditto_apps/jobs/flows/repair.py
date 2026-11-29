@@ -9,12 +9,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import UTC, datetime, time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
 from time import perf_counter
 from typing import cast
 from zoneinfo import ZoneInfo
 
+from ditto_application.config import TaskTier, get_datasets_by_tier
 from ditto_application.processes.ingestion.retry_manager import RepairIncomplete
 from ditto_application.processes.ingestion.sparse_recovery_models import (
     SparsePITReattestationRequest,
@@ -31,6 +33,7 @@ from ditto_apps.jobs.close_session import (
 )
 from ditto_apps.jobs.flows.daily import resolve_trade_date
 from ditto_apps.registry import create_ingestion_bundle
+from ditto_apps.registry.contexts.bundle import IngestionBundle
 
 __all__ = [
     "CONSUMER_CRITICAL_HOLE_DATASETS",
@@ -363,8 +366,9 @@ def daily_repair_flow(
     # 不经 Prefect 参数校验的直接调用也走同一条字段约束：非法值在开工前被拒。
     enumeration = RepairEnumeration.model_validate(enumeration)
     scheduled_day = resolve_trade_date("")
+    previous_day = (date.fromisoformat(scheduled_day) - timedelta(days=1)).isoformat()
     required_start, required_end = _required_window(
-        source, *(required_dates or (None, scheduled_day))
+        source, *(required_dates or (None, previous_day))
     )
     budget_deadline = perf_counter() + enumeration.time_budget_minutes * 60
     orchestration_errors: set[str] = set()
@@ -387,6 +391,11 @@ def daily_repair_flow(
             end=required_end,
             accepted_gaps=accepted_gaps,
         )
+        probe_datasets = _observation_datasets(datasets)
+        unobserved = _unobserved_keys(
+            bundle, probe_datasets, source, required_start, required_end, accepted_gaps
+        )
+        probed = _observe_unattempted(bundle, unobserved[:retry_limit], budget_deadline)
     holes_datasets = (
         list(CONSUMER_CRITICAL_HOLE_DATASETS) if datasets is None else list(datasets)
     )
@@ -424,6 +433,16 @@ def daily_repair_flow(
         "required_end": required_end,
         "accepted_gaps": accepted_gaps,
     }
+
+    stage_run = _RepairStageRun(
+        scheduled_day,
+        scope,
+        budget_deadline,
+        enumeration,
+        isolated,
+        deferred_datasets,
+        orchestration_errors,
+    )
     # 近端优先（local-095 T1）：晚发布近窗刷新排在空洞扫描之前。
     for stage, results, stage_datasets, operation, parameters in (
         (
@@ -442,36 +461,7 @@ def daily_repair_flow(
         ),
         ("holes", holes_results, holes_datasets, repair_holes_flow, {}),
     ):
-        started, clock = datetime.now(UTC), perf_counter()
-        for dataset in stage_datasets:
-            remaining = budget_deadline - perf_counter()
-            if remaining <= 0:
-                # 预算耗尽后不再启动新的数据集；它的剩余量要扫描才知道，按数据集记名。
-                deferred_datasets.append(dataset)
-                results[dataset] = {"dataset": dataset, "budget_deferred": True}
-                continue
-            # 重试受 retry_limit 约束，只需要开工前的预算检查。
-            step_limits = (
-                {}
-                if stage == "retry"
-                else {
-                    "limits": HoleStepLimits(
-                        parallel=enumeration.parallel,
-                        scan_window_days=enumeration.hole_window_days,
-                        excluded_dates=tuple(sorted(isolated.get(dataset, ()))),
-                        budget_seconds=remaining,
-                    )
-                }
-            )
-            results[dataset] = _repair_step(
-                operation,
-                dataset,
-                orchestration_errors,
-                **scope,
-                **parameters,
-                **step_limits,
-            )
-        _record_repair_stage(stage, scheduled_day, started, clock, results)
+        _run_stage(stage, results, stage_datasets, operation, parameters, stage_run)
 
     # 汇总结果
     total_retried = _count(retry_results, "retried_count")
@@ -504,6 +494,9 @@ def daily_repair_flow(
         final_unresolved = bundle.retry_manager.final_failure_state(
             max_attempts=max_attempts,
         )
+        unobserved_remaining = _unobserved_keys(
+            bundle, probe_datasets, source, required_start, required_end, accepted_gaps
+        )
         message = (
             "修补完成: 重试 "
             + f"{total_retried} 个任务, 修补 {total_repaired} 个空洞, "
@@ -534,6 +527,8 @@ def daily_repair_flow(
             "close_blocked_dates": close_blocked_dates,
             "budget_deferred_datasets": deferred_datasets,
             "max_nights_since_first_attempt": required_nights,
+            "probed_unobserved_keys": probed,
+            "unobserved_required_keys": unobserved_remaining,
             "message": message,
         }
         # 阻断夜拿不到返回值：汇总在终态判定之前落进 close 事件证据。
@@ -548,7 +543,15 @@ def daily_repair_flow(
             pending_beyond_budget=pending_beyond_budget,
             max_nights_since_first_attempt=required_nights,
             close_blocked_dates=close_blocked_dates,
+            probed_unobserved_keys=probed,
+            unobserved_required_keys=unobserved_remaining,
         )
+        if unobserved_remaining:
+            dataset, day = unobserved_remaining[0]
+            raise RepairIncomplete(
+                f"{len(unobserved_remaining)} required keys have no observation;"
+                + f" first={dataset}/{source}/{day}"
+            )
         required_state = bundle.retry_manager.require_resolved(
             datasets=datasets,
             start=required_start,
@@ -564,6 +567,116 @@ def daily_repair_flow(
         "refresh_result": refresh_results,
         "summary": summary,
     }
+
+
+@dataclass(frozen=True, slots=True)
+class _RepairStageRun:
+    scheduled_day: str
+    scope: dict[str, object]
+    deadline: float
+    enumeration: RepairEnumeration
+    isolated: dict[str, set[str]]
+    deferred_datasets: list[str]
+    orchestration_errors: set[str]
+
+
+def _run_stage(
+    stage: str,
+    results: dict[str, dict[str, object]],
+    stage_datasets: list[str],
+    operation: Callable[..., dict[str, object]],
+    parameters: Mapping[str, object],
+    run: _RepairStageRun,
+) -> None:
+    started, clock = datetime.now(UTC), perf_counter()
+    for dataset in stage_datasets:
+        remaining = run.deadline - perf_counter()
+        if remaining <= 0:
+            # 预算耗尽后不再启动新的数据集；它的剩余量要扫描才知道，按数据集记名。
+            run.deferred_datasets.append(dataset)
+            results[dataset] = {"dataset": dataset, "budget_deferred": True}
+            continue
+        # 重试受 retry_limit 约束，只需要开工前的预算检查。
+        step_limits = (
+            {}
+            if stage == "retry"
+            else {
+                "limits": HoleStepLimits(
+                    parallel=run.enumeration.parallel,
+                    scan_window_days=run.enumeration.hole_window_days,
+                    excluded_dates=tuple(sorted(run.isolated.get(dataset, ()))),
+                    budget_seconds=remaining,
+                )
+            }
+        )
+        results[dataset] = _repair_step(
+            operation,
+            dataset,
+            run.orchestration_errors,
+            **run.scope,
+            **parameters,
+            **step_limits,
+        )
+    _record_repair_stage(stage, run.scheduled_day, started, clock, results)
+
+
+def _observation_datasets(datasets: list[str] | None) -> tuple[str, ...]:
+    if datasets is not None:
+        return tuple(datasets)
+    return tuple(
+        dataset.value
+        for tier in (TaskTier.T0_META, TaskTier.T1_INCREMENTAL)
+        for dataset in get_datasets_by_tier(tier)
+    )
+
+
+def _unobserved_keys(
+    bundle: IngestionBundle,
+    datasets: tuple[str, ...],
+    source: str,
+    start: str,
+    end: str,
+    accepted_gaps: list[dict[str, str]] | None,
+) -> tuple[tuple[str, str], ...]:
+    return tuple(
+        (dataset, day)
+        for dataset, day in bundle.backfill_manager.unobserved_required_keys(
+            datasets, source, start, end
+        )
+        if not any(
+            gap["dataset"] == dataset
+            and gap["source"] == source
+            and gap["error_code"] == "NEVER_ATTEMPTED"
+            and gap["start"] <= day <= gap["end"]
+            for gap in accepted_gaps or ()
+        )
+    )
+
+
+def _observe_unattempted(
+    bundle: IngestionBundle, keys: tuple[tuple[str, str], ...], deadline: float
+) -> list[dict[str, object]]:
+    results: list[dict[str, object]] = []
+    for dataset, day in keys:
+        if perf_counter() >= deadline:
+            break
+        try:
+            outcome = bundle.coordinator.ingest_date(dataset, day, force=True)
+        except Exception:
+            logger.exception(
+                "repair_observation_probe_crashed", dataset=dataset, trade_date=day
+            )
+            results.append({"dataset": dataset, "trade_date": day, "status": "crashed"})
+            continue
+        results.append(
+            {
+                "dataset": dataset,
+                "trade_date": day,
+                "status": outcome.status,
+                "error": outcome.error,
+            }
+        )
+    return results
 
 
 def _require_successful_repair(

@@ -213,11 +213,13 @@ class RuntimeProvider(Provider):
         self,
         provider_snapshot_store: SQLiteProviderSnapshotStore,
         partition_lifecycle_store: SQLitePartitionLifecycleStore,
+        ingestion_log_reader: IngestionLogReader,
     ) -> SourceHealthEvidenceReader:
         """Source coverage facts read from one metadata database snapshot."""
         return partial(
             provider_snapshot_store.read_source_health,
             lifecycle=partition_lifecycle_store,
+            log_reader=ingestion_log_reader,
         )
 
     @provide

@@ -108,7 +108,11 @@ def data_root_init_directories_from_data_store(
     )
 
 
-_RUNTIME_SECRET_REFS = (("tushare", "token"), ("fred", "api_key"))
+_RUNTIME_SECRET_REFS = (
+    ("tushare", "token"),
+    ("fred", "api_key"),
+    ("notification", "email_password"),
+)
 _PRELOADED_KEYRING_SECRETS: dict[tuple[str, str], str] = {}
 
 # 无 GUI 进程的钥匙串密文读取限时（秒）；正常读取毫秒级，超时即视为
@@ -333,6 +337,8 @@ class ConfigProvider(Provider):
     def data_source_settings(self, config_loader: ConfigLoader) -> DataSourceSettings:
         """加载数据源配置。"""
         data_source_values = load_env_file(config_loader, "data_source")
+        if endpoint := os.getenv("TUSHARE_HTTP_BASE_URL"):
+            data_source_values["http_base_url"] = endpoint
         for secret_key in ("tushare_token", "fred_api_key", "fuyao_api_key"):
             if data_source_values.get(secret_key) is None:
                 data_source_values.pop(secret_key, None)
@@ -397,6 +403,11 @@ class ConfigProvider(Provider):
     ) -> NotificationSettings:
         """加载通知配置。"""
         values = load_env_file(config_loader, "notification")
+        password = os.getenv("EMAIL_PASSWORD") or _load_keyring_secret(
+            "notification", "email_password"
+        )
+        if password:
+            values["email_password"] = password
         return NotificationSettings.model_validate(values)
 
     @provide

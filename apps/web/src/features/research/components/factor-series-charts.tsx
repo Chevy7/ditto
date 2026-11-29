@@ -95,6 +95,31 @@ export function FactorSeriesCharts({
 						<p>
 							合格 {sample.eligibleCount ?? "未知"} 个证券日 · 整行缺失 {sample.missingRowCount ?? "未知"}
 						</p>
+						{detail.dailyCoverage && (
+							<details>
+								<summary>查看逐日 Rank IC 样本</summary>
+								<div className="max-h-64 overflow-auto">
+									<table className="w-full text-left tabular-nums">
+										<thead>
+											<tr>
+												<th>交易日</th>
+												<th>有效配对</th>
+												<th>候选证券</th>
+											</tr>
+										</thead>
+										<tbody>
+											{detail.dailyCoverage.map((day) => (
+												<tr key={day.tradeDate}>
+													<td>{day.tradeDate}</td>
+													<td>{day.labeledCount}</td>
+													<td>{day.candidateCount}</td>
+												</tr>
+											))}
+										</tbody>
+									</table>
+								</div>
+							</details>
+						)}
 						<details>
 							<summary>查看样本和来源</summary>
 							<p>候选证券：{gross.instruments.join("、")}</p>

@@ -111,6 +111,7 @@ from ditto_application.published_history import (
 # 财务披露数据集：披露锚（公告日）与快照拉取窗是两个时间轴，冻结按披露键
 # 直接归并全部可见 payload（票 765 F1），不随其余数据集走拉取窗格子 lineage。
 _FINANCIAL_DATASETS = frozenset({"income_statement", "balance_sheet"})
+_LONG_FINANCIAL_WINDOWS = 8
 _FINANCIAL_DISCLOSURE_COLUMN = "source_disclosure_date"
 
 # 票 local-002：cross-grid lineage 按标的分块解析。块预算是「日历日 × 标的」
@@ -1440,6 +1441,25 @@ class FrozenHistoryProvider:
         bound: BoundPublication,
     ) -> None:
         """Prove a common eligible member has the required inputs at each decision."""
+        decisions = request.financial_decisions
+        if len(decisions) > _LONG_FINANCIAL_WINDOWS:
+            # The first decision only needs data and warmup through that date.
+            # Avoid opening the full price and execution window for an early blocker.
+            first = min(decisions)
+            self._assess_financial_coverage(
+                replace(request, end=first, financial_decisions=(first,)),
+                service,
+                bound,
+            )
+        self._assess_financial_coverage(request, service, bound)
+
+    def _assess_financial_coverage(
+        self,
+        request: HistoryFreezeRequest,
+        service: CanonicalDataService,
+        bound: BoundPublication,
+    ) -> None:
+        """Read the exact participation and financial rows for this decision prefix."""
         fields = request.financial_fields
         end = date.fromisoformat(request.end)
         ids = set(request.ticker_ids.values())
@@ -1455,7 +1475,7 @@ class FrozenHistoryProvider:
             tuple[str, date, set[int], list[str], dict[str, object]]
         ] = []
         self.financial_coverage.clear()
-        for day in request.financial_decisions:
+        for day in sorted(request.financial_decisions):
             cutoff = date.fromisoformat(day) - lag
             members = {
                 int(str(row["instrument_id"]))

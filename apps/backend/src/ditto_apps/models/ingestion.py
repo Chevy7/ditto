@@ -187,6 +187,16 @@ class CatalogSourceHealthResponse(BaseModel):
         default=None,
         description="目标业务日实际 ETF 份额覆盖与缺项",
     )
+    coverage_reason: str | None = Field(
+        default=None,
+        description="业务日覆盖归因",
+    )
+    stored_row_count: int | None = Field(
+        default=None, description="目标业务日已存规范行数"
+    )
+    last_error_code: str | None = Field(
+        default=None, description="最近一次摄取失败代码"
+    )
 
 
 class CatalogSourceHealthReportResponse(BaseModel):
@@ -336,7 +346,7 @@ class CatalogSourceHealthSummaryReportResponse(BaseModel):
         description="没有非默认候选来源的 report 数量",
     )
     status_counts: list[CatalogSourceHealthStatusCountResponse] = Field(
-        description="按 freshness 状态聚合的 source health 数量",
+        description="每个数据集和日期按所选来源 freshness 状态计一份",
     )
     selected_source_counts: list[CatalogSourceSelectionCountResponse] = Field(
         description="按 selected source 聚合的 report 数量",

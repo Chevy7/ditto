@@ -91,6 +91,18 @@ def _make_close_df(
 class TestRankICExtended:
     """Extended tests for rank_ic."""
 
+    def test_counts_finite_pairs_before_applying_minimum_width(self) -> None:
+        factors, returns = _make_factor_return(n_dates=1, n_entities=3)
+        factors = factors.with_columns(
+            pl.when(pl.int_range(pl.len()) == 0)
+            .then(float("inf"))
+            .otherwise(pl.col("value"))
+            .alias("value")
+        )
+        result = rank_ic(factors, returns)
+        assert result["paired_count"].to_list() == [2]
+        assert result["ic"].to_list() == [None]
+
     def test_two_dates(self) -> None:
         """Two dates produce two IC values."""
         factor_df, return_df = _make_factor_return(n_dates=2, n_entities=30)

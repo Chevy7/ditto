@@ -96,7 +96,9 @@ class IngestionLogWriter:
             last_attempt_at=row["last_attempt_at"],
         )
 
-    def save_log(self, log: IngestionLog) -> IngestionLog:
+    def save_log(
+        self, log: IngestionLog, *, count_attempt: bool = True
+    ) -> IngestionLog:
         """
         Save or update ingestion log record (atomic UPSERT).
 
@@ -105,6 +107,7 @@ class IngestionLogWriter:
 
         Args:
             log: IngestionLog object to save.
+            count_attempt: False when amending an outcome within one attempt.
 
         Returns:
             The saved IngestionLog with updated timestamps and attempts.
@@ -124,7 +127,7 @@ class IngestionLogWriter:
                 rows = excluded.rows,
                 error_code = excluded.error_code,
                 error_message = excluded.error_message,
-                attempts = attempts + 1,
+                attempts = attempts + ?,
                 last_attempt_at = excluded.last_attempt_at
             RETURNING dataset, source, trade_date, status,
                       checksum, rows, error_code, error_message,
@@ -144,6 +147,7 @@ class IngestionLogWriter:
                 log.error_message,
                 now,
                 now,
+                int(count_attempt),
             ],
         )
 
@@ -168,3 +172,19 @@ class IngestionLogWriter:
         )
 
         return result
+
+    def release_failed_key(
+        self, dataset: str, source: str, trade_date: str, *, max_attempts: int
+    ) -> bool:
+        """Reset one exhausted failure's retry count and retain its evidence."""
+        row = self._client.fetchone(
+            """
+            UPDATE ingestion_log SET attempts = 0
+            WHERE dataset = ? AND source = ? AND trade_date = ?
+                AND status = 'FAIL' AND attempts >= ?
+            RETURNING attempts
+            """,
+            [dataset, source, trade_date, max_attempts],
+        )
+        self._client.commit()
+        return row is not None

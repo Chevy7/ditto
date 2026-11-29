@@ -272,7 +272,10 @@ async def get_catalog_source_health_report(
         facade.get_source_health_report,
         dataset_id=dataset_id,
         trade_date=trade_date,
-        available_sources=tuple(available_sources or ("tushare", "fred")),
+        available_sources=tuple(
+            available_sources
+            or (("config",) if dataset_id == "etf_reference" else ("tushare", "fred"))
+        ),
     )
     return APIResponse(data=to_catalog_source_health_report_response(report))
 
@@ -285,18 +288,29 @@ async def get_catalog_source_health_report(
 @inject
 async def get_catalog_source_health_summary_report(
     facade: Annotated[CatalogQueryFacade, FromComponent()],
-    dataset_ids: list[str] = Query(..., description="数据集 ID 列表"),
-    trade_dates: list[str] = Query(..., description="交易日期列表"),
+    dataset_ids: list[str] | None = Query(None, description="缺省使用全部登记数据集"),
+    trade_dates: list[str] | None = Query(None, description="缺省使用最近适用的交易日"),
     available_sources: list[str] | None = Query(
         None,
         description="source=auto 可用来源列表; 缺省使用当前后端默认数据源集合",
     ),
 ) -> APIResponse[CatalogSourceHealthSummaryReportResponse]:
     """Return aggregated catalog-backed source health diagnostics."""
+    datasets = tuple(_KNOWN_DATASETS if dataset_ids is None else dataset_ids)
+    dates = (
+        (await run_blocking(facade.latest_source_health_date),)
+        if trade_dates is None
+        else tuple(trade_dates)
+    )
+    default_sources = (
+        ("tushare", "fred", "config")
+        if "etf_reference" in datasets
+        else ("tushare", "fred")
+    )
     report = await run_blocking(
         facade.get_source_health_summary,
-        dataset_ids=tuple(dataset_ids),
-        trade_dates=tuple(trade_dates),
-        available_sources=tuple(available_sources or ("tushare", "fred")),
+        dataset_ids=datasets,
+        trade_dates=dates,
+        available_sources=tuple(available_sources or default_sources),
     )
     return APIResponse(data=to_catalog_source_health_summary_report_response(report))

@@ -4,7 +4,7 @@ import { fetchSystemCatalogAssets, fetchSystemSourceHealth, systemOverviewKeys }
 
 const PLATFORM_OVERVIEW_STALE_TIME_MS = 30_000;
 
-export function useSystemOverview(tradeDate: string) {
+export function useSystemOverview(tradeDate?: string) {
 	const assets = useQuery({
 		queryKey: systemOverviewKeys.assets(),
 		queryFn: fetchSystemCatalogAssets,
@@ -14,8 +14,7 @@ export function useSystemOverview(tradeDate: string) {
 		() => [...new Set((assets.data ?? []).map((asset) => asset.datasetId))].sort(),
 		[assets.data],
 	);
-	const scope = useMemo(() => ({ datasetIds, tradeDate }), [datasetIds, tradeDate]);
-	const enabled = datasetIds.length > 0 && tradeDate.length > 0;
+	const scope = useMemo(() => ({ datasetIds: [], ...(tradeDate ? { tradeDate } : {}) }), [tradeDate]);
 
 	return {
 		assets,
@@ -23,7 +22,6 @@ export function useSystemOverview(tradeDate: string) {
 		sourceHealth: useQuery({
 			queryKey: systemOverviewKeys.sourceHealth(scope),
 			queryFn: () => fetchSystemSourceHealth(scope),
-			enabled,
 			placeholderData: keepPreviousData,
 			staleTime: PLATFORM_OVERVIEW_STALE_TIME_MS,
 		}),

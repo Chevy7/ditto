@@ -1,0 +1,168 @@
+"""Exchange listing identity for Tushare ETF market responses."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+import polars as pl
+
+from ditto_data.errors.network import SourceFetchError
+
+
+def reit_codes(ticker: pl.Expr, compact_day: str) -> pl.Expr:
+    """Check known trading ranges from the Shanghai and Shenzhen exchanges."""
+    return (
+        (
+            (compact_day >= "20210621")
+            & ticker.is_between(pl.lit("508000.SH"), pl.lit("508099.SH"))
+        )
+        | (
+            (compact_day >= "20260618")
+            & ticker.is_between(pl.lit("508600.SH"), pl.lit("508799.SH"))
+        )
+        | (
+            (compact_day >= "20210621")
+            & ticker.is_between(pl.lit("180101.SZ"), pl.lit("180999.SZ"))
+        )
+        | (
+            (compact_day >= "20260903")
+            & ticker.is_between(pl.lit("181001.SZ"), pl.lit("181999.SZ"))
+        )
+    ) & ticker.str.contains(r"^[0-9]{6}\.(SH|SZ)$")
+
+
+def _non_etf_quotes(ticker: pl.Expr, trade_date: str) -> pl.Expr:
+    # SSE 2026 code allocation guide and SZSE LOF business guide.
+    lof_or_closed_end = ticker.str.contains(
+        r"^(50[012][0-9]{3}|5058[0-9]{2}|5060[0-9]{2})\.SH$|^16[0-9]{4}\.SZ$"
+    )
+    otc = ticker.str.contains(r"^[A-Z0-9]+\.OF$")
+    # SZSE Ver4.71 designated 150000–151999 for split-fund subshares.
+    split_fund = (trade_date <= "2020-12-31") & ticker.str.contains(
+        r"^15[01][0-9]{3}\.SZ$"
+    )
+    # 184801 was a closed-end mixed fund until its conversion to a bond LOF.
+    penghua_closed_end = ("2015-09-30" <= trade_date < "2025-07-08") & (
+        ticker == "184801.SZ"
+    )
+    return (
+        lof_or_closed_end
+        | otc
+        | split_fund
+        | penghua_closed_end
+        | reit_codes(ticker, trade_date.replace("-", ""))
+    )
+
+
+def exchange_listings(reference: pl.DataFrame) -> pl.DataFrame:
+    if reference.is_empty():
+        return reference
+    return reference.filter(
+        pl.col("list_date").is_not_null() & pl.col("exchange").is_in(["SSE", "SZSE"])
+    )
+
+
+def listing_tickers(listings: pl.DataFrame) -> frozenset[str]:
+    if listings.is_empty():
+        raise SourceFetchError(
+            message=(
+                "etf_basic returned no rows; cannot establish the ETF "
+                "universe for fund_daily intersection (#513)"
+            ),
+            source="tushare",
+        )
+    return frozenset(listings["source_ticker"].to_list())
+
+
+def venue_aliases(
+    reference: pl.DataFrame, listings: pl.DataFrame, universe: frozenset[str]
+) -> dict[str, str | None]:
+    identity = ["ticker", "name", "list_date", "tracking_index"]
+    exchange_identities = (
+        listings.select(*identity, "source_ticker")
+        .unique()
+        .filter(pl.len().over("source_ticker") == 1)
+    )
+    aliases = (
+        reference.filter(
+            pl.col("source_ticker").is_not_null()
+            & ~pl.col("source_ticker").is_in(universe)
+        )
+        .join(
+            exchange_identities,
+            on=identity,
+            how="left",
+            suffix="_exchange",
+        )
+        .group_by("source_ticker")
+        .agg(
+            pl.struct(identity).n_unique().alias("identity_count"),
+            pl.col("source_ticker_exchange").unique(),
+        )
+        .select(
+            "source_ticker",
+            pl.when(
+                pl.col("source_ticker").str.ends_with(".OF")
+                & (pl.col("identity_count") == 1)
+                & (pl.col("source_ticker_exchange").list.len() == 1)
+            )
+            .then(pl.col("source_ticker_exchange").list.first())
+            .alias("exchange_ticker"),
+        )
+    )
+    return dict(aliases.iter_rows())
+
+
+@dataclass(frozen=True, slots=True)
+class MarketQuoteClassification:
+    """Disjoint outcomes for one unfiltered provider market response."""
+
+    quotes: pl.DataFrame
+    unresolved: pl.DataFrame
+    duplicate_alias_rows: int
+    out_of_scope_rows: int
+
+
+def classify_market_quotes(
+    response: pl.DataFrame,
+    *,
+    trade_date: str,
+    universe: frozenset[str],
+    aliases: Mapping[str, str | None],
+) -> MarketQuoteClassification:
+    """Keep listed ETF quotes and account for all other candidates."""
+    ticker = pl.col("ts_code")
+    is_etf = ticker.is_in(universe).fill_null(False)
+    has_etf_claim = ticker.is_in(list(aliases)).fill_null(False)
+    excluded = (
+        ~is_etf & ~has_etf_claim & _non_etf_quotes(ticker, trade_date).fill_null(False)
+    )
+    quotes = response.filter(is_etf)
+    unresolved = response.filter(~(is_etf | excluded | has_etf_claim)).select("ts_code")
+    alias_quotes = response.filter(has_etf_claim)
+    duplicates = 0
+    if not alias_quotes.is_empty():
+        quote_columns = [
+            "exchange_ticker",
+            *(name for name in response.columns if name != "ts_code"),
+        ]
+        unmatched = (
+            alias_quotes.with_columns(
+                ticker.replace_strict(aliases, return_dtype=pl.String).alias(
+                    "exchange_ticker"
+                )
+            )
+            .join(
+                quotes.rename({"ts_code": "exchange_ticker"}),
+                on=quote_columns,
+                how="anti",
+            )
+            .select("ts_code")
+        )
+        duplicates = alias_quotes.height - unmatched.height
+        unresolved = pl.concat([unresolved, unmatched])
+    return MarketQuoteClassification(
+        quotes,
+        unresolved,
+        duplicates,
+        response.height - quotes.height - unresolved.height - duplicates,
+    )

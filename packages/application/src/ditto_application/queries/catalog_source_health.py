@@ -20,6 +20,16 @@ type CatalogSourceHealthAttentionReason = Literal[
 type CatalogSourceHealthAttentionSeverity = Literal["critical", "warning", "info"]
 type CatalogSourceSelectionBlocker = Literal["selected_source_unsupported"]
 type CatalogSourceSelectionStatus = Literal["ready", "blocked"]
+type CatalogCoverageReason = Literal[
+    "cycle_not_applicable",
+    "regime_not_applicable",
+    "no_events",
+    "stored_pending_verification",
+    "never_attempted",
+    "suspected_supply_stop",
+    "registered_not_live",
+    "unknown",
+]
 
 
 @dataclass(frozen=True)
@@ -35,6 +45,9 @@ class CatalogSourceHealth:
     schema_hash: str | None = None
     row_count: int | None = None
     coverage_gap: str | None = None
+    coverage_reason: CatalogCoverageReason | None = None
+    stored_row_count: int | None = None
+    last_error_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -150,8 +163,7 @@ def source_health_status_counts(
         "not_applicable": 0,
     }
     for report in reports:
-        for source in report.sources:
-            counts[source.freshness_status] += 1
+        counts[report.selected_freshness_status] += 1
     return tuple(
         CatalogSourceHealthStatusCount(status=status, count=count)
         for status, count in counts.items()
@@ -292,6 +304,7 @@ def source_health_for_source(
         supported=False,
         freshness_status="missing",
         freshness_sla_hours=None,
+        coverage_reason="unknown",
     )
 
 
@@ -322,7 +335,7 @@ def source_health_attention_reasons(
 
     if failover_from_default:
         reasons.append("default_source_failover")
-    if selected_freshness_status != "fresh" and not fallback_sources:
+    if selected_freshness_status in {"missing", "stale"} and not fallback_sources:
         reasons.append("no_fallback_source")
     if unsupported_sources:
         reasons.append("unsupported_sources_present")
@@ -337,7 +350,6 @@ def source_health_attention_severity(
         {
             "selected_source_missing",
             "selected_source_stale",
-            "selected_source_not_applicable",
         }
     )
     warning_reasons: frozenset[CatalogSourceHealthAttentionReason] = frozenset(

@@ -33,6 +33,31 @@ def _write_log(
         writer.save_log(log)
 
 
+def test_release_reopens_only_one_exhausted_key(sqlite_client) -> None:
+    writer = IngestionLogWriter(sqlite_client)
+    reader = IngestionLogReader(sqlite_client)
+    _write_log(sqlite_client, "fund_share", "2026-11-25", attempts=3)
+    _write_log(sqlite_client, "fund_share", "2026-11-26", attempts=3)
+    original = reader.get_log("fund_share", "tushare", "2026-11-25")
+    assert original is not None
+
+    assert writer.release_failed_key(
+        "fund_share", "tushare", "2026-11-25", max_attempts=3
+    )
+    assert not writer.release_failed_key(
+        "fund_share", "tushare", "2026-11-25", max_attempts=3
+    )
+
+    reopened = reader.get_log("fund_share", "tushare", "2026-11-25")
+    sibling = reader.get_log("fund_share", "tushare", "2026-11-26")
+    assert reopened is not None
+    assert sibling is not None
+    assert reopened.attempts == 0
+    assert reopened.error_code == original.error_code
+    assert reopened.first_attempt_at == original.first_attempt_at
+    assert sibling.attempts == 3
+
+
 class TestListFailedErrorGroups:
     """按 (dataset, error_code) 分组的失败统计——补偿发现的数据源。"""
 

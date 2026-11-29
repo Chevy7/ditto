@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
@@ -13,6 +13,7 @@ __all__ = [
     "PartitionLifecycleReader",
     "PartitionLifecycleStatus",
     "PartitionLifecycleWriter",
+    "ingestion_partition_id",
 ]
 
 
@@ -35,6 +36,8 @@ NORMAL_PARTITION_STAGES: tuple[PartitionLifecycleStatus, ...] = (
     PartitionLifecycleStatus.COMPLETE,
 )
 
+_WRITE_INTENT_LIFETIME = timedelta(hours=24)
+
 
 @dataclass(frozen=True)
 class PartitionCheckpoint:
@@ -50,6 +53,16 @@ class PartitionCheckpoint:
     complete_evidence_id: str | None
     error_code: str | None
     updated_at: datetime
+
+    def is_active_write_intent(self, as_of: datetime) -> bool:
+        """Whether a canonical write can still be in flight."""
+        return (
+            self.status is PartitionLifecycleStatus.PLANNED
+            and self.payload_id is not None
+            and self.payload_id.startswith("intent:")
+            and self.error_code is None
+            and self.updated_at > as_of - _WRITE_INTENT_LIFETIME
+        )
 
     def __post_init__(self) -> None:
         """Reject invalid recovery boundaries before persistence."""
@@ -147,3 +160,17 @@ class PartitionLifecycleWriter(Protocol):
     ) -> PartitionCheckpoint:
         """Annotate the current stage with a failure code, no state change."""
         ...
+
+
+def ingestion_partition_id(
+    *,
+    source: str,
+    dataset: str,
+    start: str,
+    end: str,
+    source_ticker: str | None = None,
+    chunk_id: str | None = None,
+) -> str:
+    """Share request identity between write intent and committed evidence."""
+    range_key = f":{source_ticker}" if source_ticker is not None else ""
+    return chunk_id or f"partition:{source}:{dataset}{range_key}:{start}:{end}"

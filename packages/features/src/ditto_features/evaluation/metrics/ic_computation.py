@@ -39,7 +39,7 @@ def rank_ic(
     return_col: str = "forward_return",
     date_col: str = "trade_date",
     entity_col: str = "instrument_id",
-    min_samples: int = 2,
+    min_samples: int = 3,
 ) -> pl.DataFrame:
     """
     Compute daily Spearman Rank IC.
@@ -57,7 +57,7 @@ def rank_ic(
         min_samples: Minimum paired observations for a date's Rank IC.
 
     Returns:
-        ``pl.DataFrame[date, ic]`` sorted ascending by date.
+        ``pl.DataFrame[date, paired_count, ic]`` sorted ascending by date.
 
     """
     joined = factor_df.join(
@@ -65,12 +65,24 @@ def rank_ic(
         on=[date_col, entity_col],
         how="inner",
     )
+    valid = (
+        pl.col(factor_col).cast(pl.Float64).is_finite()
+        & pl.col(return_col).cast(pl.Float64).is_finite()
+    ).fill_null(False)
     result = (
         joined.group_by(date_col)
         .agg(
-            ic=pl.when(pl.len() >= min_samples).then(
-                pl.corr(pl.col(factor_col), pl.col(return_col), method="spearman")
+            paired_count=valid.sum(),
+            ic=pl.corr(
+                pl.col(factor_col).filter(valid),
+                pl.col(return_col).filter(valid),
+                method="spearman",
             ),
+        )
+        .with_columns(
+            pl.when((pl.col("paired_count") >= min_samples) & pl.col("ic").is_finite())
+            .then(pl.col("ic"))
+            .alias("ic")
         )
         .sort(date_col)
     )

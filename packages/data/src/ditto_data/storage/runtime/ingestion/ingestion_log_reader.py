@@ -6,6 +6,7 @@ Provides read-only access to ingestion log data.
 
 from typing import Any, Literal
 
+import orjson
 from ditto_platform.foundation import SQLiteClient
 
 from ditto_data.models.ingestion import (
@@ -96,6 +97,31 @@ class IngestionLogReader:
             return None
 
         return self._row_to_log(row)
+
+    def list_for_scope(
+        self, keys: tuple[tuple[str, str], ...], days: tuple[str, ...]
+    ) -> tuple[IngestionLog, ...]:
+        """Read the recorded attempts for the requested keys and dates."""
+        if not keys or not days:
+            return ()
+        if (
+            self._client.fetchone(
+                """SELECT 1 FROM sqlite_schema
+                WHERE type = 'table' AND name = 'ingestion_log'"""
+            )
+            is None
+        ):
+            return ()
+        rows = self._client.fetchall(
+            """
+            SELECT * FROM ingestion_log
+            WHERE (dataset, source) IN (
+                SELECT value ->> 0, value ->> 1 FROM json_each(?)
+            ) AND trade_date IN (SELECT value FROM json_each(?))
+            """,
+            [orjson.dumps(keys).decode(), orjson.dumps(days).decode()],
+        )
+        return tuple(self._row_to_log(row) for row in rows)
 
     def list_failed_dates(
         self,

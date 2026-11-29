@@ -176,6 +176,7 @@ class TestFactorEvaluatorEvaluate:
         evaluator = FactorEvaluator(MockForwardReturnProvider(return_df))
         series = evaluator.evaluate_series(factor_df, gross_only=True)
         assert series.ic["ic"].to_list() == [None]
+        assert series.ic["paired_count"].to_list() == [2]
         assert series.quantile_returns is not None
         assert sum(series.quantile_returns[f"n_{i}"].sum() for i in range(1, 6)) == 2
 

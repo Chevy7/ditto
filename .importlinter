@@ -446,7 +446,6 @@ forbidden_modules =
     ditto_agent.storage.sqlite.**
 ignore_imports =
     ditto_apps.registry.** -> ditto_agent.models.openai_adapter
-    ditto_apps.registry.** -> ditto_agent.sandbox.**
     ditto_apps.registry.** -> ditto_agent.storage.sqlite.**
 allow_indirect_imports = true
 unmatched_ignore_imports_alerting = warn

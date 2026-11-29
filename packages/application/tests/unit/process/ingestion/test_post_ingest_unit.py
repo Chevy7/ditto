@@ -122,7 +122,9 @@ class _IngestionLogRecorder:
             None,
         )
 
-    def save_log(self, log: IngestionLog) -> IngestionLog:
+    def save_log(
+        self, log: IngestionLog, *, count_attempt: bool = True
+    ) -> IngestionLog:
         existing = self.get_log(log.dataset, log.source, log.trade_date)
         if existing is None:
             self.logs.append(log)
@@ -1143,7 +1145,18 @@ def test_process_fetched_data_marks_market_empty_as_failed() -> None:
 
 
 @pytest.mark.parametrize(
-    "dataset", ["stock_status", "pledge_ratio", "valuation_metrics", "calendar"]
+    "dataset",
+    [
+        "stock_status",
+        "pledge_ratio",
+        "valuation_metrics",
+        "calendar",
+        "stock_basic",
+        "index_basic",
+        "etf_basic",
+        "futures_basic",
+        "industry_classification",
+    ],
 )
 def test_empty_market_snapshot_fails_without_committing_observation(
     dataset: str,

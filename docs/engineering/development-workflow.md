@@ -90,7 +90,15 @@ diff -r /tmp/ditto-matt-skills/skills/engineering/implement /path/to/installed/i
 2026-11-22 与 11-23 两轮收紧各让数千个已有存储行的历史日一夜成洞，逐日重取又必然失败。
 影响数由只读脚本对同一份元数据分别套用新旧两版判定得出，先例见
 [repair 积压根因](../research/data-final-review-2026-11-23/11-repair-backlog-rootcause.md)；
-空洞普查命令落地后以该命令的输出为准。
+使用 `ditto ops audit-repair-holes` 对同一只读基线和相同日期范围分别取得新旧结果。
+
+### 数据缺陷复发
+
+按[数据层缺陷家族附录](../research/data-final-review-2026-11-23/09-extensibility.md)
+登记违反的不变量、实际入口、影响范围和原件。首次按现有流程补根因和回归。同族第
+二次复发时开重构票，明确共享判定和退出条件。第三次复发时冻结该入口的局部补丁，
+先完成已立项的根因修复。C 族和 E 族的变更合入前附同一基线下的影响数，列明
+翻转的覆盖、收盘或读回结论及查询工作量。
 
 ### 姊妹票同分支并批 PR（2026-11-11 裁决）
 

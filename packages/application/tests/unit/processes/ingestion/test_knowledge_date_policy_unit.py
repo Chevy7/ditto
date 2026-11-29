@@ -13,10 +13,10 @@ import polars as pl
 import pytest
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.knowledge_date_policy import (
-    HK_HOLD_QUARTERLY_REGIME_START,
     calibrate_knowledge_dates,
     knowledge_date_policy_for,
 )
+from ditto_data.catalog.dataset_spec import HK_HOLD_QUARTERLY_REGIME_START
 
 # 覆盖 2024 国庆长假的 A 股交易日片段：09-30（节前最后交易日）、
 # 10-08（节后首个交易日）、以及 2024-11-01（周五）→ 11-04（周一）。

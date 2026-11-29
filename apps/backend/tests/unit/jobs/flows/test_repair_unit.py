@@ -512,14 +512,17 @@ class _ScriptedSource:
 
 
 def _nightly(
-    mocker: MockerFixture, tmp_path: Path, **source_options: Any
+    mocker: MockerFixture,
+    tmp_path: Path,
+    *,
+    probe_observations: bool = False,
+    **source_options: Any,
 ) -> tuple[_ScriptedSource, IngestionLogStore]:
     """隔离状态根上的真实夜链：只有来源是脚本，其余都是真的。
 
     flow、RetryManager、BackfillManager 与规划器均为真实实现。
     台账与 close 事件日志都落在 tmp_path；读回 jsonl 的才是真正落盘的证据。
-    计划日 2026-11-25（周二）02:00：必需窗口是截至计划日的 5 个交易日
-    （11-19 至 11-25），扫描上界是上海昨日 11-24，枚举窗口为 11-18 至 11-24。
+    计划日 2026-11-25 02:00 的默认范围为已经过去的五个交易日，即 11-18 至 11-24。
     """
     from ditto_application.processes.ingestion import (
         backfill_manager as backfill_module,
@@ -528,14 +531,23 @@ def _nightly(
     from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
     from ditto_application.processes.ingestion.retry_manager import RetryManager
     from ditto_apps.jobs.flows import repair as repair_module
+    from ditto_data.catalog.source_health_evidence import SourceHealthFacts
 
     client = SQLiteClient(SQLitePool(str(tmp_path / "ledger.sqlite")))
-    logs = IngestionLogStore(IngestionLogReader(client), IngestionLogWriter(client))
+    log_reader = IngestionLogReader(client)
+    logs = IngestionLogStore(log_reader, IngestionLogWriter(client))
     source = _ScriptedSource(logs, **source_options)
     days = _weekdays("2012-01-04", "2026-11-25")
 
     def in_range(start: str, end: str) -> list[str]:
         return [day for day in days if start <= day <= end]
+
+    def read_scope(
+        keys: tuple[tuple[str, str], ...], trade_dates: tuple[str, ...]
+    ) -> SourceHealthFacts:
+        return SourceHealthFacts(
+            (), (), (), log_reader.list_for_scope(keys, trade_dates)
+        )
 
     calendar = mocker.Mock()
     calendar.get_first_trading_day.return_value = days[0]
@@ -547,6 +559,7 @@ def _nightly(
     metadata_service.get_last_trading_day.return_value = "2027-12-31"
     metadata_service.list_trading_days.side_effect = in_range
     bundle = SimpleNamespace(
+        coordinator=source,
         retry_manager=RetryManager(
             coordinator=cast(Any, source),
             ingestion_log_store=logs,
@@ -556,6 +569,7 @@ def _nightly(
             coordinator=cast(Any, source),
             metadata_service=metadata_service,
             bootstrap_planner=BootstrapPlanner(metadata_service=metadata_service),
+            source_health_reader=read_scope if probe_observations else None,
         ),
         metadata_facade=SimpleNamespace(
             list_trading_days=metadata_service.list_trading_days
@@ -717,7 +731,9 @@ class TestDailyRepairWindowAndBudget:
             RepairIncomplete,
             match="1 required unresolved failures; first=margin_trading/2026-11-24",
         ):
-            _prefect_runner(repair_module.daily_repair_flow)()
+            _prefect_runner(repair_module.daily_repair_flow)(
+                required_dates=("2026-11-19", "2026-11-24")
+            )
 
         assert ("fund_share", "2026-11-18") not in source.requests
         assert ("etf_daily", "2012-01-04") not in source.requests
@@ -855,3 +871,27 @@ class TestDailyRepairWindowAndBudget:
             budget_seconds=12.5,
         )
         assert (result["isolated_count"], result["pending_beyond_budget"]) == (3, 4)
+
+    @pytest.mark.parametrize("probe_limit", [0, 1])
+    def test_probe_detects_an_unobserved_day_and_exempts_quarterly_northbound(
+        self, mocker: MockerFixture, tmp_path: Path, probe_limit: int
+    ) -> None:
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        source, _ = _nightly(mocker, tmp_path, probe_observations=True)
+        mocker.patch.object(repair_module, "retry_failed_flow", return_value={})
+        mocker.patch.object(repair_module, "repair_holes_flow", return_value={})
+        run = _prefect_runner(repair_module.daily_repair_flow)
+        options = {
+            "datasets": ["namechange", "hk_hold"],
+            "required_dates": ("2026-11-24", "2026-11-24"),
+            "retry_limit": probe_limit,
+        }
+        if probe_limit:
+            result = run(**options)
+            assert source.requests == [("namechange", "2026-11-24")]
+            assert result["summary"]["unobserved_required_keys"] == ()
+        else:
+            with pytest.raises(RepairIncomplete, match="namechange/tushare/2026-11-24"):
+                run(**options)
+            assert source.requests == []

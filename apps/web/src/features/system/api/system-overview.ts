@@ -17,6 +17,9 @@ export type SystemSourceHealthSummary = {
 		readonly selectedSource: string;
 		readonly severity: string;
 		readonly status: string;
+		readonly coverageReason?: string | null;
+		readonly rows?: number | null;
+		readonly errorCode?: string | null;
 	}[];
 	readonly attentionRequiredCount: number;
 	readonly failoverCount: number;
@@ -35,18 +38,22 @@ export type SystemSourceHealthSummary = {
 
 export type SystemOverviewScope = {
 	readonly datasetIds: readonly string[];
-	readonly tradeDate: string;
+	readonly tradeDate?: string;
 };
 
 export const systemOverviewKeys = {
 	all: ["system", "catalog-overview"] as const,
 	assets: () => [...systemOverviewKeys.all, "assets"] as const,
-	scope: (scope: SystemOverviewScope) => [...systemOverviewKeys.all, scope.tradeDate, ...scope.datasetIds] as const,
+	scope: (scope: SystemOverviewScope) =>
+		[...systemOverviewKeys.all, scope.tradeDate ?? null, ...scope.datasetIds] as const,
 	sourceHealth: (scope: SystemOverviewScope) => [...systemOverviewKeys.scope(scope), "source-health"] as const,
 };
 
 function scopedQuery(scope: SystemOverviewScope) {
-	return { dataset_ids: [...scope.datasetIds], trade_dates: [scope.tradeDate] };
+	return {
+		...(scope.datasetIds.length ? { dataset_ids: [...scope.datasetIds] } : {}),
+		...(scope.tradeDate ? { trade_dates: [scope.tradeDate] } : {}),
+	};
 }
 
 export async function fetchSystemCatalogAssets(): Promise<readonly SystemCatalogAsset[]> {
@@ -76,6 +83,9 @@ export async function fetchSystemSourceHealth(scope: SystemOverviewScope): Promi
 			selectedSource: item.selected_source,
 			severity: item.attention_severity,
 			status: item.source_selection_status,
+			coverageReason: item.selected_source_health?.coverage_reason ?? null,
+			rows: item.selected_source_health?.stored_row_count ?? null,
+			errorCode: item.selected_source_health?.last_error_code ?? null,
 		})),
 		attentionRequiredCount: response.attention_required.length,
 		failoverCount: response.failover_count,
@@ -91,6 +101,6 @@ export async function fetchSystemSourceHealth(scope: SystemOverviewScope): Promi
 		selectedSources: response.selected_source_counts.map((item) => ({ count: item.count, source: item.source })),
 		statusCounts: response.status_counts.map((item) => ({ count: item.count, status: item.status })),
 		totalReports: response.total_reports,
-		tradeDate: response.trade_dates?.[0] ?? scope.tradeDate,
+		tradeDate: response.trade_dates?.[0] ?? scope.tradeDate ?? "",
 	};
 }

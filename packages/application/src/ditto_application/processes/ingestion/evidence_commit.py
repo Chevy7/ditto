@@ -33,6 +33,7 @@ from ditto_data.ingestion.partition_state import (
 )
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
 from ditto_data.quality.quality_types import WriteQualityLevel
+from ditto_platform.foundation import logger
 
 from ditto_application.exceptions import AppProcessError
 
@@ -61,7 +62,9 @@ class _IngestionLogWriter(Protocol):
         """Read the durable result before retrying its write."""
         ...
 
-    def save_log(self, log: IngestionLog) -> IngestionLog:
+    def save_log(
+        self, log: IngestionLog, *, count_attempt: bool = True
+    ) -> IngestionLog:
         """Persist one ingestion log record."""
         ...
 
@@ -103,6 +106,11 @@ class EvidenceCommitRequest:
     block_complete_error: str | None = None
     market_coverage_gaps: tuple[tuple[str, str], ...] = ()
 
+    @property
+    def log_days(self) -> tuple[str, ...]:
+        """Distinct business keys that receive this commit outcome."""
+        return tuple(dict.fromkeys((self.success_log.trade_date, *self.partition_days)))
+
 
 @dataclass(frozen=True, slots=True)
 class EvidenceCommitOutcome:
@@ -137,15 +145,26 @@ class IngestionEvidenceCommitter:
         self._ports = ports
         self._now = now or (lambda: datetime.now(UTC))
 
-    def prepare_payload_write(self, intent: PartitionWriteIntent) -> None:
+    def prepare_payload_write(self, intent: PartitionWriteIntent) -> str:
         """Persist a resumable intent before any canonical file can be changed."""
         chunk_id = self._revision_id(
             intent.chunk_id,
             intent.payload.checksum,
             snapshot_id=intent.snapshot_id,
         )
-        if self._ports.lifecycle_reader.get_checkpoint(chunk_id) is not None:
-            return
+        existing = self._ports.lifecycle_reader.get_checkpoint(chunk_id)
+        now = self._now()
+        if existing is not None:
+            if (
+                existing.status is PartitionLifecycleStatus.PLANNED
+                and existing.payload_id is not None
+                and existing.payload_id.startswith("intent:")
+                and not existing.is_active_write_intent(now)
+            ):
+                self._ports.lifecycle_writer.plan_partition(
+                    replace(existing, error_code=None, updated_at=now)
+                )
+            return chunk_id
         self._ports.lifecycle_writer.plan_partition(
             PartitionCheckpoint(
                 chunk_id=chunk_id,
@@ -161,9 +180,24 @@ class IngestionEvidenceCommitter:
                 ),
                 complete_evidence_id=None,
                 error_code=None,
-                updated_at=self._now(),
+                updated_at=now,
             )
         )
+        return chunk_id
+
+    def reject_payload_write(self, chunk_id: str, error_code: str) -> None:
+        """Close the exact intent after the writer confirms it rejected the input."""
+        try:
+            existing = self._ports.lifecycle_reader.get_checkpoint(chunk_id)
+            if (
+                existing is not None
+                and existing.status is PartitionLifecycleStatus.PLANNED
+            ):
+                self._ports.lifecycle_writer.record_partition_error(
+                    chunk_id, error_code=error_code, occurred_at=self._now()
+                )
+        except Exception:
+            logger.exception("partition_rejection_record_failed", chunk_id=chunk_id)
 
     def commit(self, request: EvidenceCommitRequest) -> EvidenceCommitOutcome:
         """Commit or repair the evidence chain without repeating durable stages."""
@@ -349,11 +383,7 @@ class IngestionEvidenceCommitter:
                 return EvidenceCommitOutcome(request.chunk_id, completed=True)
             self._advance_payload_stage(checkpoint, request)
         except Exception:
-            return EvidenceCommitOutcome(
-                request.chunk_id,
-                completed=False,
-                error_code="PARTITION_LIFECYCLE_FAILED",
-            )
+            return self._fail(request, error_code="PARTITION_LIFECYCLE_FAILED")
         return None
 
     def _commit_catalog_evidence(
@@ -391,11 +421,10 @@ class IngestionEvidenceCommitter:
             and not request.provider_snapshot.market_wide
         ):
             return None
+        logged_days: set[str] = set()
         try:
             gaps = dict(request.market_coverage_gaps)
-            for day in dict.fromkeys(
-                (request.success_log.trade_date, *request.partition_days)
-            ):
+            for day in request.log_days:
                 log = replace(request.success_log, trade_date=day)
                 if day in gaps:
                     log = replace(
@@ -405,8 +434,13 @@ class IngestionEvidenceCommitter:
                         error_message=gaps[day],
                     )
                 self._persist_success_log(log)
+                logged_days.add(day)
         except Exception:
-            return self._fail(request, error_code="SUCCESS_LOG_WRITE_FAILED")
+            return self._fail(
+                request,
+                error_code="SUCCESS_LOG_WRITE_FAILED",
+                logged_days=frozenset(logged_days),
+            )
         return None
 
     def _block_incomplete(
@@ -453,7 +487,11 @@ class IngestionEvidenceCommitter:
                 evidence_id=request.provider_snapshot.snapshot_id,
             )
         except Exception:
-            return self._fail(request, error_code="PARTITION_COMPLETE_FAILED")
+            return self._fail(
+                request,
+                error_code="PARTITION_COMPLETE_FAILED",
+                logged_days=frozenset(request.log_days),
+            )
         return EvidenceCommitOutcome(request.chunk_id, completed=True)
 
     @staticmethod
@@ -572,8 +610,10 @@ class IngestionEvidenceCommitter:
         request: EvidenceCommitRequest,
         *,
         error_code: str,
+        logged_days: frozenset[str] = frozenset(),
     ) -> EvidenceCommitOutcome:
         # #447: 失败不落独立态——checkpoint 停在当前阶段并记 error_code。
+        self._record_commit_failure(request, error_code, logged_days)
         try:
             self._ports.lifecycle_writer.record_partition_error(
                 request.chunk_id,
@@ -591,6 +631,37 @@ class IngestionEvidenceCommitter:
             completed=False,
             error_code=error_code,
         )
+
+    def _record_commit_failure(
+        self,
+        request: EvidenceCommitRequest,
+        error_code: str,
+        logged_days: frozenset[str],
+    ) -> None:
+        if (
+            request.dataset_id in MARKET_ONLY_INGESTION_LOG_DATASETS
+            and not request.provider_snapshot.market_wide
+        ):
+            return
+        for day in request.log_days:
+            try:
+                self._ports.ingestion_log_store.save_log(
+                    replace(
+                        request.success_log,
+                        trade_date=day,
+                        status=IngestionStatus.FAIL,
+                        error_code=error_code,
+                        error_message=request.chunk_id,
+                    ),
+                    count_attempt=day not in logged_days,
+                )
+            except Exception:
+                logger.exception(
+                    "ingestion_commit_failure_log_failed",
+                    chunk_id=request.chunk_id,
+                    trade_date=day,
+                    error_code=error_code,
+                )
 
 
 def _intent_evidence_id(request: EvidenceCommitRequest) -> str:
