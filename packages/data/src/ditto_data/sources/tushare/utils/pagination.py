@@ -29,6 +29,7 @@ __all__ = ["resolve_page_size"]
 
 # 请求页宽：官方上限与当前 transport 实测值分别在条目中注明。
 _DOCUMENTED_PAGE_SIZES: dict[str, int] = {
+    "stock_basic": 6000,  # doc_id=25; keep each listing status on one stable page
     "fina_indicator": 100,  # doc_id=79，标准版；VIP 独立定档
     "sw_daily": 4000,  # doc_id=327，全市场单日批量
     "top_list": 10000,  # doc_id=106，必须指定 trade_date

@@ -810,6 +810,7 @@ class TestTushareClientQuery:
 
         client = TushareClient(token="test_token", settings=_settings())
         client.query("daily", "ts_code")
+        client.query("stock_basic", "ts_code")
         client.query("fund_adj", "ts_code")
         client.query("not_documented", "ts_code")
 
@@ -818,11 +819,12 @@ class TestTushareClientQuery:
             orjson.loads(call.request.content)["params"]["limit"]
             for call in respx_mock.calls
         ]
-        assert requested_limits == [6000, 1, 2000, 1, 2000, 1]
-        assert route.call_count == 6
+        assert requested_limits == [6000, 1, 6000, 1, 2000, 1, 2000, 1]
+        assert route.call_count == 8
 
     def test_resolve_page_size_uses_documented_contract(self) -> None:
         """端点分页契约表与官方专页一致。"""
+        assert resolve_page_size("stock_basic") == 6000
         assert resolve_page_size("daily") == 6000
         assert resolve_page_size("fund_daily") == 5000
         assert resolve_page_size("fund_adj") == 2000
