@@ -228,8 +228,8 @@ test("main-board IPO replay isolates disputed limits and trades after source rep
 		const end = form.getByLabel("结束日期");
 		const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
 		if (!another) {
-			await expect(form.getByText("当前规范数据覆盖至 2026-10-16。")).toBeVisible();
 			await end.fill("2026-10-19");
+			await expect(form.getByText("当前规范数据覆盖至 2026-10-16。")).toBeVisible();
 			await expect(form.getByRole("alert")).toContainText("结束日期不能晚于 2026-10-16");
 			await expect(submitButton).toBeDisabled();
 			await expect(form.getByRole("link", { name: "查看本次回测" })).toHaveCount(0);

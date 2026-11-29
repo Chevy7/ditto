@@ -93,6 +93,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 		Boolean(strategyId) &&
 		Number.isSafeInteger(strategyVersion) &&
 		strategyVersion > 0 &&
+		Boolean(startDate && endDate && startDate <= endDate) &&
 		(!dataVersionId || /^[a-f0-9]{64}$/u.test(dataVersionId));
 	const coverageInput = {
 		strategyId,
@@ -100,7 +101,8 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 		dataVersionId,
 		historicalReconstruction,
 		allowExperimental,
-		...(startDate && endDate && startDate <= endDate ? { startDate, endDate } : { startDate: "", endDate: "" }),
+		startDate,
+		endDate,
 	};
 	const coverageQuery = useQuery({
 		queryKey: ["backtests", "historical-coverage", coverageInput],

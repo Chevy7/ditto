@@ -29,6 +29,8 @@ describe("ordinary versioned backtest submission", () => {
 				const query = new URL(request.url).searchParams;
 				expect(query.get("strategy_id")).toBe("seed_stock_selection_rotation");
 				expect(query.get("strategy_version")).toBe("1");
+				expect(query.get("start_date")).toBe("2026-11-15");
+				expect(query.get("end_date")).toBeTruthy();
 				if (coverageOffline) return HttpResponse.error();
 				return HttpResponse.json({
 					data:
@@ -47,11 +49,12 @@ describe("ordinary versioned backtest submission", () => {
 		);
 		render(<BacktestCreateForm strategyId="seed_stock_selection_rotation" version={1} />, { wrapper });
 		await user.selectOptions(screen.getByLabelText("历史请求用途"), "reconstruction");
-		await screen.findByText("当前规范数据覆盖至 2026-11-19。");
 		fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-11-15" } });
 		const end = screen.getByLabelText("结束日期");
 		const submit = screen.getByRole("button", { name: "提交回测" });
+		expect(submit).toBeDisabled();
 		fireEvent.change(end, { target: { value: "2026-11-20" } });
+		await screen.findByText("当前规范数据覆盖至 2026-11-19。");
 		expect(await screen.findByRole("alert")).toHaveTextContent("结束日期不能晚于 2026-11-19");
 		expect(submit).toBeDisabled();
 		expect(submissions).toHaveLength(0);
@@ -134,7 +137,6 @@ describe("ordinary versioned backtest submission", () => {
 		);
 		const first = render(<BacktestCreateForm strategyId="seed_stock_selection_rotation" version={1} />, { wrapper });
 		await user.selectOptions(screen.getByLabelText("历史请求用途"), "reconstruction");
-		await screen.findByText("当前规范数据覆盖至 2026-11-20。");
 		fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-11-15" } });
 		fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-11-20" } });
 		await screen.findByText("当前规范数据覆盖至 2026-11-20。");
