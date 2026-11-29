@@ -2,12 +2,12 @@
 
 - 本地 ID：local-107
 - 标签：ready-for-agent
-- 状态：实施中。正式 Web/API 和 Prefect 已切到 T3 候选，首份 T2 报告读回及休市 worker 探针通过。正式开市摄取、自然窗口、告警及分用途签收待验
+- 状态：实施中。正式 Web/API 和 Prefect 已切到全票候选 `7e23d54d8`，原排程和旧因子报告读回通过。历史补数及正式开市取证按下文登记，告警及分用途签收沿各自条件推进
 - 负责人：Codex 认领首批实施整合。发布运维、量化研究和产品验收按下表分工
 - 父票：[数据侧终审评估地图](local-082.md)
 - 关联：[终审判决](local-092.md) · [原收口规格与实施回执](local-095.md) · [分用途验收规格](local-081.md) · [日用任务与签收](local-074.md)
 - Blocked by：起始核证和正式入口修复无前置任务。后续按批次依赖及用途、权限、自然窗口条件进入
-- 创建：2026-11-28 · 更新：2026-11-29
+- 创建：2026-11-28 · 更新：2026-11-30
 - GitHub 同步：未同步，URL 无
 
 ## Problem Statement
@@ -342,7 +342,7 @@ P0 估算 **4.5–9 人日**，P1 **5–9 人日**。人日含开发和技术验
 | 10 月 28 日 ETF NAV 与 11 月 11 日全球指数 | 2/2，分别取得 10,120 和 125 行。 |
 | 9 月 30 日北向持股 | 实际来源归一后候选 5,423 行，同键收敛为 5,422 行，收敛数 1 写入响应凭据。当前证券身份匹配后规范写入 3,952 行。 |
 | 11 月 23–27 日两融 | 23–26 日各 4,492 行，4/4 取得市场完成凭据。27 日原观察为零，应等 11 月 30 日 09:15 的原排程收口。 |
-| 仍受源阻塞 | 10 月 23 日 ETF 份额 1,712/1,713。定点请求 159902.SZ 返回零行。11 月 20 日质押比例原件为空，重取由来源拒绝该端点请求。四个历史公募持仓公告日复采失败。对 2026 年 7 月 21 日直接追查，供应商明确拒绝继续分页的 offset，保留原缺证和适用范围。 |
+| 隔离补采的原始缺口 | 10 月 23 日 ETF 份额在 `fund_share` 原端点为 1,712/1,713。11 月 20 日质押比例原件为空，重取由来源拒绝该端点请求。四个历史公募持仓公告日复采失败。7 月 21 日同批分页收到 `offset` 参数拒绝，后续定点在 10,001 仍有一行，所以未证取尽或统一上限。 |
 
 隔离状态根来自本机正式数据的独立文件副本。补数保留业务日和本次取得时间。原首试、22:45、次晨 07:30 与 09:15 各自按原件核算。 [主批回执](/Users/chevy/Desktop/code/ditto-local-107-review/.cache/local-107-repair/gateway-rehearsal.jsonl) · [额外缺口](/Users/chevy/Desktop/code/ditto-local-107-review/.cache/local-107-repair/extra-gaps.jsonl) · [定点份额](/Users/chevy/Desktop/code/ditto-local-107-review/.cache/local-107-repair/target-share.log)
 
@@ -350,3 +350,30 @@ P0 估算 **4.5–9 人日**，P1 **5–9 人日**。人日含开发和技术验
 
 - A 股固定版 `61b9f67e…` 上，财务轮动的 2014–2026 年长窗首次阻断为 2014 年 1 月 2 日，信息截止为 1 月 1 日。可参与分母 2,225，财务共同覆盖 0。隔离首次 5.318 秒、同进程热读 4.970 秒。10 月 27 日至 11 月 26 日短窗通过，首日 5,520/5,530，首次 1.763 秒、热读 1.706 秒。同窗价格动量首次 1.055 秒、热读 0.879 秒。 [固定版本原测](/Users/chevy/Desktop/code/ditto-local-107-review/.cache/local-107-repair/qualification-benchmark.jsonl)
 - 构建对照沿已有同机测量。纯价格 12 表的三次冷构建中位 443.97 秒，单日扩窗 351.68–432.86 秒；含财务 14 表全量测得 488–962.16 秒。上游等待、正式自然写入重叠和真实回测旅程另有各自的证据要求。 [性能与资源实测](../../../research/data-final-review-2026-11-23/08-performance-resource.md)
+
+### 追加隔离复核
+
+- 10 月 23 日 `159902.SZ` 在 Tushare `etf_share_size` 取得精确同日的 7,346.0849 万份。10 月 26 日与 `fund_share` 同证券、同业务日、同单位及同值。隔离状态分别完成单证券追加和市场范围重验。已存 1,714 只，其中行情分母 1,713/1,713；原市场首试时间保留。两个端点的原始观察链接可由相应快照读回。 [同日取数对照](/tmp/ditto-107-etf-share-size-probe.jsonl) · [隔离回执](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/rehearsal-etf-share.json) · [Tushare ETF 份额契约](https://tushare.pro/document/2?doc_id=408)
+- 完整后端回归拦下 2024 年 1 月 2 日 `fund_adj` 的 `161022!1.SZ` 和 `501049!1.SH`。用实际取数和发行人资料确认两个定点别名对应已知非 ETF。其余未辨识证券继续留待核实。同日真实端点、三个分类反例及历史摄取合计 78 项通过。 [富国创业板指数 LOF 公告](https://static.cninfo.com.cn/finalpage/2024-01-22/1218960527.PDF) · [东方红睿玺上交所公告](https://www.sse.com.cn/disclosure/fund/announcement/c/new/2024-06-13/501049_20240613_NHYS.pdf) · [回归记录](/tmp/ditto-107-etf-real-alias-tests.log)
+- 公募持仓 7 月 21 日、8 月 28 日和 8 月 29 日的已留存 `offset=100000` 页各有 2,000 行。7 月 21 日在继续翻页时触发来源参数拒绝，三个日期均未取得完整市场覆盖。保留页原件，实际使用时可按明确基金和报告期另取窄范围。 [最后留存页](/tmp/ditto-107-portfolio-last-retained-pages.json) · [Tushare 公募持仓契约](https://tushare.pro/document/2?doc_id=121)
+- 全量和串行回归用 2,000 行默认页宽读取股票名册时，同口径先后分别相差 27 和 33 行。按 `stock_basic` 公开的 6,000 行上限重新读取，两次均为 5,925 个不同代码且逐行相同，包含 5,581 个上市和 344 个退市代码。页宽变更沿现有分页契约，保留短页续探和重叠校验。 [真实对拍](/tmp/ditto-107-stock-basic-page-probe.log) · [Tushare 股票名册契约](https://tushare.pro/document/1?doc_id=25)
+- 正式 11 月 24 日原名册快照只归一了 5,898 行。校验原快照关联的 13 个同日响应后找回完整 5,925 个键，同键无冲突，证券集合与 11 月 23、25 日相符。重建文件逐行保留首次原始取得时间和观察 ID，保存本次重建时间及校验和。与 11 月 27 日相比有 114 个名称不同，因此旧版历史重建使用独立文件，现行证券主数据沿最新版本提供。 [历史名册重建](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/stock-basic-2026-11-24-raw-reconstruction.parquet) · [来源与校验回执](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/stock-basic-2026-11-24-raw-reconstruction.json)
+
+## 2026-11-30 全票候选正式切换
+
+### 技术验收
+
+- 正式候选 `7e23d54d800a68a05dbb881028c1197f8fa0c293` 后端 18,994 项通过、59 项跳过，Web 同提交制品构建和跨栈契约通过。依赖 OrbStack 的单项实机测试因本机 Docker daemon 不可用单列，前一轮记录保留。 [后端回归](/tmp/ditto-107-release-7e-backend.log) · [契约](/tmp/ditto-107-release-7e-contract.log) · [Web 构建](/tmp/ditto-107-release-7e-web-build.log)
+- 前一验证点 `5f1496b69` 的隔离 Chromium 系统旅程 121 项通过，PIT 1,062 项通过，架构约束 43 项通过。两轴复核通过 ETF 分类与证据。至正式提交的源码变化为 Tushare `stock_basic` 页宽及相应测试。 [浏览器系统旅程](/tmp/ditto-107-final53-system-serial.log) · [PIT](/tmp/ditto-107-final53-pit.log) · [架构](/tmp/ditto-107-final53-arch.log)
+
+### 正式运行身份
+
+- 北京时间 00:31:46，正式 Web/API 报同一候选与契约。正式状态根仍读取工作站 `data`，读回 A 股与 ETF 规范指针与切换前一致。上一候选及其制品可供回退。 [切换回执](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/formal-web-api.json) · [状态根与指针](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/formal-state-readback.json)
+- Prefect 13 条部署绑定完整提交，按原参数、时区和启用状态逐项核对 10 条 cron。`ditto-data-1` 的新心跳通过，工作池 `READY`。11 月 30 日 02:00、07:30、08:35 至 09:15 和 21:55、22:45 原排程已生成准确版本的候选运行。 [部署读回](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/prefect-deployments.json) · [排程与心跳](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/prefect-next-runs.json)
+- 正式 Chromium 读回首页 11 月 27 日及系统页默认业务日。来源报告共 48 项，43 项新鲜、2 项过期、2 项缺失、1 项不适用。系统页首读 1.356 秒，五次重载 p95 为 0.353 秒，旧因子报告 `b1608d5f…` 重开通过。 [正式浏览器回执](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/formal-chromium.json)
+
+### 正式定点补数与读回
+
+- 北京时间 00:32 至 00:44 串行补齐 22 个业务键。10 个 ETF 复权日期、4 个两融日、11 月 20 日的 5 个待观察键、10 月 28 日 ETF 净值、11 月 11 日全球指数及 10 月 23 日 ETF 份额均已核证。已有首试时间逐项保持。11 月 20 日四个不适用键由正式读侧给出周期或制度依据。 [21 键回执](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/formal-recovery.jsonl) · [11 月 20 日正式读侧](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/formal-source-health-1120.json)
+- 正式 `159902.SZ` 定点追加 7,346.0849 万份。市场补数先逐一校验 1,713 个行情标的的身份，再经摄取流水线提交。已存 1,714 只，实际报价分母为 1,713/1,713。单证券与市场快照分别关联原始端点响应，原市场首试仍为 `2026-10-31T21:31:45.797111`。正式来源总览的同日 ETF 行情、复权和份额均为新鲜。 [份额原件与完成凭据](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/formal-etf-share.json) · [正式总览读回](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/formal-source-health-1023.json)
+- 只读普查确认 10 月 23 日的三个 ETF 业务键无空洞，11 月 19–20 日各 2/2。11 月 23–27 日两融覆盖 4/5，只余 11 月 27 日，按 11 月 30 日 09:15 原计划收口。两条规范发布指针仍与切换时一致。质押比例和历史公募持仓保留来源缺证。 [正式空洞普查](/Users/chevy/Desktop/code/ditto-local-107-next-live/.cache/local-107-live/formal-repair-census.json)
