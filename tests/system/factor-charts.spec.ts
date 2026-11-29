@@ -133,6 +133,7 @@ test.describe
 			// 序列轴 = 已成熟标签日期（80 个收盘 − 1 个下一可用交易日 − 5 个持有期交易日）；汇总与图同源同值。
 			await expect(page.getByText(/74 个有标签交易日/)).toBeVisible();
 			await expect(page.getByText(/79 个因子评估日/)).toBeVisible();
+			await expect(page.getByText(/74 个交易日标签已到期/)).toBeVisible();
 			const summary = page.getByTestId("factor-run-ic-summary");
 			await expect(summary).toContainText("1.0000");
 			await expect(page.getByText("5 交易日分位毛前向收益与分位差", { exact: true })).toBeVisible();

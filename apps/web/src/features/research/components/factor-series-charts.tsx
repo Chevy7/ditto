@@ -62,7 +62,7 @@ export function FactorSeriesCharts({
 					评估窗口 {period} · 信息截止 {sample?.knowledgeCutoff ?? "未知"} · 标签终点 {labelEnds}
 				</p>
 				<p>
-					{detail.nDates} 个标签已到期的评估日
+					{detail.nDates} 个因子评估日 · {series.dates.length} 个交易日标签已到期
 					{labeledDays != null && ` · ${labeledDays} 个有标签交易日`} · {returnDefinition}
 				</p>
 				{detail.correctsRunId && (
