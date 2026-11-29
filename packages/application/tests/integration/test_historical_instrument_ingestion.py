@@ -1008,7 +1008,7 @@ def test_fund_share_repair_waits_for_etf_coverage(
         pending = coordinator.ingest_date(dataset, day)
         assert pending.error == "FETCH_ERROR"
         assert "ETF coverage pending" in pending.message
-        assert "3 out-of-scope REIT or OTC rows" in pending.message
+        assert "3 out-of-scope fund rows" in pending.message
         assert observations[1] in pending.message
         assert archive.read(observations[1])[1]["items"] == [
             list(row) for row in rows.head(3).rows()

@@ -36,6 +36,11 @@ def known_non_etf(ticker: pl.Expr, trade_date: str) -> pl.Expr:
     lof_or_closed_end = ticker.str.contains(
         r"^(50[012][0-9]{3}|5058[0-9]{2}|5060[0-9]{2})\.SH$|^16[0-9]{4}\.SZ$"
     )
+    # Explicit Tushare variants observed in fund_adj. The underlying products
+    # are the 161022 ChiNext LOF and the 501049 Dongfanghong mixed fund.
+    legacy_non_etf_variants = (
+        (trade_date >= "2013-09-12") & (ticker == "161022!1.SZ")
+    ) | ((trade_date >= "2017-11-15") & (ticker == "501049!1.SH"))
     otc = ticker.str.contains(r"^[A-Z0-9]+\.OF$")
     # SZSE Ver4.71 designated 150000–151999 for split-fund subshares.
     split_fund = (trade_date <= "2020-12-31") & ticker.str.contains(
@@ -47,6 +52,7 @@ def known_non_etf(ticker: pl.Expr, trade_date: str) -> pl.Expr:
     )
     return (
         lof_or_closed_end
+        | legacy_non_etf_variants
         | otc
         | split_fund
         | penghua_closed_end
