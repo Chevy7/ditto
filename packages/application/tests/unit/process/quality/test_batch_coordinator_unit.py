@@ -33,7 +33,7 @@ def test_batch_coordinator_resolves_defaults_and_last_trading_day() -> None:
     patrol.check_dataset.side_effect = lambda **kwargs: L3CheckResult(
         dataset=kwargs["dataset"],
         trade_date=kwargs["trade_date"],
-        passed=True,
+        passed=None,
         issue_count=0,
         applicable=False,
     )
@@ -51,7 +51,11 @@ def test_batch_coordinator_resolves_defaults_and_last_trading_day() -> None:
     assert result.trade_date == "2026-07-16"
     assert result.datasets_checked
     assert tuple(result.results_by_dataset) == result.datasets_checked
-    assert all(item.passed for item in result.results_by_dataset.values())
+    assert all(item.passed is None for item in result.results_by_dataset.values())
+    assert all(
+        item.l3_status == "not_configured"
+        for item in result.results_by_dataset.values()
+    )
     metadata.get_last_trading_day.assert_called_once_with()
 
 
@@ -161,7 +165,7 @@ def test_batch_coordinator_returns_normalized_evidence_and_l3_status() -> None:
     patrol.check_dataset.return_value = L3CheckResult(
         dataset="valuation_metrics",
         trade_date="2026-07-16",
-        passed=True,
+        passed=None,
         issue_count=0,
         applicable=False,
     )
@@ -184,7 +188,7 @@ def test_batch_coordinator_returns_normalized_evidence_and_l3_status() -> None:
             "status": "passed",
             "source": "tushare",
             "trade_date": "2026-07-16",
-            "levels": ["l1", "l2"],
+            "levels": ["l1"],
             "row_count": 5_000,
             "checksum": "sha256:valuation",
         },
@@ -206,7 +210,7 @@ def test_batch_coordinator_returns_normalized_evidence_and_l3_status() -> None:
         "status": "passed",
         "source": "tushare",
         "trade_date": "2026-07-16",
-        "levels": ["l1", "l2"],
+        "levels": ["l1"],
         "row_count": 5_000,
         "checksum": "sha256:valuation",
     }

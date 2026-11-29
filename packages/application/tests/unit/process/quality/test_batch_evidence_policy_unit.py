@@ -5,9 +5,12 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
+from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifier
 from ditto_application.processes.quality.evidence_policy import (
     verify_batch_ingestion_evidence,
 )
+from ditto_data.models.ingestion import IngestionLog, IngestionStatus
+from packages.application.tests.unit.process.ingestion import snapshot_evidence_support
 
 
 def _exact_payload() -> dict[str, object]:
@@ -80,7 +83,51 @@ def test_exact_evidence_requires_matching_durable_catalog_and_log() -> None:
         trade_date="2026-07-16",
         checksum="sha256:stock",
         row_count=5_000,
+        expected_quality_levels=("l1", "l2"),
     )
+
+
+@pytest.mark.parametrize(
+    ("levels", "error"),
+    [
+        (["l1"], None),
+        (["l1", "l2"], "INGESTION_COMPONENT_QUALITY_EVIDENCE_INVALID"),
+        ([], "INGESTION_QUALITY_EVIDENCE_INVALID"),
+    ],
+)
+def test_exact_evidence_does_not_invent_unrecorded_levels(levels, error):
+    dataset = "stock_daily"
+    day = "2026-07-16"
+    with snapshot_evidence_support.evidence_stores() as stores:
+        snapshot_evidence_support.commit_snapshot(
+            stores,
+            dataset=dataset,
+            request_start=day,
+            request_end=day,
+            checksum="sha256:stock",
+            row_count=5_000,
+            schema_version="market.stock_daily.v1",
+            checked_levels="l1",
+        )
+        stores.logs.save_log(
+            IngestionLog(
+                dataset, "tushare", day, IngestionStatus.SUCCESS, "sha256:stock", 5_000
+            )
+        )
+        payload = _exact_payload()
+        quality = payload["quality_evidence"]
+        assert isinstance(quality, dict)
+        quality["levels"] = levels
+        decision = verify_batch_ingestion_evidence(
+            payload,
+            dataset=dataset,
+            trade_date=day,
+            verifier=PersistedIngestionEvidenceVerifier(
+                stores.snapshots, stores.lifecycle, stores.logs
+            ),
+        )
+        assert decision.error == error
+        assert (decision.evidence is None) == (error is not None)
 
 
 @pytest.mark.unit

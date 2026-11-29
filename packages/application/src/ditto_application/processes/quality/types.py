@@ -24,7 +24,7 @@ class L3CheckResult:
 
     dataset: str
     trade_date: str
-    passed: bool
+    passed: bool | None
     issue_count: int
     alert_count: int = 0
     issues: tuple[DQIssue, ...] = field(default_factory=tuple)
@@ -51,7 +51,7 @@ class QualityBatchRequest:
 class QualityBatchDatasetResult:
     """Application DTO for one dataset in a quality batch."""
 
-    passed: bool
+    passed: bool | None
     issue_count: int
     alert_count: int
     l3_status: str | None = None

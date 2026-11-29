@@ -212,6 +212,7 @@ def _validated_quality_evidence(
     ):
         return None, "INGESTION_QUALITY_EVIDENCE_INVALID"
     levels = tuple(cast(list[object] | tuple[object, ...], raw_levels))
+    declared_levels = levels in (("l1",), ("l2",), ("l1", "l2"))
     payload_rows = payload.get("row_count")
     raw_snapshot = payload.get("snapshot_evidence")
     if isinstance(raw_snapshot, dict):
@@ -236,7 +237,7 @@ def _validated_quality_evidence(
             valid = (
                 kind in {"write_time_l1_l2", "persisted_ingestion_l1_l2"}
                 and status == "passed"
-                and levels == ("l1", "l2")
+                and declared_levels
                 and evidence_rows == payload_rows
                 and isinstance(checksum, str)
                 and bool(checksum)
@@ -247,7 +248,7 @@ def _validated_quality_evidence(
         valid = (
             kind in {"write_time_l1_l2", "persisted_ingestion_l1_l2"}
             and status == "passed"
-            and levels == ("l1", "l2")
+            and declared_levels
             and evidence_rows == payload_rows
             and checksum == payload.get("checksum")
             and isinstance(checksum, str)

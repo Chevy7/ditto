@@ -94,6 +94,7 @@ def test_provider_inputs_preserve_prices_and_missing_rules(
     root = tmp_path / "state"
     root.mkdir()
     assert MetadataDbInitProvider().initialize(root).success
+    _configure_etf_fixture_quality(root)
     respx_mock.post("http://api.tushare.pro").mock(side_effect=_response)
     with create_ingestion_bundle("tushare") as bundle:
         for dataset in ("calendar", "etf_basic", "etf_daily"):
@@ -212,6 +213,23 @@ _DECLARATION = {
 }
 
 
+def _configure_etf_fixture_quality(root: Path) -> None:
+    """Declare write-time rules for the two reference feeds used by these fixtures."""
+    rules_dir = root / "config" / "dq"
+    rules_dir.mkdir(parents=True)
+    for dataset in ("etf_basic", "etf_reference"):
+        (rules_dir / f"{dataset}.yml").write_text(
+            json.dumps(
+                {
+                    "dataset": dataset,
+                    "description": "Require source identity in the recorded fixture",
+                    "technical": [{"rule": "not_null", "columns": ["source_ticker"]}],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+
 @pytest.mark.integration
 @pytest.mark.pit
 def test_config_declaration_supplements_paper_reference_facts(
@@ -234,6 +252,7 @@ def test_config_declaration_supplements_paper_reference_facts(
     root = tmp_path / "state"
     root.mkdir()
     assert MetadataDbInitProvider().initialize(root).success
+    _configure_etf_fixture_quality(root)
     respx_mock.post("http://api.tushare.pro").mock(side_effect=_response)
     with create_ingestion_bundle("tushare") as bundle:
         for dataset in ("calendar", "etf_basic", "etf_daily"):
@@ -343,6 +362,7 @@ def test_config_declaration_refuses_unresolved_identity(
     root = tmp_path / "state"
     root.mkdir()
     assert MetadataDbInitProvider().initialize(root).success
+    _configure_etf_fixture_quality(root)
     respx_mock.post("http://api.tushare.pro").mock(side_effect=_response)
     with create_ingestion_bundle("tushare") as bundle:
         for dataset in ("calendar", "etf_basic", "etf_daily"):

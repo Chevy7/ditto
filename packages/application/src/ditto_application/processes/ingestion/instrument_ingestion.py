@@ -500,7 +500,7 @@ def _retain_instrument_provider_payload(
             retained,
             committer=ctx.evidence_committer,
             trade_date=trade_date,
-            request_end=request_end,
+            request_window=RequestWindow(None, request_end),
             chunk_id=chunk_id,
             source_ticker=source_ticker,
         )

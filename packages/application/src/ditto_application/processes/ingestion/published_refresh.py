@@ -285,6 +285,7 @@ class MarginReadinessQuery:
         """Select a positive two-market receipt separately for each cutoff."""
         morning: list[tuple[datetime, MarginReceipt]] = []
         latest: list[tuple[datetime, MarginReceipt]] = []
+        empty: list[tuple[datetime, str]] = []
         for snapshot in covering_snapshots(
             self._snapshots,
             dataset="margin_trading",
@@ -297,6 +298,10 @@ class MarginReadinessQuery:
                 if observed <= cutoff
             ]
             if not observations or snapshot.created_at > cutoff:
+                continue
+            if snapshot.row_count == 0:
+                if attests_empty_provider_response(snapshot):
+                    empty.extend((time, snapshot.snapshot_id) for time in observations)
                 continue
             completed = min(
                 (
@@ -355,6 +360,14 @@ class MarginReadinessQuery:
             "morning_observations": [
                 asdict(item) for _, item in sorted(morning, key=lambda pair: pair[0])
             ],
+            "empty_observations": [
+                {
+                    "snapshot_id": snapshot_id,
+                    "observed_at": moment.isoformat(),
+                    "rows": 0,
+                }
+                for moment, snapshot_id in sorted(set(empty))
+            ],
             "latest": asdict(latest_receipt) if latest_receipt is not None else None,
             **(
                 asdict(latest_receipt)
@@ -370,31 +383,23 @@ class MarginReadinessQuery:
         observed: datetime,
         completed: datetime,
     ) -> MarginReceipt | None:
-        rows = 0
+        try:
+            frame = target_session_rows(
+                self._read(snapshot.snapshot_id).frame,
+                date.fromisoformat(target),
+            )
+        except (AppQueryError, OSError, ValueError):
+            return None
         exchanges: tuple[str, ...] = ()
-        if not attests_empty_provider_response(snapshot):
-            try:
-                frame = target_session_rows(
-                    self._read(snapshot.snapshot_id).frame,
-                    date.fromisoformat(target),
+        if "source_ticker" in frame.columns:
+            exchanges = tuple(
+                sorted(
+                    set(frame["source_ticker"].str.split(".").list.last().drop_nulls())
                 )
-            except (AppQueryError, OSError, ValueError):
-                return None
-            rows = frame.height
-            if "source_ticker" in frame.columns:
-                exchanges = tuple(
-                    sorted(
-                        set(
-                            frame["source_ticker"]
-                            .str.split(".")
-                            .list.last()
-                            .drop_nulls()
-                        )
-                    )
-                )
+            )
         return MarginReceipt(
             snapshot.snapshot_id,
-            rows,
+            frame.height,
             exchanges,
             observed.isoformat(),
             completed.isoformat(),

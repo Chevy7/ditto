@@ -15,6 +15,7 @@ from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
+from ditto_application.processes.quality.types import L3CheckResult
 from ditto_application.published_history import (
     BacktestPublicationCoverage,
     BacktestPublicationRequest,
@@ -172,6 +173,29 @@ class TestOpsCommandHelp:
         result = runner.invoke(app, ["ops", "dq", "--help"])
         assert result.exit_code == 0
         assert "质量检查" in result.output
+
+    def test_dq_displays_unconfigured_without_a_pass(
+        self, runner: CliRunner, mocker: MockerFixture
+    ) -> None:
+        day = "2026-11-27"
+        patrol = MagicMock()
+        patrol.check_dataset.return_value = L3CheckResult(
+            "stock_basic", day, passed=None, issue_count=0, applicable=False
+        )
+        mocker.patch(
+            "ditto_apps.cli.commands.ops._fetch_patrol_service",
+            return_value=(MagicMock(), patrol),
+        )
+        args = ["ops", "dq", day, "--dataset", "stock_basic"]
+        result = runner.invoke(app, [*args, "--json"])
+        assert result.exit_code == 0
+        (row,) = orjson.loads(result.output)
+        assert row["passed"] is None
+        assert row["status"] == "not_configured"
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0
+        assert "未配置" in result.output
+        assert "通过" not in result.output
 
 
 # ---------------------------------------------------------------------------

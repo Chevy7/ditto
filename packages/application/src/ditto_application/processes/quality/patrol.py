@@ -112,7 +112,7 @@ class QualityPatrolService:
             return L3CheckResult(
                 dataset=dataset,
                 trade_date=trade_date,
-                passed=True,
+                passed=None,
                 issue_count=0,
                 applicable=False,
             )

@@ -147,6 +147,17 @@ class TestQualityEngine:
         assert checked.passed is True
         assert checked.write_levels == ("l2",)
 
+    def test_foreign_key_without_reference_context_is_not_a_check(self) -> None:
+        rules = DatasetRules(
+            dataset="ref",
+            description="Foreign key check",
+            technical=[{"rule": "foreign_key", "column": "id", "reference": "keys.id"}],
+        )
+        engine = QualityEngine(DQSpec(datasets={"ref": rules}))
+        result = engine.check(pl.DataFrame({"id": [1]}), "ref")
+        assert result.passed is None
+        assert result.write_levels == ()
+
     @pytest.mark.parametrize(
         ("levels", "expected_has_warnings", "expected_has_errors"),
         [

@@ -29,9 +29,11 @@ from ditto_data.catalog.dataset_spec import (
     expects_rows_for_market_request,
 )
 from ditto_data.catalog.snapshot_completion import (
+    SNAPSHOT_WRITE_QUALITY_LEVELS,
     canonical_write_identity,
     completed_snapshots,
     is_completed_checkpoint,
+    margin_market_covers_date,
 )
 from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from ditto_data.catalog.source_snapshot import (
@@ -44,6 +46,7 @@ from ditto_data.ingestion.partition_state import (
     PartitionLifecycleReader,
 )
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
+from ditto_data.quality.quality_types import WriteQualityLevel
 
 from ditto_application.exceptions import AppQueryError
 
@@ -273,7 +276,9 @@ def _market_snapshots(
 
 
 def _market_scope_qualified(snapshot: ProviderSnapshot, trade_date: str) -> bool:
-    """Require the strengthened raw-market proof for current ETF quote use."""
+    """Require date-level proof where a broad market receipt can hide a gap."""
+    if snapshot.dataset_id == "margin_trading":
+        return margin_market_covers_date(snapshot, trade_date)
     return (
         snapshot.dataset_id != "etf_daily"
         or snapshot.source != "tushare"
@@ -281,6 +286,22 @@ def _market_scope_qualified(snapshot: ProviderSnapshot, trade_date: str) -> bool
         in dict(snapshot.response_metadata)
         .get(ETF_DAILY_MARKET_CLASSIFIED_DATES, "")
         .split(",")
+    )
+
+
+def snapshot_write_quality_levels(
+    snapshot: ProviderSnapshot | None,
+) -> tuple[WriteQualityLevel, ...]:
+    """Read the write-time levels actually recorded with a snapshot."""
+    if snapshot is None:
+        return ()
+    levels: dict[str, tuple[WriteQualityLevel, ...]] = {
+        "l1": ("l1",),
+        "l2": ("l2",),
+        "l1,l2": ("l1", "l2"),
+    }
+    return levels.get(
+        dict(snapshot.response_metadata).get(SNAPSHOT_WRITE_QUALITY_LEVELS, ""), ()
     )
 
 
@@ -632,17 +653,19 @@ class PersistedIngestionEvidenceVerifier:
         trade_date: str,
         checksum: str,
         row_count: int,
+        expected_quality_levels: tuple[str, ...] | None = None,
     ) -> bool:
         """Verify one non-sparse result against its completed snapshot facts."""
-        return (
-            self.matching_snapshot(
-                dataset=dataset,
-                source=source,
-                trade_date=trade_date,
-                checksum=checksum,
-                row_count=row_count,
-            )
-            is not None
+        snapshot = self.matching_snapshot(
+            dataset=dataset,
+            source=source,
+            trade_date=trade_date,
+            checksum=checksum,
+            row_count=row_count,
+        )
+        return snapshot is not None and (
+            expected_quality_levels is None
+            or snapshot_write_quality_levels(snapshot) == expected_quality_levels
         )
 
     def matching_snapshot(

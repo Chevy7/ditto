@@ -156,12 +156,17 @@ def test_market_coverage_rejects_preexisting_partial_receipts(
         )
 
 
-def test_legacy_zero_row_margin_checkpoint_cannot_qualify_or_skip() -> None:
+@pytest.mark.parametrize("rows", [0, 1])
+def test_legacy_margin_checkpoint_without_target_rows_cannot_qualify_or_skip(
+    rows: int,
+) -> None:
     dataset = "margin_trading"
     day = "2026-11-27"
+    start = "2026-11-26" if rows else day
+    trading_days = [start, day] if rows else [day]
     with _evidence_support.evidence_stores() as stores:
         planner = BootstrapPlanner(
-            metadata_service=Mock(list_trading_days=Mock(return_value=[day])),
+            metadata_service=Mock(list_trading_days=Mock(return_value=trading_days)),
             partition_lifecycle_reader=stores.lifecycle,
             snapshot_reader=stores.snapshots,
         )
@@ -170,7 +175,7 @@ def test_legacy_zero_row_margin_checkpoint_cannot_qualify_or_skip() -> None:
             return planner.plan(
                 dataset_id=dataset,
                 source="tushare",
-                start_date=day,
+                start_date=start,
                 end_date=day,
             )
 
@@ -178,22 +183,22 @@ def test_legacy_zero_row_margin_checkpoint_cannot_qualify_or_skip() -> None:
         observation = _evidence_support.commit_snapshot(
             stores,
             dataset=dataset,
-            request_start=day,
+            request_start=start,
             request_end=day,
-            checksum="legacy-empty",
-            row_count=0,
+            checksum="legacy-payload",
+            row_count=rows,
             schema_version="capital.margin_trading.v1",
             namespace="capital",
             chunk_id=chunk.chunk_id,
-            payload_retained=False,
+            payload_retained=bool(rows),
         )
         stores.logs.save_log(
             IngestionLog(
-                dataset, "tushare", day, IngestionStatus.SUCCESS, "legacy-empty", 0
+                dataset, "tushare", day, IngestionStatus.SUCCESS, "legacy-payload", rows
             )
         )
         assert len(stores.lifecycle.list_complete(dataset_id=dataset)) == 1
-        assert not snapshot_completed(observation, stores.lifecycle)
+        assert snapshot_completed(observation, stores.lifecycle) is bool(rows)
         assert plan().chunks == (chunk,)
         assert not PersistedIngestionEvidenceVerifier(
             stores.snapshots, stores.lifecycle, stores.logs
@@ -201,8 +206,8 @@ def test_legacy_zero_row_margin_checkpoint_cannot_qualify_or_skip() -> None:
             dataset=dataset,
             source="tushare",
             trade_date=day,
-            checksum="legacy-empty",
-            row_count=0,
+            checksum="legacy-payload",
+            row_count=rows,
         )
         assert (
             source_coverage_evidence(

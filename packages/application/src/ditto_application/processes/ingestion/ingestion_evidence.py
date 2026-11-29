@@ -24,6 +24,7 @@ from ditto_data.catalog.provider_payload import (
 )
 from ditto_data.catalog.snapshot_completion import SNAPSHOT_WRITE_QUALITY_LEVELS
 from ditto_data.catalog.source_snapshot import (
+    MARGIN_MARKET_TRADE_DATES,
     ProviderSnapshot,
     ProviderSnapshotDraft,
     request_parameters_hash,
@@ -56,6 +57,7 @@ class CatalogWriteContext:
     start_date: str | None = None
     end_date: str | None = None
     quality_levels: tuple[WriteQualityLevel, ...] = ()
+    margin_market_trade_dates: tuple[str, ...] = ()
     chunk_id: str | None = None
     payload_retained: bool = True
     provider_payload: ProviderPayloadArtifact | None = None
@@ -213,6 +215,16 @@ def build_evidence_commit_request(
                             ),
                         ),
                         *_etf_market_classification(ctx),
+                        *(
+                            (
+                                (
+                                    MARGIN_MARKET_TRADE_DATES,
+                                    ",".join(ctx.margin_market_trade_dates),
+                                ),
+                            )
+                            if ctx.margin_market_trade_dates
+                            else ()
+                        ),
                         *(
                             (
                                 (

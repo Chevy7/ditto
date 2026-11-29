@@ -12,15 +12,18 @@ import orjson
 from ditto_data.catalog.contracts import DataAssetRef
 
 __all__ = [
+    "MARGIN_MARKET_TRADE_DATES",
     "ProviderSnapshot",
     "ProviderSnapshotDraft",
     "ProviderSnapshotReader",
     "ProviderSnapshotWriter",
+    "margin_market_identity_scope",
     "report_period_gaps_for_snapshot",
     "request_parameters_hash",
     "snapshot_identity",
 ]
 
+MARGIN_MARKET_TRADE_DATES = "margin_market_trade_dates"
 _SECRET_MARKERS: tuple[str, ...] = (
     "api_key",
     "authorization",
@@ -126,6 +129,12 @@ class ProviderSnapshot:
         )
 
     @property
+    def margin_market_trade_dates(self) -> tuple[str, ...]:
+        """Read the actual row dates bound to a market-range margin snapshot."""
+        value = dict(self.response_metadata).get(MARGIN_MARKET_TRADE_DATES)
+        return tuple(value.split(",")) if value else ()
+
+    @property
     def known_report_period_gaps(self) -> tuple[str, ...]:
         """Known gaps from adjudication of this exact receipt."""
         return report_period_gaps_for_snapshot(self.snapshot_id)
@@ -227,6 +236,11 @@ class ProviderSnapshot:
     def expected_snapshot_id(self) -> str:
         """Return the identity mandated by the R2 provider snapshot contract."""
         metadata = dict(self.response_metadata)
+        scope = (
+            metadata.get("source_ticker")
+            if metadata.get("identity_scope") == "source_ticker"
+            else margin_market_identity_scope(self.margin_market_trade_dates)
+        )
         return snapshot_identity(
             self.dataset_id,
             self.source,
@@ -234,9 +248,7 @@ class ProviderSnapshot:
             self.request_end,
             self.schema_version,
             self.checksum,
-            source_ticker=metadata.get("source_ticker")
-            if metadata.get("identity_scope") == "source_ticker"
-            else None,
+            scope=scope,
         )
 
 
@@ -267,15 +279,22 @@ def snapshot_identity(
     schema_version: str,
     checksum: str,
     *,
-    source_ticker: str | None = None,
+    scope: str | None = None,
 ) -> str:
     """Derive the deterministic provider snapshot identity before creation."""
     fields = [dataset_id, source, request_start, request_end, schema_version, checksum]
-    if source_ticker is not None:
-        fields.append(source_ticker)
+    if scope is not None:
+        fields.append(scope)
     payload = orjson.dumps(fields)
     digest = hashlib.sha256(payload).hexdigest()
     return f"snapshot:{source}:{dataset_id}:sha256:{digest}"
+
+
+def margin_market_identity_scope(trade_dates: tuple[str, ...]) -> str | None:
+    """Keep legacy bytes readable and bind new range receipts to their row dates."""
+    return (
+        f"{MARGIN_MARKET_TRADE_DATES}={','.join(trade_dates)}" if trade_dates else None
+    )
 
 
 @runtime_checkable

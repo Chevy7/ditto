@@ -462,8 +462,11 @@ def _print_dq_table(rows: list[dict[str, Any]]) -> None:
     typer.echo("-" * len(header))
 
     for row in rows:
-        passed_fg = typer.colors.GREEN if row["passed"] else typer.colors.RED
-        passed = typer.style(str(row["passed"]), fg=passed_fg)
+        if row["passed"] is None:
+            passed = "未配置"
+        else:
+            passed_fg = typer.colors.GREEN if row["passed"] else typer.colors.RED
+            passed = typer.style(str(row["passed"]), fg=passed_fg)
         issues = str(row["issue_count"])
         alerts = str(row["alert_count"])
         typer.echo(
@@ -636,6 +639,8 @@ def dq(
             }
             if result.has_error:
                 row["error"] = result.error
+            if not result.applicable:
+                row["status"] = "not_configured"
             if result.issues:
                 row["issues"] = [
                     {
@@ -652,10 +657,14 @@ def dq(
         else:
             _print_dq_table(results)
 
-            total = len(results)
+            unconfigured = sum(1 for r in results if r["passed"] is None)
+            total = len(results) - unconfigured
             passed = sum(1 for r in results if r["passed"])
             typer.echo()
-            typer.echo(f"检查完成: {passed}/{total} 通过")
+            if total:
+                typer.echo(f"检查完成: {passed}/{total} 通过")
+            if unconfigured:
+                typer.echo(f"未配置: {unconfigured}")
     except Exception as exc:
         typer.secho(f"DQ 检查失败: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc

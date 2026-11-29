@@ -1,6 +1,6 @@
 """Historical identity -> normal DQ/write -> durable provider evidence."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import cast
 from unittest.mock import Mock
@@ -22,6 +22,7 @@ from ditto_application.processes.ingestion.historical_members import (
     freeze_membership_intervals,
     freeze_roster,
 )
+from ditto_application.processes.ingestion.published_refresh import MarginReadinessQuery
 from ditto_application.processes.ingestion.retry_manager import RetryManager
 from ditto_application.providers_selection import (
     _index_universe_discovery,
@@ -248,6 +249,12 @@ def test_empty_market_margin_is_observed_and_same_day_retry_completes(
         assert log.status is IngestionStatus.FAIL
         assert log.error_code == "EMPTY_DATA_UNEXPECTED"
 
+        _assert_empty_margin_readback(
+            MarginReadinessQuery(ports.snapshot_reader, ports.lifecycle_reader, Mock()),
+            day,
+            observations[0],
+        )
+
         ready = True
         result = ingest()
         assert result.status == "success", result
@@ -264,6 +271,26 @@ def test_empty_market_margin_is_observed_and_same_day_retry_completes(
         assert skipped.quality_evidence is not None
         assert skipped.quality_evidence.kind == "persisted_ingestion_l1_l2"
         assert skipped.quality_evidence.levels == ("l1", "l2")
+
+
+def _assert_empty_margin_readback(
+    query: MarginReadinessQuery, day: str, snapshot: ProviderSnapshot
+) -> None:
+    observed = min(snapshot.observations)
+    release = observed - timedelta(minutes=20)
+    deadline = observed + timedelta(minutes=25)
+    early = query.read(day, release, deadline, cutoff=observed - timedelta(seconds=1))
+    pending = query.read(day, release, deadline, cutoff=observed)
+    assert early["empty_observations"] == []
+    assert pending["ready"] is False
+    assert pending["morning"] is None
+    assert pending["empty_observations"] == [
+        {
+            "snapshot_id": snapshot.snapshot_id,
+            "observed_at": observed.isoformat(),
+            "rows": 0,
+        }
+    ]
 
 
 @pytest.mark.parametrize(

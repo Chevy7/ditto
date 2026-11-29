@@ -135,16 +135,20 @@ class QualityBatchCoordinator:
             return self._error_result(error), ()
 
         persisted_evidence = evidence_decision.evidence
+        passed = l3_result.passed
         l3_status: str | None = None
         result_error: str | None = None
-        if persisted_evidence is not None:
-            l3_status = "not_applicable" if not l3_result.applicable else "passed"
-            if not l3_result.passed:
+        if not l3_result.applicable:
+            passed = True if persisted_evidence is not None else None
+            l3_status = "not_applicable" if passed else "not_configured"
+        elif persisted_evidence is not None:
+            l3_status = "passed"
+            if l3_result.passed is False:
                 l3_status = "failed"
                 result_error = l3_result.error or "L3_CHECK_FAILED"
         return (
             QualityBatchDatasetResult(
-                passed=l3_result.passed,
+                passed=passed,
                 issue_count=l3_result.issue_count,
                 alert_count=l3_result.alert_count,
                 l3_status=l3_status,

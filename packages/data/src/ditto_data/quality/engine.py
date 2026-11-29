@@ -84,7 +84,13 @@ class QualityEngine:
             return DQResult(dataset=dataset, passed=None)
 
         technical = [
-            rule for rule in dataset_rules.technical if rule.get("enabled", True)
+            rule
+            for rule in dataset_rules.technical
+            if rule.get("enabled", True)
+            and (
+                rule.get("rule") != "foreign_key"
+                or (context is not None and "reference_values" in context)
+            )
         ]
         if (
             "l1" in levels

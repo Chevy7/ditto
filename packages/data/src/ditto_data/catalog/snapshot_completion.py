@@ -59,12 +59,24 @@ def is_completed_checkpoint(
 
 
 def market_response_missing_required_rows(snapshot: ProviderSnapshot) -> bool:
-    """Refute zero-row market receipts for margin trading and calendars."""
+    """Refute old zero-row market receipts for margin trading."""
     return (
-        snapshot.dataset_id in {"margin_trading", "calendar"}
+        snapshot.dataset_id == "margin_trading"
         and snapshot.row_count == 0
         and expects_rows_for_market_request(snapshot.dataset_id, snapshot.request_end)
         and snapshot.market_wide
+    )
+
+
+def margin_market_covers_date(snapshot: ProviderSnapshot, trade_date: str) -> bool:
+    """A market range needs explicit positive row evidence for the target day."""
+    if snapshot.row_count == 0 or not snapshot.market_wide:
+        return False
+    if snapshot.request_start == snapshot.request_end:
+        return trade_date == snapshot.request_start
+    return (
+        trade_date in snapshot.margin_market_trade_dates
+        and snapshot.snapshot_id == snapshot.expected_snapshot_id()
     )
 
 

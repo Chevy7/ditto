@@ -5,10 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import polars as pl
-from ditto_data.catalog.snapshot_completion import (
-    SNAPSHOT_WRITE_QUALITY_LEVELS,
-    canonical_write_identity,
-)
+from ditto_data.catalog.snapshot_completion import canonical_write_identity
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
@@ -28,6 +25,7 @@ from ditto_application.catalog_freshness import (
     completed_covering_snapshot,
     has_pending_date,
     snapshot_asof_evidence,
+    snapshot_write_quality_levels,
 )
 from ditto_application.processes.ingestion.sparse_pit import is_sparse_pit_dataset
 
@@ -41,22 +39,6 @@ class IngestionSkipDecision:
     checksum: str | None = None
     row_count: int | None = None
     quality_levels: tuple[WriteQualityLevel, ...] = ()
-
-
-def _persisted_quality_levels(
-    snapshot: ProviderSnapshot | None,
-) -> tuple[WriteQualityLevel, ...]:
-    if snapshot is not None:
-        match dict(snapshot.response_metadata).get(SNAPSHOT_WRITE_QUALITY_LEVELS):
-            case "l1":
-                return ("l1",)
-            case "l2":
-                return ("l2",)
-            case "l1,l2":
-                return ("l1", "l2")
-            case _:
-                pass
-    return ()
 
 
 class MetadataManager:
@@ -284,7 +266,7 @@ class MetadataManager:
             reason=reason,
             checksum=checksum,
             row_count=row_count,
-            quality_levels=_persisted_quality_levels(matched),
+            quality_levels=snapshot_write_quality_levels(matched),
         )
 
     def _has_known_gap_receipt(self, log: IngestionLog) -> bool:

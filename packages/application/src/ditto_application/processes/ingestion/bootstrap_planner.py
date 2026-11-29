@@ -9,7 +9,10 @@ from datetime import date, timedelta
 from typing import Literal, Protocol
 
 from ditto_data.catalog import default_dataset_metadata
-from ditto_data.catalog.snapshot_completion import is_completed_checkpoint
+from ditto_data.catalog.snapshot_completion import (
+    is_completed_checkpoint,
+    margin_market_covers_date,
+)
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
@@ -157,7 +160,7 @@ class BootstrapPlanner:
             if (
                 not include_complete
                 and checkpoint is not None
-                and self._is_complete(dataset_id, checkpoint)
+                and self._is_complete(chunk, checkpoint)
             ):
                 skipped.append(chunk.chunk_id)
             else:
@@ -171,16 +174,26 @@ class BootstrapPlanner:
             skipped_complete_chunk_ids=tuple(skipped),
         )
 
-    def _is_complete(self, dataset_id: str, checkpoint: PartitionCheckpoint) -> bool:
+    def _is_complete(
+        self, chunk: BootstrapChunk, checkpoint: PartitionCheckpoint
+    ) -> bool:
         if checkpoint.status is not PartitionLifecycleStatus.COMPLETE:
             return False
-        if dataset_id not in {"margin_trading", "calendar"}:
+        if (
+            chunk.dataset_id != "margin_trading"
+            or chunk.execution_mode == "instrument_range"
+        ):
             return True
         if self._snapshot_reader is None or checkpoint.complete_evidence_id is None:
             return False
         snapshot = self._snapshot_reader.get_snapshot(checkpoint.complete_evidence_id)
-        return snapshot is not None and is_completed_checkpoint(
-            checkpoint, snapshot, None
+        return (
+            snapshot is not None
+            and is_completed_checkpoint(checkpoint, snapshot, None)
+            and all(
+                margin_market_covers_date(snapshot, day)
+                for day in chunk.partition_dates
+            )
         )
 
     def chunk_period_start(self, dataset_id: str, day: str) -> str:

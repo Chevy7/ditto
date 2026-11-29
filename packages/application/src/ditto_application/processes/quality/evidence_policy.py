@@ -111,7 +111,12 @@ def _verify_exact_evidence(
     verifier: PersistedIngestionEvidenceVerifier,
 ) -> QualityEvidenceDecision:
     quality_evidence = evidence.quality_evidence
-    source = quality_evidence.get("source") if quality_evidence is not None else None
+    if quality_evidence is None:
+        return QualityEvidenceDecision(
+            error="INGESTION_COMPONENT_QUALITY_EVIDENCE_INVALID"
+        )
+    source = quality_evidence.get("source")
+    levels = tuple(cast(list[str], quality_evidence["levels"]))
     durable = bool(
         isinstance(source, str)
         and evidence.checksum is not None
@@ -122,6 +127,7 @@ def _verify_exact_evidence(
             trade_date=trade_date,
             checksum=evidence.checksum,
             row_count=evidence.row_count,
+            expected_quality_levels=levels,
         )
     )
     if durable:

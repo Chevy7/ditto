@@ -29,6 +29,7 @@ from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
+    margin_market_identity_scope,
     snapshot_identity,
 )
 from ditto_data.catalog.statement_coverage import (
@@ -359,6 +360,14 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
     if quality_failure is not None:
         return quality_failure
 
+    margin_days: tuple[str, ...] = ()
+    if dataset == "margin_trading" and request_end not in {
+        None,
+        request_start or trade_date,
+    }:
+        margin_days = tuple(
+            df["trade_date"].drop_nulls().unique().sort().cast(pl.String)
+        )
     provider_payload: ProviderPayloadArtifact | None = None
     if ctx.evidence_committer is not None:
         retained = retain_provider_payload(
@@ -377,9 +386,9 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
             provider_payload,
             committer=ctx.evidence_committer,
             trade_date=trade_date,
-            request_start=request_start,
-            request_end=request_end,
+            request_window=RequestWindow(request_start, request_end),
             chunk_id=chunk_id,
+            margin_market_trade_dates=margin_days,
         )
         if failure is not None:
             return failure
@@ -421,6 +430,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         start_date=request_start,
         end_date=request_end,
         quality_levels=quality_levels,
+        margin_market_trade_dates=margin_days,
         chunk_id=chunk_id,
         provider_payload=provider_payload,
         partition_days=partition_days,
@@ -1009,13 +1019,14 @@ def prepare_payload_write(
     *,
     committer: IngestionEvidenceCommitter,
     trade_date: str,
-    request_start: str | None = None,
-    request_end: str | None = None,
+    request_window: RequestWindow,
     chunk_id: str | None,
     source_ticker: str | None = None,
+    margin_market_trade_dates: tuple[str, ...] = (),
 ) -> IngestionResult | None:
     """Refuse canonical mutation unless its retained input is durably resumable."""
-    effective_start = request_start or trade_date
+    effective_start = request_window.start or trade_date
+    effective_end = request_window.end or trade_date
     try:
         committer.prepare_payload_write(
             PartitionWriteIntent(
@@ -1023,21 +1034,25 @@ def prepare_payload_write(
                     source=payload.source,
                     dataset=payload.dataset_id,
                     start=effective_start,
-                    end=request_end or trade_date,
+                    end=effective_end,
                     chunk_id=chunk_id,
                     source_ticker=source_ticker,
                 ),
                 request_start=effective_start,
-                request_end=request_end or trade_date,
+                request_end=effective_end,
                 payload=payload,
                 snapshot_id=snapshot_identity(
                     payload.dataset_id,
                     payload.source,
                     effective_start,
-                    request_end or trade_date,
+                    effective_end,
                     dataset_schema_version(payload.dataset_id),
                     payload.checksum,
-                    source_ticker=source_ticker if payload.row_count == 0 else None,
+                    scope=(
+                        source_ticker
+                        if payload.row_count == 0
+                        else margin_market_identity_scope(margin_market_trade_dates)
+                    ),
                 ),
             )
         )
