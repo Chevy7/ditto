@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Literal
+from typing import Literal, Self
 
 # ============ New Ingestion System: Event Log + Cursor ============
 
@@ -287,6 +287,13 @@ class IngestionQualityEvidence:
     levels: tuple[Literal["l1", "l2"], ...]
     row_count: int
     checksum: str | None = None
+
+    @classmethod
+    def no_new_rows(cls, source: str, trade_date: str) -> Self:
+        """Describe a verified zero-event observation without claiming a DQ pass."""
+        return cls(
+            "no_new_rows", "not_applicable_no_new_rows", source, trade_date, (), 0
+        )
 
 
 @dataclass(frozen=True)

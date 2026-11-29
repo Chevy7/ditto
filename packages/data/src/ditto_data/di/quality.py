@@ -7,6 +7,7 @@ import yaml
 from dishka import Provider, Scope, provide
 from pydantic import ValidationError
 
+from ditto_data.models.common import Dataset
 from ditto_data.quality import QualityEngine
 from ditto_data.quality.config import DQSettings
 from ditto_data.quality.config_paths import get_default_dq_rules_dir
@@ -74,6 +75,10 @@ class QualityProvider(Provider):
                 raise ValueError(
                     f"Invalid DQ rule file {yaml_file}: {error}"
                 ) from error
+            if dataset_rules.dataset not in Dataset:
+                raise ValueError(
+                    f"Unknown DQ dataset {dataset_rules.dataset!r} in {yaml_file}"
+                )
             if dataset_rules.dataset in datasets:
                 raise ValueError(
                     f"Duplicate DQ dataset {dataset_rules.dataset!r} in {yaml_file}"

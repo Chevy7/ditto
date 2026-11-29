@@ -61,6 +61,7 @@ def quality_engine() -> QualityEngine:
                     {
                         "rule": "expression",
                         "name": "ohlc_consistency",
+                        "expr": "high >= open AND high >= close AND low <= open AND low <= close",
                         "message": "OHLC 关系违反",
                     },
                 ],

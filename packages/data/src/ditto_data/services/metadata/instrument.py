@@ -769,6 +769,8 @@ class InstrumentService:
             )
         if any(df[column].null_count() for column in required):
             raise ValueError("industry classification has null required values")
+        if df["industry_id"].cast(pl.String).str.strip_chars().eq("").any():
+            raise ValueError("industry classification has blank industry_id")
         for row in df.to_dicts():
             raw_level = row["industry_level"]
             level = (

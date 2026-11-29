@@ -1761,6 +1761,9 @@ class IngestionDataWriter:
                 year,
                 enriched_df,
                 records_written,
+                on_duplicate=on_duplicate
+                if capital_dataset in {"top10_holders", "top10_floatholders"}
+                else OnDuplicate.ERROR,
             )
         # Margin and valuation writers bind retries to the exact PIT key.
         if capital_dataset == "margin_trading":

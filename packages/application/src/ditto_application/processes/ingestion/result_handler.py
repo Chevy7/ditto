@@ -186,25 +186,27 @@ def persisted_ingestion_dq_evidence(  # noqa: PLR0911 - fail-closed parser
     )
 
 
-def matching_equivalent_quality_kind(
+def matching_non_check_quality_kind(
     payload: Mapping[str, object],
     quality: object,
     *,
     dataset: str,
     trade_date: str,
 ) -> str | None:
-    """Match a consumer's serialized constraint receipt to its ingestion result."""
-    if (
-        not isinstance(quality, dict)
-        or cast(Mapping[object, object], quality).get("status")
-        != EQUIVALENT_QUALITY_BASIS
-    ):
+    """Match a constraint or no-new-rows receipt to its ingestion result."""
+    if not isinstance(quality, dict):
+        return None
+    kind = cast(Mapping[object, object], quality).get("kind")
+    if not isinstance(kind, str) or kind not in {
+        EQUIVALENT_QUALITY_BASIS,
+        "no_new_rows",
+    }:
         return None
     ingestion = persisted_ingestion_dq_evidence(
         payload, dataset=dataset, trade_date=trade_date
     )
     if ingestion.passed and quality == ingestion.quality_evidence:
-        return EQUIVALENT_QUALITY_BASIS
+        return kind
     return None
 
 
@@ -673,21 +675,23 @@ class IngestionResultHandler:
         message: str = "无新数据",
         snapshot_evidence: IngestionSnapshotEvidence | None = None,
         quality_evidence: IngestionQualityEvidence | None = None,
+        persist_log: bool = True,
     ) -> IngestionResult:
         """
         处理允许为空的稀疏事件数据。
 
         这类数据集在非披露日返回空数据是正常状态，应覆盖旧失败日志。
         """
-        self._save_log(
-            IngestionLog(
-                dataset=dataset,
-                source=self._source_name,
-                trade_date=trade_date,
-                status=IngestionStatus.SUCCESS,
-                rows=0,
+        if persist_log:
+            self._save_log(
+                IngestionLog(
+                    dataset=dataset,
+                    source=self._source_name,
+                    trade_date=trade_date,
+                    status=IngestionStatus.SUCCESS,
+                    rows=0,
+                )
             )
-        )
         return IngestionResult(
             dataset=dataset,
             trade_date=trade_date,

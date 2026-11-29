@@ -322,13 +322,8 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
                 trade_date,
                 message="无新数据, 复用最近 PIT 快照",
                 snapshot_evidence=snapshot,
-                quality_evidence=IngestionQualityEvidence(
-                    kind="no_new_rows",
-                    status="not_applicable_no_new_rows",
-                    source=ctx.source_name,
-                    trade_date=trade_date,
-                    levels=(),
-                    row_count=0,
+                quality_evidence=IngestionQualityEvidence.no_new_rows(
+                    ctx.source_name, trade_date
                 ),
             )
         return ctx.result_handler.handle_empty_data(dataset, trade_date)
@@ -726,14 +721,10 @@ def _commit_empty_provider_observation(
         trade_date,
         message="provider 已验证无数据并提交零行证据",
         snapshot_evidence=snapshot,
-        quality_evidence=IngestionQualityEvidence(
-            kind="no_new_rows",
-            status="not_applicable_no_new_rows",
-            source=ctx.source_name,
-            trade_date=trade_date,
-            levels=(),
-            row_count=0,
+        quality_evidence=IngestionQualityEvidence.no_new_rows(
+            ctx.source_name, trade_date
         ),
+        persist_log=False,
     )
 
 

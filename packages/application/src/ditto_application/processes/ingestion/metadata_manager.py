@@ -7,10 +7,12 @@ from dataclasses import dataclass
 import polars as pl
 from ditto_data.catalog.metadata import has_equivalent_quality_constraints
 from ditto_data.catalog.snapshot_completion import (
+    attests_empty_provider_response,
     attests_equivalent_quality,
     canonical_write_identity,
 )
 from ditto_data.catalog.source_snapshot import (
+    EQUIVALENT_QUALITY_BASIS,
     ProviderSnapshot,
     ProviderSnapshotReader,
 )
@@ -19,8 +21,7 @@ from ditto_data.ingestion.ingestion_log_store import (
     IngestionLogStore,
 )
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
-from ditto_data.models.ingestion import IngestionLog
-from ditto_data.quality.quality_types import WriteQualityLevel
+from ditto_data.models.ingestion import IngestionLog, IngestionQualityEvidence
 from ditto_platform.foundation import ChecksumCompute, logger
 
 from ditto_application.catalog_freshness import (
@@ -42,8 +43,7 @@ class IngestionSkipDecision:
     reason: str | None = None
     checksum: str | None = None
     row_count: int | None = None
-    quality_levels: tuple[WriteQualityLevel, ...] = ()
-    quality_equivalent: bool = False
+    quality_evidence: IngestionQualityEvidence | None = None
 
 
 class MetadataManager:
@@ -256,11 +256,27 @@ class MetadataManager:
 
         levels = snapshot_write_quality_levels(matched)
         equivalent = matched is not None and attests_equivalent_quality(matched)
-        if (
+        quality_evidence = None
+        if levels or equivalent:
+            quality_evidence = IngestionQualityEvidence(
+                kind=EQUIVALENT_QUALITY_BASIS
+                if equivalent
+                else "persisted_ingestion_l1_l2",
+                status=EQUIVALENT_QUALITY_BASIS if equivalent else "passed",
+                source=source,
+                trade_date=trade_date,
+                levels=levels,
+                row_count=row_count,
+                checksum=checksum,
+            )
+        elif (
             matched is not None
-            and row_count > 0
-            and not (levels or equivalent)
-            and has_equivalent_quality_constraints(dataset, source)
+            and is_sparse_pit_dataset(dataset)
+            and attests_empty_provider_response(matched)
+        ):
+            quality_evidence = IngestionQualityEvidence.no_new_rows(source, trade_date)
+        elif (row_count > 0 or is_sparse_pit_dataset(dataset)) and (
+            has_equivalent_quality_constraints(dataset, source)
         ):
             return IngestionSkipDecision(should_skip=False)
         reason = (
@@ -280,8 +296,7 @@ class MetadataManager:
             reason=reason,
             checksum=checksum,
             row_count=row_count,
-            quality_levels=levels,
-            quality_equivalent=equivalent,
+            quality_evidence=quality_evidence,
         )
 
     def _has_known_gap_receipt(self, log: IngestionLog) -> bool:

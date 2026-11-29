@@ -23,11 +23,12 @@ ETF_DAILY_MARKET_CLASSIFIED_DATES = "etf_market_classified_dates"
 ETF_DAILY_MARKET_RAW_ROWS = "etf_market_raw_rows"
 ETF_TRADE_IDENTITY_REQUIRED_DATASETS = frozenset({"etf_daily", "fund_adj"})
 
-# Market requests for the calendar or an applicable trading session require rows.
+# Market requests for these reference tables and daily datasets require rows.
 # Event endpoints such as limit_list and top_list can be genuinely empty.
-_FULL_MARKET_DAILY_DATASETS = frozenset(
+_MARKET_ROWS_REQUIRED = frozenset(
     {
         "calendar",
+        "etf_basic",
         "margin_trading",
         "stock_daily",
         "etf_daily",
@@ -52,7 +53,7 @@ def expects_rows_for_market_request(
 ) -> bool:
     """Whether a full-market request must contain rows in its coverage window."""
     first = _MARKET_ROWS_REQUIRED_FROM.get(dataset_id)
-    return dataset_id in _FULL_MARKET_DAILY_DATASETS or (
+    return dataset_id in _MARKET_ROWS_REQUIRED or (
         first is not None and trade_date is not None and trade_date >= first
     )
 

@@ -3,13 +3,15 @@
 import json
 import sqlite3
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 
 import httpx
 import pytest
+from ditto_apps.jobs.eod_evidence import dataset_states_from_ingestion
+from ditto_apps.jobs.tasks.dq_batch import run_dq_batch_check
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts import create_query_context
 from ditto_apps.registry.contexts.ingestion import create_ingestion_bundle
@@ -18,6 +20,8 @@ from ditto_data.ingestion.partition_state import (
     PartitionLifecycleStatus,
     PartitionLifecycleWriter,
 )
+from ditto_data.models.metadata import InstrumentRegistration
+from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.instrument import InstrumentIngestParams
 
 
@@ -34,6 +38,87 @@ def _configure_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     assert MetadataDbInitProvider().initialize(root).success
 
     return root
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_sparse_zero_disclosure_is_reused_without_reporting_dq_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, respx_mock
+) -> None:
+    _configure_state(tmp_path, monkeypatch)
+    dataset, day = "top10_holders", "2026-09-30"
+
+    def response(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body["api_name"] == dataset
+        return httpx.Response(
+            200, json={"code": 0, "data": {"fields": [], "items": []}}
+        )
+
+    endpoint = respx_mock.post("http://api.tushare.pro").mock(side_effect=response)
+    with create_ingestion_bundle("tushare") as bundle:
+        first = bundle.coordinator.ingest_date(dataset, day)
+        assert first.status == "success", first
+        repeat = bundle.coordinator.ingest_date(dataset, day)
+        assert repeat.status == "skipped", repeat
+        assert repeat.quality_evidence == first.quality_evidence
+        assert endpoint.call_count == 1
+
+    inputs = {dataset: asdict(repeat)}
+    dq = run_dq_batch_check(day, [dataset], ingestion_results=inputs)
+    result = dq["results_by_dataset"][dataset]
+    assert result["passed"] is None, result
+    assert result["quality_evidence"]["status"] == "not_applicable_no_new_rows"
+    readiness = dataset_states_from_ingestion(
+        {"trade_date": day, "t0_results": inputs, "dqc_results": dq}, signal_date=day
+    )
+    assert readiness[dataset].status == "ready"
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize("dataset", ["top10_holders", "top10_floatholders"])
+def test_identical_holder_disclosure_can_be_reattested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, respx_mock, dataset: str
+) -> None:
+    _configure_state(tmp_path, monkeypatch)
+    with closing(make_app_container()) as container:
+        container.get(MetadataService).instrument.register_instrument(
+            InstrumentRegistration(
+                source_ticker="600000.SH",
+                ticker="600000",
+                name="浦发银行",
+                exchange="SSE",
+                asset_class="stock",
+                list_date="1999-11-10",
+            )
+        )
+    fields = [
+        "ts_code",
+        "ann_date",
+        "end_date",
+        "holder_name",
+        "hold_amount",
+        "hold_ratio",
+        "hold_float_ratio",
+        "hold_change",
+        "holder_type",
+    ]
+    items = [
+        ["600000.SH", "20260929", "20260630", "某股东", 1000.0, 1.0, 1.0, 0.0, "其他"]
+    ]
+    respx_mock.post("http://api.tushare.pro").mock(
+        return_value=httpx.Response(
+            200, json={"code": 0, "data": {"fields": fields, "items": items}}
+        )
+    )
+    with create_ingestion_bundle("tushare") as bundle:
+        for day in ("2026-09-29", "2026-09-30"):
+            result = bundle.coordinator.ingest_date(dataset, day)
+            assert result.status == "success", result
+            assert result.row_count == 1
+            assert result.quality_evidence is not None
+            assert result.quality_evidence.status == "equivalent_constraints"
 
 
 @pytest.mark.integration

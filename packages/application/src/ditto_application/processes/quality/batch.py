@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from ditto_data.catalog.source_snapshot import EQUIVALENT_QUALITY_BASIS
 from ditto_data.quality.quality_types import DQIssue
 from ditto_platform.foundation import logger
 from ditto_platform.services import AlertManager, NotificationLevel
@@ -151,7 +150,7 @@ class QualityBatchCoordinator:
             passed = (
                 True
                 if quality_evidence is not None
-                and quality_evidence["status"] != EQUIVALENT_QUALITY_BASIS
+                and quality_evidence["status"] == "passed"
                 else None
             )
         elif persisted_evidence is not None:

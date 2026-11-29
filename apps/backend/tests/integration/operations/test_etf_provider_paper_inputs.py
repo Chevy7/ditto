@@ -160,6 +160,31 @@ def test_provider_inputs_preserve_prices_and_missing_rules(
             payloads.read_payload(artifact)
 
 
+@pytest.mark.integration
+def test_fully_filtered_etf_roster_cannot_complete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, respx_mock
+) -> None:
+    root = tmp_path / "state"
+    root.mkdir()
+    monkeypatch.setenv("ENVIRONMENT", "testing")
+    monkeypatch.setenv("DITTO_CONFIG_ROOT", str(Path(__file__).parents[5]))
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(root))
+    monkeypatch.setenv("DITTO_CACHE_ROOT", str(tmp_path / "cache"))
+    monkeypatch.setenv("TUSHARE_TOKEN", "recorded-provider-test")
+    assert MetadataDbInitProvider().initialize(root).success
+
+    def off_exchange_only(request: httpx.Request) -> httpx.Response:
+        payload = _response(request).json()
+        payload["data"]["items"][0][0] = "510300.OF"
+        return httpx.Response(200, json=payload)
+
+    respx_mock.post("http://api.tushare.pro").mock(side_effect=off_exchange_only)
+    with create_ingestion_bundle("tushare") as bundle:
+        result = bundle.coordinator.ingest_date("etf_basic", "2026-09-30")
+        assert result.error == "EMPTY_DATA_UNEXPECTED", result
+        assert not bundle.lifecycle_reader.list_complete(dataset_id="etf_basic")
+
+
 _DECLARATION = {
     "confirmed_at": "2026-09-30",
     "confirmed_by": "recorded integration test",

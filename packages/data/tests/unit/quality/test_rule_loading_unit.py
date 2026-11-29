@@ -12,6 +12,7 @@ from ditto_data.quality.config import DQSettings
     [
         ("dataset: stock_daily\ntechnical: [", "parse"),
         ("dataset: stock_daily\n", "description"),
+        ("dataset: stock_daliy\ndescription: typo", "Unknown DQ dataset 'stock_daliy'"),
         (
             "dataset: stock_daily\ndescription: bad\ntechnical: []\ntechnical: []",
             "duplicate key",

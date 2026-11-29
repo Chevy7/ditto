@@ -49,16 +49,26 @@ def test_save_industry_classification_normalizes_level_and_source() -> None:
     assert industry.source == "sw"
 
 
-def test_industry_classification_rejects_null_before_any_registration() -> None:
+@pytest.mark.parametrize(
+    ("industry_id", "error"),
+    [
+        (None, "null required values"),
+        ("", "blank industry_id"),
+        (" \t", "blank industry_id"),
+    ],
+)
+def test_industry_classification_rejects_empty_code_before_any_registration(
+    industry_id: str | None, error: str
+) -> None:
     service, ports = _service()
     frame = pl.DataFrame(
         {
-            "industry_id": ["801010.SI", None],
+            "industry_id": ["801010.SI", industry_id],
             "industry_name": ["农林牧渔", "制造"],
             "industry_level": [1, 1],
         }
     )
-    with pytest.raises(ValueError, match="null required values"):
+    with pytest.raises(ValueError, match=error):
         service.save_industry_classification(frame, source="tushare")
     ports["industry_writer"].register.assert_not_called()
 

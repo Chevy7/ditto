@@ -15,7 +15,7 @@ import polars as pl
 from ditto_data.catalog.dataset_spec import expects_rows_for_market_request
 from ditto_data.catalog.source_observation import source_observation_scope
 from ditto_data.models import Dataset
-from ditto_data.models.ingestion import IngestionQualityEvidence, IngestionResult
+from ditto_data.models.ingestion import IngestionResult
 from ditto_data.models.metadata import FundReportEvidence
 from ditto_data.models.source_codes import FX_CODE_TO_INSTRUMENT_ID
 from ditto_data.services.capital_store import CapitalStore
@@ -436,28 +436,6 @@ class IngestionCoordinator:
                 trade_date
             ):
                 return None
-            quality_evidence = (
-                IngestionQualityEvidence(
-                    kind="equivalent_constraints"
-                    if decision.quality_equivalent
-                    else "persisted_ingestion_l1_l2",
-                    status="equivalent_constraints"
-                    if decision.quality_equivalent
-                    else "passed",
-                    source=self._source_name,
-                    trade_date=trade_date,
-                    levels=decision.quality_levels,
-                    row_count=decision.row_count,
-                    checksum=decision.checksum,
-                )
-                if (decision.quality_levels or decision.quality_equivalent)
-                and isinstance(decision.checksum, str)
-                and decision.checksum
-                and isinstance(decision.row_count, int)
-                and not isinstance(decision.row_count, bool)
-                and decision.row_count >= 0
-                else None
-            )
             if is_sparse_pit_dataset(dataset):
                 snapshot_evidence = resolve_sparse_asof_snapshot(
                     dataset=dataset,
@@ -476,7 +454,7 @@ class IngestionCoordinator:
                     checksum=None,
                     message=decision.reason or "数据已存在且摄取成功",
                     snapshot_evidence=snapshot_evidence,
-                    quality_evidence=quality_evidence,
+                    quality_evidence=decision.quality_evidence,
                 )
             return IngestionResult(
                 dataset=dataset,
@@ -485,7 +463,7 @@ class IngestionCoordinator:
                 row_count=decision.row_count,
                 checksum=decision.checksum,
                 message=decision.reason or "数据已存在且摄取成功",
-                quality_evidence=quality_evidence,
+                quality_evidence=decision.quality_evidence,
             )
         return None
 

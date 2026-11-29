@@ -14,7 +14,7 @@ from ditto_application.processes.ingestion.eod_readiness import (
     EodReadinessReport,
 )
 from ditto_application.processes.ingestion.result_handler import (
-    matching_equivalent_quality_kind,
+    matching_non_check_quality_kind,
     validated_asof_snapshot_evidence,
 )
 from ditto_platform.foundation import logger
@@ -182,13 +182,15 @@ def _dq_snapshot_mismatch_reason(
     dataset: str,
 ) -> str | None:
     """Validate that a DQ pass attests to the exact persisted snapshot."""
-    equivalent_kind = matching_equivalent_quality_kind(
+    non_check_kind = matching_non_check_quality_kind(
         ingestion_row,
         dq_row.get("quality_evidence"),
         dataset=dataset,
         trade_date=signal_date,
     )
-    if dq_row.get("passed") is not True and equivalent_kind is None:
+    if dq_row.get("passed") is not True and (
+        dq_row.get("l3_status") != "not_applicable" or non_check_kind is None
+    ):
         return "DQ_EVIDENCE_INVALID"
     raw_evidence = dq_row.get("evidence")
     reason: str | None = None
@@ -205,7 +207,7 @@ def _dq_snapshot_mismatch_reason(
         evidence_date = evidence.get("trade_date")
         row_count = ingestion_row.get("row_count")
         evidence_row_count = evidence.get("row_count")
-        if evidence.get("kind") != (equivalent_kind or "persisted_ingestion_l1_l2"):
+        if evidence.get("kind") != (non_check_kind or "persisted_ingestion_l1_l2"):
             reason = "DQ_EVIDENCE_INVALID"
         elif evidence_date != signal_date:
             reason = f"DQ_EVIDENCE_DATE_MISMATCH:{evidence_date or 'MISSING'}"
