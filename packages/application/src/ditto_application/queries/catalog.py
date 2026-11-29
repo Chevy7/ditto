@@ -13,7 +13,10 @@ from ditto_data.catalog import (
     default_dataset_metadata,
 )
 from ditto_data.catalog.dataset_spec import MARKET_ONLY_INGESTION_LOG_DATASETS
-from ditto_data.catalog.snapshot_completion import canonical_write_identity
+from ditto_data.catalog.snapshot_completion import (
+    canonical_write_identity,
+    margin_market_row_count,
+)
 from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
@@ -372,11 +375,9 @@ class CatalogQueryFacade:
         snapshot = evidence.snapshot
         status = evidence.status
         freshness_at = observed_at(snapshot) if snapshot is not None else None
-        row_count = snapshot.row_count if snapshot is not None else None
+        row_count = _source_health_rows(snapshot, trade_date)
         if snapshot is not None and dataset_id in MARKET_ONLY_INGESTION_LOG_DATASETS:
-            written = canonical_write_identity(snapshot)
             freshness_at = evidence.completed_at
-            row_count = written[1] if written is not None else None
         coverage_gap = None
         if dataset_id == "fund_share":
             if self._fund_share_assess is not None:
@@ -429,6 +430,19 @@ def _supported_sources(dataset: str, sources: tuple[str, ...]) -> tuple[str, ...
     metadata = default_dataset_metadata().get(dataset)
     supported = metadata.supported_sources if metadata is not None else sources
     return tuple(source for source in supported if source in sources)
+
+
+def _source_health_rows(
+    snapshot: ProviderSnapshot | None, trade_date: str
+) -> int | None:
+    if snapshot is None:
+        return None
+    if snapshot.dataset_id == "margin_trading":
+        return margin_market_row_count(snapshot, trade_date)
+    if snapshot.dataset_id in MARKET_ONLY_INGESTION_LOG_DATASETS:
+        written = canonical_write_identity(snapshot)
+        return written[1] if written is not None else None
+    return snapshot.row_count
 
 
 def _to_catalog_asset(entry: DataCatalogEntry) -> CatalogAsset:

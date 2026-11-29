@@ -232,9 +232,9 @@ class IngestionEvidenceCommitter:
                 checkpoint is not None
                 and checkpoint.status is PartitionLifecycleStatus.COMPLETE
             ):
-                # An upgraded coverage gate may refute an old COMPLETE market receipt.
+                # Reopening an upgraded coverage decision must preserve the old receipt.
                 revision = sha256(
-                    f"{chunk_id}:ETF_COVERAGE_PENDING".encode()
+                    f"{chunk_id}:{request.block_complete_error}".encode()
                 ).hexdigest()
                 chunk_id = f"{request.chunk_id}:revision:{revision}"
         return replace(request, chunk_id=chunk_id)
@@ -401,7 +401,7 @@ class IngestionEvidenceCommitter:
                     log = replace(
                         log,
                         status=IngestionStatus.FAIL,
-                        error_code="ETF_COVERAGE_PENDING",
+                        error_code=request.block_complete_error,
                         error_message=gaps[day],
                     )
                 self._persist_success_log(log)

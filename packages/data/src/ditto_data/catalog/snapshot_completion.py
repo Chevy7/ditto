@@ -8,6 +8,7 @@ from ditto_data.catalog.dataset_spec import expects_rows_for_market_request
 from ditto_data.catalog.metadata import has_equivalent_quality_constraints
 from ditto_data.catalog.source_snapshot import (
     EQUIVALENT_QUALITY_BASIS,
+    MARGIN_VERIFIED_MARKET_ROWS,
     SNAPSHOT_WRITE_QUALITY_BASIS,
     ProviderSnapshot,
     request_parameters_hash,
@@ -19,6 +20,7 @@ from ditto_data.ingestion.partition_state import (
 )
 
 SNAPSHOT_WRITE_QUALITY_LEVELS = "write_quality_levels"
+MARGIN_REQUIRED_EXCHANGES = frozenset({"SH", "SZ"})
 
 
 def checkpoint_matches_snapshot(
@@ -75,18 +77,48 @@ def market_response_missing_required_rows(snapshot: ProviderSnapshot) -> bool:
 
 
 def margin_market_covers_date(snapshot: ProviderSnapshot, trade_date: str) -> bool:
-    """A market range needs explicit positive row evidence for the target day."""
-    if (
-        snapshot.row_count == 0
-        or not snapshot.market_wide
-        or not snapshot.request_start <= trade_date <= snapshot.request_end
-    ):
-        return False
-    if snapshot.request_start == snapshot.request_end:
-        return trade_date == snapshot.request_start
-    return (
-        trade_date in snapshot.margin_market_trade_dates
+    """A market session needs written rows and verified exchange coverage."""
+    return margin_market_row_count(snapshot, trade_date) is not None
+
+
+def margin_market_row_count(snapshot: ProviderSnapshot, trade_date: str) -> int | None:
+    """Read the date count bound to an exact, verified market write."""
+    coverage = dict(snapshot.response_metadata).get(MARGIN_VERIFIED_MARKET_ROWS)
+    if not coverage:
+        return None
+    write = canonical_write_identity(snapshot)
+    if not (
+        snapshot.dataset_id == "margin_trading"
+        and snapshot.source == "tushare"
+        and snapshot.market_wide
+        and snapshot.payload_retained
+        and write is not None
+        and write[1] == snapshot.row_count > 0
+        and snapshot.request_parameters_hash
+        == request_parameters_hash(
+            snapshot.dataset_id,
+            snapshot.source,
+            snapshot.request_start,
+            snapshot.request_end,
+            None,
+        )
+        and snapshot.request_start <= trade_date <= snapshot.request_end
         and snapshot.snapshot_id == snapshot.expected_snapshot_id()
+    ):
+        return None
+    counts: dict[str, int] = {}
+    for item in coverage.split(","):
+        day, _, rows = item.partition(":")
+        if (
+            not snapshot.request_start <= day <= snapshot.request_end
+            or day in counts
+            or not rows.isdecimal()
+            or int(rows) < len(MARGIN_REQUIRED_EXCHANGES)
+        ):
+            return None
+        counts[day] = int(rows)
+    return (
+        counts.get(trade_date) if sum(counts.values()) == snapshot.row_count else None
     )
 
 

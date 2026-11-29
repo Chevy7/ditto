@@ -268,6 +268,7 @@ def _try_fetch_data_by_instrument(
                 Dataset.ETF_NAV,
                 Dataset.ETF_DIVIDEND,
                 Dataset.FUND_SHARE,
+                Dataset.MARGIN_TRADING,
             }
             and not frame.is_empty()
         ):

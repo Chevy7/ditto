@@ -14,10 +14,16 @@ __all__ = [
     "resolve_dataset_spec",
 ]
 
-# The source adapter has already scoped these responses to listed ETFs.
 # Instrument repairs carry their own snapshot and lifecycle, separate from the day log.
 MARKET_ONLY_INGESTION_LOG_DATASETS = frozenset(
-    {"etf_daily", "fund_adj", "etf_nav", "fund_portfolio", "fund_share"}
+    {
+        "etf_daily",
+        "fund_adj",
+        "etf_nav",
+        "fund_portfolio",
+        "fund_share",
+        "margin_trading",
+    }
 )
 ETF_DAILY_MARKET_CLASSIFIED_DATES = "etf_market_classified_dates"
 ETF_DAILY_MARKET_RAW_ROWS = "etf_market_raw_rows"

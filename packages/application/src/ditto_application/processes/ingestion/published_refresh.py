@@ -8,8 +8,10 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_data.catalog.snapshot_completion import (
+    MARGIN_REQUIRED_EXCHANGES,
     attests_empty_provider_response,
     is_completed_checkpoint,
+    margin_market_row_count,
 )
 from ditto_data.catalog.snapshot_reader import SnapshotContents
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
@@ -262,8 +264,8 @@ class MarginReceipt:
 
     @property
     def market_complete(self) -> bool:
-        """Margin publication must cover both markets."""
-        return {"SH", "SZ"}.issubset(self.exchanges)
+        """Margin publication must cover the required exchanges."""
+        return MARGIN_REQUIRED_EXCHANGES.issubset(self.exchanges)
 
 
 class MarginReadinessQuery:
@@ -286,6 +288,8 @@ class MarginReadinessQuery:
         morning: list[tuple[datetime, MarginReceipt]] = []
         latest: list[tuple[datetime, MarginReceipt]] = []
         empty: list[tuple[datetime, str]] = []
+        incomplete_market = False
+        stored_unverified = False
         for snapshot in covering_snapshots(
             self._snapshots,
             dataset="margin_trading",
@@ -303,6 +307,9 @@ class MarginReadinessQuery:
                 if attests_empty_provider_response(snapshot):
                     empty.extend((time, snapshot.snapshot_id) for time in observations)
                 continue
+            if snapshot.margin_observed_market_gap(target):
+                incomplete_market = True
+                continue
             completed = min(
                 (
                     checkpoint.updated_at
@@ -317,8 +324,13 @@ class MarginReadinessQuery:
             )
             if completed is None:
                 continue
+            row_count = margin_market_row_count(snapshot, target)
+            if row_count is None:
+                stored_unverified = True
+                continue
             receipt = self._receipt(snapshot, target, max(observations), completed)
-            if receipt is None or receipt.rows == 0:
+            if receipt is None or receipt.rows != row_count:
+                stored_unverified = True
                 continue
             # Re-observing identical bytes preserves the original availability.
             latest.append(
@@ -351,7 +363,9 @@ class MarginReadinessQuery:
                 _margin_latest_status(latest_receipt, deadline)
                 if latest_ready and latest_receipt is not None
                 else "incomplete_market"
-                if latest_receipt is not None
+                if latest_receipt is not None or incomplete_market
+                else "stored_unverified"
+                if stored_unverified
                 else "pending_publication"
             ),
             "morning": asdict(morning_receipt) if morning_receipt is not None else None,

@@ -25,6 +25,7 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadReader,
     ProviderPayloadWriter,
 )
+from ditto_data.catalog.snapshot_completion import MARGIN_REQUIRED_EXCHANGES
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
@@ -360,13 +361,28 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
     if quality_failure is not None:
         return quality_failure
 
-    margin_days: tuple[str, ...] = ()
-    if dataset == "margin_trading" and request_end not in {
-        None,
-        request_start or trade_date,
-    }:
-        margin_days = tuple(
-            df["trade_date"].drop_nulls().unique().sort().cast(pl.String)
+    coverage_gaps: tuple[tuple[str, str], ...] = ()
+    margin_verified_rows: str | None = None
+    if dataset == "margin_trading" and ctx.source_name == "tushare":
+        days = partition_days or (trade_date,)
+        session_rows = _margin_session_rows(df)
+        unexpected = sorted(session_rows.keys() - set(days))
+        if unexpected:
+            return ctx.result_handler.handle_fetch_error(
+                dataset,
+                trade_date,
+                SourceFetchError(
+                    f"两融载荷包含未请求交易日 {unexpected}",
+                    source=ctx.source_name,
+                ),
+            )
+        coverage_gaps = _margin_coverage_gaps(session_rows, days)
+        if coverage_gaps:
+            block_complete_error = "MARGIN_COVERAGE_PENDING"
+        gap_days = {day for day, _ in coverage_gaps}
+        margin_verified_rows = ",".join(
+            f"{day}:{sum(session_rows[day].values()) if day not in gap_days else 0}"
+            for day in days
         )
     provider_payload: ProviderPayloadArtifact | None = None
     if ctx.evidence_committer is not None:
@@ -391,7 +407,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
             identity_scope=(
                 equivalent_quality_identity_scope(None)
                 if quality_equivalent
-                else margin_market_identity_scope(margin_days)
+                else margin_market_identity_scope(margin_verified_rows)
             ),
         )
         if failure is not None:
@@ -418,7 +434,12 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
     if write_result.blocked:
         return ctx.result_handler.handle_dq_blocked(dataset, trade_date, write_result)
 
-    coverage_gaps: tuple[tuple[str, str], ...] = ()
+    if margin_verified_rows is not None and write_result.rows_written != df.height:
+        return ctx.result_handler.handle_write_error(
+            dataset,
+            trade_date,
+            AppProcessError(f"两融实际写入 {write_result.rows_written}/{df.height} 行"),
+        )
     if dataset == "fund_share":
         coverage_gaps = _fund_share_coverage_gaps(
             df, partition_days or (trade_date,), ctx.fund_share_coverage
@@ -435,7 +456,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         end_date=request_end,
         quality_levels=quality_levels,
         quality_equivalent=quality_equivalent,
-        margin_market_trade_dates=margin_days,
+        margin_verified_market_rows=margin_verified_rows,
         chunk_id=chunk_id,
         provider_payload=provider_payload,
         partition_days=partition_days,
@@ -452,7 +473,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         with _ingestion_stage("commit", dataset, trade_date, ctx.source_name):
             outcome = ctx.evidence_committer.commit(evidence)
         if not outcome.completed:
-            if coverage_gaps and outcome.error_code == "ETF_COVERAGE_PENDING":
+            if coverage_gaps and outcome.error_code == block_complete_error:
                 return IngestionResult(
                     dataset=dataset,
                     trade_date=trade_date,
@@ -569,6 +590,33 @@ def _fund_share_coverage_gaps(
             gap = f"ETF coverage pending: target-day evidence unreadable ({exc})"
         if gap is not None:
             gaps.append((day, gap))
+    return tuple(gaps)
+
+
+def _margin_session_rows(frame: pl.DataFrame) -> dict[str, dict[str, int]]:
+    """Count each date's reported A-share exchanges before the exact write."""
+    counts = frame.group_by(
+        pl.col("trade_date").cast(pl.String),
+        pl.col("source_ticker")
+        .str.extract(r"^[0-9]{6}\.(SH|SZ|BJ)$")
+        .alias("exchange"),
+    ).len()
+    sessions: dict[str, dict[str, int]] = {}
+    for day, exchange, rows in counts.iter_rows():
+        sessions.setdefault(day, {})[exchange or "invalid"] = rows
+    return sessions
+
+
+def _margin_coverage_gaps(
+    sessions: dict[str, dict[str, int]], days: tuple[str, ...]
+) -> tuple[tuple[str, str], ...]:
+    gaps: list[tuple[str, str]] = []
+    for day in days:
+        counts = sessions.get(day, {})
+        missing = sorted(MARGIN_REQUIRED_EXCHANGES - counts.keys())
+        if missing or "invalid" in counts:
+            observed = dict(sorted(counts.items()))
+            gaps.append((day, f"两融 {day} 缺少交易所 {missing}, 应答行数 {observed}"))
     return tuple(gaps)
 
 

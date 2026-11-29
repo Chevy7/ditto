@@ -276,3 +276,22 @@ def test_keep_first_keeps_original_values(
 
     rows = in_memory_db.fetchall("SELECT margin_buy_amount FROM margin_trading")
     assert rows == [{"margin_buy_amount": 50.0}]
+
+
+def test_margin_writer_verifies_rows_at_the_persisted_key(
+    writer: MarginTradingWriter, in_memory_db: SQLiteClient
+) -> None:
+    original = _row(50.0)
+    writer.write(original)
+    assert writer.write(original, on_duplicate=OnDuplicate.VERIFY_IDENTICAL) == 1
+    with pytest.raises(ValueError, match="different values"):
+        writer.write(_row(99.0), on_duplicate=OnDuplicate.VERIFY_IDENTICAL)
+    with pytest.raises(ValueError, match="duplicate canonical keys"):
+        writer.write(
+            pl.concat([original, original]), on_duplicate=OnDuplicate.KEEP_LAST
+        )
+    with pytest.raises(ValueError, match="non-finite values"):
+        writer.write(_row(float("nan")), on_duplicate=OnDuplicate.KEEP_LAST)
+    assert in_memory_db.fetchall("SELECT margin_buy_amount FROM margin_trading") == [
+        {"margin_buy_amount": 50.0}
+    ]

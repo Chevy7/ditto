@@ -17,7 +17,12 @@ from ditto_application.queries.provider_snapshot import ProviderSnapshotQuery
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
+from ditto_data.catalog.source_snapshot import (
+    MARGIN_VERIFIED_MARKET_ROWS,
+    ProviderSnapshot,
+    ProviderSnapshotDraft,
+    request_parameters_hash,
+)
 from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
 from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
@@ -67,12 +72,18 @@ def test_completed_source_is_on_time_only_before_deadline(
             dataset_id="margin_trading",
             source="tushare",
             schema_version="v1",
-            request_parameters_hash="recorded",
+            request_parameters_hash=request_parameters_hash(
+                "margin_trading", "tushare", target, target, None
+            ),
             checksum=payload.checksum,
             row_count=2,
             request_start=target,
             request_end=target,
-            response_metadata=(),
+            response_metadata=(
+                (MARGIN_VERIFIED_MARKET_ROWS, f"{target}:2"),
+                ("canonical_checksum", "stored"),
+                ("canonical_row_count", "2"),
+            ),
             canonical_asset=DataAssetRef("margin_trading", "capital"),
             payload_uri=payload.uri,
             payload_retained=True,

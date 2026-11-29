@@ -17,6 +17,7 @@ technical:
 
   - rule: type_check
     columns:
+      source_ticker: string
       trade_date: date
       margin_buy_balance: float
       short_sell_balance: float

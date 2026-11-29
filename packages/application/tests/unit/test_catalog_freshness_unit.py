@@ -158,14 +158,14 @@ def test_market_coverage_rejects_preexisting_partial_receipts(
         )
 
 
-@pytest.mark.parametrize("rows", [0, 1])
+@pytest.mark.parametrize(("rows", "range_request"), [(0, False), (1, False), (1, True)])
 def test_legacy_margin_checkpoint_without_target_rows_cannot_qualify_or_skip(
-    rows: int,
+    rows: int, range_request: bool
 ) -> None:
     dataset = "margin_trading"
     day = "2026-11-27"
-    start = "2026-11-26" if rows else day
-    trading_days = [start, day] if rows else [day]
+    start = "2026-11-26" if range_request else day
+    trading_days = [start, day] if range_request else [day]
     with _evidence_support.evidence_stores() as stores:
         planner = BootstrapPlanner(
             metadata_service=Mock(list_trading_days=Mock(return_value=trading_days)),
@@ -238,7 +238,8 @@ def test_legacy_margin_checkpoint_without_target_rows_cannot_qualify_or_skip(
                 observed + timedelta(minutes=25),
                 cutoff=observed,
             )
-            audit.assert_called_once_with(observation.snapshot_id)
+            audit.assert_not_called()
+            assert receipt["latest_status"] == "stored_unverified"
             assert receipt["morning_observations"] == []
             assert receipt["empty_observations"] == []
 

@@ -12,7 +12,7 @@ import orjson
 from ditto_data.catalog.contracts import DataAssetRef
 
 __all__ = [
-    "MARGIN_MARKET_TRADE_DATES",
+    "MARGIN_VERIFIED_MARKET_ROWS",
     "ProviderSnapshot",
     "ProviderSnapshotDraft",
     "ProviderSnapshotReader",
@@ -23,7 +23,8 @@ __all__ = [
     "snapshot_identity",
 ]
 
-MARGIN_MARKET_TRADE_DATES = "margin_market_trade_dates"
+MARGIN_VERIFIED_MARKET_ROWS = "margin_verified_market_rows"
+_LEGACY_MARGIN_MARKET_TRADE_DATES = "margin_market_trade_dates"
 SNAPSHOT_WRITE_QUALITY_BASIS = "write_quality_basis"
 EQUIVALENT_QUALITY_BASIS = "equivalent_constraints"
 _SECRET_MARKERS: tuple[str, ...] = (
@@ -130,11 +131,13 @@ class ProviderSnapshot:
             )
         )
 
-    @property
-    def margin_market_trade_dates(self) -> tuple[str, ...]:
-        """Read the actual row dates bound to a market-range margin snapshot."""
-        value = dict(self.response_metadata).get(MARGIN_MARKET_TRADE_DATES)
-        return tuple(value.split(",")) if value else ()
+    def margin_observed_market_gap(self, trade_date: str) -> bool:
+        """Recognize an explicit gap for a single observed market session."""
+        rows = dict(self.response_metadata).get(MARGIN_VERIFIED_MARKET_ROWS, "")
+        return (
+            f"{trade_date}:0" in rows.split(",")
+            and self.snapshot_id == self.expected_snapshot_id()
+        )
 
     @property
     def known_report_period_gaps(self) -> tuple[str, ...]:
@@ -238,11 +241,11 @@ class ProviderSnapshot:
     def expected_snapshot_id(self) -> str:
         """Return the identity mandated by the R2 provider snapshot contract."""
         metadata = dict(self.response_metadata)
-        scope = (
-            metadata.get("source_ticker")
-            if metadata.get("identity_scope") == "source_ticker"
-            else margin_market_identity_scope(self.margin_market_trade_dates)
-        )
+        scope = margin_market_identity_scope(metadata.get(MARGIN_VERIFIED_MARKET_ROWS))
+        if metadata.get("identity_scope") == "source_ticker":
+            scope = metadata.get("source_ticker")
+        elif legacy_days := metadata.get(_LEGACY_MARGIN_MARKET_TRADE_DATES):
+            scope = f"{_LEGACY_MARGIN_MARKET_TRADE_DATES}={legacy_days}"
         if metadata.get(SNAPSHOT_WRITE_QUALITY_BASIS) == EQUIVALENT_QUALITY_BASIS:
             scope = equivalent_quality_identity_scope(scope)
         return snapshot_identity(
@@ -294,11 +297,11 @@ def snapshot_identity(
     return f"snapshot:{source}:{dataset_id}:sha256:{digest}"
 
 
-def margin_market_identity_scope(trade_dates: tuple[str, ...]) -> str | None:
-    """Keep legacy bytes readable and bind new range receipts to their row dates."""
-    return (
-        f"{MARGIN_MARKET_TRADE_DATES}={','.join(trade_dates)}" if trade_dates else None
-    )
+def margin_market_identity_scope(verified_rows: str | None) -> str | None:
+    """Bind per-session row counts or an incomplete market observation."""
+    if verified_rows is None:
+        return None
+    return f"{MARGIN_VERIFIED_MARKET_ROWS}={verified_rows}"
 
 
 def equivalent_quality_identity_scope(scope: str | None) -> str:

@@ -25,7 +25,7 @@ from ditto_data.catalog.provider_payload import (
 from ditto_data.catalog.snapshot_completion import SNAPSHOT_WRITE_QUALITY_LEVELS
 from ditto_data.catalog.source_snapshot import (
     EQUIVALENT_QUALITY_BASIS,
-    MARGIN_MARKET_TRADE_DATES,
+    MARGIN_VERIFIED_MARKET_ROWS,
     SNAPSHOT_WRITE_QUALITY_BASIS,
     ProviderSnapshot,
     ProviderSnapshotDraft,
@@ -64,7 +64,7 @@ class CatalogWriteContext:
     end_date: str | None = None
     quality_levels: tuple[WriteQualityLevel, ...] = ()
     quality_equivalent: bool = False
-    margin_market_trade_dates: tuple[str, ...] = ()
+    margin_verified_market_rows: str | None = None
     chunk_id: str | None = None
     payload_retained: bool = True
     provider_payload: ProviderPayloadArtifact | None = None
@@ -230,11 +230,11 @@ def build_evidence_commit_request(
                         *(
                             (
                                 (
-                                    MARGIN_MARKET_TRADE_DATES,
-                                    ",".join(ctx.margin_market_trade_dates),
+                                    MARGIN_VERIFIED_MARKET_ROWS,
+                                    ctx.margin_verified_market_rows,
                                 ),
                             )
-                            if ctx.margin_market_trade_dates
+                            if ctx.margin_verified_market_rows is not None
                             else ()
                         ),
                         *(

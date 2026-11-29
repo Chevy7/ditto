@@ -146,11 +146,42 @@ def _quality_checker(*datasets: str) -> CheckDataQualityHandler:
     return CheckDataQualityHandler(QualityEngine(DQSpec(datasets=rules)))
 
 
+@pytest.fixture
+def margin_capital(metadata_db):
+    metadata_db.execute(
+        "INSERT INTO instrument (instrument_id, ticker, exchange, asset_class, "
+        "list_date, is_active) VALUES (5, '000001', 'XSHE', 'stock', '2000-01-01', 1)"
+    )
+    metadata_db.execute(
+        "INSERT INTO instrument_mapping (instrument_id, source, source_ticker, "
+        "effective_from, is_primary) "
+        "VALUES (5, 'tushare', '000001.SZ', '2000-01-01', 1)"
+    )
+    metadata_db.commit()
+    return CapitalStore(
+        Mock(),
+        CapitalWriters(
+            margin_trading=MarginTradingWriter(MARGIN_TRADING_SPEC, metadata_db),
+            pledge_ratio=Mock(),
+            valuation_metrics=Mock(),
+            index_composition=Mock(),
+        ),
+    )
+
+
 @pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize("chunked", [False, True])
-def test_empty_market_margin_is_observed_and_same_day_retry_completes(
-    tmp_path, service, metadata_db, monkeypatch, chunked
+@pytest.mark.parametrize("initial", ["empty", "sh_only", "unmapped_sz"])
+def test_margin_requires_verified_rows_from_both_markets_per_day(
+    tmp_path,
+    service,
+    metadata_db,
+    margin_capital,
+    monkeypatch,
+    time_machine,
+    chunked,
+    initial,
 ):
     dataset = "margin_trading"
     day = "2026-11-27"
@@ -165,32 +196,27 @@ def test_empty_market_margin_is_observed_and_same_day_retry_completes(
             date for date in trading_days if start <= date <= end
         ],
     )
-    writer = MarginTradingWriter(MARGIN_TRADING_SPEC, metadata_db)
-    capital = CapitalStore(
-        Mock(),
-        CapitalWriters(
-            margin_trading=writer,
-            pledge_ratio=Mock(),
-            valuation_metrics=Mock(),
-            index_composition=Mock(),
-        ),
-    )
-
     ready = False
 
     def query(**params):
         trade_date = params["trade_date"]
         frame = pl.DataFrame(
             {
-                "ts_code": ["600247.SH"],
-                "trade_date": [trade_date],
-                "rzye": [100.0],
-                "rqye": [200.0],
-                "rzmre": [30.0],
-                "rqmcl": [40.0],
+                "ts_code": ["600247.SH", "000001.SZ"],
+                "trade_date": [trade_date] * 2,
+                "rzye": [100.0, 150.0],
+                "rqye": [200.0, 250.0],
+                "rzmre": [30.0, 35.0],
+                "rqmcl": [40.0, 45.0],
             }
         )
-        return frame if ready or trade_date == "20261126" else frame.clear()
+        if ready or trade_date == "20261126":
+            return frame
+        if initial == "empty":
+            return frame.clear()
+        if initial == "sh_only":
+            return frame.head(1)
+        return frame.with_columns(ts_code=pl.Series(["600247.SH", "999999.SZ"]))
 
     adapter = CapitalTushareAdapter(_client=Mock(query=Mock(side_effect=query)))
     fetcher = Mock(
@@ -207,7 +233,7 @@ def test_empty_market_margin_is_observed_and_same_day_retry_completes(
             _MarketSource(),
             service,
             capital_fetcher=fetcher,
-            capital_store=capital,
+            capital_store=margin_capital,
         )
 
         def ingest():
@@ -221,19 +247,35 @@ def test_empty_market_margin_is_observed_and_same_day_retry_completes(
                 partition_dates=(earlier, day),
             )
 
-        empty = ingest()
-        assert empty.status == "failed", empty
-        assert empty.error == (
-            "CHUNK_DAY_FETCH_FAILED" if chunked else "EMPTY_DATA_UNEXPECTED"
-        )
+        time_machine.move_to(f"{next_open} 09:14:59+08:00", tick=False)
+        incomplete = ingest()
+        assert incomplete.status == "failed", incomplete
         ports = runtime.ports
+        assert ports.lifecycle_reader.list_complete(dataset_id=dataset) == ()
         observations = ports.snapshot_reader.list_snapshots(
             dataset_id=dataset, covering_date=date.fromisoformat(day)
         )
-        assert len(observations) == 1
-        assert attests_empty_provider_response(observations[0])
-        observed_id = observations[0].snapshot_id
-        assert ports.lifecycle_reader.list_complete(dataset_id=dataset) == ()
+        audit = SnapshotReadService(
+            ports.snapshot_reader,
+            FilesystemProviderPayloadStore(tmp_path),
+            ports.lifecycle_reader,
+        )
+        margin = MarginReadinessQuery(
+            ports.snapshot_reader, ports.lifecycle_reader, audit.read
+        )
+        release = datetime.fromisoformat(f"{next_open}T08:30:00+08:00")
+        deadline = datetime.fromisoformat(f"{next_open}T09:15:00+08:00")
+        at_deadline = margin.read(day, release, deadline, cutoff=deadline)
+        _assert_incomplete_margin(
+            runtime,
+            margin,
+            day,
+            initial,
+            chunked,
+            incomplete,
+            at_deadline,
+            observations,
+        )
         assert (
             source_coverage_evidence(
                 ports.snapshot_reader,
@@ -242,28 +284,25 @@ def test_empty_market_margin_is_observed_and_same_day_retry_completes(
                 source="tushare",
                 trade_date=day,
             ).status
-            == "stale"
-        )
-        log = runtime.logs.get_log(dataset, "tushare", day)
-        assert log is not None
-        assert log.status is IngestionStatus.FAIL
-        assert log.error_code == "EMPTY_DATA_UNEXPECTED"
-
-        _assert_empty_margin_readback(
-            MarginReadinessQuery(ports.snapshot_reader, ports.lifecycle_reader, Mock()),
-            day,
-            observations[0],
+            != "fresh"
         )
 
         ready = True
+        time_machine.move_to(f"{next_open} 09:16:00+08:00", tick=False)
         result = ingest()
         assert result.status == "success", result
         (complete,) = ports.lifecycle_reader.list_complete(dataset_id=dataset)
-        assert complete.complete_evidence_id != observed_id
-        assert ports.snapshot_reader.get_snapshot(observed_id) == observations[0]
+        for observation in observations:
+            assert complete.complete_evidence_id != observation.snapshot_id
+            assert (
+                ports.snapshot_reader.get_snapshot(observation.snapshot_id)
+                == observation
+            )
+        _assert_late_margin_recovery(margin, day, release, deadline, at_deadline)
+        _assert_margin_source_health(ports, day)
         assert metadata_db.fetchone(
             "SELECT margin_buy_balance, knowledge_date FROM margin_trading "
-            "WHERE trade_date = ?",
+            "WHERE trade_date = ? AND instrument_id = 4",
             [day],
         ) == {"margin_buy_balance": 100.0, "knowledge_date": next_open}
         skipped = coordinator.ingest_date(dataset, day)
@@ -271,6 +310,54 @@ def test_empty_market_margin_is_observed_and_same_day_retry_completes(
         assert skipped.quality_evidence is not None
         assert skipped.quality_evidence.kind == "persisted_ingestion_l1_l2"
         assert skipped.quality_evidence.levels == ("l1", "l2")
+
+
+def _assert_incomplete_margin(
+    runtime, margin, day, initial, chunked, result, at_deadline, observations
+):
+    assert at_deadline["latest_ready"] is False
+    log = runtime.logs.get_log("margin_trading", "tushare", day)
+    if initial == "empty":
+        assert result.error == (
+            "CHUNK_DAY_FETCH_FAILED" if chunked else "EMPTY_DATA_UNEXPECTED"
+        )
+        (observation,) = observations
+        assert attests_empty_provider_response(observation)
+        _assert_empty_margin_readback(margin, day, observation)
+        assert log is not None
+        assert log.status is IngestionStatus.FAIL
+        assert log.error_code == "EMPTY_DATA_UNEXPECTED"
+    elif initial == "sh_only":
+        assert result.error == "MARGIN_COVERAGE_PENDING"
+        assert at_deadline["latest_status"] == "incomplete_market"
+        assert log is not None
+        assert log.status is IngestionStatus.FAIL
+        assert "缺少交易所 ['SZ']" in (log.error_message or "")
+
+
+def _assert_late_margin_recovery(margin, day, release, deadline, at_deadline):
+    assert margin.read(day, release, deadline, cutoff=deadline) == at_deadline
+    recovered = margin.read(
+        day, release, deadline, cutoff=deadline + timedelta(minutes=1)
+    )
+    assert recovered["ready"] is False
+    assert recovered["latest_ready"] is True
+    assert recovered["latest_status"] == "late_complete"
+    assert recovered["rows"] == 2
+    assert recovered["exchanges"] == ("SH", "SZ")
+
+
+def _assert_margin_source_health(ports, day):
+    catalog = CatalogQueryFacade(
+        ports.catalog_writer,
+        snapshot_reader=ports.snapshot_reader,
+        lifecycle_reader=ports.lifecycle_reader,
+    )
+    source_health = catalog.get_source_health_report(
+        dataset_id="margin_trading", trade_date=day, available_sources=("tushare",)
+    )
+    assert source_health.selected_source_health is not None
+    assert source_health.selected_source_health.row_count == 2
 
 
 def _assert_empty_margin_readback(

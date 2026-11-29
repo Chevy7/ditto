@@ -1767,6 +1767,11 @@ class IngestionDataWriter:
             )
         # Margin and valuation writers bind retries to the exact PIT key.
         if capital_dataset == "margin_trading":
+            if enriched_df.height != df.height:
+                unmapped = df.height - enriched_df.height
+                raise AppProcessError(
+                    f"margin_trading: {unmapped} rows have unresolved identities"
+                )
             records_written = self._capital_store.save_margin_trading(
                 enriched_df, on_duplicate=on_duplicate
             )

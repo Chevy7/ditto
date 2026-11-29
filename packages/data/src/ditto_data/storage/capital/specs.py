@@ -49,6 +49,7 @@ MARGIN_TRADING_SPEC = SqliteTableSpec(
         }
     ),
     conflict_columns=("instrument_id", "trade_date", "effective_from"),
+    verification_columns=("instrument_id", "trade_date", "effective_from"),
 )
 
 PLEDGE_RATIO_SPEC = SqliteTableSpec(
