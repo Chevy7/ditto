@@ -21,6 +21,7 @@ describe("ordinary versioned backtest submission", () => {
 	it("shows the selected publication's last date and blocks a later end date before creating a run", async () => {
 		const user = userEvent.setup();
 		const submissions: unknown[] = [];
+		const windows: [string | null, string | null][] = [];
 		const pin = "b".repeat(64);
 		let currentEnd = "2026-11-19";
 		let coverageOffline = false;
@@ -29,8 +30,7 @@ describe("ordinary versioned backtest submission", () => {
 				const query = new URL(request.url).searchParams;
 				expect(query.get("strategy_id")).toBe("seed_stock_selection_rotation");
 				expect(query.get("strategy_version")).toBe("1");
-				expect(query.get("start_date")).toBe("2026-11-15");
-				expect(query.get("end_date")).toBeTruthy();
+				windows.push([query.get("start_date"), query.get("end_date")]);
 				if (coverageOffline) return HttpResponse.error();
 				return HttpResponse.json({
 					data:
@@ -53,8 +53,11 @@ describe("ordinary versioned backtest submission", () => {
 		const end = screen.getByLabelText("结束日期");
 		const submit = screen.getByRole("button", { name: "提交回测" });
 		expect(submit).toBeDisabled();
+		fireEvent.change(end, { target: { value: "2026-11-14" } });
+		expect(submit).toBeDisabled();
 		fireEvent.change(end, { target: { value: "2026-11-20" } });
 		await screen.findByText("当前规范数据覆盖至 2026-11-19。");
+		expect(windows).toEqual([["2026-11-15", "2026-11-20"]]);
 		expect(await screen.findByRole("alert")).toHaveTextContent("结束日期不能晚于 2026-11-19");
 		expect(submit).toBeDisabled();
 		expect(submissions).toHaveLength(0);
