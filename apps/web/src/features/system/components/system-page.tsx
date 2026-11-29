@@ -362,7 +362,7 @@ export function SystemPage() {
 				onRefresh={refresh}
 				reasons={focusedTask?.reasons.join(" · ") ?? ""}
 				status={focusedTask?.status ?? ""}
-				tradeDate={tradeDate}
+				tradeDate={tradeDate ?? sourceHealth.data?.tradeDate ?? ""}
 			/>
 		</>
 	);

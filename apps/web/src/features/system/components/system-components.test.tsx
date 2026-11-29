@@ -74,6 +74,7 @@ describe("System route page contract handoffs", () => {
 	it("distinguishes loading, dated evidence, failure, and measured zero counts", async () => {
 		const firstDay = "2026-08-30";
 		const failedDay = "2026-08-31";
+		const latestDay = "2026-08-28";
 		let release: () => void = () => undefined;
 		const responsePending = new Promise<void>((resolve) => {
 			release = resolve;
@@ -81,7 +82,7 @@ describe("System route page contract handoffs", () => {
 		server.use(
 			http.get("/api/v1/ingestion/catalog/source-health/summary", async ({ request }) => {
 				const scope = new URL(request.url).searchParams;
-				const day = scope.get("trade_dates") ?? "";
+				const day = scope.get("trade_dates") ?? latestDay;
 				await responsePending;
 				if (day === failedDay) {
 					await delay(20);
@@ -117,7 +118,8 @@ describe("System route page contract handoffs", () => {
 		expect(screen.queryByText("healthy")).not.toBeInTheDocument();
 		expect(within(attention as HTMLElement).queryByText("0")).not.toBeInTheDocument();
 		fireEvent.change(date, { target: { value: "" } });
-		await expect(screen.findByText("尚无来源健康查询范围")).resolves.toBeInTheDocument();
+		await expect(screen.findByText(latestDay, { selector: "time" })).resolves.toBeInTheDocument();
+		expect(date).toHaveValue(latestDay);
 	});
 
 	it("renders System Settings from server-reported runtime capabilities", async () => {

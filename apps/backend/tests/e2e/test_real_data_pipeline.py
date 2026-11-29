@@ -50,7 +50,7 @@ class TestFredRealtimePitRealFetch:
     ) -> None:
         """ALFRED returns the publication date of each selected vintage."""
         df = fred_source.fetch_macro_indicators_by_codes_range(
-            codes=["US_CPI_YOY"],  # need_pit=True
+            codes=["US_CPI_INDEX"],  # need_pit=True
             start_date="2024-01-01",
             end_date="2024-03-31",
             realtime_end="2024-05-01",  # Q1 CPI 已发布
