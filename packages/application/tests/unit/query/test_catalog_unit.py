@@ -162,10 +162,12 @@ class TestCatalogQueryFacadeSourceHealth:
             ("SOURCE_PERMISSION_DENIED", True),
             ("RATE_LIMIT", False),
             ("EMPTY_DATA", False),
+            ("UNCLASSIFIED_SUPPLIER_FAILURE", True),
+            (None, True),
         ],
     )
     def test_classifies_recorded_source_error_for_operator(
-        self, error_code: str, permanent: bool | None
+        self, error_code: str | None, permanent: bool
     ) -> None:
         day = "2026-11-27"
         log = IngestionLog(

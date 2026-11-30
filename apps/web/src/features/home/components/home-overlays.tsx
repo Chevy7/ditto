@@ -100,7 +100,7 @@ export function HomeOrderHandoffDialog({ open, onOpenChange, action }: HomeOrder
 						留在 Home
 					</Button>
 					<Button asChild>
-						<a href="/portfolio/review">进入信号收件箱复核</a>
+						<a href={`/portfolio/review${action?.scopeQuery ?? ""}`}>进入信号收件箱复核</a>
 					</Button>
 				</DialogFooter>
 			</DialogContent>

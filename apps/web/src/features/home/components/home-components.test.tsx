@@ -214,6 +214,60 @@ it.each([false, true])("shows independent close scopes when ETF unavailable is %
 	if (!unavailable) expect(screen.getByText(/ETF 归档最近核验于/)).toBeInTheDocument();
 });
 
+it("shows a recovered scope even when the new proof precedes the recovery receipt", async () => {
+	const day = "2026-11-30";
+	const stock = "a".repeat(64);
+	const etf = "e".repeat(64);
+	const at = (minute: string) => `2026-11-30T14:${minute}:00Z`;
+	const publication = {
+		status: "published",
+		checked_at: at("52"),
+		data_version_id: stock,
+		etf_data_version_id: etf,
+		published_at: at("12"),
+		etf_published_at: at("13"),
+		invalidated_at: at("47"),
+		recovered_at: at("52"),
+	};
+	server.use(
+		http.get("/api/v1/ingestion/close-readiness", () =>
+			HttpResponse.json({
+				data: {
+					trade_date: day,
+					checked_at: at("53"),
+					calendar_status: "open",
+					datasets: [],
+					mail: [],
+					publication,
+					scope_verified_at: { csi_a_share: at("14"), csi_etf_broad: at("51") },
+					publication_history: [
+						{
+							...publication,
+							checked_at: at("47"),
+							status: "blocked",
+							scope_issues: { csi_etf_broad: "VERSION_UNAVAILABLE" },
+						},
+					],
+					deadlines: [
+						{
+							scheduled_at: at("45"),
+							checked_at: at("45"),
+							missing: [],
+							status: "ready_by_deadline",
+							scope_status: { csi_a_share: "ready_by_deadline", csi_etf_broad: "ready_by_deadline" },
+						},
+					],
+				},
+			}),
+		),
+	);
+	render(<CloseDataHealth />, { wrapper: createWrapper() });
+	const scopes = within(await screen.findByRole("list", { name: "分范围可用日期" }));
+	expect(scopes.getByText("已恢复 · 价格与执行研究").closest("li")).toHaveTextContent(`ETF · 可用至 ${day}`);
+	expect(scopes.getByText("已核验 · 价格与执行研究").closest("li")).toHaveTextContent(`A 股 · 可用至 ${day}`);
+	expect(scopes.getByText(/复核恢复于/)).toBeVisible();
+});
+
 it("reads the selected day's adjustment evidence independently of publication", async () => {
 	const day = "2026-11-17";
 	const hash = "923e201fb2a1".padEnd(64, "0");
@@ -356,6 +410,11 @@ describe("HomePage", () => {
 		await expect(screen.findByText("今日优先事项")).resolves.toBeInTheDocument();
 		await expect(screen.findByText("#510300 BUY 建议待人工复核")).resolves.toBeInTheDocument();
 		expect(screen.getByText("Daily Decision V3 要求人工复核后再形成执行意图。")).toBeInTheDocument();
+		const risk = screen.getByRole("link", { name: "查看风控" });
+		expect(risk).toHaveAttribute(
+			"href",
+			"/portfolio/risk?strategy_id=seed_etf_industry_rotation&trade_date=2026-07-02&account_id=paper-a",
+		);
 		await expect(screen.findAllByText("风险偏好")).resolves.toHaveLength(2);
 		expect(screen.getByText("今日变化与驱动")).toBeInTheDocument();
 		expect(screen.getByText("证据 2 · 快照 7")).toBeInTheDocument();

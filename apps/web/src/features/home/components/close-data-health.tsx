@@ -226,6 +226,7 @@ export function CloseDataHealth() {
 		{
 			key: "csi_a_share",
 			label: "A 股",
+			version: releaseId,
 			through: releaseId ? (releaseScope?.through ?? data?.day) : null,
 			publishedAt: releaseTime,
 			verifiedAt: stockVerifiedAt,
@@ -234,6 +235,7 @@ export function CloseDataHealth() {
 		{
 			key: "csi_etf_broad",
 			label: "ETF",
+			version: etfVersion,
 			through: etfVersion ? etfThrough : null,
 			publishedAt: etfTime,
 			verifiedAt: etfVerifiedAt,
@@ -287,7 +289,7 @@ export function CloseDataHealth() {
 						因子 {displayReceipt ? FACTOR_LABELS[displayReceipt.factor_status] : "待核验"}
 					</p>
 					<ul aria-label="分范围可用日期" className="space-y-1">
-						{scopes.map(({ key, label, through, verifiedAt, publishedAt, issue }) => {
+						{scopes.map(({ key, label, version, through, verifiedAt, publishedAt, issue }) => {
 							const usable = Boolean(through && verifiedAt);
 							const original = data.deadlines[0];
 							const originalStatus = original?.scope_status?.[key];
@@ -299,7 +301,16 @@ export function CloseDataHealth() {
 							const reason = issue ?? scheduleIssue ?? publicationIssue;
 							const waiting = schedule?.status && SCHEDULE_LABELS[schedule.status];
 							const recovered =
-								currentVerified && recoveredAt && verifiedAt && Date.parse(verifiedAt) >= Date.parse(recoveredAt);
+								currentVerified &&
+								recoveredAt &&
+								verifiedAt &&
+								publication?.invalidated_at &&
+								Date.parse(verifiedAt) >= Date.parse(publication.invalidated_at) &&
+								data.publicationHistory.some(
+									(receipt) =>
+										receipt.scope_issues?.[key] &&
+										(key === "csi_a_share" ? receipt.data_version_id : receipt.etf_data_version_id) === version,
+								);
 							let state = waiting ? `夜链${waiting}` : "等待今日核验";
 							if (reason) state = `今日受阻 · ${closeReadinessReason(reason)}`;
 							if (currentVerified) state = late || recovered ? "已恢复 · 价格与执行研究" : "已核验 · 价格与执行研究";

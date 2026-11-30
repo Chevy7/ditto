@@ -38,6 +38,7 @@ export type HomePulseResponse = {
 /** 决策横幅 */
 export type DecisionBannerResponse = {
 	readonly businessDate?: string | null;
+	readonly scopeQuery?: string;
 	readonly totalEquity: number | null;
 	readonly dailyPnl: number | null;
 	readonly dailyPnlPercent: number | null;
@@ -60,6 +61,7 @@ export type ActionBadge = {
 
 /** 待处理事项 */
 export type PendingAction = {
+	readonly scopeQuery?: string;
 	readonly id: string;
 	readonly priority: Priority;
 	readonly title: string;

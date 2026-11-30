@@ -119,6 +119,7 @@ describe("System route page contract handoffs", () => {
 
 	it("surfaces a blocked night run and distinguishes unavailable cutoff evidence", async () => {
 		let available = true;
+		let archiveFailure = false;
 		server.use(
 			http.get("/api/v1/ingestion/close-readiness", ({ request }) =>
 				available
@@ -126,9 +127,12 @@ describe("System route page contract handoffs", () => {
 							data: {
 								trade_date: new URL(request.url).searchParams.get("trade_date"),
 								calendar_status: "open",
-								schedule: { status: "blocked", issues: ["NIGHTLY_DEPLOYMENT_PAUSED"] },
+								schedule: archiveFailure
+									? { status: "completed" }
+									: { status: "blocked", issues: ["NIGHTLY_DEPLOYMENT_PAUSED"] },
 								datasets: [],
-								deadlines: [],
+								deadlines: archiveFailure ? [{ missing: [] }] : [],
+								publication: archiveFailure ? { scope_issues: { csi_etf_broad: "VERSION_UNAVAILABLE" } } : null,
 							},
 						})
 					: HttpResponse.json({ detail: "cutoff unavailable" }, { status: 503 }),
@@ -139,6 +143,12 @@ describe("System route page contract handoffs", () => {
 		const queue = await screen.findByRole("list", { name: "来源待办" });
 		expect(queue).toHaveTextContent("收盘夜链");
 		expect(queue).toHaveTextContent("NIGHTLY_DEPLOYMENT_PAUSED");
+
+		archiveFailure = true;
+		await user.click(screen.getByRole("button", { name: "刷新证据" }));
+		await expect(screen.findByText("ETF 规范发布")).resolves.toBeVisible();
+		expect(screen.getByRole("list", { name: "来源待办" })).toHaveTextContent("VERSION_UNAVAILABLE");
+		expect(screen.queryByText("收盘夜链")).not.toBeInTheDocument();
 
 		available = false;
 		await user.click(screen.getByRole("button", { name: "刷新证据" }));

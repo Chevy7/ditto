@@ -170,6 +170,25 @@ export async function fetchSystemSourceHealth(scope: SystemOverviewScope): Promi
 			nextStep: "核查夜链部署与工作进程",
 		});
 	}
+	if (close?.calendar_status === "open" && close.deadlines.length > 0) {
+		for (const [key, label] of [
+			["csi_a_share", "A 股"],
+			["csi_etf_broad", "ETF"],
+		] as const) {
+			const reason = close.publication?.scope_issues?.[key];
+			if (reason === "VERSION_UNAVAILABLE" || reason === "VERSION_TARGET_MISMATCH") {
+				attentionItems.unshift({
+					datasetId: `${label} 规范发布`,
+					selectedSource: "规范归档",
+					severity: "critical",
+					status: "blocked",
+					reasons: [reason],
+					purpose: `${label} 价格与执行研究`,
+					nextStep: "核查发布版本和归档对象",
+				});
+			}
+		}
+	}
 	return {
 		attentionItems,
 		attentionRequiredCount: attentionItems.length,

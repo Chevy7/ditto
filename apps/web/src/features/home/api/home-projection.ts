@@ -53,7 +53,7 @@ function toSignalDirection(direction: string | null | undefined): RecentSignal["
 	return normalized === "BUY" || normalized === "SELL" || normalized === "HOLD" ? normalized : null;
 }
 
-function pendingActions(report: DailyDecisionV3Response): readonly PendingAction[] {
+function pendingActions(report: DailyDecisionV3Response, scopeQuery: string): readonly PendingAction[] {
 	const decisionTime = report.provenance.decision_time ?? "时间未提供";
 	const actions: PendingAction[] = [];
 
@@ -63,6 +63,7 @@ function pendingActions(report: DailyDecisionV3Response): readonly PendingAction
 		const riskEvidence = action.risk_flags.length > 0 ? action.risk_flags.join("、") : "无额外风险标记";
 		actions.push({
 			id: action.intent_id,
+			scopeQuery,
 			priority: action.risk_flags.length > 0 ? "critical" : "high",
 			title: `#${action.instrument_id} ${direction} 建议待人工复核`,
 			meta: `目标权重 ${(action.target_weight * 100).toFixed(2)}%；建议数量 ${action.suggested_quantity ?? "未提供"}；${riskEvidence}`,
@@ -78,6 +79,7 @@ function pendingActions(report: DailyDecisionV3Response): readonly PendingAction
 	for (const [index, reason] of report.blocking_reasons.entries()) {
 		actions.push({
 			id: `decision-blocker-${index}`,
+			scopeQuery,
 			priority: "critical",
 			title: reason,
 			meta: "Daily Decision V3 阻断原因；需先消除证据缺口再继续执行。",
@@ -115,7 +117,12 @@ export function mapDailyDecisionV3ToHomeProjection(report: DailyDecisionV3Respon
 	const exposure = finite(report.v2.account_positions.exposure);
 	const pnlPercent = pnl != null && totalEquity != null && totalEquity !== 0 ? (pnl / totalEquity) * 100 : null;
 	const leverage = exposure != null && totalEquity != null && totalEquity !== 0 ? exposure / totalEquity : null;
-	const actions = pendingActions(report);
+	const identity = report.v2.identity;
+	const decisionScope = new URLSearchParams({ strategy_id: identity.strategy_id });
+	if (identity.signal_date) decisionScope.set("trade_date", identity.signal_date);
+	if (identity.account_id) decisionScope.set("account_id", identity.account_id);
+	const scopeQuery = `?${decisionScope.toString()}`;
+	const actions = pendingActions(report, scopeQuery);
 	const provenanceComplete = hasCompleteProvenance(report);
 	const dataAssessment = decisionDataAssessment(report.v2.data, report.v2.run_package);
 	const reconciliation = reconciliationAssessment(report.reconciliation, report.blocking_reasons);
@@ -168,7 +175,8 @@ export function mapDailyDecisionV3ToHomeProjection(report: DailyDecisionV3Respon
 			regimeType: "市场环境未提供",
 		},
 		decisionBanner: {
-			businessDate: report.v2.identity.signal_date ?? null,
+			businessDate: identity.signal_date ?? null,
+			scopeQuery,
 			totalEquity,
 			dailyPnl: pnl,
 			dailyPnlPercent: pnlPercent,
