@@ -114,6 +114,7 @@ class SnapshotReadService:
             ).frame.filter(pl.col("list_status") == "D")
             if remaining is None:
                 remaining = closed.select(keys).drop_nulls().unique()
+                sources.append(snapshot)
             resolved = (
                 closed.select(*keys, "delist_date")
                 .drop_nulls()
@@ -123,7 +124,8 @@ class SnapshotReadService:
             )
             if not resolved.is_empty():
                 frames.append(resolved)
-                sources.append(snapshot)
+                if sources[-1].snapshot_id != snapshot.snapshot_id:
+                    sources.append(snapshot)
                 remaining = remaining.join(resolved.select(keys), on=keys, how="anti")
             if remaining.is_empty():
                 break

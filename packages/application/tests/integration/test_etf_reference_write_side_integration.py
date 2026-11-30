@@ -440,6 +440,25 @@ class TestEtfReferenceWriteSideIntegration:
             "2026-12-01",
         }
 
+        latest = datetime(2026, 12, 2, 1, tzinfo=UTC)
+        roster = frame.with_columns(
+            pl.Series("list_status", ["L", "D"]),
+            pl.lit(None, dtype=pl.Date).alias("delist_date"),
+        )
+        with time_machine.travel(latest, tick=False):
+            result = process_fetched_data(
+                roster, "etf_basic", "2026-12-02", True, ctx=context
+            )
+            assert result.status == "success"
+        provider = FrozenHistoryProvider(reader, frozen_at=latest)
+        assert provider.etf_delisting_dates() == {
+            ("159915.SZ", "2011-12-09"): "2026-09-20",
+        }
+        assert {row["request_start"] for row in provider.sources} == {
+            "2026-11-30",
+            "2026-12-02",
+        }
+
     def test_config_projection_keeps_current_rule_and_retains_its_end(
         self, ingest: Callable[[], IngestionResult], metadata: MetadataService
     ) -> None:
