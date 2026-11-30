@@ -2298,6 +2298,50 @@ def test_suspension_mark_without_a_native_factor_is_isolated_before_the_window()
         provider.get_bars(query)
 
 
+def test_etf_warmup_halt_exempts_only_the_declared_day_and_keeps_its_source():
+    day = date(2014, 10, 14)
+    reference = pl.DataFrame(
+        {
+            "source_ticker": ["510300.SH"],
+            "field": ["trading_restriction"],
+            "value": ["full_session_suspension"],
+            "unit": ["text"],
+            "effective_from": [day.isoformat()],
+            "effective_to": [(day + timedelta(days=1)).isoformat()],
+            "basis": ["https://example.test/issuer-notice"],
+        }
+    )
+    provider, snapshots, _ = _provider(etf_reference=reference)
+    provider.freeze_etf_reference()
+    bars = provider.get_bars(
+        BarQuery(
+            instruments=("510300.SH",),
+            start="2014-10-13",
+            end="2014-10-16",
+        )
+    )
+    expected = bars.select("instrument_id", "trade_date")
+    missing = bars.filter(pl.col("trade_date") != day)
+    provider.require_quote_coverage(expected, missing, execution_start="2014-10-16")
+    receipt = next(s for s in snapshots if s.dataset_id == "etf_reference")
+    halts = _eager(provider._frames["warmup_suspensions"])
+    assert halts.select(
+        "trade_date", "source_ticker", "source_snapshot_id", "basis"
+    ).rows() == [
+        (day, "510300.SH", receipt.snapshot_id, "https://example.test/issuer-notice")
+    ]
+    with pytest.raises(AppBuilderError, match=r"lacks required quotes.*2014-10-14"):
+        provider.require_quote_coverage(expected, missing, execution_start="2014-10-14")
+    with pytest.raises(AppBuilderError, match=r"lacks required quotes.*2014-10-15"):
+        provider.require_quote_coverage(
+            expected,
+            missing.filter(pl.col("trade_date") != date(2014, 10, 15)),
+            execution_start="2014-10-16",
+        )
+    with pytest.raises(AppBuilderError, match=r"quotes contradict.*2014-10-14"):
+        provider.require_quote_coverage(expected, bars, execution_start="2014-10-14")
+
+
 def test_quote_without_a_native_factor_is_isolated_only_before_the_window():
     """The warmup slice has no marks: an unfactored quote there is a gap, not a halt."""
     provider, _, _ = _provider(stock=True)

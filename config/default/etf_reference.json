@@ -968,6 +968,60 @@
           "basis": "华安创业板50ETF，2020-08-24 起创业板基金涨跌幅随创业板改革至 20%；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://www.szse.cn/disclosure/notice/fund/t20111207_516231.html"
         }
       }
+    },
+    {
+      "source_ticker": "159917.SZ",
+      "facts": {
+        "trading_category": {
+          "value": "equity",
+          "unit": "text",
+          "effective_from": "2014-01-01",
+          "effective_to": "2015-08-27",
+          "basis": "国泰中小板300成长ETF跟踪境内股票指数。https://epaper.stcn.com/paper/zqsb/html/2012-04/06/content_356924.htm；终止上市 https://static.cninfo.com.cn/finalpage/2015-08-26/1201492549.PDF"
+        },
+        "trading_currency": {
+          "value": "CNY",
+          "unit": "text",
+          "effective_from": "2014-01-01",
+          "effective_to": "2015-08-27",
+          "basis": "深交所交易规则 3.3.11、3.3.13。每份基金人民币报价。https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf"
+        },
+        "lot_size": {
+          "value": "100",
+          "unit": "count",
+          "effective_from": "2014-01-01",
+          "effective_to": "2015-08-27",
+          "basis": "深交所交易规则 3.3.8。买入申报为100份或其整数倍。https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf"
+        },
+        "tick_size": {
+          "value": "0.001",
+          "unit": "price",
+          "effective_from": "2014-01-01",
+          "effective_to": "2015-08-27",
+          "basis": "深交所交易规则 3.3.13。基金报价最小变动单位0.001元。https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf"
+        },
+        "settlement_cycle": {
+          "value": "1",
+          "unit": "days",
+          "effective_from": "2014-01-01",
+          "effective_to": "2015-08-27",
+          "basis": "深交所交易规则 3.1.4 及 2015-01-19 生效的修订。境内股票ETF二级市场买入次交易日可卖。https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf；https://www.szse.cn/disclosure/notice/general/t20150109_501348.html"
+        },
+        "price_limit_pct": {
+          "value": "0.1",
+          "unit": "ratio",
+          "effective_from": "2014-01-01",
+          "effective_to": "2015-08-27",
+          "basis": "深交所交易规则 3.3.15；发行人上市提示公告。https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf；https://epaper.stcn.com/paper/zqsb/html/2012-04/06/content_356924.htm"
+        },
+        "trading_restriction": {
+          "value": "full_session_suspension",
+          "unit": "text",
+          "effective_from": "2015-07-29",
+          "effective_to": "2015-07-30",
+          "basis": "发行人公告确认2015年7月29日开市起停牌。该声明覆盖7月29日全天。https://epaper.stcn.com/paper/zqsb/page/1/2015-07/29/B050/20150729B050_pdf.pdf"
+        }
+      }
     }
   ]
 }

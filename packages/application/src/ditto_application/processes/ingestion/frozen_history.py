@@ -910,7 +910,7 @@ class FrozenHistoryProvider:
             )
         if "warmup_suspensions" in frames:
             limitations += (
-                "2013 年部分预热日期按发行人已披露的停牌公告免查成交报价。"
+                "部分预热日期按已留存的发行人停牌证据免查成交报价。"
                 + "逐日依据见 warmup_suspensions。",
             )
         sources = set(inputs.source_observations)
@@ -3188,6 +3188,9 @@ class FrozenHistoryProvider:
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc
         missing = expected.join(bars.select(keys), on=keys, how="anti")
+        missing = self._exclude_etf_warmup_halts(
+            missing, expected, bars, execution_start=execution_start
+        )
         if self._asset_class == "stock" and missing.height:
             halts = (
                 self._frame_view("stock_status")
@@ -3252,6 +3255,48 @@ class FrozenHistoryProvider:
                 "canonical publication lacks required quotes: "
                 + missing.head(5).write_json()
             )
+
+    def _exclude_etf_warmup_halts(
+        self,
+        missing: pl.DataFrame,
+        expected: pl.DataFrame,
+        bars: pl.DataFrame,
+        *,
+        execution_start: str,
+    ) -> pl.DataFrame:
+        """Exempt only warmup dates with a frozen full-session halt."""
+        if self._asset_class != "etf" or self._etf_reference is None:
+            return missing
+        keys = ["instrument_id", "trade_date"]
+        declarations = self.freeze_etf_reference().filter(
+            pl.col("field") == "trading_restriction",
+            pl.col("value") == "full_session_suspension",
+            pl.col("unit") == "text",
+        )
+        if declarations.is_empty():
+            return missing
+        halts = (
+            expected.join(declarations, on="instrument_id")
+            .filter(
+                pl.col("trade_date") >= pl.col("effective_from").cast(pl.Date),
+                pl.col("trade_date") < pl.col("effective_to").cast(pl.Date),
+            )
+            .select(*keys, "source_ticker", "basis", "source_snapshot_id")
+        )
+        traded = bars.filter((pl.col("volume") > 0) | (pl.col("amount") > 0))
+        conflicts = traded.join(halts.select(keys), on=keys, how="semi")
+        if conflicts.height:
+            raise AppBuilderError(
+                "ETF quotes contradict a full-session suspension: "
+                + conflicts.select(keys).head(5).write_json()
+            )
+        warmup_halts = halts.filter(
+            pl.col("trade_date") < date.fromisoformat(execution_start)
+        )
+        if warmup_halts.is_empty():
+            return missing
+        self._append_evidence("warmup_suspensions", warmup_halts)
+        return missing.join(warmup_halts.select(keys), on=keys, how="anti")
 
     def _record_precision_differences(
         self, disputed: pl.DataFrame, rules: InMemoryRuleProvider
