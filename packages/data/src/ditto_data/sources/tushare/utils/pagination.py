@@ -81,6 +81,8 @@ _DOCUMENTED_PAGE_SIZES: dict[str, int] = {
     # 单页。两者接入晚于 #431 定档故此前落默认 2000。
     "margin_detail": 6000,  # doc_id=59
     "fund_share": 2000,  # doc_id=207
+    # 2026-11-30 实测网关：公募持仓的市场和单组名册均可按 6000 行翻页。
+    "fund_portfolio": 6000,
 }
 
 _DEFAULT_PAGE_SIZE = 2000
