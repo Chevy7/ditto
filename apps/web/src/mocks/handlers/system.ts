@@ -1,6 +1,8 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
+import { closeReadinessHandler } from "./home";
 
 export const systemHandlers: RequestHandler[] = [
+	closeReadinessHandler,
 	http.get("/api/v1/status", () =>
 		HttpResponse.json({
 			environment: "mock-local",

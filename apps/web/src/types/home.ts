@@ -37,6 +37,7 @@ export type HomePulseResponse = {
 
 /** 决策横幅 */
 export type DecisionBannerResponse = {
+	readonly businessDate?: string | null;
 	readonly totalEquity: number | null;
 	readonly dailyPnl: number | null;
 	readonly dailyPnlPercent: number | null;

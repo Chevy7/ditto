@@ -108,7 +108,8 @@ export function mapDailyDecisionV3(report: DailyDecisionV3Response): DailyDecisi
 	if (["failed", "blocked", "unavailable"].includes(report.portfolio_construction.status.toLowerCase())) {
 		hardIssues.push(report.portfolio_construction.failure_code ?? "PORTFOLIO_CONSTRUCTION_FAILED");
 	}
-	const reconciliationBlocker = reconciliationBlockers[reconciliationAssessment(report.reconciliation)];
+	const reconciliationBlocker =
+		reconciliationBlockers[reconciliationAssessment(report.reconciliation, report.blocking_reasons)];
 	if (reconciliationBlocker) hardIssues.push(reconciliationBlocker);
 	if (report.factor_risk.availability !== "available") {
 		partialIssues.push(`FACTOR_RISK_${report.factor_risk.availability.toUpperCase()}`);

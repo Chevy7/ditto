@@ -24,6 +24,7 @@ from ditto_data.catalog.snapshot_completion import (
 from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.models.ingestion import INGESTION_ERROR_CODE_KINDS, IngestionFailureKind
 from ditto_data.services.metadata.calendar import CalendarService
 
 from ditto_application.catalog_freshness import (
@@ -469,6 +470,8 @@ class CatalogQueryFacade:
             status = "not_applicable"
         elif reason in {"stored_pending_verification", "partial_market"}:
             status = "stale"
+        error_code = evidence.latest_log.error_code if evidence.latest_log else None
+        error_kind = INGESTION_ERROR_CODE_KINDS.get(error_code) if error_code else None
         return CatalogSourceHealth(
             source=source,
             supported=True,
@@ -485,9 +488,12 @@ class CatalogQueryFacade:
             coverage_gap=coverage_gap,
             coverage_reason=reason,
             stored_row_count=stored_row_count,
-            last_error_code=evidence.latest_log.error_code
-            if evidence.latest_log
-            else None,
+            last_error_code=error_code,
+            last_error_permanent=(
+                error_kind is IngestionFailureKind.PERMANENT
+                if error_kind is not None
+                else None
+            ),
         )
 
     def _etf_coverage(

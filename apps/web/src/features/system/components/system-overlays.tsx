@@ -30,6 +30,7 @@ const systemCopy = {
 export function SystemOverlays({
 	active,
 	datasetId,
+	emptyTaskLabel,
 	onClose,
 	onRefresh,
 	reasons,
@@ -38,6 +39,7 @@ export function SystemOverlays({
 }: {
 	readonly active: SystemOverlayId | null;
 	readonly datasetId: string;
+	readonly emptyTaskLabel: string;
 	readonly onClose: () => void;
 	readonly onRefresh: () => void;
 	readonly reasons: string;
@@ -68,7 +70,7 @@ export function SystemOverlays({
 			<OverlayFactList
 				facts={[
 					["交易日", tradeDate],
-					["Dataset", datasetId || "当前无待办"],
+					["Dataset", datasetId || emptyTaskLabel],
 					["阻塞原因", reasons || "未报告"],
 					["来源状态", status || "未报告"],
 				]}

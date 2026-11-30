@@ -118,6 +118,8 @@ function getCloseReadiness(day: string) {
 	});
 }
 
+export const closeReadinessKey = (day: string) => ["home", "close-readiness", day] as const;
+
 export async function fetchCloseReadiness(day: string) {
 	const report = await getCloseReadiness(day);
 

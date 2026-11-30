@@ -29,10 +29,15 @@ function sourceHealthLabel(state: SourceHealthState): string {
 			return "切日查询中";
 		case "measured":
 			if (state.data.attentionRequiredCount > 0) return "有待办";
+			if (state.data.cutoffEvidenceMissing) return "待办待核验";
 			return state.data.sourceNotes.some(({ status }) => status === "missing" || status === "stale")
 				? "有来源待补"
 				: "无待办";
 	}
+}
+
+function attentionCount(data: SystemSourceHealthSummary): number | string {
+	return data.attentionRequiredCount || (data.cutoffEvidenceMissing ? "待核验" : 0);
 }
 
 function formatTimestamp(value: string, timeZone?: string): string {
@@ -73,11 +78,13 @@ function SystemHealthStrip({
 		{ label: "Catalog assets", value: assetCount ?? "—", tone: "text-(--color-accent)" },
 		{
 			label: "需要关注",
-			value: sourceHealth?.attentionRequiredCount ?? unavailable,
+			value: sourceHealth ? attentionCount(sourceHealth) : unavailable,
 			tone: sourceHealth
 				? sourceHealth.attentionRequiredCount > 0
 					? "text-(--color-risk-warning-fg)"
-					: "text-(--color-system-healthy-fg)"
+					: sourceHealth.cutoffEvidenceMissing
+						? "text-(--color-foreground-secondary)"
+						: "text-(--color-system-healthy-fg)"
 				: "text-(--color-foreground-secondary)",
 		},
 		{
@@ -161,12 +168,18 @@ function SourceHealthItems({
 }
 
 function FundShareGap({ gap }: { readonly gap: string }) {
-	const missing = gap.match(/, missing ([\s\S]+?)(?:, conflicts |$)/)?.[1]?.split(", ");
 	if (gap.length <= 150) return <p className="break-words">{gap}</p>;
+	const groups = Array.from(
+		gap.matchAll(/, (missing|conflicts) ([\s\S]+?)(?=, (?:missing|conflicts) |$)/g),
+		(match) => {
+			const codes = match[2]?.split(", ") ?? [];
+			return `${match[1] === "missing" ? "缺失" : "冲突"} ${codes.length} 只 · ${codes.slice(0, 3).join("、")}`;
+		},
+	);
 	return (
 		<details>
 			<summary className="cursor-pointer break-words">
-				{missing ? `缺 ${missing.length} 只 · ${missing.slice(0, 3).join("、")} · 查看完整名单` : "查看份额覆盖明细"}
+				{groups.length > 0 ? `${groups.join("；")} · 查看完整名单` : "查看份额覆盖明细"}
 			</summary>
 			<p className="max-h-48 overflow-y-auto break-words">{gap}</p>
 		</details>
@@ -211,7 +224,7 @@ function SourceHealthCard({ state }: { readonly state: SourceHealthState }) {
 						</p>
 						<div className="grid grid-cols-2 gap-2 text-center">
 							{[
-								["待办", data.attentionRequiredCount],
+								["待办", state.kind === "previous" ? "待核验" : attentionCount(data)],
 								["no fallback", data.noFallbackSourceCount],
 							].map(([label, value]) => (
 								<div key={label} className="rounded-(--radius-sm) bg-(--color-surface-strip) p-2">
@@ -411,6 +424,9 @@ export function SystemPage() {
 			<SystemOverlays
 				active={activeOverlay}
 				datasetId={focusedTask?.datasetId ?? ""}
+				emptyTaskLabel={
+					health.kind === "measured" && !health.data.cutoffEvidenceMissing ? "当前无待办" : "待办尚无法核验"
+				}
 				onClose={() => setActiveOverlay(null)}
 				onRefresh={refresh}
 				reasons={

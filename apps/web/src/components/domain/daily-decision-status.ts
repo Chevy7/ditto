@@ -13,15 +13,31 @@ export function decisionDataAssessment(
 		readonly assessment?: DecisionDataAssessment | null;
 		readonly freshness: string;
 		readonly dq_state: string;
-		readonly dataset_states: readonly { readonly status: string }[];
+		readonly required_datasets: readonly string[];
+		readonly dataset_states: readonly {
+			readonly dataset: string;
+			readonly status: string;
+			readonly snapshot_id?: string | null;
+		}[];
 	},
 	run: { readonly artifact_id?: string | null; readonly checksum_valid: boolean },
 ): DecisionDataAssessment {
-	if (data.assessment) return data.assessment;
 	if (!run.checksum_valid) return "not_evaluated";
 	if (data.dataset_states.some(({ status }) => status === "dq_failed")) return "quality_failed";
-	if (!run.artifact_id || data.dataset_states.length === 0) return "not_evaluated";
-	return data.freshness === "ready" && data.dq_state === "passed" ? "ready" : "input_missing";
+	if (data.assessment === "input_missing") return "input_missing";
+	if (!run.artifact_id || data.assessment === "not_evaluated") return "not_evaluated";
+	if (data.required_datasets.length === 0) {
+		return data.assessment === "not_applicable" && data.dataset_states.length === 0
+			? "not_applicable"
+			: "not_evaluated";
+	}
+	const available =
+		data.freshness === "ready" &&
+		data.dq_state === "passed" &&
+		data.required_datasets.every((dataset) =>
+			data.dataset_states.some((state) => state.dataset === dataset && state.status === "ready" && state.snapshot_id),
+		);
+	return available && (data.assessment == null || data.assessment === "ready") ? "ready" : "input_missing";
 }
 
 export const reconciliationLabels = {
@@ -31,13 +47,11 @@ export const reconciliationLabels = {
 	invalid: "对账证据异常",
 } as const;
 
-export function reconciliationAssessment({
-	status,
-	differences,
-}: {
-	readonly status: string;
-	readonly differences: readonly string[];
-}): keyof typeof reconciliationLabels {
+export function reconciliationAssessment(
+	{ status, differences }: { readonly status: string; readonly differences: readonly string[] },
+	blockers: readonly string[],
+): keyof typeof reconciliationLabels {
+	if (blockers.includes("RECONCILIATION_EVIDENCE_INVALID")) return "invalid";
 	const value = status.toLowerCase();
 	if (differences.length === 0) {
 		if (["matched", "reconciled", "ok"].includes(value)) return "matched";

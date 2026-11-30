@@ -224,7 +224,13 @@ def build_daily_decision_v3_report(
     if not missing:
         if projection.portfolio_construction.status not in {"optimal", "legacy"}:
             reasons.append("PORTFOLIO_CONSTRUCTION_NOT_READY")
-        if reconciliation_reason := _reconciliation_reason(projection.reconciliation):
+        reconciliation_reason = _reconciliation_reason(projection.reconciliation)
+        if (
+            "RECONCILIATION_MISMATCH" in projection.blocking_reasons
+            and reconciliation_reason != "RECONCILIATION_MISMATCH"
+        ):
+            reconciliation_reason = "RECONCILIATION_EVIDENCE_INVALID"
+        if reconciliation_reason:
             reasons.append(reconciliation_reason)
         reasons.extend(_projection_evidence_reasons(projection))
     stable_reasons = tuple(dict.fromkeys(reasons))

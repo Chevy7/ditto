@@ -118,7 +118,7 @@ export function mapDailyDecisionV3ToHomeProjection(report: DailyDecisionV3Respon
 	const actions = pendingActions(report);
 	const provenanceComplete = hasCompleteProvenance(report);
 	const dataAssessment = decisionDataAssessment(report.v2.data, report.v2.run_package);
-	const reconciliation = reconciliationAssessment(report.reconciliation);
+	const reconciliation = reconciliationAssessment(report.reconciliation, report.blocking_reasons);
 	const decisionTime = report.provenance.decision_time ?? "";
 	const alerts = [
 		...report.blocking_reasons
@@ -143,9 +143,14 @@ export function mapDailyDecisionV3ToHomeProjection(report: DailyDecisionV3Respon
 			: []),
 	];
 	const riskLevel = report.readiness === "blocked" ? "阻断" : report.readiness === "review" ? "需复核" : "就绪";
+	const blockingSummary = [
+		...(!report.v2.run_package.artifact_id ? ["缺少该交易日运行包"] : []),
+		...(report.v2.readiness.status === "blocked" ? report.v2.readiness.details : []),
+		...report.blocking_reasons,
+	];
 	const suggestion =
 		report.readiness === "blocked"
-			? `决策已阻断：${report.blocking_reasons.join("；") || "后端未提供阻断原因"}`
+			? `决策已阻断：${blockingSummary.join("；") || "后端未提供阻断原因"}`
 			: report.readiness === "review"
 				? "Daily Decision V3 要求人工复核后再形成执行意图。"
 				: "Daily Decision V3 已就绪；执行仍需人工确认。";
@@ -163,6 +168,7 @@ export function mapDailyDecisionV3ToHomeProjection(report: DailyDecisionV3Respon
 			regimeType: "市场环境未提供",
 		},
 		decisionBanner: {
+			businessDate: report.v2.identity.signal_date ?? null,
 			totalEquity,
 			dailyPnl: pnl,
 			dailyPnlPercent: pnlPercent,

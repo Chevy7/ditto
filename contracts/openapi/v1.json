@@ -12318,6 +12318,18 @@
             "description": "最近一次摄取失败代码",
             "title": "Last Error Code"
           },
+          "last_error_permanent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "已分类的最近摄取失败是否需人工修复",
+            "title": "Last Error Permanent"
+          },
           "row_count": {
             "anyOf": [
               {

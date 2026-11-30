@@ -46,6 +46,7 @@ def to_catalog_source_health_response(
         coverage_reason=item.coverage_reason,
         stored_row_count=item.stored_row_count,
         last_error_code=item.last_error_code,
+        last_error_permanent=item.last_error_permanent,
     )
 
 

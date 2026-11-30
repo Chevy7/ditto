@@ -19,6 +19,8 @@ export type SystemSourceHealthItem = {
 	readonly coverageReason?: string | null;
 	readonly rows?: number | null;
 	readonly errorCode?: string | null;
+	readonly errorPermanent?: boolean | null;
+	readonly selectionBlocked?: boolean;
 	readonly purpose?: string | undefined;
 	readonly nextStep?: string;
 };
@@ -86,13 +88,6 @@ function getCloseReceipts(tradeDate: string) {
 type CloseReceipts = Awaited<ReturnType<typeof getCloseReceipts>>;
 
 const automaticRecovery = new Set(["not_due", "scheduled", "pending", "running", "requeued", "repair_window"]);
-const knownSourceFailures = new Set([
-	"SOURCE_AUTH_ERROR",
-	"SOURCE_PERMISSION_DENIED",
-	"SOURCE_PARAMETER_ERROR",
-	"SOURCE_CONTRACT_ERROR",
-	"DQ_BLOCKED",
-]);
 
 function isSourceGap(item: SystemSourceHealthItem): boolean {
 	return item.severity !== "info" && (item.status === "missing" || item.status === "stale");
@@ -114,14 +109,22 @@ function sourceHealthAction(item: SystemSourceHealthItem, close: CloseReceipts |
 					? "ETF 份额研究"
 					: undefined;
 	if (core && close?.calendar_status === "closed") return item;
-	if (item.errorCode && knownSourceFailures.has(item.errorCode)) {
+	if (item.errorPermanent || item.selectionBlocked) {
 		return { ...item, purpose, nextStep: "核查来源配置或校验明细" };
 	}
-	if (close?.schedule?.status && automaticRecovery.has(close.schedule.status)) return { ...item, purpose };
+	const missedCutoff = close?.deadlines.findLast(
+		(receipt) =>
+			(core && receipt.missing.includes(item.datasetId)) ||
+			(etf && receipt.scope_status?.["csi_etf_broad"] === "open_at_check"),
+	);
+	const schedule = close?.schedule;
 	if (
-		(core && close?.deadlines.some((receipt) => receipt.missing.includes(item.datasetId))) ||
-		(etf && close?.deadlines.some((receipt) => receipt.scope_status?.["csi_etf_broad"] === "open_at_check"))
-	) {
+		schedule &&
+		automaticRecovery.has(schedule.status) &&
+		(!missedCutoff || Date.parse(schedule.checked_at) >= Date.parse(missedCutoff.checked_at))
+	)
+		return { ...item, purpose };
+	if (missedCutoff) {
 		return { ...item, purpose, nextStep: "该用途已错过截止，核查来源和补采进度" };
 	}
 	return { ...item, purpose };
@@ -146,19 +149,32 @@ export async function fetchSystemSourceHealth(scope: SystemOverviewScope): Promi
 		coverageReason: item.selected_source_health?.coverage_reason ?? null,
 		rows: item.selected_source_health?.stored_row_count ?? null,
 		errorCode: item.selected_source_health?.last_error_code ?? null,
+		errorPermanent: item.selected_source_health?.last_error_permanent ?? null,
+		selectionBlocked: item.source_selection_status === "blocked",
 	}));
-	const hasGaps = items.some(isSourceGap);
-	const receipt = tradeDate && hasGaps ? await getCloseReceipts(tradeDate).catch(() => null) : null;
+	const receipt = tradeDate ? await getCloseReceipts(tradeDate).catch(() => null) : null;
 	const close = receipt?.trade_date === tradeDate ? receipt : null;
 	const classified = items.map((item) => sourceHealthAction(item, close));
 	const attentionItems = classified
 		.filter((item) => item.nextStep)
 		.sort((left, right) => Number(right.severity === "critical") - Number(left.severity === "critical"));
+	const bothVerified = close?.scope_verified_at?.["csi_a_share"] && close.scope_verified_at["csi_etf_broad"];
+	if (close?.schedule?.status === "blocked" && close.calendar_status !== "closed" && !bothVerified) {
+		attentionItems.unshift({
+			datasetId: "收盘夜链",
+			selectedSource: "Prefect",
+			severity: "critical",
+			status: "blocked",
+			reasons: close.schedule.issues ?? [],
+			purpose: "收盘发布",
+			nextStep: "核查夜链部署与工作进程",
+		});
+	}
 	return {
 		attentionItems,
 		attentionRequiredCount: attentionItems.length,
 		sourceNotes: classified.filter((item) => !item.nextStep),
-		cutoffEvidenceMissing: hasGaps && !close,
+		cutoffEvidenceMissing: Boolean(tradeDate && !close),
 		failoverCount: response.failover_count,
 		fundShare: shares
 			? {

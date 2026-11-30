@@ -20,7 +20,7 @@ function RiskAlert({ title, detail }: { readonly title: string; readonly detail:
 }
 
 export function RiskDecisionCenter({ decision }: { readonly decision: DailyDecisionV3ViewModel }) {
-	const reconciliation = reconciliationAssessment(decision.reconciliation);
+	const reconciliation = reconciliationAssessment(decision.reconciliation, decision.readiness.blockingReasons);
 	const tailRiskUnavailable = [decision.tailRisk.historicalEs99, decision.tailRisk.historicalVar99].every(
 		(value) => value == null,
 	);

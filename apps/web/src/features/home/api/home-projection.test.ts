@@ -165,7 +165,7 @@ describe("Daily Decision V3 home projection", () => {
 			v2: {
 				...v2,
 				run_package: { ...v2.run_package, artifact_id: null, outcome: "missing" },
-				data: { ...v2.data, required_datasets: [], snapshot_ids: {}, dataset_states: [] },
+				data: { ...v2.data, assessment: "ready", required_datasets: [], snapshot_ids: {}, dataset_states: [] },
 			},
 			reconciliation: { ...reconciliation, status: "unavailable", differences: [] },
 		});

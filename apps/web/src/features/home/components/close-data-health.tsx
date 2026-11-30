@@ -1,7 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { IdentityText } from "@/components/ui/identity-text";
-import { closeReadinessReason, fetchCloseReadiness } from "../api/close-readiness";
+import { closeReadinessKey, closeReadinessReason, fetchCloseReadiness } from "../api/close-readiness";
+import { currentDecisionKey } from "../hooks/use-home-live-projection";
 
 const DATASET_LABELS: Record<string, string> = {
 	stock_daily: "股票日线",
@@ -177,10 +178,17 @@ export function CloseDataHealth() {
 	const [selectedDay, setSelectedDay] = useState(
 		() => new URLSearchParams(window.location.search).get("data-health-date") ?? "",
 	);
+	const queries = useQueryClient();
 	const { data, isPending, isFetching, isError, refetch } = useQuery({
-		queryKey: ["home", "close-readiness", selectedDay],
+		queryKey: closeReadinessKey(selectedDay),
 		queryFn: () => fetchCloseReadiness(selectedDay),
 	});
+	function refresh(): void {
+		void refetch();
+		if (!selectedDay) {
+			void queries.invalidateQueries({ queryKey: currentDecisionKey });
+		}
+	}
 	const publication = data?.publication;
 	const lastRelease = data?.lastRelease;
 	const lastETFRelease = data?.lastETFRelease;
@@ -233,6 +241,17 @@ export function CloseDataHealth() {
 		},
 	];
 	const verifiedScopes = scopes.filter(({ through, verifiedAt }) => through === data?.day && verifiedAt).length;
+	const scheduleIssue = schedule?.status === "blocked" ? schedule.issues?.[0] : undefined;
+	const publicationIssue =
+		publication?.status === "blocked" && Object.keys(publication.scope_issues ?? {}).length === 0
+			? publication.reason
+			: undefined;
+	const recoveredAt =
+		publication?.invalidated_at &&
+		publication.recovered_at &&
+		Date.parse(publication.recovered_at) >= Date.parse(publication.invalidated_at)
+			? publication.recovered_at
+			: null;
 
 	return (
 		<div className="space-y-2 px-3 pb-2 text-xs">
@@ -240,7 +259,7 @@ export function CloseDataHealth() {
 			{isError && (
 				<p role="alert">
 					收盘数据核验失败{" "}
-					<button type="button" onClick={() => void refetch()} className="underline">
+					<button type="button" onClick={refresh} className="underline">
 						重试
 					</button>
 				</p>
@@ -276,24 +295,23 @@ export function CloseDataHealth() {
 								usable &&
 								through === data.day &&
 								(originalStatus === "open_at_check" || originalStatus === "published_after_deadline");
+							const currentVerified = usable && through === data.day;
+							const reason = issue ?? scheduleIssue ?? publicationIssue;
+							const waiting = schedule?.status && SCHEDULE_LABELS[schedule.status];
+							const recovered =
+								currentVerified && recoveredAt && verifiedAt && Date.parse(verifiedAt) >= Date.parse(recoveredAt);
+							let state = waiting ? `夜链${waiting}` : "等待今日核验";
+							if (reason) state = `今日受阻 · ${closeReadinessReason(reason)}`;
+							if (currentVerified) state = late || recovered ? "已恢复 · 价格与执行研究" : "已核验 · 价格与执行研究";
+							if (data.calendarStatus === "missing") state = "日历缺证 · 核查交易日";
+							if (data.calendarStatus === "closed") state = "休市";
 							return (
 								<li key={key}>
 									<p className="font-medium">
 										{label} · {usable ? `可用至 ${through}` : through ? `发布 ${through} 待核验` : "暂无已核验发布"}
 									</p>
-									<p>
-										{data.calendarStatus === "closed"
-											? "休市"
-											: issue
-												? closeReadinessReason(issue)
-												: usable && through === data.day
-													? late
-														? "已后补 · 价格与执行研究"
-														: "已核验 · 价格与执行研究"
-													: schedule?.status === "running"
-														? "今日收盘数据处理中"
-														: "等待今日核验"}
-									</p>
+									<p>{state}</p>
+									{recovered && <p>复核恢复于 {formatTime(recoveredAt)}</p>}
 									{usable && through === data.day && publishedAt && <p>版本发布于 {formatTime(publishedAt)}</p>}
 									{verifiedAt && <p>最近核验 {formatTime(verifiedAt)}</p>}
 									{original && originalStatus && (
@@ -311,7 +329,7 @@ export function CloseDataHealth() {
 								查看回测资格
 							</a>
 						)}
-						<button type="button" className="underline" disabled={isFetching} onClick={() => void refetch()}>
+						<button type="button" className="underline" disabled={isFetching} onClick={refresh}>
 							刷新收盘状态
 						</button>
 					</p>
