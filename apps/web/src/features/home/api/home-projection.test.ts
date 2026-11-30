@@ -39,9 +39,9 @@ describe("Daily Decision V3 home projection", () => {
 		]);
 		expect(projection.dataHealth.providers).toEqual(
 			expect.arrayContaining([
-				expect.objectContaining({ label: "决策数据", status: "healthy", statusText: "ready / passed" }),
+				expect.objectContaining({ label: "决策数据", status: "healthy", statusText: "输入已核验" }),
 				expect.objectContaining({ label: "PIT 证据", status: "healthy" }),
-				expect.objectContaining({ label: "执行对账", status: "healthy", statusText: "matched" }),
+				expect.objectContaining({ label: "执行对账", status: "healthy", statusText: "对账一致" }),
 			]),
 		);
 	});
@@ -146,12 +146,39 @@ describe("Daily Decision V3 home projection", () => {
 		});
 		expect(projection.pendingActions.actions[0]?.meta).toContain("建议数量 未提供；无额外风险标记");
 		expect(projection.recentSignals.signals).toEqual([]);
-		expect(projection.alerts.alerts).toEqual([expect.objectContaining({ desc: "mismatch", time: "时间未提供" })]);
+		expect(projection.alerts.alerts).toEqual([]);
 		expect(projection.dataHealth.providers).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({ label: "决策数据", status: "degraded" }),
 				expect.objectContaining({ label: "PIT 证据", status: "error" }),
+				expect.objectContaining({ label: "执行对账", statusText: "对账证据异常" }),
 			]),
 		);
+	});
+
+	it("shows the missing run package and unperformed reconciliation without a discrepancy alert", () => {
+		const { v2, reconciliation } = liveDailyDecisionV3;
+		const projection = mapDailyDecisionV3ToHomeProjection({
+			...liveDailyDecisionV3,
+			readiness: "blocked",
+			blocking_reasons: ["R4_RISK_REPORT_MISSING", "V2_READINESS_BLOCKED"],
+			v2: {
+				...v2,
+				run_package: { ...v2.run_package, artifact_id: null, outcome: "missing" },
+				data: { ...v2.data, required_datasets: [], snapshot_ids: {}, dataset_states: [] },
+			},
+			reconciliation: { ...reconciliation, status: "unavailable", differences: [] },
+		});
+		expect(projection.pulse.riskLevel).toBe("阻断");
+		expect(projection.dataHealth.providers).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ label: "决策数据", status: "degraded", statusText: "数据未评估" }),
+				expect.objectContaining({ label: "执行对账", status: "degraded", statusText: "尚未对账" }),
+			]),
+		);
+		expect(projection.alerts.alerts.map(({ title }) => title)).toEqual([
+			"R4_RISK_REPORT_MISSING",
+			"V2_READINESS_BLOCKED",
+		]);
 	});
 });

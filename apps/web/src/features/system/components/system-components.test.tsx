@@ -50,6 +50,67 @@ describe("System route page contract handoffs", () => {
 		expect(screen.getByRole("dialog", { name: "任务详情" })).toHaveTextContent("Dataset");
 	});
 
+	it("keeps source notes and active recovery out of the operator queue", async () => {
+		const day = "2026-11-27";
+		let schedule = "running";
+		server.use(
+			http.get("/api/v1/ingestion/catalog/source-health/summary", () =>
+				HttpResponse.json({
+					data: {
+						trade_dates: [day],
+						attention_required: [
+							{
+								dataset_id: "calendar",
+								selected_source: "tushare",
+								selected_freshness_status: "fresh",
+								attention_severity: "info",
+								attention_reasons: ["unsupported_sources_present"],
+							},
+							{
+								dataset_id: "stock_daily",
+								selected_source: "tushare",
+								selected_freshness_status: "missing",
+								attention_severity: "critical",
+								attention_reasons: ["selected_source_missing"],
+							},
+						],
+						failover_count: 0,
+						no_fallback_source_count: 1,
+						selected_source_counts: [],
+						status_counts: [],
+						total_reports: 2,
+					},
+				}),
+			),
+			http.get("/api/v1/ingestion/close-readiness", () =>
+				HttpResponse.json({
+					data: {
+						trade_date: day,
+						calendar_status: "open",
+						schedule: { status: schedule },
+						datasets: [{ dataset: "stock_daily", ready: false }],
+						deadlines: [{ missing: ["stock_daily"] }],
+					},
+				}),
+			),
+		);
+		const user = userEvent.setup();
+		render(<SystemPage />, { wrapper: createWrapper() });
+		await expect(screen.findByText("来源说明与待补（2）")).resolves.toBeVisible();
+		expect(screen.getByText("当前无待办")).toBeVisible();
+		await user.click(screen.getByRole("button", { name: "任务详情" }));
+		expect(screen.getByRole("dialog")).toHaveTextContent("当前无待办");
+		await user.keyboard("{Escape}");
+
+		schedule = "completed";
+		await user.click(screen.getByRole("button", { name: "刷新证据" }));
+		const queue = await screen.findByRole("list", { name: "来源待办" });
+		expect(queue).toHaveTextContent("stock_daily");
+		expect(queue).toHaveTextContent("A 股收盘价格与执行");
+		expect(queue).not.toHaveTextContent("calendar");
+		expect(screen.getByText("来源说明与待补（1）")).toBeVisible();
+	});
+
 	it("catalog 为空时保持 fail-closed 空态", async () => {
 		server.use(http.get("/api/v1/ingestion/catalog/assets", () => HttpResponse.json({ data: [] })));
 		render(<SystemPage />, { wrapper: createWrapper() });

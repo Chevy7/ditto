@@ -177,7 +177,7 @@ export function CloseDataHealth() {
 	const [selectedDay, setSelectedDay] = useState(
 		() => new URLSearchParams(window.location.search).get("data-health-date") ?? "",
 	);
-	const { data, isPending, isError, refetch } = useQuery({
+	const { data, isPending, isFetching, isError, refetch } = useQuery({
 		queryKey: ["home", "close-readiness", selectedDay],
 		queryFn: () => fetchCloseReadiness(selectedDay),
 	});
@@ -191,31 +191,48 @@ export function CloseDataHealth() {
 	const etfThrough = etfVersion === lastETFRelease?.data_version_id ? lastETFRelease?.through : data?.day;
 	const etfTime = etfVersion === recordedETF ? publication?.etf_published_at : lastETFRelease?.published_at;
 	const etfVerifiedAt =
-		etfVersion === recordedETF && !etfIssue ? data?.scopeVerifiedAt["csi_etf_broad"] : lastETFRelease?.verified_at;
+		(etfVersion && etfVersion === recordedETF && !etfIssue && data?.scopeVerifiedAt["csi_etf_broad"]) ||
+		(etfVersion === lastETFRelease?.data_version_id ? lastETFRelease?.verified_at : undefined);
 	const margin = data?.margin;
 	const schedule = data?.schedule;
 	const marginFirstStatus = margin?.first_fetch_error
 		? closeReadinessReason(margin.first_fetch_error)
 		: (MARGIN_LATEST_LABELS[margin?.first_fetch_status ?? ""] ?? "未留首抓回执");
-	const verifiedScopes =
-		(publication?.data_version_id && !publication.scope_issues?.["csi_a_share"] ? 1 : 0) +
-		(publication?.etf_data_version_id && !etfIssue ? 1 : 0);
 	const adjustment = data?.adjustment;
 	const hasCurrentRelease = lastRelease && lastRelease.through === data?.day;
 	const supersededReceipt = hasCurrentRelease && lastRelease.data_version_id !== publication?.data_version_id;
 	const displayReceipt = supersededReceipt ? null : publication;
 	const publishedReceipt =
-		displayReceipt?.status === "published" ||
-		(displayReceipt?.scope_issues && !displayReceipt.scope_issues["csi_a_share"])
+		displayReceipt?.data_version_id &&
+		!displayReceipt.scope_issues?.["csi_a_share"] &&
+		(displayReceipt.status === "published" || Boolean(displayReceipt.scope_issues))
 			? displayReceipt
 			: null;
 	const releaseId = publishedReceipt?.data_version_id ?? lastRelease?.data_version_id;
 	const releaseScope = lastRelease?.data_version_id === releaseId ? lastRelease : undefined;
 	const releaseTime = publishedReceipt?.published_at ?? releaseScope?.published_at;
-	const stockVerifiedAt = publishedReceipt?.data_version_id
-		? data?.scopeVerifiedAt["csi_a_share"]
-		: releaseScope?.verified_at;
+	const stockVerifiedAt =
+		(publishedReceipt?.data_version_id && data?.scopeVerifiedAt["csi_a_share"]) || releaseScope?.verified_at;
 	const otherReceiptId = publication?.data_version_id !== releaseId ? publication?.data_version_id : null;
+	const scopes = [
+		{
+			key: "csi_a_share",
+			label: "A 股",
+			through: releaseId ? (releaseScope?.through ?? data?.day) : null,
+			publishedAt: releaseTime,
+			verifiedAt: stockVerifiedAt,
+			issue: publication?.scope_issue_details?.["csi_a_share"] ?? publication?.scope_issues?.["csi_a_share"],
+		},
+		{
+			key: "csi_etf_broad",
+			label: "ETF",
+			through: etfVersion ? etfThrough : null,
+			publishedAt: etfTime,
+			verifiedAt: etfVerifiedAt,
+			issue: publication?.scope_issue_details?.["csi_etf_broad"] ?? etfIssue,
+		},
+	];
+	const verifiedScopes = scopes.filter(({ through, verifiedAt }) => through === data?.day && verifiedAt).length;
 
 	return (
 		<div className="space-y-2 px-3 pb-2 text-xs">
@@ -228,7 +245,7 @@ export function CloseDataHealth() {
 					</button>
 				</p>
 			)}
-			{data && (
+			{data && !isError && (
 				<>
 					<p className="font-medium">
 						{data.day} ·{" "}
@@ -240,9 +257,63 @@ export function CloseDataHealth() {
 					</p>
 					<p>
 						规范发布{" "}
-						{verifiedScopes === 1 ? "一侧就绪" : publication ? PUBLICATION_LABELS[publication.status] : "等待发布回执"}
+						{verifiedScopes === 1
+							? "一侧就绪"
+							: publication?.status === "published" && verifiedScopes === 0
+								? "有回执，待核验"
+								: publication
+									? PUBLICATION_LABELS[publication.status]
+									: "等待发布回执"}
 						{" · "}
 						因子 {displayReceipt ? FACTOR_LABELS[displayReceipt.factor_status] : "待核验"}
+					</p>
+					<ul aria-label="分范围可用日期" className="space-y-1">
+						{scopes.map(({ key, label, through, verifiedAt, publishedAt, issue }) => {
+							const usable = Boolean(through && verifiedAt);
+							const original = data.deadlines[0];
+							const originalStatus = original?.scope_status?.[key];
+							const late =
+								usable &&
+								through === data.day &&
+								(originalStatus === "open_at_check" || originalStatus === "published_after_deadline");
+							return (
+								<li key={key}>
+									<p className="font-medium">
+										{label} · {usable ? `可用至 ${through}` : through ? `发布 ${through} 待核验` : "暂无已核验发布"}
+									</p>
+									<p>
+										{data.calendarStatus === "closed"
+											? "休市"
+											: issue
+												? closeReadinessReason(issue)
+												: usable && through === data.day
+													? late
+														? "已后补 · 价格与执行研究"
+														: "已核验 · 价格与执行研究"
+													: schedule?.status === "running"
+														? "今日收盘数据处理中"
+														: "等待今日核验"}
+									</p>
+									{usable && through === data.day && publishedAt && <p>版本发布于 {formatTime(publishedAt)}</p>}
+									{verifiedAt && <p>最近核验 {formatTime(verifiedAt)}</p>}
+									{original && originalStatus && (
+										<p>
+											首次截止 {formatTime(original.scheduled_at)} · {DEADLINE_LABELS[originalStatus] ?? originalStatus}
+										</p>
+									)}
+								</li>
+							);
+						})}
+					</ul>
+					<p className="flex flex-wrap gap-x-2">
+						{scopes.some(({ verifiedAt }) => verifiedAt) && (
+							<a className="underline" href="/research/backtests">
+								查看回测资格
+							</a>
+						)}
+						<button type="button" className="underline" disabled={isFetching} onClick={() => void refetch()}>
+							刷新收盘状态
+						</button>
 					</p>
 					<p>
 						复权对账 {data.calendarStatus === "closed" ? "休市" : (adjustment?.status ?? "无留存证据")}
@@ -265,7 +336,7 @@ export function CloseDataHealth() {
 							}}
 						/>
 					</label>
-					{data && (
+					{data && !isError && (
 						<>
 							<p>价格与执行所需核心数据 · {data.checkedAt && formatTime(data.checkedAt)} 核验</p>
 							<ul className="space-y-2">
@@ -323,12 +394,6 @@ export function CloseDataHealth() {
 										/>
 									</p>
 									{stockVerifiedAt && <p>A 股归档最近核验于 {formatTime(stockVerifiedAt)}</p>}
-									<p>
-										A 股价格与执行 · 普通历史研究{" "}
-										<a className="underline" href="/research/backtests">
-											查看回测资格
-										</a>
-									</p>
 								</div>
 							)}
 							{data.calendarStatus !== "closed" && (

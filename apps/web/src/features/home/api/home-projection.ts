@@ -1,4 +1,10 @@
 import type { components } from "@/api/generated/schema";
+import {
+	decisionDataAssessment,
+	decisionDataLabels,
+	reconciliationAssessment,
+	reconciliationLabels,
+} from "@/components/domain/daily-decision-status";
 import type {
 	DecisionBannerResponse,
 	GetDataHealthResponse,
@@ -29,10 +35,6 @@ const TERMINAL_INTENT_STATUSES = new Set(["filled", "cancelled", "expired", "sup
 
 function finite(value: number | null | undefined): number | null {
 	return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function isReconciled(status: string): boolean {
-	return ["matched", "reconciled", "ok"].includes(status.toLowerCase());
 }
 
 function hasCompleteProvenance(report: DailyDecisionV3Response): boolean {
@@ -115,27 +117,30 @@ export function mapDailyDecisionV3ToHomeProjection(report: DailyDecisionV3Respon
 	const leverage = exposure != null && totalEquity != null && totalEquity !== 0 ? exposure / totalEquity : null;
 	const actions = pendingActions(report);
 	const provenanceComplete = hasCompleteProvenance(report);
-	const reconciled = isReconciled(report.reconciliation.status);
+	const dataAssessment = decisionDataAssessment(report.v2.data, report.v2.run_package);
+	const reconciliation = reconciliationAssessment(report.reconciliation);
 	const decisionTime = report.provenance.decision_time ?? "";
 	const alerts = [
-		...report.blocking_reasons.map((reason, index) => ({
-			id: `decision-blocker-${index}`,
-			severity: "critical" as const,
-			title: reason,
-			desc: reason,
-			time: decisionTime || "时间未提供",
-		})),
-		...(reconciled
-			? []
-			: [
+		...report.blocking_reasons
+			.filter((reason) => reason !== "RECONCILIATION_MISMATCH")
+			.map((reason, index) => ({
+				id: `decision-blocker-${index}`,
+				severity: "critical" as const,
+				title: reason,
+				desc: reason,
+				time: decisionTime || "时间未提供",
+			})),
+		...(reconciliation === "mismatch"
+			? [
 					{
 						id: "execution-reconciliation",
 						severity: "critical" as const,
 						title: "执行对账不一致",
-						desc: report.reconciliation.differences.join("；") || report.reconciliation.status,
+						desc: report.reconciliation.differences.join("；"),
 						time: decisionTime || "时间未提供",
 					},
-				]),
+				]
+			: []),
 	];
 	const riskLevel = report.readiness === "blocked" ? "阻断" : report.readiness === "review" ? "需复核" : "就绪";
 	const suggestion =
@@ -179,8 +184,8 @@ export function mapDailyDecisionV3ToHomeProjection(report: DailyDecisionV3Respon
 			providers: [
 				{
 					label: "决策数据",
-					status: report.v2.data.freshness === "ready" && report.v2.data.dq_state === "passed" ? "healthy" : "degraded",
-					statusText: `${report.v2.data.freshness ?? "unknown"} / ${report.v2.data.dq_state ?? "unknown"}`,
+					status: dataAssessment === "ready" ? "healthy" : dataAssessment === "quality_failed" ? "error" : "degraded",
+					statusText: decisionDataLabels[dataAssessment],
 					lastUpdate: report.provenance.generated_at ?? "",
 				},
 				{
@@ -191,8 +196,8 @@ export function mapDailyDecisionV3ToHomeProjection(report: DailyDecisionV3Respon
 				},
 				{
 					label: "执行对账",
-					status: reconciled ? "healthy" : "error",
-					statusText: report.reconciliation.status,
+					status: reconciliation === "matched" ? "healthy" : reconciliation === "mismatch" ? "error" : "degraded",
+					statusText: reconciliationLabels[reconciliation],
 					lastUpdate: report.provenance.generated_at ?? "",
 				},
 			],

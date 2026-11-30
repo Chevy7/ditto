@@ -15313,10 +15313,31 @@
         "title": "DailyDecisionActionResponse",
         "type": "object"
       },
+      "DailyDecisionDataAssessment": {
+        "enum": [
+          "not_evaluated",
+          "not_applicable",
+          "input_missing",
+          "ready",
+          "quality_failed"
+        ],
+        "type": "string"
+      },
       "DailyDecisionDataResponse": {
         "additionalProperties": false,
         "description": "策略所需数据、snapshot 与 DQ 证据。",
         "properties": {
+          "assessment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DailyDecisionDataAssessment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "实际评估证据。freshness 和 dq_state 保留兼容的粗粒度资格。"
+          },
           "dataset_states": {
             "items": {
               "$ref": "#/components/schemas/DailyDecisionDatasetStateResponse"

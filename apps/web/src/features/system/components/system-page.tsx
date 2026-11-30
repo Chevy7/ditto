@@ -5,11 +5,12 @@ import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
 import { OpsConsoleLayout, Panel, PanelBody, PanelHeader, StatusBar } from "@/features/shell";
-import type { SystemSourceHealthSummary } from "../api/system-overview";
+import type { SystemSourceHealthItem, SystemSourceHealthSummary } from "../api/system-overview";
 import { useSystemOverview } from "../hooks/use-system-overview";
 import { type SystemOverlayId, SystemOverlays, systemActions } from "./system-overlays";
 
 const ASSET_VISIBLE_LIMIT = 8;
+const ATTENTION_VISIBLE_LIMIT = 3;
 
 type SourceHealthState =
 	| { kind: "loading" | "unmeasured" }
@@ -27,7 +28,10 @@ function sourceHealthLabel(state: SourceHealthState): string {
 		case "previous":
 			return "切日查询中";
 		case "measured":
-			return state.data.attentionRequiredCount > 0 ? "attention" : "healthy";
+			if (state.data.attentionRequiredCount > 0) return "有待办";
+			return state.data.sourceNotes.some(({ status }) => status === "missing" || status === "stale")
+				? "有来源待补"
+				: "无待办";
 	}
 }
 
@@ -116,15 +120,68 @@ const COVERAGE_REASON: Readonly<Record<string, string>> = {
 	unknown: "原因待查",
 };
 
+function SourceHealthItems({
+	label,
+	items,
+}: {
+	readonly label: string;
+	readonly items: readonly SystemSourceHealthItem[];
+}) {
+	return (
+		<ul className="mt-2 max-h-80 space-y-2 overflow-y-auto" aria-label={label}>
+			{items.map((item) => (
+				<li
+					key={`${item.datasetId}-${item.selectedSource}`}
+					className="rounded-(--radius-sm) border border-(--color-border-subtle) p-2"
+				>
+					<div className="flex items-center justify-between gap-2">
+						<code className="truncate font-data text-xs">{item.datasetId}</code>
+						<StatusBadge
+							label={item.nextStep ? item.severity : item.status}
+							variant={item.nextStep ? severityVariant(item.severity) : "idle"}
+							size="sm"
+						/>
+					</div>
+					<p className="mt-1 break-words font-data text-xs text-(--color-foreground-tertiary)">
+						{item.selectedSource} ·{" "}
+						{(item.coverageReason && COVERAGE_REASON[item.coverageReason]) || item.reasons.join(" · ") || item.status}
+						{item.rows != null && ` · 已存 ${item.rows.toLocaleString()} 行`}
+						{item.errorCode && ` · ${item.errorCode}`}
+					</p>
+					{item.purpose && (
+						<p className="mt-1 text-xs">
+							{item.purpose} · {item.nextStep ?? "待来源补齐或复核"}
+						</p>
+					)}
+					{!item.purpose && item.nextStep && <p className="mt-1 text-xs">{item.nextStep}</p>}
+				</li>
+			))}
+		</ul>
+	);
+}
+
+function FundShareGap({ gap }: { readonly gap: string }) {
+	const missing = gap.match(/, missing ([\s\S]+?)(?:, conflicts |$)/)?.[1]?.split(", ");
+	if (gap.length <= 150) return <p className="break-words">{gap}</p>;
+	return (
+		<details>
+			<summary className="cursor-pointer break-words">
+				{missing ? `缺 ${missing.length} 只 · ${missing.slice(0, 3).join("、")} · 查看完整名单` : "查看份额覆盖明细"}
+			</summary>
+			<p className="max-h-48 overflow-y-auto break-words">{gap}</p>
+		</details>
+	);
+}
+
 function SourceHealthCard({ state }: { readonly state: SourceHealthState }) {
 	const data = state.kind === "measured" || state.kind === "previous" ? state.data : undefined;
 	const variant =
 		state.kind === "unavailable"
 			? "critical"
 			: state.kind === "measured"
-				? state.data.attentionItems.some(({ severity }) => severity !== "info")
+				? state.data.attentionRequiredCount > 0
 					? "warning"
-					: "healthy"
+					: "idle"
 				: "idle";
 	return (
 		<Panel data-info-level="l2" data-info-unit="source-health">
@@ -154,7 +211,7 @@ function SourceHealthCard({ state }: { readonly state: SourceHealthState }) {
 						</p>
 						<div className="grid grid-cols-2 gap-2 text-center">
 							{[
-								["attention", data.attentionRequiredCount],
+								["待办", data.attentionRequiredCount],
 								["no fallback", data.noFallbackSourceCount],
 							].map(([label, value]) => (
 								<div key={label} className="rounded-(--radius-sm) bg-(--color-surface-strip) p-2">
@@ -177,30 +234,26 @@ function SourceHealthCard({ state }: { readonly state: SourceHealthState }) {
 										</time>
 									</p>
 								)}
-								{data.fundShare.gap && <p className="break-words">{data.fundShare.gap}</p>}
+								{data.fundShare.gap && <FundShareGap gap={data.fundShare.gap} />}
 							</section>
 						)}
-						<ul className="mt-3 max-h-80 space-y-2 overflow-y-auto" aria-label="需要关注的来源健康项">
-							{data.attentionItems.map((item) => (
-								<li
-									key={`${item.datasetId}-${item.selectedSource}`}
-									className="rounded-(--radius-sm) border border-(--color-border-subtle) p-2"
-								>
-									<div className="flex items-center justify-between gap-2">
-										<code className="truncate font-data text-xs">{item.datasetId}</code>
-										<StatusBadge label={item.severity} variant={severityVariant(item.severity)} size="sm" />
-									</div>
-									<p className="mt-1 truncate font-data text-xs text-(--color-foreground-tertiary)">
-										{item.selectedSource} ·{" "}
-										{(item.coverageReason && COVERAGE_REASON[item.coverageReason]) ||
-											item.reasons.join(" · ") ||
-											item.status}
-										{item.rows != null && ` · 已存 ${item.rows.toLocaleString()} 行`}
-										{item.errorCode && ` · ${item.errorCode}`}
-									</p>
-								</li>
-							))}
-						</ul>
+						{data.attentionItems.length > 0 ? (
+							<SourceHealthItems label="来源待办" items={data.attentionItems.slice(0, ATTENTION_VISIBLE_LIMIT)} />
+						) : (
+							<p className="mt-3 text-xs">{data.cutoffEvidenceMissing ? "待办尚无法核验" : "当前无待办"}</p>
+						)}
+						{data.attentionItems.length > ATTENTION_VISIBLE_LIMIT && (
+							<details className="mt-2 text-xs">
+								<summary className="cursor-pointer">全部待办（{data.attentionItems.length}）</summary>
+								<SourceHealthItems label="全部待办" items={data.attentionItems} />
+							</details>
+						)}
+						{data.sourceNotes.length > 0 && (
+							<details className="mt-2 text-xs">
+								<summary className="cursor-pointer">来源说明与待补（{data.sourceNotes.length}）</summary>
+								<SourceHealthItems label="来源说明与待补" items={data.sourceNotes} />
+							</details>
+						)}
 					</>
 				)}
 			</PanelBody>
@@ -360,7 +413,11 @@ export function SystemPage() {
 				datasetId={focusedTask?.datasetId ?? ""}
 				onClose={() => setActiveOverlay(null)}
 				onRefresh={refresh}
-				reasons={focusedTask?.reasons.join(" · ") ?? ""}
+				reasons={
+					focusedTask
+						? [focusedTask.purpose, focusedTask.nextStep, ...focusedTask.reasons].filter(Boolean).join(" · ")
+						: ""
+				}
 				status={focusedTask?.status ?? ""}
 				tradeDate={tradeDate ?? sourceHealth.data?.tradeDate ?? ""}
 			/>

@@ -116,6 +116,20 @@ def test_reconciliation_mismatch_forces_v3_blocked_without_mutating_v2() -> None
     assert v2.readiness["status"] == "ready"
 
 
+def test_reconciliation_mismatch_without_differences_is_invalid_evidence() -> None:
+    projection = _projection()
+    projection = replace(
+        projection,
+        reconciliation=ReconciliationSection("mismatch", (), None),
+        blocking_reasons=("RECONCILIATION_MISMATCH",),
+    )
+
+    report = build_daily_decision_v3_report(_v2(), projection)
+
+    assert report.readiness == "blocked"
+    assert report.blocking_reasons == ("RECONCILIATION_EVIDENCE_INVALID",)
+
+
 def test_missing_v3_projection_fails_closed() -> None:
     report = build_daily_decision_v3_report(_v2(), None)
 

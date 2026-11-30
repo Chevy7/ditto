@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: deb13dc6943634e273796bef8907d12f46b101e26ad554e3ababe4deb69ce6b9
+ * Schema SHA-256: b568c5e4f96211e35d21d2da8a0f352adbf375b442a9b78e547c0ab389464b29
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -10553,11 +10553,15 @@ export interface components {
             /** Target Weight */
             target_weight: number;
         };
+        /** @enum {string} */
+        DailyDecisionDataAssessment: "not_evaluated" | "not_applicable" | "input_missing" | "ready" | "quality_failed";
         /**
          * DailyDecisionDataResponse
          * @description 策略所需数据、snapshot 与 DQ 证据。
          */
         DailyDecisionDataResponse: {
+            /** @description 实际评估证据。freshness 和 dq_state 保留兼容的粗粒度资格。 */
+            assessment?: components["schemas"]["DailyDecisionDataAssessment"] | null;
             /** Dataset States */
             dataset_states: components["schemas"]["DailyDecisionDatasetStateResponse"][];
             /**

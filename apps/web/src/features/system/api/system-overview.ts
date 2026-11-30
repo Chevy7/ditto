@@ -10,18 +10,24 @@ export type SystemCatalogAsset = {
 	readonly storageUri: string;
 };
 
+export type SystemSourceHealthItem = {
+	readonly datasetId: string;
+	readonly reasons: readonly string[];
+	readonly selectedSource: string;
+	readonly severity: string;
+	readonly status: string;
+	readonly coverageReason?: string | null;
+	readonly rows?: number | null;
+	readonly errorCode?: string | null;
+	readonly purpose?: string | undefined;
+	readonly nextStep?: string;
+};
+
 export type SystemSourceHealthSummary = {
-	readonly attentionItems: readonly {
-		readonly datasetId: string;
-		readonly reasons: readonly string[];
-		readonly selectedSource: string;
-		readonly severity: string;
-		readonly status: string;
-		readonly coverageReason?: string | null;
-		readonly rows?: number | null;
-		readonly errorCode?: string | null;
-	}[];
+	readonly attentionItems: readonly SystemSourceHealthItem[];
 	readonly attentionRequiredCount: number;
+	readonly sourceNotes: readonly SystemSourceHealthItem[];
+	readonly cutoffEvidenceMissing: boolean;
 	readonly failoverCount: number;
 	readonly fundShare?: {
 		readonly freshness: string;
@@ -71,23 +77,88 @@ export async function fetchSystemCatalogAssets(): Promise<readonly SystemCatalog
 	}));
 }
 
+function getCloseReceipts(tradeDate: string) {
+	return apiClient.get("/api/v1/ingestion/close-readiness", {
+		params: { query: { trade_date: tradeDate, view: "receipt" } },
+	});
+}
+
+type CloseReceipts = Awaited<ReturnType<typeof getCloseReceipts>>;
+
+const automaticRecovery = new Set(["not_due", "scheduled", "pending", "running", "requeued", "repair_window"]);
+const knownSourceFailures = new Set([
+	"SOURCE_AUTH_ERROR",
+	"SOURCE_PERMISSION_DENIED",
+	"SOURCE_PARAMETER_ERROR",
+	"SOURCE_CONTRACT_ERROR",
+	"DQ_BLOCKED",
+]);
+
+function isSourceGap(item: SystemSourceHealthItem): boolean {
+	return item.severity !== "info" && (item.status === "missing" || item.status === "stale");
+}
+
+function sourceHealthAction(item: SystemSourceHealthItem, close: CloseReceipts | null): SystemSourceHealthItem {
+	if (!isSourceGap(item)) return item;
+	const core = close?.datasets.some((dataset) => dataset.dataset === item.datasetId && !dataset.ready);
+	const etf =
+		["etf_daily", "etf_adj", "etf_basic", "etf_reference"].includes(item.datasetId) &&
+		Boolean(close?.publication?.scope_issues?.["csi_etf_broad"]);
+	const purpose = core
+		? "A 股收盘价格与执行"
+		: etf
+			? "ETF 收盘价格与执行"
+			: item.datasetId === "margin_trading"
+				? "资金画像 · 两融"
+				: item.datasetId === "fund_share"
+					? "ETF 份额研究"
+					: undefined;
+	if (core && close?.calendar_status === "closed") return item;
+	if (item.errorCode && knownSourceFailures.has(item.errorCode)) {
+		return { ...item, purpose, nextStep: "核查来源配置或校验明细" };
+	}
+	if (close?.schedule?.status && automaticRecovery.has(close.schedule.status)) return { ...item, purpose };
+	if (
+		(core && close?.deadlines.some((receipt) => receipt.missing.includes(item.datasetId))) ||
+		(etf && close?.deadlines.some((receipt) => receipt.scope_status?.["csi_etf_broad"] === "open_at_check"))
+	) {
+		return { ...item, purpose, nextStep: "该用途已错过截止，核查来源和补采进度" };
+	}
+	return { ...item, purpose };
+}
+
 export async function fetchSystemSourceHealth(scope: SystemOverviewScope): Promise<SystemSourceHealthSummary> {
 	const response = await apiClient.get("/api/v1/ingestion/catalog/source-health/summary", {
 		params: { query: scopedQuery(scope) },
 	});
 	const shares = response.reports?.find((report) => report.dataset_id === "fund_share")?.selected_source_health;
+	const tradeDate = response.trade_dates?.[0] ?? scope.tradeDate ?? "";
+	if (scope.tradeDate && tradeDate !== scope.tradeDate) {
+		throw new Error("来源健康证据日期与查询不一致");
+	}
+	const items = response.attention_required.map((item) => ({
+		datasetId: item.dataset_id,
+		reasons: item.attention_reasons ?? [],
+		selectedSource: item.selected_source,
+		severity: item.attention_severity,
+		status:
+			item.selected_freshness_status ?? item.selected_source_health?.freshness_status ?? item.source_selection_status,
+		coverageReason: item.selected_source_health?.coverage_reason ?? null,
+		rows: item.selected_source_health?.stored_row_count ?? null,
+		errorCode: item.selected_source_health?.last_error_code ?? null,
+	}));
+	const hasGaps = items.some(isSourceGap);
+	const receipt = tradeDate && hasGaps ? await getCloseReceipts(tradeDate).catch(() => null) : null;
+	const close = receipt?.trade_date === tradeDate ? receipt : null;
+	const classified = items.map((item) => sourceHealthAction(item, close));
+	const attentionItems = classified
+		.filter((item) => item.nextStep)
+		.sort((left, right) => Number(right.severity === "critical") - Number(left.severity === "critical"));
 	return {
-		attentionItems: response.attention_required.map((item) => ({
-			datasetId: item.dataset_id,
-			reasons: item.attention_reasons ?? [],
-			selectedSource: item.selected_source,
-			severity: item.attention_severity,
-			status: item.source_selection_status,
-			coverageReason: item.selected_source_health?.coverage_reason ?? null,
-			rows: item.selected_source_health?.stored_row_count ?? null,
-			errorCode: item.selected_source_health?.last_error_code ?? null,
-		})),
-		attentionRequiredCount: response.attention_required.length,
+		attentionItems,
+		attentionRequiredCount: attentionItems.length,
+		sourceNotes: classified.filter((item) => !item.nextStep),
+		cutoffEvidenceMissing: hasGaps && !close,
 		failoverCount: response.failover_count,
 		fundShare: shares
 			? {
@@ -101,6 +172,6 @@ export async function fetchSystemSourceHealth(scope: SystemOverviewScope): Promi
 		selectedSources: response.selected_source_counts.map((item) => ({ count: item.count, source: item.source })),
 		statusCounts: response.status_counts.map((item) => ({ count: item.count, status: item.status })),
 		totalReports: response.total_reports,
-		tradeDate: response.trade_dates?.[0] ?? scope.tradeDate ?? "",
+		tradeDate,
 	};
 }

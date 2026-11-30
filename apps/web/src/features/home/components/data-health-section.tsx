@@ -6,12 +6,14 @@ import { CloseDataHealth } from "./close-data-health";
 
 const STATUS_DOT_COLOR: Record<string, string> = {
 	healthy: "bg-(--color-system-healthy-fg)",
+	degraded: "bg-(--color-system-degraded-fg)",
 	warning: "bg-(--color-system-degraded-fg)",
 	error: "bg-(--color-system-down-fg)",
 };
 
 const STATUS_TEXT_COLOR: Record<string, string> = {
 	healthy: "text-(--color-system-healthy-fg)",
+	degraded: "text-(--color-system-degraded-fg)",
 	warning: "text-(--color-system-degraded-fg)",
 	error: "text-(--color-system-down-fg)",
 };
@@ -58,7 +60,7 @@ export function DataHealthSection() {
 								<span className="text-xs text-(--color-foreground-secondary)">{provider.label}</span>
 							</div>
 							<span className={`text-xs ${STATUS_TEXT_COLOR[provider.status] ?? "text-(--color-foreground-tertiary)"}`}>
-								{provider.status === "healthy" ? "正常" : (provider.statusText.split("·")[0]?.trim() ?? "未知")}
+								{provider.statusText.split("·")[0]?.trim() || "未知"}
 							</span>
 						</div>
 					))}

@@ -1,3 +1,4 @@
+import { reconciliationAssessment, reconciliationLabels } from "@/components/domain/daily-decision-status";
 import { StatusBadge } from "@/components/status";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
 import type { DailyDecisionV3ViewModel } from "../types/daily-decision-v3";
@@ -19,7 +20,7 @@ function RiskAlert({ title, detail }: { readonly title: string; readonly detail:
 }
 
 export function RiskDecisionCenter({ decision }: { readonly decision: DailyDecisionV3ViewModel }) {
-	const reconciliationMatched = ["matched", "reconciled", "ok"].includes(decision.reconciliation.status.toLowerCase());
+	const reconciliation = reconciliationAssessment(decision.reconciliation);
 	const tailRiskUnavailable = [decision.tailRisk.historicalEs99, decision.tailRisk.historicalVar99].every(
 		(value) => value == null,
 	);
@@ -131,11 +132,23 @@ export function RiskDecisionCenter({ decision }: { readonly decision: DailyDecis
 			</Panel>
 
 			<div className="grid gap-(--section-gap) lg:grid-cols-2">
-				{reconciliationMatched ? (
+				{reconciliation !== "mismatch" ? (
 					<Panel>
-						<PanelHeader title="对账" actions={<StatusBadge label="对账一致" variant="healthy" />} />
+						<PanelHeader
+							title="对账"
+							actions={
+								<StatusBadge
+									label={reconciliationLabels[reconciliation]}
+									variant={reconciliation === "matched" ? "healthy" : reconciliation === "invalid" ? "warning" : "idle"}
+								/>
+							}
+						/>
 						<PanelBody className="p-3 text-xs text-(--color-foreground-secondary)">
-							账户、持仓与决策基线一致。
+							{reconciliation === "matched"
+								? "账户、持仓与决策基线一致。"
+								: reconciliation === "invalid"
+									? decision.reconciliation.differences.join("、") || "对账状态缺少对应明细。"
+									: "此决策暂无可核验的账户对账结果。"}
 						</PanelBody>
 					</Panel>
 				) : (

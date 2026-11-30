@@ -144,6 +144,7 @@ it.each([
 						data_version_id: version,
 						through: "2026-11-19",
 						published_at: publishedAt,
+						verified_at: "2026-11-20T08:00:00Z",
 					},
 					deadlines: [],
 					mail: [],
@@ -153,6 +154,7 @@ it.each([
 	);
 	const user = userEvent.setup();
 	render(<CloseDataHealth />, { wrapper: createWrapper() });
+	await expect(screen.findByText("A 股 · 可用至 2026-11-19")).resolves.toBeVisible();
 	await user.click(screen.getByText("查看详情"));
 	await user.click(await screen.findByRole("button", { name: label }));
 	expect(screen.getByRole("link", { name: "查看回测资格" })).toHaveAttribute("href", "/research/backtests");
@@ -201,6 +203,8 @@ it.each([false, true])("shows independent close scopes when ETF unavailable is %
 	const user = userEvent.setup();
 	render(<CloseDataHealth />, { wrapper: createWrapper() });
 	await expect(screen.findByText(unavailable ? /规范发布 一侧就绪/ : /规范发布 已发布/)).resolves.toBeInTheDocument();
+	expect(screen.getByText(`A 股 · 可用至 ${day}`)).toBeVisible();
+	expect(screen.getByText(unavailable ? "ETF · 暂无已核验发布" : `ETF · 可用至 ${day}`)).toBeVisible();
 	await user.click(screen.getByText("查看详情"));
 	expect(screen.getByRole("button", { name: /20261120-101820.000.*aaaaaaaa/ })).toBeInTheDocument();
 	expect(screen.getByRole("button", { name: /20261120-101820.000.*eeeeeeee/ })).toBeInTheDocument();
@@ -257,7 +261,7 @@ it("reads the selected day's adjustment evidence independently of publication", 
 	const dateInput = screen.getByLabelText("目标交易日");
 	fireEvent.change(dateInput, { target: { value: day } });
 	expect(await screen.findByText("复权对账 部分覆盖 · 10 项可比")).toBeInTheDocument();
-	expect(screen.getByText(/规范发布 已发布/)).toBeInTheDocument();
+	expect(screen.getByText(/规范发布 有回执，待核验/)).toBeInTheDocument();
 	expect(screen.getByText(/920892.BJ · 仅主源因子变化/)).toBeVisible();
 	expect(screen.getByText(/主源因子变化 11 · Fuyao 事件 10/)).toBeVisible();
 	expect(screen.getByText(/供应商发布时间 未知/)).toBeVisible();
