@@ -829,6 +829,15 @@ class FrozenHistoryProvider:
             raise AppBuilderError(
                 "publication source cutoff differs from prepared inputs"
             )
+        execution_frames = {
+            "stock_status",
+            "stock_limit",
+            "etf_reference",
+            "execution_gaps",
+            "factor_precision_differences",
+        }
+        if self._asset_class == "etf":
+            execution_frames.add("warmup_suspensions")
         frames = {
             name: CanonicalDataset(
                 frame=frame,
@@ -862,14 +871,7 @@ class FrozenHistoryProvider:
                 time_semantics="calendar"
                 if name == "calendar"
                 else "execution"
-                if name
-                in {
-                    "stock_status",
-                    "stock_limit",
-                    "etf_reference",
-                    "execution_gaps",
-                    "factor_precision_differences",
-                }
+                if name in execution_frames
                 else "publication",
             )
             for name, frame in self._frames.items()
@@ -3290,13 +3292,18 @@ class FrozenHistoryProvider:
                 "ETF quotes contradict a full-session suspension: "
                 + conflicts.select(keys).head(5).write_json()
             )
-        warmup_halts = halts.filter(
-            pl.col("trade_date") < date.fromisoformat(execution_start)
+        executing = halts.filter(
+            pl.col("trade_date") >= date.fromisoformat(execution_start)
         )
-        if warmup_halts.is_empty():
+        if executing.height:
+            raise AppBuilderError(
+                "ETF execution requires a verified suspension valuation: "
+                + executing.select(keys).head(5).write_json()
+            )
+        if halts.is_empty():
             return missing
-        self._append_evidence("warmup_suspensions", warmup_halts)
-        return missing.join(warmup_halts.select(keys), on=keys, how="anti")
+        self._append_evidence("warmup_suspensions", halts)
+        return missing.join(halts.select(keys), on=keys, how="anti")
 
     def _record_precision_differences(
         self, disputed: pl.DataFrame, rules: InMemoryRuleProvider

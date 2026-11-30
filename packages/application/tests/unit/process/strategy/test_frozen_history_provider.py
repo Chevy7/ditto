@@ -24,6 +24,7 @@ from ditto_data.catalog.snapshot_reader import SnapshotContents, SnapshotReadSer
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
 from ditto_data.config.data_source import DividendAmountRuling
 from ditto_data.provider import BarQuery
+from ditto_data.services.canonical_data import PublicationInputs
 from ditto_data.storage.fundamental.financial.income_statement_reader import (
     IncomeStatementReader,
 )
@@ -2330,8 +2331,34 @@ def test_etf_warmup_halt_exempts_only_the_declared_day_and_keeps_its_source():
     ).rows() == [
         (day, "510300.SH", receipt.snapshot_id, "https://example.test/issuer-notice")
     ]
-    with pytest.raises(AppBuilderError, match=r"lacks required quotes.*2014-10-14"):
+    datasets, _ = provider.publication(
+        PublicationInputs(
+            source_observations=tuple(snapshot.snapshot_id for snapshot in snapshots),
+            source_cutoff=provider.frozen_at,
+            mapping_hash="a" * 64,
+            rules_hash="b" * 64,
+            code_hash="c" * 64,
+            environment_hash="d" * 64,
+            limitations=(),
+        ),
+        start="2014-10-13",
+        end="2014-10-16",
+        execution=missing,
+    )
+    assert datasets["warmup_suspensions"].time_semantics == "execution"
+    with pytest.raises(AppBuilderError, match=r"suspension valuation.*2014-10-14"):
         provider.require_quote_coverage(expected, missing, execution_start="2014-10-14")
+    placeholder = bars.with_columns(
+        pl.when(pl.col("trade_date") == day)
+        .then(0.0)
+        .otherwise(pl.col(measure))
+        .alias(measure)
+        for measure in ("volume", "amount")
+    )
+    with pytest.raises(AppBuilderError, match=r"suspension valuation.*2014-10-14"):
+        provider.require_quote_coverage(
+            expected, placeholder, execution_start="2014-10-14"
+        )
     with pytest.raises(AppBuilderError, match=r"lacks required quotes.*2014-10-15"):
         provider.require_quote_coverage(
             expected,
