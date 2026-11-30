@@ -6,6 +6,7 @@ import os
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -15,10 +16,12 @@ __all__ = [
     "ReadinessCheck",
     "RuntimeConfigurationError",
     "RuntimePaths",
+    "configured_cache_root",
     "configured_config_root",
     "configured_state_root",
     "evaluate_runtime_readiness",
     "load_runtime_paths",
+    "margin_first_fetch_effective_on",
     "resolve_cors_origins",
     "resolve_runtime_paths",
     "state_root_matches",
@@ -49,6 +52,22 @@ class ReadinessCheck:
 
     ok: bool
     detail: str
+
+
+def margin_first_fetch_effective_on() -> date | None:
+    """The session on which the operator installs the 09:50 schedule."""
+    raw = os.getenv("DITTO_MARGIN_FIRST_FETCH_EFFECTIVE_ON")
+    if raw is None:
+        return None
+    try:
+        day = date.fromisoformat(raw)
+    except ValueError:
+        day = None
+    if day is None or raw != day.isoformat():
+        raise RuntimeConfigurationError(
+            "DITTO_MARGIN_FIRST_FETCH_EFFECTIVE_ON must be YYYY-MM-DD"
+        )
+    return day
 
 
 def resolve_runtime_paths(
@@ -92,6 +111,11 @@ def resolve_runtime_paths(
         if not path.is_absolute():
             raise RuntimeConfigurationError(f"{name} must be an absolute path")
     return resolved
+
+
+def configured_cache_root() -> Path | None:
+    """Read the explicit runtime cache directory."""
+    return _configured_path(os.environ, "DITTO_CACHE_ROOT")
 
 
 def configured_config_root(

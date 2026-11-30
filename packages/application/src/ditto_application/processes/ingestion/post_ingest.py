@@ -1113,6 +1113,7 @@ def handle_fetch_error(
                 message=str(error),
                 source=source_name,
                 cause=error,
+                details=error.details,
             )
         )
         return result_handler.handle_fetch_error(

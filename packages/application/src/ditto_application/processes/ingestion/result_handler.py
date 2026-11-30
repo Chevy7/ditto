@@ -17,6 +17,7 @@ from ditto_data.errors import (
     SourceAuthenticationError,
     SourceFetchError,
     SourceRateLimitError,
+    SourceTransformationError,
 )
 from ditto_data.ingestion.ingestion_log_store import (
     IngestionLogStore,
@@ -57,10 +58,17 @@ def classified_fetch_error_code(error: SourceFetchError) -> str:
         return "NETWORK_ERROR"
     if isinstance(cause, SourceAuthenticationError | AuthError):
         return "SOURCE_AUTH_ERROR"
+    if isinstance(cause, SourceTransformationError):
+        return "SOURCE_CONTRACT_ERROR"
+    failure_code = error.details.get("failure_code")
+    if error.source == "tushare" and isinstance(failure_code, str):
+        return failure_code
     code = error.details.get("code")
-    if isinstance(code, int) and code in _TUSHARE_PERMANENT_CODES:
-        return "SOURCE_PERMISSION_DENIED"
-    return "FETCH_ERROR"
+    return (
+        "SOURCE_PERMISSION_DENIED"
+        if isinstance(code, int) and code in _TUSHARE_PERMANENT_CODES
+        else "FETCH_ERROR"
+    )
 
 
 @dataclass(frozen=True)
@@ -559,6 +567,20 @@ class IngestionResultHandler:
 
         """
         error_code = classified_fetch_error_code(error)
+        message = str(error)
+        if error.source == "tushare" and "api_name" in error.details:
+            context = ", ".join(
+                f"{key}={error.details[key]}"
+                for key in (
+                    "api_name",
+                    "request_scope",
+                    "code",
+                    "http_status",
+                    "transport_error",
+                )
+                if key in error.details
+            )
+            message = f"{message} ({context})"
         self._save_log(
             IngestionLog(
                 dataset=dataset,
@@ -566,7 +588,7 @@ class IngestionResultHandler:
                 trade_date=trade_date,
                 status=IngestionStatus.FAIL,
                 error_code=error_code,
-                error_message=str(error),
+                error_message=message,
             )
         )
         return IngestionResult(
@@ -574,7 +596,7 @@ class IngestionResultHandler:
             trade_date=trade_date,
             status="failed",
             error=error_code,
-            message=f"获取数据失败: {error}",
+            message=f"获取数据失败: {message}",
         )
 
     def handle_unknown_error(

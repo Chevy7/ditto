@@ -3,7 +3,7 @@
 set -eu
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 set -a
-[ ! -f "$repo/.env" ] || . "$repo/.env"
+[ "${DITTO_SKIP_WORKER_DOTENV:-0}" = 1 ] || [ ! -f "$repo/.env" ] || . "$repo/.env"
 set +a
 export PREFECT_API_URL="${PREFECT_API_URL:-http://127.0.0.1:4200/api}"
 export PREFECT_LOGGING_LEVEL="${PREFECT_LOGGING_LEVEL:-INFO}"
@@ -44,6 +44,6 @@ elif [ "$given" != "xxx" ] && [ -n "$given$code_sha$lock_hash" ]; then
   unset DITTO_GIT_SHA DITTO_RESEARCH_CODE_VERSION DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH
 fi
 exec "$repo/.venv/bin/python" -m ditto_apps.scripts.bounded_output \
-  --log "$DITTO_CACHE_ROOT/prefect-worker/worker.log" \
+  --single-instance --log "$DITTO_CACHE_ROOT/prefect-worker/worker.log" \
   -- "$repo/.venv/bin/prefect" worker start \
   --pool ditto-data-pool --name ditto-data-1 --type process "$@"

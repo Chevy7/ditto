@@ -14,7 +14,6 @@ import httpx
 import polars as pl
 from ditto_platform.foundation import logger
 from tenacity import (
-    RetryError,
     retry,
     retry_if_exception,
     stop_after_attempt,
@@ -23,6 +22,7 @@ from tenacity import (
 
 from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.config import DataSourceSettings
+from ditto_data.errors.network import DataSourceError
 from ditto_data.sources.base import (
     PaginationCorruptionError,
     SourceConfigurationError,
@@ -30,6 +30,8 @@ from ditto_data.sources.base import (
 )
 from ditto_data.sources.http_evidence import observe_provider_request
 from ditto_data.sources.tushare.utils.http_utils import (
+    TUSHARE_GATEWAY_REJECTED,
+    invalid_response,
     map_http_error,
     response_to_dataframe,
     validate_tushare_response,
@@ -47,7 +49,17 @@ _PAGINATION_RETRY_PAGE_SHIFT = 1000
 # 去重合并模式下连续「整页零新行」的回显上限：达到即判定服务端忽略
 # offset（整页回显无法收敛），fail-closed（#672）。
 _PAGINATION_ZERO_NEW_ECHO_LIMIT = 2
-_TUSHARE_INVALID_REQUEST = 50101
+_SCOPE_PARAMETERS = (
+    "trade_date",
+    "ann_date",
+    "start_date",
+    "end_date",
+    "period",
+    "ts_code",
+    "exchange",
+    "limit",
+    "offset",
+)
 
 
 class TusharePortfolioOffsetLimit(SourceFetchError):
@@ -299,6 +311,7 @@ class TushareClient:
 
     @retry(
         stop=stop_after_attempt(3),
+        reraise=True,
         wait=wait_exponential(multiplier=1, min=1, max=10),
         retry=retry_if_exception(
             lambda error: (
@@ -330,11 +343,22 @@ class TushareClient:
             SourceFetchError: 其他错误
 
         """
-        # 确定分组并进行限流检查
-        group = self._get_api_group(api_name)
-        self._limiter.wait_if_needed(group)
-
         try:
+            return self._request(api_name, fields, **params)
+        except DataSourceError as error:
+            scope = {
+                key: str(params[key]).replace(self._token, "<redacted>")[:120]
+                for key in _SCOPE_PARAMETERS
+                if key in params
+            }
+            error.details.update(api_name=api_name, request_scope=scope)
+            raise
+
+    def _request(
+        self, api_name: str, fields: str, **params: str | int
+    ) -> dict[str, object]:
+        try:
+            self._limiter.wait_if_needed(self._get_api_group(api_name))
             logger.debug(
                 "Tushare HTTP request",
                 event="tushare_http_request",
@@ -361,10 +385,11 @@ class TushareClient:
             response.raise_for_status()
 
             # 解析 JSON
-            response_json = response.json()
-
-            # 验证响应并返回 data 字段
-            data = validate_tushare_response(response_json)
+            try:
+                response_json: object = response.json()
+            except ValueError:
+                raise invalid_response("响应无法解析为 JSON") from None
+            data = validate_tushare_response(response_json, token=self._token)
             if self._observation_archive is not None:
                 observation_id = self._observation_archive.retain(
                     api_name=api_name, fields=fields, parameters=params, data=data
@@ -486,22 +511,19 @@ class TushareClient:
         """Keep the valid prefix if the market portfolio offset has hit the cap."""
         try:
             return self._query(api_name, fields, limit=limit, offset=offset, **params)
-        except (SourceFetchError, RetryError) as error:
-            cause = (
-                error.last_attempt.exception()
-                if isinstance(error, RetryError)
-                else error
-            )
+        except SourceFetchError as error:
             if (
                 api_name == "fund_portfolio"
                 and "ann_date" in params
                 and "ts_code" not in params
                 and pages
-                and isinstance(cause, SourceFetchError)
-                and cause.details.get("code") == _TUSHARE_INVALID_REQUEST
-                and "offset" in str(cause).casefold()
+                and error.details.get("code") == TUSHARE_GATEWAY_REJECTED
+                and "offset" in str(error).casefold()
             ):
-                raise TusharePortfolioOffsetLimit(offset, pages) from error
+                limit_error = TusharePortfolioOffsetLimit(offset, pages)
+                limit_error.details.update(error.details)
+                limit_error.details["failure_code"] = "SOURCE_CONTRACT_ERROR"
+                raise limit_error from error
             raise
 
     def _query_with_offset_pagination(
@@ -775,7 +797,7 @@ class TushareClient:
 
         探测请求自身失败不再吞掉（#653）：SourceFetchError 沿 query()
         的既有 tenacity 重试传播——一次瞬态失败重试后完整取回，持续
-        失败最终以 RetryError 失败，不发布 COMPLETE。
+        失败耗尽时传播最后一次请求的原因，不发布 COMPLETE。
         """
         data = self._query_pagination_page(
             api_name, fields, pages, limit=1, offset=offset, **params

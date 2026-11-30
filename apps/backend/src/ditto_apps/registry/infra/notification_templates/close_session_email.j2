@@ -1,5 +1,6 @@
-<h1>{% if event == "overdue" %}收盘数据逾期{% elif event == "preflight_failed" %}收盘夜链预检异常{% elif event == "nightly_failed" %}收盘夜链失败{% else %}收盘数据已恢复{% endif %}</h1>
+<h1>{% if event == "overdue" %}收盘数据逾期{% elif event == "preflight_failed" %}收盘夜链预检异常{% elif event == "nightly_failed" %}收盘夜链失败{% elif event == "preflight_recovered" %}收盘夜链接续恢复{% else %}收盘数据已恢复{% endif %}</h1>
 <p>目标交易日 {{ trade_date }} · {{ purpose }}</p>
+{% if code_version %}<p>运行版本 {{ code_version | e }}</p>{% endif %}
 {% if gaps %}<p>缺项 {{ gaps | join("、") | e }}</p>{% endif %}
 <p>核验时间 {{ timestamp }}</p>
 <p>在 Ditto 首页打开数据健康详情 {{ details_path | e }}</p>

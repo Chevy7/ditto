@@ -11,10 +11,13 @@ from __future__ import annotations
 
 from datetime import date
 from typing import cast
+from unittest.mock import Mock
 
+import httpx
 import polars as pl
 import pytest
 from ditto_application.processes.ingestion.retry_manager import RetryManager
+from ditto_data.config import DataSourceSettings
 from ditto_data.errors import SourceRateLimitError
 from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
 from ditto_data.models.ingestion import (
@@ -22,6 +25,7 @@ from ditto_data.models.ingestion import (
     IngestionStatus,
     classify_ingestion_failure,
 )
+from ditto_data.sources.tushare.tushare_source import TushareSource
 from packages.application.tests.integration.test_ingestion_evidence_recovery import (
     _coordinator,
     _MarketSource,
@@ -46,6 +50,78 @@ class _RateLimitedOnceSource(_MarketSource):
         return self.payload.filter(
             pl.col("trade_date") == date.fromisoformat(trade_date)
         )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("response", "error_code", "retryable", "calls"),
+    [
+        (httpx.ReadTimeout("request timed out"), "SOURCE_TIMEOUT", True, 3),
+        (httpx.ConnectError("connection failed"), "NETWORK_ERROR", True, 3),
+        (httpx.Response(429), "RATE_LIMIT", True, 1),
+        (httpx.Response(403), "SOURCE_AUTH_ERROR", False, 1),
+        (
+            httpx.Response(200, json={"code": 50101, "msg": "没有接口权限"}),
+            "SOURCE_PERMISSION_DENIED",
+            False,
+            1,
+        ),
+        (
+            httpx.Response(
+                200, json={"code": 50101, "msg": "参数校验失败 token-example"}
+            ),
+            "SOURCE_PARAMETER_ERROR",
+            False,
+            1,
+        ),
+        (
+            httpx.Response(200, json={"code": 0, "data": {"fields": ["ts_code"]}}),
+            "SOURCE_CONTRACT_ERROR",
+            False,
+            1,
+        ),
+    ],
+)
+def test_tushare_failed_request_keeps_classification_and_scope(
+    tmp_path,
+    respx_mock,
+    response,
+    error_code,
+    retryable,
+    calls,
+) -> None:
+    route = respx_mock.post("http://api.tushare.pro").mock(
+        side_effect=lambda _: _respond(response)
+    )
+    source = TushareSource(settings=DataSourceSettings(tushare_token="token-example"))
+    with _pipeline(tmp_path, "stock_daily") as runtime:
+        coordinator, _ = _coordinator(
+            runtime,
+            _MarketSource(),
+            market_fetcher=Mock(
+                fetch_stock_daily=source.fetch_stock_daily,
+            ),
+        )
+        day = "2026-07-16"
+        result = coordinator.ingest_date("stock_daily", day)
+        assert result.status == "failed"
+        assert result.error == error_code
+        assert route.call_count == calls
+        logs = cast(IngestionLogStore, runtime.ports.ingestion_log_store)
+        log = logs.get_log("stock_daily", "tushare", day)
+        assert log is not None
+        assert log.error_message is not None
+        assert "daily" in log.error_message
+        assert "20260716" in log.error_message
+        assert "token-example" not in log.error_message
+        manager = RetryManager(coordinator=coordinator, ingestion_log_store=logs)
+        assert manager.get_failed_dates("stock_daily") == ([day] if retryable else [])
+
+
+def _respond(response: httpx.Response | Exception) -> httpx.Response:
+    if isinstance(response, Exception):
+        raise response
+    return response
 
 
 @pytest.mark.integration

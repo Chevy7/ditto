@@ -160,7 +160,7 @@ class TestMapHttpError:
             map_http_error(error, "adj_factor")
 
         assert exc_info.value.details.get("source") == "tushare"
-        assert exc_info.value.details.get("original_error") is not None
+        assert exc_info.value.details["transport_error"] == "HTTPStatusError"
 
     @pytest.mark.parametrize(
         "error_type", [httpx.NetworkError, httpx.RemoteProtocolError]
@@ -175,7 +175,7 @@ class TestMapHttpError:
             map_http_error(error, "fund_adj")
 
         assert exc_info.value.details.get("source") == "tushare"
-        assert exc_info.value.details.get("original_error") is not None
+        assert exc_info.value.details["transport_error"] == error_type.__name__
 
     def test_timeout_raises_fetch_error(self):
         """超时映射到抓取错误."""
@@ -187,7 +187,7 @@ class TestMapHttpError:
             map_http_error(error, "trade_cal")
 
         assert exc_info.value.details.get("source") == "tushare"
-        assert exc_info.value.details.get("original_error") is not None
+        assert exc_info.value.details["transport_error"] == "TimeoutException"
 
     def test_unknown_error_raises_fetch_error(self):
         """未知错误映射到抓取错误."""
@@ -199,7 +199,7 @@ class TestMapHttpError:
             map_http_error(error, "daily")
 
         assert exc_info.value.details.get("source") == "tushare"
-        assert exc_info.value.details.get("original_error") is not None
+        assert exc_info.value.details["transport_error"] == "Exception"
 
 
 class TestResponseToDataFrame:

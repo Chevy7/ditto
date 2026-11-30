@@ -666,21 +666,21 @@ class CanonicalDataService:
             for scope, version in versions.items()
             if predecessors.get(scope) != version
         }
-        if (
-            not changed
-            and {scope: entry.version_id for scope, entry in prior.items()} == versions
+        if not changed and all(
+            scope in prior and prior[scope].version_id == version
+            for scope, version in versions.items()
         ):
-            return prior
+            return {scope: prior[scope] for scope in versions}
 
         registered_at = datetime.now(UTC)
-        registrations: dict[str, PublicationRegistration] = {}
+        registrations = prior.copy()
         for scope, version in versions.items():
             previous = prior.get(scope)
             when = (
-                registered_at
-                if scope in changed
-                else previous.registered_at
+                previous.registered_at
                 if previous and previous.version_id == version
+                else registered_at
+                if scope in changed
                 else None
             )
             registrations[scope] = PublicationRegistration(version, when)
@@ -701,7 +701,7 @@ class CanonicalDataService:
                 for scope, registration in registrations.items()
             ),
         )
-        return registrations
+        return {scope: registrations[scope] for scope in versions}
 
     @staticmethod
     def _has_release_registrations(connection: sqlite3.Connection) -> bool:

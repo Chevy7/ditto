@@ -13,15 +13,24 @@ import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+from ditto_application.processes.ingestion.published_refresh import (
+    MARGIN_FIRST_FETCH,
+    SHANGHAI,
+)
 from ditto_platform.foundation import logger
 from ditto_platform.services.notification.config import NotificationSettings
 from prefect import Flow, deploy
+from prefect.client.orchestration import get_client
+from prefect.client.schemas.schedules import CronSchedule
+from prefect.exceptions import ObjectNotFound
 from prefect.schedules import Cron, Schedule
 from prefect.types.entrypoint import EntrypointType
 
+from ditto_apps.config.runtime import margin_first_fetch_effective_on
 from ditto_apps.jobs.flows import (
     backfill_flow,
     daily_ingestion_flow,
@@ -68,6 +77,14 @@ SCHEDULE_DAILY_REPAIR: Schedule = Cron("0 2 * * *", timezone="Asia/Shanghai")
 
 # 部署范围：all=全部（含 EOD/backtest）；ingestion=数据-only（#613，不含 EOD/backtest）
 _DEPLOY_SCOPES = frozenset({"all", "ingestion"})
+_LEGACY_MARGIN_MORNING = (
+    ("0835", "35 8 * * 1-5", False),
+    ("0850", "50 8 * * 1-5", False),
+    ("0905", "5 9 * * 1-5", False),
+    ("0915", "15 9 * * 1-5", True),
+)
+_MARGIN_FIRST_LABEL = MARGIN_FIRST_FETCH.strftime("%H%M")
+_MARGIN_FIRST_CRON = f"{MARGIN_FIRST_FETCH.minute} {MARGIN_FIRST_FETCH.hour} * * 1-5"
 
 
 @dataclass(frozen=True)
@@ -275,15 +292,15 @@ def _get_flow_configs(
             tags=["production", "repair", "manual"],
         ),
     ]
-    for label, cron, final in (
-        ("0835", "35 8 * * 1-5", False),
-        ("0850", "50 8 * * 1-5", False),
-        ("0905", "5 9 * * 1-5", False),
-        ("0915", "15 9 * * 1-5", True),
-        # 票 local-020：发布时刻漂移到 D+1 晚间后的当晚补取拍（与 EOD 同刻）；
-        # 晨窗 finalize 语义不变。
-        ("2155", "55 21 * * 1-5", False),
-    ):
+    morning = _LEGACY_MARGIN_MORNING
+    effective = margin_first_fetch_effective_on()
+    if effective is not None:
+        if effective > datetime.now(SHANGHAI).date():
+            raise ValueError(
+                "Install the margin schedule on or after its effective day"
+            )
+        morning = ((_MARGIN_FIRST_LABEL, _MARGIN_FIRST_CRON, False),)
+    for label, cron, final in (*morning, ("2155", "55 21 * * 1-5", False)):
         configs.append(
             FlowDeploymentConfig(
                 flow=margin_published_refresh_flow,
@@ -387,10 +404,14 @@ def deploy_all_flows(
     # entrypoint_type=MODULE_PATH: worker 以本机 venv 按模块导入 flow，
     # 无需 Docker 镜像或远端存储（process work pool 的本地部署形态）
     configs = _get_flow_configs(scope, include_backtest=include_backtest)
-    version = None
+    version = os.getenv("DITTO_GIT_SHA")
+    if version is not None and re.fullmatch(r"[0-9a-f]{40}", version) is None:
+        raise ValueError("Deployments require a full DITTO_GIT_SHA when supplied")
+    margin_cutover = margin_first_fetch_effective_on() is not None
+    if margin_cutover and version is None:
+        raise ValueError("The 09:50 cutover requires the full DITTO_GIT_SHA")
     if close_preflight_api_origin is not None:
-        version = os.getenv("DITTO_GIT_SHA")
-        if version is None or re.fullmatch(r"[0-9a-f]{40}", version) is None:
+        if version is None:
             raise ValueError("Close alerts require the full deployment DITTO_GIT_SHA")
         configs.extend(_close_alert_config(close_preflight_api_origin, configs))
     deployments: list[Any] = []
@@ -414,10 +435,40 @@ def deploy_all_flows(
         image=image,
         push=push,
     )
+    if margin_cutover:
+        _pause_old_margin_schedules(version)
     if close_preflight_api_origin is not None:
         install_close_failure_automation()
 
     logger.info("Prefect Flows 部署完成", event="deploy_complete")
+
+
+def _pause_old_margin_schedules(version: str | None) -> None:
+    """Retire old schedules only after the replacement has been read back."""
+    prefix = "margin-published-refresh/margin-published"
+    with get_client(sync_client=True) as client:
+        replacement = client.read_deployment_by_name(f"{prefix}-{_MARGIN_FIRST_LABEL}")
+        if (
+            replacement.paused
+            or replacement.version != version
+            or not any(
+                item.active
+                and isinstance(item.schedule, CronSchedule)
+                and item.schedule.cron == _MARGIN_FIRST_CRON
+                and item.schedule.timezone == SHANGHAI.key
+                for item in replacement.schedules
+            )
+        ):
+            raise ValueError("09:50 margin schedule did not become active")
+        for label, _, _ in _LEGACY_MARGIN_MORNING:
+            try:
+                legacy = client.read_deployment_by_name(f"{prefix}-{label}")
+            except ObjectNotFound:
+                continue
+            if not legacy.paused:
+                client.pause_deployment(legacy.id)
+            if not client.read_deployment(legacy.id).paused:
+                raise ValueError(f"Legacy margin deployment {label} remains active")
 
 
 def _close_alert_config(

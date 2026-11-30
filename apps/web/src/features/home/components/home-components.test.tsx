@@ -200,7 +200,7 @@ it.each([false, true])("shows independent close scopes when ETF unavailable is %
 	);
 	const user = userEvent.setup();
 	render(<CloseDataHealth />, { wrapper: createWrapper() });
-	await expect(screen.findByText(unavailable ? /规范发布 受阻/ : /规范发布 已发布/)).resolves.toBeInTheDocument();
+	await expect(screen.findByText(unavailable ? /规范发布 一侧就绪/ : /规范发布 已发布/)).resolves.toBeInTheDocument();
 	await user.click(screen.getByText("查看详情"));
 	expect(screen.getByRole("button", { name: /20261120-101820.000.*aaaaaaaa/ })).toBeInTheDocument();
 	expect(screen.getByRole("button", { name: /20261120-101820.000.*eeeeeeee/ })).toBeInTheDocument();

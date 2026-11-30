@@ -79,6 +79,7 @@ INGESTION_ERROR_CODE_KINDS: Mapping[str, IngestionFailureKind] = MappingProxyTyp
         # 瞬态：下一预算窗口/网络恢复/供应商发布后重试可恢复
         "RATE_LIMIT": IngestionFailureKind.TRANSIENT,
         "NETWORK_ERROR": IngestionFailureKind.TRANSIENT,
+        "SOURCE_TIMEOUT": IngestionFailureKind.TRANSIENT,
         "FETCH_ERROR": IngestionFailureKind.TRANSIENT,
         "EMPTY_DATA_UNEXPECTED": IngestionFailureKind.TRANSIENT,
         "ETF_COVERAGE_PENDING": IngestionFailureKind.TRANSIENT,
@@ -90,6 +91,8 @@ INGESTION_ERROR_CODE_KINDS: Mapping[str, IngestionFailureKind] = MappingProxyTyp
         "DQ_BLOCKED": IngestionFailureKind.PERMANENT,
         # 认证/权限类：凭证或接口权限问题，人工处理后才会变化
         "SOURCE_AUTH_ERROR": IngestionFailureKind.PERMANENT,
+        "SOURCE_PARAMETER_ERROR": IngestionFailureKind.PERMANENT,
+        "SOURCE_CONTRACT_ERROR": IngestionFailureKind.PERMANENT,
         "SOURCE_PERMISSION_DENIED": IngestionFailureKind.PERMANENT,
         "PARTITION_INTENT_FAILED": IngestionFailureKind.PERMANENT,
         "PARTITION_LIFECYCLE_FAILED": IngestionFailureKind.PERMANENT,

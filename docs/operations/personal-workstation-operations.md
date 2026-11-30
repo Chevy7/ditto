@@ -153,3 +153,27 @@ uv run --no-sync python -m ditto_apps.scripts.q5_live_portfolio_diagnostic \
 ## OPS-10 发布候选签发（已随 #446 删除）
 
 发布候选聚合器 `ditto_apps.scripts.personal_workstation_release_candidate` 已按成本审计 C7 删除：本地 review 流程取代机器签发。历史签发证据保留在 `docs/evidence/personal-workstation/ops/release-candidate-20260902.json` 及其 manifest，仅作历史记录，不再续签。
+
+
+## 收盘独立值守与两融排程切换
+
+经当次工作站切换授权后，在固定检出的终端或外部进程管理器中使用
+`python -m ditto_apps.scripts.close_watchdog --checkout <固定检出> --api-port <API 端口> --prefect-port <Prefect 端口>`。
+沿用候选的 `ENVIRONMENT`、`DITTO_CONFIG_ROOT`、`DITTO_STATE_ROOT`、`DITTO_CACHE_ROOT`、
+`DITTO_GIT_SHA` 和工作池 `ditto-data-pool`。启动前核对 Prefect Home 归属，
+直接接续既有目录时显式传入 `PREFECT_HOME`。服务由启动脚本引导。
+若管理者有独立的 worker 环境配置，先将配置加载到值守进程，再由它传给子进程。
+
+21:45 至次日 02:30 的观察按原计划日留存。21:55 后一分至 30 分钟内，原队列可用时继续消费原运行。
+遇到确认漏排、失败或本机执行进程已退出时，补排一次并带原业务日；其余交由 02:00 近窗修补，
+先处理最近业务日。30 分钟预算限制发起新的修补，已发起的原子写入完成后退出该步。
+发现监听仍占用但健康检查未通过时，回执保留具体服务及版本缺口，由值守人核对进程归属。
+工作台在收盘详情展示计划、领取及运行事实。健康检查和补排回执保存在
+`<state-root>/operations/close-session/schedule`。
+
+两融调整在正式生效日设置 `DITTO_MARGIN_FIRST_FETCH_EFFECTIVE_ON=YYYY-MM-DD`，
+API、worker 和部署进程使用相同值。用固定候选的 `DITTO_GIT_SHA` 执行现有 Prefect deploy 入口，
+确认 09:50 的版本和 schedule 后暂停四个旧晨窗。用交易日历核对下一实际开市日的 09:50 和 21:55 队列。
+首抓及晚拍按业务日和时段留首次回执，旧 09:15 留证沿原可知截止读回。
+
+`--notify` 由 T3/T4、获准收件人和受控到件验证决定。外部值守复用原业务日去重凭据。

@@ -10,6 +10,8 @@ from pathlib import Path
 from threading import Timer
 from types import FrameType
 
+from ditto_platform.foundation import FileLockManager, LockAcquisitionError
+
 _MIN_LOG_BYTES = 8192
 
 
@@ -113,11 +115,20 @@ def main() -> int:
     """运行原 worker 命令，默认保留 5×20MiB 历史及一个活动文件。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--log", type=Path, required=True)
+    parser.add_argument("--single-instance", action="store_true")
     parser.add_argument("--max-bytes", type=int, default=20 * 1024 * 1024)
     parser.add_argument("--backups", type=int, default=5)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if args.single_instance:
+        try:
+            with FileLockManager(args.log.parent).acquire(args.log.name, timeout=0):
+                return run(
+                    command, args.log, max_bytes=args.max_bytes, backups=args.backups
+                )
+        except LockAcquisitionError:
+            return 1
     return run(command, args.log, max_bytes=args.max_bytes, backups=args.backups)
 
 

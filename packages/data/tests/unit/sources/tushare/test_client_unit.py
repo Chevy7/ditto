@@ -8,7 +8,6 @@ import httpx
 import orjson
 import pytest
 import pytest_mock
-import tenacity
 from ditto_data.config import DataSourceSettings
 from ditto_data.sources.base import (
     PaginationCorruptionError,
@@ -94,11 +93,11 @@ def test_disconnected_page_exhaustion_rejects_partial_result(respx_mock, fake_ti
         )
 
     respx_mock.post("http://api.tushare.pro").mock(side_effect=respond)
-    with pytest.raises(tenacity.RetryError) as failure:
+    with pytest.raises(SourceFetchError) as failure:
         TushareClient(settings=_settings()).query(
             "fina_indicator", "ts_code", ts_code="600519.SH"
         )
-    assert isinstance(failure.value.last_attempt.exception(), SourceFetchError)
+    assert failure.value.details["failure_code"] == "NETWORK_ERROR"
     assert offsets == [0, 100, 100, 100]
 
 
@@ -608,7 +607,7 @@ class TestTushareClientQuery:
         respx_mock.post("http://api.tushare.pro").mock(side_effect=side_effect)
 
         client = TushareClient(token="test_token", settings=_settings())
-        with pytest.raises(tenacity.RetryError):
+        with pytest.raises(SourceFetchError, match="HTTP 500"):
             client.query("trade_cal", "cal_date")
 
     def test_truncation_below_page_floor_fails_closed(

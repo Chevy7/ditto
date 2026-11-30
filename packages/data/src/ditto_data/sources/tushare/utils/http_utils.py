@@ -1,6 +1,8 @@
 """Tushare HTTP 工具函数."""
 
-from typing import Any, NoReturn, cast
+from collections.abc import Mapping
+from http import HTTPStatus
+from typing import NoReturn, cast
 
 import httpx
 import polars as pl
@@ -21,158 +23,133 @@ _RATE_LIMIT_MSG_MARKERS = (
 )
 
 
-def validate_tushare_response(response_json: dict[str, object]) -> dict[str, object]:
-    """
-    验证 Tushare HTTP API 响应格式。
+TUSHARE_GATEWAY_REJECTED = 50101
 
-    Args:
-        response_json: 原始 JSON 响应
+_INVALID_PARAMETERS = ("必填参数", "参数校验失败", "参数错误", "请指定正确的接口名")
 
-    Returns:
-        验证后的 data 字段
 
-    Raises:
-        SourceAuthenticationError: code == 2002
-        SourceFetchError: code != 0 或缺少 data 字段
+def invalid_response(message: str) -> SourceFetchError:
+    """Report a permanent gateway contract mismatch."""
+    return SourceFetchError(
+        message=message,
+        source="tushare",
+        details={"failure_code": "SOURCE_CONTRACT_ERROR", "retryable": False},
+    )
 
-    """
-    code = response_json.get("code")
-    msg = response_json.get("msg")
 
-    # 检查认证错误
-    # 2002: 权限不足/无权限
-    # 40101: 用户Token格式错误或无效
-    if code in (2002, 40101):
-        raise SourceAuthenticationError(
-            message=f"Tushare 认证失败或没有权限 (code={code})",
-            source="tushare",
-        )
-
-    # 检查其他业务错误
+def validate_tushare_response(
+    response_json: object, *, token: str = ""
+) -> dict[str, object]:
+    """Classify the gateway response before retaining or interpreting rows."""
+    if not isinstance(response_json, dict):
+        raise invalid_response("响应 JSON 不是对象")
+    envelope = cast(Mapping[str, object], response_json)
+    code = envelope.get("code")
+    if not isinstance(code, int) or isinstance(code, bool):
+        raise invalid_response("响应缺少有效业务码")
     if code != 0:
-        msg_str = msg if isinstance(msg, str) else None
-        # 频次超限不得转为空成功或普通失败重试，显式归类为限流错误
-        if msg_str and any(
-            marker in msg_str.casefold() for marker in _RATE_LIMIT_MSG_MARKERS
-        ):
-            raise SourceRateLimitError(
-                message=msg_str,
-                source="tushare",
-            )
-        error_msg = msg_str or f"Tushare API 返回错误码: {code}"
-        raise SourceFetchError(
-            message=error_msg,
-            source="tushare",
-            # 结构化错误码随行（correctness review #7 / standards #2）：
-            # 调用方按码判别（如 rights 端点 50101 传输边界降级），不匹配消息文本。
-            details={
-                "code": code,
-                "retryable": not error_msg.startswith(
-                    ("必填参数", "参数校验失败", "请指定正确的接口名")
-                ),
-            },
-        )
+        _raise_business_error(code, envelope.get("msg"), token)
 
-    # 检查 data 字段
-    if "data" not in response_json:
-        raise SourceFetchError(
-            message="响应缺少 data 字段",
-            source="tushare",
-        )
+    data = envelope.get("data")
+    if data is None:
+        raise invalid_response("响应缺少 data 字段")
+    if not isinstance(data, dict):
+        raise invalid_response("响应 data 字段类型错误")
+    payload = cast(dict[str, object], data)
+    fields, rows = payload.get("fields"), payload.get("items")
+    if not _valid_rows(fields, rows):
+        raise invalid_response("响应行与字段声明不匹配")
+    return payload
 
-    data_value = response_json.get("data")
-    if data_value is None:
-        raise SourceFetchError(
-            message="响应缺少 data 字段",
-            source="tushare",
-        )
 
-    # 检查 data 字段类型
-    if not isinstance(data_value, dict):
-        raise SourceFetchError(
-            message="响应 data 字段类型错误",
-            source="tushare",
+def _valid_rows(fields: object, rows: object) -> bool:
+    if not isinstance(fields, list) or not isinstance(rows, list):
+        return False
+    columns = cast(list[object], fields)
+    return (
+        all(isinstance(field, str) and field for field in columns)
+        and len(set(columns)) == len(columns)
+        and all(
+            isinstance(row, list) and len(cast(list[object], row)) == len(columns)
+            for row in cast(list[object], rows)
         )
+    )
 
-    data = cast(dict[str, Any], data_value)
-    return data
+
+def _raise_business_error(code: int, raw_message: object, token: str) -> NoReturn:
+    if code in (2002, 40101):
+        error = SourceAuthenticationError(
+            message=f"Tushare 认证失败或没有权限 (code={code})", source="tushare"
+        )
+        error.details["code"] = code
+        raise error
+    message = raw_message.strip() if isinstance(raw_message, str) else ""
+    if token:
+        message = message.replace(token, "<redacted>")
+    message = message.encode("utf-8", errors="replace").decode()[:300]
+    if any(marker in message.casefold() for marker in _RATE_LIMIT_MSG_MARKERS):
+        quota = SourceRateLimitError(message=message, source="tushare")
+        quota.details["code"] = code
+        raise quota
+    failure_code = (
+        "SOURCE_PARAMETER_ERROR"
+        if message.startswith(_INVALID_PARAMETERS)
+        else "SOURCE_PERMISSION_DENIED"
+        if code == TUSHARE_GATEWAY_REJECTED
+        else "FETCH_ERROR"
+    )
+    raise SourceFetchError(
+        message=message or f"Tushare API 返回错误码: {code}",
+        source="tushare",
+        details={
+            "code": code,
+            "failure_code": failure_code,
+            "retryable": failure_code == "FETCH_ERROR",
+        },
+    )
 
 
 def map_http_error(error: Exception, api_name: str) -> NoReturn:
-    """
-    映射 httpx 异常到 DataSource 错误体系。
-
-    Args:
-        error: httpx 异常
-        api_name: API 名称(用于日志)
-
-    Raises:
-        SourceAuthenticationError: HTTP 401/403
-        SourceRateLimitError: HTTP 429
-        SourceFetchError: 其他网络错误
-
-    """
-    # 处理 HTTP 状态码错误
+    """Preserve safe transport status and classification for the final attempt."""
+    details: dict[str, object] = {"transport_error": type(error).__name__}
     if isinstance(error, httpx.HTTPStatusError):
-        status_code = error.response.status_code
-
-        if status_code in (401, 403):
-            raise SourceAuthenticationError(
-                message=f"Tushare API 认证失败 (API: {api_name})",
-                source="tushare",
+        status = error.response.status_code
+        details["http_status"] = status
+        if status in (401, 403):
+            auth = SourceAuthenticationError(
+                message=f"Tushare API 认证失败 (API: {api_name})", source="tushare"
             )
-
-        # HTTP 状态码常量
-        _HTTP_RATE_LIMIT = 429
-        _HTTP_SERVER_ERROR = 500
-        _HTTP_REQUEST_TIMEOUT = 408
-
-        if status_code == _HTTP_RATE_LIMIT:
-            raise SourceRateLimitError(
-                message=f"Tushare API 限流 (API: {api_name})",
-                source="tushare",
+            auth.details.update(details)
+            raise auth from None
+        if status == HTTPStatus.TOO_MANY_REQUESTS:
+            quota = SourceRateLimitError(
+                message=f"Tushare API 限流 (API: {api_name})", source="tushare"
             )
-
-        # 5xx 服务器错误
-        if status_code >= _HTTP_SERVER_ERROR:
-            raise SourceFetchError(
-                message=f"Tushare API 服务器错误 (API: {api_name})",
-                source="tushare",
-                details={"original_error": str(error)},
-            )
-
-        # 其他 4xx 错误
-        raise SourceFetchError(
-            message=f"Tushare API 请求失败 (API: {api_name})",
-            source="tushare",
-            details={
-                "original_error": str(error),
-                "retryable": status_code == _HTTP_REQUEST_TIMEOUT,
-            },
+            quota.details.update(details)
+            raise quota from None
+        failure_code = (
+            "SOURCE_TIMEOUT"
+            if status in (408, 504)
+            else "FETCH_ERROR"
+            if status >= HTTPStatus.INTERNAL_SERVER_ERROR
+            else "SOURCE_PARAMETER_ERROR"
         )
-
-    # 处理网络错误
-    if isinstance(error, (httpx.NetworkError, httpx.RemoteProtocolError)):
-        raise SourceFetchError(
-            message=f"Tushare API 网络错误 (API: {api_name})",
-            source="tushare",
-            details={"original_error": str(error)},
-        )
-
-    # 处理超时错误
-    if isinstance(error, httpx.TimeoutException):
-        raise SourceFetchError(
-            message=f"Tushare API 请求超时 (API: {api_name})",
-            source="tushare",
-            details={"original_error": str(error)},
-        )
-
-    # 未知错误
+        message = f"HTTP {status}"
+    elif isinstance(error, httpx.TimeoutException):
+        failure_code, message = "SOURCE_TIMEOUT", "请求超时"
+    elif isinstance(error, httpx.NetworkError | httpx.RemoteProtocolError):
+        failure_code, message = "NETWORK_ERROR", "网络错误"
+    else:
+        failure_code, message = "FETCH_ERROR", "请求失败"
     raise SourceFetchError(
-        message=f"Tushare API 未知错误 (API: {api_name})",
+        message=f"Tushare API {message} (API: {api_name})",
         source="tushare",
-        details={"original_error": str(error)},
-    )
+        details={
+            **details,
+            "failure_code": failure_code,
+            "retryable": failure_code != "SOURCE_PARAMETER_ERROR",
+        },
+    ) from None
 
 
 def response_to_dataframe(response_data: dict[str, object]) -> pl.DataFrame:

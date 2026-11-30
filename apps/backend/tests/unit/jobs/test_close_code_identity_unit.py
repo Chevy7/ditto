@@ -16,6 +16,7 @@ from typing import cast
 
 import pytest
 from dishka import Container
+from ditto_application.processes.ingestion.eod_readiness import EodReadinessReport
 from ditto_apps.jobs import close_session
 from ditto_apps.jobs.close_session import CloseSessionEvidence, _run_locked_close
 from ditto_apps.models.close_session import ClosePublicationReceipt
@@ -128,9 +129,17 @@ def test_directory_without_git_is_skipped(
 
 
 class _RecordingStore:
-    def __init__(self) -> None:
+    def __init__(self, prior: ClosePublicationReceipt | None) -> None:
+        self.prior = prior
         self.recorded: list[tuple[object, ClosePublicationReceipt]] = []
         self.written: list[ClosePublicationReceipt] = []
+
+    def read(self, day: date) -> ClosePublicationReceipt | None:
+        return (
+            self.prior
+            if self.prior is not None and self.prior.trade_date == day
+            else None
+        )
 
     def record_publication(
         self, prior: ClosePublicationReceipt | None, receipt: ClosePublicationReceipt
@@ -149,8 +158,8 @@ def _stub_session(
 ) -> _RecordingStore:
     """A ready session whose only inputs are the prior receipt and a repair hook."""
 
-    def verify(**_: object) -> SimpleNamespace:
-        return SimpleNamespace(calendar_status="open", status="ready")
+    def verify(*, trade_date: date, **_: object) -> EodReadinessReport:
+        return EodReadinessReport(trade_date, "open", datetime.now(UTC), (), ())
 
     monkeypatch.setattr(
         close_session,
@@ -160,7 +169,7 @@ def _stub_session(
     monkeypatch.setattr(
         close_session,
         "_observe_committed_publication",
-        lambda container, store, day: (prior, None),
+        lambda container, store, day, **_: (prior, None),
     )
     if repair is not None:
         monkeypatch.setattr(
@@ -168,18 +177,22 @@ def _stub_session(
         )
         monkeypatch.setattr(close_session, "repair_missing_close_inputs", repair)
         monkeypatch.setattr(close_session, "_reconcile_after_repair", lambda *_: None)
-    return _RecordingStore()
+    return _RecordingStore(prior)
 
 
 def _close(
-    store: _RecordingStore, day: date, repair_attempts: int | None
+    store: _RecordingStore,
+    day: date,
+    repair_attempts: int | None,
+    *,
+    reconcile: bool = False,
 ) -> ClosePublicationReceipt:
     return _run_locked_close(
         cast(Container, object()),
         cast(CloseSessionEvidence, store),
         day,
         repair_attempts,
-        reconcile_publication=False,
+        reconcile_publication=reconcile,
     )
 
 
@@ -237,9 +250,7 @@ def test_an_identity_that_cannot_be_verified_blocks_with_a_receipt(
     monkeypatch.setenv(_IDENTITY, "a" * 40)
     monkeypatch.setattr(close_session.shutil, "which", lambda name: None)
 
-    receipt = close_session._advance_session(
-        "ready", _PAST_DAY, None, reconcile_publication=False
-    )
+    receipt = _close(_stub_session(monkeypatch, prior=None), _PAST_DAY, None)
 
     assert receipt.status == "blocked"
     assert receipt.trade_date == _PAST_DAY
@@ -278,12 +289,12 @@ def test_a_stale_identity_keeps_the_recovery_record(
         reason="PUBLICATION_SCOPE_INVALIDATED",
         data_version_id="a" * 64,
         etf_data_version_id="b" * 64,
-        scope_issues={"000300.SH": "membership changed"},
+        scope_issues={close_session.CLOSE_ETF_HISTORY: "membership changed"},
         invalidated_at=invalidated_at,
     )
 
-    receipt = close_session._advance_session(
-        "ready", _PAST_DAY, prior, reconcile_publication=True
+    receipt = _close(
+        _stub_session(monkeypatch, prior=prior), _PAST_DAY, None, reconcile=True
     )
 
     assert receipt.status == "blocked"
@@ -300,6 +311,7 @@ def _published() -> ClosePublicationReceipt:
         checked_at=datetime.now(UTC),
         status="published",
         data_version_id="a" * 64,
+        etf_data_version_id="b" * 64,
     )
 
 

@@ -32,7 +32,7 @@ const MAIL_LABELS = {
 	pending_confirmation: "待确认",
 };
 
-const DEADLINE_LABELS = {
+const DEADLINE_LABELS: Record<string, string> = {
 	closed: "休市",
 	ready_by_deadline: "按时就绪",
 	open_at_check: "核验时仍有缺口",
@@ -40,7 +40,19 @@ const DEADLINE_LABELS = {
 	unknown_at_deadline: "原截止状态未知",
 };
 
+const SCHEDULE_LABELS: Record<string, string> = {
+	not_due: "未到期",
+	scheduled: "已排队",
+	pending: "已领取",
+	running: "执行中",
+	completed: "运行结束",
+	requeued: "已补排",
+	repair_window: "等待近窗修补",
+	blocked: "接续受阻",
+};
+
 const MARGIN_LATEST_LABELS: Record<string, string> = {
+	pending_publication: "等待来源发布",
 	complete: "现已齐备",
 	late_complete: "已逾期补齐",
 	incomplete_market: "部分交易所待补",
@@ -181,6 +193,13 @@ export function CloseDataHealth() {
 	const etfVerifiedAt =
 		etfVersion === recordedETF && !etfIssue ? data?.scopeVerifiedAt["csi_etf_broad"] : lastETFRelease?.verified_at;
 	const margin = data?.margin;
+	const schedule = data?.schedule;
+	const marginFirstStatus = margin?.first_fetch_error
+		? closeReadinessReason(margin.first_fetch_error)
+		: (MARGIN_LATEST_LABELS[margin?.first_fetch_status ?? ""] ?? "未留首抓回执");
+	const verifiedScopes =
+		(publication?.data_version_id && !publication.scope_issues?.["csi_a_share"] ? 1 : 0) +
+		(publication?.etf_data_version_id && !etfIssue ? 1 : 0);
 	const adjustment = data?.adjustment;
 	const hasCurrentRelease = lastRelease && lastRelease.through === data?.day;
 	const supersededReceipt = hasCurrentRelease && lastRelease.data_version_id !== publication?.data_version_id;
@@ -220,7 +239,8 @@ export function CloseDataHealth() {
 								: `核心数据 ${data.readyCount}/${data.datasets.length} 就绪`}
 					</p>
 					<p>
-						规范发布 {publication ? PUBLICATION_LABELS[publication.status] : "等待双范围回执"}
+						规范发布{" "}
+						{verifiedScopes === 1 ? "一侧就绪" : publication ? PUBLICATION_LABELS[publication.status] : "等待发布回执"}
 						{" · "}
 						因子 {displayReceipt ? FACTOR_LABELS[displayReceipt.factor_status] : "待核验"}
 					</p>
@@ -369,12 +389,38 @@ export function CloseDataHealth() {
 							{adjustment && data.calendarStatus !== "closed" && (
 								<AdjustmentDetails receipt={adjustment} first={data.firstAdjustment} />
 							)}
+							{schedule && (
+								<div className="space-y-1">
+									<p>
+										夜链 {formatTime(schedule.scheduled_at)} · {SCHEDULE_LABELS[schedule.status] ?? schedule.status}
+									</p>
+									{schedule.missed_at && <p>中断起点 {formatTime(schedule.missed_at)}</p>}
+									{schedule.issues?.map((issue) => (
+										<p key={issue}>{closeReadinessReason(issue)}</p>
+									))}
+									{schedule.deployment_version && (
+										<p>
+											部署 <IdentityText value={schedule.deployment_version} />
+										</p>
+									)}
+									{schedule.execution_version && (
+										<p>
+											执行 <IdentityText value={schedule.execution_version} />
+										</p>
+									)}
+								</div>
+							)}
 							{margin?.trade_date && (
 								<p>
-									两融 {margin.trade_date} · 09:15{" "}
-									{margin.status === "complete" ? "达标" : margin.status === "pending_or_late" ? "未达标" : "待核验"}
+									两融 {margin.trade_date} ·{" "}
+									{margin.first_fetch_at
+										? `09:50 首抓 · ${margin.status === "not_due" ? "未到期" : marginFirstStatus}`
+										: `09:15 ${margin.status === "complete" ? "达标" : margin.status === "pending_or_late" ? "未达标" : "待核验"}`}
 									{" · "}
 									{MARGIN_LATEST_LABELS[margin.latest_status ?? ""] ?? "最新数据待齐"}
+									{margin.first_fetch_checked_at && (
+										<span className="block">首抓核验 {formatTime(margin.first_fetch_checked_at)}</span>
+									)}
 								</p>
 							)}
 							{margin &&
@@ -405,6 +451,11 @@ export function CloseDataHealth() {
 											ETF · {closeReadinessReason(deadline.publication.scope_issues["csi_etf_broad"])}
 										</span>
 									)}
+									{Object.entries(deadline.scope_status ?? {}).map(([scope, status]) => (
+										<span className="block" key={scope}>
+											{scope === "csi_a_share" ? "A 股" : "ETF"} · {DEADLINE_LABELS[status] ?? status}
+										</span>
+									))}
 									{deadline.status !== "closed" && (
 										<span className="block">截止时复权对账 {deadline.adjustment?.status ?? "无留存证据"}</span>
 									)}

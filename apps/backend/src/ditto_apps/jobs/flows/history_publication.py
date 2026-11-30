@@ -1,6 +1,7 @@
 """Adapters shared by the nightly deployment and the explicit data-only command."""
 
 from datetime import date
+from os import getenv
 
 from prefect import flow
 
@@ -38,7 +39,7 @@ def repair_close_session_flow(trade_date: str) -> dict[str, object]:
     ).model_dump(mode="json")
 
 
-@flow(name="nightly-close", persist_result=True)
+@flow(name="nightly-close", persist_result=True, version=getenv("DITTO_GIT_SHA"))
 def nightly_close_flow(trade_date: str = "") -> dict[str, object]:
     """Run each close stage after its predecessor reaches a terminal state."""
     trade_date = resolve_trade_date(trade_date)

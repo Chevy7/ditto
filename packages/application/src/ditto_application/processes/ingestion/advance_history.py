@@ -55,7 +55,7 @@ class AdvanceAShareHistory:
         if datetime.now(UTC) < close:
             raise AppProcessError(f"A-share session has not closed: {trade_date}")
 
-        if not self._is_trading_session(trade_date):
+        if not self.is_trading_session(trade_date):
             return None
         previous = self._canonical.bind(scope_key=FULL_A_SHARE_HISTORY)
         scope = PublishedHistoryScope.model_validate(previous.manifest.inputs.context)
@@ -110,7 +110,8 @@ class AdvanceAShareHistory:
             on_publish=on_publish,
         )
 
-    def _is_trading_session(self, trade_date: str) -> bool:
+    def is_trading_session(self, trade_date: str) -> bool:
+        """Read exact session evidence from the retained calendar."""
         calendar = self._metadata.calendar
         observed = calendar.list_calendar_range(
             start=trade_date, end=trade_date, only_open=False
@@ -121,7 +122,7 @@ class AdvanceAShareHistory:
 
 
 class PublishCloseHistory:
-    """Install A-share and ETF pointers together after exact strategy qualification."""
+    """Publish qualified daily scopes or an explicitly joint release."""
 
     def __init__(
         self,
@@ -188,6 +189,41 @@ class PublishCloseHistory:
                 )
         return tuple(gaps)
 
+    def run_scope(
+        self,
+        trade_date: str,
+        scope_key: str,
+        verify: Callable[[dict[str, str]], None],
+    ) -> dict[str, str]:
+        """Commit one exact daily scope without moving the other pointer."""
+        day = date.fromisoformat(trade_date)
+        if scope_key not in {FULL_A_SHARE_HISTORY, CLOSE_ETF_HISTORY}:
+            raise AppProcessError(f"unsupported close scope: {scope_key}")
+        if datetime.now(UTC) < datetime.combine(
+            day, time(15), ZoneInfo("Asia/Shanghai")
+        ):
+            raise AppProcessError(f"session has not closed: {trade_date}")
+        if not self._advance.is_trading_session(trade_date):
+            return {}
+
+        with self._canonical.publication_batch():
+            current = self._canonical.current_version_ids()
+            previous = {scope_key: current[scope_key]} if scope_key in current else {}
+            version = (
+                self._advance.run(
+                    trade_date, include_fundamentals=True, include_valuation=True
+                )
+                if scope_key == FULL_A_SHARE_HISTORY
+                else self._prepare_etf(trade_date)
+            )
+            if version is None:
+                return {}
+            versions = {scope_key: version}
+            self._qualify(day, versions)
+            verify(versions)
+            self._canonical.register_release(day, versions, previous)
+        return versions
+
     def run(
         self,
         trade_date: str,
@@ -238,16 +274,7 @@ class PublishCloseHistory:
             etf = self._prepare_etf(trade_date, stock, archive=archive)
             versions = {FULL_A_SHARE_HISTORY: stock, CLOSE_ETF_HISTORY: etf}
             qualifying = perf_counter()
-            for scope_key, version_id in versions.items():
-                bound = self._canonical.bind(version_id, scope_key=scope_key)
-                self._canonical.verify_objects(bound)
-                scope = PublishedHistoryScope.model_validate(
-                    bound.manifest.inputs.context
-                )
-                if scope.end != day:
-                    raise AppProcessError(
-                        f"{scope_key} has no exact release for {trade_date}"
-                    )
+            self._qualify(day, versions)
             verify({CLOSE_ETF_HISTORY: etf} if archive else versions)
             registering = perf_counter()
             registration = self._canonical.register_release(
@@ -271,8 +298,16 @@ class PublishCloseHistory:
             )
         return versions
 
+    def _qualify(self, day: date, versions: dict[str, str]) -> None:
+        for scope_key, version_id in versions.items():
+            bound = self._canonical.bind(version_id, scope_key=scope_key)
+            scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
+            if scope.end != day:
+                raise AppProcessError(f"{scope_key} has no exact release for {day}")
+            self._canonical.verify_objects(bound)
+
     def _prepare_etf(
-        self, trade_date: str, stock: str, *, archive: bool = False
+        self, trade_date: str, stock: str | None = None, *, archive: bool = False
     ) -> str:
         day = date.fromisoformat(trade_date)
         previous = self._canonical.current_for_preparation(CLOSE_ETF_HISTORY)
@@ -287,12 +322,18 @@ class PublishCloseHistory:
             if day <= scope.end and not archive:
                 return previous.version_id
             start, trading_from = scope.start, scope.execution_start
+            benchmark = scope.benchmark_ids.get("000300.SH")
         else:
-            scope = PublishedHistoryScope.model_validate(
-                self._canonical.bind(stock).manifest.inputs.context
-            )
             start, trading_from = day - _ETF_INITIAL_WARMUP, day
-        benchmark = scope.benchmark_ids.get("000300.SH")
+            benchmark = (
+                PublishedHistoryScope.model_validate(
+                    self._canonical.bind(stock).manifest.inputs.context
+                ).benchmark_ids.get("000300.SH")
+                if stock is not None
+                else self._metadata.resolve_instrument_id(
+                    "000300.SH", "tushare", trade_date
+                )
+            )
         if benchmark is None:
             raise AppProcessError("close ETF publication lacks the CSI 300 benchmark")
         return self._prepare.run(

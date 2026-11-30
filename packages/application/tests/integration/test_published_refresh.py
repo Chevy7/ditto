@@ -38,20 +38,85 @@ from time_machine import TimeMachineFixture
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
+@pytest.mark.pit
+def test_first_margin_fetch_uses_original_session_and_retains_partial_result(
+    tmp_path: Path, time_machine: TimeMachineFixture
+) -> None:
+    calendar = MagicMock()
+    calendar.calendar_status.return_value = "open"
+    calendar.previous_session_or_gap.return_value = (date(2026, 11, 27), True)
+    coordinator = MagicMock()
+    coordinator.ingest_date.return_value.status = "failed"
+    coordinator.ingest_date.return_value.error = "MARGIN_COVERAGE_PENDING"
+    snapshots = MagicMock()
+    snapshots.list_snapshots.return_value = []
+    process = PublishedRefreshProcess(
+        coordinator=coordinator,
+        calendar=calendar,
+        snapshots=snapshots,
+        lifecycle=MagicMock(),
+        audit=MagicMock(),
+        fred_series=(),
+        evidence=PublishedRefreshEvidenceStore(tmp_path),
+    )
+    time_machine.move_to("2026-11-30T09:15:00+08:00", tick=False)
+    assert (
+        process.margin(
+            scheduled_day="2026-11-30", first_fetch_on=date(2026, 11, 30), finalize=True
+        )["status"]
+        == "not_due"
+    )
+    coordinator.ingest_date.assert_not_called()
+    time_machine.move_to("2026-11-30T09:50:00+08:00", tick=False)
+    first = process.margin(
+        scheduled_day="2026-11-30", first_fetch_on=date(2026, 11, 30), finalize=False
+    )
+    assert first["status"] == "incomplete_market"
+    assert first["trade_date"] == "2026-11-27"
+    assert (
+        process.margin(
+            scheduled_day="2026-11-30",
+            first_fetch_on=date(2026, 11, 30),
+            finalize=False,
+        )
+        == first
+    )
+    coordinator.ingest_date.assert_called_once_with(
+        "margin_trading", "2026-11-27", force=True
+    )
+
+    time_machine.move_to("2026-11-30T21:55:00+08:00", tick=False)
+    assert (
+        process.margin(
+            scheduled_day="2026-11-30",
+            first_fetch_on=date(2026, 11, 30),
+            finalize=False,
+        )["attempted"]
+        is True
+    )
+    assert coordinator.ingest_date.call_count == 2
+
+
 @pytest.mark.parametrize(
     ("target", "session"), [("2026-11-06", "2026-11-09"), ("2024-09-30", "2024-10-08")]
 )
 @pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("cutover", [False, True])
+@pytest.mark.pit
 def test_completed_source_is_on_time_only_before_deadline(
     tmp_path: Path,
     target: str,
     session: str,
     late: bool,
+    cutover: bool,
     time_machine: TimeMachineFixture,
 ) -> None:
-    observed = datetime.fromisoformat(
-        session + ("T09:16:00" if late else "T08:40:00")
-    ).replace(tzinfo=SHANGHAI)
+    observed_time = (
+        ("T09:55:00" if late else "T09:44:00")
+        if cutover
+        else ("T09:16:00" if late else "T08:40:00")
+    )
+    observed = datetime.fromisoformat(session + observed_time).replace(tzinfo=SHANGHAI)
     client = SQLiteClient(SQLitePool(str(tmp_path / "metadata.sqlite")))
     snapshots = SQLiteProviderSnapshotStore(client, now=lambda: observed)
     lifecycle = SQLitePartitionLifecycleStore(client)
@@ -134,6 +199,31 @@ def test_completed_source_is_on_time_only_before_deadline(
         fred_series=(),
         evidence=PublishedRefreshEvidenceStore(tmp_path / "evidence"),
     )
+    if cutover:
+        time_machine.move_to(session + "T09:50:00+08:00", tick=False)
+        coordinator.ingest_date.return_value.status = "success"
+        first = process.margin(
+            scheduled_day=session,
+            finalize=False,
+            first_fetch_on=date.fromisoformat(session),
+        )
+        assert first["status"] == ("pending_publication" if late else "complete")
+        assert first["attempted"] is late
+        time_machine.move_to(session + "T21:55:00+08:00", tick=False)
+        evening = process.margin(
+            scheduled_day=session,
+            finalize=False,
+            first_fetch_on=date.fromisoformat(session),
+        )
+        assert evening["status"] == "complete"
+        assert evening["attempted"] is False
+        assert (
+            PublishedRefreshEvidenceStore(tmp_path / "evidence").read_margin(
+                date.fromisoformat(session), "first_fetch"
+            )
+            == first
+        )
+        return
     if late:
         with pytest.raises(AppProcessError, match="not ready by"):
             process.margin(scheduled_day=session, finalize=True)

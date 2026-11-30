@@ -479,6 +479,9 @@ def to_margin_profile_rows(df: pl.DataFrame) -> list[MarginProfileRow]:
     ]
 
 
+LEGACY_MARGIN_FRESHNESS = "交易所于下一交易日开市前(约09:15)公布前一交易日两融数据"
+
+
 class MarginBlock(BaseModel):
     """画像块:两融(latest_available;迟发数据按 09:15 承诺显示待补)."""
 
@@ -495,7 +498,7 @@ class MarginBlock(BaseModel):
         description="窗口内已有两融历史但缺失的交易日(迟发待补;无历史=非两融标的不适用)",
     )
     freshness_promise: str = Field(
-        default="交易所于下一交易日开市前(约09:15)公布前一交易日两融数据",
+        default=LEGACY_MARGIN_FRESHNESS,
         description="披露制度承诺(新鲜度承诺,非 PIT 能力)",
     )
     data_coverage: DataCoverageInfo | None = None

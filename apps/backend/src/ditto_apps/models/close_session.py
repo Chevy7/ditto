@@ -6,7 +6,9 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, Field
 
 type CloseMailEvent = Literal["overdue", "recovered"]
-type CloseAlertEvent = Literal["preflight_failed", "nightly_failed"]
+type CloseAlertEvent = Literal[
+    "preflight_failed", "nightly_failed", "preflight_recovered"
+]
 
 
 class _CloseNotificationReceipt[EventT](BaseModel):
@@ -91,12 +93,16 @@ class MarginSessionReceipt(BaseModel):
 
 
 class CloseMarginEvidence(BaseModel):
-    """09:15 and latest margin results for the prior session."""
+    """Historical 09:15 cutoff or 09:50 attempt, and latest margin evidence."""
 
     trade_date: date | None = None
     deadline: datetime | None = None
     status: str
     latest_status: str | None = None
+    first_fetch_at: datetime | None = None
+    first_fetch_checked_at: datetime | None = None
+    first_fetch_status: str | None = None
+    first_fetch_error: str | None = None
     morning: MarginSessionReceipt | None = None
     morning_observations: list[MarginSessionReceipt] = []
     latest: MarginSessionReceipt | None = None
@@ -192,7 +198,23 @@ class CloseDeadlineReceipt(BaseModel):
     ]
     publication: ClosePublicationReceipt
     missing: tuple[str, ...]
+    scope_status: dict[str, str] = Field(default_factory=dict)
     adjustment_reconciliation: CloseAdjustmentReceipt | None = None
+
+
+class CloseScheduleEvidence(BaseModel):
+    """Host-side observation of the original night run and its recovery."""
+
+    scheduled_at: datetime
+    checked_at: datetime
+    status: str
+    deployment_version: str | None = None
+    queued_version: str | None = None
+    execution_version: str | None = None
+    flow_run_id: str | None = None
+    original_flow_run_id: str | None = None
+    missed_at: datetime | None = None
+    issues: tuple[str, ...] = ()
 
 
 class CloseReadinessResponse(BaseModel):
@@ -213,5 +235,6 @@ class CloseReadinessResponse(BaseModel):
     margin: CloseMarginEvidence
     mail: list[CloseMailReceipt]
     deadlines: list[CloseDeadlineReceipt]
+    schedule: CloseScheduleEvidence | None = None
     adjustment_reconciliation: CloseAdjustmentReceipt | None = None
     first_adjustment_reconciliation: CloseAdjustmentReceipt | None = None

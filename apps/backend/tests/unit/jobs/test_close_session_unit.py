@@ -97,12 +97,19 @@ def close_verified_archive(monkeypatch):
 
     archive = Mock()
     archive.registrations.return_value = {}
-    archive.read.side_effect = ValueError("fixture has no pre-existing proof")
+
+    def read(version, scope):
+        if (version, scope) not in first:
+            raise ValueError("fixture has no pre-existing proof")
+        return first[version, scope]
+
+    archive.read.side_effect = read
     archive.record.side_effect = record
     archive.read_first.side_effect = lambda *args: first[args]
     monkeypatch.setattr(
         close_session.CloseReleaseVerifications, "from_container", lambda *_: archive
     )
+    return archive
 
 
 @pytest.mark.parametrize("repaired_inline", [True, False])
@@ -129,11 +136,12 @@ def test_open_cutoff_remains_after_original_day_is_published(
         close_session, "build_eod_readiness_verifier", lambda _: verifier
     )
 
-    def publish(_, *, on_publish):
-        on_publish(
-            dict.fromkeys((FULL_A_SHARE_HISTORY, CLOSE_ETF_HISTORY), datetime.now(UTC))
+    def publish(_, *, scope_key):
+        version = ("a" if scope_key == FULL_A_SHARE_HISTORY else "e") * 64
+        close_verified_archive.registrations.return_value[scope_key] = SimpleNamespace(
+            version_id=version, registered_at=datetime.now(UTC)
         )
-        return {FULL_A_SHARE_HISTORY: "a" * 64, CLOSE_ETF_HISTORY: "e" * 64}
+        return {scope_key: version}
 
     advance = Mock(side_effect=publish)
     monkeypatch.setattr(close_session, "publish_close_history", advance)
@@ -157,7 +165,6 @@ def test_open_cutoff_remains_after_original_day_is_published(
     assert run_close_session(day, scheduled_cutoff=deadline).status == "waiting"
     advance.assert_not_called()
     store = CloseSessionEvidence(tmp_path)
-    assert store.read(day) is None
     assert store.open_days(date(2026, 11, 23)) == (day,)
 
     repaired_at = datetime(2026, 11, 19, 18, tzinfo=UTC)
@@ -224,7 +231,10 @@ def test_open_cutoff_remains_after_original_day_is_published(
     assert published.published_at == published.etf_published_at == repaired_at
     assert published.factor_status == "not_configured"
     assert run_close_session(day, scheduled_cutoff=deadline) == published
-    advance.assert_called_once_with(day.isoformat(), on_publish=ANY)
+    assert advance.call_args_list == [
+        call(day.isoformat(), scope_key=FULL_A_SHARE_HISTORY),
+        call(day.isoformat(), scope_key=CLOSE_ETF_HISTORY),
+    ]
     finish.assert_called_once()
     assert store.open_days(date(2026, 11, 23)) == ()
     (cutoff,) = store.read_cutoffs(day)
@@ -255,9 +265,16 @@ def test_manual_close_reconciles_a_legacy_receipt_without_inventing_release_time
         "_finish_factors",
         lambda receipt: receipt.model_copy(update={"factor_status": "not_configured"}),
     )
-    publish = Mock(
-        return_value={FULL_A_SHARE_HISTORY: "a" * 64, CLOSE_ETF_HISTORY: "e" * 64}
-    )
+
+    def register_etf(_, *, scope_key):
+        assert scope_key == CLOSE_ETF_HISTORY
+        version = "e" * 64
+        close_verified_archive.registrations.return_value[scope_key] = SimpleNamespace(
+            version_id=version, registered_at=None
+        )
+        return {scope_key: version}
+
+    publish = Mock(side_effect=register_etf)
     monkeypatch.setattr(close_session, "publish_close_history", publish)
     store = CloseSessionEvidence(tmp_path)
     legacy = ClosePublicationReceipt(

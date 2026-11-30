@@ -3,12 +3,56 @@
 from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
 import pytest
 from ditto_apps.jobs.flows import close_alerts
 from prefect.client.schemas.objects import StateType, WorkerStatus
+
+
+def test_host_recovery_reuses_queued_run_and_backfills_a_missed_run(
+    monkeypatch,
+) -> None:
+    now = datetime.fromisoformat("2026-11-30T22:01:00+08:00")
+    day = now.date()
+    scheduled = now - timedelta(minutes=6)
+    version = "a" * 40
+    monkeypatch.setenv("DITTO_GIT_SHA", version)
+    client = Mock()
+    deployment = client.read_deployment_by_name.return_value
+    deployment.id = uuid4()
+    deployment.version = version
+    deployment.paused = False
+    original = Mock(
+        id=uuid4(),
+        auto_scheduled=True,
+        expected_start_time=scheduled,
+        parameters={},
+        deployment_version=version,
+        state_type=StateType.SCHEDULED,
+    )
+    client.read_flow_runs.return_value = [original]
+    observed = close_alerts.recover_nightly_run(client, day, now)
+    assert observed.status == "scheduled"
+    assert observed.flow_run_id == str(original.id)
+    client.create_flow_run_from_deployment.assert_not_called()
+
+    client.read_flow_runs.return_value = []
+    replay = client.create_flow_run_from_deployment.return_value
+    replay.id = uuid4()
+    queued = close_alerts.recover_nightly_run(client, day, now)
+    assert queued.status == "requeued"
+    assert queued.missed_at == scheduled
+    assert queued.flow_run_id == str(replay.id)
+    assert client.create_flow_run_from_deployment.call_args.kwargs["parameters"] == {
+        "trade_date": day.isoformat()
+    }
+    assert (
+        client.create_flow_run_from_deployment.call_args.kwargs["idempotency_key"]
+        == f"ditto-close-recovery:{day}"
+    )
 
 
 @pytest.mark.parametrize("defect", [None, "worker", "schedule", "terminal", "api"])
@@ -53,9 +97,9 @@ def test_preflight_checks_the_current_nightly_handoff(
     mocker.patch.object(close_alerts, "resolve_trade_date", return_value="2026-11-30")
     app = mocker.patch.object(close_alerts, "make_app_container")
     app.return_value.get.return_value.calendar_status.return_value = "open"
-    mocker.patch.object(close_alerts, "_api_ready", return_value=defect != "api")
+    mocker.patch.object(close_alerts, "api_ready", return_value=defect != "api")
     mail = mocker.patch.object(
-        close_alerts, "_send_notification", return_value="smtp_accepted"
+        close_alerts, "send_close_alert", return_value="smtp_accepted"
     )
 
     if defect is None:
@@ -113,7 +157,7 @@ def test_failure_alert_uses_explicit_business_day(mocker) -> None:
     )
     mocker.patch.object(close_alerts, "get_client", return_value=nullcontext(client))
     mail = mocker.patch.object(
-        close_alerts, "_send_notification", return_value="smtp_accepted"
+        close_alerts, "send_close_alert", return_value="smtp_accepted"
     )
 
     assert close_alerts.nightly_close_failure_flow(f"prefect.flow-run.{run_id}") == {
@@ -148,4 +192,4 @@ def test_api_preflight_checks_exact_production_cohort(
             },
         )
     )
-    assert close_alerts._api_ready("http://formal.local") is ready
+    assert close_alerts.api_ready("http://formal.local") is ready

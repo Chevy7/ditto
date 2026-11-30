@@ -12990,6 +12990,13 @@
             "title": "Scheduled At",
             "type": "string"
           },
+          "scope_status": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Scope Status",
+            "type": "object"
+          },
           "status": {
             "enum": [
               "closed",
@@ -13164,7 +13171,7 @@
         "type": "object"
       },
       "CloseMarginEvidence": {
-        "description": "09:15 and latest margin results for the prior session.",
+        "description": "Historical 09:15 cutoff or 09:50 attempt, and latest margin evidence.",
         "properties": {
           "deadline": {
             "anyOf": [
@@ -13177,6 +13184,52 @@
               }
             ],
             "title": "Deadline"
+          },
+          "first_fetch_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Fetch At"
+          },
+          "first_fetch_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Fetch Checked At"
+          },
+          "first_fetch_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Fetch Error"
+          },
+          "first_fetch_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Fetch Status"
           },
           "latest": {
             "anyOf": [
@@ -13559,6 +13612,16 @@
             "title": "Purpose",
             "type": "string"
           },
+          "schedule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloseScheduleEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "scope_verified_at": {
             "additionalProperties": {
               "format": "date-time",
@@ -13643,6 +13706,107 @@
           "through"
         ],
         "title": "CloseReleaseReference",
+        "type": "object"
+      },
+      "CloseScheduleEvidence": {
+        "description": "Host-side observation of the original night run and its recovery.",
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "deployment_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Version"
+          },
+          "execution_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Version"
+          },
+          "flow_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Run Id"
+          },
+          "issues": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "missed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missed At"
+          },
+          "original_flow_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Flow Run Id"
+          },
+          "queued_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queued Version"
+          },
+          "scheduled_at": {
+            "format": "date-time",
+            "title": "Scheduled At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scheduled_at",
+          "checked_at",
+          "status"
+        ],
+        "title": "CloseScheduleEvidence",
         "type": "object"
       },
       "CommodityBar": {
@@ -40931,7 +41095,7 @@
     },
     "/api/v1/capital/profile": {
       "post": {
-        "description": "个股资金画像（#658 批次3：四数据集同标的同窗口联看）.\n\n必需块 moneyflow/top_list/top_inst（latest_available＝库内现存行，无 PIT\n过滤）；可选块 margin_trading（latest_available）带实际末端与待补列表\n（迟发数据按 09:15 披露承诺，待补窗=尾部 5 个交易日，与夜修滑窗对齐）。\n每块携带 data_coverage 覆盖限制快照；无事件/空窗是合法状态，不冒充失败。\n\n标识符三选一（优先级 instrument_id > standard_ticker > ticker），\n按 end_date 解析。四数据集均 experimental，须显式\nallow_experimental_data=true。\n\nRaises:\n    NotFoundError: 404 如果标识符在 end_date 不可解析\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "description": "个股资金画像（#658 批次3：四数据集同标的同窗口联看）.\n\n必需块 moneyflow/top_list/top_inst（latest_available＝库内现存行，无 PIT\n过滤）；可选块 margin_trading（latest_available）带实际末端与待补列表\n（待补窗为尾部 5 个交易日，与夜修滑窗对齐）。\n每块携带 data_coverage 覆盖限制快照；无事件/空窗是合法状态，不冒充失败。\n\n标识符三选一（优先级 instrument_id > standard_ticker > ticker），\n按 end_date 解析。四数据集均 experimental，须显式\nallow_experimental_data=true。\n\nRaises:\n    NotFoundError: 404 如果标识符在 end_date 不可解析\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
         "operationId": "capital_post_profile",
         "parameters": [
           {

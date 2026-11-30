@@ -1,6 +1,7 @@
 """Persist close email handoff under the caller's session lock."""
 
 from datetime import UTC, date, datetime
+from os import getenv
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -27,6 +28,18 @@ def read_close_mail(
     """Read the stored outcome, including an interrupted SMTP handoff."""
     try:
         return CloseMailReceipt.model_validate_json(
+            _path(root, day, event).read_bytes()
+        )
+    except FileNotFoundError:
+        return None
+
+
+def read_close_alert_mail(
+    root: Path, day: date, event: CloseAlertEvent
+) -> CloseAlertMailReceipt | None:
+    """Return the retained alert handoff used for recovery notifications."""
+    try:
+        return CloseAlertMailReceipt.model_validate_json(
             _path(root, day, event).read_bytes()
         )
     except FileNotFoundError:
@@ -62,13 +75,14 @@ def notify_close_session(
         template="close_session",
         context={
             "trade_date": day.isoformat(),
-            "purpose": "A 股价格与执行",
+            "purpose": "A 股与 ETF 收盘数据",
+            "code_version": getenv("DITTO_GIT_SHA"),
             "event": event,
             "gaps": gaps,
             "details_path": f"/?data-health-date={day.isoformat()}",
         },
         level=NotificationLevel.INFO
-        if event == "recovered"
+        if event in {"recovered", "preflight_recovered"}
         else NotificationLevel.WARNING,
         timestamp=now.astimezone(ZoneInfo("Asia/Shanghai")),
     )

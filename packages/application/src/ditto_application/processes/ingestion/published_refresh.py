@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from time import sleep
 from zoneinfo import ZoneInfo
 
@@ -41,6 +41,8 @@ from ditto_application.queries.provider_snapshot import ProviderSnapshotQuery
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 MARGIN_MORNING_WINDOW = (time(8, 30), time(9, 15))
+MARGIN_FIRST_FETCH = time(9, 50)
+_MARGIN_FIRST_FETCH_WINDOW = timedelta(minutes=30)
 
 # 票 local-020：B1 晨窗（08:30–09:15）自 2026-11-06 起与供应商实际发布
 # 时刻失配（漂移到 D+1 晚间甚至更晚，11-14 03:05 对 11-13 仍 SUCCESS 0 行
@@ -72,7 +74,9 @@ class PublishedRefreshProcess:
         self._evidence = evidence
         self._fred_series = fred_series
 
-    def margin(self, *, scheduled_day: str, finalize: bool) -> dict[str, object]:
+    def margin(
+        self, *, scheduled_day: str, finalize: bool, first_fetch_on: date | None = None
+    ) -> dict[str, object]:
         """只刷新上个交易日两融；晨窗后晚间拍再补一次，完整留存每次观察。"""
         now = datetime.now(SHANGHAI)
         if now.tzinfo is None:
@@ -95,6 +99,8 @@ class PublishedRefreshProcess:
                 "trade_date": target_day.isoformat(),
             }
         target = target_day.isoformat()
+        if first_fetch_on is not None and day >= first_fetch_on:
+            return self._margin_after_cutover(day, target, now, finalize=finalize)
         release = datetime.combine(day, MARGIN_MORNING_WINDOW[0], SHANGHAI)
         deadline = datetime.combine(day, MARGIN_MORNING_WINDOW[1], SHANGHAI)
         evening_open = datetime.combine(day, MARGIN_EVENING_WINDOW[0], SHANGHAI)
@@ -119,14 +125,7 @@ class PublishedRefreshProcess:
         needs_fetch = not status["latest_ready"] if in_evening else not status["ready"]
         if needs_fetch and not finalize and (in_morning or in_evening):
             attempted = True
-            try:
-                result = self._coordinator.ingest_date(
-                    "margin_trading", target, force=True
-                )
-                if result.status == "failed":
-                    error = result.error or result.message
-            except Exception as exc:
-                error = f"{type(exc).__name__}: {exc}"
+            error = self._fetch_margin(target)
             status = self._margin_evidence(
                 target, release, deadline, now=datetime.now(SHANGHAI)
             )
@@ -151,6 +150,87 @@ class PublishedRefreshProcess:
                 f"margin {target}: not ready by {deadline.isoformat()}"
             )
         return report
+
+    def _margin_after_cutover(
+        self, day: date, target: str, now: datetime, *, finalize: bool
+    ) -> dict[str, object]:
+        first_fetch_at = datetime.combine(day, MARGIN_FIRST_FETCH, SHANGHAI)
+        context = {"scheduled_day": day.isoformat(), "trade_date": target}
+        if finalize or now < first_fetch_at:
+            return {**context, "status": "not_due"}
+        for phase, start, end in (
+            (
+                "first_fetch",
+                first_fetch_at,
+                first_fetch_at + _MARGIN_FIRST_FETCH_WINDOW,
+            ),
+            (
+                "evening",
+                datetime.combine(day, MARGIN_EVENING_WINDOW[0], SHANGHAI),
+                datetime.combine(day, MARGIN_EVENING_WINDOW[1], SHANGHAI),
+            ),
+        ):
+            if not start <= now < end:
+                continue
+            with self._evidence.lock_margin(day, phase):
+                if first := self._evidence.read_margin(day, phase):
+                    if first["trade_date"] != target:
+                        raise AppProcessError(
+                            "margin refresh receipt has the wrong business date"
+                        )
+                    return first
+                actual = datetime.now(SHANGHAI)
+                if actual >= end:
+                    break
+                receipt = self._margin_refresh_receipt(
+                    day, target, first_fetch_at, actual, phase
+                )
+                return self._evidence.record_margin(day, phase, receipt)
+        return {**context, "status": "outside"}
+
+    def _margin_refresh_receipt(
+        self,
+        day: date,
+        target: str,
+        first_fetch_at: datetime,
+        now: datetime,
+        phase: str,
+    ) -> dict[str, object]:
+        status = self._margin_evidence(target, first_fetch_at, first_fetch_at, now=now)
+        attempted = not status["latest_ready"]
+        error = self._fetch_margin(target) if attempted else None
+        checked_at = datetime.now(SHANGHAI)
+        if attempted:
+            status = self._margin_evidence(
+                target, first_fetch_at, first_fetch_at, now=checked_at
+            )
+        outcome = (
+            "complete"
+            if status["latest_ready"]
+            else "incomplete_market"
+            if error == "MARGIN_COVERAGE_PENDING"
+            else status["latest_status"]
+        )
+        return {
+            "dataset": "margin_trading",
+            "source": "tushare",
+            "trade_date": target,
+            "scheduled_day": day.isoformat(),
+            "recorded_at": checked_at.isoformat(),
+            "first_fetch_at": first_fetch_at.isoformat(),
+            "phase": phase,
+            "attempted": attempted,
+            "error": error,
+            "status": outcome,
+            "latest": status["latest"],
+        }
+
+    def _fetch_margin(self, target: str) -> str | None:
+        try:
+            result = self._coordinator.ingest_date("margin_trading", target, force=True)
+        except Exception as exc:
+            return f"{type(exc).__name__}: {exc}"
+        return (result.error or result.message) if result.status == "failed" else None
 
     def _wait_for_margin_cutoff(
         self, scheduled_day: str, target: str, now: datetime, deadline: datetime

@@ -12,7 +12,10 @@ from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifi
 from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.fund_share_coverage import FundShareCoverage
-from ditto_application.processes.ingestion.advance_history import PublishCloseHistory
+from ditto_application.processes.ingestion.advance_history import (
+    CLOSE_ETF_HISTORY,
+    PublishCloseHistory,
+)
 from ditto_application.processes.ingestion.backfill_manager import (
     BackfillManager,
     audit_repair_holes,
@@ -32,6 +35,7 @@ from ditto_application.processes.ingestion.evidence_commit import (
     IngestionEvidenceCommitter,
 )
 from ditto_application.processes.ingestion.published_refresh import (
+    MARGIN_FIRST_FETCH,
     MARGIN_MORNING_WINDOW,
     SHANGHAI,
     MarginReadinessQuery,
@@ -85,6 +89,7 @@ from ditto_platform.foundation import logger
 from prefect.runtime import flow_run, task_run
 
 from ditto_apps.close_events import close_event_scope
+from ditto_apps.config.runtime import margin_first_fetch_effective_on
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.bundle import IngestionBundle
 from ditto_apps.registry.contexts.canonical_recovery import CloseReleaseVerifications
@@ -312,12 +317,19 @@ def publish_close_history(
     *,
     on_publish: Callable[[dict[str, datetime]], None] | None = None,
     historical_stock: str | None = None,
+    scope_key: str | None = None,
 ) -> dict[str, str]:
-    """Prepare both close scopes and qualify exact versions before their release."""
+    """Prepare and qualify the requested exact release before pointer changes."""
+    if scope_key is not None and historical_stock is not None:
+        raise ValueError("Archive repair requires joint registration")
     container = make_app_container()
     try:
         close = container.get(PublishCloseHistory)
-        gaps = close.missing_etf_dividend_tails(trade_date)
+        gaps = (
+            close.missing_etf_dividend_tails(trade_date)
+            if scope_key in (None, CLOSE_ETF_HISTORY)
+            else ()
+        )
         if gaps and historical_stock is not None:
             raise AppBuilderError("历史 ETF 分红原件尚未齐备")
         if gaps:
@@ -341,7 +353,12 @@ def publish_close_history(
                 date.fromisoformat(trade_date),
                 versions=versions,
             )
-            if not publications_ready(checks):
+            eligible = (
+                any(row["eligible"] is True for row in checks)
+                if scope_key is not None
+                else publications_ready(checks)
+            )
+            if not eligible:
                 logger.warning(
                     "Close strategy qualification blocked",
                     event="close_strategy_qualification_blocked",
@@ -355,17 +372,21 @@ def publish_close_history(
                 ]
                 raise AppBuilderError("策略发布预检阻断。 " + " | ".join(failures))
 
-        versions = close.run(
-            trade_date,
-            qualify,
-            historical_stock=historical_stock,
-            on_publish=on_publish,
+        versions = (
+            close.run_scope(trade_date, scope_key, qualify)
+            if scope_key is not None
+            else close.run(
+                trade_date,
+                qualify,
+                historical_stock=historical_stock,
+                on_publish=on_publish,
+            )
         )
         if not versions:
             return versions
         logger.info(
-            "Close publication pair committed",
-            event="close_publication_pair_committed",
+            "Close publication committed",
+            event="close_publication_committed",
             trade_date=trade_date,
             data_versions=versions,
         )
@@ -406,7 +427,9 @@ class CloseReceiptContext:
 
     def margin(self, day: date) -> dict[str, object]:
         """Read the day's margin evidence through the shared readers."""
-        return _close_margin(self.calendar, day, lambda: self.margin_query)
+        return _close_margin(
+            self.calendar, day, lambda: self.margin_query, self.root.parent
+        )
 
 
 async def close_receipt_context(container: AsyncContainer) -> CloseReceiptContext:
@@ -470,6 +493,7 @@ def read_close_margin(container: Container, trade_date: date) -> dict[str, objec
             container.get(PartitionLifecycleReader),
             container.get(ProviderSnapshotQuery).read_for_audit,
         ),
+        close_operations_root(container).parent,
     )
 
 
@@ -477,6 +501,7 @@ def _close_margin(
     calendar: CalendarSessionQuery,
     trade_date: date,
     query: Callable[[], MarginReadinessQuery],
+    operations_root: Path,
 ) -> dict[str, object]:
     status = calendar.calendar_status(trade_date.isoformat())
     if status != "open":
@@ -486,6 +511,34 @@ def _close_margin(
     scheduled, known = calendar.next_session_or_gap(trade_date)
     if not known:
         return {"status": "calendar_missing", "trade_date": trade_date}
+    now = datetime.now(SHANGHAI)
+    effective = margin_first_fetch_effective_on()
+    if effective is not None and scheduled >= effective:
+        first_fetch_at = datetime.combine(scheduled, MARGIN_FIRST_FETCH, SHANGHAI)
+        latest = query().read(
+            trade_date.isoformat(), first_fetch_at, first_fetch_at, cutoff=now
+        )
+        original = PublishedRefreshEvidenceStore(
+            operations_root / "published-refresh"
+        ).read_margin(scheduled, "first_fetch")
+        if (
+            original is not None
+            and original.get("trade_date") != trade_date.isoformat()
+        ):
+            raise ValueError("margin first-fetch receipt has the wrong business date")
+        latest_status = (
+            "complete" if latest["latest_ready"] else latest["latest_status"]
+        )
+        return {
+            "trade_date": trade_date,
+            "status": "not_due" if now < first_fetch_at else latest_status,
+            "latest_status": latest_status,
+            "latest": latest["latest"],
+            "first_fetch_at": first_fetch_at,
+            "first_fetch_checked_at": original.get("recorded_at") if original else None,
+            "first_fetch_status": original.get("status") if original else None,
+            "first_fetch_error": original.get("error") if original else None,
+        }
     deadline = datetime.combine(scheduled, MARGIN_MORNING_WINDOW[1], SHANGHAI)
     return {
         "trade_date": trade_date,
@@ -494,7 +547,7 @@ def _close_margin(
             trade_date.isoformat(),
             datetime.combine(scheduled, MARGIN_MORNING_WINDOW[0], SHANGHAI),
             deadline,
-            cutoff=datetime.now(SHANGHAI),
+            cutoff=now,
         ),
     }
 
@@ -504,6 +557,8 @@ def repair_missing_close_inputs(
     report: EodReadinessReport,
     max_attempts: int,
     last_release_day: date | None = None,
+    *,
+    stock_current: bool = False,
 ) -> tuple[str, ...]:
     """Retry missing core and publication inputs for an unpublished close."""
     logs = container.get(IngestionLogStore)
@@ -512,7 +567,9 @@ def repair_missing_close_inputs(
     )
     target = report.trade_date
     dividend_days: tuple[date, ...] = ()
-    if report.calendar_status == "open":
+    if stock_current:
+        datasets = tuple(dataset for dataset in datasets if dataset == "index_daily")
+    if report.calendar_status == "open" and not stock_current:
         start = (
             min(target, last_release_day + timedelta(days=1))
             if last_release_day is not None

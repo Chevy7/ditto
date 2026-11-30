@@ -17,7 +17,10 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 from ditto_application.config import TaskTier, get_datasets_by_tier
-from ditto_application.processes.ingestion.retry_manager import RepairIncomplete
+from ditto_application.processes.ingestion.retry_manager import (
+    RepairIncomplete,
+    UnresolvedScope,
+)
 from ditto_application.processes.ingestion.sparse_recovery_models import (
     SparsePITReattestationRequest,
 )
@@ -27,6 +30,7 @@ from prefect.runtime import flow_run
 from pydantic import BaseModel, ConfigDict, Field
 
 from ditto_apps.close_events import log_scheduled_outcome
+from ditto_apps.config.runtime import margin_first_fetch_effective_on
 from ditto_apps.jobs.close_session import (
     close_publication_enabled,
     resume_close_sessions,
@@ -371,75 +375,43 @@ def daily_repair_flow(
         source, *(required_dates or (None, previous_day))
     )
     budget_deadline = perf_counter() + enumeration.time_budget_minutes * 60
+    automatic = source == "tushare" and datasets is None and required_dates is None
+    close_publications = (
+        resume_close_sessions(
+            scheduled_day,
+            max_attempts=max_attempts,
+            required_start=date.fromisoformat(required_start),
+            budget_deadline=budget_deadline,
+        )
+        if automatic and close_publication_enabled()
+        else []
+    )
+    scope = _RepairScope(source, required_start, required_end, accepted_gaps)
+    plan = _plan_nightly_repair(
+        scheduled_day,
+        scope,
+        datasets,
+        max_attempts,
+        retry_limit,
+        budget_deadline,
+        automatic=automatic,
+    )
     orchestration_errors: set[str] = set()
-    with create_ingestion_bundle(source=source) as bundle:
-        if datasets is None:
-            # #623 补偿选择：重试目标=瞬态失败数据集（事件驱动、天然有界），
-            # 空洞扫描=消费者关键数据集白名单（低频源不按日盲目回补）。
-            # #625 晚发布数据集额外追加近窗 force 重取（补偿选择之外）。
-            retry_datasets, excluded_groups = (
-                bundle.retry_manager.compensation_selection(
-                    max_attempts=max_attempts,
-                )
-            )
-        else:
-            retry_datasets, excluded_groups = list(datasets), []
-        # 窗口外隔离与终态判定共用同一套必需范围口径。
-        ledger_scope = bundle.retry_manager.unresolved_by_scope(
-            datasets=datasets,
-            start=required_start,
-            end=required_end,
-            accepted_gaps=accepted_gaps,
-        )
-        probe_datasets = _observation_datasets(datasets)
-        unobserved = _unobserved_keys(
-            bundle, probe_datasets, source, required_start, required_end, accepted_gaps
-        )
-        probed = _observe_unattempted(bundle, unobserved[:retry_limit], budget_deadline)
-    holes_datasets = (
-        list(CONSUMER_CRITICAL_HOLE_DATASETS) if datasets is None else list(datasets)
-    )
-    refresh_datasets = (
-        list(LATE_PUBLISHING_REFRESH_DATASETS) if datasets is None else []
-    )
-    # 隔离与历史债只数今晚范围内的数据集：显式指定 datasets 时不把范围外的算进来。
-    # 隔离计数是隔离集合的深度——窗口外尝试耗尽的全部键，不只是今晚恰好是候选的。
-    tonight = set(holes_datasets + refresh_datasets)
-    isolated = {
-        dataset: dates
-        for dataset, dates in ledger_scope.exhausted_outside(max_attempts).items()
-        if dataset in tonight
-    }
-    isolated_count = sum(len(dates) for dates in isolated.values())
-    history_debt = sum(1 for log in ledger_scope.outside if log.dataset in tonight)
-    required_nights = ledger_scope.max_nights_since_first_attempt(
-        scheduled_day, night_end=NIGHTLY_REPAIR_END
-    )
-    if excluded_groups:
-        logger.warning(
-            "非瞬态失败不自动补偿, 待人工裁决",
-            event="repair_excluded_failure_groups",
-            groups=excluded_groups,
-        )
-
     retry_results: dict[str, dict[str, object]] = {}
     holes_results: dict[str, dict[str, object]] = {}
     refresh_results: dict[str, dict[str, object]] = {}
     deferred_datasets: list[str] = []
-
-    scope = {
-        "source": source,
-        "required_start": required_start,
-        "required_end": required_end,
-        "accepted_gaps": accepted_gaps,
-    }
-
     stage_run = _RepairStageRun(
         scheduled_day,
-        scope,
+        {
+            "source": source,
+            "required_start": required_start,
+            "required_end": required_end,
+            "accepted_gaps": accepted_gaps,
+        },
         budget_deadline,
         enumeration,
-        isolated,
+        plan.excluded_dates,
         deferred_datasets,
         orchestration_errors,
     )
@@ -448,18 +420,18 @@ def daily_repair_flow(
         (
             "retry",
             retry_results,
-            retry_datasets,
+            plan.retry_datasets,
             retry_failed_flow,
             {"max_attempts": max_attempts, "limit": retry_limit},
         ),
         (
             "late_refresh",
             refresh_results,
-            refresh_datasets,
+            plan.refresh_datasets,
             repair_holes_flow,
             {"refetch_window_days": LATE_PUBLISHING_REFRESH_WINDOW_DAYS},
         ),
-        ("holes", holes_results, holes_datasets, repair_holes_flow, {}),
+        ("holes", holes_results, plan.holes_datasets, repair_holes_flow, {}),
     ):
         _run_stage(stage, results, stage_datasets, operation, parameters, stage_run)
 
@@ -474,18 +446,6 @@ def daily_repair_flow(
         refresh_results, "pending_beyond_budget"
     )
 
-    close_publications = (
-        resume_close_sessions(
-            scheduled_day,
-            max_attempts=max_attempts,
-            required_start=date.fromisoformat(required_start),
-        )
-        if source == "tushare"
-        and datasets is None
-        and required_dates is None
-        and close_publication_enabled()
-        else []
-    )
     close_blocked_dates = [
         str(receipt["trade_date"])
         for receipt in close_publications
@@ -499,39 +459,45 @@ def daily_repair_flow(
             max_attempts=max_attempts,
         )
         unobserved_remaining = _unobserved_keys(
-            bundle, probe_datasets, source, required_start, required_end, accepted_gaps
+            bundle,
+            plan.probe_datasets,
+            source,
+            required_start,
+            required_end,
+            accepted_gaps,
         )
         message = (
             "修补完成: 重试 "
             + f"{total_retried} 个任务, 修补 {total_repaired} 个空洞, "
             + f"近窗刷新 {total_refreshed} 个会话"
-            + f", 隔离 {isolated_count} 个窗口外耗尽键, 历史债 {history_debt} 项"
+            + f", 隔离 {plan.isolated_count} 个窗口外耗尽键"
+            + f", 历史债 {plan.history_debt} 项"
             + _budget_suffix(pending_beyond_budget, deferred_datasets)
             + (
-                f"; 必需窗口内未解键自首个尝试起已历 {required_nights} 夜"
-                if required_nights
+                f"; 必需窗口内未解键自首个尝试起已历 {plan.required_nights} 夜"
+                if plan.required_nights
                 else ""
             )
             + _final_unresolved_suffix(final_unresolved)
         )
         summary: dict[str, object] = {
-            "retry_datasets": retry_datasets,
-            "holes_datasets": holes_datasets,
-            "refresh_datasets": refresh_datasets,
+            "retry_datasets": plan.retry_datasets,
+            "holes_datasets": plan.holes_datasets,
+            "refresh_datasets": plan.refresh_datasets,
             "total_retried": total_retried,
             "total_repaired": total_repaired,
             "total_refreshed": total_refreshed,
-            "excluded_failure_groups": excluded_groups,
+            "excluded_failure_groups": plan.excluded_groups,
             "final_unresolved": final_unresolved,
             "enumeration": enumeration.model_dump(),
-            "history_debt": history_debt,
-            "isolated_count": isolated_count,
+            "history_debt": plan.history_debt,
+            "isolated_count": plan.isolated_count,
             "isolated_skipped": isolated_skipped,
             "pending_beyond_budget": pending_beyond_budget,
             "close_blocked_dates": close_blocked_dates,
             "budget_deferred_datasets": deferred_datasets,
-            "max_nights_since_first_attempt": required_nights,
-            "probed_unobserved_keys": probed,
+            "max_nights_since_first_attempt": plan.required_nights,
+            "probed_unobserved_keys": plan.probed,
             "unobserved_required_keys": unobserved_remaining,
             "message": message,
         }
@@ -541,13 +507,13 @@ def daily_repair_flow(
             event="repair_nightly_summary",
             flow_run_id=flow_run.id,
             scheduled_date=scheduled_day,
-            history_debt=history_debt,
-            isolated_count=isolated_count,
+            history_debt=plan.history_debt,
+            isolated_count=plan.isolated_count,
             isolated_skipped=isolated_skipped,
             pending_beyond_budget=pending_beyond_budget,
-            max_nights_since_first_attempt=required_nights,
+            max_nights_since_first_attempt=plan.required_nights,
             close_blocked_dates=close_blocked_dates,
-            probed_unobserved_keys=probed,
+            probed_unobserved_keys=plan.probed,
             unobserved_required_keys=unobserved_remaining,
         )
         if unobserved_remaining:
@@ -571,6 +537,103 @@ def daily_repair_flow(
         "refresh_result": refresh_results,
         "summary": summary,
     }
+
+
+@dataclass(frozen=True, slots=True)
+class _RepairScope:
+    source: str
+    start: str
+    end: str
+    accepted_gaps: list[dict[str, str]] | None
+
+
+@dataclass(frozen=True, slots=True)
+class _NightlyRepairPlan:
+    retry_datasets: list[str]
+    refresh_datasets: list[str]
+    holes_datasets: list[str]
+    probe_datasets: tuple[str, ...]
+    probed: list[dict[str, object]]
+    excluded_groups: list[dict[str, object]]
+    excluded_dates: dict[str, set[str]]
+    isolated_count: int
+    required_nights: int
+    history_debt: int
+
+
+def _plan_nightly_repair(
+    scheduled_day: str,
+    scope: _RepairScope,
+    datasets: list[str] | None,
+    max_attempts: int,
+    retry_limit: int,
+    deadline: float,
+    *,
+    automatic: bool,
+) -> _NightlyRepairPlan:
+    effective = margin_first_fetch_effective_on() if automatic else None
+    day = date.fromisoformat(scheduled_day)
+    restrict_margin = effective is not None and day >= effective
+    margin_exclusion: str | None = None
+    with create_ingestion_bundle(source=scope.source) as bundle:
+        retries, excluded_groups = (
+            bundle.retry_manager.compensation_selection(max_attempts=max_attempts)
+            if datasets is None
+            else (list(datasets), [])
+        )
+        ledger: UnresolvedScope = bundle.retry_manager.unresolved_by_scope(
+            datasets=datasets,
+            start=scope.start,
+            end=scope.end,
+            accepted_gaps=scope.accepted_gaps,
+        )
+        probes = _observation_datasets(datasets)
+        if restrict_margin:
+            # The dedicated 09:50 deployment owns the first attempt. The
+            # near-window refresh only repairs older dates here.
+            previous, known = bundle.metadata_facade.previous_session_or_gap(day)
+            margin_exclusion = previous.isoformat() if known else None
+            retries = [name for name in retries if name != "margin_trading"]
+            probes = tuple(name for name in probes if name != "margin_trading")
+        unobserved = _unobserved_keys(
+            bundle, probes, scope.source, scope.start, scope.end, scope.accepted_gaps
+        )
+        probed = _observe_unattempted(bundle, unobserved[:retry_limit], deadline)
+
+    holes = list(CONSUMER_CRITICAL_HOLE_DATASETS if datasets is None else datasets)
+    refresh = list(LATE_PUBLISHING_REFRESH_DATASETS) if datasets is None else []
+    tonight = set(holes + refresh)
+    isolated = {
+        name: dates
+        for name, dates in ledger.exhausted_outside(max_attempts).items()
+        if name in tonight
+    }
+    isolated_count = sum(len(dates) for dates in isolated.values())
+    if restrict_margin:
+        if margin_exclusion is None:
+            refresh.remove("margin_trading")
+        else:
+            isolated.setdefault("margin_trading", set()).add(margin_exclusion)
+    if excluded_groups:
+        logger.warning(
+            "非瞬态失败不自动补偿, 待人工裁决",
+            event="repair_excluded_failure_groups",
+            groups=excluded_groups,
+        )
+    return _NightlyRepairPlan(
+        retries,
+        refresh,
+        holes,
+        probes,
+        probed,
+        excluded_groups,
+        isolated,
+        isolated_count,
+        ledger.max_nights_since_first_attempt(
+            scheduled_day, night_end=NIGHTLY_REPAIR_END
+        ),
+        sum(1 for log in ledger.outside if log.dataset in tonight),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -799,13 +862,18 @@ def _final_unresolved_suffix(final_unresolved: dict[str, object]) -> str:
     )
 
 
-@flow(name="margin-published-refresh", description="两融发布后有限补取与09:15截止留证")
+@flow(
+    name="margin-published-refresh",
+    description="按交易日历刷新上一交易日两融并保留首次观察",
+)
 def margin_published_refresh_flow(finalize: bool = False) -> dict[str, object]:
     """定时任务以计划日归属证据，迟执行不能把其他日期冒充准时。"""
     scheduled = flow_run.scheduled_start_time.astimezone(ZoneInfo("Asia/Shanghai"))
     with create_ingestion_bundle(source="tushare") as bundle:
         return bundle.published_refresh.margin(
-            scheduled_day=scheduled.date().isoformat(), finalize=finalize
+            scheduled_day=scheduled.date().isoformat(),
+            finalize=finalize,
+            first_fetch_on=margin_first_fetch_effective_on(),
         )
 
 

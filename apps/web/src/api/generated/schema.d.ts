@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 120117afb06db3e240e60da37aa72c50ca9bf1be0149567936757eae39671d63
+ * Schema SHA-256: 67ace357455b03ccf9aab585a46833f4936e653a87db667de5a4724527531d73
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -1033,7 +1033,7 @@ export interface paths {
          *
          *     必需块 moneyflow/top_list/top_inst（latest_available＝库内现存行，无 PIT
          *     过滤）；可选块 margin_trading（latest_available）带实际末端与待补列表
-         *     （迟发数据按 09:15 披露承诺，待补窗=尾部 5 个交易日，与夜修滑窗对齐）。
+         *     （待补窗为尾部 5 个交易日，与夜修滑窗对齐）。
          *     每块携带 data_coverage 覆盖限制快照；无事件/空窗是合法状态，不冒充失败。
          *
          *     标识符三选一（优先级 instrument_id > standard_ticker > ticker），
@@ -9542,6 +9542,10 @@ export interface components {
              * Format: date-time
              */
             scheduled_at: string;
+            /** Scope Status */
+            scope_status?: {
+                [key: string]: string;
+            };
             /**
              * Status
              * @enum {string}
@@ -9602,11 +9606,19 @@ export interface components {
         };
         /**
          * CloseMarginEvidence
-         * @description 09:15 and latest margin results for the prior session.
+         * @description Historical 09:15 cutoff or 09:50 attempt, and latest margin evidence.
          */
         CloseMarginEvidence: {
             /** Deadline */
             deadline?: string | null;
+            /** First Fetch At */
+            first_fetch_at?: string | null;
+            /** First Fetch Checked At */
+            first_fetch_checked_at?: string | null;
+            /** First Fetch Error */
+            first_fetch_error?: string | null;
+            /** First Fetch Status */
+            first_fetch_status?: string | null;
             latest?: components["schemas"]["MarginSessionReceipt"] | null;
             /** Latest Status */
             latest_status?: string | null;
@@ -9719,6 +9731,7 @@ export interface components {
             publication_history: components["schemas"]["ClosePublicationReceipt"][];
             /** Purpose */
             purpose: string;
+            schedule?: components["schemas"]["CloseScheduleEvidence"] | null;
             /** Scope Verified At */
             scope_verified_at?: {
                 [key: string]: string;
@@ -9752,6 +9765,41 @@ export interface components {
             through: string;
             /** Verified At */
             verified_at?: string | null;
+        };
+        /**
+         * CloseScheduleEvidence
+         * @description Host-side observation of the original night run and its recovery.
+         */
+        CloseScheduleEvidence: {
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /** Deployment Version */
+            deployment_version?: string | null;
+            /** Execution Version */
+            execution_version?: string | null;
+            /** Flow Run Id */
+            flow_run_id?: string | null;
+            /**
+             * Issues
+             * @default []
+             */
+            issues: string[];
+            /** Missed At */
+            missed_at?: string | null;
+            /** Original Flow Run Id */
+            original_flow_run_id?: string | null;
+            /** Queued Version */
+            queued_version?: string | null;
+            /**
+             * Scheduled At
+             * Format: date-time
+             */
+            scheduled_at: string;
+            /** Status */
+            status: string;
         };
         /**
          * CommodityBar

@@ -41,6 +41,7 @@ from prefect.futures import PrefectFuture
 from prefect.runtime import flow_run
 
 from ditto_apps.close_events import log_scheduled_outcome
+from ditto_apps.config.runtime import margin_first_fetch_effective_on
 from ditto_apps.jobs.close_session import close_publication_enabled
 from ditto_apps.jobs.tasks import (
     create_ingest_task_t0,
@@ -213,14 +214,27 @@ def _daily_metadata_source(dataset: DatasetRef, source: str) -> str:
 
 def _daily_ingestion_scope(
     required_datasets: tuple[str, ...] | None,
+    *,
+    defer_margin: bool = False,
 ) -> IngestionScope:
-    """Select the full daily registry or one dependency-closed strategy scope."""
-    if required_datasets is not None:
-        return resolve_ingestion_scope(required_datasets)
+    """Select the required closure, reserving active margin refreshes for T+1."""
+    scope = (
+        resolve_ingestion_scope(required_datasets)
+        if required_datasets is not None
+        else IngestionScope(
+            t0_datasets=tuple(get_datasets_by_tier(TaskTier.T0_META)),
+            t1_levels=tuple(
+                tuple(level) for level in get_parallel_datasets(TaskTier.T1_INCREMENTAL)
+            ),
+        )
+    )
+    if not defer_margin:
+        return scope
     return IngestionScope(
-        t0_datasets=tuple(get_datasets_by_tier(TaskTier.T0_META)),
+        t0_datasets=scope.t0_datasets,
         t1_levels=tuple(
-            tuple(level) for level in get_parallel_datasets(TaskTier.T1_INCREMENTAL)
+            tuple(dataset for dataset in level if dataset.value != "margin_trading")
+            for level in scope.t1_levels
         ),
     )
 
@@ -472,7 +486,13 @@ def daily_ingestion_flow(
     if not is_trading:
         return _record_skipped_ingestion(trade_date)
 
-    scope = _daily_ingestion_scope(required_datasets)
+    effective = margin_first_fetch_effective_on()
+    scope = _daily_ingestion_scope(
+        required_datasets,
+        defer_margin=source == "tushare"
+        and effective is not None
+        and datetime.now(ZoneInfo("Asia/Shanghai")).date() >= effective,
+    )
 
     # 1.5 例行 fuyao adjustment-factors dump 刷新（#617）：纯源下载，与
     # T0/T1 并行；为链尾 adj_factor 对账提供当日 dump（陈旧守卫要求 dump

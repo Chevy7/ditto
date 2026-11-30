@@ -25,9 +25,8 @@ def tushare_fetch_error_handler(
     将 TushareSource 中的错误处理逻辑提取为独立函数，可复用于其他场景。
 
     异常处理策略：
-    - SourceAuthenticationError: 认证错误直接重新抛出
-    - SourceRateLimitError: 限流错误直接重新抛出
-    - 其他异常: 包装为 SourceFetchError 并记录日志
+    - 认证和限流错误直接传播，保留供降级选择的类型
+    - 其他异常附上数据集上下文，保留请求失败的结构化原因
 
     Args:
         dataset: 数据集名称（用于日志和错误消息）
@@ -51,11 +50,15 @@ def tushare_fetch_error_handler(
     """
     try:
         yield
-    except SourceAuthenticationError:
-        raise
-    except SourceRateLimitError:
+    except (SourceAuthenticationError, SourceRateLimitError):
         raise
     except Exception as e:
+        details: dict[str, object] = {
+            "failure_code": "SOURCE_CONTRACT_ERROR",
+            "retryable": False,
+        }
+        if isinstance(e, SourceFetchError):
+            details = e.details.copy()
         logger.error(
             f"Tushare {dataset} fetch failed",
             event=f"tushare_{dataset}_fetch_error",
@@ -63,7 +66,12 @@ def tushare_fetch_error_handler(
             api_name=api_name,
         )
         raise SourceFetchError(
-            message=f"Failed to fetch {dataset} from Tushare",
+            message=f"Failed to fetch {dataset} from Tushare: {e}",
             source="tushare",
-            details={"dataset": api_name, "original_error": str(e)},
+            details={
+                "api_name": api_name,
+                "original_error": str(e),
+                **details,
+            },
+            cause=e,
         ) from e

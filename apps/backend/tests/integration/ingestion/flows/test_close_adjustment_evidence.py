@@ -683,6 +683,98 @@ def close_publications(tmp_path, monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.pit
+@pytest.mark.parametrize("first", [FULL_A_SHARE_HISTORY, CLOSE_ETF_HISTORY])
+def test_daily_close_releases_each_scope_with_its_original_time(
+    tmp_path, monkeypatch, time_machine, close_publications, first
+):
+    canonical, old_stock, old_etf = close_publications
+    day = _DAY + timedelta(days=1)
+    started = _NOW + timedelta(days=1)
+    verifier = Mock(
+        verify=Mock(return_value=EodReadinessReport(day, "open", started, (), ()))
+    )
+    monkeypatch.setattr(
+        close_session, "build_eod_readiness_verifier", lambda _: verifier
+    )
+    monkeypatch.setattr(close_session, "_stale_code_identity", lambda: None)
+    monkeypatch.setattr(
+        close_session,
+        "_finish_factors",
+        lambda receipt: receipt.model_copy(update={"factor_status": "not_configured"}),
+    )
+    pending = (
+        CLOSE_ETF_HISTORY if first == FULL_A_SHARE_HISTORY else FULL_A_SHARE_HISTORY
+    )
+    ready = {first}
+    external_reader = CanonicalDataService(canonical.root)
+
+    def prepare(scope, asset, key):
+        if scope not in ready:
+            raise ValueError(f"{scope} adjusted close evidence missing")
+        return _publish_fixture_scope(canonical, scope, asset, key, day=day)
+
+    publisher = PublishCloseHistory(
+        canonical,
+        Mock(
+            run=Mock(
+                side_effect=lambda *_, **__: prepare(FULL_A_SHARE_HISTORY, "stock", 3)
+            ),
+            is_trading_session=Mock(return_value=True),
+        ),
+        Mock(run=Mock(side_effect=lambda _: prepare(CLOSE_ETF_HISTORY, "etf", 4))),
+        Mock(),
+        Mock(),
+    )
+    qualified = []
+
+    def qualify(versions):
+        qualified.extend(versions)
+        (version,) = versions.values()
+        with pytest.raises(ValueError, match="not completed"):
+            external_reader.bind(version)
+
+    def publish(trade_date, *, scope_key):
+        return publisher.run_scope(trade_date, scope_key, qualify)
+
+    monkeypatch.setattr(close_session, "publish_close_history", publish)
+    time_machine.move_to(started, tick=False)
+    first_receipt = close_session.run_close_session(day)
+    assert set(first_receipt.scope_issues or ()) == {pending}
+    assert first_receipt.invalidated_at is None
+    registrations = external_reader.release_registrations(day)
+    first_id = registrations[first].version_id
+    assert registrations[first].registered_at == started
+    assert set(registrations) == {first}
+    assert external_reader.bind(scope_key=first).version_id == first_id
+    assert external_reader.bind(scope_key=pending).version_id == (
+        old_etf if first == FULL_A_SHARE_HISTORY else old_stock
+    )
+    assert close_session.read_close_session(day).publication == first_receipt
+
+    cutoff = started + timedelta(minutes=35)
+    time_machine.move_to(cutoff, tick=False)
+    close_session.run_close_session(day, scheduled_cutoff=cutoff)
+    store = CloseSessionEvidence(tmp_path)
+    (first_cutoff,) = store.read_cutoffs(day)
+    assert first_cutoff.scope_status == {
+        first: "ready_by_deadline",
+        pending: "open_at_check",
+    }
+
+    ready.add(pending)
+    resumed = started + timedelta(hours=1)
+    time_machine.move_to(resumed, tick=False)
+    current = close_session.run_close_session(day)
+    assert current.status == "published"
+    assert external_reader.release_registrations(day)[first] == registrations[first]
+    assert external_reader.release_registrations(day)[pending].registered_at == resumed
+    assert close_session.run_close_session(day) == current
+    assert qualified == [first, pending]
+    assert store.read_cutoffs(day) == [first_cutoff]
+
+
+@pytest.mark.integration
+@pytest.mark.pit
 def test_archive_close_repairs_an_exact_pair_and_preserves_the_original_cutoff(
     tmp_path, monkeypatch, time_machine, close_publications
 ):
@@ -880,10 +972,12 @@ def test_close_worker_and_cli_keep_scope_verification_evidence(
     canonical, stock, etf = close_publications
     versions = {FULL_A_SHARE_HISTORY: stock, CLOSE_ETF_HISTORY: etf}
 
-    def publish(day, *, on_publish):
+    def publish(day, *, scope_key):
         assert day == _DAY.isoformat()
-        on_publish(dict.fromkeys(versions, _NOW))
-        return versions
+        selected = {scope_key: versions[scope_key]}
+        with canonical.publication_batch():
+            canonical.register_release(_DAY, selected, {})
+        return selected
 
     monkeypatch.setattr(close_session, "publish_close_history", publish)
     monkeypatch.setattr(
@@ -925,7 +1019,12 @@ def test_close_worker_and_cli_keep_scope_verification_evidence(
         CLOSE_ETF_HISTORY: "VERSION_UNAVAILABLE"
     }
     assert invalidated.publication.invalidated_at == retry_at
-    assert invalidated.publication_history == [original.publication]
+    assert len(invalidated.publication_history) == len(original.publication_history) + 1
+    assert original.publication in invalidated.publication_history
+    assert all(
+        receipt in invalidated.publication_history
+        for receipt in original.publication_history
+    )
     assert invalidated.last_available_release.data_version_id == stock
     assert invalidated.last_available_etf_release is None
     assert CloseSessionEvidence(tmp_path).open_days(_DAY + timedelta(days=1)) == (_DAY,)

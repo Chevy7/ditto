@@ -1,5 +1,7 @@
 """Check the evening handoff and surface terminal close failures."""
 
+import os
+import re
 from datetime import UTC, date, datetime, time, timedelta
 from os import getenv
 from uuid import UUID
@@ -16,14 +18,15 @@ from prefect.client.schemas.filters import (
     FlowRunFilterDeploymentId,
     FlowRunFilterExpectedStartTime,
 )
-from prefect.client.schemas.objects import StateType, WorkerStatus
+from prefect.client.schemas.objects import FlowRun, StateType, WorkerStatus
 from prefect.events.schemas.automations import AutomationCore, EventTrigger
 from prefect.exceptions import ObjectNotFound
+from prefect.states import Scheduled
 
 from ditto_apps.jobs.close_mail import notify_close_session
 from ditto_apps.jobs.close_session import CloseSessionEvidence
 from ditto_apps.jobs.flows.daily import resolve_trade_date
-from ditto_apps.models.close_session import CloseAlertEvent
+from ditto_apps.models.close_session import CloseAlertEvent, CloseScheduleEvidence
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.ingestion import close_operations_root
 
@@ -33,6 +36,21 @@ _AUTOMATION_NAME = "Ditto nightly close failed or crashed"
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _RECENT_POLL = timedelta(seconds=90)
 _TERMINAL_FAILURE = frozenset({StateType.FAILED, StateType.CRASHED})
+_ACTIVE = frozenset(
+    {
+        StateType.SCHEDULED,
+        StateType.PENDING,
+        StateType.RUNNING,
+        StateType.PAUSED,
+        StateType.CANCELLING,
+    }
+)
+_CATCH_UP_WINDOW = timedelta(minutes=30)
+
+
+def nightly_scheduled_at(day: date) -> datetime:
+    """The original Shanghai scheduling boundary for this business session."""
+    return datetime.combine(day, time(21, 55), tzinfo=_SHANGHAI)
 
 
 def _orchestration_gaps(
@@ -46,19 +64,15 @@ def _orchestration_gaps(
     code_version = getenv("DITTO_GIT_SHA")
     if not code_version or deployment.version != code_version:
         gaps.append("NIGHTLY_DEPLOYMENT_VERSION_MISMATCH")
-    pool = deployment.work_pool_name
-    workers = client.read_workers_for_work_pool(pool) if pool else []
-    recent_worker = any(
-        worker.status is WorkerStatus.ONLINE
-        and worker.last_heartbeat_time is not None
-        and now - _RECENT_POLL <= worker.last_heartbeat_time <= now
-        for worker in workers
-    )
     polled = deployment.last_polled
-    if not recent_worker or polled is None or not now - _RECENT_POLL <= polled <= now:
+    if (
+        not worker_recent(client, deployment.work_pool_name, now)
+        or polled is None
+        or not now - _RECENT_POLL <= polled <= now
+    ):
         gaps.append("NIGHTLY_WORKER_POLL_MISSING")
 
-    scheduled = datetime.combine(day, time(21, 55), tzinfo=_SHANGHAI)
+    scheduled = nightly_scheduled_at(day)
     runs = client.read_flow_runs(
         flow_run_filter=FlowRunFilter(
             deployment_id=FlowRunFilterDeploymentId(any_=[deployment.id]),
@@ -83,7 +97,133 @@ def _orchestration_gaps(
     return tuple(gaps)
 
 
-def _api_ready(api_origin: str) -> bool:
+def worker_recent(client: SyncPrefectClient, pool: str | None, now: datetime) -> bool:
+    """Read the worker heartbeat from the work pool, independent of API health."""
+    workers = client.read_workers_for_work_pool(pool) if pool else []
+    return any(
+        worker.status is WorkerStatus.ONLINE
+        and worker.last_heartbeat_time is not None
+        and now - _RECENT_POLL <= worker.last_heartbeat_time <= now
+        for worker in workers
+    )
+
+
+def recover_nightly_run(
+    client: SyncPrefectClient, day: date, now: datetime
+) -> CloseScheduleEvidence:
+    """Resume the original queue or register one traceable replacement."""
+    scheduled = nightly_scheduled_at(day)
+    observation = CloseScheduleEvidence(
+        scheduled_at=scheduled, checked_at=now, status="not_due"
+    )
+    try:
+        deployment = client.read_deployment_by_name(NIGHTLY_CLOSE)
+    except ObjectNotFound:
+        return observation.model_copy(
+            update={"status": "blocked", "issues": ("NIGHTLY_DEPLOYMENT_MISSING",)}
+        )
+    observation.deployment_version = deployment.version
+    version = getenv("DITTO_GIT_SHA")
+    if not version or deployment.version != version or deployment.paused:
+        observation.status = "blocked"
+        observation.issues = (
+            ("NIGHTLY_DEPLOYMENT_VERSION_MISMATCH",)
+            if (not version or deployment.version != version)
+            else ("NIGHTLY_DEPLOYMENT_PAUSED",)
+        )
+        return observation
+    runs = client.read_flow_runs(
+        flow_run_filter=FlowRunFilter(
+            deployment_id=FlowRunFilterDeploymentId(any_=[deployment.id]),
+            expected_start_time=FlowRunFilterExpectedStartTime.model_validate(
+                {
+                    "after_": scheduled - timedelta(seconds=1),
+                    "before_": max(now, scheduled) + timedelta(seconds=1),
+                }
+            ),
+        )
+    )
+    same_day = [
+        run
+        for run in runs
+        if (run.auto_scheduled and run.expected_start_time == scheduled)
+        or run.parameters.get("trade_date") == day.isoformat()
+    ]
+    original = next(
+        (
+            run
+            for run in same_day
+            if run.auto_scheduled and run.expected_start_time == scheduled
+        ),
+        None,
+    )
+    observation.original_flow_run_id = (
+        str(original.id) if original is not None else None
+    )
+    usable_run = next(
+        (
+            run
+            for run in same_day
+            if run.state_type is StateType.COMPLETED
+            or (run.state_type in _ACTIVE and not _orphaned(run))
+        ),
+        None,
+    )
+    if usable_run is not None:
+        observation.flow_run_id = str(usable_run.id)
+        observation.queued_version = usable_run.deployment_version
+        if isinstance(usable_run.flow_version, str) and re.fullmatch(
+            r"[0-9a-f]{40}", usable_run.flow_version
+        ):
+            observation.execution_version = usable_run.flow_version
+        if usable_run.deployment_version != version or (
+            observation.execution_version is not None
+            and observation.execution_version != version
+        ):
+            observation.status = "blocked"
+            observation.issues = ("NIGHTLY_RUN_VERSION_MISMATCH",)
+        elif usable_run.state_type is not None:
+            observation.status = usable_run.state_type.value.lower()
+        return observation
+    if now <= scheduled + timedelta(minutes=1):
+        return observation
+    failed = original.state if original is not None else None
+    observation.missed_at = failed.timestamp if failed is not None else scheduled
+    if now >= scheduled + _CATCH_UP_WINDOW:
+        observation.status = "repair_window"
+        observation.issues = ("NIGHTLY_AWAITING_NEAR_WINDOW_REPAIR",)
+        return observation
+    replay = client.create_flow_run_from_deployment(
+        deployment.id,
+        parameters={"trade_date": day.isoformat()},
+        state=Scheduled(scheduled_time=scheduled),
+        idempotency_key=f"ditto-close-recovery:{day}",
+        name=f"close-recovery-{day}",
+    )
+    observation.flow_run_id = str(replay.id)
+    observation.queued_version = replay.deployment_version
+    observation.status = "requeued"
+    return observation
+
+
+def _orphaned(run: FlowRun) -> bool:
+    """Recognize a recorded local process that has actually exited."""
+    if run.state_type not in {StateType.PENDING, StateType.RUNNING}:
+        return False
+    pid = run.infrastructure_pid
+    if pid is None or not pid.isdecimal() or int(pid) <= 0:
+        return False
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return True
+    except (PermissionError, OverflowError):
+        return False
+    return False
+
+
+def api_ready(api_origin: str) -> bool:
+    """Require loopback API readiness and the exact deployed identity."""
     try:
         with httpx.Client(base_url=api_origin, timeout=5, trust_env=False) as client:
             readiness = client.get("/readyz")
@@ -103,7 +243,8 @@ def _api_ready(api_origin: str) -> bool:
         return False
 
 
-def _send_notification(day: date, event: CloseAlertEvent, gaps: tuple[str, ...]) -> str:
+def send_close_alert(day: date, event: CloseAlertEvent, gaps: tuple[str, ...]) -> str:
+    """Send through the existing per-business-day alert receipt."""
     container = make_app_container()
     try:
         store = CloseSessionEvidence(close_operations_root(container))
@@ -139,10 +280,10 @@ def nightly_close_preflight_flow(api_origin: str) -> dict[str, object]:
         gaps = ("PREFECT_UNREACHABLE",)
     if calendar == "missing":
         gaps += ("NIGHTLY_CALENDAR_MISSING",)
-    if not _api_ready(api_origin):
+    if not api_ready(api_origin):
         gaps += ("FORMAL_API_NOT_READY",)
     if gaps:
-        receipt = _send_notification(day, "preflight_failed", gaps)
+        receipt = send_close_alert(day, "preflight_failed", gaps)
         raise RuntimeError(
             f"Nightly close preflight failed ({receipt}): {', '.join(gaps)}"
         )
@@ -171,9 +312,7 @@ def nightly_close_failure_flow(flow_run_resource: str) -> dict[str, str]:
         if event_time is None:
             raise ValueError("Nightly close run has no business date")
         day = event_time.astimezone(_SHANGHAI).date()
-    receipt = _send_notification(
-        day, "nightly_failed", (f"{run.state_name}: {run_id}",)
-    )
+    receipt = send_close_alert(day, "nightly_failed", (f"{run.state_name}: {run_id}",))
     return {"status": receipt, "flow_run_id": str(run_id)}
 
 

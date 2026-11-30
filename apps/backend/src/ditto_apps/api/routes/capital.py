@@ -28,7 +28,9 @@ from ditto_apps.api.params import DateRangeQueryParams, PITQueryParams
 from ditto_apps.api.utils.identifier import (
     resolve_identifier_or_404,
 )
+from ditto_apps.config.runtime import margin_first_fetch_effective_on
 from ditto_apps.models.capital import (
+    LEGACY_MARGIN_FRESHNESS,
     CapitalProfileQuery,
     CapitalProfileResponse,
     DisclosureRowsResponse,
@@ -226,7 +228,7 @@ async def post_capital_profile(
 
     必需块 moneyflow/top_list/top_inst（latest_available＝库内现存行，无 PIT
     过滤）；可选块 margin_trading（latest_available）带实际末端与待补列表
-    （迟发数据按 09:15 披露承诺，待补窗=尾部 5 个交易日，与夜修滑窗对齐）。
+    （待补窗为尾部 5 个交易日，与夜修滑窗对齐）。
     每块携带 data_coverage 覆盖限制快照；无事件/空窗是合法状态，不冒充失败。
 
     标识符三选一（优先级 instrument_id > standard_ticker > ticker），
@@ -255,6 +257,12 @@ async def post_capital_profile(
             today=datetime.now(_SHANGHAI_TZ).date(),
         ),
     )
+    effective = margin_first_fetch_effective_on()
+    margin_refresh_schedule = (
+        "下一开市日 09:50 首抓上一交易日两融, 21:55 补采"
+        if effective is not None and datetime.now(_SHANGHAI_TZ).date() >= effective
+        else LEGACY_MARGIN_FRESHNESS
+    )
     profile = CapitalProfileResponse(
         instrument_id=resolved_id,
         window={
@@ -281,6 +289,7 @@ async def post_capital_profile(
         ),
         margin_trading=MarginBlock(
             rows=to_margin_profile_rows(result.margin_trading.rows),
+            freshness_promise=margin_refresh_schedule,
             latest_trade_date=result.margin_trading.latest_trade_date,
             sources=_block_sources(result.margin_trading.rows),
             pending_trade_dates=list(result.margin_trading.pending_trade_dates),
