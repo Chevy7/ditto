@@ -60,7 +60,7 @@
 | [#711 本地验收记录](../../data/readiness-711-2026-11.md) | 整体使用前验收开放；按原声明用途、47 项分母、连续运行与低频披露分别举证 |
 | [#779 本地副本](tickets/779.md) | 整版真人签收开放；各必选旅程走完后再决定本人日用周期 |
 | [#780 本地副本](tickets/780.md) | 整版发布验收开放；依赖 #779、#711 和适用的 local-050 验收 |
-| [local-112](local-tickets/local-112.md) | 数据基座稳定运行与分用途交付（ready-for-agent，待实施）。先做夜链接续与 Tushare 错误归因，已选 09:50 两融首抓，随后做 A 股与 ETF 独立发布。ETF 规则到期、正式自然取证和整版签收分别跟踪。 |
+| [local-112](local-tickets/local-112.md) | 数据基座稳定运行与分用途交付。本地候选实现夜链接续、Tushare 错误归因、09:50 两融和分范围发布。ETF 规则到期、正式自然取证和整版签收分别跟踪。 |
 
 - [local-037](local-tickets/local-037.md) 和 [local-045](local-tickets/local-045.md) 已完成关闭。对应修订已进入本地 `main`，分别保留浏览器和隔离 CLI 验收证据。
 - [local-042](local-tickets/local-042.md) **并入关闭**：Manual 停牌估值及 Paper 固定输入已有部分证据；同版本跨除息三方估值、现金与无锚拒绝专项留在 local-050。

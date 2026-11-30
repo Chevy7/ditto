@@ -65,6 +65,7 @@ from ditto_apps.registry.contexts.ingestion import (
     build_eod_readiness_verifier,
     close_operations_root,
     publish_close_history,
+    read_actionable_close_ingest_failures,
     read_close_margin,
     repair_missing_close_inputs,
     resolve_previous_close,
@@ -312,6 +313,7 @@ class CloseSessionEvidence:
             *self._evidence_days(self.root.glob("????-??-??.json")),
             *self._evidence_days((self.root / "deadlines").glob("????-??-??")),
             *self._evidence_days((self.root / "publications").glob("????-??-??")),
+            *self._evidence_days((self.root / "schedule").glob("????-??-??.json")),
             *self._evidence_days(
                 (self.root / "recovery-errors").glob("????-??-??.json")
             ),
@@ -327,12 +329,18 @@ class CloseSessionEvidence:
             receipt = self.read(day)
             diagnostic = self._read_recovery_error(day)
             cutoffs = self.read_cutoffs(day)
+            schedule = self.read_schedule(day)
             self.publications(day)
         except Exception as error:
             self.record_recovery_error(day, error)
             return True
         return (
             (receipt is not None and close_needs_followup(receipt))
+            or (
+                schedule is not None
+                and schedule.missed_at is not None
+                and receipt is None
+            )
             or (diagnostic is not None and diagnostic.recovered_at is None)
             or any(
                 close_needs_followup(cutoff.publication)
@@ -352,9 +360,14 @@ class CloseSessionEvidence:
         """Read the latest host observation for the original business day."""
         path = self.root / "schedule" / f"{day.isoformat()}.json"
         try:
-            return self._read_evidence(path, CloseScheduleEvidence)
+            outcome = self._read_evidence(path, CloseScheduleEvidence)
         except FileNotFoundError:
             return None
+        if outcome.scheduled_at.astimezone(_SHANGHAI).date() != day:
+            raise CloseEvidenceError(
+                f"CLOSE_EVIDENCE_INVALID {path.name}: wrong session"
+            )
+        return outcome
 
     def record_schedule(self, day: date, outcome: CloseScheduleEvidence) -> None:
         """Preserve the first missed time and original run across recovery polls."""
@@ -365,8 +378,14 @@ class CloseSessionEvidence:
                     "missed_at": prior.missed_at or outcome.missed_at,
                     "original_flow_run_id": prior.original_flow_run_id
                     or outcome.original_flow_run_id,
+                    "initial_issues": prior.initial_issues
+                    or prior.issues
+                    or outcome.initial_issues
+                    or outcome.issues,
                 }
             )
+        elif not outcome.initial_issues:
+            outcome = outcome.model_copy(update={"initial_issues": outcome.issues})
         path = self.root / "schedule" / f"{day.isoformat()}.json"
         atomic_bytes_write(outcome.model_dump_json().encode(), path)
 
@@ -666,7 +685,7 @@ def _check_close_deadline(
                 checked_at=report.checked_at,
                 status="skipped" if report.status == "skipped" else "waiting",
             )
-        first = _first_scope_verification(container, store, observed)
+        first = _first_scope_verification(container, store, observed, scheduled)
         cutoff = store.record_cutoff(
             observed,
             scheduled,
@@ -677,20 +696,39 @@ def _check_close_deadline(
             else None,
             scope_verified_at=first,
         )
-        if cutoff.status in {"open_at_check", "published_after_deadline"}:
-            _notify(
-                container,
-                store,
-                day,
-                "overdue",
-                cutoff.missing
-                or (cutoff.publication.reason or "CANONICAL_PUBLICATION",),
-            )
+        if cutoff.status in {
+            "open_at_check",
+            "published_after_deadline",
+        } and close_needs_followup(observed):
+            gaps = _current_close_alert_gaps(
+                observed
+            ) + read_actionable_close_ingest_failures(container, day, report.missing)
+            if gaps:
+                _notify(container, store, day, "overdue", gaps)
         return observed
 
 
+def _current_close_alert_gaps(receipt: ClosePublicationReceipt) -> tuple[str, ...]:
+    labels = {FULL_A_SHARE_HISTORY: "A 股", CLOSE_ETF_HISTORY: "ETF"}
+    details = receipt.scope_issue_details or {}
+    gaps = tuple(
+        f"{labels[scope]} · {details.get(scope, reason)}"
+        for scope, reason in (receipt.scope_issues or {}).items()
+        if scope in labels
+        and reason not in {"REQUIRED_INPUTS_PENDING", "SCOPE_RECEIPT_MISSING"}
+    )
+    if receipt.status == "blocked" and not receipt.scope_issues and receipt.reason:
+        gaps += (receipt.reason,)
+    if receipt.factor_status == "blocked":
+        gaps += (f"因子 · {receipt.reason or 'FACTOR_OUTPUT_MISSING'}",)
+    return gaps
+
+
 def _first_scope_verification(
-    container: Container, store: CloseSessionEvidence, receipt: ClosePublicationReceipt
+    container: Container,
+    store: CloseSessionEvidence,
+    receipt: ClosePublicationReceipt,
+    scheduled: datetime,
 ) -> dict[str, datetime]:
     published_at = {
         FULL_A_SHARE_HISTORY: receipt.published_at,
@@ -698,6 +736,7 @@ def _first_scope_verification(
     }
     first: dict[str, datetime] = {}
     verifications = CloseReleaseVerifications.from_container(container, store.root)
+    history = store.publications(receipt.trade_date) if receipt.invalidated_at else []
     for scope, version in _published_versions(receipt).items():
         try:
             proof = verifications.read_first(version, scope)
@@ -707,8 +746,48 @@ def _first_scope_verification(
         if proof.trade_date == receipt.trade_date and (
             registered_at is None or proof.verified_at >= registered_at
         ):
-            first[scope] = proof.verified_at
+            available = _scope_verification_after_invalidation(
+                scope, version, proof.verified_at, scheduled, [*history, receipt]
+            )
+            if available is not None:
+                first[scope] = available
     return first
+
+
+def _scope_verification_after_invalidation(
+    scope: str,
+    version: str,
+    first: datetime,
+    scheduled: datetime,
+    receipts: list[ClosePublicationReceipt],
+) -> datetime | None:
+    """Use the earliest retained recovery for that exact scope and version."""
+    invalidated = max(
+        (
+            fact.checked_at
+            for fact in receipts
+            if fact.checked_at <= scheduled
+            and scope in (fact.scope_issues or {})
+            and (
+                fact.data_version_id
+                if scope == FULL_A_SHARE_HISTORY
+                else fact.etf_data_version_id
+            )
+            == version
+        ),
+        default=None,
+    )
+    if invalidated is None:
+        return first
+    return min(
+        (
+            max(first, fact.recovered_at or fact.checked_at)
+            for fact in receipts
+            if fact.checked_at > invalidated
+            and _published_versions(fact).get(scope) == version
+        ),
+        default=None,
+    )
 
 
 def _scope_cutoff_status(
@@ -920,6 +999,16 @@ def _advance_session(
         status="skipped" if report.status == "skipped" else "waiting",
         reason=None if report.status == "skipped" else "REQUIRED_INPUTS_PENDING",
     )
+    if report.status == "skipped" and not (
+        receipt.data_version_id or receipt.etf_data_version_id
+    ):
+        return (
+            receipt
+            if receipt.status == "skipped"
+            else ClosePublicationReceipt(
+                trade_date=day, checked_at=now, status="skipped"
+            )
+        )
     if report.calendar_status != "open" or now < datetime.combine(
         day, time(15), _SHANGHAI
     ):
@@ -943,13 +1032,7 @@ def _advance_session(
         )
     errors: dict[str, tuple[str, str]] = {}
     for scope in pending:
-        missing = (
-            report.missing
-            if scope is CloseScope.A_SHARE
-            else tuple(
-                dataset for dataset in report.missing if dataset == "index_daily"
-            )
-        )
+        missing = _required_scope_gaps(scope, report)
         if missing:
             errors[scope] = ("REQUIRED_INPUTS_PENDING", ", ".join(missing))
             continue
@@ -962,8 +1045,7 @@ def _advance_session(
             observed, _ = _observe_committed_publication(
                 container, store, day, scopes=(scope,)
             )
-            if observed is not None:
-                receipt = observed
+            receipt = observed or receipt
     if not errors:
         return receipt
     issues = {
@@ -977,12 +1059,27 @@ def _advance_session(
     return receipt.model_copy(
         update={
             "checked_at": datetime.now(UTC),
-            "status": "blocked",
+            "status": "waiting"
+            if not (receipt.data_version_id or receipt.etf_data_version_id)
+            and all(code == "REQUIRED_INPUTS_PENDING" for code, _ in errors.values())
+            else "blocked",
             "reason": next(iter(errors.values()))[1],
             "scope_issues": issues,
             "scope_issue_details": details,
         }
     )
+
+
+def _required_scope_gaps(
+    scope: CloseScope, report: EodReadinessReport
+) -> tuple[str, ...]:
+    if scope is CloseScope.A_SHARE:
+        return report.missing
+    if report.status == "ready" or any(
+        item.dataset == "index_daily" and item.ready for item in report.datasets
+    ):
+        return ()
+    return ("index_daily",)
 
 
 def _finish_factors(receipt: ClosePublicationReceipt) -> ClosePublicationReceipt:
@@ -1021,7 +1118,11 @@ def _finish_factors(receipt: ClosePublicationReceipt) -> ClosePublicationReceipt
             ),
             "factors_checked_at": datetime.now(UTC),
             "factor_seconds": perf_counter() - started,
-            "reason": "FACTOR_OUTPUT_MISSING" if status == "blocked" else None,
+            "reason": "FACTOR_OUTPUT_MISSING"
+            if status == "blocked"
+            else receipt.reason
+            if receipt.scope_issues
+            else None,
         }
     )
 
@@ -1032,14 +1133,18 @@ def resume_close_sessions(
     max_attempts: int,
     required_start: date,
     budget_deadline: float | None = None,
+    current_only: bool = False,
 ) -> list[dict[str, object]]:
     """Recheck outstanding original days within the nightly repair window."""
     container = make_app_container()
     try:
         target = resolve_previous_close(container, date.fromisoformat(scheduled_day))
         store = CloseSessionEvidence(close_operations_root(container))
-        store.recheck_publications_before(target, start=required_start)
-        days = _close_recovery_days(container, store, target, start=required_start)
+        if current_only:
+            days = [target] if required_start <= target else []
+        else:
+            store.recheck_publications_before(target, start=required_start)
+            days = _close_recovery_days(container, store, target, start=required_start)
     finally:
         container.close()
     results: list[dict[str, object]] = []

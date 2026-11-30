@@ -851,12 +851,22 @@ class TestRightsBoundaryCodeMatching:
         ]
         return client
 
-    def test_degrades_on_structured_code(self, mocker) -> None:
+    def test_degrades_on_gateway_rejection_for_rights(self, respx_mock) -> None:
         from ditto_data.sources.tushare.adapters.capital_corporate import (
             CapitalCorporateTushareAdapter,
         )
 
-        client = self._client_with_rights_error("请指定正确的接口名", {"code": 50101})
+        def respond(request: httpx.Request) -> httpx.Response:
+            if json.loads(request.content)["api_name"] == "rights":
+                return httpx.Response(
+                    200, json={"code": 50101, "msg": "请指定正确的接口名"}
+                )
+            return httpx.Response(
+                200, json={"code": 0, "data": {"fields": [], "items": []}}
+            )
+
+        respx_mock.post("http://api.tushare.pro").mock(side_effect=respond)
+        client = TushareClient(settings=DataSourceSettings(tushare_token="fixture"))
         result = CapitalCorporateTushareAdapter(_client=client).fetch_corporate_actions(
             ann_date="20260930"
         )

@@ -587,3 +587,24 @@ def repair_missing_close_inputs(
             for day in dividend_days:
                 bundle.coordinator.ingest_date("dividend", day.isoformat(), force=True)
     return (*datasets, "dividend") if dividend_days else datasets
+
+
+def read_actionable_close_ingest_failures(
+    container: Container, day: date, missing: tuple[str, ...]
+) -> tuple[str, ...]:
+    """Distinguish known permanent provider errors from ordinary arrival gaps."""
+    if not missing:
+        return ()
+    logs = container.get(IngestionLogStore)
+    actionable = {
+        "SOURCE_AUTH_ERROR",
+        "SOURCE_PERMISSION_DENIED",
+        "SOURCE_PARAMETER_ERROR",
+        "SOURCE_CONTRACT_ERROR",
+    }
+    return tuple(
+        f"{dataset} · {log.error_code}"
+        for dataset in missing
+        if (log := logs.get_log(dataset, "tushare", day.isoformat())) is not None
+        and log.error_code in actionable
+    )

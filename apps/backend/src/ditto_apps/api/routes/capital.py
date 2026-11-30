@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
+from ditto_application.processes.ingestion.published_refresh import MARGIN_FIRST_FETCH
 from ditto_application.queries.capital import CapitalQueryFacade
 from ditto_application.queries.capital_profile import (
     CapitalProfileQueryFacade,
@@ -247,6 +248,14 @@ async def post_capital_profile(
         as_of_date=query.end_date,
         domain="capital",
     )
+    now = datetime.now(_SHANGHAI_TZ)
+    effective = margin_first_fetch_effective_on()
+    new_schedule = effective is not None and now.date() >= effective
+    margin_through = (
+        await asyncio.to_thread(_margin_due_through, metadata_facade, now)
+        if new_schedule
+        else now.date()
+    )
     result = await asyncio.to_thread(
         profile_facade.get_profile,
         CapitalProfileRequest(
@@ -254,13 +263,12 @@ async def post_capital_profile(
             start=query.start_date,
             end=query.end_date,
             allow_experimental_data=query.allow_experimental_data,
-            today=datetime.now(_SHANGHAI_TZ).date(),
+            today=margin_through,
         ),
     )
-    effective = margin_first_fetch_effective_on()
     margin_refresh_schedule = (
         "下一开市日 09:50 首抓上一交易日两融, 21:55 补采"
-        if effective is not None and datetime.now(_SHANGHAI_TZ).date() >= effective
+        if new_schedule
         else LEGACY_MARGIN_FRESHNESS
     )
     profile = CapitalProfileResponse(
@@ -300,6 +308,21 @@ async def post_capital_profile(
     # 各块均为最新观察；严格历史读取继续使用显式 as_of 接口。信封不声明
     # 单一语义,各块 read_semantics 自持(correctness F4)。
     return APIResponse(data=profile)
+
+
+def _margin_due_through(calendar: MetadataQueryFacade, now: datetime) -> date:
+    """Only mark sessions due after their next proven open day's first attempt."""
+    day = now.date()
+    previous, known = calendar.previous_session_or_gap(day)
+    if not known:
+        return date.min
+    if (
+        calendar.calendar_status(day.isoformat()) == "open"
+        and now.time() >= MARGIN_FIRST_FETCH
+    ):
+        return previous
+    prior_due, known = calendar.previous_session_or_gap(previous)
+    return prior_due if known else date.min
 
 
 # ── #658 批次4b 消费接线：北向双库/持仓双榜 GET ────────────────────────

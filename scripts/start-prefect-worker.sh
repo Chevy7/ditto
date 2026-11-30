@@ -35,6 +35,10 @@ if [ "$given" != "xxx" ]; then
   [ "${#code_sha}" = 40 ] || code_sha=""
   lock_hash=$(cd "$repo" && "$repo/.venv/bin/python" -m tooling.release.environment_identity --host 2>/dev/null || true)
 fi
+if [ -n "${DITTO_EXPECTED_WORKER_SHA:-}" ] && { [ "$code_sha" != "$DITTO_EXPECTED_WORKER_SHA" ] || [ -z "$lock_hash" ]; }; then
+  echo "start-prefect-worker: checkout or environment does not match the watched deployment" >&2
+  exit 1
+fi
 if [ -z "$given" ] && [ -n "$code_sha" ] && [ -n "$lock_hash" ]; then
   export DITTO_GIT_SHA="$code_sha"
   export DITTO_RESEARCH_CODE_VERSION="$code_sha"

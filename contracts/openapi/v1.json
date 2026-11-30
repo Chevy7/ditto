@@ -13749,6 +13749,14 @@
             ],
             "title": "Flow Run Id"
           },
+          "initial_issues": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Initial Issues",
+            "type": "array"
+          },
           "issues": {
             "default": [],
             "items": {

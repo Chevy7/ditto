@@ -25,7 +25,8 @@ _RATE_LIMIT_MSG_MARKERS = (
 
 TUSHARE_GATEWAY_REJECTED = 50101
 
-_INVALID_PARAMETERS = ("必填参数", "参数校验失败", "参数错误", "请指定正确的接口名")
+_INVALID_PARAMETERS = ("必填参数", "参数校验失败", "参数错误")
+_UNSUPPORTED_ENDPOINT = "请指定正确的接口名"
 
 
 def invalid_response(message: str) -> SourceFetchError:
@@ -92,7 +93,10 @@ def _raise_business_error(code: int, raw_message: object, token: str) -> NoRetur
         quota.details["code"] = code
         raise quota
     failure_code = (
-        "SOURCE_PARAMETER_ERROR"
+        "SOURCE_UNSUPPORTED"
+        if code == TUSHARE_GATEWAY_REJECTED
+        and message.startswith(_UNSUPPORTED_ENDPOINT)
+        else "SOURCE_PARAMETER_ERROR"
         if message.startswith(_INVALID_PARAMETERS)
         else "SOURCE_PERMISSION_DENIED"
         if code == TUSHARE_GATEWAY_REJECTED

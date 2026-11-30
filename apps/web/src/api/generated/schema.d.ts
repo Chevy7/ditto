@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 67ace357455b03ccf9aab585a46833f4936e653a87db667de5a4724527531d73
+ * Schema SHA-256: deb13dc6943634e273796bef8907d12f46b101e26ad554e3ababe4deb69ce6b9
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9782,6 +9782,11 @@ export interface components {
             execution_version?: string | null;
             /** Flow Run Id */
             flow_run_id?: string | null;
+            /**
+             * Initial Issues
+             * @default []
+             */
+            initial_issues: string[];
             /**
              * Issues
              * @default []

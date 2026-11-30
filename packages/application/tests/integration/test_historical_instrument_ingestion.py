@@ -1469,7 +1469,7 @@ def test_etf_ingestion_rejects_wrong_instrument_on_each_attempt(
         )
         for force in (False, True):
             rejected = coordinator.ingest_by_instrument(dataset, request, force=force)
-            assert rejected.error == "FETCH_ERROR"
+            assert rejected.error == "SOURCE_CONTRACT_ERROR"
             assert "outside the requested instrument or dates" in rejected.message
         assert not runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset)
 
@@ -1497,7 +1497,7 @@ def test_fund_share_rejects_rows_outside_instrument_request(
             dataset,
             InstrumentIngestParams(ticker="159915", start_date=day, end_date=day),
         )
-        assert rejected.error == "FETCH_ERROR"
+        assert rejected.error == "SOURCE_CONTRACT_ERROR"
         assert "outside the requested instrument or dates" in rejected.message
         assert not runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset)
 

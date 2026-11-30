@@ -1109,7 +1109,9 @@ def _assert_restored_close_queue(monkeypatch, time_machine, root, bad, pending, 
     target = pending + timedelta(days=3)
     container = Mock()
     canonical = CanonicalDataService(root.parents[1] / "canonical")
-    container.get.return_value = canonical
+    container.get.side_effect = lambda cls: (
+        canonical if cls is CanonicalDataService else Mock()
+    )
     monkeypatch.setattr(close_session, "make_app_container", lambda: container)
     monkeypatch.setattr(close_session, "close_operations_root", lambda _: root)
     monkeypatch.setattr(close_session, "resolve_previous_close", lambda *_: target)
@@ -1168,7 +1170,7 @@ def _assert_restored_close_queue(monkeypatch, time_machine, root, bad, pending, 
     assert store.read_cutoffs(target)[0].publication.trade_date == target
     evidence = root / "recovery-errors" / f"{bad}.json"
     original = evidence.read_bytes()
-    assert resume()[0]["trade_date"] == bad.isoformat()
+    assert resume()[0]["trade_date"] == target.isoformat()
     assert evidence.read_bytes() == original
     store.write(
         ClosePublicationReceipt(

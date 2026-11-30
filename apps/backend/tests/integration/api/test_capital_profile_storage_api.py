@@ -141,8 +141,13 @@ def _make_store(tmp_path: Path, mode: str) -> CapitalStore:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["stored", "empty"])
-async def test_capital_profile_four_blocks(tmp_path: Path, mode: str) -> None:
+@pytest.mark.parametrize(
+    ("mode", "clock"),
+    [("stored", None), ("empty", None), ("stored", "09:49"), ("stored", "09:50")],
+)
+async def test_capital_profile_four_blocks(
+    tmp_path: Path, mode: str, clock: str | None, monkeypatch, time_machine
+) -> None:
     register_metrics()
     capital_store = _make_store(tmp_path, mode)
     capital_facade = CapitalQueryFacade(capital_store=capital_store)
@@ -151,6 +156,14 @@ async def test_capital_profile_four_blocks(tmp_path: Path, mode: str) -> None:
     )
     metadata_facade = MagicMock(spec=MetadataQueryFacade)
     metadata_facade.resolve_instrument_identifier.return_value = 1
+    if clock is not None:
+        monkeypatch.setenv("DITTO_MARGIN_FIRST_FETCH_EFFECTIVE_ON", "2026-10-29")
+        time_machine.move_to(f"2026-10-29T{clock}:00+08:00", tick=False)
+        metadata_facade.calendar_status.return_value = "open"
+        metadata_facade.previous_session_or_gap.side_effect = [
+            (date(2026, 10, 28), True),
+            (date(2026, 10, 27), True),
+        ]
 
     class TestProvider(Provider):
         scope = Scope.REQUEST
@@ -207,7 +220,9 @@ async def test_capital_profile_four_blocks(tmp_path: Path, mode: str) -> None:
                 assert payload[block]["rows"] == []
                 assert payload[block]["latest_trade_date"] is None
         # SQLite 迟发到窗口外仍可读；末端 10-27，窗尾 10-28 待补。
-        assert payload["margin_trading"]["pending_trade_dates"] == ["2026-10-28"]
+        assert payload["margin_trading"]["pending_trade_dates"] == (
+            [] if clock == "09:49" else ["2026-10-28"]
+        )
         for block in ("moneyflow", "top_list", "top_inst", "margin_trading"):
             assert payload[block]["data_coverage"]["dataset"] == (
                 "margin_trading" if block == "margin_trading" else block

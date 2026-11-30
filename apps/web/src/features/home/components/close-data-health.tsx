@@ -282,6 +282,11 @@ export function CloseDataHealth() {
 							{displayReceipt?.reason && <p>{closeReadinessReason(displayReceipt.reason)}</p>}
 							{publication?.invalidated_at && <p>发布失效于 {formatTime(publication.invalidated_at)}</p>}
 							{publication?.recovered_at && <p>复核恢复于 {formatTime(publication.recovered_at)}</p>}
+							{Object.entries(publication?.scope_issue_details ?? {}).map(([scope, detail]) => (
+								<p className="break-words" key={scope}>
+									{scope === "csi_a_share" ? "A 股" : "ETF"} · {closeReadinessReason(detail)}
+								</p>
+							))}
 							{data.publicationHistory.length > 0 && (
 								<details>
 									<summary>发布与恢复历史</summary>
@@ -398,6 +403,11 @@ export function CloseDataHealth() {
 									{schedule.issues?.map((issue) => (
 										<p key={issue}>{closeReadinessReason(issue)}</p>
 									))}
+									{schedule.initial_issues
+										?.filter((issue) => !schedule.issues?.includes(issue))
+										.map((issue) => (
+											<p key={issue}>首次异常 · {closeReadinessReason(issue)}</p>
+										))}
 									{schedule.deployment_version && (
 										<p>
 											部署 <IdentityText value={schedule.deployment_version} />

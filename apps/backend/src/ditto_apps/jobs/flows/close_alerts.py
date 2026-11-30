@@ -170,25 +170,17 @@ def recover_nightly_run(
         None,
     )
     if usable_run is not None:
-        observation.flow_run_id = str(usable_run.id)
-        observation.queued_version = usable_run.deployment_version
-        if isinstance(usable_run.flow_version, str) and re.fullmatch(
-            r"[0-9a-f]{40}", usable_run.flow_version
-        ):
-            observation.execution_version = usable_run.flow_version
-        if usable_run.deployment_version != version or (
-            observation.execution_version is not None
-            and observation.execution_version != version
-        ):
-            observation.status = "blocked"
-            observation.issues = ("NIGHTLY_RUN_VERSION_MISMATCH",)
-        elif usable_run.state_type is not None:
-            observation.status = usable_run.state_type.value.lower()
-        return observation
+        return _observe_existing_run(observation, usable_run, version)
     if now <= scheduled + timedelta(minutes=1):
         return observation
     failed = original.state if original is not None else None
     observation.missed_at = failed.timestamp if failed is not None else scheduled
+    state_type = original.state_type if original is not None else None
+    observation.initial_issues = (
+        (f"NIGHTLY_RUN_{state_type.value}",)
+        if state_type is not None and state_type in _TERMINAL_FAILURE
+        else ("NIGHTLY_SCHEDULE_MISSING",)
+    )
     if now >= scheduled + _CATCH_UP_WINDOW:
         observation.status = "repair_window"
         observation.issues = ("NIGHTLY_AWAITING_NEAR_WINDOW_REPAIR",)
@@ -202,7 +194,41 @@ def recover_nightly_run(
     )
     observation.flow_run_id = str(replay.id)
     observation.queued_version = replay.deployment_version
-    observation.status = "requeued"
+    if (
+        replay.state_type in _TERMINAL_FAILURE
+        or replay.state_type is StateType.CANCELLED
+    ):
+        observation.status = "blocked"
+        observation.issues = ("NIGHTLY_RECOVERY_EXHAUSTED",)
+    else:
+        observation.status = "requeued"
+    return observation
+
+
+def _observe_existing_run(
+    observation: CloseScheduleEvidence, run: FlowRun, expected_version: str
+) -> CloseScheduleEvidence:
+    """Preserve the existing worker claim and its recorded identity."""
+    observation.flow_run_id = str(run.id)
+    observation.queued_version = run.deployment_version
+    if isinstance(run.flow_version, str) and re.fullmatch(
+        r"[0-9a-f]{40}", run.flow_version
+    ):
+        observation.execution_version = run.flow_version
+    if run.deployment_version != expected_version or (
+        observation.execution_version is not None
+        and observation.execution_version != expected_version
+    ):
+        observation.status = "blocked"
+        observation.issues = ("NIGHTLY_RUN_VERSION_MISMATCH",)
+    elif run.state_type is not None:
+        observation.status = run.state_type.value.lower()
+        if (
+            run.state_type is StateType.SCHEDULED
+            and observation.checked_at > observation.scheduled_at + timedelta(minutes=1)
+        ):
+            observation.missed_at = observation.scheduled_at
+            observation.initial_issues = ("NIGHTLY_RUN_UNCLAIMED",)
     return observation
 
 

@@ -376,14 +376,16 @@ def daily_repair_flow(
     )
     budget_deadline = perf_counter() + enumeration.time_budget_minutes * 60
     automatic = source == "tushare" and datasets is None and required_dates is None
+    resume_close = automatic and close_publication_enabled()
     close_publications = (
-        resume_close_sessions(
+        _scheduled_close_repair(
             scheduled_day,
-            max_attempts=max_attempts,
-            required_start=date.fromisoformat(required_start),
-            budget_deadline=budget_deadline,
+            required_start,
+            max_attempts,
+            budget_deadline,
+            current_only=True,
         )
-        if automatic and close_publication_enabled()
+        if resume_close
         else []
     )
     scope = _RepairScope(source, required_start, required_end, accepted_gaps)
@@ -446,6 +448,10 @@ def daily_repair_flow(
         refresh_results, "pending_beyond_budget"
     )
 
+    if resume_close and perf_counter() < budget_deadline:
+        close_publications = _scheduled_close_repair(
+            scheduled_day, required_start, max_attempts, budget_deadline
+        )
     close_blocked_dates = [
         str(receipt["trade_date"])
         for receipt in close_publications
@@ -537,6 +543,23 @@ def daily_repair_flow(
         "refresh_result": refresh_results,
         "summary": summary,
     }
+
+
+def _scheduled_close_repair(
+    scheduled_day: str,
+    required_start: str,
+    max_attempts: int,
+    deadline: float,
+    *,
+    current_only: bool = False,
+) -> list[dict[str, object]]:
+    return resume_close_sessions(
+        scheduled_day,
+        max_attempts=max_attempts,
+        required_start=date.fromisoformat(required_start),
+        budget_deadline=deadline,
+        current_only=current_only,
+    )
 
 
 @dataclass(frozen=True, slots=True)

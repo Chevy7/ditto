@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import ANY, AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock
 
 import orjson
 import polars as pl
@@ -683,6 +683,47 @@ def close_publications(tmp_path, monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.pit
+def test_delayed_cutoff_uses_the_scope_recovery_time(
+    tmp_path,
+    time_machine,
+    close_publications,
+):
+    canonical, stock, etf = close_publications
+    store = CloseSessionEvidence(tmp_path)
+    store.write(
+        ClosePublicationReceipt(
+            trade_date=_DAY,
+            checked_at=_NOW,
+            status="published",
+            data_version_id=stock,
+            etf_data_version_id=etf,
+            published_at=_NOW,
+            etf_published_at=_NOW,
+            factor_status="not_configured",
+        )
+    )
+    time_machine.move_to(_NOW, tick=False)
+    assert close_session.run_close_session(_DAY).status == "published"
+    part = canonical.bind(etf).manifest.datasets["etf_daily"].files[0]
+    obj = canonical.root / "objects" / f"{part.sha256}.parquet"
+    original = obj.read_bytes()
+    obj.write_bytes(b"corrupted")
+    time_machine.move_to(_NOW + timedelta(minutes=25), tick=False)
+    assert close_session.run_close_session(_DAY).status == "blocked"
+    obj.write_bytes(original)
+    time_machine.move_to(_NOW + timedelta(minutes=50), tick=False)
+    cutoff = _NOW + timedelta(minutes=35)
+    close_session.run_close_session(_DAY, scheduled_cutoff=cutoff)
+    (receipt,) = store.read_cutoffs(_DAY)
+    assert receipt.status == "published_after_deadline"
+    assert receipt.scope_status == {
+        FULL_A_SHARE_HISTORY: "ready_by_deadline",
+        CLOSE_ETF_HISTORY: "published_after_deadline",
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.pit
 @pytest.mark.parametrize("first", [FULL_A_SHARE_HISTORY, CLOSE_ETF_HISTORY])
 def test_daily_close_releases_each_scope_with_its_original_time(
     tmp_path, monkeypatch, time_machine, close_publications, first
@@ -1059,10 +1100,12 @@ def _repair_verified_etf(
     assert repaired.publication.status == "published"
     assert repaired.publication.etf_published_at == _NOW
     assert repaired.publication.recovered_at == retry_at + timedelta(hours=1)
-    assert repaired.publication_history == [
-        original.publication,
-        invalidated.publication,
-    ]
+    assert len(repaired.publication_history) == len(invalidated.publication_history) + 1
+    assert invalidated.publication in repaired.publication_history
+    assert all(
+        receipt in repaired.publication_history
+        for receipt in invalidated.publication_history
+    )
     assert not store.open_days(_DAY + timedelta(days=1))
     history = store.root / "verified-publications" / "history"
     (first_proof,) = history.glob("*/*.json")
@@ -1127,16 +1170,7 @@ def test_close_deadline_uses_first_qualifying_witness(
     earliest = proofs.read_first(etf, CLOSE_ETF_HISTORY)
     assert earliest.verified_at == first_verified
     assert checkpoint.publication.published_at == committed
-    if timely:
-        close_session._notify.assert_not_called()
-    else:
-        close_session._notify.assert_called_once_with(
-            close_session.make_app_container(),
-            ANY,
-            _DAY,
-            "overdue",
-            ("CANONICAL_PUBLICATION",),
-        )
+    close_session._notify.assert_not_called()
     time_machine.move_to(checked + timedelta(hours=1), tick=False)
     close_session.run_close_deadline(_DAY.isoformat(), morning=False)
     assert store.read_cutoffs(_DAY) == [checkpoint]

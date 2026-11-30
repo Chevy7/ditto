@@ -3,8 +3,10 @@
 import argparse
 import os
 import re
+import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -24,7 +26,7 @@ from prefect.settings import (
     temporary_settings,
 )
 
-from ditto_apps.config.runtime import configured_cache_root
+from ditto_apps.config.runtime import configured_cache_root, configured_state_root
 from ditto_apps.jobs.close_mail import read_close_alert_mail
 from ditto_apps.jobs.close_session import CloseSessionEvidence
 from ditto_apps.jobs.flows.close_alerts import (
@@ -37,7 +39,7 @@ from ditto_apps.jobs.flows.close_alerts import (
 )
 from ditto_apps.models.close_session import CloseScheduleEvidence
 from ditto_apps.registry.container import make_app_container
-from ditto_apps.registry.contexts.ingestion import close_operations_root
+from ditto_apps.registry.contexts.ingestion import CLOSE_SESSION_EVIDENCE_PATH
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _WORK_POOL = "ditto-data-pool"
@@ -87,14 +89,11 @@ class CloseWatchdog:
         if day is None:
             return None
 
-        container = make_app_container(read_only_metadata=True)
-        try:
-            calendar = container.get(MetadataQueryFacade).calendar_status(
-                day.isoformat()
-            )
-            store = CloseSessionEvidence(close_operations_root(container))
-        finally:
-            container.close()
+        root = configured_state_root()
+        if root is None or not root.is_absolute():
+            raise ValueError("DITTO_STATE_ROOT must be an absolute path")
+        store = CloseSessionEvidence(root / CLOSE_SESSION_EVIDENCE_PATH)
+        calendar = _calendar_status(day)
         if calendar == "closed":
             return None
 
@@ -135,7 +134,7 @@ class CloseWatchdog:
                     observation = recover_nightly_run(client, day, now)
             except (httpx.HTTPError, OSError):
                 issues += ("PREFECT_UNREACHABLE",)
-        observation.issues += issues
+        observation.issues = tuple(dict.fromkeys((*observation.issues, *issues)))
         store.record_schedule(day, observation)
 
         if (
@@ -151,11 +150,21 @@ class CloseWatchdog:
                 **observation.model_dump(mode="json"),
             )
         if self.notify and now >= scheduled:
-            if observation.issues:
-                send_close_alert(day, "preflight_failed", observation.issues)
+            actionable = tuple(
+                issue
+                for issue in observation.issues
+                if issue != "NIGHTLY_AWAITING_NEAR_WINDOW_REPAIR"
+            )
+            if actionable:
+                send_close_alert(day, "preflight_failed", actionable)
             elif (
-                alert := read_close_alert_mail(store.root, day, "preflight_failed")
-            ) is not None and alert.status == "smtp_accepted":
+                not observation.issues
+                and (
+                    alert := read_close_alert_mail(store.root, day, "preflight_failed")
+                )
+                is not None
+                and alert.status == "smtp_accepted"
+            ):
                 send_close_alert(day, "preflight_recovered", ())
         return store.read_schedule(day) or observation
 
@@ -195,11 +204,21 @@ class CloseWatchdog:
                 *command,
             ]
         )
+        environment = {**os.environ, "DITTO_SKIP_WORKER_DOTENV": "1"}
+        if name == "worker":
+            # The existing worker launcher derives all three identities together.
+            environment["DITTO_EXPECTED_WORKER_SHA"] = environment["DITTO_GIT_SHA"]
+            for key in (
+                "DITTO_GIT_SHA",
+                "DITTO_RESEARCH_CODE_VERSION",
+                "DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH",
+            ):
+                environment.pop(key, None)
         self.children[name] = subprocess.Popen(  # noqa: S603 - fixed launchers, no shell
             argv,
             cwd=self.checkout,
             stdin=subprocess.DEVNULL,
-            env={**os.environ, "DITTO_SKIP_WORKER_DOTENV": "1"},
+            env=environment,
         )
 
     def stop(self) -> None:
@@ -220,6 +239,17 @@ def _watch_day(now: datetime) -> date | None:
     return None
 
 
+def _calendar_status(day: date) -> str:
+    try:
+        container = make_app_container(read_only_metadata=True)
+        try:
+            return container.get(MetadataQueryFacade).calendar_status(day.isoformat())
+        finally:
+            container.close()
+    except sqlite3.OperationalError:
+        return "missing"
+
+
 def _listening(port: int) -> bool:
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=1):
@@ -236,6 +266,27 @@ def _prefect_ready(port: int) -> bool:
         return False
 
 
+def _validate_checkout(checkout: Path, parser: argparse.ArgumentParser) -> None:
+    if not (checkout / "scripts/start-prefect-worker.sh").is_file():
+        parser.error("Missing worker launcher in --checkout")
+    expected = os.getenv("DITTO_GIT_SHA", "")
+    if re.fullmatch(r"[a-f0-9]{40}", expected) is None:
+        parser.error("DITTO_GIT_SHA must be the full deployed Git SHA")
+    git = shutil.which("git")
+    if git is None:
+        parser.error("Git is required to verify --checkout")
+    candidate = subprocess.run(  # noqa: S603 - fixed Git args and explicit checkout
+        [git, "rev-parse", "--verify", "HEAD"],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=5,
+    )
+    if candidate.returncode or candidate.stdout.strip() != expected:
+        parser.error("DITTO_GIT_SHA must match --checkout HEAD")
+
+
 def main() -> None:
     """Run under the workstation launcher with explicit, isolated runtime paths."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -244,11 +295,14 @@ def main() -> None:
     parser.add_argument("--prefect-port", type=int, required=True)
     parser.add_argument("--notify", action="store_true")
     args = parser.parse_args()
+    checkout = args.checkout.resolve()
     cache = configured_cache_root()
     if cache is None or not cache.is_absolute():
         parser.error("DITTO_CACHE_ROOT must be an absolute path")
-    if re.fullmatch(r"[a-f0-9]{40}", os.getenv("DITTO_GIT_SHA", "")) is None:
-        parser.error("DITTO_GIT_SHA must be the full deployed Git SHA")
+    state = configured_state_root()
+    if state is None or not state.is_absolute():
+        parser.error("DITTO_STATE_ROOT must be an absolute path")
+    _validate_checkout(checkout, parser)
     if (
         not all(0 < port <= _MAX_PORT for port in (args.api_port, args.prefect_port))
         or args.api_port == args.prefect_port
@@ -257,7 +311,7 @@ def main() -> None:
     os.environ["PREFECT_API_URL"] = f"http://127.0.0.1:{args.prefect_port}/api"
     os.environ["DITTO_PREFECT_PORT"] = str(args.prefect_port)
     watcher = CloseWatchdog(
-        args.checkout.resolve(), cache, args.api_port, args.prefect_port, args.notify
+        checkout, cache, args.api_port, args.prefect_port, args.notify
     )
     with (
         FileLockManager(cache / "close-watch").acquire("watchdog", timeout=0),
@@ -281,6 +335,8 @@ def main() -> None:
                     logger.error("Close watch check failed", reason=str(error))
                 sleep(30)
         except KeyboardInterrupt:
+            pass
+        finally:
             watcher.stop()
 
 

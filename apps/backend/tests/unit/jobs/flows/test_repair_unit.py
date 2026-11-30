@@ -530,6 +530,7 @@ def _nightly(
     from ditto_application.processes.ingestion.backfill_manager import BackfillManager
     from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
     from ditto_application.processes.ingestion.retry_manager import RetryManager
+    from ditto_apps.jobs import close_session
     from ditto_apps.jobs.flows import repair as repair_module
     from ditto_data.catalog.source_health_evidence import SourceHealthFacts
 
@@ -588,6 +589,9 @@ def _nightly(
     mocker.patch.object(
         repair_module, "perf_counter", side_effect=lambda: source.clock["now"]
     )
+    mocker.patch.object(
+        close_session, "perf_counter", side_effect=lambda: source.clock["now"]
+    )
     mocker.patch("ditto_apps.close_events.configured_state_root", return_value=tmp_path)
     return source, logs
 
@@ -631,25 +635,30 @@ class TestDailyRepairWindowAndBudget:
             close_session.CloseReleaseVerifications, "from_container"
         )
         verifications.return_value.registered_days.return_value = ()
+
+        def publish_day(day, **_):
+            if day == earlier:
+                raise failure("older session failed")
+            return ClosePublicationReceipt(
+                trade_date=day,
+                checked_at=checked_at,
+                status="published",
+                data_version_id="a" * 64,
+                etf_data_version_id="e" * 64,
+            )
+
         publish = mocker.patch.object(
-            close_session,
-            "run_close_session",
-            side_effect=[
-                failure("first session failed"),
-                ClosePublicationReceipt(
-                    trade_date=later,
-                    checked_at=checked_at,
-                    status="published",
-                    data_version_id="a" * 64,
-                    etf_data_version_id="e" * 64,
-                ),
-            ],
+            close_session, "run_close_session", side_effect=publish_day
         )
 
         with pytest.raises(RuntimeError, match="close recovery blocked: 2026-11-23"):
             _prefect_runner(repair_module.daily_repair_flow)()
 
-        assert [call.args[0] for call in publish.call_args_list] == [earlier, later]
+        assert [call.args[0] for call in publish.call_args_list] == [
+            later,
+            later,
+            earlier,
+        ]
         diagnostic = ClosePublicationReceipt.model_validate_json(
             (tmp_path / "recovery-errors" / f"{earlier.isoformat()}.json").read_bytes()
         )
@@ -716,9 +725,54 @@ class TestDailyRepairWindowAndBudget:
 
         result = _prefect_runner(repair_module.daily_repair_flow)()
 
-        assert [call.args[0] for call in publish.call_args_list] == [boundary, target]
+        assert [call.args[0] for call in publish.call_args_list] == [
+            target,
+            target,
+            boundary,
+        ]
         assert result["summary"]["close_blocked_dates"] == []
         assert store.read(older) == archived
+
+    def test_nightly_rechecks_publication_after_repairing_etf_inputs(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
+        from ditto_apps.jobs import close_session
+        from ditto_apps.jobs.flows import repair as repair_module
+
+        source, _ = _nightly(mocker, tmp_path)
+        day = date(2026, 11, 24)
+        mocker.patch.object(
+            repair_module, "close_publication_enabled", return_value=True
+        )
+        mocker.patch.object(close_session, "make_app_container")
+        mocker.patch.object(
+            close_session, "close_operations_root", return_value=tmp_path
+        )
+        mocker.patch.object(close_session, "resolve_previous_close", return_value=day)
+        archive = mocker.patch.object(
+            close_session.CloseReleaseVerifications, "from_container"
+        )
+        archive.return_value.registered_days.return_value = ()
+
+        states = []
+
+        def publish(target, **_):
+            status = (
+                "published"
+                if ("etf_daily", day.isoformat()) in source.requests
+                else "blocked"
+            )
+            states.append(status)
+            return ClosePublicationReceipt(
+                trade_date=target,
+                checked_at=datetime.now(UTC),
+                status=status,
+            )
+
+        mocker.patch.object(close_session, "run_close_session", side_effect=publish)
+        report = _prefect_runner(repair_module.daily_repair_flow)()
+        assert states == ["blocked", "published"]
+        assert report["summary"]["close_blocked_dates"] == []
 
     def test_nightly_scan_stops_at_the_window_and_runs_refresh_first(
         self, mocker: MockerFixture, tmp_path: Path

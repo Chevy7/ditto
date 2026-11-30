@@ -205,8 +205,8 @@ class CloseDeadlineReceipt(BaseModel):
 class CloseScheduleEvidence(BaseModel):
     """Host-side observation of the original night run and its recovery."""
 
-    scheduled_at: datetime
-    checked_at: datetime
+    scheduled_at: AwareDatetime
+    checked_at: AwareDatetime
     status: str
     deployment_version: str | None = None
     queued_version: str | None = None
@@ -214,6 +214,7 @@ class CloseScheduleEvidence(BaseModel):
     flow_run_id: str | None = None
     original_flow_run_id: str | None = None
     missed_at: datetime | None = None
+    initial_issues: tuple[str, ...] = ()
     issues: tuple[str, ...] = ()
 
 

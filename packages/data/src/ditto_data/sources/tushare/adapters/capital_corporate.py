@@ -289,7 +289,7 @@ class CapitalCorporateTushareAdapter(BaseTushareAdapter):
                     if isinstance(item, DittoError)
                     and "code" in item.details
                     and item.details.get("failure_code")
-                    in (None, "SOURCE_PERMISSION_DENIED")
+                    in (None, "SOURCE_PERMISSION_DENIED", "SOURCE_UNSUPPORTED")
                 ]
                 if _RIGHTS_ENDPOINT_UNKNOWN_CODE not in chain_codes:
                     raise

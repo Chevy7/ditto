@@ -37,6 +37,7 @@ def test_host_recovery_reuses_queued_run_and_backfills_a_missed_run(
     observed = close_alerts.recover_nightly_run(client, day, now)
     assert observed.status == "scheduled"
     assert observed.flow_run_id == str(original.id)
+    assert observed.missed_at == scheduled
     client.create_flow_run_from_deployment.assert_not_called()
 
     client.read_flow_runs.return_value = []
@@ -53,6 +54,10 @@ def test_host_recovery_reuses_queued_run_and_backfills_a_missed_run(
         client.create_flow_run_from_deployment.call_args.kwargs["idempotency_key"]
         == f"ditto-close-recovery:{day}"
     )
+    replay.state_type = StateType.CRASHED
+    exhausted = close_alerts.recover_nightly_run(client, day, now)
+    assert exhausted.status == "blocked"
+    assert exhausted.issues == ("NIGHTLY_RECOVERY_EXHAUSTED",)
 
 
 @pytest.mark.parametrize("defect", [None, "worker", "schedule", "terminal", "api"])

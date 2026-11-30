@@ -11,6 +11,7 @@ from ditto_apps.jobs.flows.deploy import (
     deploy_all_flows,
     list_flows,
 )
+from prefect.schedules import Cron
 from prefect.types.entrypoint import EntrypointType
 from pytest_mock import MockerFixture
 
@@ -594,6 +595,21 @@ class TestFlowDeploymentContracts:
             config = configs[f"close-session-deadline-{label}"]
             assert config.parameters == {"morning": morning}
             assert config.schedule is not None
+
+    def test_margin_cutover_replaces_the_four_morning_slots(
+        self, monkeypatch, time_machine
+    ) -> None:
+        time_machine.move_to("2026-11-30T08:00:00+08:00", tick=False)
+        monkeypatch.setenv("DITTO_MARGIN_FIRST_FETCH_EFFECTIVE_ON", "2026-11-30")
+        margins = {
+            item.deployment_name: item.schedule
+            for item in _get_flow_configs("ingestion")
+            if item.deployment_name.startswith("margin-published-")
+        }
+        assert set(margins) == {"margin-published-0950", "margin-published-2155"}
+        assert margins["margin-published-0950"] == Cron(
+            "50 9 * * 1-5", timezone="Asia/Shanghai"
+        )
 
 
 @pytest.mark.unit
