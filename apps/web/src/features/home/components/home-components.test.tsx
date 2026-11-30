@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -10,6 +10,7 @@ import { mockDecisionBanner, mockHomePulse } from "@/mocks/fixtures/home";
 import { homeHandlers } from "@/mocks/handlers/home";
 import { portfolioHandlers } from "@/mocks/handlers/portfolio";
 import { server } from "@/mocks/server";
+import { currentDecisionKey } from "../hooks/use-home-live-projection";
 import { BannerSection } from "./banner-section";
 import { CloseDataHealth } from "./close-data-health";
 import { DataHealthSection } from "./data-health-section";
@@ -81,8 +82,7 @@ function createQueryClient(): QueryClient {
 	});
 }
 
-function createWrapper() {
-	const queryClient = createQueryClient();
+function createWrapper(queryClient = createQueryClient()) {
 	return function Wrapper({ children }: { children: ReactNode }) {
 		return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 	};
@@ -403,6 +403,22 @@ describe("BannerSection", () => {
 });
 
 describe("HomePage", () => {
+	it("withdraws an open order handoff if the selected decision loses evidence", async () => {
+		vi.stubEnv("VITE_USE_MOCK", "false");
+		const user = userEvent.setup();
+		const queryClient = createQueryClient();
+		render(<HomePage loadMarketContext={loadMarketContext} />, { wrapper: createWrapper(queryClient) });
+		await user.click(await within(screen.getByTestId("priority-queue")).findByRole("button", { name: "查看详情" }));
+		await user.click(await screen.findByRole("button", { name: "形成订单前检查" }));
+		expect(await screen.findByRole("link", { name: "进入信号收件箱复核" })).toBeVisible();
+
+		server.use(http.get("/api/v1/manual/daily-decision/v3", () => HttpResponse.error()));
+		await act(async () => {
+			await queryClient.invalidateQueries({ queryKey: currentDecisionKey });
+		});
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "订单交接确认" })).not.toBeInTheDocument());
+	});
+
 	it("live 模式保留同一 Command Center 工作面而不是整页占位", async () => {
 		vi.stubEnv("VITE_USE_MOCK", "false");
 		render(<HomePage loadMarketContext={loadMarketContext} />, { wrapper: createWrapper() });
