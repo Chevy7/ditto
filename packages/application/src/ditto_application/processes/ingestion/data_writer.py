@@ -811,34 +811,52 @@ class IngestionDataWriter:
     def _write_etf_reference_config(
         self, df: pl.DataFrame, trade_date: str
     ) -> WriteResult:
-        """按声明登记 source='config' 映射；未解析身份的标的 fail closed。"""
+        """Register config aliases and separately verify archived ETF halts."""
         if df.is_empty() or "source_ticker" not in df.columns:
             raise AppProcessError(
                 "etf_reference declaration is empty; refusing identity-free write"
             )
+        instruments = self._metadata_service.instrument
+        observed_at = datetime.now(UTC)
+        observation_day = _normalize_iso_date(trade_date)
         evidence_dates: dict[str, str] = {}
+        unresolved: set[str] = set()
         for row in df.to_dicts():
             ticker = str(row["source_ticker"])
             day = _normalize_iso_date(str(row["effective_from"]))
+            if (
+                row["field"] == "trading_restriction"
+                and row["value"] == "full_session_suspension"
+                and row["effective_to"] is not None
+            ):
+                end = _normalize_iso_date(str(row["effective_to"]))
+                if end <= observation_day:
+                    # The retained fact is historical only. Keep existing config
+                    # aliases and verify the claim at its provider identity.
+                    if not instruments.has_etf_identity_during(
+                        ticker, start=day, end=end, observed_at=observed_at
+                    ):
+                        unresolved.add(ticker)
+                    continue
             # 身份锚定取该标的最早有证据日期（与映射登记合同一致），
             # 不随声明字段排序/增删漂移。
             if ticker not in evidence_dates or day < evidence_dates[ticker]:
                 evidence_dates[ticker] = day
-        resolved = (
-            self._metadata_service.instrument.resolve_config_reference_instruments(
+        if not unresolved:
+            resolved = instruments.resolve_config_reference_instruments(
                 sorted(evidence_dates),
                 evidence_dates=evidence_dates,
-                observed_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                observed_at=observed_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
             )
-        )
-        unresolved = sorted(set(evidence_dates) - set(resolved))
+            unresolved = set(evidence_dates) - set(resolved)
         if unresolved:
+            missing = tuple(sorted(unresolved))
             raise AppProcessError(
                 "etf_reference declaration identity is unresolved: "
-                + ", ".join(unresolved)
+                + ", ".join(missing)
                 + "; ingest etf_basic first",
                 field="source_ticker",
-                value=tuple(unresolved),
+                value=missing,
             )
         return _to_write_result("etf_reference", 0, df, len(df))
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sqlite3
 from contextlib import closing
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -258,27 +259,25 @@ _DECLARATION = {
 }
 
 
-@pytest.mark.integration
-@pytest.mark.pit
-def test_config_declaration_supplements_paper_reference_facts(
+@pytest.fixture
+def configured_etf_reference(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     respx_mock,
     time_machine,
-) -> None:
-    """config-source etf_reference goes through the real ingestion chain."""
+) -> tuple[Path, Path]:
     repo = Path(__file__).parents[5]
     config_root = tmp_path / "config-root"
     shutil.copytree(repo / "config", config_root / "config")
-    (config_root / "config" / "default" / "etf_reference.json").write_text(
-        json.dumps(_DECLARATION, ensure_ascii=False)
-    )
+    config_path = config_root / "config" / "default" / "etf_reference.json"
+    config_path.write_text(json.dumps(_DECLARATION, ensure_ascii=False))
     monkeypatch.setenv("ENVIRONMENT", "testing")
     monkeypatch.setenv("DITTO_CONFIG_ROOT", str(config_root))
     monkeypatch.setenv("DITTO_STATE_ROOT", str(tmp_path / "state"))
     monkeypatch.setenv("DITTO_CACHE_ROOT", str(tmp_path / "cache"))
     monkeypatch.setenv("TUSHARE_TOKEN", "recorded-provider-test")
     root = tmp_path / "state"
+    monkeypatch.setenv("SQLITE_PATH", str(root / "metadata" / "metadata.sqlite"))
     root.mkdir()
     assert MetadataDbInitProvider().initialize(root).success
     respx_mock.post("http://api.tushare.pro").mock(side_effect=_response)
@@ -287,6 +286,15 @@ def test_config_declaration_supplements_paper_reference_facts(
         for dataset in ("calendar", "etf_basic", "etf_daily"):
             result = bundle.coordinator.ingest_date(dataset, "2026-09-30")
             assert result.status == "success", result
+    return root, config_path
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_config_declaration_supplements_paper_reference_facts(
+    configured_etf_reference: tuple[Path, Path],
+) -> None:
+    """config-source etf_reference goes through the real ingestion chain."""
     with create_ingestion_bundle("config") as bundle:
         previous_day = bundle.coordinator.ingest_date("etf_reference", "2026-09-29")
         assert previous_day.status == "skipped"
@@ -343,6 +351,111 @@ def test_config_declaration_supplements_paper_reference_facts(
             "effective_from"
         ].to_list() == ["2026-09-15"]
         assert all(frame["basis"].str.starts_with("recorded test basis"))
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_config_declaration_retains_historical_halt_on_existing_mapping(
+    configured_etf_reference: tuple[Path, Path], time_machine
+) -> None:
+    root, config_path = configured_etf_reference
+    with create_ingestion_bundle("config") as bundle:
+        assert (
+            bundle.coordinator.ingest_date("etf_reference", "2026-09-30").status
+            == "success"
+        )
+        (original,) = bundle.snapshot_reader.list_snapshots(
+            dataset_id="etf_reference", source="config"
+        )
+    with closing(make_app_container()) as container:
+        identity = container.get(
+            MetadataService
+        ).instrument.resolve_instrument_ids_batch(
+            ["510300.SH"],
+            "config",
+            "2026-09-01",
+        )
+        assert identity
+    historical_halt = {
+        "value": "full_session_suspension",
+        "unit": "text",
+        "effective_from": "2026-08-27",
+        "effective_to": "2026-08-29",
+        "basis": "recorded test basis: historical exchange suspension",
+    }
+    expanded = {
+        **_DECLARATION,
+        "instruments": [
+            *_DECLARATION["instruments"],
+            {
+                "source_ticker": "510300.SH",
+                "facts": {"trading_restriction": historical_halt},
+            },
+        ],
+    }
+    config_path.write_text(json.dumps(expanded, ensure_ascii=False))
+    next_observation = datetime(2026, 9, 30, 15, tzinfo=UTC)
+    # Control SQLite's independent clock and exercise both sides of the cutoff.
+    with closing(sqlite3.connect(root / "metadata" / "metadata.sqlite")) as database:
+        database.execute(
+            "UPDATE instrument_mapping SET created_at = ? "
+            "WHERE source = 'tushare' AND source_ticker = '510300.SH'",
+            (next_observation.isoformat(),),
+        )
+        database.commit()
+    time_machine.move_to(next_observation - timedelta(seconds=1), tick=False)
+    with create_ingestion_bundle("config") as bundle:
+        premature = bundle.coordinator.ingest_date(
+            "etf_reference", "2026-09-30", force=True
+        )
+        assert premature.status == "failed"
+        assert "unresolved" in (premature.message or "")
+
+    time_machine.move_to(next_observation, tick=False)
+    with create_ingestion_bundle("config") as bundle:
+        refreshed = bundle.coordinator.ingest_date(
+            "etf_reference", "2026-09-30", force=True
+        )
+        assert refreshed.status == "success", refreshed
+        assert refreshed.row_count == 11
+        receipts = bundle.snapshot_reader.list_snapshots(
+            dataset_id="etf_reference", source="config"
+        )
+        assert sorted(
+            (receipt.created_at, receipt.row_count) for receipt in receipts
+        ) == [
+            (original.created_at, 10),
+            (next_observation, 11),
+        ]
+        assert original in receipts
+
+    with closing(make_app_container()) as container:
+        instrument_service = container.get(MetadataService).instrument
+        assert (
+            instrument_service.resolve_instrument_ids_batch(
+                ["510300.SH"], "config", "2026-08-27"
+            )
+            == {}
+        )
+        assert (
+            instrument_service.resolve_instrument_ids_batch(
+                ["510300.SH"], "config", "2026-09-01"
+            )
+            == identity
+        )
+
+    historical_halt.update(effective_from="2012-05-25", effective_to="2012-05-26")
+    config_path.write_text(json.dumps(expanded, ensure_ascii=False))
+    with create_ingestion_bundle("config") as bundle:
+        rejected = bundle.coordinator.ingest_date(
+            "etf_reference", "2026-09-30", force=True
+        )
+        assert rejected.status == "failed"
+        assert "unresolved" in (rejected.message or "")
+        retained = bundle.snapshot_reader.list_snapshots(
+            dataset_id="etf_reference", source="config"
+        )
+        assert tuple(retained) == tuple(receipts)
 
 
 @pytest.mark.integration

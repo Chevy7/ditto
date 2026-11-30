@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any, ClassVar, Literal
 
 import polars as pl
@@ -473,6 +473,40 @@ class InstrumentService:
             "unresolved_n_code": unresolved,
             "conflict": conflict,
         }
+
+    def has_etf_identity_during(
+        self,
+        source_ticker: str,
+        *,
+        start: str,
+        end: str,
+        observed_at: datetime,
+    ) -> bool:
+        """Require one known provider identity covering the whole dated ETF fact."""
+        mappings = self._instrument_reader.find_mapping_history(
+            source_ticker, source="tushare", asset_class="etf"
+        )
+        visible: list[dict[str, Any]] = []
+        for mapping in mappings:
+            try:
+                known_at = datetime.fromisoformat(str(mapping["created_at"]))
+            except ValueError:
+                return False
+            if known_at.tzinfo is None:
+                known_at = known_at.replace(tzinfo=UTC)
+            if known_at <= observed_at:
+                visible.append(mapping)
+        # A declaration names the ticker only, so it cannot disambiguate reuse.
+        if len({mapping["instrument_id"] for mapping in visible}) != 1:
+            return False
+        return any(
+            mapping["list_date"] is not None
+            and mapping["list_date"] <= start
+            and mapping["effective_from"] <= start
+            and (mapping["effective_to"] is None or end <= mapping["effective_to"])
+            and (mapping["delist_date"] is None or end <= mapping["delist_date"])
+            for mapping in visible
+        )
 
     @traced("metadata.identity.resolve_config_reference_instruments")
     def resolve_config_reference_instruments(
