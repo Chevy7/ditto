@@ -108,6 +108,39 @@ def test_host_records_a_stale_pending_claim_without_starting_another_run(
     client.create_flow_run_from_deployment.assert_not_called()
 
 
+def test_host_distinguishes_an_exit_from_a_missing_schedule(monkeypatch) -> None:
+    day = date(2026, 11, 30)
+    scheduled = close_alerts.nightly_scheduled_at(day)
+    version = "a" * 40
+    monkeypatch.setenv("DITTO_GIT_SHA", version)
+    monkeypatch.setattr(close_alerts.os, "kill", Mock(side_effect=ProcessLookupError()))
+    client = Mock()
+    client.read_deployment_by_name.return_value = Mock(
+        id=uuid4(), version=version, paused=False
+    )
+    original = Mock(
+        id=uuid4(),
+        auto_scheduled=True,
+        expected_start_time=scheduled,
+        deployment_version=version,
+        state_type=StateType.RUNNING,
+        state=Mock(timestamp=scheduled),
+        infrastructure_pid="1234",
+    )
+    client.read_flow_runs.return_value = [original]
+    client.create_flow_run_from_deployment.return_value = Mock(
+        id=uuid4(), deployment_version=version, state_type=StateType.SCHEDULED
+    )
+
+    now = scheduled + timedelta(minutes=6)
+    observed = close_alerts.recover_nightly_run(client, day, now)
+    assert observed.status == "requeued"
+    assert observed.original_flow_run_id == str(original.id)
+    assert observed.missed_at == now
+    assert observed.initial_issues == ("NIGHTLY_RUN_PROCESS_EXITED",)
+    client.create_flow_run_from_deployment.assert_called_once()
+
+
 @pytest.mark.parametrize("defect", [None, "worker", "schedule", "terminal", "api"])
 def test_preflight_checks_the_current_nightly_handoff(
     mocker, monkeypatch, defect

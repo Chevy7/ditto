@@ -143,8 +143,9 @@ class _RecordingStore:
 
     def record_publication(
         self, prior: ClosePublicationReceipt | None, receipt: ClosePublicationReceipt
-    ) -> None:
+    ) -> ClosePublicationReceipt:
         self.recorded.append((prior, receipt))
+        return receipt
 
     def write(self, receipt: ClosePublicationReceipt) -> None:
         self.written.append(receipt)

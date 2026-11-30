@@ -125,8 +125,9 @@ test.describe
 		await page.goto(`${webOrigin}/research/backtests/${RUN_ID}`);
 		await page.getByRole("tab", { name: "成交" }).click();
 
-		const tableRows = await page.locator("[data-info-unit='trade-record']").count();
-		expect(tableRows).toBeGreaterThan(0);
+		const records = page.locator("[data-info-unit='trade-record']");
+		await expect(records.first()).toBeVisible();
+		const tableRows = await records.count();
 
 		const exportButton = page.getByRole("button", { name: "导出成交 CSV" });
 		await exportButton.focus();

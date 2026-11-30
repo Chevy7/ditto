@@ -15,6 +15,7 @@ import pytest
 import yaml
 from dishka import make_async_container
 from dishka.integrations.fastapi import setup_dishka
+from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.ingestion.advance_history import (
     CLOSE_ETF_HISTORY,
     PublishCloseHistory,
@@ -717,9 +718,8 @@ def test_delayed_cutoff_uses_the_scope_recovery_time(
     if rechecked:
         # A retained receipt from a repeated check may only have the shared
         # original invalidation time and a newer per-scope check time.
-        store.record_publication(
-            blocked,
-            blocked.model_copy(update={"checked_at": _NOW + timedelta(minutes=40)}),
+        store.write(
+            blocked.model_copy(update={"checked_at": _NOW + timedelta(minutes=40)})
         )
     obj.write_bytes(original)
     time_machine.move_to(_NOW + timedelta(minutes=50), tick=False)
@@ -732,6 +732,48 @@ def test_delayed_cutoff_uses_the_scope_recovery_time(
         CLOSE_ETF_HISTORY: "unknown_at_deadline"
         if rechecked
         else "published_after_deadline",
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_repeated_scope_loss_keeps_its_own_cutoff_with_other_scope_pending(
+    tmp_path, mocker, time_machine, close_publications
+) -> None:
+    canonical, stock, _ = close_publications
+    time_machine.move_to(_NOW, tick=False)
+    with canonical.publication_batch():
+        canonical.register_release(_DAY, {FULL_A_SHARE_HISTORY: stock}, {})
+    mocker.patch.object(close_session, "_stale_code_identity", return_value=None)
+    mocker.patch.object(close_session, "_finish_factors", side_effect=lambda r: r)
+    mocker.patch.object(
+        close_session,
+        "publish_close_history",
+        side_effect=AppBuilderError(
+            "ETF source pending", details={"close_inputs_pending": True}
+        ),
+    )
+    part = canonical.bind(stock).manifest.datasets["stock_daily"].files[0]
+    obj = canonical.root / "objects" / f"{part.sha256}.parquet"
+    original = obj.read_bytes()
+    close_session.run_close_session(_DAY)
+    for minutes, content in (
+        (5, b"corrupted"),
+        (10, original),
+        (25, b"corrupted"),
+        (40, b"corrupted"),
+        (50, original),
+    ):
+        time_machine.move_to(_NOW + timedelta(minutes=minutes), tick=False)
+        obj.write_bytes(content)
+        assert close_session.run_close_session(_DAY).status == "blocked"
+
+    cutoff = _NOW + timedelta(minutes=35)
+    close_session.run_close_session(_DAY, scheduled_cutoff=cutoff)
+    (receipt,) = CloseSessionEvidence(tmp_path).read_cutoffs(_DAY)
+    assert receipt.scope_status == {
+        FULL_A_SHARE_HISTORY: "published_after_deadline",
+        CLOSE_ETF_HISTORY: "open_at_check",
     }
 
 
@@ -866,6 +908,44 @@ def test_etf_dividend_arrival_and_permanent_error_have_distinct_alerts(
     time_machine.move_to(cutoff, tick=False)
     close_session.run_close_session(_DAY, scheduled_cutoff=cutoff)
     assert notices.call_count == mail_count
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("error_code", "missing_today", "issue"),
+    [
+        ("EMPTY_DATA_UNEXPECTED", True, "REQUIRED_INPUTS_PENDING"),
+        ("SOURCE_PERMISSION_DENIED", True, "SCOPE_PUBLICATION_BLOCKED"),
+        ("EMPTY_DATA_UNEXPECTED", False, "SCOPE_PUBLICATION_BLOCKED"),
+    ],
+)
+def test_etf_quotes_wait_only_for_a_current_day_source_gap(
+    mocker, time_machine, close_publications, error_code, missing_today, issue
+) -> None:
+    canonical, stock, _ = close_publications
+    time_machine.move_to(_NOW, tick=False)
+    with canonical.publication_batch():
+        canonical.register_release(_DAY, {FULL_A_SHARE_HISTORY: stock}, {})
+    mocker.patch.object(close_session, "_stale_code_identity", return_value=None)
+    mocker.patch.object(close_session, "_finish_factors", side_effect=lambda r: r)
+    notices = mocker.patch.object(close_session, "_notify")
+    container = mocker.patch.object(ingestion, "make_app_container").return_value
+    publisher = container.get.return_value
+    publisher.missing_etf_dividend_tails.return_value = ()
+    missing_day = _DAY if missing_today else _DAY - timedelta(days=1)
+    publisher.run_scope.side_effect = AppBuilderError(
+        "canonical publication lacks required quotes",
+        details={"missing_quote_days": [missing_day.isoformat()]},
+    )
+    publisher.get_log.return_value = Mock(error_code=error_code)
+
+    publication = close_session.run_close_session(_DAY)
+    assert publication.data_version_id == stock
+    assert publication.scope_issues == {CLOSE_ETF_HISTORY: issue}
+    cutoff = _NOW + timedelta(minutes=35)
+    time_machine.move_to(cutoff, tick=False)
+    close_session.run_close_session(_DAY, scheduled_cutoff=cutoff)
+    assert notices.call_count == int(issue == "SCOPE_PUBLICATION_BLOCKED")
 
 
 @pytest.mark.integration

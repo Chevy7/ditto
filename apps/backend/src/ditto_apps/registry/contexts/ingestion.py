@@ -313,6 +313,31 @@ def read_repair_holes(
         container.close()
 
 
+def _close_provider_input_pending(error_code: str | None) -> bool:
+    return error_code == "EMPTY_DATA" or is_retryable_ingestion_failure(error_code)
+
+
+def _publish_close_scope(
+    container: Container,
+    close: PublishCloseHistory,
+    trade_date: str,
+    scope_key: str,
+    qualify: Callable[[dict[str, str]], None],
+) -> dict[str, str]:
+    try:
+        return close.run_scope(trade_date, scope_key, qualify)
+    except AppBuilderError as error:
+        if scope_key == CLOSE_ETF_HISTORY and error.details.get(
+            "missing_quote_days"
+        ) == [trade_date]:
+            log = container.get(IngestionLogStore).get_log(
+                "etf_daily", "tushare", trade_date
+            )
+            if log is not None and _close_provider_input_pending(log.error_code):
+                error.details["close_inputs_pending"] = True
+        raise
+
+
 def publish_close_history(
     trade_date: str,
     *,
@@ -349,8 +374,9 @@ def publish_close_history(
                             f"ETF 分红覆盖待补 {gap.instrument_id} "
                             + f"{gap.start_date}..{gap.end_date}: {reason}",
                             details={
-                                "close_inputs_pending": result.error == "EMPTY_DATA"
-                                or is_retryable_ingestion_failure(result.error),
+                                "close_inputs_pending": _close_provider_input_pending(
+                                    result.error
+                                ),
                             },
                         )
 
@@ -381,7 +407,7 @@ def publish_close_history(
                 raise AppBuilderError("策略发布预检阻断。 " + " | ".join(failures))
 
         versions = (
-            close.run_scope(trade_date, scope_key, qualify)
+            _publish_close_scope(container, close, trade_date, scope_key, qualify)
             if scope_key is not None
             else close.run(
                 trade_date,

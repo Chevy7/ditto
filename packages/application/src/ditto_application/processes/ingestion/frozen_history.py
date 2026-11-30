@@ -3260,7 +3260,14 @@ class FrozenHistoryProvider:
         if missing.height:
             raise AppBuilderError(
                 "canonical publication lacks required quotes: "
-                + missing.head(5).write_json()
+                + missing.head(5).write_json(),
+                details={
+                    "missing_quote_days": missing["trade_date"]
+                    .unique()
+                    .sort()
+                    .cast(pl.String)
+                    .to_list()
+                },
             )
 
     def attach_etf_non_trading_valuations(

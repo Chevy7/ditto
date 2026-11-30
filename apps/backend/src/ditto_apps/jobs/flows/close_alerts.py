@@ -174,14 +174,9 @@ def recover_nightly_run(
         return _observe_existing_run(observation, usable_run, version)
     if now <= scheduled + _CLAIM_GRACE:
         return observation
-    failed = original.state if original is not None else None
-    observation.missed_at = failed.timestamp if failed is not None else scheduled
-    state_type = original.state_type if original is not None else None
-    observation.initial_issues = (
-        (f"NIGHTLY_RUN_{state_type.value}",)
-        if state_type is not None and state_type in _TERMINAL_FAILURE
-        else ("NIGHTLY_SCHEDULE_MISSING",)
-    )
+    missed_at, cause = _missed_original_run(original, scheduled, now)
+    observation.missed_at = missed_at
+    observation.initial_issues = (cause,)
     if now >= scheduled + _CATCH_UP_WINDOW:
         observation.status = "repair_window"
         observation.issues = ("NIGHTLY_AWAITING_NEAR_WINDOW_REPAIR",)
@@ -210,6 +205,20 @@ def recover_nightly_run(
     else:
         observation = _observe_existing_run(observation, replay, version)
     return observation
+
+
+def _missed_original_run(
+    original: FlowRun | None, scheduled: datetime, now: datetime
+) -> tuple[datetime, str]:
+    if original is None:
+        return scheduled, "NIGHTLY_SCHEDULE_MISSING"
+    if _orphaned(original):
+        return now, "NIGHTLY_RUN_PROCESS_EXITED"
+    state_type = original.state_type
+    occurred_at = original.state.timestamp if original.state is not None else now
+    return occurred_at, (
+        f"NIGHTLY_RUN_{state_type.value}" if state_type else "NIGHTLY_RUN_UNAVAILABLE"
+    )
 
 
 def _observe_existing_run(

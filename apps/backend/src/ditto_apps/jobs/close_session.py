@@ -161,10 +161,10 @@ class CloseSessionEvidence:
 
     def record_publication(
         self, prior: ClosePublicationReceipt | None, receipt: ClosePublicationReceipt
-    ) -> None:
-        """Archive version or qualification changes under the publication lock."""
+    ) -> ClosePublicationReceipt:
+        """Archive transitions and keep the original time of a repeated failure."""
         if prior == receipt:
-            return
+            return receipt
         if (
             prior is not None
             and (prior.data_version_id or prior.etf_data_version_id)
@@ -179,7 +179,11 @@ class CloseSessionEvidence:
             )
         ):
             self.archive_publication(prior)
-        self.write(receipt)
+        elif prior is not None and prior.invalidated_at and prior.scope_issues:
+            receipt = receipt.model_copy(update={"checked_at": prior.checked_at})
+        if prior != receipt:
+            self.write(receipt)
+        return receipt
 
     def adjustments(self, day: date) -> list[CloseAdjustmentReceipt]:
         """Read completed observations for the original business day in time order."""
@@ -662,8 +666,7 @@ def _observe_committed_publication(
         observed = observed.model_copy(
             update={"recovered_at": observed.recovered_at or datetime.now(UTC)}
         )
-    store.record_publication(original, observed)
-    return observed, outcome
+    return store.record_publication(original, observed), outcome
 
 
 def _check_close_deadline(
@@ -900,7 +903,7 @@ def _run_locked_close(
     receipt = _advance_session(
         container, store, report, prior, reconcile_publication=reconcile_publication
     )
-    store.record_publication(store.read(day), receipt)
+    receipt = store.record_publication(store.read(day), receipt)
     if FULL_A_SHARE_HISTORY in _published_versions(
         receipt
     ) and receipt.factor_status in {
@@ -1035,13 +1038,7 @@ def _advance_session(
         return receipt
     if stale := _stale_code_identity():
         return receipt.model_copy(
-            update={
-                "checked_at": receipt.checked_at
-                if receipt.status == "blocked"
-                else now,
-                "status": "blocked",
-                "reason": stale,
-            }
+            update={"checked_at": now, "status": "blocked", "reason": stale}
         )
     errors: dict[str, tuple[str, str]] = {}
     for scope in pending:
