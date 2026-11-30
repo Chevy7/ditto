@@ -12,7 +12,7 @@ export function useHomeLiveProjection<T>(
 	const { strategyId, accountId, tradeDate } = resolveTradingExecutionScope();
 	const queries = useQueryClient();
 
-	return useQuery({
+	const projection = useQuery({
 		queryKey: [...currentDecisionKey, strategyId, tradeDate ?? null, accountId ?? null],
 		queryFn: async () => {
 			let day = tradeDate;
@@ -38,4 +38,6 @@ export function useHomeLiveProjection<T>(
 		select: (report) => select(mapDailyDecisionV3ToHomeProjection(report)),
 		enabled: options.enabled,
 	});
+	// TanStack keeps the previous report after a failed refetch.
+	return projection.data !== undefined && projection.isRefetchError ? { ...projection, data: undefined } : projection;
 }

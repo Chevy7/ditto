@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -136,6 +136,26 @@ describe("Home live projection hooks", () => {
 		} finally {
 			window.history.replaceState(window.history.state, "", url);
 		}
+	});
+
+	it("clears the previous day's actionable projection when refetch rejects an older package", async () => {
+		vi.stubEnv("VITE_USE_MOCK", "false");
+		const { result } = renderHook(() => usePendingActions(), { wrapper: createWrapper() });
+		await waitFor(() => expect(result.current.data?.actions).toHaveLength(1));
+		expect(result.current.error).toBeNull();
+
+		server.use(
+			http.get("/api/v1/ingestion/close-readiness", () =>
+				HttpResponse.json({
+					data: { trade_date: "2026-07-03", calendar_status: "open", datasets: [], deadlines: [], mail: [] },
+				}),
+			),
+		);
+		await act(async () => {
+			await result.current.refetch();
+		});
+		await waitFor(() => expect(result.current.error?.message).toBe("决策信号日与查询不一致"));
+		expect(result.current.data).toBeUndefined();
 	});
 
 	it("fails closed when app composition omits the live MarketContext provider", async () => {
