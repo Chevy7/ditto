@@ -1,7 +1,7 @@
 # Ditto 数据基座稳定运行与分用途交付优化规格
 
 - 本地 ID：local-112
-- 状态：本地实施已提交，正式自然取证按原排程
+- 状态：本地实施和隔离验收已完成，正式自然取证按原排程
 - 标签：ready-for-agent
 - 负责人：Codex 承接本地实施。正式值守和各用途签收沿原分工
 - 父票：[数据全链路修复与日用验收统一规格](local-107.md)
@@ -146,7 +146,7 @@
 ## 2026-11-30 实施交接
 
 本地分支为 `codex/local-112`，实施检出位于 `/Users/chevy/Desktop/code/ditto-local-112`，
-固定比较基线为 `66cf8ab0f`。首个实现提交为 `3369b2a57`，同分支保留独立审查后的修订。
+固定比较基线为 `66cf8ab0f`。首个实现提交为 `3369b2a57`，本轮验收代码为 `9bfcf2110`。
 
 - 夜链在 Prefect 外探测 API、服务和 worker，原运行未领取时接回原队列，确认漏排时以原业务日补排一次。接续回执保留首个异常、原计划和领取版本。02:00 先处理最新业务日，在输入修补后按剩余预算复核。隔离 Prefect 服务与 worker 曾实际中断，两者重启后保留同一个补排 ID，2026-11-27 测试业务日只消费一次。 [操作入口](../../../operations/personal-workstation-operations.md#收盘独立值守与两融排程切换)
 - 摄取日志保留最后一次 Tushare 的分类、接口、代码和脱敏请求范围。超时、网络与限流仍可由既有补偿选择处理，权限、参数及契约错误保留具体终态。2022-03-30 持仓覆盖的真实源因尚待定点观察。
@@ -154,3 +154,10 @@
 - A 股与 ETF 分别通过当前用途资格后切换指针。同日接续合并登记并保留先完成范围的时间。联合及存档要求固定同一业务日。首页提供范围缺口、已验证版本和分范围截止。已确认损坏的同版在原截止后恢复时，原截止只按实际核验时间判定。 [发布 ADR](../../../adr/0003-data-storage-strategy.md)
 - 20:04 对正式 Prefect 只读核对时，`623b77d6a` 的 11 月 30 日 21:55 原运行仍为 `SCHEDULED`。三日自动发布、用途五日、正式切换后的 09:50 首抓、T3/T4 到件、真实账本及本人整版签收沿 local-107 原门槛记录。
 - 按正式 ETF 固定版本 `a93ae50b…` 的实际 13 只名册重算六字段，2026-12-31 为 13/13，2027-01-01 起为 0/13，共 73 条声明到期。本机日历暂列 2027-01-04 为边界后首个开市日。交易所正式公告、逐字段续期与获准摄取读回仍待确认。 [逐标的盘点](</Users/chevy/Desktop/code/ditto-local-112/.cache/local-112/etf-boundary.json>) · [上交所休市公告](https://www.sse.com.cn/disclosure/dealinstruc/closed/list/) · [深交所通知公告](https://www.szse.cn/disclosure/notice/general/index_1.html)
+
+### 本地验收记录
+
+- `9bfcf2110` 通过 `task verify-push` 选出的全库 `task check`。快速门 18,130 通过、17 跳过，Web 单测 2,289 通过，OpenAPI 一致性 4 通过，43 条架构规则通过。Python 3.13.14、Bun 1.3.14、Node v24.20.0。 [全库门禁](</Users/chevy/Desktop/code/ditto-local-112/.cache/local-112/verify-push-9bfcf2110.log>)
+- `9bfcf2110` 的 `task pit` 通过 1,090 项，`task test-system` 在隔离 Chromium 与应用中通过 121 项。CSV 下载的行数和固定运行身份与渲染后的成交记录一致。独立 Prefect 演练读回同一个补排 ID、部署与实际执行 SHA，服务和 worker 均重启，原业务日恰好消费一次。 [PIT](</Users/chevy/Desktop/code/ditto-local-112/.cache/local-112/pit-9bfcf2110.log>) · [系统测试](</Users/chevy/Desktop/code/ditto-local-112/.cache/local-112/system-9bfcf2110.log>) · [接续演练](</Users/chevy/Desktop/code/ditto-local-112/.cache/local-112/watch-smoke-9bfcf2110.log>)
+- `task test -- -q -n 5 --no-cov` 自 `2d1b3d6bb` 启动，19,030 通过、71 跳过。后续的两处变更是等价的 Application 依赖边界修正和修补单测夹具隔离，已在最终快速门、专项测试及系统测试复验。 [后端全量](</Users/chevy/Desktop/code/ditto-local-112/.cache/local-112/backend-2d1b3d6bb.log>)
+- 两轴独立复审关闭了执行身份、同夜补采后复核、重复失效截止误判、补排与原运行的原因归属、正常迟发与永久错误的告警分流等发现。再失效、再恢复的隔离反例保留原 22:45 失约，另一范围的独立资格照常记录。
