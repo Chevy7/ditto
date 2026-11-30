@@ -656,6 +656,24 @@ class FrozenHistoryProvider:
             return self._reader.list_snapshots(dataset_id=dataset_id, source=source)
         return tuple(self._inventory.get((dataset_id, source), ()))
 
+    def etf_delisting_dates(self) -> dict[tuple[str, str], str]:
+        """Use exit dates from a retained reference available at this freeze cutoff."""
+        rows, snapshots = self._reader.etf_delistings(
+            self._source, cutoff=self.frozen_at
+        )
+        for snapshot in snapshots:
+            visible = replace(
+                snapshot,
+                observations=tuple(
+                    t for t in snapshot.observations if t <= self.frozen_at
+                ),
+            )
+            self._source_evidence(visible)["verified"] = True
+        return {
+            (ticker, listed.isoformat()): delisted.isoformat()
+            for ticker, listed, delisted in rows.iter_rows()
+        }
+
     def _recipe(
         self,
         candidates: tuple[ProviderSnapshot, ...],

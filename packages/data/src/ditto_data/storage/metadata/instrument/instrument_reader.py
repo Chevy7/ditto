@@ -694,7 +694,7 @@ class InstrumentReader:
             """SELECT instrument_id, field, value, unit, observed_on, published_at,
                       effective_from, effective_to, source, source_snapshot_id
             FROM etf_reference_observation
-            WHERE source_snapshot_id = ? AND observed_on <= ?
+            WHERE source_snapshot_id = ? AND (field = 'delist_date' OR observed_on <= ?)
               AND published_at <= ? AND effective_from <= ?
               AND (field NOT IN ('daily_amount', 'nav_total_return',
                                  'benchmark_total_return')

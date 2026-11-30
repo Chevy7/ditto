@@ -87,6 +87,7 @@ def freeze_roster(
     start: str,
     source: str,
     original: dict[str, object] | None = None,
+    etf_delistings: dict[tuple[str, str], str] | None = None,
 ) -> Iterator[dict[str, object]]:
     """Retain every resolved identity even if a later member lacks evidence."""
     saved = original.get("roster") if original is not None else None
@@ -113,10 +114,13 @@ def freeze_roster(
             )
             if not ticker:
                 raise AppBuilderError(f"missing historical provider identity: {iid}")
+            delisted = record.get("delist_date")
+            if delisted is None and record["asset_class"] == "etf" and etf_delistings:
+                delisted = etf_delistings.get((ticker, listed))
             known[iid] = {
                 "instrument_id": iid,
                 "list_date": listed,
-                "delist_date": record.get("delist_date"),
+                "delist_date": delisted,
                 "ticker": str(record["ticker"]),
                 "exchange": str(record["exchange"]),
                 "asset_class": str(record["asset_class"]),

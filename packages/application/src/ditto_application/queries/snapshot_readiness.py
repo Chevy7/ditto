@@ -193,12 +193,16 @@ class SnapshotReadinessQuery:
         snapshot_id: str,
         required_from: date,
         required_to: date,
+        *,
+        completed_before: datetime | None = None,
     ) -> tuple[str, ...]:
         """Qualify one snapshot directly for whole-snapshot consumers."""
         if required_from > required_to:
             raise AppQueryError("snapshot readiness interval is reversed")
         snapshot = self._snapshots.get_snapshot(snapshot_id)
-        reasons = self._base_reasons(dataset_id, snapshot)
+        reasons = self._base_reasons(
+            dataset_id, snapshot, completed_before=completed_before
+        )
         if snapshot is None or snapshot.dataset_id != dataset_id:
             return reasons
         if self._date_partitioned(dataset_id) and (
@@ -211,14 +215,20 @@ class SnapshotReadinessQuery:
         return reasons
 
     def _base_reasons(
-        self, dataset_id: str, snapshot: ProviderSnapshot | None
+        self,
+        dataset_id: str,
+        snapshot: ProviderSnapshot | None,
+        *,
+        completed_before: datetime | None = None,
     ) -> tuple[str, ...]:
         if snapshot is None:
             return ("SNAPSHOT_MISSING",)
         if snapshot.dataset_id != dataset_id:
             return ("SNAPSHOT_CONFLICT",)
         reasons: list[str] = []
-        if not snapshot_completed(snapshot, self._lifecycle):
+        if not snapshot_completed(
+            snapshot, self._lifecycle, completed_before=completed_before
+        ):
             reasons.append("SNAPSHOT_INCOMPLETE")
         if not snapshot.payload_retained:
             reasons.append("SNAPSHOT_PAYLOAD_MISSING")

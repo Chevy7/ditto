@@ -14,13 +14,26 @@ from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import polars as pl
 import pytest
+import time_machine
+from ditto_application.fund_share_coverage import FundShareCoverage
 from ditto_application.processes.ingestion.data_writer import IngestionDataWriter
-from ditto_application.processes.ingestion.post_ingest import process_fetched_data
+from ditto_application.processes.ingestion.evidence_commit import (
+    IngestionEvidenceCommitter,
+)
+from ditto_application.processes.ingestion.frozen_history import FrozenHistoryProvider
+from ditto_application.processes.ingestion.post_ingest import (
+    PostIngestContext,
+    process_fetched_data,
+)
+from ditto_application.queries.etf_candidates import ETFCandidateQuery
+from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 from ditto_data.catalog.contracts import DataAssetRef
+from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
 from ditto_data.models.ingestion import IngestionResult
 from ditto_data.runtime.instrument_id_allocator import InstrumentIdAllocator
@@ -236,8 +249,6 @@ class TestEtfReferenceWriteSideIntegration:
         self, ingest: Callable[[], IngestionResult], metadata: MetadataService
     ) -> None:
         """Paper 候选查询（ETFCandidateQuery）消费新观察事实生成候选。"""
-        from ditto_application.queries.etf_candidates import ETFCandidateQuery
-
         ingest()
 
         query = ETFCandidateQuery(metadata=metadata)
@@ -254,6 +265,180 @@ class TestEtfReferenceWriteSideIntegration:
         names = {candidate.ticker: candidate.name for candidate in candidates}
         assert names["510300"] == "沪深300ETF"
         assert names["159915"] == "创业板ETF"
+
+    @pytest.mark.pit
+    def test_exit_date_requires_completion_at_the_cutoff(
+        self, writer: IngestionDataWriter, metadata: MetadataService, tmp_path: Path
+    ) -> None:
+        older = datetime(2026, 9, 18, 10, tzinfo=UTC)
+        observed = datetime(2026, 11, 30, 10, tzinfo=UTC)
+        completed = datetime(2026, 11, 30, 10, 5, tzinfo=UTC)
+        frame = self._etf_basic_frame().with_columns(pl.lit(1.0).alias("close"))
+        with _pipeline(tmp_path, "etf_basic") as pipeline:
+            snapshots = pipeline.ports.snapshot_reader
+            lifecycle = pipeline.ports.lifecycle_reader
+            context = replace(
+                pipeline.context,
+                data_writer=writer,
+                snapshot_reader=snapshots,
+                list_date_inference=MagicMock(),
+            )
+            reader = SnapshotReadService(
+                snapshots, FilesystemProviderPayloadStore(tmp_path), lifecycle
+            )
+            query = ETFCandidateQuery(
+                metadata, SnapshotReadinessQuery(snapshots, lifecycle), snapshots
+            )
+
+            def active(snapshot_id: str, cutoff: str, asof: str) -> dict[str, bool]:
+                return {
+                    item.ticker: item.is_active
+                    for item in query.list_candidates(
+                        asof=asof,
+                        cutoff=cutoff,
+                        source_snapshot_id=snapshot_id,
+                    )
+                }
+
+            with time_machine.travel(older, tick=False):
+                result = process_fetched_data(
+                    frame, "etf_basic", "2026-09-18", True, ctx=context
+                )
+                assert result.status == "success"
+            (original,) = snapshots.list_snapshots(dataset_id="etf_basic")
+            old_cutoff = "2026-09-21T00:00:00Z"
+            assert active(original.snapshot_id, old_cutoff, "2026-09-20")["159915"]
+
+            delistings = frame.with_columns(
+                pl.Series("list_status", ["D", "D"]),
+                pl.Series("list_date", [date(2012, 5, 29), date(2011, 12, 9)]),
+                pl.lit(date(2026, 9, 20)).alias("delist_date"),
+            )
+            later_context = replace(
+                context,
+                evidence_committer=IngestionEvidenceCommitter(
+                    ports=pipeline.ports, now=lambda: completed
+                ),
+            )
+            with time_machine.travel(observed, tick=False):
+                result = process_fetched_data(
+                    delistings, "etf_basic", "2026-11-30", True, ctx=later_context
+                )
+                assert result.status == "success"
+            later = next(
+                item
+                for item in snapshots.list_snapshots(dataset_id="etf_basic")
+                if item.request_start == "2026-11-30"
+            )
+            assert active(original.snapshot_id, old_cutoff, "2026-09-20")["159915"]
+            assert active(later.snapshot_id, "2026-11-30T10:02:00Z", "2026-09-20")[
+                "159915"
+            ]
+            assert active(later.snapshot_id, "2026-11-30T10:02:00Z", "2026-11-30")[
+                "159915"
+            ]
+            assert active(later.snapshot_id, "2026-11-30T10:06:00Z", "2026-09-19")[
+                "159915"
+            ]
+            assert "159915" not in active(
+                later.snapshot_id, "2026-11-30T10:06:00Z", "2026-09-20"
+            )
+            assert active(later.snapshot_id, "2026-11-30T10:06:00Z", "2026-11-30")[
+                "510300"
+            ]
+            assert not FrozenHistoryProvider(
+                reader, frozen_at=observed
+            ).etf_delisting_dates()
+            later_observation = datetime(2026, 11, 30, 10, 8, tzinfo=UTC)
+            with time_machine.travel(later_observation, tick=False):
+                pipeline.ports.snapshot_writer.append_snapshot(later)
+            provider = FrozenHistoryProvider(reader, frozen_at=completed)
+            assert provider.etf_delisting_dates() == {
+                ("159915.SZ", "2011-12-09"): "2026-09-20",
+                ("510300.SH", "2012-05-29"): "2026-09-20",
+            }
+            assert provider.sources[0]["snapshot_id"] == later.snapshot_id
+            assert provider.sources[0]["verified"] is True
+            assert provider.sources[0]["observed_at"] == observed.isoformat()
+
+            mapped = metadata.instrument.resolve_instrument_ids_batch(
+                ["159915.SZ", "510300.SH"], "tushare", None
+            )
+            identities = pl.DataFrame(
+                {"source_ticker": list(mapped), "instrument_id": list(mapped.values())}
+            )
+            coverage = FundShareCoverage(
+                MagicMock(),
+                metadata,
+                snapshots,
+                lifecycle,
+                FilesystemProviderPayloadStore(tmp_path),
+            )
+            before = coverage.listings(identities, source="tushare", cutoff=observed)
+            after = coverage.listings(identities, source="tushare", cutoff=completed)
+            assert before["delist_date"].null_count() == before.height
+            assert dict(after.select("ticker", "delist_date").iter_rows()) == {
+                "159915": date(2026, 9, 20),
+                "510300": None,
+            }
+
+            self._assert_share_batch_cutoffs(
+                coverage, identities, mapped["159915.SZ"], later, completed
+            )
+            self._assert_partial_exit_date_refresh(frame, context, reader)
+
+    @staticmethod
+    def _assert_share_batch_cutoffs(
+        coverage: FundShareCoverage,
+        identities: pl.DataFrame,
+        instrument_id: int,
+        earlier: ProviderSnapshot,
+        completed: datetime,
+    ) -> None:
+        days = (date(2026, 11, 29), date(2026, 11, 30))
+        batch = pl.concat(
+            [identities.with_columns(pl.lit(day).alias("trade_date")) for day in days]
+        )
+        with patch.object(
+            coverage,
+            "_quote_receipt",
+            side_effect=[
+                earlier,
+                replace(earlier, created_at=completed, observations=(completed,)),
+            ],
+        ):
+            listings = coverage.listings_for_share_rows(batch, source="tushare")
+        assert dict(
+            listings.filter(pl.col("instrument_id") == instrument_id)
+            .select("trade_date", "delist_date")
+            .iter_rows()
+        ) == {days[0]: None, days[1]: date(2026, 9, 20)}
+
+    @staticmethod
+    def _assert_partial_exit_date_refresh(
+        frame: pl.DataFrame,
+        context: PostIngestContext,
+        reader: SnapshotReadService,
+    ) -> None:
+        newest = datetime(2026, 12, 1, 1, tzinfo=UTC)
+        partial = frame.with_columns(
+            pl.lit("D").alias("list_status"),
+            pl.Series("delist_date", [date(2026, 9, 20), None], dtype=pl.Date),
+        )
+        with time_machine.travel(newest, tick=False):
+            result = process_fetched_data(
+                partial, "etf_basic", "2026-12-01", True, ctx=context
+            )
+            assert result.status == "success"
+        provider = FrozenHistoryProvider(reader, frozen_at=newest)
+        assert provider.etf_delisting_dates() == {
+            ("510300.SH", "2012-05-28"): "2026-09-20",
+            ("159915.SZ", "2011-12-09"): "2026-09-20",
+        }
+        assert {row["request_start"] for row in provider.sources} == {
+            "2026-11-30",
+            "2026-12-01",
+        }
 
     def test_config_projection_keeps_current_rule_and_retains_its_end(
         self, ingest: Callable[[], IngestionResult], metadata: MetadataService

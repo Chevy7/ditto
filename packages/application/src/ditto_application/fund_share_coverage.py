@@ -1,6 +1,6 @@
 """Dated ETF share coverage for the verified quoted exchange-traded universe."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 
 import polars as pl
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
@@ -41,15 +41,71 @@ class FundShareCoverage:
         self._lifecycle = lifecycle
         self._reader = SnapshotReadService(snapshots, payloads, lifecycle)
 
-    def _quoted_ids(self, source: str, day: str) -> tuple[set[int], str]:
-        receipt = completed_covering_snapshot(
+    def listings(
+        self, identities: pl.DataFrame, *, source: str, cutoff: datetime | None = None
+    ) -> pl.DataFrame:
+        """Join listed identities to ETF exits confirmed by the cutoff."""
+        listings = self._metadata.find_securities(asset_class="etf", is_active=None)
+        dates, _ = self._reader.etf_delistings(
+            source, cutoff=cutoff if cutoff is not None else datetime.now(UTC)
+        )
+        if listings.is_empty() or dates.is_empty() or identities.is_empty():
+            return listings
+        resolved = (
+            identities.drop_nulls()
+            .unique()
+            .join(dates.rename({"delist_date": "_confirmed_exit"}), on="source_ticker")
+        )
+        return (
+            listings.with_columns(pl.col("list_date", "delist_date").cast(pl.Date))
+            .join(
+                resolved.select(
+                    "instrument_id", "list_date", "_confirmed_exit"
+                ).unique(),
+                on=["instrument_id", "list_date"],
+                how="left",
+                validate="m:1",
+            )
+            .with_columns(
+                pl.coalesce("delist_date", "_confirmed_exit").alias("delist_date")
+            )
+            .drop("_confirmed_exit")
+        )
+
+    def listings_for_share_rows(
+        self, identities: pl.DataFrame, *, source: str
+    ) -> pl.DataFrame:
+        """Use the same quote receipt cutoff for share writes and coverage checks."""
+        results: list[pl.DataFrame] = []
+        for (day,), rows in identities.partition_by("trade_date", as_dict=True).items():
+            receipt = self._quote_receipt(source, str(day))
+            listings = self.listings(
+                rows.select("source_ticker", "instrument_id"),
+                source=source,
+                cutoff=receipt.created_at if receipt is not None else None,
+            )
+            if not listings.is_empty():
+                results.append(
+                    listings.select(
+                        "instrument_id",
+                        "list_date",
+                        "delist_date",
+                        pl.lit(day).cast(pl.Date).alias("trade_date"),
+                    )
+                )
+        return pl.concat(results, how="vertical_relaxed") if results else pl.DataFrame()
+
+    def _quote_receipt(self, source: str, day: str) -> ProviderSnapshot | None:
+        return completed_covering_snapshot(
             self._snapshots,
             self._lifecycle,
             dataset="etf_daily",
             source=source,
             trade_date=day,
         )
-        return self._verified_quoted_ids(receipt, source, day)
+
+    def _quoted_ids(self, source: str, day: str) -> tuple[set[int], str]:
+        return self._verified_quoted_ids(self._quote_receipt(source, day), source, day)
 
     def _verified_quoted_ids(
         self, receipt: ProviderSnapshot | None, source: str, day: str
@@ -78,8 +134,11 @@ class FundShareCoverage:
             source=source,
             asof=day,
         )
-        listings = self._metadata.find_securities(
-            asset_class="etf", is_active=None
+        identities = pl.DataFrame(
+            {"source_ticker": list(mapping), "instrument_id": list(mapping.values())}
+        )
+        listings = self.listings(
+            identities, source=source, cutoff=receipt.created_at
         ).filter(
             (pl.col("list_date").cast(pl.Date) <= target)
             & (

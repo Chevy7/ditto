@@ -256,6 +256,9 @@ class PrepareCanonicalHistory:
                 provider.membership_intervals,
                 start=request.start,
                 source="tushare",
+                etf_delistings=provider.etf_delisting_dates()
+                if request.asset_class == "etf"
+                else None,
             )
         )
         return self._metadata.instrument.get_ticker_aliases(

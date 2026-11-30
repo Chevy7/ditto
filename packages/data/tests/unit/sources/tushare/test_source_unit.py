@@ -179,6 +179,59 @@ class TestTushareSourceEtfBasic:
         assert result["list_status"].to_list() == ["L", "D"]
         assert result["etf_type"].to_list() == ["境内", "QDII"]
 
+    @pytest.mark.parametrize("shape", ["known", "empty", "null_identity"])
+    def test_delisting_dates_require_matching_exchange_identity(
+        self, respx_mock, shape: str
+    ) -> None:
+        reference = _etf_basic_data("510300.SH")
+        rows = [
+            ["159917.SZ", "退市", "20120406", "D", None, "境内"],
+            ["159927.SZ", "上市日不符", "20130816", "D", None, "境内"],
+            ["563280.SH", "缺退市日", "20240412", "D", None, "境内"],
+            ["159921.SZ", "日期冲突", "20120508", "D", None, "境内"],
+        ]
+        reference["items"].extend(rows)
+        dates = {
+            "fields": ["ts_code", "list_date", "delist_date", "status", "market"],
+            "items": [
+                ["159917.SZ", "20120406", "20150827", "D", "E"],
+                ["159927.SZ", "20130817", "20180214", "D", "E"],
+                ["563280.SH", "20240412", None, "D", "E"],
+                ["159921.SZ", "20120508", "20241211", "D", "E"],
+                ["159921.SZ", "20120508", "20241212", "D", "E"],
+                ["510300.SH", "20120706", "20241211", "D", "E"],
+                ["160225.SZ", "20120406", "20150827", "D", "E"],
+            ],
+        }
+
+        if shape == "empty":
+            dates["items"] = []
+        if shape == "null_identity":
+            dates["items"] = [[None, "20120406", "20150827", "D", "E"]]
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            call = json.loads(request.content)
+            payload = reference
+            if call["api_name"] == "fund_basic":
+                assert call["params"]["market"] == "E"
+                assert call["params"]["status"] == "D"
+                payload = dates
+            items = [] if call["params"].get("offset") else payload["items"]
+            return httpx.Response(
+                200, json={"code": 0, "data": payload | {"items": items}}
+            )
+
+        respx_mock.post("http://api.tushare.pro").mock(side_effect=respond)
+        result = TushareSource(settings=_settings()).fetch_etf_basic()
+
+        assert dict(result.select("source_ticker", "delist_date").iter_rows()) == {
+            "510300.SH": None,
+            "159917.SZ": date(2015, 8, 27) if shape == "known" else None,
+            "159927.SZ": None,
+            "563280.SH": None,
+            "159921.SZ": None,
+        }
+
     def test_fetch_etf_basic_empty_response(self, respx_mock) -> None:
         respx_mock.post("http://api.tushare.pro").mock(
             return_value=httpx.Response(

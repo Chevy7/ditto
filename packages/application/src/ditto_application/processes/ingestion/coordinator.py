@@ -234,6 +234,13 @@ class IngestionCoordinator:
             capital_store=services.capital,
             macro_service=services.macro,
             source_name=cfg.source_name,
+            fund_share_listings=(
+                partial(
+                    self._fund_share.listings_for_share_rows, source=cfg.source_name
+                )
+                if self._fund_share is not None
+                else None
+            ),
         )
 
         self._list_date_inference = ListDateInferenceService(

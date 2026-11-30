@@ -451,6 +451,7 @@ class IngestionDataWriter:
         capital_store: CapitalStore,
         macro_service: MacroService,
         source_name: str,
+        fund_share_listings: Callable[[pl.DataFrame], pl.DataFrame] | None = None,
     ) -> None:
         """
         初始化 IngestionDataWriter。
@@ -462,6 +463,7 @@ class IngestionDataWriter:
             capital_store: CapitalStore 实例
             macro_service: MacroService 实例
             source_name: 数据源名称
+            fund_share_listings: 按份额业务日和报价凭据读取合格 ETF 身份
 
         """
         self._metadata_service = metadata_service
@@ -470,6 +472,7 @@ class IngestionDataWriter:
         self._capital_store = capital_store
         self._macro_service = macro_service
         self._source_name = source_name
+        self._fund_share_listings = fund_share_listings
 
     def write_data(
         self,
@@ -893,6 +896,14 @@ class IngestionDataWriter:
                     ("list_date", _normalize_iso_date(str(row["list_date"])), "date")
                 )
             if snapshot.dataset_id == "etf_basic":
+                if row.get("delist_date") is not None:
+                    fields.append(
+                        (
+                            "delist_date",
+                            _normalize_iso_date(str(row["delist_date"])),
+                            "date",
+                        )
+                    )
                 fields.extend(
                     (field, str(row[field]), "text")
                     for field in (
@@ -916,12 +927,15 @@ class IngestionDataWriter:
                 rows.append(
                     {
                         "source_ticker": source_ticker,
+                        "list_date": row.get("list_date"),
                         "field": field,
                         "value": value,
                         "unit": unit,
                         "observed_on": observed_on,
                         "published_at": published_at,
-                        "effective_from": observed_on,
+                        "effective_from": value
+                        if field == "delist_date"
+                        else observed_on,
                         "effective_to": None,
                         "source": self._source_name,
                         "source_snapshot_id": snapshot.snapshot_id,
@@ -1311,17 +1325,30 @@ class IngestionDataWriter:
         if df.is_empty():
             return _to_write_result(dataset, year, df, 0)
         enriched_df = self._enrich_fk_dataframe(df, dataset, source_ticker_col)
-        etfs = self._metadata_service.find_securities(asset_class="etf", is_active=None)
+        etfs = (
+            self._fund_share_listings(
+                enriched_df.select("source_ticker", "instrument_id", "trade_date")
+            )
+            if self._fund_share_listings is not None
+            else self._metadata_service.find_securities(
+                asset_class="etf", is_active=None
+            )
+        )
         registered_etf = pl.lit(False)
         valid_listing = pl.lit(False)
         if not etfs.is_empty():
+            listing_keys = (
+                ["instrument_id", "trade_date"]
+                if "trade_date" in etfs
+                else ["instrument_id"]
+            )
             listing = etfs.select(
-                "instrument_id",
+                *listing_keys,
                 pl.lit(True).alias("_registered_etf"),
                 pl.col("list_date").cast(pl.Date).alias("_listed"),
                 pl.col("delist_date").cast(pl.Date).alias("_delisted"),
             )
-            enriched_df = enriched_df.join(listing, on="instrument_id", how="left")
+            enriched_df = enriched_df.join(listing, on=listing_keys, how="left")
             registered_etf = pl.col("_registered_etf").fill_null(False)
             valid_listing = (
                 (pl.col("_listed") <= pl.col("trade_date"))

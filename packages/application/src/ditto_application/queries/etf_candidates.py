@@ -216,6 +216,9 @@ class ETFCandidateQuery:
             observed_since=tracking_days[0] if tracking_days else liquidity_start,
         )
         sessions = _liquidity_sessions(calendar, decision_day)
+        exited = self._visible_etf_exits(
+            observations, source_snapshot_id, decision_day, parsed_cutoff
+        )
         by_instrument: dict[int, dict[str, list[dict[str, Any]]]] = {}
         for row in observations:
             field = str(row["field"])
@@ -227,7 +230,9 @@ class ETFCandidateQuery:
                     field, []
                 ).append(row)
         candidates: list[ETFCandidate] = []
-        for identity in identities:
+        for identity in (
+            row for row in identities if int(row["instrument_id"]) not in exited
+        ):
             instrument_id = int(identity["instrument_id"])
             name = str(identity["name"] or "")
             ticker = str(identity["ticker"])
@@ -284,6 +289,32 @@ class ETFCandidateQuery:
                 )
             )
         return _sort_candidates(candidates, sort_field)
+
+    def _visible_etf_exits(
+        self,
+        observations: list[dict[str, Any]],
+        snapshot_id: str,
+        decision_day: date,
+        cutoff: datetime,
+    ) -> set[int]:
+        exits = {
+            int(row["instrument_id"])
+            for row in observations
+            if row["field"] == "delist_date" and row["unit"] == "date"
+        }
+        if (
+            not exits
+            or self._readiness is None
+            or self._readiness.snapshot_reasons(
+                "etf_basic",
+                snapshot_id,
+                decision_day,
+                decision_day,
+                completed_before=cutoff,
+            )
+        ):
+            return set()
+        return exits
 
     def _retained_calendar(
         self, cutoff: datetime, decision_day: date
@@ -584,6 +615,7 @@ class ETFCandidateQuery:
             field.source_snapshot_id,
             required_from,
             required_to,
+            completed_before=_validate_cutoff(cutoff),
         )
         if not reasons:
             return replace(field, eligibility="display_allowed")

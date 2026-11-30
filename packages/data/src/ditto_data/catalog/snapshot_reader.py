@@ -89,6 +89,46 @@ class SnapshotReadService:
             )
         )
 
+    def etf_delistings(
+        self, source: str, *, cutoff: datetime
+    ) -> tuple[pl.DataFrame, tuple[ProviderSnapshot, ...]]:
+        """Recover each exact retired listing's most recent confirmed exit date."""
+        candidates = tuple(
+            item
+            for item in self.list_snapshots(dataset_id="etf_basic", source=source)
+            if item.created_at <= cutoff
+            and '"delist_date"' in (item.schema_fingerprint or "")
+        )
+        complete = self.completed_ids(candidates, cutoff)
+        keys = ["source_ticker", "list_date"]
+        remaining: pl.DataFrame | None = None
+        frames: list[pl.DataFrame] = []
+        sources: list[ProviderSnapshot] = []
+        for snapshot in sorted(
+            (item for item in candidates if item.snapshot_id in complete),
+            key=lambda item: (item.created_at, item.snapshot_id),
+            reverse=True,
+        ):
+            closed = self.read(
+                snapshot.snapshot_id, completed_before=cutoff
+            ).frame.filter(pl.col("list_status") == "D")
+            if remaining is None:
+                remaining = closed.select(keys).drop_nulls().unique()
+            resolved = (
+                closed.select(*keys, "delist_date")
+                .drop_nulls()
+                .unique()
+                .unique(subset=keys, keep="none")
+                .join(remaining, on=keys, how="semi")
+            )
+            if not resolved.is_empty():
+                frames.append(resolved)
+                sources.append(snapshot)
+                remaining = remaining.join(resolved.select(keys), on=keys, how="anti")
+            if remaining.is_empty():
+                break
+        return (pl.concat(frames) if frames else pl.DataFrame()), tuple(sources)
+
     def read(
         self, snapshot_id: str, *, completed_before: datetime | None = None
     ) -> SnapshotContents:

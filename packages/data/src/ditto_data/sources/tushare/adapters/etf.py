@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
+from tenacity import RetryError
 
 from ditto_data.catalog.dataset_spec import ETF_DAILY_MARKET_RAW_ROWS
 from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.config import DataSourceSettings
-from ditto_data.errors.network import SourceFetchError
+from ditto_data.errors.network import DataSourceError, SourceFetchError
 from ditto_data.sources.tushare.adapters._etf_market import (
     classify_market_quotes,
     exchange_listings,
@@ -84,7 +86,7 @@ class ETFTushareAdapter(BaseTushareAdapter):
         的全市场拉取整体过滤为空（fail-closed）。
         """
         if self._etf_universe is None:
-            self._etf_universe = listing_tickers(self.fetch_etf_basic())
+            self._etf_universe = listing_tickers(self._fetch_exchange_listings())
         return self._etf_universe
 
     def _require_etf_ticker(self, source_ticker: str, dataset: str) -> None:
@@ -111,6 +113,16 @@ class ETFTushareAdapter(BaseTushareAdapter):
             SourceFetchError: If fetch fails.
 
         """
+        listings = self._fetch_exchange_listings()
+        if listings.is_empty():
+            return listings
+        if not (listings["list_status"] == "D").any():
+            return listings.with_columns(
+                pl.lit(None, dtype=pl.Date).alias("delist_date")
+            )
+        return self._with_delisting_dates(listings)
+
+    def _fetch_exchange_listings(self) -> pl.DataFrame:
         reference = self._fetch_etf_basic()
         listings = exchange_listings(reference)
         if discarded := reference.height - listings.height:
@@ -121,6 +133,51 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 returned_rows=listings.height,
             )
         return listings
+
+    def _with_delisting_dates(self, listings: pl.DataFrame) -> pl.DataFrame:
+        """Attach confirmed exit dates to the exact retired exchange listings."""
+        fields = ("ts_code", "list_date", "delist_date", "status", "market")
+        try:
+            funds = self._client.query(
+                api_name="fund_basic", fields=",".join(fields), market="E", status="D"
+            )
+        except (DataSourceError, RetryError) as exc:
+            logger.warning(
+                "ETF delisting dates unavailable from fund_basic",
+                event="tushare_etf_delisting_dates_unavailable",
+                error_type=type(exc).__name__,
+            )
+            return listings.with_columns(
+                pl.lit(None, dtype=pl.Date).alias("delist_date")
+            )
+        if funds.is_empty() or not set(fields) <= set(funds.columns):
+            return listings.with_columns(
+                pl.lit(None, dtype=pl.Date).alias("delist_date")
+            )
+        identity = ["source_ticker", "list_date", "list_status"]
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        dates = (
+            funds.filter(
+                pl.col("status").cast(pl.String) == "D",
+                pl.col("market").cast(pl.String) == "E",
+            )
+            .select(
+                pl.col("ts_code").cast(pl.String).alias("source_ticker"),
+                pl.lit("D").alias("list_status"),
+                pl.col("list_date", "delist_date")
+                .cast(pl.String)
+                .str.to_date("%Y%m%d", strict=False),
+            )
+            .unique()
+            .filter(
+                pl.len().over(identity) == 1,
+                pl.col("delist_date") > pl.col("list_date"),
+                pl.col("delist_date") <= today,
+            )
+        )
+        return listings.join(
+            dates, on=identity, how="left", validate="m:1", maintain_order="left"
+        )
 
     @traced("source.tushare.fetch_etf_basic")
     def _fetch_etf_basic(self) -> pl.DataFrame:

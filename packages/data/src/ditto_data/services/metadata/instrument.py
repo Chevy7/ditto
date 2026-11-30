@@ -1073,7 +1073,9 @@ class InstrumentService:
                     exchange=row["exchange"],
                     asset_class=asset_class,
                     list_date=row["list_date"],
-                    delist_date=row.get("delist_date"),
+                    delist_date=None
+                    if asset_class == "etf"
+                    else row.get("delist_date"),
                     source=source,
                     board=row.get("board"),
                     extension=self._build_extension(row, asset_class),
@@ -1390,6 +1392,20 @@ class InstrumentService:
             if instrument_id is None:
                 rejected += 1
                 continue
+            if row["field"] == "delist_date" or (
+                row["field"] == "list_status"
+                and row["value"] == "D"
+                and "list_date" in row
+            ):
+                instrument = self.get_instrument(instrument_id)
+                if (
+                    instrument is None
+                    or instrument["asset_class"] != "etf"
+                    or row.get("list_date") is None
+                    or str(instrument["list_date"]) != str(row["list_date"])
+                ):
+                    rejected += 1
+                    continue
             entry = dict(row)
             entry["instrument_id"] = instrument_id
             writable.append(entry)
