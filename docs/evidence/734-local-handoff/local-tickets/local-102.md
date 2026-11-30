@@ -73,7 +73,7 @@
 - [x] 合并到 main、worker 以新 HEAD 重启（`78ec3e7f6`，23:0x）。
 - [x] 今晚 7 个 RATE_LIMIT 失败数据集重取：`etf_daily`（1,741 行）、`commodity_daily`（32 行）、`index_weight`、`macro_indicators`、`hk_hold` 成功（后三者供应商当日确无数据，已验证空证据）；`fund_share` 仍失败但是**供应商未发布**（`EMPTY_DATA_UNEXPECTED`，非限流），02:00 近窗重取接手。
 - [x] 11-27 收盘版本发布成功（23:18，636 秒，股票 `61b9f67e…`、ETF `a93ae50b…`）、核对通过：`verify-close-receipt` 两范围 verified；生效版本截止 11-27；缺口读回与 11-26 逐项一致（`missing_quote_factor` 76,305 与 `missing_valuation_factor` 11,877 完全相同，仅 `unverified_corporate_action` +19——11-27 当日没有新增无因子行，符合预期）；夜链两次被挡尝试留下的两个未登记清单（各 26.3MB）已按今早已获准的同类处置删除，无游离文件。
-- [ ] 2026-11-28 21:55 夜链零 RATE_LIMIT（首个带修复的常规夜）。
+- [ ] 2026-11-30 21:55 常规夜链验证首试零 RATE_LIMIT 及实际领取修复身份。11-28 为周六，正式 cron `55 21 * * 1-5` 的下一样本为 11-30。 [调度复核](../../../research/data-final-review-2026-11-28/operations.md)
 
 ## 2026-11-27
 
