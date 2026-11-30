@@ -2,7 +2,7 @@
 
 - 本地 ID：local-107
 - 标签：ready-for-agent
-- 状态：实施中。正式 Web/API 和 Prefect 当前为 `c5296667d`，三条短窗研究已实跑并在该版本重开。历史持仓继续补采，正式自然运行、告警与账户按各自条件验收
+- 状态：实施中。正式 Web/API 和 Prefect 当前为 `4ec6df292`，三条短窗研究已实跑并在该版本重开。公募历史持仓继续补采，QQ SMTP 已验证登录，正式自然运行、到件与账户按各自条件验收
 - 负责人：Codex 认领首批实施整合。发布运维、量化研究和产品验收按下表分工
 - 父票：[数据侧终审评估地图](local-082.md)
 - 关联：[终审判决](local-092.md) · [原收口规格与实施回执](local-095.md) · [分用途验收规格](local-081.md) · [日用任务与签收](local-074.md)
@@ -483,3 +483,17 @@ P0 估算 **4.5–9 人日**，P1 **5–9 人日**。人日含开发和技术验
 - 11:27 正式摄取 159917 的 2004-01-01 至 2015-08-28 分红范围。零行与发行人历史披露相符，取得带 3 份原始观察的单证券 COMPLETE。 [正式分红回执](/Users/chevy/Desktop/code/ditto-local-107-etf-exit-live/.cache/local-107-live/etf-159917-formal-dividend-coverage.json)
 - 切换前完成 2025-08-30、08-29、08-28 公募持仓，分别为 614,709、704,566、183,330 行。8 月 28 日最后在途写入完整结束后换版，原市场首试及三次失败证据保留。11:28 正式批次由新候选继续，35 个原缺口中已有 13 个取得有界名册完整证据，余 22 个从 2025-03-31 继续。 [逐日完成回执](/Users/chevy/Desktop/code/ditto-local-107-repair-live/.cache/local-107-live/portfolio-formal-historical-repair.jsonl) · [续跑](/Users/chevy/Desktop/code/ditto-local-107-repair-live/.cache/local-107-live/portfolio-formal-batch-c529-launchd.log)
 - QQ SMTP 已能由正式配置层从钥匙串读取授权码并验证 587 的 STARTTLS 连通。当前配置仍缺与授权码对应的邮箱账号及受控收件人。真实验证由 T3 正式取证后进入。 [配置读回](/Users/chevy/Desktop/code/ditto-local-107-repair-live/.cache/local-107-live/smtp-keychain-config-preflight.json) · [当晚验收顺序](local-095.md#工作顺序与验收归属)
+
+### 159917 停牌修复与同窗口实跑
+
+- 将真实的 61 条行情、62 条复权、交易所日历和已核证的退市日期送入正常历史准备入口。配置原先缺 159917 的六项二级市场规则。补齐后，准备流程仍错误地要求 2015-07-29 的停牌日成交价。现将六项规则限定于 2014-01-01 至 2015-08-27 退市边界，并留存 7 月 29 日全天停牌声明。冻结覆盖只允许有上述凭据的预热缺价。执行种子日及之后无独立估值凭据时，缺价和零量占位同样阻断；有正成交报价时报告源冲突。初版停牌凭据未通过规范时间轴验证，随后按其执行日归档并保留原配置快照。 [首次准备失败](/tmp/ditto-107-159917-native-prep.log) · [补规则后的缺价](/tmp/ditto-107-159917-native-issuer-rules.log) · [时间轴校验失败原件](/tmp/ditto-107-159917-native-final-prep.log) · [深交所交易规则](https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf) · [回转规则修订](https://www.szse.cn/disclosure/notice/general/t20150109_501348.html)
+- 最终提交 `4ec6df292109628b3e5a78982316a28fd0cb93ae` 正常生成 `a3763bb45…`。读回精确版本，7 月 29 日只有停牌凭据，行情仍为原始 61 条。用单标的隔离策略在原 8 月 20–28 日运行，有 7 条净值、11 笔模拟成交，成交日期最晚 8 月 26 日，退市后仍持有 92,020 份，按最后收盘 1.770 元估值为 162,875.40 元。本例核了原可交易窗口和退市边界，使用真实市场原件与隔离策略持仓。 [规范准备](/Users/chevy/Desktop/code/ditto-local-107-etf-exit-live/.cache/local-107-live/etf-159917-actual-window-preparation-final.json) · [固定版本持仓与成交](/Users/chevy/Desktop/code/ditto-local-107-etf-history-live/.cache/local-107-live/etf-159917-actual-window-backtest.json)
+- 原基金转型的两个登记事件已定位。2015-09-29 先按 1.528420590 折算并分离；2016-06-30 终止分级再将 A、B 按 0.930660593、1.069339406 折为场内 160225，2016-07-01 完成折算，07-05 起办 LOF 申赎，07-20 上市。每账户碎份须以中国结算规则与最终确认数量对账。该模拟窗口结束于 2015-08-28，后续登记仍需以实际跨期持仓、权利状态和净值原件核销。 [第一次折算](https://epaper.stcn.com/paper/zqsb/page/1/2015-09/30/B094/20150930B094_pdf.pdf) · [第二次折算及申赎](https://static.cninfo.com.cn/finalpage/2016-07-02/1202446076.PDF) · [深交所 LOF 披露](https://disc.static.szse.cn/disc/disk03/finalpage/2026-08-31/00f676c5-f0c2-4c2e-8d32-e9fc56a9e8fb.PDF)
+
+### 159917 正式发布与后续取证
+
+- `4ec6df292` 的后端全量 18,997 项通过、71 项跳过，本机 OrbStack 专项因 Docker daemon 未开另列。类型检查、4 条契约测试、43 条架构约束、Web 构建及 Chromium 两条退市旅程通过。11:55 正式 Web、API、Prefect 切到同版，双范围规范指针逐项读回一致。13 条部署和 10 条原排程读回，工作池 READY、worker ONLINE。 [后端](/tmp/ditto-107-release-4ec6-backend.log) · [契约](/tmp/ditto-107-release-4ec6-contract.log) · [架构](/tmp/ditto-107-release-4ec6-arch.log) · [Chromium 退市旅程](/tmp/ditto-107-release-4ec6-etf-delisting-system.log) · [正式版本](/Users/chevy/Desktop/code/ditto-local-107-etf-history-live/.cache/local-107-live/formal-state-readback.json) · [排程](/Users/chevy/Desktop/code/ditto-local-107-etf-history-live/.cache/local-107-live/prefect-next-runs.json)
+- 正式 Chromium 工作台读回 11 月 27 日 48 项来源健康，47 项新鲜、1 项不适用，系统页首读 1.849 秒、五次重载 p95 为 0.655 秒。三笔已存研究用同一固定发布重开及导出，净值、成交和前次读回一致。159917 在旧名册快照及原截止的查询也逐字段不变。 [正式工作台](/Users/chevy/Desktop/code/ditto-local-107-etf-history-live/.cache/local-107-live/formal-chromium.json) · [三笔已存运行](/Users/chevy/Desktop/code/ditto-local-107-etf-history-live/.cache/local-107-live/formal-p1-readback.json) · [旧名册查询](/Users/chevy/Desktop/code/ditto-local-107-etf-history-live/.cache/local-107-live/etf-exit-pinned-after-cutover.json)
+- 11:55:41 通过正式摄取入口刷新已于当天成功的 `etf_reference`，读回 130 条及 159917 的 7 条规则，原首次观察时间保留。当天 `etf_basic` 的首次摄取留给 21:55 原排程。正式观察进程已按新版本及 10 条具体运行 ID 启动，采集夜链质量结果、名册日及原 22:45、次日 02:00、07:30、09:15。 [正式参考快照](/Users/chevy/Desktop/code/ditto-local-107-etf-history-live/.cache/local-107-live/formal-etf-config-159917.json) · [正式排程观察](/Users/chevy/Desktop/code/ditto-local-107-etf-history-live/.cache/local-107-live/first-window-events.jsonl)
+- 2025-03-31 和 2025-03-29 的正式持仓分区分别取得 718,216 行和 198,803 行，原市场首试保持原结果。35 个历史缺口中已补证 15 个，11:56 本版批次从余下 20 个中的 2025-03-28 继续。 [正式逐日回执](/Users/chevy/Desktop/code/ditto-local-107-repair-live/.cache/local-107-live/portfolio-formal-historical-repair.jsonl) · [本版批次](/Users/chevy/Desktop/code/ditto-local-107-repair-live/.cache/local-107-live/portfolio-formal-batch-4ec6-launchd.log)
+- 11:51 已用用户提供账号与钥匙串授权码在 QQ 587 STARTTLS 实际登录，TLSv1.3，服务端 AUTH 235。受控实发和实际收件确认在正式 T3 通过后进行，然后才启用正式通知收件。 [SMTP 登录回执](/Users/chevy/Desktop/code/ditto-local-107-etf-history-live/.cache/local-107-live/smtp-qq-auth-preflight.json) · [T3 和 T4 顺序](local-095.md#工作顺序与验收归属)
