@@ -14,15 +14,15 @@
 
 作为每天使用 Ditto 的操作者，我需要知道当前可以用哪一天的股票或 ETF 数据做研究、回测、次日建议和账户对账。常规迟发、限流、进程中断之后，系统应自行恢复或显示具体影响。只有确实需要我处理的故障才告警。
 
-11 月 23–27 日旧候选的双范围发布在 22:45 为 0/5，次晨 07:30 为 1/5，最终五日都有人工后补。逐日原因包括供应商取数失败、worker 缺发布身份、ETF 报价缺失。现行候选 623b77d6a 已正式读回并重导出三条短窗研究。11 月 30 日 17:39 核对时 API、worker 在线，本轮 21:55 夜链仍在排队。连续自然交付、调度中断后接续和真实邮件到件各自待证。 [旧候选五日回执](../../../research/data-final-review-2026-11-28/operations.md#收盘准点恢复及版本身份) · [现行候选正式发布](/Users/chevy/Desktop/code/ditto-local-107-review/docs/evidence/734-local-handoff/local-tickets/local-107.md:539)
+11 月 23–27 日旧候选的双范围发布在 22:45 为 0/5，次晨 07:30 为 1/5，最终五日都有人工后补。逐日原因包括供应商取数失败、worker 缺发布身份、ETF 报价缺失。现行候选 623b77d6a 已正式读回并重导出三条短窗研究。11 月 30 日 17:39 核对时 API、worker 在线，本轮 21:55 夜链仍在排队。连续自然交付、调度中断后接续和真实邮件到件各自待证。 [旧候选五日回执](../../../research/data-final-review-2026-11-28/operations.md#收盘准点恢复及版本身份) · [现行候选正式发布](/Users/chevy/Desktop/code/ditto/docs/evidence/734-local-handoff/local-tickets/local-107.md:539)
 
-本机留存的 45 次两融盘前探测均未齐，13 份 09:15 终态均未就绪。11 月 30 日 09:44 首次观察到 4,492 行齐套，09:47 正式落库。两融在资金画像中是可迟到的可选块。固定版本、可知时间、公司行动与执行资格决定了结果能否复用，仍需要严格校验。 [两融原件](/Users/chevy/Desktop/code/ditto-local-107-review/docs/evidence/734-local-handoff/local-tickets/local-107.md:435)
+本机留存的 45 次两融盘前探测均未齐，13 份 09:15 终态均未就绪。11 月 30 日 09:44 首次观察到 4,492 行齐套，09:47 正式落库。两融在资金画像中是可迟到的可选块。固定版本、可知时间、公司行动与执行资格决定了结果能否复用，仍需要严格校验。 [两融原件](/Users/chevy/Desktop/code/ditto/docs/evidence/734-local-handoff/local-tickets/local-107.md:435)
 
 ## Solution
 
 复用 Prefect、近窗修补、来源观察、完成凭据和现有规范数据发布。先让日常排程断了能接续、失败能判断原因，再让已合格的 A 股与 ETF 用途独立交付。现有工作台说明最新可用业务日、受影响用途、源端待补或系统失败以及恢复状态。
 
-执行计划采用已选定的 **下一开市日 09:50 两融首抓、21:55 兜底**。短窗研究、严格历史、Paper、Manual 与整版签收沿各自证据门推进。稳定性用按用途的按时交付、恢复耗时、人工介入和错误放行四项判断。 [时间裁决](/Users/chevy/Desktop/code/ditto-local-107-review/docs/evidence/734-local-handoff/local-tickets/local-107.md:545)
+执行计划采用已选定的 **下一开市日 09:50 两融首抓、21:55 兜底**。短窗研究、严格历史、Paper、Manual 与整版签收沿各自证据门推进。稳定性用按用途的按时交付、恢复耗时、人工介入和错误放行四项判断。 [时间裁决](/Users/chevy/Desktop/code/ditto/docs/evidence/734-local-handoff/local-tickets/local-107.md:545)
 
 ## User Stories
 
@@ -132,13 +132,13 @@
 ### 现有未完成证据
 
 - **正式自然运行。** 当前候选的 11 月 30 日 21:55 夜链、22:45、次日 02:00 和 07:30 已按原排程排队。若从当晚起五日连续达标，第五份原窗口最早为 12 月 4 日 22:45 和 12 月 5 日 07:30。三日自动发布和原两融专项各自核算。 [正式部署与窗口原件](/Users/chevy/Desktop/code/ditto-local-107-etf-valuation-live/.cache/local-107-live/prefect-next-runs.json)
-- **T3、T4。** 两融市场完成、坏帧与合法空已具备代码、隔离证据或部分正式样本。收盘夜链的自然 DQ 继续取正式范围、规则版本和下游读回。QQ SMTP 的 STARTTLS 登录已有证据。该样本的两融时效与质量各记，T4 启用仍等 T3 正式验收以及获准收件人的真实到件。 [DQ 交付顺序](local-095.md#工作顺序与验收归属) · [SMTP 正式预检](/Users/chevy/Desktop/code/ditto-local-107-review/docs/evidence/734-local-handoff/local-tickets/local-107.md:494)
-- **ETF 规则与历史。** 现行候选的配置仍有 73 条声明以 2027-01-01 为失效边界。既有正式盘点中，13 只池内 ETF 在 12-31 为 13/13，边界后为 0/13。留存日历上的 01-04 是待正式公告确认的首个开市日。四个真实份额变更日、159917 的 12 个历史逐日份额及 563280 摘牌原件分别有来源和限制。继续按实际用途核证，公开源缺证时查基金管理人、登记结算或交易所对应原件。 [到期边界](/Users/chevy/Desktop/code/ditto-local-107-review/docs/evidence/734-local-handoff/local-tickets/local-107.md:476) · [历史证据](/Users/chevy/Desktop/code/ditto-local-107-review/docs/evidence/734-local-handoff/local-tickets/local-107.md:502) · [上交所休市公告](https://www.sse.com.cn/disclosure/dealinstruc/closed/list/)
-- **投入观察。** 上线候选的系统页五次重载 p95 为 0.981 秒，原预算为 3 秒。本机数据卷本轮可用约 9.3 GiB。沿现有预检记录大批量补采的临时盘和自然读写重叠，达到既有预算即可结束性能优化。 [实际时延与验证](/Users/chevy/Desktop/code/ditto-local-107-review/docs/evidence/734-local-handoff/local-tickets/local-107.md:542) · [性能和容量口径](local-107.md#性能容量和停止条件)
-- **历史持仓。** 35 个已登记公告日中，前批 25 个已核，续批 10 个中 9 个取得成功回执，2022-03-30 待定点确认。成功范围以留存的持有人名册和合法空证据为准。该日现有日志为通用取数失败，隔离复现证明包装层会丢失结构化原因，真实源端错误待重新观察。 [前批证据](/Users/chevy/Desktop/code/ditto-local-107-review/docs/evidence/734-local-handoff/local-tickets/local-107.md:539) · [续批回执](/Users/chevy/Desktop/code/ditto-local-107-repair-live/.cache/local-107-live/portfolio-formal-batch-623b-launchd.log)
-- **其他现行验证。** 全球指数同日首见、份额迟后完成、Fuyao 配对和边界样本沿原专项取证。近期财务、普通价格和 ETF 短窗已有实际结果。长窗财务、历史可知性和特殊 ETF 事件按请求继续，保留固定版本与已存结果。 [首见及份额](local-101.md) · [Fuyao 对账](local-073.md) · [正式短窗证据](/Users/chevy/Desktop/code/ditto-local-107-review/docs/evidence/734-local-handoff/local-tickets/local-107.md:454)
+- **T3、T4。** 两融市场完成、坏帧与合法空已具备代码、隔离证据或部分正式样本。收盘夜链的自然 DQ 继续取正式范围、规则版本和下游读回。QQ SMTP 的 STARTTLS 登录已有证据。该样本的两融时效与质量各记，T4 启用仍等 T3 正式验收以及获准收件人的真实到件。 [DQ 交付顺序](local-095.md#工作顺序与验收归属) · [SMTP 正式预检](/Users/chevy/Desktop/code/ditto/docs/evidence/734-local-handoff/local-tickets/local-107.md:494)
+- **ETF 规则与历史。** 现行候选的配置仍有 73 条声明以 2027-01-01 为失效边界。既有正式盘点中，13 只池内 ETF 在 12-31 为 13/13，边界后为 0/13。留存日历上的 01-04 是待正式公告确认的首个开市日。四个真实份额变更日、159917 的 12 个历史逐日份额及 563280 摘牌原件分别有来源和限制。继续按实际用途核证，公开源缺证时查基金管理人、登记结算或交易所对应原件。 [到期边界](/Users/chevy/Desktop/code/ditto/docs/evidence/734-local-handoff/local-tickets/local-107.md:476) · [历史证据](/Users/chevy/Desktop/code/ditto/docs/evidence/734-local-handoff/local-tickets/local-107.md:502) · [上交所休市公告](https://www.sse.com.cn/disclosure/dealinstruc/closed/list/)
+- **投入观察。** 上线候选的系统页五次重载 p95 为 0.981 秒，原预算为 3 秒。本机数据卷本轮可用约 9.3 GiB。沿现有预检记录大批量补采的临时盘和自然读写重叠，达到既有预算即可结束性能优化。 [实际时延与验证](/Users/chevy/Desktop/code/ditto/docs/evidence/734-local-handoff/local-tickets/local-107.md:542) · [性能和容量口径](local-107.md#性能容量和停止条件)
+- **历史持仓。** 35 个已登记公告日中，前批 25 个已核，续批 10 个中 9 个取得成功回执，2022-03-30 待定点确认。成功范围以留存的持有人名册和合法空证据为准。该日现有日志为通用取数失败，隔离复现证明包装层会丢失结构化原因，真实源端错误待重新观察。 [前批证据](/Users/chevy/Desktop/code/ditto/docs/evidence/734-local-handoff/local-tickets/local-107.md:539) · [续批回执](/Users/chevy/Desktop/code/ditto-local-107-repair-live/.cache/local-107-live/portfolio-formal-batch-623b-launchd.log)
+- **其他现行验证。** 全球指数同日首见、份额迟后完成、Fuyao 配对和边界样本沿原专项取证。近期财务、普通价格和 ETF 短窗已有实际结果。长窗财务、历史可知性和特殊 ETF 事件按请求继续，保留固定版本与已存结果。 [首见及份额](local-101.md) · [Fuyao 对账](local-073.md) · [正式短窗证据](/Users/chevy/Desktop/code/ditto/docs/evidence/734-local-handoff/local-tickets/local-107.md:454)
 
 ### 来源和设计依据
 
-- Tushare 官方描述两融为分交易所更新，深市、北交所周五数据于周一上午更新。09:50 是本机选定的尝试时刻。公募持仓按公告日取增量，报告期用于定位报告。本机实测的页宽、偏移上限和名册组合记录为网关行为。ETF 份额继续区分两个来源端点的口径、时点及分母。 [两融文档](https://tushare.pro/wctapi/documents/59.md) · [公募持仓文档](https://tushare.pro/wctapi/documents/121.md) · [调研与社区实作对照](/Users/chevy/Desktop/code/ditto-local-107-review/docs/research/2026-11-30-ditto-data-operations-sources.md)
+- Tushare 官方描述两融为分交易所更新，深市、北交所周五数据于周一上午更新。09:50 是本机选定的尝试时刻。公募持仓按公告日取增量，报告期用于定位报告。本机实测的页宽、偏移上限和名册组合记录为网关行为。ETF 份额继续区分两个来源端点的口径、时点及分母。 [两融文档](https://tushare.pro/wctapi/documents/59.md) · [公募持仓文档](https://tushare.pro/wctapi/documents/121.md) · [调研与社区实作对照](/Users/chevy/Desktop/code/ditto/docs/research/2026-11-30-ditto-data-operations-sources.md)
 - 术语和授权沿现有领域词汇及交付边界。日常发布调整以规范数据发布 ADR 为基线，ETF 公司行动保持独立的价格、份额与复牌口径。 [领域词汇](../../../../CONTEXT.md) · [规范数据发布 ADR](../../../adr/0003-data-storage-strategy.md) · [ETF 份额折算 ADR](../../../adr/0016-etf-conversion-source-conflict-adjudication.md)
