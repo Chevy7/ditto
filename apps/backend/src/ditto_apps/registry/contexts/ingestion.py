@@ -29,6 +29,7 @@ from ditto_application.processes.ingestion.coordinator_factory import (
 from ditto_application.processes.ingestion.eod_readiness import (
     EodReadinessReport,
     EodReadinessVerifier,
+    close_source_input_pending,
     repairable_close_inputs,
 )
 from ditto_application.processes.ingestion.evidence_commit import (
@@ -72,7 +73,6 @@ from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.ingestion.published_refresh_evidence import (
     PublishedRefreshEvidenceStore,
 )
-from ditto_data.models.ingestion import is_retryable_ingestion_failure
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.services.macro_service import MacroService
@@ -313,10 +313,6 @@ def read_repair_holes(
         container.close()
 
 
-def _close_provider_input_pending(error_code: str | None) -> bool:
-    return error_code == "EMPTY_DATA" or is_retryable_ingestion_failure(error_code)
-
-
 def _publish_close_scope(
     container: Container,
     close: PublishCloseHistory,
@@ -333,7 +329,7 @@ def _publish_close_scope(
             log = container.get(IngestionLogStore).get_log(
                 "etf_daily", "tushare", trade_date
             )
-            if log is not None and _close_provider_input_pending(log.error_code):
+            if log is not None and close_source_input_pending(log.error_code):
                 error.details["close_inputs_pending"] = True
         raise
 
@@ -374,7 +370,7 @@ def publish_close_history(
                             f"ETF 分红覆盖待补 {gap.instrument_id} "
                             + f"{gap.start_date}..{gap.end_date}: {reason}",
                             details={
-                                "close_inputs_pending": _close_provider_input_pending(
+                                "close_inputs_pending": close_source_input_pending(
                                     result.error
                                 ),
                             },

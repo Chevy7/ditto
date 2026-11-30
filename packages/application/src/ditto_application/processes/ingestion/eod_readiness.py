@@ -147,6 +147,11 @@ def _can_retry(log: IngestionLog | None, max_attempts: int) -> bool:
     )
 
 
+def close_source_input_pending(error_code: str | None) -> bool:
+    """Identify a known availability gap for a required close input."""
+    return error_code == "EMPTY_DATA" or is_retryable_ingestion_failure(error_code)
+
+
 class EodReadinessVerifier:
     """Verify one session, optionally refetching gaps once."""
 
