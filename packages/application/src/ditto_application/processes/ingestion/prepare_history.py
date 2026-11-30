@@ -434,12 +434,9 @@ class PrepareCanonicalHistory:
             (day for day in trading_days if day < request.trading_from),
             default=request.trading_from,
         )
-        etf_reference = None
-        if request.asset_class == "etf":
-            provider.freeze_share_conversions(
-                start=request.trading_from, end=request.end
-            )
-            etf_reference = provider.freeze_etf_reference()
+        etf_reference = (
+            provider.freeze_etf_reference() if request.asset_class == "etf" else None
+        )
         batch_size = max(1, _EXECUTION_BATCH_CELLS // max(1, len(trading_days)))
         spill = len(ticker_ids) > batch_size
         if spill:
@@ -447,13 +444,8 @@ class PrepareCanonicalHistory:
         parts: list[tuple[tuple[str, ...], pl.LazyFrame]] = []
         intervals: list[pl.DataFrame] = []
         for idx, members in enumerate(batched(ticker_ids, batch_size, strict=False)):
-            frame = provider.get_bars(
-                BarQuery(
-                    instruments=members,
-                    start=execution_start,
-                    end=request.end,
-                    with_execution_state=True,
-                )
+            frame = _raw_execution_frame(
+                provider, request, members, trading_days, execution_start, etf_reference
             )
             if "is_valuation_only" in frame.columns:
                 intervals.append(
@@ -468,10 +460,16 @@ class PrepareCanonicalHistory:
             else:
                 parts.append((members, frame.lazy()))
             del frame
+        valuation_bars = pl.concat(intervals) if intervals else None
+        if etf_reference is not None:
+            provider.freeze_share_conversions(
+                start=_valuation_history_start(request.trading_from, valuation_bars),
+                end=request.end,
+            )
         provider.freeze_cash_dividends(
             start=request.trading_from,
             end=request.end,
-            valuation_bars=pl.concat(intervals) if intervals else None,
+            valuation_bars=valuation_bars,
         )
         verified: list[pl.LazyFrame] = []
         for idx, (members, raw) in enumerate(parts):
@@ -538,7 +536,7 @@ class PrepareCanonicalHistory:
                 )
             except ValueError as exc:
                 raise AppBuilderError(str(exc)) from exc
-        if request.start < execution_start:
+        if request.asset_class == "stock" and request.start < execution_start:
             warmup = provider.get_bars(
                 BarQuery(
                     instruments=tuple(ticker_ids),
@@ -549,28 +547,13 @@ class PrepareCanonicalHistory:
                 )
             )
             execution = pl.concat([warmup, execution], how="diagonal_relaxed")
-        participation = daily_participation(
-            roster,
-            trading_days,
-            warmup_days=0,
-            knowledge_lag_days=0,
-            ipo_covered_ids=frozenset(
-                int(str(row["instrument_id"]))
-                for row in roster
-                if (
-                    etf_reference is not None
-                    and int(str(row["instrument_id"])) in etf_reference["instrument_id"]
-                )
-                or cash_stock_board(
-                    str(row["asset_class"]), str(row["exchange"]), str(row["ticker"])
-                )
-            ),
-        )
-        expected = participation.filter(pl.col("requires_quote")).select(
-            "instrument_id", pl.col("trade_date").str.to_date()
-        )
+        participation = _execution_participation(roster, trading_days, etf_reference)
+        if request.asset_class == "etf":
+            provider.verify_etf_valuation_actions(execution)
         provider.require_quote_coverage(
-            expected, execution, execution_start=execution_start
+            _required_quote_keys(participation),
+            execution,
+            execution_start=execution_start,
         )
 
         rules = build_ordinary_rules(
@@ -613,6 +596,72 @@ class PrepareCanonicalHistory:
             source_cutoff=provider.frozen_at,
         )(execution)
         return provider.isolate_execution_conflicts(validated, rules)
+
+
+def _raw_execution_frame(
+    provider: FrozenHistoryProvider,
+    request: HistoryPreparationRequest,
+    members: tuple[str, ...],
+    trading_days: list[str],
+    execution_start: str,
+    etf_reference: pl.DataFrame | None,
+) -> pl.DataFrame:
+    frame = provider.get_bars(
+        BarQuery(
+            instruments=members,
+            start=request.start if etf_reference is not None else execution_start,
+            end=request.end,
+            with_execution_state=True,
+        )
+    )
+    if etf_reference is None:
+        return frame
+    roster = [row for row in provider.roster if row["source_ticker"] in members]
+    expected = _required_quote_keys(
+        _execution_participation(roster, trading_days, etf_reference)
+    )
+    return provider.attach_etf_non_trading_valuations(expected, frame)
+
+
+def _valuation_history_start(start: str, valuation_bars: pl.DataFrame | None) -> str:
+    if (
+        valuation_bars is None
+        or (anchor := valuation_bars["valuation_date"].min()) is None
+    ):
+        return start
+    return min(start, str(anchor))
+
+
+def _execution_participation(
+    roster: list[dict[str, object]],
+    trading_days: list[str],
+    etf_reference: pl.DataFrame | None,
+) -> pl.DataFrame:
+    etf_ids: set[int] = (
+        {int(iid) for iid in etf_reference["instrument_id"]}
+        if etf_reference is not None
+        else set()
+    )
+    return daily_participation(
+        roster,
+        trading_days,
+        warmup_days=0,
+        knowledge_lag_days=0,
+        ipo_covered_ids=frozenset(
+            int(str(row["instrument_id"]))
+            for row in roster
+            if int(str(row["instrument_id"])) in etf_ids
+            or cash_stock_board(
+                str(row["asset_class"]), str(row["exchange"]), str(row["ticker"])
+            )
+        ),
+    )
+
+
+def _required_quote_keys(participation: pl.DataFrame) -> pl.DataFrame:
+    return participation.filter(pl.col("requires_quote")).select(
+        "instrument_id", pl.col("trade_date").str.to_date()
+    )
 
 
 def _publication_scope(request: HistoryPreparationRequest) -> str:

@@ -31,6 +31,7 @@ from ditto_data.storage.fundamental.financial.income_statement_reader import (
 from ditto_data.storage.fundamental.specs import INCOME_STATEMENT_SPEC
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
+from ditto_portfolio.accounting.conversions import ShareConversion
 
 pytestmark = pytest.mark.pit
 _RECEIPT = datetime(2026, 11, 9, tzinfo=UTC)
@@ -2382,6 +2383,125 @@ def test_etf_warmup_halt_exempts_only_the_declared_day_and_keeps_its_source():
     provider.roster[0]["list_date"] = "2014-01-01"
     with pytest.raises(AppBuilderError, match=r"lacks required quotes.*2014-10-14"):
         provider.require_quote_coverage(expected, missing, execution_start="2014-10-16")
+
+
+def test_etf_archived_zero_turnover_uses_only_the_prior_native_quote() -> None:
+    day = date(2014, 10, 14)
+    facts = pl.DataFrame(
+        {
+            "source_ticker": ["510300.SH"],
+            "field": ["non_trading_valuation_close"],
+            "value": ["10.0"],
+            "unit": ["price"],
+            "list_date": ["2012-05-28"],
+            "effective_from": [day.isoformat()],
+            "effective_to": [(day + timedelta(days=1)).isoformat()],
+            "basis": ["https://example.test/zero-turnover-archive"],
+        }
+    )
+    provider, snapshots, _ = _provider(etf_reference=facts)
+    provider.roster = [
+        {
+            "instrument_id": int(_IID),
+            "source_ticker": "510300.SH",
+            "ticker": "510300",
+            "asset_class": "etf",
+            "exchange": "SSE",
+            "list_date": "2012-05-28",
+            "delist_date": None,
+        }
+    ]
+    provider.freeze_etf_reference()
+    factors = _eager(provider._frames["fund_adj"]).with_columns(
+        pl.col("trade_date").alias("knowledge_date")
+    )
+    provider._frames["fund_adj"] = factors
+    bars = provider.get_bars(
+        BarQuery(instruments=("510300.SH",), start="2014-10-13", end="2014-10-17")
+    ).with_columns(pl.lit(3.0).alias("pct_change"))
+    expected = bars.select("instrument_id", "trade_date")
+    missing = bars.filter(pl.col("trade_date") != day)
+    completed = provider.attach_etf_non_trading_valuations(expected, missing)
+    mark = completed.filter(pl.col("trade_date") == day).row(0, named=True)
+    declaration = next(s for s in snapshots if s.dataset_id == "etf_reference")
+    assert mark["valuation_source_snapshot_id"] == declaration.snapshot_id
+    assert mark["valuation_date"] == date(2014, 10, 13)
+    assert mark["volume"] == mark["amount"] == 0.0
+    assert mark["close"] == mark["pre_close"] == 10.0
+    assert mark["pct_change"] is None
+    assert mark["is_valuation_only"]
+    assert not mark["is_suspended"]
+    assert (
+        mark["source_snapshot_id"] == missing.row(0, named=True)["source_snapshot_id"]
+    )
+    assert provider.get_bars(
+        BarQuery(instruments=("510300.SH",), start="2014-10-13", end="2014-10-17")
+    ).equals(bars.drop("pct_change"))
+
+    with pytest.raises(AppBuilderError, match="contradicts ETF non-trading evidence"):
+        provider.attach_etf_non_trading_valuations(expected, bars)
+    no_past = missing.filter(pl.col("trade_date") > day)
+    with pytest.raises(AppBuilderError, match="unverified ETF non-trading valuation"):
+        provider.attach_etf_non_trading_valuations(expected, no_past)
+    provider._frames["fund_adj"] = factors.with_columns(
+        pl.when(pl.col("trade_date") == day)
+        .then(2.0)
+        .otherwise(pl.col("adj_factor"))
+        .alias("adj_factor")
+    )
+    with pytest.raises(AppBuilderError, match="unverified ETF non-trading valuation"):
+        provider.attach_etf_non_trading_valuations(expected, missing)
+    for late_day in (day, day - timedelta(days=1)):
+        provider._frames["fund_adj"] = factors.with_columns(
+            pl.when(pl.col("trade_date") == late_day)
+            .then(day + timedelta(days=1))
+            .otherwise(pl.col("knowledge_date"))
+            .alias("knowledge_date")
+        )
+        with pytest.raises(
+            AppBuilderError, match="unverified ETF non-trading valuation"
+        ):
+            provider.attach_etf_non_trading_valuations(expected, missing)
+    provider._frames["fund_adj"] = factors
+
+    provider.share_conversions = (
+        ShareConversion(
+            instrument_id=_IID,
+            effective_date=day,
+            ratio=2.0,
+            announcement_date=day - timedelta(days=2),
+            source_snapshot_id="settlement-notice",
+            source_ticker="510300.SH",
+            rounding_note="integer split",
+        ),
+    )
+    with pytest.raises(AppBuilderError, match="corporate action inside ETF valuation"):
+        provider.verify_etf_valuation_actions(completed)
+    provider.share_conversions = ()
+
+    former = provider.freeze_etf_reference()
+    halt = former.with_columns(
+        pl.lit("trading_restriction").alias("field"),
+        pl.lit("full_session_suspension").alias("value"),
+        pl.lit("text").alias("unit"),
+    )
+    provider._etf_reference = pl.concat([former, halt])
+    suspended = provider.attach_etf_non_trading_valuations(expected, missing)
+    assert suspended.filter(pl.col("trade_date") == day)["is_suspended"].item()
+    provider.require_quote_coverage(
+        expected, suspended, execution_start=day.isoformat()
+    )
+    provider._etf_reference = pl.concat(
+        [
+            former,
+            halt.with_columns(pl.lit("full_session_share_conversion").alias("value")),
+        ]
+    )
+    with pytest.raises(AppBuilderError, match="verified share conversion"):
+        provider.attach_etf_non_trading_valuations(expected, missing)
+    provider._etf_reference = former
+    provider.roster[0]["list_date"] = "2012-05-29"
+    assert provider.attach_etf_non_trading_valuations(expected, missing).equals(missing)
 
 
 def test_quote_without_a_native_factor_is_isolated_only_before_the_window():

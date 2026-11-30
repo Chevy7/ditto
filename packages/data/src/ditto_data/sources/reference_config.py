@@ -10,7 +10,7 @@ Paper handoff/execution 需要的交易限制、币种与执行规则/费用在�
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from itertools import pairwise
 from math import isfinite
 from pathlib import Path
@@ -22,13 +22,22 @@ from ditto_platform.foundation import logger
 
 __all__ = [
     "ETF_FULL_SESSION_SUSPENSION",
+    "ETF_NON_TRADING_VALUATION",
     "ETF_REFERENCE_CONFIG_FIELDS",
+    "ETF_SHARE_CONVERSION_SUSPENSION",
+    "ETF_SUSPENSION_DECLARATIONS",
     "EtfReferenceConfigError",
     "EtfReferenceConfigSource",
     "get_default_etf_reference_config_path",
 ]
 
 ETF_FULL_SESSION_SUSPENSION = "full_session_suspension"
+ETF_NON_TRADING_VALUATION = "non_trading_valuation_close"
+ETF_SHARE_CONVERSION_SUSPENSION = "full_session_share_conversion"
+ETF_SUSPENSION_DECLARATIONS = (
+    ETF_FULL_SESSION_SUSPENSION,
+    ETF_SHARE_CONVERSION_SUSPENSION,
+)
 
 # Retain declared facts for the canonical publication; consumers use dated rules.
 ETF_REFERENCE_CONFIG_FIELDS: frozenset[str] = frozenset(
@@ -36,6 +45,7 @@ ETF_REFERENCE_CONFIG_FIELDS: frozenset[str] = frozenset(
         "trading_currency",
         "trading_category",
         "trading_restriction",
+        ETF_NON_TRADING_VALUATION,
         "lot_size",
         "tick_size",
         "settlement_cycle",
@@ -231,13 +241,14 @@ def _parse_fact(source_ticker: str, field: str, entry: object) -> _Fact:
     if field in _NUMERIC_FIELDS:
         _require_non_negative_number(source_ticker, field, value)
     list_date = None
-    if field == "trading_restriction" and value == ETF_FULL_SESSION_SUSPENSION:
+    if field == ETF_NON_TRADING_VALUATION or (
+        field == "trading_restriction" and value in ETF_SUSPENSION_DECLARATIONS
+    ):
         list_date = _string_entry(source_ticker, field, typed, "list_date")
         _require_iso_date(f"{source_ticker}.{field}.list_date", list_date)
-        if unit != "text" or effective_to is None or list_date > effective_from:
-            raise EtfReferenceConfigError(
-                "ETF full-session suspension requires a dated listing and a finite span"
-            )
+        _validate_non_trading_fact(
+            field, value, unit, list_date, effective_from, effective_to
+        )
     return _Fact(
         source_ticker=source_ticker,
         field=field,
@@ -248,6 +259,31 @@ def _parse_fact(source_ticker: str, field: str, entry: object) -> _Fact:
         basis=basis,
         list_date=list_date,
     )
+
+
+def _validate_non_trading_fact(
+    field: str,
+    value: str,
+    unit: str,
+    list_date: str,
+    start: str,
+    end: str | None,
+) -> None:
+    if end is None or list_date > start:
+        raise EtfReferenceConfigError(
+            "ETF non-trading evidence requires a dated listing and a finite span"
+        )
+    if field == ETF_NON_TRADING_VALUATION:
+        if (
+            unit != "price"
+            or date.fromisoformat(end) - date.fromisoformat(start) != timedelta(days=1)
+            or float(value) == 0
+        ):
+            raise EtfReferenceConfigError(
+                "ETF non-trading valuation requires a positive price for one session"
+            )
+    elif unit != "text":
+        raise EtfReferenceConfigError("ETF full-session suspension requires text")
 
 
 def _string_entry(

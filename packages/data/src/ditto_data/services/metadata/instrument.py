@@ -497,7 +497,7 @@ class InstrumentService:
                 known_at = known_at.replace(tzinfo=UTC)
             if known_at <= observed_at:
                 visible.append(mapping)
-        # A declaration names the ticker only, so it cannot disambiguate reuse.
+        # Keep ambiguous historical ticker reuse out of config archival.
         if len({mapping["instrument_id"] for mapping in visible}) != 1:
             return False
         return any(

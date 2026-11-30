@@ -855,7 +855,13 @@ def ordinary_execution_fields(
         ):
             raise ValueError(f"unverified ETF conversion reference: {iid} {day}")
     if volume == 0:
-        return {"limit_up": None, "limit_down": None, "is_suspended": False}
+        return {
+            "limit_up": None,
+            "limit_down": None,
+            "is_suspended": (
+                row.get("is_valuation_only") is True and row.get("is_suspended") is True
+            ),
+        }
     previous_decimal = Decimal(str(previous))
     band = Decimal(str(rule.price_limit_pct))
     return {

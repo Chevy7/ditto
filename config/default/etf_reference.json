@@ -1031,6 +1031,630 @@
           "basis": "发行人公告确认2015年7月29日开市起停牌。该声明覆盖7月29日全天。https://epaper.stcn.com/paper/zqsb/page/1/2015-07/29/B050/20150729B050_pdf.pdf"
         }
       }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.169",
+          "unit": "price",
+          "effective_from": "2014-01-29",
+          "effective_to": "2014-01-30",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-01-28 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.179",
+          "unit": "price",
+          "effective_from": "2014-03-31",
+          "effective_to": "2014-04-01",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-03-28 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.189",
+          "unit": "price",
+          "effective_from": "2014-04-03",
+          "effective_to": "2014-04-04",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-04-02 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.269",
+          "unit": "price",
+          "effective_from": "2014-04-15",
+          "effective_to": "2014-04-16",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-04-14 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.248",
+          "unit": "price",
+          "effective_from": "2014-04-18",
+          "effective_to": "2014-04-19",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-04-17 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.248",
+          "unit": "price",
+          "effective_from": "2014-04-21",
+          "effective_to": "2014-04-22",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-04-17 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.248",
+          "unit": "price",
+          "effective_from": "2014-04-22",
+          "effective_to": "2014-04-23",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-04-17 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.248",
+          "unit": "price",
+          "effective_from": "2014-04-23",
+          "effective_to": "2014-04-24",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-04-17 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.170",
+          "unit": "price",
+          "effective_from": "2014-06-09",
+          "effective_to": "2014-06-10",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-06-06 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.151",
+          "unit": "price",
+          "effective_from": "2014-06-13",
+          "effective_to": "2014-06-14",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-06-12 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.151",
+          "unit": "price",
+          "effective_from": "2014-06-16",
+          "effective_to": "2014-06-17",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-06-12 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.171",
+          "unit": "price",
+          "effective_from": "2014-06-18",
+          "effective_to": "2014-06-19",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-06-17 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.199",
+          "unit": "price",
+          "effective_from": "2014-06-27",
+          "effective_to": "2014-06-28",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-06-26 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.360",
+          "unit": "price",
+          "effective_from": "2014-09-01",
+          "effective_to": "2014-09-02",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-08-29 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.503",
+          "unit": "price",
+          "effective_from": "2014-09-23",
+          "effective_to": "2014-09-24",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2014-09-22 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.081",
+          "unit": "price",
+          "effective_from": "2016-05-25",
+          "effective_to": "2016-05-26",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2016-05-24 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.179",
+          "unit": "price",
+          "effective_from": "2016-06-17",
+          "effective_to": "2016-06-18",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2016-06-16 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.331",
+          "unit": "price",
+          "effective_from": "2016-08-01",
+          "effective_to": "2016-08-02",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2016-07-29 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.291",
+          "unit": "price",
+          "effective_from": "2016-08-04",
+          "effective_to": "2016-08-05",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2016-08-03 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.520",
+          "unit": "price",
+          "effective_from": "2016-12-13",
+          "effective_to": "2016-12-14",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2016-12-12 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.583",
+          "unit": "price",
+          "effective_from": "2017-03-09",
+          "effective_to": "2017-03-10",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2017-03-08 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.620",
+          "unit": "price",
+          "effective_from": "2017-03-23",
+          "effective_to": "2017-03-24",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2017-03-22 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.607",
+          "unit": "price",
+          "effective_from": "2017-03-27",
+          "effective_to": "2017-03-28",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2017-03-24 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.607",
+          "unit": "price",
+          "effective_from": "2017-03-28",
+          "effective_to": "2017-03-29",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2017-03-24 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.694",
+          "unit": "price",
+          "effective_from": "2017-04-20",
+          "effective_to": "2017-04-21",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2017-04-19 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.684",
+          "unit": "price",
+          "effective_from": "2017-04-25",
+          "effective_to": "2017-04-26",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2017-04-24 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.663",
+          "unit": "price",
+          "effective_from": "2017-07-07",
+          "effective_to": "2017-07-08",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2017-07-06 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.954",
+          "unit": "price",
+          "effective_from": "2017-09-21",
+          "effective_to": "2017-09-22",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2017-09-20 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.999",
+          "unit": "price",
+          "effective_from": "2017-11-08",
+          "effective_to": "2017-11-09",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2017-11-07 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.970",
+          "unit": "price",
+          "effective_from": "2017-12-05",
+          "effective_to": "2017-12-06",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2017-12-04 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.943",
+          "unit": "price",
+          "effective_from": "2017-12-13",
+          "effective_to": "2017-12-14",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2017-12-12 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.892",
+          "unit": "price",
+          "effective_from": "2017-12-20",
+          "effective_to": "2017-12-21",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2017-12-19 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.874",
+          "unit": "price",
+          "effective_from": "2017-12-25",
+          "effective_to": "2017-12-26",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2017-12-22 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.926",
+          "unit": "price",
+          "effective_from": "2018-01-15",
+          "effective_to": "2018-01-16",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2018-01-12 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.315",
+          "unit": "price",
+          "effective_from": "2018-07-19",
+          "effective_to": "2018-07-20",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2018-07-18 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.405",
+          "unit": "price",
+          "effective_from": "2018-07-27",
+          "effective_to": "2018-07-28",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510210.day SHA-256 9e1b954ef4ff695b8a94323c5bac337e0e6453d0000347917b13f8b8ef74e6e1，本日成交量和成交额为零，收盘价等于 2018-07-26 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "510290.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "1.586",
+          "unit": "price",
+          "effective_from": "2017-12-19",
+          "effective_to": "2017-12-20",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510290.day SHA-256 ba254406a65941b0d5f5daae3b9e666f894ce741b6686cf0d5275193b3c0df4e，本日成交量和成交额为零，收盘价等于 2017-12-18 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-11-08"
+        }
+      }
+    },
+    {
+      "source_ticker": "510290.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "1.407",
+          "unit": "price",
+          "effective_from": "2019-08-29",
+          "effective_to": "2019-08-30",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510290.day SHA-256 ba254406a65941b0d5f5daae3b9e666f894ce741b6686cf0d5275193b3c0df4e，本日成交量和成交额为零，收盘价等于 2019-08-28 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2011-11-08"
+        }
+      }
+    },
+    {
+      "source_ticker": "510500.SH",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "2.243",
+          "unit": "price",
+          "effective_from": "2015-04-13",
+          "effective_to": "2015-04-14",
+          "basis": "通达信 2026-11-27 原始日线 sh\\lday\\sh510500.day SHA-256 c2696e7b30ad18bb9f327e15a7da34078b429670e861d45a205dcd5fa8e0518d，本日成交量和成交额为零，收盘价等于 2015-04-10 Tushare 原价，同一复权因子。https://data.tdx.com.cn/vipdoc/hsjday.zip",
+          "list_date": "2013-03-15"
+        }
+      }
+    },
+    {
+      "source_ticker": "159901.SZ",
+      "facts": {
+        "trading_restriction": {
+          "value": "full_session_share_conversion",
+          "unit": "text",
+          "effective_from": "2014-08-29",
+          "effective_to": "2014-08-30",
+          "basis": "易方达公告确认 2014-08-29 合并期间停牌，2014-09-01 复牌。合并日当日复权口径变化。https://epaper.cs.com.cn/zgzqb/html/2014-08/30/nw.D110000zgzqb_20140830_3-A16.htm?div=-1",
+          "list_date": "2006-04-24"
+        }
+      }
+    },
+    {
+      "source_ticker": "159901.SZ",
+      "facts": {
+        "trading_restriction": {
+          "value": "full_session_suspension",
+          "unit": "text",
+          "effective_from": "2021-03-10",
+          "effective_to": "2021-03-11",
+          "basis": "易方达中期报告列出当日计票停牌公告，3 月 11 日恢复成交。Tushare 3 月 9 日原收盘且复权因子在停牌日未变。https://static.cninfo.com.cn/finalpage/2021-08-28/1210891509.PDF",
+          "list_date": "2006-04-24"
+        }
+      }
+    },
+    {
+      "source_ticker": "159901.SZ",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "7.264",
+          "unit": "price",
+          "effective_from": "2021-03-10",
+          "effective_to": "2021-03-11",
+          "basis": "易方达中期报告列出当日计票停牌公告，3 月 11 日恢复成交。Tushare 3 月 9 日原收盘且复权因子在停牌日未变。https://static.cninfo.com.cn/finalpage/2021-08-28/1210891509.PDF",
+          "list_date": "2006-04-24"
+        }
+      }
+    },
+    {
+      "source_ticker": "159915.SZ",
+      "facts": {
+        "trading_restriction": {
+          "value": "full_session_suspension",
+          "unit": "text",
+          "effective_from": "2021-02-08",
+          "effective_to": "2021-02-09",
+          "basis": "易方达计票停牌公告，2 月 9 日恢复成交。Tushare 2 月 5 日原收盘且复权因子在停牌日未变。https://pdf.dfcfw.com/pdf/H2_AN202102081459963456_1.pdf",
+          "list_date": "2011-12-09"
+        }
+      }
+    },
+    {
+      "source_ticker": "159915.SZ",
+      "facts": {
+        "non_trading_valuation_close": {
+          "value": "3.084",
+          "unit": "price",
+          "effective_from": "2021-02-08",
+          "effective_to": "2021-02-09",
+          "basis": "易方达计票停牌公告，2 月 9 日恢复成交。Tushare 2 月 5 日原收盘且复权因子在停牌日未变。https://pdf.dfcfw.com/pdf/H2_AN202102081459963456_1.pdf",
+          "list_date": "2011-12-09"
+        }
+      }
+    },
+    {
+      "source_ticker": "510500.SH",
+      "facts": {
+        "trading_restriction": {
+          "value": "full_session_share_conversion",
+          "unit": "text",
+          "effective_from": "2015-04-14",
+          "effective_to": "2015-04-15",
+          "basis": "南方基金公告确认权益登记日 4 月 13 日和折算日 4 月 14 日停牌，4 月 15 日复牌。https://www.sse.com.cn/disclosure/fund/announcement/c/2015-04-12/510500_20150413_1.pdf",
+          "list_date": "2013-03-15"
+        }
+      }
+    },
+    {
+      "source_ticker": "510500.SH",
+      "facts": {
+        "trading_restriction": {
+          "value": "full_session_suspension",
+          "unit": "text",
+          "effective_from": "2015-04-13",
+          "effective_to": "2015-04-14",
+          "basis": "南方基金公告确认权益登记日 4 月 13 日和折算日 4 月 14 日停牌，4 月 15 日复牌。https://www.sse.com.cn/disclosure/fund/announcement/c/2015-04-12/510500_20150413_1.pdf",
+          "list_date": "2013-03-15"
+        }
+      }
+    },
+    {
+      "source_ticker": "510210.SH",
+      "facts": {
+        "trading_restriction": {
+          "value": "full_session_share_conversion",
+          "unit": "text",
+          "effective_from": "2021-01-22",
+          "effective_to": "2021-01-23",
+          "basis": "富国基金公告确认份额拆分日 1 月 22 日停牌，1 月 25 日复牌。https://static.cninfo.com.cn/finalpage/2021-01-18/1209125467.PDF",
+          "list_date": "2011-03-25"
+        }
+      }
+    },
+    {
+      "source_ticker": "512100.SH",
+      "facts": {
+        "trading_restriction": {
+          "value": "full_session_share_conversion",
+          "unit": "text",
+          "effective_from": "2022-09-02",
+          "effective_to": "2022-09-03",
+          "basis": "南方基金公告确认份额合并日 9 月 2 日暂停交易，9 月 5 日恢复。https://static.cninfo.com.cn/finalpage/2022-09-01/1214507899.PDF",
+          "list_date": "2016-11-04"
+        }
+      }
     }
   ]
 }

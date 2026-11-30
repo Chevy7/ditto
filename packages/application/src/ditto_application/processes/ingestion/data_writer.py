@@ -25,7 +25,10 @@ from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.services.macro_service import MacroService
 from ditto_data.services.market_write_service import MarketWriteService
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.sources.reference_config import ETF_FULL_SESSION_SUSPENSION
+from ditto_data.sources.reference_config import (
+    ETF_NON_TRADING_VALUATION,
+    ETF_SUSPENSION_DECLARATIONS,
+)
 from ditto_platform.foundation import ChecksumCompute, OnDuplicate, WriteResult, logger
 from ditto_platform.foundation.storage import CORRECTION_FLAG_COLUMN
 
@@ -826,7 +829,7 @@ class IngestionDataWriter:
         trade_date: str,
         snapshots: SnapshotReadService | None,
     ) -> WriteResult:
-        """Register config aliases and separately verify archived ETF halts."""
+        """Register config aliases and separately verify archived ETF facts."""
         if df.is_empty() or "source_ticker" not in df.columns:
             raise AppProcessError(
                 "etf_reference declaration is empty; refusing identity-free write"
@@ -835,12 +838,17 @@ class IngestionDataWriter:
         observed_at = datetime.now(UTC)
         observation_day = _normalize_iso_date(trade_date)
         archived = (
-            (pl.col("field") == "trading_restriction")
-            & (pl.col("value") == ETF_FULL_SESSION_SUSPENSION)
-            & (pl.col("unit") == "text")
+            (
+                (pl.col("field") == ETF_NON_TRADING_VALUATION)
+                | (
+                    (pl.col("field") == "trading_restriction")
+                    & pl.col("value").is_in(ETF_SUSPENSION_DECLARATIONS)
+                    & (pl.col("unit") == "text")
+                )
+            )
             & (pl.col("effective_to").cast(pl.String) <= observation_day)
         ).fill_null(False)
-        unresolved = self._unresolved_archived_etf_halts(
+        unresolved = self._unresolved_archived_etf_facts(
             df.filter(archived), snapshots, observed_at
         )
         evidence_dates: dict[str, str] = {}
@@ -869,7 +877,7 @@ class IngestionDataWriter:
             )
         return _to_write_result("etf_reference", 0, df, len(df))
 
-    def _unresolved_archived_etf_halts(
+    def _unresolved_archived_etf_facts(
         self,
         archived: pl.DataFrame,
         snapshots: SnapshotReadService | None,
