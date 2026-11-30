@@ -9,7 +9,8 @@ fetch_dividend / fetch_corporate_actions 模块级函数，
 - f_ann_date ≥ ann_date 在近期数据恒成立（2016 年后 12 组抽样零反例；
   2005 年存在少量 f_ann < ann 历史行，方向为更早披露，PIT 安全），
   漂移可达数千天（年报更正公告），不能以 ann_date 窗口作为披露事件边界；
-- 数据代理不支持 f_ann_date 过滤参数，但支持 period 报告期过滤。
+- 网关的过滤支持按端点不同。实测 income 支持 f_ann_date 过滤，balancesheet
+  仍会返回其他公告日的行。三表统一用 period 取超集，再在本地校验披露截止。
 故披露增量统一按"近期报告期超集拉取 + 本地按 knowledge_date 过滤"，
 未来行（knowledge_date > 截止日）与 null 行（无披露锚，不可判）均在
 fetch 层出口剔除，null 丢弃带告警（#196）。
