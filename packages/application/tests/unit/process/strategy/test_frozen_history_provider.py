@@ -2425,12 +2425,17 @@ def test_etf_archived_zero_turnover_uses_only_the_prior_native_quote() -> None:
     mark = completed.filter(pl.col("trade_date") == day).row(0, named=True)
     declaration = next(s for s in snapshots if s.dataset_id == "etf_reference")
     assert mark["valuation_source_snapshot_id"] == declaration.snapshot_id
-    assert mark["valuation_date"] == date(2014, 10, 13)
-    assert mark["volume"] == mark["amount"] == 0.0
-    assert mark["close"] == mark["pre_close"] == 10.0
-    assert mark["pct_change"] is None
-    assert mark["is_valuation_only"]
-    assert not mark["is_suspended"]
+    expected_mark = {
+        "valuation_date": date(2014, 10, 13),
+        "volume": 0.0,
+        "amount": 0.0,
+        "close": 10.0,
+        "pre_close": 10.0,
+        "pct_change": None,
+        "is_valuation_only": True,
+        "is_suspended": False,
+    }
+    assert {column: mark[column] for column in expected_mark} == expected_mark
     assert (
         mark["source_snapshot_id"] == missing.row(0, named=True)["source_snapshot_id"]
     )
@@ -2443,6 +2448,14 @@ def test_etf_archived_zero_turnover_uses_only_the_prior_native_quote() -> None:
     no_past = missing.filter(pl.col("trade_date") > day)
     with pytest.raises(AppBuilderError, match="unverified ETF non-trading valuation"):
         provider.attach_etf_non_trading_valuations(expected, no_past)
+    first_session = expected.filter(pl.col("trade_date") >= day)
+    provider.require_quote_coverage(
+        first_session, no_past, execution_start=(day + timedelta(days=1)).isoformat()
+    )
+    with pytest.raises(AppBuilderError, match="contradicts ETF non-trading evidence"):
+        provider.require_quote_coverage(
+            first_session, bars, execution_start=(day + timedelta(days=1)).isoformat()
+        )
     provider._frames["fund_adj"] = factors.with_columns(
         pl.when(pl.col("trade_date") == day)
         .then(2.0)

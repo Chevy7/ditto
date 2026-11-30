@@ -3195,7 +3195,7 @@ class FrozenHistoryProvider:
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc
         missing = expected.join(bars.select(keys), on=keys, how="anti")
-        missing = self._exclude_etf_warmup_halts(
+        missing = self._verify_etf_non_trading_coverage(
             missing, expected, bars, execution_start=execution_start
         )
         if self._asset_class == "stock" and missing.height:
@@ -3267,23 +3267,11 @@ class FrozenHistoryProvider:
         self, expected: pl.DataFrame, bars: pl.DataFrame
     ) -> pl.DataFrame:
         """Fill execution coverage from verified prior quotes and dated evidence."""
-        references = self._dated_etf_declarations(ETF_NON_TRADING_VALUATION)
-        if references.is_empty():
-            return bars
         keys = ["instrument_id", "trade_date"]
-        declared = expected.join(
-            references.select(
-                "instrument_id",
-                pl.col("effective_from").alias("trade_date"),
-                pl.col("value").cast(pl.Float64).alias("_archived_close"),
-                pl.col("source_snapshot_id").alias("valuation_source_snapshot_id"),
-            ),
-            on=keys,
-            how="inner",
-            validate="1:1",
-        )
+        declared = self._etf_valuation_declarations(expected)
         if declared.is_empty():
             return bars
+        self._reject_etf_valuation_conflicts(declared, bars)
         suspensions = self._etf_halt_sessions(declared.select(keys))
         if not suspensions.is_empty():
             conversions = suspensions.filter(
@@ -3304,22 +3292,6 @@ class FrozenHistoryProvider:
             )
         else:
             declared = declared.with_columns(pl.lit(False).alias("is_suspended"))
-        overlap = bars.join(declared, on=keys, how="inner", validate="1:1")
-        conflict = overlap.filter(
-            pl.any_horizontal(
-                pl.col("volume").ne_missing(0),
-                pl.col("amount").ne_missing(0),
-                *(
-                    pl.col(price).ne_missing(pl.col("_archived_close"))
-                    for price in QUOTE_PRICE_COLUMNS
-                ),
-            )
-        )
-        if conflict.height:
-            raise AppBuilderError(
-                "retained quote contradicts ETF non-trading evidence: "
-                + conflict.select(keys).head(5).write_json()
-            )
         factors = self._frame_view("fund_adj").select(
             *keys, "adj_factor", "knowledge_date", "source_snapshot_id"
         )
@@ -3405,6 +3377,43 @@ class FrozenHistoryProvider:
             how="diagonal_relaxed",
         )
 
+    def _etf_valuation_declarations(self, sessions: pl.DataFrame) -> pl.DataFrame:
+        references = self._dated_etf_declarations(ETF_NON_TRADING_VALUATION)
+        if references.is_empty():
+            return pl.DataFrame()
+        return sessions.join(
+            references.select(
+                "instrument_id",
+                pl.col("effective_from").alias("trade_date"),
+                pl.col("value").cast(pl.Float64).alias("_archived_close"),
+                pl.col("source_snapshot_id").alias("valuation_source_snapshot_id"),
+            ),
+            on=["instrument_id", "trade_date"],
+            how="inner",
+            validate="1:1",
+        )
+
+    @staticmethod
+    def _reject_etf_valuation_conflicts(
+        declared: pl.DataFrame, bars: pl.DataFrame
+    ) -> None:
+        keys = ["instrument_id", "trade_date"]
+        conflict = bars.join(declared, on=keys, how="inner", validate="1:1").filter(
+            pl.any_horizontal(
+                pl.col("volume").ne_missing(0),
+                pl.col("amount").ne_missing(0),
+                *(
+                    pl.col(price).ne_missing(pl.col("_archived_close"))
+                    for price in QUOTE_PRICE_COLUMNS
+                ),
+            )
+        )
+        if conflict.height:
+            raise AppBuilderError(
+                "retained quote contradicts ETF non-trading evidence: "
+                + conflict.select(keys).head(5).write_json()
+            )
+
     def verify_etf_valuation_actions(self, execution: pl.DataFrame) -> None:
         """Refuse a simple carried price across a dated distribution or conversion."""
         if "valuation_source_snapshot_id" not in execution.columns:
@@ -3470,7 +3479,7 @@ class FrozenHistoryProvider:
             )
         )
 
-    def _exclude_etf_warmup_halts(
+    def _verify_etf_non_trading_coverage(
         self,
         missing: pl.DataFrame,
         expected: pl.DataFrame,
@@ -3478,11 +3487,20 @@ class FrozenHistoryProvider:
         *,
         execution_start: str,
     ) -> pl.DataFrame:
-        """Exempt warmup halts and require a verified mark in the execution window."""
+        """Require verified execution marks and exempt proven warmup non-trades."""
+        if self._asset_class != "etf":
+            return missing
+        keys = ["instrument_id", "trade_date"]
+        start = date.fromisoformat(execution_start)
+        warmup = self._etf_valuation_declarations(
+            expected.filter(pl.col("trade_date") < start)
+        )
+        if warmup.height:
+            self._reject_etf_valuation_conflicts(warmup, bars)
+            missing = missing.join(warmup.select(keys), on=keys, how="anti")
         halts = self._etf_halt_sessions(expected)
         if halts.is_empty():
             return missing
-        keys = ["instrument_id", "trade_date"]
         traded = bars.filter((pl.col("volume") > 0) | (pl.col("amount") > 0))
         conflicts = traded.join(halts.select(keys), on=keys, how="semi")
         if conflicts.height:
@@ -3490,9 +3508,7 @@ class FrozenHistoryProvider:
                 "ETF quotes contradict a full-session suspension: "
                 + conflicts.select(keys).head(5).write_json()
             )
-        executing = halts.filter(
-            pl.col("trade_date") >= date.fromisoformat(execution_start)
-        )
+        executing = halts.filter(pl.col("trade_date") >= start)
         if "valuation_source_snapshot_id" in bars.columns:
             checked_marks = bars.filter(
                 pl.col("is_valuation_only"),
@@ -3505,11 +3521,9 @@ class FrozenHistoryProvider:
                 "ETF execution requires a verified suspension valuation: "
                 + executing.select(keys).head(5).write_json()
             )
-        warmup = halts.filter(
-            pl.col("trade_date") < date.fromisoformat(execution_start)
-        )
-        if warmup.height:
-            self._append_evidence("warmup_suspensions", warmup.drop("value"))
+        warmup_halts = halts.filter(pl.col("trade_date") < start)
+        if warmup_halts.height:
+            self._append_evidence("warmup_suspensions", warmup_halts.drop("value"))
         return missing.join(halts.select(keys), on=keys, how="anti")
 
     def _record_precision_differences(

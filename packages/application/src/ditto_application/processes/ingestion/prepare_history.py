@@ -620,7 +620,10 @@ def _raw_execution_frame(
     expected = _required_quote_keys(
         _execution_participation(roster, trading_days, etf_reference)
     )
-    return provider.attach_etf_non_trading_valuations(expected, frame)
+    return provider.attach_etf_non_trading_valuations(
+        expected.filter(pl.col("trade_date") >= date.fromisoformat(execution_start)),
+        frame,
+    )
 
 
 def _valuation_history_start(start: str, valuation_bars: pl.DataFrame | None) -> str:
