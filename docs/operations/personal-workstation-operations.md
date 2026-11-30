@@ -172,7 +172,7 @@ uv run --no-sync python -m ditto_apps.scripts.q5_live_portfolio_diagnostic \
 工作台在收盘详情展示计划、领取及运行事实。健康检查和补排回执保存在
 `<state-root>/operations/close-session/schedule`。
 
-两融调整在正式生效日设置 `DITTO_MARGIN_FIRST_FETCH_EFFECTIVE_ON=YYYY-MM-DD`，
+两融调整使用 `DITTO_MARGIN_FIRST_FETCH_EFFECTIVE_ON=YYYY-MM-DD`。在正式生效日或前一天旧晨窗结束后登记，
 API、worker 和部署进程使用相同值。用固定候选的 `DITTO_GIT_SHA` 执行现有 Prefect deploy 入口，
 确认 09:50 的版本和 schedule 后暂停四个旧晨窗。用交易日历核对下一实际开市日的 09:50 和 21:55 队列。
 首抓及晚拍按业务日和时段留首次回执，旧 09:15 留证沿原可知截止读回。

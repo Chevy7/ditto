@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 from ditto_application.processes.ingestion.published_refresh import (
     MARGIN_FIRST_FETCH,
+    MARGIN_MORNING_WINDOW,
     SHANGHAI,
 )
 from ditto_platform.foundation import logger
@@ -295,9 +296,14 @@ def _get_flow_configs(
     morning = _LEGACY_MARGIN_MORNING
     effective = margin_first_fetch_effective_on()
     if effective is not None:
-        if effective > datetime.now(SHANGHAI).date():
+        now = datetime.now(SHANGHAI)
+        days_until_effective = (effective - now.date()).days
+        if days_until_effective > 1 or (
+            days_until_effective == 1 and now.time() <= MARGIN_MORNING_WINDOW[1]
+        ):
             raise ValueError(
-                "Install the margin schedule on or after its effective day"
+                "Install the margin schedule on its effective day or after the "
+                + "last legacy morning window the previous day"
             )
         morning = ((_MARGIN_FIRST_LABEL, _MARGIN_FIRST_CRON, False),)
     for label, cron, final in (*morning, ("2155", "55 21 * * 1-5", False)):

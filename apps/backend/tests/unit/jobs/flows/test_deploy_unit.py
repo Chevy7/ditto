@@ -596,11 +596,24 @@ class TestFlowDeploymentContracts:
             assert config.parameters == {"morning": morning}
             assert config.schedule is not None
 
+    @pytest.mark.parametrize(
+        ("now", "effective", "allowed"),
+        [
+            ("2026-11-30T08:00:00+08:00", "2026-11-30", True),
+            ("2026-11-30T21:30:00+08:00", "2026-12-01", True),
+            ("2026-11-30T09:15:00+08:00", "2026-12-01", False),
+            ("2026-11-30T21:30:00+08:00", "2026-12-02", False),
+        ],
+    )
     def test_margin_cutover_replaces_the_four_morning_slots(
-        self, monkeypatch, time_machine
+        self, monkeypatch, time_machine, now, effective, allowed
     ) -> None:
-        time_machine.move_to("2026-11-30T08:00:00+08:00", tick=False)
-        monkeypatch.setenv("DITTO_MARGIN_FIRST_FETCH_EFFECTIVE_ON", "2026-11-30")
+        time_machine.move_to(now, tick=False)
+        monkeypatch.setenv("DITTO_MARGIN_FIRST_FETCH_EFFECTIVE_ON", effective)
+        if not allowed:
+            with pytest.raises(ValueError, match="Install the margin schedule"):
+                _get_flow_configs("ingestion")
+            return
         margins = {
             item.deployment_name: item.schedule
             for item in _get_flow_configs("ingestion")
