@@ -804,8 +804,15 @@ def test_tracking_formal_result_requires_ready_windows_and_matching_benchmark(
     calls: list[tuple[str, str, date, date]] = []
 
     def snapshot_reasons(
-        dataset_id: str, snapshot_id: str, required_from: date, required_to: date
+        dataset_id: str,
+        snapshot_id: str,
+        required_from: date,
+        required_to: date,
+        *,
+        completed_before: datetime | None = None,
     ) -> tuple[str, ...]:
+        if completed_before is not None:
+            assert completed_before == datetime(2026, 9, 30, 19, tzinfo=UTC)
         calls.append((dataset_id, snapshot_id, required_from, required_to))
         if (
             dataset_id == "etf_reference"
@@ -969,7 +976,7 @@ def test_tracking_relation_source_mismatch_blocks_formal_result(
     days = _trailing_sessions()
     readiness = cast(
         SnapshotReadinessQuery,
-        SimpleNamespace(snapshot_reasons=lambda *_args: ()),
+        SimpleNamespace(snapshot_reasons=lambda *_args, **_kwargs: ()),
     )
     snapshots = cast(
         ProviderSnapshotReader,
@@ -1350,8 +1357,14 @@ def test_registered_snapshot_requires_ready_display_fields(tmp_path: Path) -> No
     calls: list[tuple[str, str, date, date]] = []
 
     def snapshot_reasons(
-        dataset_id: str, snapshot_id: str, required_from: date, required_to: date
+        dataset_id: str,
+        snapshot_id: str,
+        required_from: date,
+        required_to: date,
+        *,
+        completed_before: datetime | None = None,
     ) -> tuple[str, ...]:
+        assert completed_before == datetime(2026, 9, 30, 18, tzinfo=UTC)
         calls.append((dataset_id, snapshot_id, required_from, required_to))
         return () if ready["value"] else ("SNAPSHOT_INCOMPLETE",)
 

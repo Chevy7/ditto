@@ -256,11 +256,14 @@ class PrepareCanonicalHistory:
                 provider.membership_intervals,
                 start=request.start,
                 source="tushare",
-                etf_delistings=provider.etf_delisting_dates()
-                if request.asset_class == "etf"
-                else None,
             )
         )
+        if request.asset_class == "etf":
+            exits = provider.etf_delisting_dates()
+            for row in provider.roster:
+                if row["asset_class"] == "etf" and row["delist_date"] is None:
+                    identity = str(row["source_ticker"]), str(row["list_date"])
+                    row["delist_date"] = exits.get(identity)
         return self._metadata.instrument.get_ticker_aliases(
             [int(str(row["instrument_id"])) for row in provider.roster],
             source="tushare",

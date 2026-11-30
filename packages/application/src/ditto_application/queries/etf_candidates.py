@@ -249,8 +249,7 @@ class ETFCandidateQuery:
                 field_name: self._qualify_display(
                     field_name,
                     field,
-                    instrument_id=instrument_id,
-                    cutoff=cutoff,
+                    cutoff=parsed_cutoff,
                     liquidity_start=sessions[0]
                     if len(sessions) == _LIQUIDITY_DAYS
                     else None,
@@ -588,8 +587,7 @@ class ETFCandidateQuery:
         field_name: str,
         field: ETFField,
         *,
-        instrument_id: int,
-        cutoff: str,
+        cutoff: datetime,
         liquidity_start: str | None,
     ) -> ETFField:
         """Apply reviewed display permission when an exact catalog snapshot exists."""
@@ -615,7 +613,7 @@ class ETFCandidateQuery:
             field.source_snapshot_id,
             required_from,
             required_to,
-            completed_before=_validate_cutoff(cutoff),
+            completed_before=cutoff,
         )
         if not reasons:
             return replace(field, eligibility="display_allowed")
