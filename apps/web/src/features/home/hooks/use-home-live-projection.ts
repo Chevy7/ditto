@@ -30,6 +30,8 @@ export function useHomeLiveProjection<T>(
 			if (!day) throw new Error("当前业务日缺证");
 			const report = await fetchDailyDecisionV3({ strategyId, accountId, tradeDate: day });
 			if (report.v2.identity.signal_date !== day) throw new Error("决策信号日与查询不一致");
+			if (report.v2.identity.strategy_id !== strategyId) throw new Error("决策策略与查询不一致");
+			if (accountId && report.v2.identity.account_id !== accountId) throw new Error("决策账户与查询不一致");
 			return report;
 		},
 		refetchOnWindowFocus: true,

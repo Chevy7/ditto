@@ -125,6 +125,19 @@ describe("Home live projection hooks", () => {
 		expect(result.current.error?.message).toBe("决策信号日与查询不一致");
 	});
 
+	it("preserves the explicit account gate when a package belongs to another account", async () => {
+		vi.stubEnv("VITE_USE_MOCK", "false");
+		const url = window.location.href;
+		window.history.replaceState(window.history.state, "", "/?trade_date=2026-07-02&account_id=another-account");
+		try {
+			const { result } = renderHook(() => useDecisionBanner(), { wrapper: createWrapper() });
+			await waitFor(() => expect(result.current.error?.message).toBe("决策账户与查询不一致"));
+			expect(result.current.data).toBeUndefined();
+		} finally {
+			window.history.replaceState(window.history.state, "", url);
+		}
+	});
+
 	it("fails closed when app composition omits the live MarketContext provider", async () => {
 		vi.stubEnv("VITE_USE_MOCK", "false");
 		const market = renderHook(() => useMarketPulseMetrics(), { wrapper: createWrapper() });
