@@ -579,6 +579,16 @@ def _nightly(
     mocker.patch.object(
         repair_module, "create_ingestion_bundle", return_value=nullcontext(bundle)
     )
+    mocker.patch.object(
+        repair_module,
+        "retry_failed_flow",
+        _prefect_runner(repair_module.retry_failed_flow),
+    )
+    mocker.patch.object(
+        repair_module,
+        "repair_holes_flow",
+        _prefect_runner(repair_module.repair_holes_flow),
+    )
     mocker.patch.object(repair_module, "resolve_trade_date", return_value="2026-11-25")
     mocker.patch.object(
         backfill_module, "repair_scan_horizon", return_value="2026-11-24"
@@ -770,16 +780,6 @@ class TestDailyRepairWindowAndBudget:
             )
 
         mocker.patch.object(close_session, "run_close_session", side_effect=publish)
-        mocker.patch.object(
-            repair_module,
-            "retry_failed_flow",
-            _prefect_runner(repair_module.retry_failed_flow),
-        )
-        mocker.patch.object(
-            repair_module,
-            "repair_holes_flow",
-            _prefect_runner(repair_module.repair_holes_flow),
-        )
         report = _prefect_runner(repair_module.daily_repair_flow)()
         assert states == ["blocked", "published"]
         assert report["summary"]["close_blocked_dates"] == []
