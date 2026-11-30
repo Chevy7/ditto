@@ -42,6 +42,7 @@ const REASONS: Record<string, string> = {
 	NIGHTLY_CALENDAR_MISSING: "缺少夜链业务日日历",
 	NIGHTLY_SCHEDULE_MISSING: "原夜链漏排",
 	NIGHTLY_RUN_UNCLAIMED: "原运行超过计划时间仍未领取",
+	NIGHTLY_RUN_CLAIM_UNCONFIRMED: "已领取但缺少进程启动凭据",
 	NIGHTLY_RUN_CRASHED: "原夜链崩溃",
 	NIGHTLY_RUN_FAILED: "原夜链执行失败",
 	NIGHTLY_RECOVERY_EXHAUSTED: "补排已失败，需核对近窗修补",

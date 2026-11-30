@@ -45,6 +45,7 @@ _ACTIVE = frozenset(
         StateType.CANCELLING,
     }
 )
+_CLAIM_GRACE = timedelta(minutes=1)
 _CATCH_UP_WINDOW = timedelta(minutes=30)
 
 
@@ -171,7 +172,7 @@ def recover_nightly_run(
     )
     if usable_run is not None:
         return _observe_existing_run(observation, usable_run, version)
-    if now <= scheduled + timedelta(minutes=1):
+    if now <= scheduled + _CLAIM_GRACE:
         return observation
     failed = original.state if original is not None else None
     observation.missed_at = failed.timestamp if failed is not None else scheduled
@@ -194,14 +195,20 @@ def recover_nightly_run(
     )
     observation.flow_run_id = str(replay.id)
     observation.queued_version = replay.deployment_version
-    if (
+    if replay.deployment_version != version:
+        observation.status = "blocked"
+        observation.issues = ("NIGHTLY_RUN_VERSION_MISMATCH",)
+    elif (
         replay.state_type in _TERMINAL_FAILURE
         or replay.state_type is StateType.CANCELLED
+        or _orphaned(replay)
     ):
         observation.status = "blocked"
         observation.issues = ("NIGHTLY_RECOVERY_EXHAUSTED",)
-    else:
+    elif replay.state_type is StateType.SCHEDULED:
         observation.status = "requeued"
+    else:
+        observation = _observe_existing_run(observation, replay, version)
     return observation
 
 
@@ -225,10 +232,19 @@ def _observe_existing_run(
         observation.status = run.state_type.value.lower()
         if (
             run.state_type is StateType.SCHEDULED
-            and observation.checked_at > observation.scheduled_at + timedelta(minutes=1)
+            and observation.checked_at > observation.scheduled_at + _CLAIM_GRACE
         ):
             observation.missed_at = observation.scheduled_at
             observation.initial_issues = ("NIGHTLY_RUN_UNCLAIMED",)
+        if run.state_type is StateType.PENDING and not run.infrastructure_pid:
+            # Prefect writes PENDING before spawning and recording the child PID.
+            claimed_at = run.state.timestamp if run.state else observation.scheduled_at
+            if observation.checked_at > claimed_at + _CLAIM_GRACE:
+                observation.status = "blocked"
+                observation.missed_at = observation.missed_at or max(
+                    claimed_at, observation.scheduled_at
+                )
+                observation.issues = ("NIGHTLY_RUN_CLAIM_UNCONFIRMED",)
     return observation
 
 

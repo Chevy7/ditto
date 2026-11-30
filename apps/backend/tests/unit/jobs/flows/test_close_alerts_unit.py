@@ -43,6 +43,8 @@ def test_host_recovery_reuses_queued_run_and_backfills_a_missed_run(
     client.read_flow_runs.return_value = []
     replay = client.create_flow_run_from_deployment.return_value
     replay.id = uuid4()
+    replay.deployment_version = version
+    replay.state_type = StateType.SCHEDULED
     queued = close_alerts.recover_nightly_run(client, day, now)
     assert queued.status == "requeued"
     assert queued.missed_at == scheduled
@@ -58,6 +60,52 @@ def test_host_recovery_reuses_queued_run_and_backfills_a_missed_run(
     exhausted = close_alerts.recover_nightly_run(client, day, now)
     assert exhausted.status == "blocked"
     assert exhausted.issues == ("NIGHTLY_RECOVERY_EXHAUSTED",)
+    replay.state_type = StateType.RUNNING
+    replay.infrastructure_pid = "1234"
+    monkeypatch.setattr(close_alerts.os, "kill", Mock(side_effect=ProcessLookupError()))
+    assert close_alerts.recover_nightly_run(client, day, now).issues == (
+        "NIGHTLY_RECOVERY_EXHAUSTED",
+    )
+    replay.deployment_version = "b" * 40
+    assert close_alerts.recover_nightly_run(client, day, now).issues == (
+        "NIGHTLY_RUN_VERSION_MISMATCH",
+    )
+
+
+def test_host_records_a_stale_pending_claim_without_starting_another_run(
+    monkeypatch,
+) -> None:
+    day = date(2026, 11, 30)
+    scheduled = close_alerts.nightly_scheduled_at(day)
+    version = "a" * 40
+    monkeypatch.setenv("DITTO_GIT_SHA", version)
+    client = Mock()
+    client.read_deployment_by_name.return_value = Mock(
+        id=uuid4(), version=version, paused=False
+    )
+    claimed = scheduled + timedelta(seconds=5)
+    original = Mock(
+        id=uuid4(),
+        auto_scheduled=True,
+        expected_start_time=scheduled,
+        deployment_version=version,
+        state_type=StateType.PENDING,
+        state=Mock(timestamp=claimed),
+        infrastructure_pid=None,
+    )
+    client.read_flow_runs.return_value = [original]
+    early = close_alerts.recover_nightly_run(
+        client, day, scheduled + timedelta(seconds=30)
+    )
+    assert early.status == "pending"
+    unresolved = close_alerts.recover_nightly_run(
+        client, day, scheduled + timedelta(minutes=6)
+    )
+    assert unresolved.status == "blocked"
+    assert unresolved.flow_run_id == str(original.id)
+    assert unresolved.missed_at == claimed
+    assert unresolved.issues == ("NIGHTLY_RUN_CLAIM_UNCONFIRMED",)
+    client.create_flow_run_from_deployment.assert_not_called()
 
 
 @pytest.mark.parametrize("defect", [None, "worker", "schedule", "terminal", "api"])

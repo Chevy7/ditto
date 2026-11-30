@@ -38,7 +38,7 @@ from ditto_apps.models.close_session import (
     ClosePublicationReceipt,
     CloseReadinessResponse,
 )
-from ditto_apps.registry.contexts import canonical_recovery
+from ditto_apps.registry.contexts import canonical_recovery, ingestion
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
@@ -53,6 +53,7 @@ from ditto_data.ingestion.partition_state import (
     PartitionLifecycleStatus,
 )
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
+from ditto_data.models.ingestion import IngestionResult
 from ditto_data.quality.engine import QualityEngine
 from ditto_data.quality.spec import DatasetRules, DQSpec
 from ditto_data.services.canonical_data import (
@@ -683,10 +684,12 @@ def close_publications(tmp_path, monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.pit
+@pytest.mark.parametrize("rechecked", [False, True])
 def test_delayed_cutoff_uses_the_scope_recovery_time(
     tmp_path,
     time_machine,
     close_publications,
+    rechecked,
 ):
     canonical, stock, etf = close_publications
     store = CloseSessionEvidence(tmp_path)
@@ -709,7 +712,15 @@ def test_delayed_cutoff_uses_the_scope_recovery_time(
     original = obj.read_bytes()
     obj.write_bytes(b"corrupted")
     time_machine.move_to(_NOW + timedelta(minutes=25), tick=False)
-    assert close_session.run_close_session(_DAY).status == "blocked"
+    blocked = close_session.run_close_session(_DAY)
+    assert blocked.status == "blocked"
+    if rechecked:
+        # A retained receipt from a repeated check may only have the shared
+        # original invalidation time and a newer per-scope check time.
+        store.record_publication(
+            blocked,
+            blocked.model_copy(update={"checked_at": _NOW + timedelta(minutes=40)}),
+        )
     obj.write_bytes(original)
     time_machine.move_to(_NOW + timedelta(minutes=50), tick=False)
     cutoff = _NOW + timedelta(minutes=35)
@@ -718,7 +729,9 @@ def test_delayed_cutoff_uses_the_scope_recovery_time(
     assert receipt.status == "published_after_deadline"
     assert receipt.scope_status == {
         FULL_A_SHARE_HISTORY: "ready_by_deadline",
-        CLOSE_ETF_HISTORY: "published_after_deadline",
+        CLOSE_ETF_HISTORY: "unknown_at_deadline"
+        if rechecked
+        else "published_after_deadline",
     }
 
 
@@ -812,6 +825,47 @@ def test_daily_close_releases_each_scope_with_its_original_time(
     assert close_session.run_close_session(day) == current
     assert qualified == [first, pending]
     assert store.read_cutoffs(day) == [first_cutoff]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("source_error", "issue", "mail_count"),
+    [
+        ("SOURCE_TIMEOUT", "REQUIRED_INPUTS_PENDING", 0),
+        ("EMPTY_DATA", "REQUIRED_INPUTS_PENDING", 0),
+        ("SOURCE_PERMISSION_DENIED", "SCOPE_PUBLICATION_BLOCKED", 1),
+    ],
+)
+def test_etf_dividend_arrival_and_permanent_error_have_distinct_alerts(
+    mocker, time_machine, close_publications, source_error, issue, mail_count
+) -> None:
+    canonical, stock, _ = close_publications
+    time_machine.move_to(_NOW, tick=False)
+    with canonical.publication_batch():
+        canonical.register_release(_DAY, {FULL_A_SHARE_HISTORY: stock}, {})
+    mocker.patch.object(close_session, "_stale_code_identity", return_value=None)
+    mocker.patch.object(close_session, "_finish_factors", side_effect=lambda r: r)
+    notices = mocker.patch.object(close_session, "_notify")
+    container = mocker.patch.object(ingestion, "make_app_container").return_value
+    day = _DAY.isoformat()
+    gap = Mock(instrument_id=1, start_date=day, end_date=day)
+    container.get.return_value.missing_etf_dividend_tails.return_value = (gap,)
+    bundle = Mock()
+    bundle.coordinator.ingest_by_instrument.return_value = IngestionResult(
+        "etf_dividend", day, "failed", error=source_error
+    )
+    mocker.patch.object(
+        ingestion, "create_ingestion_bundle", return_value=nullcontext(bundle)
+    )
+
+    publication = close_session.run_close_session(_DAY)
+    assert publication.data_version_id == stock
+    assert publication.scope_issues == {CLOSE_ETF_HISTORY: issue}
+    assert source_error in (publication.scope_issue_details or {})[CLOSE_ETF_HISTORY]
+    cutoff = _NOW + timedelta(minutes=35)
+    time_machine.move_to(cutoff, tick=False)
+    close_session.run_close_session(_DAY, scheduled_cutoff=cutoff)
+    assert notices.call_count == mail_count
 
 
 @pytest.mark.integration

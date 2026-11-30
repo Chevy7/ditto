@@ -762,22 +762,29 @@ def _scope_verification_after_invalidation(
     receipts: list[ClosePublicationReceipt],
 ) -> datetime | None:
     """Use the earliest retained recovery for that exact scope and version."""
+    affected = [
+        fact
+        for fact in receipts
+        if scope in (fact.scope_issues or {})
+        and (
+            fact.data_version_id
+            if scope == FULL_A_SHARE_HISTORY
+            else fact.etf_data_version_id
+        )
+        == version
+    ]
     invalidated = max(
-        (
-            fact.checked_at
-            for fact in receipts
-            if fact.checked_at <= scheduled
-            and scope in (fact.scope_issues or {})
-            and (
-                fact.data_version_id
-                if scope == FULL_A_SHARE_HISTORY
-                else fact.etf_data_version_id
-            )
-            == version
-        ),
+        (fact.checked_at for fact in affected if fact.checked_at <= scheduled),
         default=None,
     )
     if invalidated is None:
+        # A later check may have overwritten the initial scope observation.
+        # The shared invalidation time leaves the scope's recovery time uncertain.
+        if any(
+            fact.invalidated_at and fact.invalidated_at <= scheduled
+            for fact in affected
+        ):
+            return None
         return first
     return min(
         (
@@ -1028,7 +1035,13 @@ def _advance_session(
         return receipt
     if stale := _stale_code_identity():
         return receipt.model_copy(
-            update={"checked_at": now, "status": "blocked", "reason": stale}
+            update={
+                "checked_at": receipt.checked_at
+                if receipt.status == "blocked"
+                else now,
+                "status": "blocked",
+                "reason": stale,
+            }
         )
     errors: dict[str, tuple[str, str]] = {}
     for scope in pending:
@@ -1039,7 +1052,16 @@ def _advance_session(
         try:
             published = publish_close_history(day.isoformat(), scope_key=scope)
         except (AppError, ValueError, OSError) as error:
-            errors[scope] = ("SCOPE_PUBLICATION_BLOCKED", str(error))
+            waiting_for_input = (
+                isinstance(error, AppError)
+                and error.details.get("close_inputs_pending") is True
+            )
+            code = (
+                "REQUIRED_INPUTS_PENDING"
+                if waiting_for_input
+                else "SCOPE_PUBLICATION_BLOCKED"
+            )
+            errors[scope] = (code, str(error))
             continue
         if published:
             observed, _ = _observe_committed_publication(

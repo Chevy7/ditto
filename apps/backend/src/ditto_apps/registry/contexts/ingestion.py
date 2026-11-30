@@ -72,6 +72,7 @@ from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.ingestion.published_refresh_evidence import (
     PublishedRefreshEvidenceStore,
 )
+from ditto_data.models.ingestion import is_retryable_ingestion_failure
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.services.macro_service import MacroService
@@ -341,9 +342,16 @@ def publish_close_history(
                         "etf_dividend", gap
                     )
                     if result.status != "success":
+                        reason = " · ".join(
+                            filter(None, (result.error, result.message))
+                        )
                         raise AppBuilderError(
                             f"ETF 分红覆盖待补 {gap.instrument_id} "
-                            + f"{gap.start_date}..{gap.end_date}: {result.message}"
+                            + f"{gap.start_date}..{gap.end_date}: {reason}",
+                            details={
+                                "close_inputs_pending": result.error == "EMPTY_DATA"
+                                or is_retryable_ingestion_failure(result.error),
+                            },
                         )
 
         def qualify(versions: dict[str, str]) -> None:
