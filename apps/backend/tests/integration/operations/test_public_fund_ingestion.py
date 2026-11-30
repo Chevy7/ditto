@@ -447,7 +447,13 @@ def test_offset_repair_preserves_holder_evidence_without_market_completion(
         )
 
     respx_mock.post("http://api.tushare.pro").mock(side_effect=response)
-    with create_ingestion_bundle("tushare") as bundle:
+    with monkeypatch.context() as scoped, create_ingestion_bundle("tushare") as bundle:
+        scoped.setattr(
+            "ditto_application.processes.ingestion.post_ingest.resolve_sparse_asof_snapshot",
+            lambda *_, **__: pytest.fail(
+                "holder repair requested a market PIT aggregate"
+            ),
+        )
         result = bundle.coordinator.ingest_date("fund_portfolio", "2026-10-26")
         assert (result.status, result.row_count) == ("success", 2), result
         assert (

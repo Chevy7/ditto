@@ -551,7 +551,7 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
                 error=outcome.error_code or "R2_EVIDENCE_COMMIT_FAILED",
                 message="R2 摄取证据提交失败, 分区已进入可修复状态",
             )
-        if sparse_pit:
+        if sparse_pit and roster_scope is None:
             snapshot_evidence = resolve_sparse_asof_snapshot(
                 dataset=dataset,
                 trade_date=processing_date,
