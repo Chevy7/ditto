@@ -379,6 +379,7 @@ def test_config_declaration_retains_historical_halt_on_existing_mapping(
     historical_halt = {
         "value": "full_session_suspension",
         "unit": "text",
+        "list_date": "2012-05-28",
         "effective_from": "2026-08-27",
         "effective_to": "2026-08-29",
         "basis": "recorded test basis: historical exchange suspension",
@@ -444,7 +445,7 @@ def test_config_declaration_retains_historical_halt_on_existing_mapping(
             == identity
         )
 
-    historical_halt.update(effective_from="2012-05-25", effective_to="2012-05-26")
+    historical_halt.update(list_date="2012-05-25")
     config_path.write_text(json.dumps(expanded, ensure_ascii=False))
     with create_ingestion_bundle("config") as bundle:
         rejected = bundle.coordinator.ingest_date(
@@ -456,6 +457,85 @@ def test_config_declaration_retains_historical_halt_on_existing_mapping(
             dataset_id="etf_reference", source="config"
         )
         assert tuple(retained) == tuple(receipts)
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_config_halt_respects_completed_delisting_evidence(
+    configured_etf_reference: tuple[Path, Path], respx_mock, time_machine
+) -> None:
+    root, config_path = configured_etf_reference
+
+    def retirement_response(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if body["api_name"] == "fund_basic":
+            return httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "data": {
+                        "fields": [
+                            "ts_code",
+                            "list_date",
+                            "delist_date",
+                            "status",
+                            "market",
+                        ],
+                        "items": [["510300.SH", "20120528", "20260828", "D", "E"]],
+                    },
+                },
+            )
+        response = _response(request)
+        if body["api_name"] != "etf_basic":
+            return response
+        payload = response.json()
+        payload["data"]["items"][0][3] = "D"
+        return httpx.Response(200, json=payload)
+
+    now = datetime(2026, 9, 30, 15, tzinfo=UTC)
+    time_machine.move_to(now, tick=False)
+    respx_mock.post("http://api.tushare.pro").mock(side_effect=retirement_response)
+    with create_ingestion_bundle("tushare") as bundle:
+        receipt = bundle.coordinator.ingest_date("etf_basic", "2026-09-30", force=True)
+        assert receipt.status == "success", receipt
+    with closing(sqlite3.connect(root / "metadata" / "metadata.sqlite")) as database:
+        database.execute(
+            "UPDATE instrument_mapping SET created_at = ? "
+            "WHERE source = 'tushare' AND source_ticker = '510300.SH'",
+            (now.isoformat(),),
+        )
+        database.commit()
+        assert database.execute(
+            "SELECT delist_date FROM instrument WHERE ticker = '510300'"
+        ).fetchone() == (None,)
+
+    halt = {
+        "value": "full_session_suspension",
+        "unit": "text",
+        "list_date": "2012-05-28",
+        "effective_from": "2026-08-27",
+        "effective_to": "2026-08-29",
+        "basis": "recorded test basis: historical exchange suspension",
+    }
+    declaration = {
+        **_DECLARATION,
+        "instruments": [
+            {"source_ticker": "510300.SH", "facts": {"trading_restriction": halt}}
+        ],
+    }
+    config_path.write_text(json.dumps(declaration, ensure_ascii=False))
+    time_machine.move_to(now + timedelta(seconds=2), tick=False)
+    with create_ingestion_bundle("config") as bundle:
+        rejected = bundle.coordinator.ingest_date("etf_reference", "2026-09-30")
+        assert rejected.status == "failed", rejected
+        assert not bundle.lifecycle_reader.list_complete(dataset_id="etf_reference")
+    halt["effective_to"] = "2026-08-28"
+    config_path.write_text(json.dumps(declaration, ensure_ascii=False))
+    with create_ingestion_bundle("config") as bundle:
+        accepted = bundle.coordinator.ingest_date(
+            "etf_reference", "2026-09-30", force=True
+        )
+        assert accepted.status == "success", accepted
 
 
 @pytest.mark.integration

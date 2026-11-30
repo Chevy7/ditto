@@ -478,6 +478,7 @@ class InstrumentService:
         self,
         source_ticker: str,
         *,
+        list_date: str,
         start: str,
         end: str,
         observed_at: datetime,
@@ -500,8 +501,8 @@ class InstrumentService:
         if len({mapping["instrument_id"] for mapping in visible}) != 1:
             return False
         return any(
-            mapping["list_date"] is not None
-            and mapping["list_date"] <= start
+            mapping["list_date"] == list_date
+            and list_date <= start
             and mapping["effective_from"] <= start
             and (mapping["effective_to"] is None or end <= mapping["effective_to"])
             and (mapping["delist_date"] is None or end <= mapping["delist_date"])

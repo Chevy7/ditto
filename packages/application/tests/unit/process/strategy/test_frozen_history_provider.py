@@ -2307,12 +2307,24 @@ def test_etf_warmup_halt_exempts_only_the_declared_day_and_keeps_its_source():
             "field": ["trading_restriction"],
             "value": ["full_session_suspension"],
             "unit": ["text"],
+            "list_date": ["2012-05-28"],
             "effective_from": [day.isoformat()],
             "effective_to": [(day + timedelta(days=1)).isoformat()],
             "basis": ["https://example.test/issuer-notice"],
         }
     )
     provider, snapshots, _ = _provider(etf_reference=reference)
+    provider.roster = [
+        {
+            "instrument_id": int(_IID),
+            "source_ticker": "510300.SH",
+            "ticker": "510300",
+            "asset_class": "etf",
+            "exchange": "SSE",
+            "list_date": "2012-05-28",
+            "delist_date": None,
+        }
+    ]
     provider.freeze_etf_reference()
     bars = provider.get_bars(
         BarQuery(
@@ -2367,6 +2379,9 @@ def test_etf_warmup_halt_exempts_only_the_declared_day_and_keeps_its_source():
         )
     with pytest.raises(AppBuilderError, match=r"quotes contradict.*2014-10-14"):
         provider.require_quote_coverage(expected, bars, execution_start="2014-10-14")
+    provider.roster[0]["list_date"] = "2014-01-01"
+    with pytest.raises(AppBuilderError, match=r"lacks required quotes.*2014-10-14"):
+        provider.require_quote_coverage(expected, missing, execution_start="2014-10-16")
 
 
 def test_quote_without_a_native_factor_is_isolated_only_before_the_window():

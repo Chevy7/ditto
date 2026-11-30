@@ -15,6 +15,7 @@ from ditto_data.catalog.dataset_spec import (
     ETF_TRADE_IDENTITY_REQUIRED_DATASETS,
     HK_HOLD_ROWS_BEFORE_COLLAPSE,
 )
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.config.dataset_checksum import dataset_sort_keys
@@ -24,6 +25,7 @@ from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.services.macro_service import MacroService
 from ditto_data.services.market_write_service import MarketWriteService
 from ditto_data.services.metadata_service import MetadataService
+from ditto_data.sources.reference_config import ETF_FULL_SESSION_SUSPENSION
 from ditto_platform.foundation import ChecksumCompute, OnDuplicate, WriteResult, logger
 from ditto_platform.foundation.storage import CORRECTION_FLAG_COLUMN
 
@@ -438,6 +440,7 @@ class _WriteContext:
     on_duplicate: OnDuplicate
     source_ticker_col: str
     trade_date: str
+    etf_reference_snapshots: SnapshotReadService | None = None
 
 
 class IngestionDataWriter:
@@ -485,7 +488,13 @@ class IngestionDataWriter:
         return self.prepare_write_data(dataset, df, trade_date, on_duplicate)()
 
     def prepare_write_data(
-        self, dataset: str, df: pl.DataFrame, trade_date: str, on_duplicate: OnDuplicate
+        self,
+        dataset: str,
+        df: pl.DataFrame,
+        trade_date: str,
+        on_duplicate: OnDuplicate,
+        *,
+        etf_reference_snapshots: SnapshotReadService | None = None,
     ) -> Callable[[], WriteResult]:
         """Resolve the input frame and return the storage operation."""
         try:
@@ -511,6 +520,7 @@ class IngestionDataWriter:
             on_duplicate=on_duplicate,
             source_ticker_col="source_ticker",
             trade_date=trade_date,
+            etf_reference_snapshots=etf_reference_snapshots,
         )
         return self._build_write_handler(ctx)
 
@@ -806,10 +816,15 @@ class IngestionDataWriter:
         self, ctx: _WriteContext
     ) -> Callable[[], WriteResult]:
         """etf_reference 声明摄取：登记 config 身份映射，观察行在 post-ingest 落库。"""
-        return lambda: self._write_etf_reference_config(ctx.df, ctx.trade_date)
+        return lambda: self._write_etf_reference_config(
+            ctx.df, ctx.trade_date, ctx.etf_reference_snapshots
+        )
 
     def _write_etf_reference_config(
-        self, df: pl.DataFrame, trade_date: str
+        self,
+        df: pl.DataFrame,
+        trade_date: str,
+        snapshots: SnapshotReadService | None,
     ) -> WriteResult:
         """Register config aliases and separately verify archived ETF halts."""
         if df.is_empty() or "source_ticker" not in df.columns:
@@ -819,25 +834,19 @@ class IngestionDataWriter:
         instruments = self._metadata_service.instrument
         observed_at = datetime.now(UTC)
         observation_day = _normalize_iso_date(trade_date)
+        archived = (
+            (pl.col("field") == "trading_restriction")
+            & (pl.col("value") == ETF_FULL_SESSION_SUSPENSION)
+            & (pl.col("unit") == "text")
+            & (pl.col("effective_to").cast(pl.String) <= observation_day)
+        ).fill_null(False)
+        unresolved = self._unresolved_archived_etf_halts(
+            df.filter(archived), snapshots, observed_at
+        )
         evidence_dates: dict[str, str] = {}
-        unresolved: set[str] = set()
-        for row in df.to_dicts():
+        for row in df.filter(~archived).to_dicts():
             ticker = str(row["source_ticker"])
             day = _normalize_iso_date(str(row["effective_from"]))
-            if (
-                row["field"] == "trading_restriction"
-                and row["value"] == "full_session_suspension"
-                and row["effective_to"] is not None
-            ):
-                end = _normalize_iso_date(str(row["effective_to"]))
-                if end <= observation_day:
-                    # The retained fact is historical only. Keep existing config
-                    # aliases and verify the claim at its provider identity.
-                    if not instruments.has_etf_identity_during(
-                        ticker, start=day, end=end, observed_at=observed_at
-                    ):
-                        unresolved.add(ticker)
-                    continue
             # 身份锚定取该标的最早有证据日期（与映射登记合同一致），
             # 不随声明字段排序/增删漂移。
             if ticker not in evidence_dates or day < evidence_dates[ticker]:
@@ -859,6 +868,47 @@ class IngestionDataWriter:
                 value=missing,
             )
         return _to_write_result("etf_reference", 0, df, len(df))
+
+    def _unresolved_archived_etf_halts(
+        self,
+        archived: pl.DataFrame,
+        snapshots: SnapshotReadService | None,
+        observed_at: datetime,
+    ) -> set[str]:
+        """Check the archived listing against provider evidence at ingestion."""
+        if archived.is_empty():
+            return set()
+        if snapshots is None or "list_date" not in archived.columns:
+            return set(archived["source_ticker"].to_list())
+        retired, _ = snapshots.etf_delistings("tushare", cutoff=observed_at)
+        exits = (
+            {
+                (str(ticker), str(listed)): str(end)
+                for ticker, listed, end in retired.select(
+                    "source_ticker", "list_date", "delist_date"
+                ).iter_rows()
+            }
+            if not retired.is_empty()
+            else {}
+        )
+        unresolved: set[str] = set()
+        instruments = self._metadata_service.instrument
+        for row in archived.to_dicts():
+            ticker = str(row["source_ticker"])
+            list_date = str(row["list_date"])
+            end = str(row["effective_to"])
+            exit_date = exits.get((ticker, list_date))
+            if (exit_date is not None and exit_date < end) or (
+                not instruments.has_etf_identity_during(
+                    ticker,
+                    list_date=list_date,
+                    start=str(row["effective_from"]),
+                    end=end,
+                    observed_at=observed_at,
+                )
+            ):
+                unresolved.add(ticker)
+        return unresolved
 
     def _write_etf_basic_with_reference(
         self,

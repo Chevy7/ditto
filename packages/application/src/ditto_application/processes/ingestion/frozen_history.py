@@ -76,6 +76,7 @@ from ditto_data.services.warmup_suspensions import disclosed_warmup_suspensions
 from ditto_data.sources.etf_share_conversions import (
     ETF_SHARE_CONVERSION_RETAINED_REQUIRED_COLUMNS,
 )
+from ditto_data.sources.reference_config import ETF_FULL_SESSION_SUSPENSION
 from ditto_execution.reality.ordinary_equity import cash_stock_board
 from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
@@ -3272,11 +3273,22 @@ class FrozenHistoryProvider:
         keys = ["instrument_id", "trade_date"]
         declarations = self.freeze_etf_reference().filter(
             pl.col("field") == "trading_restriction",
-            pl.col("value") == "full_session_suspension",
+            pl.col("value") == ETF_FULL_SESSION_SUSPENSION,
             pl.col("unit") == "text",
         )
-        if declarations.is_empty():
+        if declarations.is_empty() or "list_date" not in declarations.columns:
             return missing
+        listing_dates = {
+            int(str(row["instrument_id"])): str(row["list_date"])
+            for row in self.roster
+            if row.get("list_date") is not None
+        }
+        declarations = declarations.filter(
+            pl.col("list_date")
+            == pl.col("instrument_id").replace_strict(
+                listing_dates, default=None, return_dtype=pl.String
+            )
+        )
         halts = (
             expected.join(declarations, on="instrument_id")
             .filter(

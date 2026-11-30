@@ -676,6 +676,7 @@
         "trading_restriction": {
           "value": "full_session_suspension",
           "unit": "text",
+          "list_date": "2006-05-18",
           "effective_from": "2013-12-19",
           "effective_to": "2013-12-21",
           "basis": "华安基金公告确认权益登记日2013年12月19日和份额合并日12月20日全天停牌，12月23日复牌。https://www.huaan.com.cn/news/2013-12-12/176880_1.shtml"
@@ -1024,6 +1025,7 @@
         "trading_restriction": {
           "value": "full_session_suspension",
           "unit": "text",
+          "list_date": "2012-04-06",
           "effective_from": "2015-07-29",
           "effective_to": "2015-07-30",
           "basis": "发行人公告确认2015年7月29日开市起停牌。该声明覆盖7月29日全天。https://epaper.stcn.com/paper/zqsb/page/1/2015-07/29/B050/20150729B050_pdf.pdf"

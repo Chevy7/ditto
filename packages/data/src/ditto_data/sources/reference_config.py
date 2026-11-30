@@ -21,11 +21,14 @@ import polars as pl
 from ditto_platform.foundation import logger
 
 __all__ = [
+    "ETF_FULL_SESSION_SUSPENSION",
     "ETF_REFERENCE_CONFIG_FIELDS",
     "EtfReferenceConfigError",
     "EtfReferenceConfigSource",
     "get_default_etf_reference_config_path",
 ]
+
+ETF_FULL_SESSION_SUSPENSION = "full_session_suspension"
 
 # Retain declared facts for the canonical publication; consumers use dated rules.
 ETF_REFERENCE_CONFIG_FIELDS: frozenset[str] = frozenset(
@@ -75,6 +78,7 @@ class _Fact:
     effective_from: str
     effective_to: str | None
     basis: str
+    list_date: str | None
 
 
 def get_default_etf_reference_config_path(config_root: Path) -> Path:
@@ -96,12 +100,12 @@ class EtfReferenceConfigSource:
     def fetch_etf_reference(self) -> pl.DataFrame:
         """解析声明文件为 ``_FRAME_COLUMNS`` 列的全字符串长表。"""
         facts = self._load_facts()
+        columns = _FRAME_COLUMNS
+        if any(fact.list_date is not None for fact in facts):
+            columns = (*columns, "list_date")
         frame = pl.DataFrame(
-            {
-                column: [getattr(fact, column) for fact in facts]
-                for column in _FRAME_COLUMNS
-            },
-            schema=dict.fromkeys(_FRAME_COLUMNS, pl.String),
+            {column: [getattr(fact, column) for fact in facts] for column in columns},
+            schema=dict.fromkeys(columns, pl.String),
         )
         logger.info(
             "ETF reference config loaded",
@@ -226,6 +230,14 @@ def _parse_fact(source_ticker: str, field: str, entry: object) -> _Fact:
             )
     if field in _NUMERIC_FIELDS:
         _require_non_negative_number(source_ticker, field, value)
+    list_date = None
+    if field == "trading_restriction" and value == ETF_FULL_SESSION_SUSPENSION:
+        list_date = _string_entry(source_ticker, field, typed, "list_date")
+        _require_iso_date(f"{source_ticker}.{field}.list_date", list_date)
+        if unit != "text" or effective_to is None or list_date > effective_from:
+            raise EtfReferenceConfigError(
+                "ETF full-session suspension requires a dated listing and a finite span"
+            )
     return _Fact(
         source_ticker=source_ticker,
         field=field,
@@ -234,6 +246,7 @@ def _parse_fact(source_ticker: str, field: str, entry: object) -> _Fact:
         effective_from=effective_from,
         effective_to=effective_to,
         basis=basis,
+        list_date=list_date,
     )
 
 

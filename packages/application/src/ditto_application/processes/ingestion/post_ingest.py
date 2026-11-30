@@ -417,13 +417,30 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
     # #661 permits rolling-window revisions for fx/commodity without force.
     on_duplicate = nightly_on_duplicate(dataset, force=force)
     prepared_write: Callable[[], WriteResult] | None = None
-    if margin_verified_rows is not None:
-        try:
+    try:
+        if margin_verified_rows is not None:
             prepared_write = ctx.data_writer.prepare_write_data(
                 dataset, write_frame, processing_date, on_duplicate
             )
-        except Exception as error:
-            return ctx.result_handler.handle_write_error(dataset, trade_date, error)
+        elif (
+            dataset == "etf_reference"
+            and ctx.snapshot_reader is not None
+            and ctx.provider_payload_reader is not None
+            and ctx.lifecycle_reader is not None
+        ):
+            prepared_write = ctx.data_writer.prepare_write_data(
+                dataset,
+                write_frame,
+                processing_date,
+                on_duplicate,
+                etf_reference_snapshots=SnapshotReadService(
+                    ctx.snapshot_reader,
+                    ctx.provider_payload_reader,
+                    ctx.lifecycle_reader,
+                ),
+            )
+    except Exception as error:
+        return ctx.result_handler.handle_write_error(dataset, trade_date, error)
 
     provider_payload: ProviderPayloadArtifact | None = None
     if ctx.evidence_committer is not None:
