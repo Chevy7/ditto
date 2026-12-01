@@ -68,6 +68,7 @@
 | [local-117 冻结历史后复权](local-tickets/local-117.md) | 已复现，待修复公共读入口和验证复权血缘。 |
 | [local-118 动量窗口与组合约束](local-tickets/local-118.md) | 已复现，待校正 20 日收益、30% 换手上限输入和风险配置透传。通过回归后用新策略身份重跑同窗。 |
 | [local-119 退市持仓估值](local-tickets/local-119.md) | 已量化末价保留及期末敏感性。待裁决披露和可证处置口径。 |
+| [local-120 历史估值资格](local-tickets/local-120.md) | 原冻结版两处阻断已用具名原件在隔离验证，正式冻结链与相应读回待验。 |
 | [local-112](local-tickets/local-112.md) | 数据基座稳定运行与分用途交付。本地候选已通过全库门禁、PIT 与系统测试，覆盖夜链接续、Tushare 错误归因、09:50 两融和分范围发布。ETF 规则到期、正式自然取证和整版签收分别跟踪。 |
 
 - [local-037](local-tickets/local-037.md) 和 [local-045](local-tickets/local-045.md) 已完成关闭。对应修订已进入本地 `main`，分别保留浏览器和隔离 CLI 验收证据。

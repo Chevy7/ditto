@@ -2,6 +2,8 @@
 
 2026-12-01，两笔隔离普通回测跑完原请求区间 2014-01-01 至 2026-11-11。实际执行首日为 2014-01-02，共 3,125 个交易日。研究运行用 `23df29a03`，初始资金 100 万元，同一 A 股池、费用、滑点与沪深 300 基准。两笔冻结在规范版 `502a346036f47af3ddc7563638da012ee151645b2633fbded475e131e35f0f97`，策略规格唯一差异为入选数 20 或 10。早期阻塞运行保留原身份和检查点。两笔最终运行截至 2025-12-10 的 2,904 个净值点及各自 6,179／3,461 笔成交与对应前缀精确一致。 [比较回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/resume-20261201/ningke-comparison.json) · [检查点与重开回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/resume-20261201/ningke/handoff-receipt.json)
 
+完成依赖两次输入核证。起始版 `c3cf79a27…` 在 2019-05-13 缺皇台酒业的持仓估值因子。已核证的备选版 `503d14db0…` 含该日原生因子与停牌标记，但两笔均在 2025-12-11 因宁科重整缺可验证估值停跑。最终版在隔离根依据发行人公告去掉误判的原持有人送股事件，恢复该日执行行并保留正式指针。复跑把检查点间隔由 1 日改为 20 日，逐笔对拍上述原前缀。两处估值证据进入正式冻结流程的验收跟踪于 [local-120](../evidence/734-local-handoff/local-tickets/local-120.md)。 [阻塞原件](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/resume-20261201/valuation-blockers.md) · [隔离发布回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/resume-20261201/ningke/publication-receipt.json)
+
 | 结果 | Top 20 | Top 10 |
 | --- | ---: | ---: |
 | 期末净值（元） | 9,539.94 | 4,759.48 |
@@ -11,14 +13,16 @@
 | 全窗实际费用（元） | 131,734.06 | 146,974.38 |
 | 全窗实际滑点金额（元） | 79,371.50 | 93,033.05 |
 | 2022-01-04 至 2026-11-11 净收益 | −49.348% | −60.016% |
+| 2022-01-04 至 2026-11-11 最大回撤 | 51.244% | 61.720% |
 
-同期沪深 300 收益为 +75.527%，2022 年起比较段为 −17.502%。Top 10 在预先登记的比较段落后 10.668 个百分点。按该段已发生的成交再计 10 基点成本，差距为 10.743 个百分点。此项是固定成交的线性金额估计，成交数量、拒单和后续仓位沿原运行。收窄到前 10 名未达到这次约定的变体采用条件。 [基准、费用分项及敏感性原值](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/resume-20261201/ningke-comparison.json)
+同期沪深 300 收益为 +75.527%，2022 年起比较段为 −17.502%。Top 10 在预先登记的比较段落后 10.668 个百分点。按该段已发生的成交再计 10 基点成本，差距为 10.743 个百分点。此项是固定成交的线性估计，成交数量、拒单和后续仓位沿原运行。收窄到前 10 名未达到本轮采用条件。先前已查看的 2026-10-27 至 11-26 短窗与该比较段尾部重叠。独立留出在后续晋级时另行冻结。 [原研究登记](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/research-protocol.md) · [基准、换手、费用分项及敏感性原值](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/resume-20261201/ningke-comparison.json)
 
 ## 可复核的完成项
 
 - 查回 **9,677 笔成交、35,525 条日终持仓估值**，核对未复权收盘价、方向滑点、涨跌停、停牌估值和退市末价。覆盖 **26,317 条原行情、27,527 条原复权因子**，分别与 163 个、189 个 Tushare 留存载荷一致。分红表只列涉及权益事件的证券，完整持仓取经校验的引擎检查点及最终账户。 [行情审计和源包读回](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/resume-20261201/momentum-market-audit.json)
 - 从期初现金、各笔成交和权益分录逐日重建股数、现金、应收、应付税及净值。两组每日对平，净值最大差异小于 0.000001 元。**51 个去重登记事件**的金额、比例和适用的派息及股份上市日期均对回供应商留存原件。税款及碎股份额按运行明示的研究规则记账。 [账户重建](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/resume-20261201/momentum-distribution-audit.json)
 - 手算海隆软件现金分红、利亚德转增和宁科重整三个案例的 20 条 OHLC。前复权为原价乘当时可见因子再除以基准因子，后复权基础计算为原价乘当时可见因子。前复权与冻结入口读回一致。迟到行情和修订因子在原截止均被排除，达到可知日期后可读。宁科原持有人无现金或股份补偿，复牌时仍持有 100 股，市值由 404 元降至 298 元，损失 106 元进账。全量核验的来源边界为两笔运行实际用到的留存包，发行人公告验证覆盖具名案例。 [复权与时点复算](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/resume-20261201/momentum-adjustment-audit.json) · [海隆软件公告](https://static.cninfo.com.cn/finalpage/2014-03-15/63676694.PDF) · [利亚德半年报](https://static.cninfo.com.cn/finalpage/2014-08-21/1200145375.PDF#page=48) · [宁科除权公告](https://static.cninfo.com.cn/finalpage/2025-12-10/1224862404.PDF)
+- 两笔已通过隔离 API 读回与交易文件对比，Top 20 另有重启后重开回执。两笔具名结果的浏览器并排比较、刷新与完整导出仍待在产品入口核验。 [重启后读回](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/resume-20261201/ningke/top20-reopen-receipt.json)
 
 ## 开放问题
 
@@ -27,5 +31,6 @@
 | 冻结历史后复权读入前复权专用血缘字段 | 公共读入口在三个样本均报 `ColumnNotFoundError: adjustment_baseline_source_snapshot_id`。本次回测信号使用前复权。 [local-117](../evidence/734-local-handoff/local-tickets/local-117.md) · [错误原件](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/resume-20261201/hfq-frozen-provider-repro.log) |
 | 种子动量 20 日窗口及换手、风控生效 | 五个决策日的 16,759 个分值吻合 19 段已观察收益。声明的 30% 换手限额缺上一期持仓权重，在两笔普通回放不生效。检查点均无组合风险日志，构建器探针复现显式传入的风险选项丢失。 [local-118](../evidence/734-local-handoff/local-tickets/local-118.md) · [信号复算](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/resume-20261201/momentum-signal-audit.json) · [风控复算](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/resume-20261201/momentum-risk-audit.json) |
 | 退市后的估值信息 | Top 20 持有 `300362.SZ` 的 700 股，按 2021-08-27 的 1.34 元末次报价留账 1,258 个交易日，期末贡献 938 元。把这部分期末残值按零计，累计收益降低 0.0938 个百分点。实际处置及可收回价值需要另证。 [local-119](../evidence/734-local-handoff/local-tickets/local-119.md) |
+| 历史估值资格与公司行动裁决 | 皇台酒业在起始冻结版缺停牌估值因子。宁科在备选版的送股标志与发行人公告范围不同，导致原持有人估值被拒。隔离正例保留两种收益口径，宁科当日按除权参考复权后为 +4.929%，原持有人市场价值变化为 −26.238%。 [local-120](../evidence/734-local-handoff/local-tickets/local-120.md) |
 
 以两笔归档作为旧实现的回归基线。正式研究迁移、自然窗口及本人签收继续在 [local-107](../evidence/734-local-handoff/local-tickets/local-107.md) 与 [local-116](../evidence/734-local-handoff/local-tickets/local-116.md) 记账。
