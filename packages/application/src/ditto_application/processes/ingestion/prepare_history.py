@@ -163,11 +163,6 @@ class PrepareCanonicalHistory:
                         "aliases": sorted(aliases),
                         "settings": settings.model_dump(mode="json"),
                         "implementation": self._implementation.model_dump(mode="json"),
-                        "paid_rights_source": (
-                            (paid_rights.source_snapshot_id, paid_rights.observed_at)
-                            if paid_rights is not None
-                            else None
-                        ),
                     },
                     option=orjson.OPT_SORT_KEYS,
                 )
@@ -179,7 +174,14 @@ class PrepareCanonicalHistory:
             )
             preparation_hash = hashlib.sha256(
                 orjson.dumps(
-                    [asdict(request), inventory_hash], option=orjson.OPT_SORT_KEYS
+                    [
+                        asdict(request),
+                        inventory_hash,
+                        (paid_rights.source_snapshot_id, paid_rights.observed_at)
+                        if paid_rights is not None
+                        else None,
+                    ],
+                    option=orjson.OPT_SORT_KEYS,
                 )
             ).hexdigest()
             if current := self._canonical.find_prepared(scope_key, preparation_hash):

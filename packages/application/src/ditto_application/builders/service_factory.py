@@ -895,6 +895,7 @@ class BacktestRuntimeBuilder:
                 rebalance_freq=frequency,
                 start_date=start,
                 end_date=end,
+                historical_reconstruction=request.historical_reconstruction,
             )
             history_request = self._prepare_history_request(
                 config=config,

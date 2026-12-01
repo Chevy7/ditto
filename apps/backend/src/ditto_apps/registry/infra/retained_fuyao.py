@@ -8,7 +8,9 @@ from re import fullmatch
 
 import polars as pl
 from ditto_data.services.paid_rights import RetainedPaidRightsSnapshot
+from ditto_data.sources.base import SourceFetchError
 from ditto_data.sources.fuyao.source import FuyaoSource
+from ditto_platform.foundation import logger
 
 from ditto_apps.models.close_session import CloseAdjustmentReceipt
 
@@ -41,7 +43,11 @@ def read_fuyao_paid_rights(
     root = data_root / "operations" / "close-session" / "adjustments"
     observations: list[tuple[datetime, str]] = []
     for path in root.glob("*/*.json"):
-        receipt = CloseAdjustmentReceipt.model_validate_json(path.read_bytes())
+        try:
+            receipt = CloseAdjustmentReceipt.model_validate_json(path.read_bytes())
+        except (OSError, ValueError):
+            logger.warning("Unreadable Fuyao observation receipt", path=str(path))
+            continue
         observed, digest = receipt.fuyao_observed_at, receipt.fuyao_sha256
         if (
             observed is not None
@@ -58,6 +64,9 @@ def read_fuyao_paid_rights(
     if not observations:
         return None
     observed, digest = max(observations)
-    return RetainedPaidRightsSnapshot(
-        digest, observed, read_retained_adjustment_dump(data_root, digest)
-    )
+    try:
+        events = read_retained_adjustment_dump(data_root, digest)
+    except (OSError, ValueError, SourceFetchError, pl.exceptions.PolarsError):
+        logger.exception("Unusable Fuyao paid-rights snapshot", checksum=digest)
+        return None
+    return RetainedPaidRightsSnapshot(digest, observed, events)

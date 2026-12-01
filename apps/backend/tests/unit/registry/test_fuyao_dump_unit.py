@@ -22,6 +22,7 @@ from ditto_apps.registry.infra import protocol_adapters as protocol_adapters_mod
 from ditto_apps.registry.infra.retained_fuyao import (
     RETAINED_ADJUSTMENTS_PATH,
     read_fuyao_paid_rights,
+    read_retained_adjustment_dump,
 )
 from ditto_data.sources.fuyao.client import date_to_ms
 from pytest_mock import MockerFixture
@@ -65,6 +66,7 @@ def test_paid_rights_chooses_only_a_retained_snapshot_observed_at_cutoff(
             completed_at=observed,
         )
         (evidence / f"{digest}.json").write_text(receipt.model_dump_json())
+    (evidence / "corrupt.json").write_bytes(b"unfinished receipt")
 
     previous = read_fuyao_paid_rights(tmp_path, initial)
     revised = read_fuyao_paid_rights(tmp_path, revision)
@@ -77,7 +79,8 @@ def test_paid_rights_chooses_only_a_retained_snapshot_observed_at_cutoff(
     assert previous.source_snapshot_id != revised.source_snapshot_id
     (retained / f"{revised.checksum}.parquet").write_bytes(b"wrong content")
     with pytest.raises(ValueError, match="checksum mismatch"):
-        read_fuyao_paid_rights(tmp_path, revision)
+        read_retained_adjustment_dump(tmp_path, revised.checksum)
+    assert read_fuyao_paid_rights(tmp_path, revision) is None
 
 
 def test_dump_dest_uses_beijing_calendar_date(time_machine) -> None:

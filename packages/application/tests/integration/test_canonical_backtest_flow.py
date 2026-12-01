@@ -496,11 +496,10 @@ def test_frozen_paid_rights_quotes_reopen_only_for_declining_replay(tmp_path):
             ),
             paid_rights_reader=lambda _: source,
         )
-        version = prepare.run(
-            HistoryPreparationRequest(
-                "cn_stock", "stock", "2014-09-01", "2014-10-24", "2014-10-13"
-            )
+        request = HistoryPreparationRequest(
+            "cn_stock", "stock", "2014-09-01", "2014-10-24", "2014-10-13"
         )
+        version = prepare.run(request)
         bound = canonical.bind(version)
         mark = canonical.read(bound, "reconstructed_paid_rights")
         assert mark.select(
@@ -526,8 +525,70 @@ def test_frozen_paid_rights_quotes_reopen_only_for_declining_replay(tmp_path):
             gaps = provider.execution_gaps()
             assert gaps is not None
             assert gaps.filter(affected).is_empty() == decline
+
+        source = replace(source, checksum="c" * 64)
+        revised_version = prepare.run(request)
+        revised = canonical.bind(revised_version)
+        assert version != revised_version
+        assert (
+            bound.manifest.inputs.context["preparation_parts"]
+            == revised.manifest.inputs.context["preparation_parts"]
+        )
+        assert (
+            canonical.read(revised, "reconstructed_paid_rights")[
+                "rights_source_snapshot_id"
+            ].item()
+            == source.source_snapshot_id
+        )
+
+        _assert_paid_rights_preflight(tmp_path, canonical, metadata, pool, revised)
     finally:
         pool.close()
+
+
+def _assert_paid_rights_preflight(tmp_path, canonical, metadata, pool, revised):
+    writer = SQLiteStrategyArtifactWriter(pool)
+    writer.init_schema()
+    artifacts = StrategyArtifactService(SQLiteStrategyArtifactReader(pool), writer)
+    spec = replace(
+        runtime_support._make_strategy_spec(
+            asset_class="stock", template="stock_selection", universe="cn_stock"
+        ),
+        benchmark=None,
+        params={"rights_issue_policy": "decline"},
+    )
+    builder = MagicMock()
+    candidate = replace(
+        runtime_support._make_published_strategy_runtime(spec, version=1),
+        compiled_expressions=FactorBridge().compile_and_validate(
+            expressions=("close",), weights=(1.0,)
+        ),
+    )
+    builder.build_published_runtime.return_value = candidate
+    runtime_builder = BacktestRuntimeBuilder(
+        strategy_runtime_builder=builder,
+        metadata_service=metadata,
+        canonical_data=canonical,
+        artifact_service=artifacts,
+        evidence_layout=ArtifactFileLayout(tmp_path / "evidence"),
+    )
+    proposed = BacktestPublicationRequest(
+        spec.strategy_id,
+        1,
+        revised.version_id,
+        date(2014, 10, 13),
+        date(2014, 10, 17),
+        historical_reconstruction=True,
+    )
+    assert runtime_builder.qualify_publication(proposed).eligible
+    part = revised.manifest.datasets["reconstructed_paid_rights"].files[0]
+    (canonical.root / "objects" / f"{part.sha256}.parquet").write_bytes(b"corrupt")
+    assert not runtime_builder.qualify_publication(proposed).eligible
+    builder.build_published_runtime.return_value = replace(
+        candidate,
+        spec=replace(spec, params={"rights_issue_policy": "subscribe"}),
+    )
+    assert runtime_builder.qualify_publication(proposed).eligible
 
 
 def _assert_native_precision_evidence(canonical, bound, gap_day, reason):

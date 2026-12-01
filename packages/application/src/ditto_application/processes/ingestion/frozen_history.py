@@ -1960,21 +1960,18 @@ class FrozenHistoryProvider:
         )
         keys = ["instrument_id", "trade_date"]
         gaps = self._frame_view("execution_gaps")
-        remaining = gaps.join(resolved.select(keys), on=keys, how="anti")
-        if "execution_gap" in resolved.collect_schema():
-            remaining = pl.concat(
-                [
-                    remaining,
-                    resolved.filter(pl.col("execution_gap").is_not_null()).select(
-                        *keys,
-                        "source_ticker",
-                        pl.lit(self._source).alias("source"),
-                        "execution_gap",
-                        pl.col("limit_source_snapshot_id").alias("source_snapshot_id"),
-                    ),
-                ]
-            )
-        self._frames["execution_gaps"] = remaining
+        self._frames["execution_gaps"] = pl.concat(
+            [
+                gaps.join(resolved.select(keys), on=keys, how="anti"),
+                resolved.filter(pl.col("execution_gap").is_not_null()).select(
+                    *keys,
+                    "source_ticker",
+                    pl.lit(self._source).alias("source"),
+                    "execution_gap",
+                    pl.col("limit_source_snapshot_id").alias("source_snapshot_id"),
+                ),
+            ]
+        )
 
     def _apply_reconstructed_paid_rights(self, bound: BoundPublication) -> None:
         resolved = self._frame_view("reconstructed_paid_rights")
@@ -4043,9 +4040,10 @@ class FrozenHistoryProvider:
             (InstrumentId(issue.instrument_id), issue.ex_date.isoformat())
             for issue in self.paid_rights
         )
+        owners = self._rights_ticker_owners(ticker_ids)
         events = (
             snapshot.events.filter(
-                pl.col("ticker").is_in(list(ticker_ids)),
+                pl.col("ticker").is_in(list(owners)),
                 pl.col("trade_date")
                 >= date.fromisoformat(self.execution_required_from),
                 pl.col("trade_date")
@@ -4062,8 +4060,16 @@ class FrozenHistoryProvider:
         )
         references: dict[tuple[InstrumentId, str], float] = {}
         for ticker, day, ratio, price in events.iter_rows():
-            iid = ticker_ids[ticker]
-            key = iid, day.isoformat()
+            code_day = day.isoformat()
+            active = [
+                iid
+                for iid in owners[ticker]
+                if self._has_dated_rights_ticker(iid, ticker, code_day)
+            ]
+            if len(active) != 1:
+                continue
+            (iid,) = active
+            key = iid, code_day
             previous = previous_days.get(day)
             if previous is None or key in known:
                 continue
@@ -4079,6 +4085,7 @@ class FrozenHistoryProvider:
             if (
                 current.get("is_suspended") is False
                 and current.get("is_valuation_only") is False
+                and current.get("source_ticker") == ticker
                 # Native daily prices retain their next-day signal visibility.
                 and current.get("knowledge_date") in (day, day + timedelta(days=1))
                 and (prior["adj_factor"] != current["adj_factor"])
@@ -4089,6 +4096,33 @@ class FrozenHistoryProvider:
             ):
                 references[key] = reference
         return references
+
+    def _rights_ticker_owners(
+        self, ticker_ids: dict[str, InstrumentId]
+    ) -> dict[str, set[InstrumentId]]:
+        owners = {ticker: {iid} for ticker, iid in ticker_ids.items()}
+        scoped = set(ticker_ids.values())
+        for instrument, ticker, _, _ in self.disclosure_code_periods:
+            iid = InstrumentId(instrument)
+            if iid in scoped:
+                owners.setdefault(ticker, set()).add(iid)
+        return owners
+
+    def _has_dated_rights_ticker(
+        self, iid: InstrumentId, ticker: str, day: str
+    ) -> bool:
+        """Retain the original disclosure code for securities with aliases."""
+        if any(
+            owner == iid and first <= day <= last
+            for owner, first, last in self.disclosure_code_gaps
+        ):
+            return False
+        periods = [row for row in self.disclosure_code_periods if row[0] == iid]
+        return not periods or [
+            code
+            for _, code, first, last in periods
+            if first <= day and (last is None or day <= last)
+        ] == [ticker]
 
     def retain_reconstructed_paid_rights(
         self,
