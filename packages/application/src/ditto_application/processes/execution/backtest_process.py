@@ -815,7 +815,9 @@ class BacktestService:
     ) -> Callable[[StepContext], StrategyInputBundle]:
         """构建含因子信号注入的 input bundle，供兼容调用与测试使用。"""
         return build_factor_aware_bundle_builder(
-            bridge=FactorBridge(),
+            bridge=FactorBridge(
+                observed_close_returns=self._config.research_snapshot_id is None,
+            ),
             compiled=compiled,
             data_feed=self._data_feed,
             strategy_id=self._config.strategy_id,

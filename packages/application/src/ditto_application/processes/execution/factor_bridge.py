@@ -88,7 +88,7 @@ def build_backtest_input_bundle_builder(
     strategy_id: str,
     run_id: str,
     prediction_signals: pl.DataFrame | None = None,
-    observed_close_returns: bool = True,
+    observed_close_returns: bool = False,
 ) -> Callable[[StepContext], StrategyInputBundle] | None:
     """Select the factor, prediction, stock-exposure, or engine-default path."""
     if compiled is not None and prediction_signals is not None:
@@ -393,7 +393,7 @@ class FactorBridge:
         factor_registry: Mapping[str, FactorSpec] | None = None,
         factor_versions: Mapping[str, int] | None = None,
         require_registered_factor_ids: bool = False,
-        observed_close_returns: bool = True,
+        observed_close_returns: bool = False,
     ) -> None:
         self._compiler = compiler if compiler is not None else ExpressionCompiler()
         # 因子 ID → 真实表达式的解析 registry。默认用 ALL_FACTOR_SPECS，

@@ -717,20 +717,21 @@ class RetryRunHandler:
         )
         expected = {"run_id": new_run_id, "parent_run_id": run_id}
         if command.idempotency is not None:
-            config: object = orjson.loads(config_json)
-            if not isinstance(config, dict):
-                raise AppCommandError("Invalid saved backtest request")
             config_json = orjson.dumps(
                 mutation_receipt_detail(
                     command.idempotency,
                     response=expected,
                     detail=without_validated_mutation_receipt(
-                        cast("dict[str, object]", config)
+                        _load_config_json(config_json)
                     ),
                 )
             ).decode()
         if command.workbench_code_version is not None:
             owned_config = _load_config_json(config_json)
+            if "resume_from_run_id" in owned_config:
+                _require_checkpoint_code_version(
+                    owned_config, command.workbench_code_version
+                )
             owned_config["workbench_code_version"] = command.workbench_code_version
             config_json = orjson.dumps(owned_config).decode()
         self._run_service.create_run(
@@ -809,14 +810,7 @@ class ResumeRunHandler:
         config_data = _load_config_json(record.config_json)
         if self._workbench_only and "data_catalog_identities" in config_data:
             raise AppCommandError("Cannot resume without a saved workbench request")
-        code_version = command.workbench_code_version
-        if (
-            code_version is not None
-            and config_data.get("workbench_code_version") != code_version
-        ):
-            raise AppCommandError(
-                "Checkpoint code identity differs. Use the original build."
-            )
+        _require_checkpoint_code_version(config_data, command.workbench_code_version)
         config_data["start_date"] = checkpoint.resume_from
         config_data.pop("decision_dates", None)
         config_data["resume_from_run_id"] = run_id
@@ -847,6 +841,18 @@ class ResumeRunHandler:
             config_json=config_json,
         )
         return new_run_id
+
+
+def _require_checkpoint_code_version(
+    config: dict[str, object], code_version: str | None
+) -> None:
+    if (
+        code_version is not None
+        and config.get("workbench_code_version") != code_version
+    ):
+        raise AppCommandError(
+            "Checkpoint code identity differs. Use the original build."
+        )
 
 
 def _load_config_json(config_json: str) -> dict[str, object]:

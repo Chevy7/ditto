@@ -186,8 +186,8 @@ class EngineLoop:
             audit_collector=self._audit_collector,
         )
         self._recorded_trade_ids = self._restored_trade_ids()
-        self._restore_continuous_risk_state()
         self._restore_post_trade_guard()
+        self._restore_continuous_risk_state()
         self._steps = self._build_steps()
 
     # -- R1: __init__ helpers --------------------------------------------------
@@ -255,15 +255,24 @@ class EngineLoop:
         )
         self._last_checkpoint: BacktestCheckpoint | None = None
         self._strategy_decision_dates: list[str] = []
-        if (
-            (self._portfolio_constructor is not None or self._risk_runtime is not None)
-            and self._restore_runtime_state is not None
-            and (
-                self._restore_runtime_state.runtime_state_version
-                != R4_CHECKPOINT_VERSION
-            )
+        self._validate_restored_state_components()
+
+    def _validate_restored_state_components(self) -> None:
+        state = self._restore_runtime_state
+        if state is None:
+            return
+        constructor = self._portfolio_constructor is not None
+        runtime = self._risk_runtime is not None
+        if state.runtime_state_version != R4_CHECKPOINT_VERSION:
+            if constructor or runtime:
+                raise ValueError("R4 capabilities require a V3 checkpoint")
+            return
+        if constructor != (
+            state.portfolio_construction_evidence_json not in (None, "null")
         ):
-            raise ValueError("R4 capabilities require a V3 checkpoint")
+            raise ValueError("checkpoint requires the original portfolio constructor")
+        if runtime != (state.risk_state_json not in (None, "null")):
+            raise ValueError("checkpoint requires the original risk runtime")
 
     def _restore_continuous_risk_state(self) -> None:
         """Restore risk-owned state after authoritative accounting is available."""
@@ -626,14 +635,7 @@ class EngineLoop:
         # The last execution day is not durable until terminal report and
         # artifacts commit. On a crash, the previously published
         # checkpoint remains a resumable boundary and the last day is replayed.
-        if (
-            self._on_checkpoint is not None
-            and checkpoint.can_resume
-            and (
-                self._post_trade_guard is None
-                or isinstance(self._post_trade_guard, CheckpointablePostTradeGuard)
-            )
-        ):
+        if self._on_checkpoint is not None and checkpoint.can_resume:
             self._on_checkpoint(checkpoint)
 
     def _refresh_final_checkpoint(self, account_view: AccountView) -> None:
@@ -645,7 +647,7 @@ class EngineLoop:
         存储层继续保留上一个可恢复边界并确定性重放最后一个交易日。
         """
         checkpoint = self._last_checkpoint
-        if checkpoint is None or checkpoint.can_resume:
+        if checkpoint is None or checkpoint.resume_from is not None:
             return
 
         refreshed = replace(
@@ -704,11 +706,13 @@ class EngineLoop:
                 audit_collector=self._audit_collector,
                 portfolio_construction_evidence_json=(
                     self._portfolio_construction_evidence_json
+                    if self._portfolio_constructor is not None
+                    else "null"
                 ),
                 risk_state_json=(
                     self._risk_runtime.snapshot_state_json()
                     if self._risk_runtime is not None
-                    else "{}"
+                    else "null"
                 ),
                 post_trade_guard_state_json=self._post_trade_guard_state(),
                 r4_enabled=(

@@ -990,18 +990,31 @@ def test_historical_retry_keeps_original_request_and_replays_one_child(
     )
     assert records[first].parent_run_id == record.run_id
 
-    def test_resume_rejects_a_mismatched_workbench_code_identity(self) -> None:
-        runs = Mock(spec=StrategyRunLifecycleStore)
-        checkpoints = Mock(spec=StrategyRunCheckpointStore)
-        runs.get_run.return_value = _make_run_record(
-            status="cancelled",
-            config_json='{"workbench_code_version":"original"}',
-        )
-        checkpoints.get_latest_checkpoint.return_value = _make_checkpoint_record()
-        handler = ResumeRunHandler(run_service=runs, checkpoint_reader=checkpoints)
 
-        with pytest.raises(AppCommandError, match="Checkpoint code identity differs"):
-            handler.handle(
-                ResumeRunCommand(run_id="abc123", workbench_code_version="new")
-            )
-        runs.create_run.assert_not_called()
+def test_resume_rejects_a_mismatched_workbench_code_identity() -> None:
+    runs = Mock(spec=StrategyRunLifecycleStore)
+    checkpoints = Mock(spec=StrategyRunCheckpointStore)
+    runs.get_run.return_value = _make_run_record(
+        status="cancelled",
+        config_json='{"workbench_code_version":"original"}',
+    )
+    checkpoints.get_latest_checkpoint.return_value = _make_checkpoint_record()
+    handler = ResumeRunHandler(run_service=runs, checkpoint_reader=checkpoints)
+
+    with pytest.raises(AppCommandError, match="Checkpoint code identity differs"):
+        handler.handle(ResumeRunCommand(run_id="abc123", workbench_code_version="new"))
+    runs.create_run.assert_not_called()
+
+
+def test_retry_with_saved_checkpoint_requires_its_original_workbench_code() -> None:
+    runs = Mock(spec=StrategyRunLifecycleStore)
+    runs.get_run.return_value = _make_run_record(
+        status="failed",
+        config_json='{"workbench_code_version":"original","resume_from_run_id":"root"}',
+    )
+    handler = RetryRunHandler(run_service=runs)
+    with pytest.raises(AppCommandError, match="Checkpoint code identity differs"):
+        handler.handle(RetryRunCommand(run_id="abc123", workbench_code_version="new"))
+    runs.create_run.assert_not_called()
+    handler.handle(RetryRunCommand(run_id="abc123", workbench_code_version="original"))
+    runs.create_run.assert_called_once()

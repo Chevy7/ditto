@@ -33,9 +33,9 @@ from ditto_application.catalog_freshness import (
 )
 from ditto_application.catalog_maturity import assert_strategy_runtime_data_allowed
 from ditto_application.exceptions import AppBuilderError
-from ditto_application.processes.execution._factor_bundle import factor_history_days
 from ditto_application.processes.execution.factor_bridge import (
     build_backtest_input_bundle_builder,
+    compiled_expressions_actual_max_lookback,
 )
 from ditto_application.processes.execution.strategy_runtime import (
     PublishedStrategyRuntime,
@@ -161,7 +161,7 @@ class PrepareStrategyInputs:
             runtime.spec.benchmark, None
         )
         compiled = runtime.compiled_expressions
-        warmup = max(1, factor_history_days(compiled.expressions)) if compiled else 1
+        warmup = max(1, compiled_expressions_actual_max_lookback(compiled))
         financials = financial_dependencies(compiled)
         include_classification = requires_classification(runtime)
         start = provider.prepare_calendar(

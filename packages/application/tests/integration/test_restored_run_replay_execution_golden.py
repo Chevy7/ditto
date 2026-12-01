@@ -671,11 +671,19 @@ def test_catalog_execution_options_reject_orders_and_restore_risk_state(tmp_path
     assert root.risk_log[0].rule_id == "max_drawdown"
     assert "case_rejection" in (root.pre_trade_log[0].reason or "")
 
-    child_id = ResumeRunHandler(
+    resume = ResumeRunHandler(
         run_service=control,
         checkpoint_reader=control,
-    ).handle(ResumeRunCommand(run_id="risk-root"))
-    record = control.get_run(child_id)
+    )
+    for missing in ("risk_runtime", "portfolio_constructor", "post_trade_guard"):
+        record = control.get_run(resume.handle(ResumeRunCommand(run_id="risk-root")))
+        assert record is not None
+        with pytest.raises(ValueError, match="checkpoint requires the original"):
+            factory.build_backtest_service_from_catalog(
+                config=_config_from_record(record),
+                options=replace(options, **{missing: None}),
+            ).run()
+    record = control.get_run(resume.handle(ResumeRunCommand(run_id="risk-root")))
     assert record is not None
     restored_guard = MaxDrawdownRule()
     child = factory.build_backtest_service_from_catalog(

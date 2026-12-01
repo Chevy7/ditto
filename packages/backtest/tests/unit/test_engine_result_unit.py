@@ -12,6 +12,7 @@ from ditto_backtest import result as result_module
 from ditto_backtest.audit.state import ExecutionAuditStateSnapshot
 from ditto_backtest.manifest_types import RunManifest, RunMode
 from ditto_backtest.result import EngineResult, EngineResultBuilder
+from ditto_backtest.runtime_state import BacktestRuntimeStateSnapshot
 from ditto_execution.orders.ids import ClientOrderId
 from ditto_execution.orders.model import Order
 from ditto_execution.orders.status import OrderStatus
@@ -269,7 +270,8 @@ class TestEngineResultFrozen:
 class TestBacktestCheckpoint:
     """BacktestCheckpoint freezes the recovery boundary."""
 
-    def test_resume_from_next_trade_date(self) -> None:
+    @pytest.mark.parametrize("restorable_guard", [True, False])
+    def test_resume_from_next_trade_date(self, restorable_guard: bool) -> None:
         checkpoint = _checkpoint_cls()(
             run_id="run-001",
             strategy_id="strategy-a",
@@ -280,10 +282,13 @@ class TestBacktestCheckpoint:
             nav=1_000_000.0,
             fill_count=2,
             order_count=2,
+            runtime_state=BacktestRuntimeStateSnapshot(
+                post_trade_guard_state_json=None if restorable_guard else "null",
+            ),
         )
 
         assert checkpoint.resume_from == "2026-03-02"
-        assert checkpoint.can_resume is True
+        assert checkpoint.can_resume is restorable_guard
 
     def test_final_checkpoint_has_no_resume_date(self) -> None:
         checkpoint = _checkpoint_cls()(

@@ -196,7 +196,10 @@ class BacktestCheckpoint:
     @property
     def can_resume(self) -> bool:
         """是否仍有后续交易日可恢复执行。"""
-        return self.resume_from is not None
+        return self.resume_from is not None and (
+            self.runtime_state is None
+            or self.runtime_state.post_trade_guard_state_json != "null"
+        )
 
     @property
     def account_state_json(self) -> str:

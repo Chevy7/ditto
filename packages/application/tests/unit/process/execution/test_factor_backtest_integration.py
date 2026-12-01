@@ -152,7 +152,8 @@ class TestFactorAwareBundleBuilder:
         assert factory_hints["compiled"] is CompiledExpressions
 
     @pytest.mark.pit
-    def test_momentum_ranks_twenty_returns_from_twenty_one_observed_closes(self):
+    @pytest.mark.parametrize("observed_close_returns", [True, False])
+    def test_momentum_uses_the_requested_return_semantics(self, observed_close_returns):
         start = date(2024, 1, 1)
         closes = {
             1: [5.0] + [10.0] * 20,
@@ -175,7 +176,7 @@ class TestFactorAwareBundleBuilder:
         observations.append(
             {**observations[20], "trade_date": "2024-01-22", "close": 999.0}
         )
-        bridge = FactorBridge()
+        bridge = FactorBridge(observed_close_returns=observed_close_returns)
         builder = build_factor_aware_bundle_builder(
             bridge=bridge,
             compiled=bridge.compile_and_validate(("momentum_1m",), (1.0,)),
@@ -185,16 +186,12 @@ class TestFactorAwareBundleBuilder:
         )
         bundle = builder(_make_step_context("2024-01-23", _make_slice_with_bars()))
         assert bundle.signal_values is not None
-        assert bundle.signal_values.sort("instrument_id")["factor_0"].to_list() == [
-            1.0,
-            0.25,
-            None,
-        ]
-        assert bundle.signal_values.sort("instrument_id")["signal_value"].to_list() == [
-            1.0,
-            0.5,
-            None,
-        ]
+        ranked = bundle.signal_values.sort("instrument_id")
+        if observed_close_returns:
+            assert ranked["factor_0"].to_list() == [1.0, 0.25, None]
+            assert ranked["signal_value"].to_list() == [1.0, 0.5, None]
+        else:
+            assert ranked["factor_0"].to_list() == [0.0, 0.25, 29.0]
 
     def test_internal_bundle_type_hints_are_self_contained(self) -> None:
         """The cycle-free implementation must not depend on facade side effects."""

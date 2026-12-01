@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Hashable
+
 import polars as pl
 import pytest
 from ditto_portfolio.rebalancing.constraints import (
@@ -278,6 +280,32 @@ class TestLaunchPortfolioControls:
         assert weights[1] == pytest.approx(0.30)
         assert all(weights[iid] == 0.0 for iid in range(2, 12))
         assert "infeasible" in " ".join(constrained["reason_codes"][0])
+
+    @pytest.mark.parametrize("limit", [0.30, 0.20])
+    def test_account_turnover_preserves_maximum_position_count(
+        self, limit: float
+    ) -> None:
+        target = pl.DataFrame({"instrument_id": [3], "weight": [1.0]})
+        previous: dict[Hashable, float] = {1: 0.12, 2: 0.12}
+        checker = ConstraintChecker(
+            (
+                MaxPositionsConstraint(max_positions=1),
+                MaxTurnoverConstraint(max_turnover=limit),
+            )
+        )
+        weights = _weights_dict(checker.check(target, account_weights=previous))
+        positive = {iid: weight for iid, weight in weights.items() if weight > 0}
+        if limit == 0.30:
+            assert positive == pytest.approx({3: 0.06})
+        else:
+            assert len(positive) == 1
+            assert 3 not in positive
+        assert (
+            sum(
+                abs(weights.get(iid, 0.0) - previous.get(iid, 0.0)) for iid in (1, 2, 3)
+            )
+            <= limit + 1e-12
+        )
 
 
 # ---------------------------------------------------------------------------

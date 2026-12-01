@@ -478,6 +478,23 @@ class ConstraintChecker:
             weights = result.adjusted_weights
             all_reasons.extend(result.reason_codes)
 
+        if account_weights:
+            turnover = min(
+                (rule for rule in ordered if isinstance(rule, MaxTurnoverConstraint)),
+                key=operator.attrgetter("max_turnover"),
+                default=None,
+            )
+            remaining = tuple(
+                rule
+                for rule in ordered
+                if not isinstance(rule, (MaxTurnoverConstraint, MaxWeightConstraint))
+            )
+            if turnover is not None and remaining:
+                weights, reasons = self._recheck_turnover_target(
+                    weights, frame, account_weights, turnover, remaining, max_weight
+                )
+                all_reasons.extend(reasons)
+
         retained = {
             iid: weight
             for iid, weight in weights.items()
@@ -505,6 +522,59 @@ class ConstraintChecker:
         ).with_columns(
             pl.lit(all_reasons).alias("reason_codes"),
         )
+
+    @staticmethod
+    def _recheck_turnover_target(
+        weights: dict[Hashable, float],
+        frame: pl.DataFrame,
+        previous: Mapping[Hashable, float],
+        turnover: MaxTurnoverConstraint,
+        constraints: tuple[Constraint, ...],
+        max_weight: float,
+    ) -> tuple[dict[Hashable, float], tuple[str, ...]]:
+        """Keep other configured limits after interpolation retains old holdings."""
+        reasons: list[str] = []
+
+        def apply(candidate: dict[Hashable, float]) -> dict[Hashable, float]:
+            for rule in constraints:
+                result = rule.check(candidate, frame)
+                candidate = result.adjusted_weights
+                reasons.extend(result.reason_codes)
+            return candidate
+
+        adjusted = apply(weights)
+        if adjusted == weights:
+            return weights, ()
+        limit = max(0.0, turnover.max_turnover)
+        sells = fsum(
+            max(0.0, old - adjusted.get(iid, 0.0)) for iid, old in previous.items()
+        )
+        if sells <= limit:
+            buys = fsum(
+                max(0.0, weight - previous.get(iid, 0.0))
+                for iid, weight in adjusted.items()
+            )
+            if buys <= limit - sells:
+                return adjusted, tuple(reasons)
+            scale = (limit - sells) / buys
+            reduced: dict[Hashable, float] = {}
+            for iid, weight in adjusted.items():
+                old = previous.get(iid, 0.0)
+                reduced[iid] = min(weight, old) + max(0.0, weight - old) * scale
+            if apply(reduced) == reduced:
+                return reduced, tuple(reasons)
+
+        # If the planned exits exceed the budget, prioritize reductions in
+        # existing holdings and skip new purchases for this decision.
+        clipped = apply(
+            {iid: min(weight, max_weight) for iid, weight in previous.items()}
+        )
+        fallback = turnover.check(
+            clipped, frame, account_weights=previous, max_weight=max_weight
+        )
+        reasons.extend(fallback.reason_codes)
+        reasons.append(f"{turnover.constraint_id}: sell budget exhausted, no new buys")
+        return fallback.adjusted_weights, tuple(reasons)
 
 
 @dataclass(frozen=True)
