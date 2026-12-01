@@ -58,5 +58,52 @@
     "share_ratio": "0.3",
     "shares_before": 208000000,
     "issued_shares": 60593228
+  },
+  {
+    "instrument_id": 1000597,
+    "source_ticker": "600256.SH",
+    "offer": {
+      "notice_date": "2018-03-15",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2018-03-15/1204477665.PDF",
+      "observed_at": "2026-12-01T07:22:30.908162+00:00",
+      "notice_sha256": "47b60784a0e588cbaf52e5b9a40ebbd2cee33f2087e50d592efed8d42a2a22e4"
+    },
+    "outcome": {
+      "notice_date": "2018-03-28",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2018-03-28/1204527139.PDF",
+      "observed_at": "2026-12-01T07:22:30.881347+00:00",
+      "notice_sha256": "8b54764b5fa080dc6e7522e35b97d6143e23577b9ffb9a13882f5815a285f948"
+    },
+    "supplemental_outcome": {
+      "notice_date": "2018-04-10",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2018-04-10/1204597968.PDF",
+      "observed_at": "2026-12-01T07:22:30.897241+00:00",
+      "notice_sha256": "08c4e43d917ee811cc7d6f9e6712ca190514ec25a9db7db34e96b4f839a4cf90"
+    },
+    "listing": {
+      "notice_date": "2018-04-17",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2018-04-17/1204641643.PDF",
+      "observed_at": "2026-12-01T07:22:30.891411+00:00",
+      "notice_sha256": "eb7df6727ef59a9b2f5a4c9e809b8af284d0a956143801e111b64c649b71e9b9"
+    },
+    "record_date": "2018-03-19",
+    "resumed_on": "2018-04-10",
+    "payment_date": "2018-03-26",
+    "ex_date": "2018-03-28",
+    "sellable_on": "2018-04-20",
+    "subscription_price": "2.55",
+    "share_ratio": "0.3",
+    "shares_before": 5221424684,
+    "issued_shares": 1515678586,
+    "suspension_reference": {
+      "notice_date": "2018-03-28",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2018-03-28/1204527139.PDF",
+      "observed_at": "2026-12-01T07:22:30.881347+00:00",
+      "notice_sha256": "8b54764b5fa080dc6e7522e35b97d6143e23577b9ffb9a13882f5815a285f948",
+      "anchor_date": "2018-03-19",
+      "anchor_close": 4.19,
+      "prior_session": "2018-03-27",
+      "reference_close": 3.81
+    }
   }
 ]

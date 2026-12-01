@@ -7,7 +7,7 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
-from ditto_data.config.data_source import IssuerNotice
+from ditto_data.config.data_source import IssuerNotice, SuspendedStockReference
 
 
 class PaidRightsIssue(BaseModel):
@@ -19,6 +19,9 @@ class PaidRightsIssue(BaseModel):
     offer: IssuerNotice
     outcome: IssuerNotice
     listing: IssuerNotice
+    supplemental_outcome: IssuerNotice | None = None
+    suspension_reference: SuspendedStockReference | None = None
+    resumed_on: date | None = None
     record_date: date
     payment_date: date
     ex_date: date
@@ -42,12 +45,48 @@ class PaidRightsIssue(BaseModel):
             raise ValueError("paid rights notices are out of order")
         if self.issued_shares > self.shares_before * self.share_ratio:
             raise ValueError("issued rights exceed disclosed quotas")
+        if self.supplemental_outcome and not (
+            self.ex_date
+            < self.supplemental_outcome.notice_date
+            <= self.listing.notice_date
+        ):
+            raise ValueError("supplemental paid rights result is out of order")
+        if (reference := self.suspension_reference) and (
+            reference.source_snapshot_id != self.outcome.source_snapshot_id
+            or reference.observed_at != self.outcome.observed_at
+            or reference.notice_date != self.ex_date
+            or not reference.anchor_date
+            <= self.record_date
+            <= reference.prior_session
+            < self.ex_date
+        ):
+            raise ValueError(
+                "suspended paid rights reference must match the ex-date original"
+            )
+        if self.suspension_reference is not None and (
+            self.supplemental_outcome is None
+            or (
+                self.resumed_on is not None
+                and self.resumed_on != self.supplemental_outcome.notice_date
+            )
+        ):
+            raise ValueError(
+                "suspended paid rights require the confirmed resumption date"
+            )
         return self
 
     @property
+    def notices_by_stage(self) -> tuple[tuple[str, IssuerNotice], ...]:
+        """Return the issuer evidence in the order in which it became public."""
+        offer_and_result = (("offer", self.offer), ("outcome", self.outcome))
+        if self.supplemental_outcome is not None:
+            offer_and_result += (("supplemental_outcome", self.supplemental_outcome),)
+        return (*offer_and_result, ("listing", self.listing))
+
+    @property
     def notices(self) -> tuple[IssuerNotice, ...]:
-        """Return the three original documents in market-event order."""
-        return self.offer, self.outcome, self.listing
+        """Return the original documents in market-event order."""
+        return tuple(notice for _, notice in self.notices_by_stage)
 
     @property
     def identity(self) -> str:
@@ -55,7 +94,7 @@ class PaidRightsIssue(BaseModel):
         return f"{self.source_ticker}:{self.ex_date}"
 
     def verify_at(self, cutoff: datetime) -> bool:
-        """Authenticate all three originals under the frozen receipt cutoff."""
+        """Authenticate every original under the frozen receipt cutoff."""
         if cutoff.utcoffset() is None:
             raise ValueError("paid rights cutoff requires a timezone")
         if any(current.observed_at > cutoff for current in self.notices):

@@ -238,6 +238,7 @@ def _build_data_fetch_step(deps: StepDeps) -> DataFetchStep:
         input_instruments=deps.input_instruments,
         bar_fingerprints=deps.bar_fingerprints,
         source_snapshot_ids=deps.source_snapshot_ids,
+        trade_builder=deps.trade_builder,
     )
 
 

@@ -40,6 +40,7 @@ from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.config.data_source import (
     DividendAmountRuling,
     DividendDistributionRuling,
+    SuspendedStockReference,
 )
 from ditto_data.errors.integrity import AdjustmentFactorMissingError
 from ditto_data.helpers.adjustment import validate_adjustment_factors
@@ -3908,14 +3909,16 @@ class FrozenHistoryProvider:
     ) -> dict[tuple[InstrumentId, str], float]:
         """Bind offer terms and verify the opening reference against native quotes."""
         references: dict[tuple[InstrumentId, str], float] = {}
+        if not trading_days:
+            return references
         for issue in retained_paid_rights():
             iid = ticker_ids.get(issue.source_ticker)
             day = str(issue.ex_date)
-            record_day = str(issue.record_date)
             if (
                 iid is None
                 or iid != issue.instrument_id
-                or (record_day not in trading_days and day not in trading_days)
+                or trading_days[-1] < str(issue.record_date)
+                or trading_days[0] > str(issue.sellable_on)
             ):
                 continue
             if not issue.verify_at(self.frozen_at):
@@ -3925,7 +3928,7 @@ class FrozenHistoryProvider:
                     )
                 continue
             self._record_paid_rights(issue)
-            if day not in trading_days:
+            if issue.suspension_reference is not None or day not in trading_days:
                 continue
             index = trading_days.index(day)
             if (
@@ -3977,9 +3980,7 @@ class FrozenHistoryProvider:
 
     def _record_paid_rights(self, issue: PaidRightsIssue) -> None:
         self.paid_rights += (issue,)
-        for stage, notice in zip(
-            ("offer", "outcome", "listing"), issue.notices, strict=True
-        ):
+        for stage, notice in issue.notices_by_stage:
             self.sources.append(
                 {
                     "snapshot_id": notice.source_snapshot_id,
@@ -4118,40 +4119,59 @@ class FrozenHistoryProvider:
             else native
         )
 
+    def _suspended_stock_references(
+        self,
+    ) -> list[tuple[str, date, SuspendedStockReference, date | None]]:
+        references: list[tuple[str, date, SuspendedStockReference, date | None]] = [
+            (ruling.source_ticker, ruling.ex_date, ref, None)
+            for ruling in self._dividend_amount_rulings
+            if (ref := ruling.suspension_reference) is not None
+        ]
+        references.extend(
+            (
+                issue.source_ticker,
+                issue.ex_date,
+                ref,
+                issue.resumed_on or result.notice_date,
+            )
+            for issue in retained_paid_rights()
+            if (ref := issue.suspension_reference) is not None
+            and (result := issue.supplemental_outcome) is not None
+            and self._ticker_ids.get(issue.source_ticker) == issue.instrument_id
+            and issue.verify_at(self.frozen_at)
+        )
+        return references
+
     def _apply_suspended_stock_references(self, bars: pl.DataFrame) -> pl.DataFrame:
-        """Value suspended ordinary holders at a documented restructuring reference."""
+        """Value suspended stock at a documented issuer reference."""
         proof_columns = (
             "issuer_reference_source_snapshot_id",
             "reference_prior_factor_source_snapshot_id",
             "reference_ex_factor_source_snapshot_id",
         )
-        if any(
-            r.suspension_reference is not None for r in self._dividend_amount_rulings
-        ):
+        references = self._suspended_stock_references()
+        if references:
             bars = bars.with_columns(
                 pl.lit(None, dtype=pl.String).alias(name) for name in proof_columns
             )
-        for ruling in self._dividend_amount_rulings:
-            ref = ruling.suspension_reference
-            iid = self._ticker_ids.get(ruling.source_ticker)
-            if ref is None or iid is None or "valuation_date" not in bars.columns:
+        for ticker, ex_date, ref, resumed_on in references:
+            iid = self._ticker_ids.get(ticker)
+            if iid is None or "valuation_date" not in bars.columns:
                 continue
             applies = (
                 (pl.col("instrument_id") == int(iid))
                 & pl.col("is_valuation_only").fill_null(False)
-                & (pl.col("valuation_date") < ruling.ex_date)
-                & (pl.col("trade_date") >= ruling.ex_date)
+                & (pl.col("valuation_date") < ex_date)
+                & (pl.col("trade_date") >= ex_date)
             ).fill_null(False)
             affected = bars.filter(applies)
             if affected.is_empty():
                 continue
             ref.verify_notice()
-            native = self._reference_factor_history(
-                ruling.source_ticker, iid, ref.prior_session
-            )
+            native = self._reference_factor_history(ticker, iid, ref.prior_session)
             pair = (
                 native.filter(
-                    pl.col("trade_date").is_in([ref.prior_session, ruling.ex_date]),
+                    pl.col("trade_date").is_in([ref.prior_session, ex_date]),
                     pl.col("knowledge_date") <= pl.col("trade_date"),
                     pl.col("adj_factor").is_finite(),
                     pl.col("adj_factor") > 0,
@@ -4164,13 +4184,13 @@ class FrozenHistoryProvider:
                 .collect()
             )
             supported = pl.lit(False)
-            if pair["trade_date"].to_list() == [ref.prior_session, ruling.ex_date]:
+            if pair["trade_date"].to_list() == [ref.prior_session, ex_date]:
                 previous, current = pair["adj_factor"]
                 ratio = ref.anchor_close / ref.reference_close
                 if abs(current - previous * ratio) <= 0.001 * (1 + ratio) / 2:
                     next_change = (
                         native.filter(
-                            pl.col("trade_date") > ruling.ex_date,
+                            pl.col("trade_date") > ex_date,
                             pl.col("adj_factor") != current,
                         )
                         .select(pl.max_horizontal("knowledge_date", "trade_date").min())
@@ -4193,6 +4213,7 @@ class FrozenHistoryProvider:
                             else pl.col("trade_date") < next_change
                         )
                         & pl.col("trade_date").is_in(visible_days)
+                        & (pl.col("trade_date") < (resumed_on or date.max))
                         & (pl.col("knowledge_date") <= pl.col("trade_date"))
                         & (pl.col("valuation_date") == ref.anchor_date)
                         & (pl.col("close") == ref.anchor_close)
@@ -4238,7 +4259,7 @@ class FrozenHistoryProvider:
                     for c in ("open", "high", "low", "close", "pre_close")
                 ),
                 pl.when(applies)
-                .then(pl.max_horizontal("knowledge_date", pl.lit(ruling.ex_date)))
+                .then(pl.max_horizontal("knowledge_date", pl.lit(ex_date)))
                 .otherwise(pl.col("knowledge_date"))
                 .alias("knowledge_date"),
             )

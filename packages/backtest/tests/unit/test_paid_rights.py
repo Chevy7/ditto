@@ -5,14 +5,22 @@ from decimal import Decimal
 
 import pytest
 from ditto_backtest.brokerage import BacktestBrokerage
-from ditto_backtest.paid_rights import PaidRightsPolicy, PaidRightsTerms
+from ditto_backtest.paid_rights import (
+    PaidRightsPolicy,
+    PaidRightsStage,
+    PaidRightsTerms,
+)
 from ditto_backtest.result import BacktestSettlementStateSnapshot
+from ditto_backtest.steps.data_fetch import DataFetchStep
 from ditto_execution.brokerage import ProcessInput
 from ditto_execution.orders.book import OrderBook
 from ditto_execution.orders.journal import InMemoryOrderEventJournal
+from ditto_execution.trade_builder import FifoTradeBuilder
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.accounting import Account, Position
 from ditto_portfolio.accounting.cash import CashBook
+from ditto_strategy.alpha.context import StrategyContext
+from packages.backtest.tests.unit._helpers import _make_ctx
 
 IID = InstrumentId(1000346)
 ISSUE = PaidRightsTerms(
@@ -50,6 +58,10 @@ def test_paid_rights_resumes_without_fabricating_a_fill(
     assert account.get_view().cash.available == pytest.approx(1000 - allotted * 6.65)
 
     snapshot = broker.get_settlement_state_snapshot()
+    view = account.get_view()
+    account = Account(
+        positions=dict(view.positions), cash=view.cash, dividend_state=view.dividends
+    )
     broker = BacktestBrokerage(
         account,
         OrderBook(InMemoryOrderEventJournal()),
@@ -59,6 +71,20 @@ def test_paid_rights_resumes_without_fabricating_a_fill(
     broker.restore_settlement_state(
         BacktestSettlementStateSnapshot.from_json(snapshot.to_json())
     )
+    matcher = FifoTradeBuilder()
+    step = DataFetchStep(broker, StrategyContext(), set(), None, trade_builder=matcher)
+    context = _make_ctx(trade_date=str(ISSUE.ex_date))
+    assert step.execute(context).success
+    # A later step can skip the session's audit. The lot is already booked.
+    assert step.execute(context).success
+    assert sum(item.quantity for item in matcher.get_open_trades()) == allotted
+    (earlier,) = broker.paid_rights_decisions(str(ISSUE.record_date))
+    assert earlier.stage is PaidRightsStage.REGISTERED
+    assert earlier.paid_cash == earlier.allotted_quantity == 0
+    if allotted:
+        (paid,) = broker.paid_rights_decisions(str(ISSUE.payment_date))
+        assert paid.stage is PaidRightsStage.PAID
+        assert paid.allotted_quantity == 0
     assert broker.process_pending(_session(ISSUE.ex_date)) == ()
     assert account.get_view().cash.frozen == 0
     if not registered:

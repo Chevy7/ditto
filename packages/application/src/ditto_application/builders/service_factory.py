@@ -1378,7 +1378,10 @@ class BacktestRuntimeBuilder:
                     issue.sellable_on,
                     issue.subscription_price,
                     issue.share_ratio,
-                    tuple(notice.source_snapshot_id for notice in issue.notices),
+                    tuple(
+                        (notice.notice_date, notice.source_snapshot_id)
+                        for notice in issue.notices
+                    ),
                 )
                 for issue in historical_provider.paid_rights
                 if config.start_date <= str(issue.record_date) <= config.end_date

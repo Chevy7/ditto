@@ -20,3 +20,20 @@ def test_hangtian_rights_require_all_originals_at_the_freeze_cutoff():
     assert issue.preparation_references(
         cutoff - timedelta(microseconds=1)
     ) != issue.preparation_references(cutoff)
+
+
+@pytest.mark.pit
+def test_suspended_rights_keep_domestic_and_supplemental_results_separate():
+    issue = next(
+        item for item in retained_paid_rights() if item.source_ticker == "600256.SH"
+    )
+    reference = issue.suspension_reference
+    assert reference is not None
+    assert issue.supplemental_outcome is not None
+    assert issue.ex_date == reference.notice_date == date(2018, 3, 28)
+    assert reference.reference_close == 3.81
+    assert reference.source_snapshot_id == issue.outcome.source_snapshot_id
+    assert issue.supplemental_outcome.notice_date == date(2018, 4, 10)
+    assert issue.resumed_on == date(2018, 4, 10)
+    assert issue.supplemental_outcome.source_snapshot_id != reference.source_snapshot_id
+    assert issue.verify_at(max(notice.observed_at for notice in issue.notices))

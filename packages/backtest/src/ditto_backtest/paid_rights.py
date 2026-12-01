@@ -32,7 +32,7 @@ class PaidRightsTerms:
     sellable_on: date
     subscription_price: Decimal
     share_ratio: Decimal
-    source_snapshot_ids: tuple[str, ...] = ()
+    issuer_sources: tuple[tuple[date, str], ...] = ()
 
     def allocation(self, registered_quantity: int) -> PaidShareAllocation:
         """Calculate the whole shares available before registrar rounding."""

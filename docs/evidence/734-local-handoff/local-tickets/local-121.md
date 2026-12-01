@@ -6,7 +6,7 @@
 - 负责人：Codex
 - 父票：[数据全链路修复与日用验收](local-107.md)
 - 关联：[动量窗口和组合约束](local-118.md) · [历史估值资格](local-120.md)
-- Blocked by：认购或放弃、资金不足、碎股与获配到账的历史研究口径
+- Blocked by：原长窗的运行结果与其他持仓日数据资格
 - 创建／更新：2026-12-01
 - GitHub 同步：未同步，URL 无
 
@@ -23,3 +23,9 @@
 正常准备链读回航天科技 10 月 24 日原始收盘 27.79 元、除权参考 28.37 元，11 月 4 日新增股份可卖。同时验证冻结窗口仅到缴款日仍保留可用要约，晚到原件影响准备缓存身份。龙洲股份诊断同样查得 2015-06-24 登记，按每 10 股认 3 股、每股 5.60 元，实际配售 60,593,228 股，7 月 3 日复牌参考 24.26 元，7 月 16 日新增股份可卖。 [航天科技准备回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/hangtian-normal-freeze.json) · [龙洲发行结果](https://disc.static.szse.cn/disc/disk01/finalpage/2015-07-03/00e26d6c-3e40-463e-948d-a98d4276330a.PDF) · [龙洲上市公告](https://disc.static.szse.cn/disc/disk01/finalpage/2015-07-15/b2fb002b-8012-400a-814e-b0c1cfdf25cc.PDF) · [龙洲准备回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/longzhou-normal-freeze.json)
 
 Top 20 和 Top 10 同用 20 段收益、30% 目标换手上限、同一份原始基础冻结与显式放弃认购。隔离派生版本只替换已核证的配股除权执行行与对应缺口，旧版本和当前指针保留。 [精确派生回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/publication-receipt.json)
+
+两只证券八次最小账户回放使用同一固定版的实际执行行情，验证两种策略动作、缴款后序列化重开、除权确认及上市解锁。全部用例中的市场成交为零。配股声明和六份原件从 Python wheel 解包后逐份校验。 [最小回放](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/rights-ledger-replay-receipt.json) · [打包核验](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/wheel/resource-verification.json)
+
+在两处已核配股的固定版上，Top 20 到 2018-03-27 完成 1,033 日，次日被广汇能源的停牌除权估值阻断。Top 10 到 2017-05-02 完成 811 日，因可用磁盘触及回放保护线取消。读回两条归档的共同 811 个基准点，逐日一致。 [部分报告对账](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/final-sequential/partial-pair-readback.json) · [检查点](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/final-sequential/checkpoint-readback.json)
+
+广汇能源 3 月 28 日的境内结果已确认获配及除权，同时继续停牌。3 月 28 日至 4 月 9 日的七个交易日以既有发行人除权参考机制计算仅估值价格 3.81 元，原生因子及停牌状态均相符。4 月 10 日按正式复牌及原始收盘 4.03 元恢复交易，4 月 20 日新增股份解除卖出限制。停牌参考不得延伸到已确认复牌日，报告按最后有净值的交易日展示配股阶段，持有人成本批次在到账时登记。 [境内发行结果](https://static.cninfo.com.cn/finalpage/2018-03-28/1204527139.PDF) · [最终发行结果](https://static.cninfo.com.cn/finalpage/2018-04-10/1204597968.PDF) · [上市公告](https://static.cninfo.com.cn/finalpage/2018-04-17/1204641643.PDF) · [第三处补证回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/guanghui/publication-receipt.json)

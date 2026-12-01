@@ -188,15 +188,25 @@ class BacktestBrokerage:
 
     def settle(self, trade_date: str) -> None:
         """Make due quantities available before the day's account snapshot."""
+        self.settle_with_paid_allocations(trade_date)
+
+    def settle_with_paid_allocations(
+        self, trade_date: str
+    ) -> tuple[PaidShareAllocation, ...]:
+        """Settle the account and return the newly acquired issuer cost lots."""
         self._current_trade_date = trade_date
         self._thaw_frozen(trade_date)
         self._account.settle_dividends(trade_date)
         for conversion in self._account.apply_share_conversions(trade_date):
             self._scale_frozen_shares(conversion)
-        if self._paid_rights_state:
+        return (
             self._settle_paid_rights(date.fromisoformat(trade_date))
+            if self._paid_rights_state
+            else ()
+        )
 
-    def _settle_paid_rights(self, day: date) -> None:
+    def _settle_paid_rights(self, day: date) -> tuple[PaidShareAllocation, ...]:
+        allocations: list[PaidShareAllocation] = []
         for issue_id, state in self._paid_rights_state.items():
             terms = self._paid_rights[issue_id]
             allocation = terms.allocation(state.registered_quantity)
@@ -220,10 +230,12 @@ class BacktestBrokerage:
                 self._paid_rights_state[issue_id] = replace(
                     state, stage=PaidRightsStage.ALLOCATED
                 )
+                allocations.append(allocation)
             elif (
                 day > terms.payment_date and state.stage is PaidRightsStage.REGISTERED
             ) or (day > terms.ex_date and state.stage is PaidRightsStage.PAID):
                 raise ValueError(f"missing paid rights settlement session: {issue_id}")
+        return tuple(allocations)
 
     def paid_valuations_due(self, day: str) -> set[InstrumentId]:
         """Identify confirmed allotments that need an ex-date execution mark."""
@@ -235,18 +247,6 @@ class BacktestBrokerage:
             and state.stage is PaidRightsStage.PAID
         }
 
-    def paid_allocations_on(self, trade_date: str) -> tuple[PaidShareAllocation, ...]:
-        """Return allotments for cost matching without producing market fills."""
-        allocations: list[PaidShareAllocation] = []
-        for issue_id, state in self._paid_rights_state.items():
-            terms = self._paid_rights[issue_id]
-            if (
-                state.stage is PaidRightsStage.ALLOCATED
-                and str(terms.ex_date) == trade_date
-            ):
-                allocations.append(terms.allocation(state.registered_quantity))
-        return tuple(allocations)
-
     def paid_rights_decisions(self, as_of: str) -> tuple[PaidRightsDecision, ...]:
         """Report only decisions and issuer stages reached by the account."""
         day = date.fromisoformat(as_of)
@@ -256,9 +256,13 @@ class BacktestBrokerage:
             if terms.record_date > day:
                 continue
             allocation = terms.allocation(state.registered_quantity)
-            allocated = state.stage is PaidRightsStage.ALLOCATED
+            stage = state.stage
+            if day < terms.payment_date:
+                stage = PaidRightsStage.REGISTERED
+            elif day < terms.ex_date and stage is PaidRightsStage.ALLOCATED:
+                stage = PaidRightsStage.PAID
+            allocated = stage is PaidRightsStage.ALLOCATED
             listed = day >= terms.sellable_on
-            visible_sources = 1 + (day >= terms.ex_date) + listed
             decisions.append(
                 PaidRightsDecision(
                     issue_id=state.issue_id,
@@ -266,19 +270,23 @@ class BacktestBrokerage:
                     record_date=str(terms.record_date),
                     payment_date=str(terms.payment_date),
                     policy=self._paid_rights_policy,
-                    stage=state.stage,
+                    stage=stage,
                     registered_quantity=state.registered_quantity,
                     whole_share_quota=allocation.quantity,
                     subscription_price=float(terms.subscription_price),
                     paid_cash=allocation.cost
-                    if allocated or state.stage is PaidRightsStage.PAID
+                    if allocated or stage is PaidRightsStage.PAID
                     else 0.0,
                     allotted_quantity=allocation.quantity if allocated else 0,
                     allocation_date=str(terms.ex_date) if allocated else None,
                     sellable_on=str(terms.sellable_on)
                     if listed and allocated
                     else None,
-                    source_snapshot_ids=terms.source_snapshot_ids[:visible_sources],
+                    source_snapshot_ids=tuple(
+                        source
+                        for declared, source in terms.issuer_sources
+                        if declared <= day
+                    ),
                 )
             )
         return tuple(decisions)
