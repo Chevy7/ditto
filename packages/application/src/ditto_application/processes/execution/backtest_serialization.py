@@ -142,6 +142,8 @@ def serialize_report(
         strategy_promotion=strategy_promotion,
         risk_report=risk_report,
     )
+    if report.target_turnover:
+        json_data["target_turnover_by_decision_date"] = dict(report.target_turnover)
     json_bytes = orjson.dumps(json_data, option=orjson.OPT_INDENT_2)
     parquet_tables = _serialize_report_tables(report)
     if selection_evidence is not None:

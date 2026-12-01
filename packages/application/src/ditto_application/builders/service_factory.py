@@ -100,6 +100,7 @@ from ditto_application.contracts import (
     CostConfig,
 )
 from ditto_application.exceptions import AppBuilderError, AppError
+from ditto_application.processes.execution._factor_bundle import factor_history_days
 from ditto_application.processes.execution.backtest_audit import resolve_run_id
 from ditto_application.processes.execution.backtest_process import (
     DEFAULT_KNOWLEDGE_LAG_DAYS,
@@ -332,15 +333,9 @@ def _compute_max_lookback(
     compiled: CompiledExpressions | None,
 ) -> int:
     """计算因子表达式所需最大 lookback 天数."""
-    if compiled is None:
+    if compiled is None or not compiled.expressions:
         return REGIME_DEFAULT_LOOKBACK
-    return max(
-        1,
-        max(
-            (expr.analysis.lookback for expr in compiled.expressions),
-            default=REGIME_DEFAULT_LOOKBACK,
-        ),
-    )
+    return max(1, factor_history_days(compiled.expressions))
 
 
 def _data_window_start(computed: str) -> str:
@@ -1954,36 +1949,15 @@ class StrategyServiceFactory:
         options: BacktestServiceOptions | None,
     ) -> BacktestServiceOptions:
         """将容器内控制面服务并入 BacktestServiceOptions。"""
-        if options is None:
-            return BacktestServiceOptions(
-                audit_service=self._audit_service,
-                artifact_service=self._artifact_service,
-                evidence_layout=self._evidence_layout,
-                run_service=self._run_service,
-                checkpoint_writer=self._checkpoint_writer,
-                lineage_recorder=self._lineage_recorder,
-            )
-        return BacktestServiceOptions(
-            fee_model=options.fee_model,
-            slippage_model=options.slippage_model,
-            rule_provider=options.rule_provider,
-            post_trade_guard=options.post_trade_guard,
-            compiled_expressions=options.compiled_expressions,
+        options = options or BacktestServiceOptions()
+        return replace(
+            options,
             audit_service=options.audit_service or self._audit_service,
             artifact_service=options.artifact_service or self._artifact_service,
             evidence_layout=options.evidence_layout or self._evidence_layout,
-            artifact_dir=options.artifact_dir,
-            display_map=options.display_map,
             run_service=options.run_service or self._run_service,
-            external_should_stop=options.external_should_stop,
             checkpoint_writer=options.checkpoint_writer or self._checkpoint_writer,
-            checkpoint_interval_days=options.checkpoint_interval_days,
             lineage_recorder=options.lineage_recorder or self._lineage_recorder,
-            allow_experimental_data=options.allow_experimental_data,
-            restore_runtime_state=options.restore_runtime_state,
-            frozen_inputs_release=options.frozen_inputs_release,
-            validate_inputs=options.validate_inputs,
-            report_request_hash=options.report_request_hash,
         )
 
     @staticmethod

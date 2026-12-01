@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_FLOOR
+from math import isfinite
 from types import MappingProxyType
 
 from ditto_kernel.events import EventBus
@@ -97,6 +98,16 @@ class AccountView:
     nav: float
     exposure: float
     dividends: DividendBook = field(default_factory=DividendBook)
+
+    def position_weights(self) -> dict[InstrumentId, float] | None:
+        """Value held shares at the account's existing marks and NAV."""
+        if not isfinite(self.nav) or self.nav <= 0:
+            return None
+        return {
+            iid: position.market_value / self.nav
+            for iid, position in self.positions.items()
+            if position.quantity > 0
+        }
 
 
 class Account:

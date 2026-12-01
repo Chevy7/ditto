@@ -36,6 +36,7 @@ class ExecutionAuditCollector:
         self._closed_trades: list[TradeRecord] = []
         self._risk_log: list[RiskScanRecord] = []
         self._pre_trade_log: list[PreTradeDecisionRecord] = []
+        self._target_turnover: dict[str, float] = {}
 
     # -- recording API -------------------------------------------------------
 
@@ -67,6 +68,10 @@ class ExecutionAuditCollector:
         """记录 PreTrade 订单校验决策。"""
         self._pre_trade_log.extend(decisions)
 
+    def record_target_turnover(self, date: str, turnover: float) -> None:
+        """Record the target's weight change before orders, rounding and fills."""
+        self._target_turnover[date] = turnover
+
     # -- checkpoint state API -----------------------------------------------
 
     def snapshot_state(self) -> ExecutionAuditStateSnapshot:
@@ -77,6 +82,7 @@ class ExecutionAuditCollector:
             closed_trades=tuple(self._closed_trades),
             risk_log=tuple(self._risk_log),
             pre_trade_log=tuple(self._pre_trade_log),
+            target_turnover=tuple(self._target_turnover.items()),
         )
 
     def restore_state(self, snapshot: ExecutionAuditStateSnapshot) -> None:
@@ -88,6 +94,7 @@ class ExecutionAuditCollector:
                 self._closed_trades,
                 self._risk_log,
                 self._pre_trade_log,
+                self._target_turnover,
             )
         ):
             raise ValueError("execution audit collector must be pristine on restore")
@@ -96,6 +103,7 @@ class ExecutionAuditCollector:
         self._closed_trades.extend(snapshot.closed_trades)
         self._risk_log.extend(snapshot.risk_log)
         self._pre_trade_log.extend(snapshot.pre_trade_log)
+        self._target_turnover.update(snapshot.target_turnover)
 
     # -- getter API ----------------------------------------------------------
 
@@ -118,3 +126,7 @@ class ExecutionAuditCollector:
     def get_pre_trade_log(self) -> tuple[PreTradeDecisionRecord, ...]:
         """返回所有已记录的 PreTrade 决策记录。"""
         return tuple(self._pre_trade_log)
+
+    def get_target_turnover(self) -> tuple[tuple[str, float], ...]:
+        """Return decision-date turnover ratios in order."""
+        return tuple(self._target_turnover.items())

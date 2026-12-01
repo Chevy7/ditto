@@ -4,13 +4,28 @@ StrategyStep 单元测试.
 
 from __future__ import annotations
 
+from dataclasses import replace
+from types import MappingProxyType
 from unittest.mock import Mock
 
+import pytest
 from ditto_backtest.steps import StepContext, StrategyStep, TradingStep
+from ditto_execution.planner import SimpleExecutionPlanner
+from ditto_portfolio.accounting import Position
+from ditto_portfolio.rebalancing import (
+    AllocationStage,
+    ConstraintChecker,
+    ConstraintStage,
+    EqualWeightAllocator,
+    MaxTurnoverConstraint,
+)
 from ditto_strategy.alpha.context import StrategyContext
+from ditto_strategy.alpha.pipeline import StrategyPipeline
 from packages.backtest.tests.unit._helpers import (
     IID_1,
+    IID_2,
     _make_account_view,
+    _make_cash,
     _make_ctx,
     _make_slice,
     _make_snapshot,
@@ -102,9 +117,6 @@ class TestStrategyStep:
 
 
 def test_empty_eligible_pool_produces_cash_target_without_losing_valuation_bars():
-    from dataclasses import replace
-
-    from ditto_strategy.alpha.pipeline import StrategyPipeline
     from ditto_strategy.alpha.templates.etf_rotation import (
         ETFRotationConfig,
         build_etf_rotation_pipeline,
@@ -124,3 +136,64 @@ def test_empty_eligible_pool_produces_cash_target_without_losing_valuation_bars(
     assert ctx.target_portfolio is not None
     assert ctx.target_portfolio.positions == {}
     assert slice_.bars
+
+
+def test_rebalance_turnover_keeps_excluded_holdings_in_actual_account_baseline():
+    step = StrategyStep(
+        pipeline=StrategyPipeline(
+            (
+                AllocationStage(EqualWeightAllocator()),
+                ConstraintStage(ConstraintChecker((MaxTurnoverConstraint(),))),
+            )
+        ),
+        strategy_context=StrategyContext(),
+        strategy_id="turnover",
+        strategy_run_id="run-1",
+    )
+    bars = {IID_1: _make_snapshot(IID_1), IID_2: _make_snapshot(IID_2)}
+    ctx = _make_ctx()
+    ctx.slice_ = replace(_make_slice(bars=bars), eligible_ids=frozenset({IID_2}))
+    ctx.account_view = _make_account_view()
+    assert step.execute(ctx).success
+    assert ctx.require_target_portfolio().positions == {IID_2: 1.0}
+
+    account = replace(
+        _make_account_view(_make_cash(10_000.0)),
+        positions=MappingProxyType(
+            {
+                IID_1: Position(
+                    instrument_id=IID_1,
+                    quantity=1000,
+                    available_quantity=1000,
+                    average_cost=10.0,
+                    market_value=10_000.0,
+                    unrealized_pnl=0.0,
+                    realized_pnl=0.0,
+                    total_fees=0.0,
+                )
+            }
+        ),
+        total_value=20_000.0,
+        nav=20_000.0,
+        exposure=10_000.0,
+    )
+    ctx.account_view = account
+    assert step.execute(ctx).success
+    target = ctx.require_target_portfolio()
+    assert target.positions == pytest.approx({IID_1: 0.4, IID_2: 0.2})
+
+    plan = SimpleExecutionPlanner().plan(
+        target, account, ctx.time_context.trade_date, market_snapshots=bars
+    )
+    assert [(order.instrument_id, order.quantity) for order in plan.orders] == [
+        (IID_1, 200),
+        (IID_2, 300),
+    ]
+    halted = SimpleExecutionPlanner().plan(
+        target,
+        account,
+        ctx.time_context.trade_date,
+        market_snapshots={**bars, IID_1: replace(bars[IID_1], is_suspended=True)},
+    )
+    assert [order.instrument_id for order in halted.orders] == [IID_2]
+    assert halted.blocked_orders[0].instrument_id == IID_1

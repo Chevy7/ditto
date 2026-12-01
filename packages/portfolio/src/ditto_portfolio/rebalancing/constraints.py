@@ -321,9 +321,8 @@ class MaxTurnoverConstraint:
     """
     最大换手约束 -- 从旧仓位到目标仓位的调整路径按比例截断.
 
-    换手定义为当前 frame 标的 ``abs(target - previous)`` 之和。若 previous
-    holdings 未通过 ``previous_weights`` 或 frame 的 ``previous_weight_column``
-    提供，则不做调整。
+    实盘式回放按目标与已持有标的的并集计算 ``sum(abs(target - previous))``。
+    无账户输入时沿用显式配置或决策帧给出的权重。
     """
 
     constraint_id: str = "max_turnover"
@@ -336,19 +335,30 @@ class MaxTurnoverConstraint:
         self,
         weights: dict[Hashable, float],
         frame: pl.DataFrame,
+        *,
+        account_weights: Mapping[Hashable, float] | None = None,
     ) -> ConstraintAdjustment:
         """Limit total target-weight movement from supplied previous holdings."""
-        previous = _previous_weights_by_instrument(
-            frame,
-            previous_weights=self.previous_weights,
-            previous_weight_column=self.previous_weight_column,
+        previous = (
+            _previous_weights_by_instrument(
+                frame,
+                previous_weights=self.previous_weights,
+                previous_weight_column=self.previous_weight_column,
+            )
+            if account_weights is None
+            else account_weights
         )
         if not previous:
             return ConstraintAdjustment(self.constraint_id, dict(weights), ())
 
+        requested = (
+            dict.fromkeys(previous, 0.0) | weights
+            if account_weights is not None
+            else weights
+        )
         turnover = sum(
             abs(weight - _lookup_previous_weight(previous, iid))
-            for iid, weight in weights.items()
+            for iid, weight in requested.items()
         )
         max_turnover = max(self.max_turnover, 0.0)
         if turnover <= max_turnover or turnover == 0.0:
@@ -358,7 +368,7 @@ class MaxTurnoverConstraint:
         adjusted = {
             iid: _lookup_previous_weight(previous, iid)
             + (weight - _lookup_previous_weight(previous, iid)) * scale
-            for iid, weight in weights.items()
+            for iid, weight in requested.items()
         }
         reason = (
             f"{self.constraint_id}: turnover {turnover:.4f} "
@@ -380,7 +390,12 @@ class ConstraintChecker:
     def __init__(self, constraints: Sequence[Constraint]) -> None:
         self._constraints = tuple(constraints)
 
-    def check(self, frame: pl.DataFrame) -> pl.DataFrame:
+    def check(
+        self,
+        frame: pl.DataFrame,
+        *,
+        account_weights: Mapping[Hashable, float] | None = None,
+    ) -> pl.DataFrame:
         """
         依次执行所有约束，调整 frame 中的 weight 列.
 
@@ -395,15 +410,37 @@ class ConstraintChecker:
                 strict=True,
             )
         )
+        selected = weights.keys()
         all_reasons: list[str] = []
 
         for constraint in sorted(
             self._constraints, key=operator.attrgetter("priority")
         ):
-            result = constraint.check(weights, frame)
+            result = (
+                constraint.check(weights, frame, account_weights=account_weights)
+                if isinstance(constraint, MaxTurnoverConstraint)
+                else constraint.check(weights, frame)
+            )
             weights = result.adjusted_weights
             all_reasons.extend(result.reason_codes)
 
+        retained = {
+            iid: weight
+            for iid, weight in weights.items()
+            if iid not in selected and weight > 0
+        }
+        if retained:
+            # Add held names only after ranking and allocation have completed.
+            frame = pl.concat(
+                [
+                    frame,
+                    pl.DataFrame(
+                        {"instrument_id": list(retained)},
+                        schema={"instrument_id": frame.schema["instrument_id"]},
+                    ),
+                ],
+                how="diagonal",
+            )
         weight_expr = pl.col("instrument_id").replace_strict(
             old=list(weights.keys()),
             new=list(weights.values()),
@@ -432,10 +469,11 @@ class ConstraintStage:
         """
         委托给 checker.check.
 
-        context: 接收 DecisionStage Protocol 的 StrategyContext，
-        但本 stage 不使用。类型为 object 因 portfolio 禁止依赖 strategy。
+        context 可提供回放账户在本次调仓前的权重。
         """
-        return self.checker.check(frame)
+        return self.checker.check(
+            frame, account_weights=getattr(context, "rebalance_weights", None)
+        )
 
 
 def _column_by_instrument(

@@ -10,6 +10,7 @@ StrategyStep -- 运行 Pipeline -> TargetPortfolio.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 
 from ditto_kernel import traced
 from ditto_strategy.alpha.context import StrategyContext
@@ -61,7 +62,12 @@ class StrategyStep:
             return StepResult.skipped()
 
         # 运行 Pipeline
-        target = self._pipeline.run(self._strategy_context, input_bundle)
+        weights = (
+            None if ctx.account_view is None else ctx.account_view.position_weights()
+        )
+        target = self._pipeline.run(
+            replace(self._strategy_context, rebalance_weights=weights), input_bundle
+        )
 
         # 设置到 context 供后续步骤使用
         ctx.target_portfolio = target

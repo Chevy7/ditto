@@ -62,6 +62,7 @@ class ExecutionAuditStateSnapshot:
     closed_trades: tuple[TradeRecord, ...] = ()
     risk_log: tuple[RiskScanRecord, ...] = ()
     pre_trade_log: tuple[PreTradeDecisionRecord, ...] = ()
+    target_turnover: tuple[tuple[str, float], ...] = ()
 
     @classmethod
     def capture(
@@ -72,6 +73,7 @@ class ExecutionAuditStateSnapshot:
         closed_trades: tuple[TradeRecord, ...],
         risk_log: tuple[RiskScanRecord, ...],
         pre_trade_log: tuple[PreTradeDecisionRecord, ...],
+        target_turnover: tuple[tuple[str, float], ...] = (),
     ) -> ExecutionAuditStateSnapshot:
         """Copy one collector's append-only history into immutable DTOs."""
         return cls(
@@ -83,6 +85,7 @@ class ExecutionAuditStateSnapshot:
             closed_trades=closed_trades,
             risk_log=risk_log,
             pre_trade_log=pre_trade_log,
+            target_turnover=target_turnover,
         )
 
     def to_daily_snapshots(self) -> tuple[tuple[str, AccountView], ...]:
@@ -97,6 +100,11 @@ class ExecutionAuditStateSnapshot:
         return orjson.dumps(
             {
                 **({"dividend_history_encoding": encoding} if encoding else {}),
+                **(
+                    {"target_turnover": dict(self.target_turnover)}
+                    if self.target_turnover
+                    else {}
+                ),
                 "closed_trades": _encoded_rows(
                     _trade_to_payload(item) for item in self.closed_trades
                 ),
@@ -146,6 +154,7 @@ class ExecutionAuditStateSnapshot:
                 _pre_trade_from_payload(item)
                 for item in payload_sequence(data, "pre_trade_log")
             ),
+            target_turnover=_target_turnover_from_payload(data),
         )
 
     @classmethod
@@ -163,6 +172,11 @@ class ExecutionAuditStateSnapshot:
             if encoding
             else _AUDIT_COLLECTIONS
         )
+        if "target_turnover" in data:
+            keys = (*keys, "target_turnover")
+            _verify_row(
+                data["target_turnover"], dict(_target_turnover_from_payload(data))
+            )
         require_exact_keys(data, keys, subject="canonical audit history")
         if orjson.dumps(data, option=orjson.OPT_SORT_KEYS).decode() != payload_json:
             raise ValueError("checkpoint audit history JSON is not canonical")
@@ -189,6 +203,13 @@ class ExecutionAuditStateSnapshot:
         if canonical != payload_json:
             raise ValueError("checkpoint audit history JSON is not canonical")
         return snapshot
+
+
+def _target_turnover_from_payload(
+    data: Mapping[str, object],
+) -> tuple[tuple[str, float], ...]:
+    rows = payload_mapping(data.get("target_turnover", {}))
+    return tuple((day, payload_float(rows, day)) for day in sorted(rows))
 
 
 def _daily_payloads(

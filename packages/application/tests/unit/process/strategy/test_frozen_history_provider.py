@@ -2032,6 +2032,30 @@ def test_recent_history_matches_full_adjustment_with_sparse_and_late_factors():
     ).equals(expected.filter(pl.col("instrument_id") == int(_IID)))
 
 
+def test_recent_history_counts_sessions_after_selecting_visible_quote_revisions():
+    provider, _, _ = _provider()
+    daily = provider._frame_view("etf_daily").collect()
+    revision = daily.filter(pl.col("trade_date") == date(2014, 10, 15)).with_columns(
+        pl.lit(date(2014, 10, 17)).alias("knowledge_date"),
+        pl.lit(12.0).alias("close"),
+        pl.lit("late-close").alias("source_snapshot_id"),
+    )
+    provider._frames["etf_daily"] = pl.concat([daily, revision])
+    query = BarQuery(
+        instruments=("510300.SH",),
+        start="2014-10-13",
+        end="2014-10-15",
+        asof="2014-10-16",
+        adj="qfq",
+    )
+    first = provider.recent_bars(query, 3)
+    assert first["close"].to_list() == [10.0, 10.0, 10.0]
+    revised = provider.recent_bars(replace(query, asof="2014-10-17"), 3)
+    assert revised["trade_date"].equals(first["trade_date"])
+    assert revised["close"].to_list() == [10.0, 10.0, 12.0]
+    assert revised["source_snapshot_id"][-1] == "late-close"
+
+
 @pytest.mark.parametrize("stock", [True, False])
 def test_frozen_adjustment_uses_mode_specific_factor_lineage(stock):
     provider, _, _ = _provider(stock=stock, future_close=200.0)

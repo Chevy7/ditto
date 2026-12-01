@@ -58,6 +58,10 @@ from ditto_application.processes.execution._factor_bundle import (
 from ditto_application.processes.execution._factor_bundle import (
     build_prediction_aware_bundle_builder as _build_prediction_aware_bundle_builder,
 )
+from ditto_application.processes.execution._factor_bundle import (
+    factor_history_days,
+    uses_observed_close_row,
+)
 
 __all__ = [
     "CompiledExpressions",
@@ -376,7 +380,7 @@ def compiled_expressions_actual_max_lookback(
                 "reason": "compiled_factor_lookback_state_drift",
             },
         )
-    return max(lookbacks, default=0)
+    return factor_history_days(compiled.expressions)
 
 
 class FactorBridge:
@@ -644,6 +648,17 @@ class FactorBridge:
                 factor_columns, compiled.expressions, strict=True
             ):
                 enriched = expression.evaluate(enriched, name)
+        if "quote_trade_date" in enriched.columns:
+            enriched = enriched.with_columns(
+                pl.when(pl.col("quote_trade_date").is_not_null())
+                .then(pl.col(name).shift(1).over("instrument_id"))
+                .otherwise(pl.col(name))
+                .alias(name)
+                for name, expression in zip(
+                    factor_columns, compiled.expressions, strict=True
+                )
+                if uses_observed_close_row(expression)
+            )
         # A finite frozen input can still produce NaN/Inf (for example PE when
         # earnings per share is zero).  Such values are undefined factor
         # observations, not rankable extremes, so normalize them to null before

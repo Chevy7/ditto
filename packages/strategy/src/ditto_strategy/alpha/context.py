@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from ditto_kernel.identity import InstrumentId
@@ -36,6 +37,8 @@ class StrategyContext:
         default_factory=dict,
     )
     positions: dict[InstrumentId, float] = field(default_factory=dict)
+    # A decision-time account view, recomputed from the ledger after restore.
+    rebalance_weights: Mapping[InstrumentId, float] | None = None
 
     def lock_instrument(
         self,

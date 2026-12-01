@@ -216,3 +216,4 @@ class BacktestReport:
     final_account_state: AccountView | None = None
     benchmark_series: tuple[tuple[str, float], ...] = ()
     strategy_decision_dates: tuple[str, ...] | None = None
+    target_turnover: tuple[tuple[str, float], ...] = ()

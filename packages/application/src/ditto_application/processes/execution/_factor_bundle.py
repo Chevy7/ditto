@@ -24,7 +24,27 @@ __all__ = [
     "build_factor_aware_bundle_builder",
     "build_factor_bundle",
     "build_prediction_aware_bundle_builder",
+    "factor_history_days",
+    "uses_observed_close_row",
 ]
+
+
+def uses_observed_close_row(expression: CompiledDerivedExpression) -> bool:
+    """A close-to-close return counts observations, excluding the decision row."""
+    return expression.analysis.dependencies == (
+        "market.close",
+    ) and expression.analysis.operator_names == ("ts_pct_change",)
+
+
+def factor_history_days(expressions: tuple[CompiledDerivedExpression, ...]) -> int:
+    """Return the number of distinct observations needed at the decision cutoff."""
+    return max(
+        (
+            expression.analysis.lookback + uses_observed_close_row(expression)
+            for expression in expressions
+        ),
+        default=0,
+    )
 
 
 class _CompiledExpressionSet(Protocol):
@@ -181,12 +201,10 @@ def build_factor_aware_bundle_builder[CompiledT: _CompiledExpressionSet](
     run_id: str,
 ) -> Callable[[StepContext], StrategyInputBundle]:
     """Build a reusable factor-aware input-bundle factory for one run."""
-    lookback_days = max(
-        1,
-        max(
-            (expr.analysis.lookback for expr in compiled.expressions),
-            default=REGIME_DEFAULT_LOOKBACK,
-        ),
+    lookback_days = (
+        max(1, factor_history_days(compiled.expressions))
+        if compiled.expressions
+        else REGIME_DEFAULT_LOOKBACK
     )
 
     def _build(ctx: StepContext) -> StrategyInputBundle:

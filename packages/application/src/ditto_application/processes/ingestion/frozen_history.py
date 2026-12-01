@@ -4337,10 +4337,13 @@ class FrozenHistoryProvider:
                 covered = set(
                     quotes.filter(visible)
                     .group_by("instrument_id")
-                    .agg(pl.len(), pl.col("trade_date").min().alias("first_quote"))
+                    .agg(
+                        pl.col("trade_date").n_unique().alias("sessions"),
+                        pl.col("trade_date").min().alias("first_quote"),
+                    )
                     .join(anchors, on="instrument_id")
                     .filter(
-                        pl.col("len") >= lookback,
+                        pl.col("sessions") >= lookback,
                         pl.col("first_factor") <= pl.col("first_quote"),
                     )
                     .select("instrument_id")
@@ -4396,7 +4399,9 @@ class FrozenHistoryProvider:
                 raise AppBuilderError(
                     "historical adjusted prices require a decision cutoff"
                 )
-            bars = bars.filter(pl.col("knowledge_date") <= cutoff)
+            bars = bars.filter(pl.col("knowledge_date") <= cutoff).unique(
+                ["instrument_id", "trade_date"], keep="last", maintain_order=True
+            )
             if lookback is not None:
                 bars = bars.group_by("instrument_id", maintain_order=True).tail(
                     lookback

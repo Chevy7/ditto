@@ -761,6 +761,8 @@ class EngineLoop:
                 self._on_step_complete(type(step).__name__, elapsed, True)
             if isinstance(step, StrategyStep) and ctx.target_portfolio is not None:
                 self._strategy_decision_dates.append(trade_date)
+            if isinstance(step, PortfolioConstructionStep):
+                self._record_target_turnover(trade_date, ctx)
             self._enqueue_signal(step, ctx, delay)
 
         # 累积跨日结果
@@ -770,6 +772,21 @@ class EngineLoop:
         return True
 
     # -- R3: _step helpers ----------------------------------------------------
+
+    def _record_target_turnover(self, trade_date: str, ctx: StepContext) -> None:
+        if self._audit_collector is None or ctx.target_portfolio is None:
+            return
+        previous = ctx.require_account_view().position_weights()
+        if previous is None:
+            return
+        target = ctx.target_portfolio.positions
+        self._audit_collector.record_target_turnover(
+            trade_date,
+            sum(
+                abs(target.get(iid, 0.0) - previous.get(iid, 0.0))
+                for iid in target.keys() | previous.keys()
+            ),
+        )
 
     def _build_step_context(self, time_slice: TimeSlice) -> StepContext:
         """
