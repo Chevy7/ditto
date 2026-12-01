@@ -623,6 +623,112 @@ def test_halt_without_a_past_valuation_cannot_take_a_future_quote():
         )
 
 
+@pytest.mark.parametrize("overlap_visible", [True, False])
+def test_huangtai_retained_halt_factors_require_a_same_source_predecessor(
+    overlap_visible,
+):
+    from ditto_application.processes.ingestion.ordinary_market import (
+        ordinary_market_transform,
+    )
+    from ditto_execution.reality.ordinary_equity import (
+        CashEquityListing,
+        ordinary_equity_rules,
+    )
+    from ditto_execution.rules import InMemoryRuleProvider
+
+    ticker, iid = "000995.SZ", InstrumentId(1_000_410)
+    days = [date(2019, 5, day) for day in (10, 13, 14)]
+    source = "snapshot:tushare:adj_factor:sha256:"
+    monthly = (
+        source + "6901ce534a895bcd8e57f01f6636c26ab2a19f1147df1fd252979f1cee5be88c"
+    )
+    daily = source + "c3f2cc3895e50c004a0b7223a9991583a4ff12d48b10619707186cb3d3fd3060"
+    bars = pl.DataFrame(
+        {
+            "instrument_id": [iid] * 3,
+            "source_ticker": [ticker] * 3,
+            "trade_date": days,
+            "valuation_date": [date(2019, 4, 25)] * 3,
+            "close": [7.47] * 3,
+            "volume": [0.0] * 3,
+            "amount": [0.0] * 3,
+            "is_st": [False] * 3,
+            "is_suspended": [True] * 3,
+            "is_valuation_only": [True] * 3,
+            "source": ["tushare"] * 3,
+            "source_snapshot_id": ["snapshot:tushare:stock_daily:fixture"] * 3,
+            "status_source_snapshot_id": ["snapshot:tushare:stock_status:fixture"] * 3,
+        }
+    )
+    payload = pl.DataFrame(
+        {
+            "source_ticker": [ticker] * 3,
+            "trade_date": days,
+            "knowledge_date": [days[0] if overlap_visible else days[1], *days[1:]],
+            "adj_factor": [1.686] * 3,
+        }
+    )
+    snapshot = ProviderSnapshot.create(
+        ProviderSnapshotDraft(
+            dataset_id="adj_factor",
+            source="tushare",
+            request_start="2019-05-06",
+            request_end="2019-05-31",
+            schema_version="adj_factor.v1",
+            checksum="1" * 32,
+            canonical_asset=DataAssetRef("adj_factor", "market"),
+            request_parameters_hash="2" * 32,
+            response_metadata=(),
+            row_count=payload.height,
+            payload_uri="adj_factor.parquet",
+            payload_retained=True,
+            created_at=_RECEIPT,
+        )
+    )
+    snapshot = replace(snapshot, snapshot_id=monthly)
+    reader = MagicMock(spec=SnapshotReadService)
+    reader.list_snapshots.return_value = (snapshot,)
+    reader.read.return_value = SnapshotContents(snapshot, None, _RECEIPT, payload)
+    provider = FrozenHistoryProvider(
+        reader, frozen_at=datetime(2026, 12, 1, 4, tzinfo=UTC)
+    )
+    provider._ticker_ids = {ticker: iid}
+    provider._completed_ids = frozenset((monthly,))
+    original = payload.head(1).with_columns(
+        pl.lit(iid).alias("instrument_id"),
+        pl.lit(daily).alias("source_snapshot_id"),
+        pl.lit(days[0]).alias("knowledge_date"),
+        pl.lit(1.6856).alias("adj_factor"),
+    )
+    query = BarQuery(instruments=(ticker,), start=str(days[0]), end=str(days[-1]))
+    marks, factors = provider._reviewed_huangtai_suspension_factors(
+        bars, original, query
+    )
+    execution = provider._with_adjustment_factors(marks, factors)
+    definition, trading, fees = ordinary_equity_rules(
+        CashEquityListing(iid, "000995", "stock", "SZSE", "2000-12-29", None),
+        commission_rate=0.0,
+        start=query.start,
+        end=query.end,
+        historical_reconstruction=True,
+    )
+    rules = InMemoryRuleProvider({iid: definition}, {iid: [trading]}, {iid: [fees]})
+    verified = ordinary_market_transform(
+        rules, start_date=query.start, retain_stock_conflicts=True
+    )(execution)
+    assert verified["adj_factor"].to_list() == [1.6856, 1.686, 1.686]
+    assert verified["adjustment_source_snapshot_id"].to_list() == [
+        daily,
+        monthly,
+        monthly,
+    ]
+    assert verified["execution_gap"].to_list() == [
+        None,
+        None if overlap_visible else "unverified_corporate_action",
+        None,
+    ]
+
+
 def test_long_halt_retains_frozen_quote_before_warmup_without_adding_signal_history():
     provider, _, _ = _provider(stock=True, halted=True, start="2014-10-14")
     execution = provider.get_bars(

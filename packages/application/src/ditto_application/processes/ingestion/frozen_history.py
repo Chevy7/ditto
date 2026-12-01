@@ -4530,14 +4530,15 @@ class FrozenHistoryProvider:
                         for event in self.cash_dividends
                     ),
                 )
-                factors = self._reviewed_huangtai_suspension_factors(
-                    bars, factors, query
-                )
             except ValueError as error:
                 raise AppBuilderError(str(error)) from error
         if self.restricted_suspension_valuation:
             bars, factors = research_suspension_factors(
                 bars, factors, self._frame_view("adj_factor")
+            )
+        if self._asset_class == "stock":
+            bars, factors = self._reviewed_huangtai_suspension_factors(
+                bars, factors, query
             )
         if "execution_gaps" in self._frames:
             keys = ["instrument_id", "trade_date"]
@@ -4564,12 +4565,14 @@ class FrozenHistoryProvider:
 
     def _reviewed_huangtai_suspension_factors(
         self, bars: pl.DataFrame, factors: pl.DataFrame, query: BarQuery
-    ) -> pl.DataFrame:
+    ) -> tuple[pl.DataFrame, pl.DataFrame]:
         """Recover two verified native factors omitted from later market pulls."""
         ticker = "000995.SZ"
         iid = InstrumentId(1000410)
         anchor_close = 7.47
         native_factor = 1.686
+        selected_prior_factor = 1.6856
+        prior_session = date(2019, 5, 10)
         sessions = (date(2019, 5, 13), date(2019, 5, 14))
         reviewed_at = datetime.fromisoformat("2026-12-01T03:05:00Z")
         if (
@@ -4579,11 +4582,10 @@ class FrozenHistoryProvider:
             or query.start > sessions[-1].isoformat()
             or query.end < sessions[0].isoformat()
         ):
-            return factors
+            return bars, factors
         keys = ["instrument_id", "trade_date"]
-        targets = bars.filter(
+        halted = bars.filter(
             pl.col("instrument_id") == iid,
-            pl.col("trade_date").is_in(sessions),
             pl.col("is_valuation_only") & pl.col("is_suspended"),
             (pl.col("volume") == 0) & (pl.col("amount") == 0),
             pl.col("valuation_date") == date(2019, 4, 25),
@@ -4592,9 +4594,12 @@ class FrozenHistoryProvider:
                 "snapshot:tushare:stock_daily:"
             ),
             pl.col("status_source_snapshot_id").is_not_null(),
-        ).join(factors.select(keys), on=keys, how="anti")
+        )
+        targets = halted.filter(pl.col("trade_date").is_in(sessions)).join(
+            factors.select(keys), on=keys, how="anti"
+        )
         if targets.is_empty():
-            return factors
+            return bars, factors
         source_id = (
             "snapshot:tushare:adj_factor:sha256:"
             "6901ce534a895bcd8e57f01f6636c26ab2a19f1147df1fd252979f1cee5be88c"
@@ -4611,24 +4616,59 @@ class FrozenHistoryProvider:
             None,
         )
         if snapshot is None:
-            return factors
-        recovered = self._read_selected_snapshot(
+            return bars, factors
+        prior_source_id = (
+            "snapshot:tushare:adj_factor:sha256:"
+            "c3f2cc3895e50c004a0b7223a9991583a4ff12d48b10619707186cb3d3fd3060"
+        )
+        overlap = halted.filter(pl.col("trade_date") == prior_session).join(
+            factors.filter(
+                pl.col("adj_factor") == selected_prior_factor,
+                pl.col("source_snapshot_id") == prior_source_id,
+            ).select(keys),
+            on=keys,
+            how="semi",
+        )
+        selected = pl.concat([targets, overlap]).select("source_ticker", "trade_date")
+        retained = self._read_selected_snapshot(
             snapshot,
-            targets.select("source_ticker", "trade_date").with_columns(
-                pl.lit(source_id).alias("source_snapshot_id")
-            ),
+            selected.with_columns(pl.lit(source_id).alias("source_snapshot_id")),
             {ticker: iid},
             "trade_date",
         ).filter(
             pl.col("knowledge_date") == pl.col("trade_date"),
             pl.col("adj_factor") == native_factor,
         )
+        recovered = retained.filter(pl.col("trade_date").is_in(sessions))
         if recovered.height != targets.height:
-            return factors
-        self._source_evidence(snapshot)["suspension_valuation_recovered_dates"] = [
+            return bars, factors
+        evidence = self._source_evidence(snapshot)
+        evidence["suspension_valuation_recovered_dates"] = [
             str(day) for day in sorted(recovered["trade_date"])
         ]
-        return pl.concat(
+        if (
+            sessions[0] in recovered["trade_date"]
+            and prior_session in retained["trade_date"]
+        ):
+            # Compare May 13 against its actual predecessor in the same payload.
+            # The newer May 10 observation remains the bar's native factor.
+            prior_field = "valuation_prior_native_factor"
+            bars = bars.with_columns(
+                pl.when(
+                    (pl.col("instrument_id") == iid)
+                    & (pl.col("trade_date") == prior_session)
+                )
+                .then(pl.lit(native_factor))
+                .otherwise(pl.col(prior_field) if prior_field in bars.columns else None)
+                .alias(prior_field)
+            )
+            evidence["suspension_valuation_factor_overlap"] = {
+                "trade_date": str(prior_session),
+                "selected_source_snapshot_id": prior_source_id,
+                "selected_factor": selected_prior_factor,
+                "same_payload_factor": native_factor,
+            }
+        return bars, pl.concat(
             [factors, recovered.select(factors.columns)], how="vertical_relaxed"
         )
 

@@ -794,7 +794,10 @@ class EngineLoop:
                 self._on_step_complete(type(step).__name__, elapsed, True)
             if isinstance(step, StrategyStep) and ctx.target_portfolio is not None:
                 self._strategy_decision_dates.append(trade_date)
-            if isinstance(step, PortfolioConstructionStep):
+            if (
+                isinstance(step, PortfolioConstructionStep)
+                and self._config.research_snapshot_id is None
+            ):
                 self._record_target_turnover(trade_date, ctx)
             self._enqueue_signal(step, ctx, delay)
 
