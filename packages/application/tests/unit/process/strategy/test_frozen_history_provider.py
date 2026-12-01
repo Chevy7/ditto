@@ -2897,11 +2897,14 @@ def test_differential_reference_requires_an_exact_event_and_visible_receipt():
     assert not conflict_sources
 
 
-def test_restructuring_opening_reference_requires_received_notice_and_native_anchor():
+@pytest.mark.parametrize("ticker", ["300159.SZ", "300209.SZ"])
+def test_restructuring_opening_reference_requires_received_notice_and_native_anchor(
+    ticker,
+):
     from ditto_data.services.cash_dividends import reviewed_nonholder_distributions
 
     ruling = next(
-        r for r in reviewed_nonholder_distributions() if r.source_ticker == "300159.SZ"
+        r for r in reviewed_nonholder_distributions() if r.source_ticker == ticker
     )
     terms = ruling.nonholder_distribution
     assert terms is not None
@@ -2918,6 +2921,7 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
             "trade_date": [terms.record_date, ruling.ex_date],
             "valuation_date": [proof.anchor_date, ruling.ex_date],
             "close": [proof.anchor_close, 3.38],
+            "pre_close": [proof.anchor_close, proof.reference_close],
             "adj_factor": [18.378, 21.6324],
             "source_snapshot_id": ["snapshot:tushare:stock_daily:sha256:quote"] * 2,
             "adjustment_source_snapshot_id": ["snapshot:tushare:adj_factor:sha256:adj"]
@@ -2925,12 +2929,12 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
         }
     )
 
-    def prepare(cutoff, rows, *, anchor_amount=4.0, reference=2.88, anchor_known=None):
+    def prepare(cutoff, rows, *, anchor_amount=4.0, reference=None, anchor_known=None):
         provider = FrozenHistoryProvider(reader, frozen_at=cutoff, source="tushare")
         changed = terms.model_copy(
             update={
                 "opening_reference": proof.model_copy(
-                    update={"reference_close": reference}
+                    update={"reference_close": reference or proof.reference_close}
                 )
             }
         )
@@ -2968,7 +2972,7 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
     assert changed != new
     assert unseen == {}
     assert old_sources == []
-    assert verified == {(iid, str(ruling.ex_date)): 2.88}
+    assert verified == {(iid, str(ruling.ex_date)): proof.reference_close}
     assert [source["snapshot_id"] for source in new_sources] == [
         proof.source_snapshot_id
     ]
@@ -2985,6 +2989,13 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
         proof.observed_at, bars, anchor_known=ruling.ex_date + timedelta(days=1)
     )
     assert late_anchor == {}
+    if proof.notice_date == ruling.ex_date:
+        wrong_reference = bars.with_columns(
+            (pl.col("pre_close") + 0.01).alias("pre_close")
+        )
+        _, disputed, disputed_sources = prepare(proof.observed_at, wrong_reference)
+        assert disputed == {}
+        assert disputed_sources == []
 
 
 def test_financial_snapshot_bounds_eps_basis_only_after_an_observed_share_event():

@@ -3914,9 +3914,16 @@ class FrozenHistoryProvider:
             if pair["trade_date"].to_list() != [previous, ruling.ex_date]:
                 continue
             prior = pair.row(0, named=True)
+            current = pair.row(1, named=True)
             if (
                 prior.get("valuation_date") != proof.anchor_date
                 or prior.get("close") != proof.anchor_close
+                or (
+                    # A same-session notice corroborates the native opening reference.
+                    proof.notice_date == ruling.ex_date
+                    and (current.get("pre_close"), current.get("valuation_date"))
+                    != (proof.reference_close, ruling.ex_date)
+                )
                 or not self._has_native_opening_inputs(pair, iid, proof.anchor_date)
             ):
                 continue

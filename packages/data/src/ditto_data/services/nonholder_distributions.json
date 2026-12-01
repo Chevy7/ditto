@@ -600,6 +600,29 @@
     }
   },
   {
+    "source_ticker": "300209.SZ",
+    "ex_date": "2024-12-20",
+    "basis": "有棵树重整实施公告 2024-106 与复牌公告 2024-111",
+    "nonholder_distribution": {
+      "notice_date": "2024-12-13",
+      "observed_at": "2026-12-01T14:10:33+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2024-12-13/1222018079.PDF",
+      "notice_sha256": "0fd7c10a43eaa76ec42397f35e4b9c3528a219153fb26686e355ac9ba6dbdf51",
+      "record_date": "2024-12-19",
+      "provider_listing_date": "2024-12-20",
+      "provider_share_ratio": 1.2,
+      "opening_reference": {
+        "notice_date": "2024-12-20",
+        "observed_at": "2026-12-01T14:10:56+00:00",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2024-12-20/1222076532.PDF",
+        "notice_sha256": "4c29458ef3f76c4ac72fde518152395b61bb095e2ae75d5222052a65d49474aa",
+        "anchor_date": "2024-12-18",
+        "anchor_close": 6.29,
+        "reference_close": 4.79
+      }
+    }
+  },
+  {
     "source_ticker": "300256.SZ",
     "ex_date": "2022-08-31",
     "basis": "关于重整计划资本公积金转增股本实施的公告",
