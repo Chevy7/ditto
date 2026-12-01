@@ -144,6 +144,14 @@ def serialize_report(
     )
     if report.target_turnover:
         json_data["target_turnover_by_decision_date"] = dict(report.target_turnover)
+    if report.delisting_valuation is not None:
+        json_data["delisting_valuation"] = dataclasses.asdict(
+            report.delisting_valuation
+        )
+    if report.paid_rights:
+        json_data["paid_rights"] = [
+            dataclasses.asdict(decision) for decision in report.paid_rights
+        ]
     json_bytes = orjson.dumps(json_data, option=orjson.OPT_INDENT_2)
     parquet_tables = _serialize_report_tables(report)
     if selection_evidence is not None:

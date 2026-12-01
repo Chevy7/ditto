@@ -22,6 +22,7 @@ from ditto_portfolio.accounting.dividends import (
     DividendLot,
 )
 from ditto_portfolio.accounting.fills import FillEvent
+from ditto_portfolio.accounting.paid_rights import PaidShareAllocation
 from ditto_portfolio.accounting.position import Position
 from ditto_portfolio.events import PositionChanged
 
@@ -244,6 +245,63 @@ class Account:
             if visible_events or visible_conversions
             else DividendBook(),
         )
+
+    def reserve_paid_subscription(self, allocation: PaidShareAllocation) -> None:
+        """Exchange spendable cash for a paid, pending allocation at cost."""
+        cost = allocation.cost
+        if (
+            not isfinite(cost)
+            or cost <= 0
+            or cost > min(self._cash.available, self._cash.settled)
+        ):
+            raise ValueError(
+                f"insufficient cash for paid rights: {allocation.issue_id}"
+            )
+        self._cash = CashBook(
+            available=self._cash.available - cost,
+            settled=self._cash.settled - cost,
+            frozen=self._cash.frozen + cost,
+        )
+
+    def credit_paid_subscription(self, allocation: PaidShareAllocation) -> None:
+        """Credit a confirmed allotment with the paid cost, before it can be sold."""
+        cost = allocation.cost
+        if not isfinite(cost) or not 0 < cost <= self._cash.frozen + 1e-9:
+            raise ValueError(
+                f"missing reserved cash for paid rights: {allocation.issue_id}"
+            )
+        iid = allocation.instrument_id
+        previous = self._positions.get(iid)
+        if previous is None:
+            position = Position(
+                iid, allocation.quantity, 0, float(allocation.price), cost, 0, 0, 0
+            )
+        else:
+            quantity = previous.quantity + allocation.quantity
+            position = replace(
+                previous,
+                quantity=quantity,
+                average_cost=(previous.average_cost * previous.quantity + cost)
+                / quantity,
+                market_value=previous.market_value + cost,
+            )
+        book = self._dividends
+        if any(event.instrument_id == iid for event in book.events):
+            book = replace(
+                book,
+                lots=(
+                    *book.lots,
+                    DividendLot(
+                        iid,
+                        allocation.acquired_on,
+                        allocation.quantity,
+                        allocation.sellable_on,
+                    ),
+                ),
+            )
+        self._cash = replace(self._cash, frozen=max(0.0, self._cash.frozen - cost))
+        self._positions[iid] = position
+        self._dividends = book
 
     def settle_dividends(self, day: str) -> None:
         """Apply due cash and tax without making pending receivables spendable."""

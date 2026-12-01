@@ -15,6 +15,7 @@ from ditto_execution.trade_builder import TradeBuilder
 from ditto_kernel import traced
 
 from ditto_backtest.audit.collector import ExecutionAuditCollector
+from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.steps.types import StepContext, StepResult
 
 __all__ = ["AuditStep"]
@@ -54,6 +55,11 @@ class AuditStep:
         self._trade_builder.apply_conversions(
             account_view.dividends.conversions, day=ctx.time_context.trade_date
         )
+        if isinstance(self._brokerage, BacktestBrokerage):
+            for allocation in self._brokerage.paid_allocations_on(
+                ctx.time_context.trade_date
+            ):
+                self._trade_builder.record_paid_allocation(allocation)
 
         # 记录每个 fill + 传给 trade_builder
         for fill in ctx.step_fills:

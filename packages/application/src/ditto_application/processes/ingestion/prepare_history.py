@@ -586,6 +586,12 @@ class PrepareCanonicalHistory:
                 ticker_ids, execution, trading_days
             ).items()
         )
+        distributions.update(
+            (key, ExecutionDistribution(0.0, exchange_reference=reference))
+            for key, reference in provider.paid_rights_opening_references(
+                ticker_ids, execution, trading_days
+            ).items()
+        )
         validated = ordinary_market_transform(
             rules,
             start_date=request.trading_from,

@@ -158,7 +158,7 @@ def _fifo_entry_from_payload(
         entry_fee=payload_float(data, "entry_fee"),
         original_quantity=payload_int(data, "original_quantity"),
         remaining_quantity=payload_int(data, "remaining_quantity"),
-        entry_order_id=payload_str(data, "entry_order_id"),
+        entry_order_id=payload_optional_str(data, "entry_order_id"),
         available_from=_payload_optional_date(data, "available_from"),
     )
 

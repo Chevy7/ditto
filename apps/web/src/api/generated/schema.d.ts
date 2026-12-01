@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: cddef1ee51b8161fcb3f5aa19d4ebd58673d3fa5763b5d77ae85a8ce0c3f7dd7
+ * Schema SHA-256: 6e6e2f82200b542cf1a10331eb990a97284494cf9b7419cd819e89f831d9d443
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -8336,6 +8336,7 @@ export interface components {
              * @description 冻结日历计划的决策日
              */
             decision_dates?: string[] | null;
+            delisting_valuation?: components["schemas"]["DelistingValuationResponse"] | null;
             dividend_statement?: components["schemas"]["DividendStatementResponse"] | null;
             /** @description 已保存的实际逐笔费用账单。旧报告缺失时不补算 */
             fee_statement?: components["schemas"]["FeeStatementResponse"] | null;
@@ -8356,6 +8357,8 @@ export interface components {
              * @description NAV series (float list)
              */
             nav_series?: number[] | null;
+            /** Paid Rights */
+            paid_rights?: components["schemas"]["PaidRightsDecisionResponse"][] | null;
             /**
              * Period
              * @description 回测期间 {start, end}
@@ -11452,6 +11455,22 @@ export interface components {
              * @default 0
              */
             record_count: number;
+        };
+        /** DelistingValuationResponse */
+        DelistingValuationResponse: {
+            /** As Of */
+            as_of: string;
+            /** Holdings */
+            holdings: components["schemas"]["RetainedDelistedPositionResponse"][];
+            /** Nav At Zero Residual */
+            nav_at_zero_residual: number;
+            /**
+             * Policy
+             * @constant
+             */
+            policy: "last_verified_mark";
+            /** Retained Value */
+            retained_value: number;
         };
         /**
          * DeviationResponse
@@ -15817,6 +15836,40 @@ export interface components {
              */
             total: number;
         };
+        /** PaidRightsDecisionResponse */
+        PaidRightsDecisionResponse: {
+            /** Allocation Date */
+            allocation_date: string | null;
+            /** Allotted Quantity */
+            allotted_quantity: number;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Issue Id */
+            issue_id: string;
+            /** Paid Cash */
+            paid_cash: number;
+            /** Payment Date */
+            payment_date: string;
+            /** Policy */
+            policy: ("subscribe" | "decline") | null;
+            /** Record Date */
+            record_date: string;
+            /** Registered Quantity */
+            registered_quantity: number;
+            /** Sellable On */
+            sellable_on: string | null;
+            /** Source Snapshot Ids */
+            source_snapshot_ids: string[];
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "registered" | "declined" | "no_whole_shares" | "paid" | "allocated";
+            /** Subscription Price */
+            subscription_price: number;
+            /** Whole Share Quota */
+            whole_share_quota: number;
+        };
         /**
          * PaperAccountCatalogEntryResponse
          * @description One selectable PAPER account identity.
@@ -17454,6 +17507,27 @@ export interface components {
              * @default pending
              */
             status: string;
+        };
+        /** RetainedDelistedPositionResponse */
+        RetainedDelistedPositionResponse: {
+            /** Delisted On */
+            delisted_on: string;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Last Quote Date */
+            last_quote_date: string;
+            /** Mark */
+            mark: number;
+            /** Market Value */
+            market_value: number;
+            /** Quantity */
+            quantity: number;
+            /** Source Snapshot Id */
+            source_snapshot_id: string;
+            /** Ticker */
+            ticker: string;
+            /** Valuation Date */
+            valuation_date: string;
         };
         /**
          * RetentionClass

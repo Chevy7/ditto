@@ -14,6 +14,7 @@ import { useBacktestReport, useBacktestRun } from "../hooks";
 import { comparisonLifetime, useBacktestComparison } from "../hooks/use-backtest-comparison";
 import { backtestReportNotice, legacyBacktestUsage } from "../types";
 import { BacktestAuditView } from "./backtest-audit-view";
+import { BacktestCorporateActions } from "./backtest-corporate-actions";
 import { BacktestDividends } from "./backtest-dividends";
 import { BacktestFeeStatementView } from "./backtest-fee-statement";
 import { BacktestKpiStrip } from "./backtest-kpi-strip";
@@ -248,6 +249,7 @@ export function BacktestPage() {
 										) : (
 											<BacktestReturnsView jobId={runId} />
 										)}
+										{reportQuery.data ? <BacktestCorporateActions report={reportQuery.data} /> : null}
 										{reportQuery.data ? (
 											<BacktestYearlyTable
 												jobId={runId}

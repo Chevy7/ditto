@@ -172,12 +172,47 @@ export interface BacktestYearlyRow {
 	readonly totalFees: number;
 }
 
+export interface BacktestDelistingValuation {
+	readonly asOf: string;
+	readonly retainedValue: number;
+	readonly navAtZeroResidual: number;
+	readonly holdings: readonly {
+		readonly instrumentId: number;
+		readonly ticker: string;
+		readonly delistedOn: string;
+		readonly lastQuoteDate: string;
+		readonly valuationDate: string;
+		readonly quantity: number;
+		readonly mark: number;
+		readonly marketValue: number;
+		readonly sourceSnapshotId: string;
+	}[];
+}
+
+export interface BacktestPaidRightsDecision {
+	readonly issueId: string;
+	readonly recordDate: string;
+	readonly paymentDate: string;
+	readonly policy: "subscribe" | "decline" | null;
+	readonly stage: "registered" | "declined" | "no_whole_shares" | "paid" | "allocated";
+	readonly registeredQuantity: number;
+	readonly wholeShareQuota: number;
+	readonly subscriptionPrice: number;
+	readonly paidCash: number;
+	readonly allottedQuantity: number;
+	readonly allocationDate: string | null;
+	readonly sellableOn: string | null;
+	readonly sourceSnapshotIds: readonly string[];
+}
+
 export interface BacktestReport {
 	readonly runId: string;
 	readonly periodStart: string;
 	readonly periodEnd: string;
 	readonly initialCash: number;
 	readonly finalNav: number;
+	readonly delistingValuation?: BacktestDelistingValuation | null;
+	readonly paidRights?: readonly BacktestPaidRightsDecision[];
 	readonly dividendStatement?: BacktestDividendStatement | null;
 	readonly feeStatement?: BacktestFeeStatement | null;
 	readonly rebalanceFreq: string;

@@ -18,7 +18,9 @@ from ditto_backtest.data_feed import (
     ProviderBackedDataFeed,
     SnapshotProviders,
 )
+from ditto_backtest.delisting_valuation import DelistingValuation
 from ditto_backtest.engine_steps import is_rebalance_day
+from ditto_backtest.paid_rights import PaidRightsPolicy, PaidRightsTerms
 from ditto_backtest.participation import apply_market_participation, daily_participation
 from ditto_backtest.result import (
     BacktestAccountStateSnapshot,
@@ -57,6 +59,7 @@ from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.trading import FeeModel, InstrumentRuleProvider, InstrumentRules
 from ditto_portfolio.accounting import Account, CashBook, Position
+from ditto_portfolio.accounting.account import AccountView
 from ditto_portfolio.accounting.conversions import ShareConversion
 from ditto_portfolio.accounting.dividends import Distribution
 from ditto_risk.pre_trade import (
@@ -563,6 +566,7 @@ class PublishedBacktestRuntime:
     slippage_model: SlippageModel | None = None
     frozen_inputs_release: Callable[[], None] | None = None
     validate_inputs: Callable[[], None] | None = None
+    delisting_valuation: Callable[[AccountView, str], DelistingValuation] | None = None
 
 
 def _resolve_backtest_catalog_request(
@@ -1335,6 +1339,17 @@ class BacktestRuntimeBuilder:
                 raise AppBuilderError(f"missing asset rule: {iid} {trade_date}")
             return rules[iid]
 
+        policy = runtime.spec.params.get("rights_issue_policy")
+        if policy is not None and not isinstance(policy, str):
+            raise AppBuilderError("rights_issue_policy requires subscribe or decline")
+        try:
+            paid_rights_policy = (
+                PaidRightsPolicy(policy) if policy is not None else None
+            )
+        except ValueError as exc:
+            raise AppBuilderError(
+                "rights_issue_policy requires subscribe or decline"
+            ) from exc
         brokerage = BacktestBrokerage(
             account=_build_account(
                 initial_cash=config.initial_cash,
@@ -1353,6 +1368,29 @@ class BacktestRuntimeBuilder:
                 ),
             ),
             rules_getter=rules_getter,
+            paid_rights=tuple(
+                PaidRightsTerms(
+                    issue.identity,
+                    InstrumentId(issue.instrument_id),
+                    issue.record_date,
+                    issue.payment_date,
+                    issue.ex_date,
+                    issue.sellable_on,
+                    issue.subscription_price,
+                    issue.share_ratio,
+                    tuple(notice.source_snapshot_id for notice in issue.notices),
+                )
+                for issue in historical_provider.paid_rights
+                if config.start_date <= str(issue.record_date) <= config.end_date
+                or (
+                    settlement_state is not None
+                    and any(
+                        state.issue_id == issue.identity
+                        for state in settlement_state.paid_rights
+                    )
+                )
+            ),
+            paid_rights_policy=paid_rights_policy,
         )
         if settlement_state is not None:
             brokerage.restore_settlement_state(settlement_state)
@@ -1380,6 +1418,7 @@ class BacktestRuntimeBuilder:
             rule_provider=rule_provider,
             slippage_model=resolved_slippage,
             validate_inputs=historical_provider.assert_usable,
+            delisting_valuation=historical_provider.delisting_valuation,
             frozen_inputs_release=historical_provider.release,
         )
 
@@ -1900,6 +1939,7 @@ class StrategyServiceFactory:
             slippage_model=runtime.slippage_model or resolved_options.slippage_model,
             frozen_inputs_release=runtime.frozen_inputs_release,
             validate_inputs=runtime.validate_inputs,
+            delisting_valuation=runtime.delisting_valuation,
         )
         if resolved_options.fee_model is None:
             resolved_options = replace(

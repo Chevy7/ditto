@@ -43,6 +43,7 @@ from ditto_strategy.alpha.pipeline import StrategyInputBundle
 from loguru import logger
 
 from ditto_backtest._checkpoint_codec import payload_mapping
+from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.config import EngineConfig, EngineMode
 from ditto_backtest.data_feed import (
     ExecutionCalendarFeed,
@@ -523,6 +524,19 @@ class EngineLoop:
                 missing.add(iid)
         return missing
 
+    def _missing_valuation(self, time_slice: TimeSlice) -> set[InstrumentId]:
+        day = time_slice.time_context.trade_date
+        missing = self._disputed_registered_holdings(day)
+        if time_slice.unavailable_marks:
+            missing.update(
+                _unvalued_exposures(self._brokerage.get_account(), time_slice)
+            )
+        if isinstance(self._brokerage, BacktestBrokerage):
+            missing.update(
+                self._brokerage.paid_valuations_due(day) - time_slice.bars.keys()
+            )
+        return missing
+
     def _run_main_loop(
         self,
         run_id: str,
@@ -545,11 +559,7 @@ class EngineLoop:
             if self._should_stop is not None and self._should_stop():
                 cancelled = True
                 break
-            missing = self._disputed_registered_holdings(trade_date)
-            if time_slice.unavailable_marks:
-                missing.update(
-                    _unvalued_exposures(self._brokerage.get_account(), time_slice)
-                )
+            missing = self._missing_valuation(time_slice)
             if missing:
                 self._failure_artifacts.append(
                     BacktestFailureArtifact(

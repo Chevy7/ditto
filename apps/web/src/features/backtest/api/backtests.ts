@@ -313,6 +313,39 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 					})),
 				}
 			: null,
+		delistingValuation: dto.delisting_valuation
+			? {
+					asOf: dto.delisting_valuation.as_of,
+					retainedValue: dto.delisting_valuation.retained_value,
+					navAtZeroResidual: dto.delisting_valuation.nav_at_zero_residual,
+					holdings: dto.delisting_valuation.holdings.map((holding) => ({
+						instrumentId: holding.instrument_id,
+						ticker: holding.ticker,
+						delistedOn: holding.delisted_on,
+						lastQuoteDate: holding.last_quote_date,
+						valuationDate: holding.valuation_date,
+						quantity: holding.quantity,
+						mark: holding.mark,
+						marketValue: holding.market_value,
+						sourceSnapshotId: holding.source_snapshot_id,
+					})),
+				}
+			: null,
+		paidRights: (dto.paid_rights ?? []).map((issue) => ({
+			issueId: issue.issue_id,
+			recordDate: issue.record_date,
+			paymentDate: issue.payment_date,
+			policy: issue.policy,
+			stage: issue.stage,
+			registeredQuantity: issue.registered_quantity,
+			wholeShareQuota: issue.whole_share_quota,
+			subscriptionPrice: issue.subscription_price,
+			paidCash: issue.paid_cash,
+			allottedQuantity: issue.allotted_quantity,
+			allocationDate: issue.allocation_date,
+			sellableOn: issue.sellable_on,
+			sourceSnapshotIds: issue.source_snapshot_ids,
+		})),
 		feeStatement: dto.fee_statement
 			? {
 					currency: dto.fee_statement.currency,

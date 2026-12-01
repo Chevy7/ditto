@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import resource
 import shutil
 import sys
@@ -18,6 +19,10 @@ from typing import Literal, Self, cast
 import orjson
 import polars as pl
 from ditto_backtest.data_feed import QUOTE_PRICE_COLUMNS, validate_quote_prices
+from ditto_backtest.delisting_valuation import (
+    DelistingValuation,
+    RetainedDelistedPosition,
+)
 from ditto_backtest.participation import apply_market_participation, daily_participation
 from ditto_backtest.provenance import aggregate_source_snapshot_id
 from ditto_data.catalog.issuer_notice import (
@@ -71,6 +76,7 @@ from ditto_data.services.market_status import (
     stock_quote_history,
 )
 from ditto_data.services.market_types import AdjType
+from ditto_data.services.paid_rights import PaidRightsIssue, retained_paid_rights
 from ditto_data.services.suspension_valuation import research_suspension_factors
 from ditto_data.services.warmup_suspensions import disclosed_warmup_suspensions
 from ditto_data.sources.etf_share_conversions import (
@@ -84,6 +90,7 @@ from ditto_data.sources.reference_config import (
 from ditto_execution.reality.ordinary_equity import cash_stock_board
 from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
+from ditto_portfolio.accounting.account import AccountView
 from ditto_portfolio.accounting.conversions import (
     ShareConversion,
     validate_share_conversions,
@@ -475,6 +482,10 @@ class FrozenHistoryProvider:
     path cannot certify that the local system held the data in the past.
     """
 
+    cash_dividends: tuple[Distribution, ...]
+    share_conversions: tuple[ShareConversion, ...]
+    paid_rights: tuple[PaidRightsIssue, ...]
+
     def __init__(
         self,
         reader: SnapshotReadService | None,
@@ -560,8 +571,7 @@ class FrozenHistoryProvider:
         self.late_cash_claims: list[LateCashClaim] = []
         self._cash_conflict_days: pl.DataFrame | None = None
         self._announced_ex_dates: pl.DataFrame | None = None
-        self.cash_dividends: tuple[Distribution, ...] = ()
-        self.share_conversions: tuple[ShareConversion, ...] = ()
+        self.cash_dividends, self.share_conversions, self.paid_rights = (), (), ()
 
     @property
     def _reader(self) -> SnapshotReadService:
@@ -630,6 +640,9 @@ class FrozenHistoryProvider:
             for item in self._income_disclosures
             if not scope_tickers or item.source_ticker in scope_tickers
         )
+        for issue in retained_paid_rights():
+            if not scope_tickers or issue.source_ticker in scope_tickers:
+                visible_references.extend(issue.preparation_references(self.frozen_at))
         self._preparation_identity = hashlib.sha256(
             orjson.dumps(
                 [
@@ -729,6 +742,23 @@ class FrozenHistoryProvider:
         )
         provider.sources = cast(list[dict[str, object]], scope.sources)
         provider.status_coverage = dict(scope.status_coverage)
+        observations = set(bound.manifest.inputs.source_observations)
+        for issue in scope.paid_rights:
+            if (
+                scope.asset_class != "stock"
+                or scope.ticker_ids.get(issue.source_ticker) != issue.instrument_id
+                or not issue.verify_at(provider.frozen_at)
+                or any(
+                    notice.source_snapshot_id not in observations
+                    for notice in issue.notices
+                )
+            ):
+                raise AppBuilderError(f"unbound paid rights original: {issue.identity}")
+        if len({issue.identity for issue in scope.paid_rights}) != len(
+            scope.paid_rights
+        ):
+            raise AppBuilderError("duplicate paid rights issues in publication")
+        provider.paid_rights = scope.paid_rights
         return provider
 
     @property
@@ -770,6 +800,83 @@ class FrozenHistoryProvider:
                 f"本次规范数据覆盖至 {through}。请求结束日为 {end}。"
                 + "请调整日期范围或使用覆盖请求日期的新发布。"
             )
+
+    def delisting_valuation(
+        self, account: AccountView, as_of: str
+    ) -> DelistingValuation:
+        """Reconcile retained delisted balances to the last bound execution marks."""
+        if self._publication is None:
+            raise AppBuilderError("delisting disclosure requires a bound publication")
+        service, bound = self._publication
+        scope = self.published_scope
+        positions: dict[InstrumentId, RetainedDelistedPosition] = {}
+        for row in scope.roster:
+            iid = InstrumentId(int(str(row["instrument_id"])))
+            position = account.positions.get(iid)
+            if (
+                iid in positions
+                or position is None
+                or position.quantity <= 0
+                or not row.get("delist_date")
+            ):
+                continue
+            exit_day = date.fromisoformat(str(row["delist_date"]))
+            if str(exit_day) > as_of:
+                continue
+            prior = (
+                service.read(
+                    bound,
+                    f"{scope.asset_class}_execution",
+                    CanonicalRead(
+                        end=exit_day - timedelta(days=1),
+                        instrument_ids=(int(iid),),
+                    ),
+                )
+                .sort("trade_date")
+                .tail(1)
+            )
+            if prior.is_empty():
+                raise AppBuilderError(
+                    f"missing retained delisting mark: {iid} {exit_day}"
+                )
+            mark = prior.row(0, named=True)
+            mark_day, close, source = (
+                mark["trade_date"],
+                mark["close"],
+                mark["source_snapshot_id"],
+            )
+            quote_day = mark.get("valuation_date")
+            if (
+                not source
+                or close is None
+                or (
+                    quote_day is None
+                    and (mark.get("is_valuation_only") or mark.get("is_suspended"))
+                )
+                or not math.isclose(
+                    position.market_value,
+                    close * position.quantity,
+                    rel_tol=0,
+                    abs_tol=1e-7,
+                )
+            ):
+                raise AppBuilderError(
+                    f"retained delisting mark differs from account: {iid} {exit_day}"
+                )
+            positions[iid] = RetainedDelistedPosition(
+                iid,
+                str(row["source_ticker"]),
+                str(exit_day),
+                str(quote_day or mark_day),
+                str(mark_day),
+                position.quantity,
+                close,
+                position.market_value,
+                source,
+            )
+        holdings = tuple(positions[iid] for iid in sorted(positions))
+        retained = math.fsum(position.market_value for position in holdings)
+        return DelistingValuation(as_of, holdings, retained, account.nav - retained)
 
     def resolve_benchmark(
         self, ticker: str | None, explicit_id: InstrumentId | None
@@ -829,6 +936,7 @@ class FrozenHistoryProvider:
             status_coverage=self.status_coverage,
             cash_dividends=self.cash_dividends,
             share_conversions=self.share_conversions,
+            paid_rights=self.paid_rights,
         )
         if inputs.source_cutoff != self.frozen_at:
             raise AppBuilderError(
@@ -3791,6 +3899,102 @@ class FrozenHistoryProvider:
                 }
             )
         return references
+
+    def paid_rights_opening_references(
+        self,
+        ticker_ids: dict[str, InstrumentId],
+        execution: pl.DataFrame,
+        trading_days: Sequence[str],
+    ) -> dict[tuple[InstrumentId, str], float]:
+        """Bind offer terms and verify the opening reference against native quotes."""
+        references: dict[tuple[InstrumentId, str], float] = {}
+        for issue in retained_paid_rights():
+            iid = ticker_ids.get(issue.source_ticker)
+            day = str(issue.ex_date)
+            record_day = str(issue.record_date)
+            if (
+                iid is None
+                or iid != issue.instrument_id
+                or (record_day not in trading_days and day not in trading_days)
+            ):
+                continue
+            if not issue.verify_at(self.frozen_at):
+                if issue.offer.observed_at <= self.frozen_at:
+                    raise AppBuilderError(
+                        f"incomplete paid rights originals: {issue.identity}"
+                    )
+                continue
+            self._record_paid_rights(issue)
+            if day not in trading_days:
+                continue
+            index = trading_days.index(day)
+            if (
+                index > 0
+                and (
+                    reference := self._matching_paid_rights_reference(
+                        issue,
+                        iid,
+                        execution,
+                        date.fromisoformat(trading_days[index - 1]),
+                    )
+                )
+                is not None
+            ):
+                references[iid, day] = reference
+        return references
+
+    def _matching_paid_rights_reference(
+        self,
+        issue: PaidRightsIssue,
+        iid: InstrumentId,
+        execution: pl.DataFrame,
+        previous: date,
+    ) -> float | None:
+        if not {"source_snapshot_id", "adjustment_source_snapshot_id"}.issubset(
+            execution.columns
+        ) or any(
+            event.instrument_id == iid and event.ex_date == issue.ex_date
+            for event in self.cash_dividends
+        ):
+            return None
+        pair = execution.filter(
+            pl.col("instrument_id") == iid,
+            pl.col("trade_date").is_in([previous, issue.ex_date]),
+        ).sort("trade_date")
+        if pair["trade_date"].to_list() != [previous, issue.ex_date]:
+            return None
+        prior = pair.row(0, named=True)
+        anchor = prior.get("valuation_date") or previous
+        close = prior.get("close")
+        if (
+            not isinstance(close, float | int)
+            or not 0 < close < float("inf")
+            or not self._has_native_opening_inputs(pair, iid, anchor)
+        ):
+            return None
+        reference = float(issue.reference_price(close))
+        return reference if pair["pre_close"][1] == reference else None
+
+    def _record_paid_rights(self, issue: PaidRightsIssue) -> None:
+        self.paid_rights += (issue,)
+        for stage, notice in zip(
+            ("offer", "outcome", "listing"), issue.notices, strict=True
+        ):
+            self.sources.append(
+                {
+                    "snapshot_id": notice.source_snapshot_id,
+                    "source": "cninfo:issuer-disclosure",
+                    "dataset": "paid_rights",
+                    "source_ticker": issue.source_ticker,
+                    "treatment": stage,
+                    "checksum": notice.notice_sha256,
+                    "notice_url": str(notice.notice_url),
+                    "knowledge_date": str(notice.notice_date),
+                    "observed_at": notice.observed_at.isoformat(),
+                    "received_at": notice.observed_at.isoformat(),
+                    "verified": True,
+                }
+            )
 
     def _has_native_opening_inputs(
         self, pair: pl.DataFrame, iid: InstrumentId, anchor_date: date

@@ -18,6 +18,8 @@ from ditto_backtest.audit import (
     PreTradeDecisionRecord,
     RiskScanRecord,
 )
+from ditto_backtest.delisting_valuation import DelistingValuation
+from ditto_backtest.paid_rights import PaidRightsDecision
 
 __all__ = [
     "AggregatedTradeStatistics",
@@ -217,3 +219,5 @@ class BacktestReport:
     benchmark_series: tuple[tuple[str, float], ...] = ()
     strategy_decision_dates: tuple[str, ...] | None = None
     target_turnover: tuple[tuple[str, float], ...] = ()
+    delisting_valuation: DelistingValuation | None = None
+    paid_rights: tuple[PaidRightsDecision, ...] = ()

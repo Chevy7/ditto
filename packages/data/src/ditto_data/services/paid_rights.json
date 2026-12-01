@@ -1,0 +1,62 @@
+[
+  {
+    "instrument_id": 1000346,
+    "source_ticker": "000901.SZ",
+    "offer": {
+      "notice_date": "2014-10-13",
+      "observed_at": "2026-12-01T06:17:05.745361+00:00",
+      "notice_sha256": "ef00ed48a5a29d571fe26b924173daaf1cc478ab9f0055d057d54fbcd6931955",
+      "notice_url": "https://disc.static.szse.cn/disc/disk01/finalpage/2014-10-13/17af96c3-01f8-4a64-bf18-7a7a641d1e39.PDF"
+    },
+    "outcome": {
+      "notice_date": "2014-10-24",
+      "observed_at": "2026-12-01T06:17:05.725531+00:00",
+      "notice_sha256": "970f50f1fa94d3f3a6fa0c6218a3380614d5d3be8ff9aec93b3a0686fadc22dc",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2014-10-24/1200323590.PDF"
+    },
+    "listing": {
+      "notice_date": "2014-11-03",
+      "observed_at": "2026-12-01T06:17:06.305047+00:00",
+      "notice_sha256": "84cfba5b73f70bd802d3fd56090d13b0c67f4af9b06d841e91949a15900882d1",
+      "notice_url": "https://disc.static.szse.cn/disc/disk01/finalpage/2014-11-03/50b89378-d575-4b59-84a3-4a3afb56b4ce.PDF"
+    },
+    "record_date": "2014-10-15",
+    "payment_date": "2014-10-22",
+    "ex_date": "2014-10-24",
+    "sellable_on": "2014-11-04",
+    "subscription_price": "6.65",
+    "share_ratio": "0.3",
+    "shares_before": 250359122,
+    "issued_shares": 73265099
+  },
+  {
+    "instrument_id": 1002240,
+    "source_ticker": "002682.SZ",
+    "offer": {
+      "notice_date": "2015-06-19",
+      "observed_at": "2026-12-01T06:50:41.206064+00:00",
+      "notice_sha256": "97dbb32942ecf620b8e48012eee77854f23dbbb0f3953005bbd54043ee849421",
+      "notice_url": "https://disc.static.szse.cn/disc/disk01/finalpage/2015-06-19/25b41889-5740-4aad-a6df-7cf5be939562.PDF"
+    },
+    "outcome": {
+      "notice_date": "2015-07-03",
+      "observed_at": "2026-12-01T06:40:06.859864+00:00",
+      "notice_sha256": "603d4b123ed228ce918ba5cb7a8fe89facd42ddcd2bb144a09117ca4fca1bce1",
+      "notice_url": "https://disc.static.szse.cn/disc/disk01/finalpage/2015-07-03/00e26d6c-3e40-463e-948d-a98d4276330a.PDF"
+    },
+    "listing": {
+      "notice_date": "2015-07-15",
+      "observed_at": "2026-12-01T06:40:06.927267+00:00",
+      "notice_sha256": "7b38076ec8cc0797c9f108949063357fcf917982958b38a93fc08d6cea7bbaf1",
+      "notice_url": "https://disc.static.szse.cn/disc/disk01/finalpage/2015-07-15/b2fb002b-8012-400a-814e-b0c1cfdf25cc.PDF"
+    },
+    "record_date": "2015-06-24",
+    "payment_date": "2015-07-01",
+    "ex_date": "2015-07-03",
+    "sellable_on": "2015-07-16",
+    "subscription_price": "5.60",
+    "share_ratio": "0.3",
+    "shares_before": 208000000,
+    "issued_shares": 60593228
+  }
+]
