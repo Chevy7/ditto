@@ -1,0 +1,113 @@
+{
+  "checked_from": "2026-11-30T22:24:59+08:00",
+  "api_sha": "23df29a03ab7b0301b53fb33a1742e353031b394",
+  "mode": "只读，官方工作站现有 GET。长窗只取资格，收益取已存报告。",
+  "natural_close": {
+    "date": "2026-11-30",
+    "close_core": "ready",
+    "schedule": "completed",
+    "observed_deadlines": 0,
+    "publication": {
+      "published_at": "2026-11-30T14:09:29.696631Z",
+      "etf_published_at": "2026-11-30T14:10:12.072778Z",
+      "data_version_id": "c3cf79a27a6fb704955ac04772c78938317a2515be8fe831271d5d0611558f0e",
+      "etf_data_version_id": "e2fed049459b3a4f5dd48642ca4dfa884c00eb4514b99cd2942fd6cdb5081554",
+      "factor_status": "not_configured"
+    }
+  },
+  "long_window": [
+    {
+      "request": {
+        "strategy_id": "seed_stock_price_momentum",
+        "strategy_version": "1",
+        "data_version_id": "c3cf79a27a6fb704955ac04772c78938317a2515be8fe831271d5d0611558f0e",
+        "start_date": "2014-01-01",
+        "end_date": "2026-11-11"
+      },
+      "eligible": true,
+      "reason": null,
+      "scope": "csi_a_share"
+    },
+    {
+      "request": {
+        "strategy_id": "seed_stock_selection_rotation",
+        "strategy_version": "1",
+        "data_version_id": "c3cf79a27a6fb704955ac04772c78938317a2515be8fe831271d5d0611558f0e",
+        "start_date": "2014-01-01",
+        "end_date": "2026-11-11"
+      },
+      "eligible": false,
+      "reason": "财务输入缺证, 决策日 2014-01-02, 信息截止 2014-01-01。可参与证券 2225, 财务共同覆盖 0。income_statement(net_profit, eps) 0/2468, 版本知识日 2025-08-24 至 2026-11-26。balance_sheet(net_assets) 0/2468, 版本知识日 2026-10-20 至 2026-11-26 请调整日期或选择具备所需证据的发布。",
+      "scope": "csi_a_share"
+    },
+    {
+      "request": {
+        "strategy_id": "seed_etf_trend_swing",
+        "strategy_version": "1",
+        "data_version_id": "e2fed049459b3a4f5dd48642ca4dfa884c00eb4514b99cd2942fd6cdb5081554",
+        "start_date": "2014-01-01",
+        "end_date": "2026-11-11"
+      },
+      "eligible": false,
+      "reason": "published calendar has insufficient warmup; prepare data first 请调整日期或选择具备所需证据的发布。",
+      "scope": "csi_etf_broad"
+    },
+    {
+      "request": {
+        "strategy_id": "seed_etf_industry_rotation",
+        "strategy_version": "1",
+        "data_version_id": "e2fed049459b3a4f5dd48642ca4dfa884c00eb4514b99cd2942fd6cdb5081554",
+        "start_date": "2014-01-01",
+        "end_date": "2026-11-11"
+      },
+      "eligible": false,
+      "reason": "published calendar has insufficient warmup; prepare data first 请调整日期或选择具备所需证据的发布。",
+      "scope": "csi_etf_broad"
+    }
+  ],
+  "saved_runs": [
+    {
+      "run": "d44e90595bf45b35d85a80a4e0120548b3e65cb8144eed897ded2945c1f356f2",
+      "strategy": "seed_stock_price_momentum",
+      "period": {
+        "start": "2026-10-27",
+        "end": "2026-11-26"
+      },
+      "nav_points": 23,
+      "closed_trade_records": 65,
+      "simulated_fills": 107,
+      "fees": 4224.579356,
+      "net_return_after_cost_pct": -8.76614393559999,
+      "saved_benchmark_return_pct": -3.679501206997826
+    },
+    {
+      "run": "db8fc78dd22a5e6ff5d5319e2be05b22f3bde6e0fe5c2e0c5f556a6211ad9f85",
+      "strategy": "seed_stock_selection_rotation",
+      "period": {
+        "start": "2026-10-27",
+        "end": "2026-11-26"
+      },
+      "nav_points": 23,
+      "closed_trade_records": 19,
+      "simulated_fills": 40,
+      "fees": 2007.9255268,
+      "net_return_after_cost_pct": -0.33993455267999906,
+      "saved_benchmark_return_pct": -3.679501206997826
+    },
+    {
+      "run": "28df23d4b63e724fa6a04b25f722efde18ff13a06fe95870e7669316b3076df7",
+      "strategy": "seed_etf_trend_swing",
+      "period": {
+        "start": "2026-11-16",
+        "end": "2026-11-27"
+      },
+      "nav_points": 10,
+      "closed_trade_records": 4,
+      "simulated_fills": 7,
+      "fees": 501.30161,
+      "net_return_after_cost_pct": 1.1563790390000106,
+      "saved_benchmark_return_pct": 2.092075651473735
+    }
+  ],
+  "checked_through": "2026-11-30T22:25:08+08:00"
+}

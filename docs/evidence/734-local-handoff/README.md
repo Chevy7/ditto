@@ -19,6 +19,10 @@
 
 2026 年 11 月 28 日的[数据侧终审复评与改进路线](../../research/2026-11-28-ditto-data-platform-final-assessment.md)已补入[数据侧终审评估地图](local-tickets/local-082.md)。正式收盘五日、量化方法、行业基准及 Web 消费证据已归档，[数据侧终审判决](local-tickets/local-092.md)待签署。实施总入口为[数据全链路修复与日用验收统一规格](local-tickets/local-107.md)，正式入口已恢复，P0 分批验收。
 
+2026 年 11 月 30 日的[现行工作站全链路复评及改进计划](../../research/2026-11-30-ditto-data-platform-assessment.md)已归入[数据侧终审评估地图](local-tickets/local-082.md)。新增研究覆盖现行夜链、固定版本研究与日用工作面。建议与本人签署分别记录，正式运行沿[分用途交付规格](local-tickets/local-112.md)验收。
+
+2026 年 12 月 1 日，[工作台首批候选与具名长窗比较](local-tickets/local-116.md#2026-12-01-完成状态与后续顺序)已分别完成隔离验证。当前开发顺序与后续缺陷见下表，[长窗结果和源数据审计](../../research/2026-12-01-ditto-momentum-long-window.md)保存原始回执位置。
+
 [Ditto 全站体验与视觉改版决策地图](local-tickets/local-051.md)已完成规划。[全站体验迭代与逐批验收规格](local-tickets/local-058.md)已发布为 `ready-for-agent`，两份已评审原型已合入，正式双版本体验仍待实施，范围依据[原分期裁定](local-tickets/local-056.md#2026-11-20-resolution)及行业热力图与个股图层的后续确认。[全站体验与视觉改版规划](../../design/2026-11-19-ditto-workstation-ux-plan.md)保留设计与调研依据。历史[体验对齐路线](https://github.com/cosmos-arc/ditto/issues/821)待 GitHub 恢复后核对重叠项。
 
 [Ditto 行情图表引擎选型地图](local-tickets/local-108.md)已完成研究。[选型报告](../../research/2026-11-29-ditto-chart-engine-selection.md)建议继续使用 Chart Cockpit，Vela 留作独立个股研究工作区的条件候选。
@@ -60,6 +64,10 @@
 | [#711 本地验收记录](../../data/readiness-711-2026-11.md) | 整体使用前验收开放；按原声明用途、47 项分母、连续运行与低频披露分别举证 |
 | [#779 本地副本](tickets/779.md) | 整版真人签收开放；各必选旅程走完后再决定本人日用周期 |
 | [#780 本地副本](tickets/780.md) | 整版发布验收开放；依赖 #779、#711 和适用的 local-050 验收 |
+| [local-116 日用可信状态与具名策略比较](local-tickets/local-116.md) | 已完成工作台候选、首个长窗比较和复算。正式入口验证、自然运行和本人签收继续待办。 |
+| [local-117 冻结历史后复权](local-tickets/local-117.md) | 已复现，待修复公共读入口和验证复权血缘。 |
+| [local-118 动量窗口与组合约束](local-tickets/local-118.md) | 已复现，待校正 20 日收益、30% 换手上限输入和风险配置透传。通过回归后用新策略身份重跑同窗。 |
+| [local-119 退市持仓估值](local-tickets/local-119.md) | 已量化末价保留及期末敏感性。待裁决披露和可证处置口径。 |
 | [local-112](local-tickets/local-112.md) | 数据基座稳定运行与分用途交付。本地候选已通过全库门禁、PIT 与系统测试，覆盖夜链接续、Tushare 错误归因、09:50 两融和分范围发布。ETF 规则到期、正式自然取证和整版签收分别跟踪。 |
 
 - [local-037](local-tickets/local-037.md) 和 [local-045](local-tickets/local-045.md) 已完成关闭。对应修订已进入本地 `main`，分别保留浏览器和隔离 CLI 验收证据。
