@@ -58,7 +58,6 @@ def read_fuyao_paid_rights(
             and observed <= receipt.primary_cutoff
             and receipt.completed_at.utcoffset() is not None
             and observed <= receipt.completed_at <= cutoff
-            and (data_root / RETAINED_ADJUSTMENTS_PATH / f"{digest}.parquet").is_file()
         ):
             observations.append((observed, digest))
     if not observations:
@@ -66,6 +65,14 @@ def read_fuyao_paid_rights(
     observed, digest = max(observations)
     try:
         events = read_retained_adjustment_dump(data_root, digest)
+        dimensions = {"ticker", "trade_date"}
+        if events.schema["ticker"] != pl.String or any(
+            not dtype.is_numeric()
+            for name, dtype in events.schema.items()
+            if name not in dimensions
+        ):
+            raise ValueError("invalid types in Fuyao adjustment event data")
+        events = events.with_columns(pl.exclude(dimensions).cast(pl.Float64))
     except (OSError, ValueError, SourceFetchError, pl.exceptions.PolarsError):
         logger.exception("Unusable Fuyao paid-rights snapshot", checksum=digest)
         return None

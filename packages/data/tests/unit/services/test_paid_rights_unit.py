@@ -12,6 +12,7 @@ def test_market_reference_can_use_less_than_the_offered_ratio() -> None:
     assert matches_paid_rights_quote(13.84, 11.64, 4.04, 0.3)
     assert not matches_paid_rights_quote(13.84, 11.55, 4.04, 0.3)
     assert not matches_paid_rights_quote(13.84, 13.84, 4.04, 0.3)
+    assert not matches_paid_rights_quote(10.0, 9.0, 1e100, 0.3)
 
 
 @pytest.mark.pit

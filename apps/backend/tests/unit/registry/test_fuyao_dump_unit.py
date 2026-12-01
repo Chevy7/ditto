@@ -35,11 +35,16 @@ def test_paid_rights_chooses_only_a_retained_snapshot_observed_at_cutoff(
     day = date(2026, 11, 30)
     initial = datetime(2026, 11, 30, 14, tzinfo=UTC)
     revision = datetime(2026, 11, 30, 15, tzinfo=UTC)
+    invalid_type = datetime(2026, 11, 30, 16, tzinfo=UTC)
     evidence = tmp_path / "operations" / "close-session" / "adjustments" / str(day)
     retained = tmp_path / RETAINED_ADJUSTMENTS_PATH
     evidence.mkdir(parents=True)
     retained.mkdir(parents=True)
-    for observed, price in ((initial, 4.04), (revision, 99.0)):
+    for observed, price in (
+        (initial, 4.04),
+        (revision, 99.0),
+        (invalid_type, "4.04"),
+    ):
         data = BytesIO()
         pl.DataFrame(
             {
@@ -81,6 +86,9 @@ def test_paid_rights_chooses_only_a_retained_snapshot_observed_at_cutoff(
     with pytest.raises(ValueError, match="checksum mismatch"):
         read_retained_adjustment_dump(tmp_path, revised.checksum)
     assert read_fuyao_paid_rights(tmp_path, revision) is None
+    (retained / f"{revised.checksum}.parquet").unlink()
+    assert read_fuyao_paid_rights(tmp_path, revision) is None
+    assert read_fuyao_paid_rights(tmp_path, invalid_type) is None
 
 
 def test_dump_dest_uses_beijing_calendar_date(time_machine) -> None:

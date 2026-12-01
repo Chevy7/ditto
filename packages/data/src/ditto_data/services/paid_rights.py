@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from importlib.resources import files
 from typing import Self
 
@@ -39,9 +39,12 @@ def matches_paid_rights_quote(
         for value in (previous, observed, price, offered)
     ):
         return False
-    full_take_up = ((previous + price * offered) / (1 + offered)).quantize(
-        Decimal("0.01"), rounding=ROUND_HALF_UP
-    )
+    try:
+        full_take_up = ((previous + price * offered) / (1 + offered)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    except InvalidOperation:
+        return False
     return observed != previous and min(previous, full_take_up) <= observed <= max(
         previous, full_take_up
     )
