@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from calendar import monthrange
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -369,22 +370,27 @@ class DividendBook:
     ) -> list[DividendLot]:
         """Credit shares once, independently of their later trading eligibility."""
         current, lots = date.fromisoformat(day), list(self.lots)
+        registered_shares: Counter[Distribution] = Counter()
+        for right in self.rights:
+            if right.event.share_ratio:
+                registered_shares[right.event] += right.quantity
+        if not registered_shares:
+            return lots
+        credited = {entry.event_id for entry in entries if entry.kind == "share_credit"}
+        released = {
+            entry.event_id for entry in entries if entry.kind == "share_release"
+        }
         for event in self.events:
-            if not event.share_ratio:
-                continue
-            event_rights = [r for r in self.rights if r.event == event]
-            registered = sum(r.quantity for r in event_rights)
+            registered = registered_shares[event]
             if not registered:
                 continue
             quantity = event.shares_for(registered, floor_fractional=floor_fractional)
-            credited = any(
-                e.event_id == event.identity and e.kind == "share_credit"
-                for e in entries
-            )
-            if current >= event.ex_date and not credited:
+            event_id = event.identity
+            if current >= event.ex_date and event_id not in credited:
                 entries.append(
-                    DividendEntry(event.identity, day, "share_credit", 0, quantity)
+                    DividendEntry(event_id, day, "share_credit", 0, quantity)
                 )
+                credited.add(event_id)
                 if quantity:
                     lots.append(
                         DividendLot(
@@ -397,14 +403,12 @@ class DividendBook:
             if (
                 event.listing_date is not None
                 and current >= event.listing_date
-                and not any(
-                    e.event_id == event.identity and e.kind == "share_release"
-                    for e in entries
-                )
+                and event_id not in released
             ):
                 entries.append(
-                    DividendEntry(event.identity, day, "share_release", 0, quantity)
+                    DividendEntry(event_id, day, "share_release", 0, quantity)
                 )
+                released.add(event_id)
         return lots
 
     def close(

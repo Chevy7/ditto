@@ -52,3 +52,7 @@
 3. **回放只记实际权益。** 按已发布事件及实际登记仓位推进到应收、缴款、到账和可卖阶段，随账户检查点恢复。输入修订生成新固定版及新运行，旧运行保留原读到的权益和分录。回放报告标出退市末价等估值口径，给出实际影响账本的未决事件及最后可信净值。 [普通权益结算](../../packages/portfolio/src/ditto_portfolio/accounting/dividends.py#L286) · [付费配股结算](../../packages/backtest/src/ditto_backtest/brokerage.py#L208)
 
 目前普通分派账本、成功配股的明确认购或放弃和指定退市估值口径已有实现。顺灏一类已由隔离版本批量修补。下一步建议把市场参考价与持有人权益各自核验接入常规发布，并让已验证的事件与行情资格可复用。用一次普通分派、同一配股分别放弃和认购、一次差异化转增和迟到修订对拍原始证据与账户结果。正式发布按项目现有授权办理，任何默认配股选择由策略作者明确，原长窗使用已保存的放弃策略。 [配股验收](../evidence/734-local-handoff/local-tickets/local-121.md) · [隔离批量修补回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/prepare-retained-distinct-stock-quotes.json)
+
+### 送转结算的复测
+
+Top 20 的真实检查点含 12,819 个已可见分派事件及 856 条已登记权益。旧送转结算逐事件筛选权益，再多次扫描同一份分录。先汇总已登记股数并索引已入账及已解锁事件后，实装函数在同一快照上重复处理 2019-06-03 七次，中位数由 788.9 毫秒降至 5.1 毫秒。同一快照分别用四个会话日期调用，新旧的股份批次和分录完全相同。组合、净值与全窗耗时另按实际回放记录。 [新旧实装对照](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/ledger-index-actual-code-parity.json) · [账本实现](../../packages/portfolio/src/ditto_portfolio/accounting/dividends.py#L367)
