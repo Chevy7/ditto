@@ -596,17 +596,17 @@ class BacktestService:
             initial_cash=self._config.initial_cash,
             strategy_decision_dates=engine_result.strategy_decision_dates,
         )
-        if report.nav_series and report.final_account_state is not None:
+        disclosure = self._options.delisting_valuation
+        if (
+            disclosure is not None
+            and report.nav_series
+            and report.final_account_state is not None
+        ):
             as_of = report.nav_series[-1][0]
-            disclosure = self._options.delisting_valuation
             brokerage = self._brokerage
             report = replace(
                 report,
-                delisting_valuation=(
-                    disclosure(report.final_account_state, as_of)
-                    if disclosure is not None
-                    else None
-                ),
+                delisting_valuation=disclosure(report.final_account_state, as_of),
                 paid_rights=(
                     brokerage.paid_rights_decisions(as_of)
                     if isinstance(brokerage, BacktestBrokerage)
