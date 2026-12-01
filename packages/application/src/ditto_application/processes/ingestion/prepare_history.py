@@ -6,6 +6,7 @@ import hashlib
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from itertools import batched, groupby
 from pathlib import Path
 from typing import Literal, cast
@@ -26,12 +27,14 @@ from ditto_data.services.canonical_data import (
 )
 from ditto_data.services.cash_dividends import cash_adjusted_suspension_marks
 from ditto_data.services.metadata_service import MetadataService
+from ditto_data.services.paid_rights import RetainedPaidRightsSnapshot
 from ditto_data.services.suspension_valuation import VALUATION_LIMITATION
 from ditto_execution.reality.ordinary_equity import (
     ExecutionDistribution,
     cash_stock_board,
 )
 from ditto_kernel.identity import InstrumentId
+from ditto_portfolio.accounting.dividends import Distribution
 from pydantic import JsonValue
 
 from ditto_application.exceptions import AppBuilderError
@@ -55,6 +58,7 @@ from ditto_application.published_history import open_trading_schedule
 from ditto_application.settings import ResearchExecutionSettings
 
 _EXECUTION_BATCH_CELLS = 400_000
+type PaidRightsSnapshotReader = Callable[[datetime], RetainedPaidRightsSnapshot | None]
 
 
 @dataclass(frozen=True)
@@ -84,6 +88,8 @@ class PrepareCanonicalHistory:
         settings: DataSourceSettings,
         scratch: FreezeScratchLayout,
         implementation: ResearchExecutionSettings,
+        *,
+        paid_rights_reader: PaidRightsSnapshotReader | None = None,
     ) -> None:
         self._metadata = metadata
         self._snapshots = snapshots
@@ -91,6 +97,7 @@ class PrepareCanonicalHistory:
         self._settings = settings
         self._scratch = scratch
         self._implementation = implementation
+        self._paid_rights_reader = paid_rights_reader
 
     def run(
         self,
@@ -124,13 +131,21 @@ class PrepareCanonicalHistory:
             )
             settings = self._settings.model_copy(deep=True)
             scratch = self._scratch.run_dir(f"publication-{uuid4().hex}")
+            cutoff = datetime.now(UTC)
+            paid_rights = (
+                self._paid_rights_reader(cutoff)
+                if self._paid_rights_reader is not None
+                and request.asset_class == "stock"
+                else None
+            )
             provider = FrozenHistoryProvider(
                 self._snapshots,
-                frozen_at=datetime.now(UTC),
+                frozen_at=cutoff,
                 scratch_root=scratch,
                 dividend_rulings=settings.dividend_distribution_rulings,
                 dividend_amount_rulings=settings.dividend_amount_rulings,
             )
+            provider.paid_rights_snapshot = paid_rights
             provider.restricted_suspension_valuation = (
                 request.restricted_suspension_valuation
             )
@@ -148,6 +163,11 @@ class PrepareCanonicalHistory:
                         "aliases": sorted(aliases),
                         "settings": settings.model_dump(mode="json"),
                         "implementation": self._implementation.model_dump(mode="json"),
+                        "paid_rights_source": (
+                            (paid_rights.source_snapshot_id, paid_rights.observed_at)
+                            if paid_rights is not None
+                            else None
+                        ),
                     },
                     option=orjson.OPT_SORT_KEYS,
                 )
@@ -505,21 +525,7 @@ class PrepareCanonicalHistory:
         roster = [
             row for row in provider.roster if int(str(row["instrument_id"])) in ids
         ]
-        if "valuation_notice_sha256" in execution.columns:
-            estimates = {
-                int(iid): (anchor, target)
-                for iid, anchor, target in execution.filter(
-                    pl.col("valuation_notice_sha256").is_not_null()
-                )
-                .select("instrument_id", "valuation_date", "trade_date")
-                .iter_rows()
-            }
-            for event in provider.cash_dividends:
-                window = estimates.get(int(event.instrument_id))
-                if window and window[0] < event.ex_date <= window[1]:
-                    raise AppBuilderError(
-                        "corporate action conflicts with restricted valuation"
-                    )
+        _check_restricted_distributions(execution, provider.cash_dividends)
         if request.asset_class == "stock":
             try:
                 execution = cash_adjusted_suspension_marks(
@@ -592,16 +598,53 @@ class PrepareCanonicalHistory:
                 ticker_ids, execution, trading_days
             ).items()
         )
-        validated = ordinary_market_transform(
+        transform = partial(
+            ordinary_market_transform,
             rules,
             start_date=request.trading_from,
             participation=participation,
-            distributions=distributions,
             share_conversions=provider.share_conversions,
             retain_stock_conflicts=provider.isolate_active_gaps,
             source_cutoff=provider.frozen_at,
-        )(execution)
-        return provider.isolate_execution_conflicts(validated, rules)
+        )
+        verified = provider.isolate_execution_conflicts(
+            transform(distributions=distributions)(execution), rules
+        )
+        reconstructed = provider.reconstructed_paid_rights_references(
+            ticker_ids, execution, trading_days, distributions
+        )
+        if reconstructed:
+            affected = {instrument for instrument, _ in reconstructed}
+            supplemented = transform(
+                distributions=distributions
+                | {
+                    key: ExecutionDistribution(0.0, exchange_reference=reference)
+                    for key, reference in reconstructed.items()
+                },
+            )(execution.filter(pl.col("instrument_id").is_in(affected)))
+            provider.retain_reconstructed_paid_rights(supplemented, reconstructed)
+        return verified
+
+
+def _check_restricted_distributions(
+    execution: pl.DataFrame, distributions: tuple[Distribution, ...]
+) -> None:
+    if "valuation_notice_sha256" not in execution.columns:
+        return
+    estimates = {
+        int(iid): (anchor, target)
+        for iid, anchor, target in execution.filter(
+            pl.col("valuation_notice_sha256").is_not_null()
+        )
+        .select("instrument_id", "valuation_date", "trade_date")
+        .iter_rows()
+    }
+    for event in distributions:
+        window = estimates.get(int(event.instrument_id))
+        if window and window[0] < event.ex_date <= window[1]:
+            raise AppBuilderError(
+                "corporate action conflicts with restricted valuation"
+            )
 
 
 def _raw_execution_frame(

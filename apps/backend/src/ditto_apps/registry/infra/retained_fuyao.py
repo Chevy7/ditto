@@ -1,0 +1,63 @@
+"""Read exact Fuyao bytes retained by the close reconciliation chain."""
+
+from datetime import datetime
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+from re import fullmatch
+
+import polars as pl
+from ditto_data.services.paid_rights import RetainedPaidRightsSnapshot
+from ditto_data.sources.fuyao.source import FuyaoSource
+
+from ditto_apps.models.close_session import CloseAdjustmentReceipt
+
+RETAINED_ADJUSTMENTS_PATH = "fuyao/dumps/adjustment-factors/retained"
+
+
+def read_retained_adjustment_dump(data_root: Path, digest: str) -> pl.DataFrame:
+    """Verify and decode the same bytes, independently of the daily file name."""
+    if fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise ValueError("invalid fuyao dump digest")
+    content = (data_root / RETAINED_ADJUSTMENTS_PATH / f"{digest}.parquet").read_bytes()
+    if sha256(content).hexdigest() != digest:
+        raise ValueError("fuyao retained dump checksum mismatch")
+    events = FuyaoSource.adjustment_factors_frame(BytesIO(content), full_ticker=True)
+    if (
+        events.is_empty()
+        or events["trade_date"].null_count()
+        or events["ticker"].null_count()
+    ):
+        raise ValueError("fuyao retained dump has missing event identities")
+    return events
+
+
+def read_fuyao_paid_rights(
+    data_root: Path, cutoff: datetime
+) -> RetainedPaidRightsSnapshot | None:
+    """Select one observed, retained snapshot available by the preparation cutoff."""
+    if cutoff.utcoffset() is None:
+        raise ValueError("fuyao preparation cutoff requires a timezone")
+    root = data_root / "operations" / "close-session" / "adjustments"
+    observations: list[tuple[datetime, str]] = []
+    for path in root.glob("*/*.json"):
+        receipt = CloseAdjustmentReceipt.model_validate_json(path.read_bytes())
+        observed, digest = receipt.fuyao_observed_at, receipt.fuyao_sha256
+        if (
+            observed is not None
+            and observed.utcoffset() is not None
+            and digest is not None
+            and fullmatch(r"[0-9a-f]{64}", digest) is not None
+            and receipt.primary_cutoff.utcoffset() is not None
+            and observed <= receipt.primary_cutoff
+            and receipt.completed_at.utcoffset() is not None
+            and observed <= receipt.completed_at <= cutoff
+            and (data_root / RETAINED_ADJUSTMENTS_PATH / f"{digest}.parquet").is_file()
+        ):
+            observations.append((observed, digest))
+    if not observations:
+        return None
+    observed, digest = max(observations)
+    return RetainedPaidRightsSnapshot(
+        digest, observed, read_retained_adjustment_dump(data_root, digest)
+    )

@@ -2,7 +2,16 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
-from ditto_data.services.paid_rights import retained_paid_rights
+from ditto_data.services.paid_rights import (
+    matches_paid_rights_quote,
+    retained_paid_rights,
+)
+
+
+def test_market_reference_can_use_less_than_the_offered_ratio() -> None:
+    assert matches_paid_rights_quote(13.84, 11.64, 4.04, 0.3)
+    assert not matches_paid_rights_quote(13.84, 11.55, 4.04, 0.3)
+    assert not matches_paid_rights_quote(13.84, 13.84, 4.04, 0.3)
 
 
 @pytest.mark.pit

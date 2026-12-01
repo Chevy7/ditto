@@ -9,11 +9,9 @@ adj_factor 对账（#515 A3）需要每日刷新 adjustment-factors dump（陈�
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
-from io import BytesIO
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -29,6 +27,10 @@ from ditto_apps.registry.infra.protocol_adapters import (
     FuyaoSource,
     register_fuyao_dump_identities,
 )
+from ditto_apps.registry.infra.retained_fuyao import (
+    RETAINED_ADJUSTMENTS_PATH,
+    read_retained_adjustment_dump,
+)
 
 # 各 dump 主键列（统计校验共用；不可变快照对重复键只统计不拒绝）
 _DUMP_KEYS: dict[DumpKind, tuple[str, ...]] = {
@@ -36,9 +38,6 @@ _DUMP_KEYS: dict[DumpKind, tuple[str, ...]] = {
     "daily-k-10d": ("thscode", "date_ms"),
     "adjustment-factors": ("thscode", "ex_date_ms"),
 }
-
-
-RETAINED_ADJUSTMENTS_PATH = "fuyao/dumps/adjustment-factors/retained"
 
 
 class FuyaoSourceUnconfiguredError(RuntimeError):
@@ -184,17 +183,6 @@ def read_retained_adjustment_events(
     data_root: Path, digest: str, target: date
 ) -> pl.DataFrame:
     """Verify and decode the same bytes, independently of the mutable daily name."""
-    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
-        raise ValueError("invalid fuyao dump digest")
-    path = data_root / RETAINED_ADJUSTMENTS_PATH / f"{digest}.parquet"
-    content = path.read_bytes()
-    if sha256(content).hexdigest() != digest:
-        raise ValueError("fuyao retained dump checksum mismatch")
-    events = FuyaoSource.adjustment_factors_frame(BytesIO(content), full_ticker=True)
-    if (
-        events.is_empty()
-        or events["trade_date"].null_count()
-        or events["ticker"].null_count()
-    ):
-        raise ValueError("fuyao retained dump has missing event identities")
-    return events.filter(pl.col("trade_date") == target)
+    return read_retained_adjustment_dump(data_root, digest).filter(
+        pl.col("trade_date") == target
+    )

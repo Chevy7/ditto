@@ -55,6 +55,7 @@ from ditto_application.processes.ingestion.data_provider import (
 )
 from ditto_application.processes.ingestion.frozen_history import FreezeScratchLayout
 from ditto_application.processes.ingestion.prepare_history import (
+    PaidRightsSnapshotReader,
     PrepareCanonicalHistory,
 )
 from ditto_application.settings import ResearchExecutionSettings, TradingSettings
@@ -193,10 +194,17 @@ class AppBuilderFactory(Provider):
         settings: DataSourceSettings,
         scratch: FreezeScratchLayout,
         implementation: ResearchExecutionSettings,
+        paid_rights_reader: PaidRightsSnapshotReader,
     ) -> PrepareCanonicalHistory:
         """Explicit local publication; ordinary runs receive only the read catalog."""
         return PrepareCanonicalHistory(
-            metadata, snapshots, canonical, settings, scratch, implementation
+            metadata,
+            snapshots,
+            canonical,
+            settings,
+            scratch,
+            implementation,
+            paid_rights_reader=paid_rights_reader,
         )
 
     advance_a_share_history = provide(AdvanceAShareHistory)

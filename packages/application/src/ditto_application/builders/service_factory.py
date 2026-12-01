@@ -1495,6 +1495,12 @@ class BacktestRuntimeBuilder:
             ),
             calendar_end=calendar_end,
         )
+        if (
+            config.historical_reconstruction
+            and runtime.spec.params.get("rights_issue_policy")
+            == PaidRightsPolicy.DECLINE
+        ):
+            request = replace(request, reconstruct_declined_rights=True)
         day_index = {day: index for index, day in enumerate(days)}
         if config.resume_from_run_id:
             checkpoint_index = day_index.get(config.resume_checkpoint_trade_date)

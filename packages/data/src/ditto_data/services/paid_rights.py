@@ -1,13 +1,50 @@
 """Issuer terms for successful, separately paid stock rights issues."""
 
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from importlib.resources import files
 from typing import Self
 
+import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from ditto_data.config.data_source import IssuerNotice, SuspendedStockReference
+
+
+@dataclass(frozen=True, slots=True)
+class RetainedPaidRightsSnapshot:
+    """A verified market-wide event dump and its actual observation time."""
+
+    checksum: str
+    observed_at: datetime
+    events: pl.DataFrame
+
+    @property
+    def source_snapshot_id(self) -> str:
+        """Use the exact retained observation bytes as lineage."""
+        return f"snapshot:fuyao:adjustment_events:sha256:{self.checksum}"
+
+
+def matches_paid_rights_quote(
+    close: float, reference: float, subscription_price: float, offered_ratio: float
+) -> bool:
+    """Verify the reference lies in the range of actual uptake, rounded to a tick."""
+    previous, observed, price, offered = (
+        Decimal(str(value))
+        for value in (close, reference, subscription_price, offered_ratio)
+    )
+    if not all(
+        value.is_finite() and value > 0
+        for value in (previous, observed, price, offered)
+    ):
+        return False
+    full_take_up = ((previous + price * offered) / (1 + offered)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    return observed != previous and min(previous, full_take_up) <= observed <= max(
+        previous, full_take_up
+    )
 
 
 class PaidRightsIssue(BaseModel):
