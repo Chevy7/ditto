@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { mockBacktestTrades } from "@/mocks/fixtures/backtest";
+import { mockBacktestRuns, mockBacktestTrades } from "@/mocks/fixtures/backtest";
 import { backtestHandlers } from "@/mocks/handlers/backtest";
 import { server } from "@/mocks/server";
 
@@ -70,6 +70,27 @@ describe("BacktestKpiStrip", () => {
 });
 
 describe("BacktestTrades", () => {
+	it("waits for saved trades when a live run completes", async () => {
+		let completed = false;
+		let reads = 0;
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-001", () =>
+				HttpResponse.json({ data: { ...mockBacktestRuns[0], status: completed ? "completed" : "running" } }),
+			),
+			http.get("/api/v1/backtests/runs/bt-001/trades", () => {
+				reads++;
+				const data = completed ? mockBacktestTrades : [];
+				return HttpResponse.json({ data, pagination: { total: data.length, offset: 0, limit: 20, has_more: false } });
+			}),
+		);
+		render(<BacktestTrades jobId="bt-001" />, { wrapper: createWrapper() });
+		expect(await screen.findByText("成交记录将在回测报告保存后可读。")).toBeInTheDocument();
+		expect(reads).toBe(0);
+		completed = true;
+		expect(await screen.findByText("显示 1–2 / 2 笔已平仓交易", undefined, { timeout: 4000 })).toBeInTheDocument();
+		expect(reads).toBe(1);
+	});
+
 	it("渲染受控成交列", async () => {
 		render(<BacktestTrades jobId="bt-001" />, { wrapper: createWrapper() });
 		await expect(screen.findByText("Instrument")).resolves.toBeInTheDocument();
@@ -137,10 +158,10 @@ describe("BacktestTrades", () => {
 		const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 		try {
 			render(<BacktestTrades jobId="bt-001" />, { wrapper: createWrapper() });
-			await expect(screen.findByText("显示 1–20 / 205 笔")).resolves.toBeInTheDocument();
+			await expect(screen.findByText("显示 1–20 / 205 笔已平仓交易")).resolves.toBeInTheDocument();
 			await userEvent.click(screen.getByRole("button", { name: "下一页" }));
-			await expect(screen.findByText("显示 21–40 / 205 笔")).resolves.toBeInTheDocument();
-			await userEvent.click(screen.getByRole("button", { name: "导出全部成交 CSV" }));
+			await expect(screen.findByText("显示 21–40 / 205 笔已平仓交易")).resolves.toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "导出全部已平仓交易 CSV" }));
 			await waitFor(() => expect(createObjectURL).toHaveBeenCalledOnce());
 			const blob = createObjectURL.mock.calls[0]?.[0];
 			if (!blob) throw new Error("trades export did not produce a Blob");

@@ -32,7 +32,7 @@ describe("toTradesCsv", () => {
 		const csv = toTradesCsv("bt-001", trades);
 		const lines = csv.split("\r\n");
 		expect(lines[0]).toBe("# run_id=bt-001");
-		expect(lines[1]).toBe("# source=GET /api/v1/backtests/runs/bt-001/trades（全部分页）");
+		expect(lines[1]).toBe("# source=GET /api/v1/backtests/runs/bt-001/trades（已平仓交易的全部分页）");
 		expect(lines[2]).toBe(
 			"trade_date,instrument_id,direction,entry_date,entry_price,exit_date,exit_price,quantity,pnl",
 		);

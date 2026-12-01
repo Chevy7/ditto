@@ -52,12 +52,12 @@ export function useBacktestBenchmark(runId: string) {
 	});
 }
 
-export function useBacktestTrades(runId: string, offset: number) {
+export function useBacktestTrades(runId: string, offset: number, enabled: boolean) {
 	return useQuery({
 		queryKey: [...backtestKeys.trades(runId), offset],
 		queryFn: ({ signal }) => fetchBacktestTrades(runId, offset, undefined, signal),
 		placeholderData: keepPreviousData,
-		enabled: runId.length > 0,
+		enabled: enabled && runId.length > 0,
 	});
 }
 

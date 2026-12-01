@@ -10,6 +10,7 @@ import { useBacktestAudit, useBacktestRun, useBacktestTrades } from "../hooks";
 import { downloadTextBlob } from "../lib/download";
 import { toTradesCsv } from "../lib/trades-csv";
 import type { BacktestAuditRecord, BacktestTradeRecord } from "../types";
+import { isBacktestInProgress } from "../types";
 
 interface BacktestTradesProps {
 	readonly jobId: string;
@@ -24,13 +25,16 @@ const SIDE_VARIANT: Record<string, "trade" | "risk"> = {
 
 export function BacktestTrades({ jobId }: BacktestTradesProps) {
 	const [offset, setOffset] = useState(0);
-	const query = useBacktestTrades(jobId, offset);
 	const runQuery = useBacktestRun(jobId);
+	const run = runQuery.data;
+	const running = isBacktestInProgress(run?.status);
+	const query = useBacktestTrades(jobId, offset, !!run && !running && run.reportState !== "missing");
 	const auditQuery = useBacktestAudit(jobId);
 	const [selected, setSelected] = useState<BacktestTradeRecord | null>(null);
+	const partial = run?.status === "failed" || run?.status === "cancelled";
 	const exportTrades = useMutation({
 		mutationFn: (total: number) => fetchAllBacktestTrades(jobId, total),
-		onSuccess: (trades) => downloadTextBlob(toTradesCsv(jobId, trades), `${jobId}-trades.csv`),
+		onSuccess: (trades) => downloadTextBlob(toTradesCsv(jobId, trades, partial), `${jobId}-trades.csv`),
 	});
 
 	const evidenceRows = useMemo(() => {
@@ -40,7 +44,14 @@ export function BacktestTrades({ jobId }: BacktestTradesProps) {
 		return rows.filter((row) => row.instrumentId === selected.instrumentId && dates.has(row.tradeDate));
 	}, [auditQuery.data, selected]);
 
-	if (query.isLoading) return <LoadingSkeleton variant="table" rows={8} />;
+	if (query.isLoading || runQuery.isLoading) return <LoadingSkeleton variant="table" rows={8} />;
+	if (running)
+		return (
+			<p role="status" className="p-4 text-xs">
+				成交记录将在回测报告保存后可读。
+			</p>
+		);
+	if (run?.reportState === "missing") return <p className="p-4 text-xs">留存报告不可用，成交记录无法读取。</p>;
 	if (query.error) {
 		const message =
 			query.error instanceof ApiError
@@ -78,7 +89,8 @@ export function BacktestTrades({ jobId }: BacktestTradesProps) {
 				<div className="mt-2 flex items-center gap-2">
 					{total > 0 && (
 						<span className="text-xs" aria-live="polite">
-							显示 {displayedOffset + 1}–{displayedOffset + trades.length} / {total} 笔
+							{partial ? "已保存前缀 · " : ""}显示 {displayedOffset + 1}–{displayedOffset + trades.length} / {total}{" "}
+							笔已平仓交易
 						</span>
 					)}
 					{total > limit && (
@@ -110,7 +122,7 @@ export function BacktestTrades({ jobId }: BacktestTradesProps) {
 						disabled={total === 0 || exportTrades.isPending}
 						onClick={() => exportTrades.mutate(total)}
 					>
-						{exportTrades.isPending ? "正在导出…" : "导出全部成交 CSV"}
+						{exportTrades.isPending ? "正在导出…" : "导出全部已平仓交易 CSV"}
 					</Button>
 				</div>
 				{exportTrades.error && (
@@ -120,7 +132,9 @@ export function BacktestTrades({ jobId }: BacktestTradesProps) {
 				)}
 			</div>
 			{trades.length === 0 ? (
-				<p className="p-4 text-xs text-(--color-foreground-tertiary)">当前运行没有已平仓交易。</p>
+				<p className="p-4 text-xs text-(--color-foreground-tertiary)">
+					{run?.status === "completed" ? "当前运行没有已平仓交易。" : "没有已发布的平仓交易记录。"}
+				</p>
 			) : (
 				<div className="divide-y divide-(--color-border-subtle)">
 					{trades.map((trade) => (
