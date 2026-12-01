@@ -34,3 +34,23 @@
 | 历史估值资格与公司行动裁决 | 皇台酒业在起始冻结版缺停牌估值因子。宁科在备选版的送股标志与发行人公告范围不同，导致原持有人估值被拒。隔离正例保留两种收益口径，宁科当日按除权参考复权后为 +4.929%，原持有人市场价值变化为 −26.238%。 [local-120](../evidence/734-local-handoff/local-tickets/local-120.md) |
 
 以两笔归档作为旧实现的回归基线。正式研究迁移、自然窗口及本人签收继续在 [local-107](../evidence/734-local-handoff/local-tickets/local-107.md) 与 [local-116](../evidence/734-local-handoff/local-tickets/local-116.md) 记账。
+
+## 修正后的同窗重跑
+
+用同一 `502a3460…`、原日期、同池、100 万元、沪深 300 和旧运行的有效成本配置，从普通 API 顺序提交两个独立新策略身份，保存原报告。两者截至 2014-10-23 各有 196 条可信净值，2022 年起的原比较段暂无新样本。`de5e8dcc0` 再跑两笔得到相同的日期、净值、成交和费用。 [初次对账](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/fixed-momentum-prefix-comparison.json) · [续跑守卫修订后的复跑](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/final-comparison/fixed-momentum-prefix-comparison.json)
+
+| 2014-01-02 至 2014-10-23 | 修正后 Top 20 | 修正后 Top 10 |
+| --- | ---: | ---: |
+| 净收益 | −0.299% | +2.750% |
+| 相对沪深 300 | −3.484 个百分点 | −0.435 个百分点 |
+| 最大回撤 | 19.994% | 22.070% |
+| 逐笔成交 / 已平仓交易 | 7,463 / 7,119 | 4,123 / 3,957 |
+| 已入账费用（元） | 45,537.51 | 31,475.31 |
+| 成交滑点（元） | 11,070.65 | 11,521.89 |
+| 引擎累计实际换手 | 1,082.43% | 1,100.67% |
+
+首建仓目标换手为 100%，随后 42 个决策日的目标换手均压至 30%。按日账本费用与成交逐笔匹配。旧算法同段 Top 20／Top 10 原值为 −12.194%／−5.047%。该对比覆盖前缀，后续采纳判断仍使用预先登记的原比较段。
+
+新两组在航天科技 `000901.SZ` 登记日分别持有 56 股、67 股，旧两组已经清仓。原三版在 2014-10-24 同有 `unverified_corporate_action`。发行人公告确认是有偿认购，现有停牌、除息及转增会计无法表达这项策略决策。在 [local-121](../evidence/734-local-handoff/local-tickets/local-121.md) 记录认购口径及最小验证。 [发行人配股结果](https://static.cninfo.com.cn/finalpage/2014-10-24/1200323590.PDF)
+
+原两笔 3,125 日报告已用同版隔离 Chromium 复核详情刷新、净值叠加、对比表及导出身份。两份全量已平仓 CSV 分别有 3,690／2,076 条，逐行对回归档，另有 6,206／3,471 笔实际模拟成交的费用账单。 [浏览器及逐行回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/archived-browser-export-receipt.json) · [实际对比 CSV](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/archived-momentum-comparison-final.csv)

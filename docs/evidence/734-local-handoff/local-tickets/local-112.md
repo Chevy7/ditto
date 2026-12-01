@@ -161,3 +161,14 @@
 - `9bfcf2110` 的 `task pit` 通过 1,090 项，`task test-system` 在隔离 Chromium 与应用中通过 121 项。CSV 下载的行数和固定运行身份与渲染后的成交记录一致。独立 Prefect 演练读回同一个补排 ID、部署与实际执行 SHA，服务和 worker 均重启，原业务日恰好消费一次。 [PIT](</Users/chevy/Desktop/code/ditto-local-112/.cache/local-112/pit-9bfcf2110.log>) · [系统测试](</Users/chevy/Desktop/code/ditto-local-112/.cache/local-112/system-9bfcf2110.log>) · [接续演练](</Users/chevy/Desktop/code/ditto-local-112/.cache/local-112/watch-smoke-9bfcf2110.log>)
 - `task test -- -q -n 5 --no-cov` 自 `2d1b3d6bb` 启动，19,030 通过、71 跳过。后续的两处变更是等价的 Application 依赖边界修正和修补单测夹具隔离，已在最终快速门、专项测试及系统测试复验。 [后端全量](</Users/chevy/Desktop/code/ditto-local-112/.cache/local-112/backend-2d1b3d6bb.log>)
 - 两轴独立复审关闭了执行身份、同夜补采后复核、重复失效截止误判、补排与原运行的原因归属、正常迟发与永久错误的告警分流等发现。再失效、再恢复的隔离反例保留原 22:45 失约，另一范围的独立资格照常记录。
+
+## 2026-12-01 首个正式自然样本
+
+| 2026-11-30 业务日 | 读取结果 |
+| --- | --- |
+| 21:55 自动链 | `23df29a03` 正式 worker 实际领取，A 股 `c3cf79a27…` 于 22:09:29 发布，ETF `e2fed0494…` 于 22:10:12 发布。 |
+| 22:45 与次晨 07:30 | 两份原窗的 A 股和 ETF 均为 `ready_by_deadline`。 |
+| 次晨 02:00 修补 | 02:00:02 领取，02:06:45 终止于 `RepairIncomplete`。Tushare 仍有 3 项必需输入未解，首项为 `corporate_actions/2026-11-30/SOURCE_AUTH_ERROR`。保留原失败。 |
+| 次开市日 09:50 两融 | 09:50:11 验证沪深京齐套，4,492 行。回执归属 11 月 30 日，首抓为 `complete`。 |
+
+本次核了首日原件。三日自动发布、用途五日、两融五次及通知到件继续按原条件验收。ETF 2027 假期安排截至本次查阅尚待交易所公布，规则声明仍按现有截止约束。 [收盘与两融回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/formal-first-window-20261130.json) · [正式 Prefect 实例](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/formal-prefect-window.json) · [上交所休市安排](https://www.sse.com.cn/disclosure/dealinstruc/closed/) · [深交所交易日历](https://investor.szse.cn/English/services/trading/calendar/index.html)

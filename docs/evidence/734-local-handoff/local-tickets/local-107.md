@@ -2,7 +2,7 @@
 
 - 本地 ID：local-107
 - 标签：ready-for-agent
-- 状态：实施中。正式 Web/API 与 11 月 30 日夜链均读回 `23df29a03`。工作台候选已完成隔离验证，股票动量 Top 20／Top 10 完成原长窗研究与账户复算。三条正式短窗研究已重开与导出，正式自然运行、通知与账户验收继续按各自条件累计
+- 状态：实施中。正式 Web/API 与首个自然样本读回 `23df29a03`。后复权、普通回测规则及两处历史估值通过隔离验证。修正后的同窗比较触及配股会计，正式切换、连续自然证据和本人签收待验
 - 负责人：Codex 认领首批实施整合。发布运维、量化研究和产品验收按下表分工
 - 父票：[数据侧终审评估地图](local-082.md)
 - 关联：[终审判决](local-092.md) · [原收口规格与实施回执](local-095.md) · [分用途验收规格](local-081.md) · [日用任务与签收](local-074.md)
@@ -602,4 +602,11 @@ P0 估算 **4.5–9 人日**，P1 **5–9 人日**。人日含开发和技术验
 | 日用可信状态首批 | 已完成候选实现、独立复核与隔离浏览器验证。正式入口验证与本人使用单列。 |
 | 具名股票动量研究 | 两笔隔离回放、API 读回和账本复算完成。保存旧实现回归基线。具名浏览器比较、刷新与导出待验，新效果比较依赖 [收益窗口与组合约束](local-118.md) 验收。 |
 | 新发现的资料与口径问题 | [冻结历史后复权](local-117.md) 可独立修复，[退市余额估值](local-119.md) 待裁决。[原版历史估值阻断](local-120.md) 待从正常冻结链验证正式候选。 |
+
+### 2026-12-01 开发续票与首个自然样本
+
+- `codex/local-107-followups` 从本地整合基线 `5c28e3a11` 开工。后复权读回、普通回测动量和组合约束、续跑身份及风险状态各已复验。仍按同一固定版本核对历史输入，候选仅在隔离运行。 [后复权](local-117.md) · [回测规则](local-118.md) · [历史估值](local-120.md)
+- 原始两笔具名长窗在隔离 Chromium 中重新打开、添加至对比，刷新后保留集合。成交页显示当前分页及全量，实际下载的两份 CSV 分别有 3,690 与 2,076 条已平仓交易，逐行对回归档。修正后的两笔各完成 196 日，在航天科技 2014-10-24 出现已存付费配股会计缺口，该条件已登记为 [local-121](local-121.md)。 [浏览器回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/archived-browser-export-receipt.json) · [共同前缀](../../../research/2026-12-01-ditto-momentum-long-window.md#修正后的同窗重跑)
+- 11 月 30 日的首份 22:45 及 12 月 1 日 07:30 读回均达标。02:00 修补因 3 项必需输入未解决而失败，首项为公司行动源鉴权。09:50 两融首抓沪深京齐套，4,492 行。连续三／五日证据与 T4 实际通知仍待相应窗口。 [正式自然样本](local-112.md#2026-12-01-首个正式自然样本)
+- 本批后端全量 19,059 通过、71 按条件跳过，PIT 1,097 通过，Web 单测 2,301 通过。Python 与 Web 类型检查、43 条后端依赖约束、Web 架构及构建预算通过。候选 `ddf8e2da6` 的长窗、成交下钻、对比及费用四条 Chromium 路线共 12 项通过。曾在仓内指定 `pytest` 临时目录，三项夹具因此误识别检出边界，恢复默认临时目录后全量通过。 [后端全量](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/backend-full-final.log) · [PIT](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/pit-ddf8e2da6.log) · [Web 单测](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/web-full-ddf8e2da6.log) · [同版制品构建](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/web-build-ddf8e2da6.log) · [长窗 Chromium](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/chromium-fixtures.log) · [其余三条路线](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/chromium-fixtures-rest.log)
 | 正式交付与本人验收 | 正式切换、T4 到件、连续自然运行、适用账户业务及本人签收继续沿原票分别取证。 |
