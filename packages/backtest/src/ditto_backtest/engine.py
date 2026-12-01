@@ -23,6 +23,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import cast, overload
 
+import orjson
 from ditto_execution.orders.model import Order
 from ditto_execution.orders.ticket import OrderTicket
 from ditto_execution.targets import TargetPortfolioLike
@@ -36,10 +37,12 @@ from ditto_kernel import traced
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.synchronizer import TimeSlice
 from ditto_portfolio.accounting import AccountView, FillEvent
+from ditto_risk.post_trade import CheckpointablePostTradeGuard
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle
 from loguru import logger
 
+from ditto_backtest._checkpoint_codec import payload_mapping
 from ditto_backtest.config import EngineConfig, EngineMode
 from ditto_backtest.data_feed import (
     ExecutionCalendarFeed,
@@ -184,6 +187,7 @@ class EngineLoop:
         )
         self._recorded_trade_ids = self._restored_trade_ids()
         self._restore_continuous_risk_state()
+        self._restore_post_trade_guard()
         self._steps = self._build_steps()
 
     # -- R1: __init__ helpers --------------------------------------------------
@@ -271,6 +275,22 @@ class EngineLoop:
         self._risk_runtime.restore_state_json(
             risk_state_json,
             self._brokerage.get_account(),
+        )
+
+    def _restore_post_trade_guard(self) -> None:
+        if self._restore_runtime_state is None:
+            return
+        saved = self._restore_runtime_state.post_trade_guard_state_json
+        if saved is None and self._post_trade_guard is None:
+            return
+        if saved is None or not isinstance(
+            self._post_trade_guard, CheckpointablePostTradeGuard
+        ):
+            raise ValueError(
+                "checkpoint requires the original restorable post-trade guard"
+            )
+        self._post_trade_guard.restore_checkpoint_state(
+            payload_mapping(orjson.loads(saved))
         )
 
     def _restore_delayed_signals(self) -> None:
@@ -606,7 +626,14 @@ class EngineLoop:
         # The last execution day is not durable until terminal report and
         # artifacts commit. On a crash, the previously published
         # checkpoint remains a resumable boundary and the last day is replayed.
-        if self._on_checkpoint is not None and checkpoint.can_resume:
+        if (
+            self._on_checkpoint is not None
+            and checkpoint.can_resume
+            and (
+                self._post_trade_guard is None
+                or isinstance(self._post_trade_guard, CheckpointablePostTradeGuard)
+            )
+        ):
             self._on_checkpoint(checkpoint)
 
     def _refresh_final_checkpoint(self, account_view: AccountView) -> None:
@@ -683,12 +710,18 @@ class EngineLoop:
                     if self._risk_runtime is not None
                     else "{}"
                 ),
+                post_trade_guard_state_json=self._post_trade_guard_state(),
                 r4_enabled=(
                     self._portfolio_constructor is not None
                     or self._risk_runtime is not None
                 ),
             )
         )
+
+    def _post_trade_guard_state(self) -> str | None:
+        if isinstance(self._post_trade_guard, CheckpointablePostTradeGuard):
+            return canonical_json(self._post_trade_guard.checkpoint_state())
+        return "null" if self._post_trade_guard is not None else None
 
     def _pending_order_tickets(self) -> tuple[OrderTicket, ...]:
         """Read pending order tickets when the brokerage exposes a real order book."""

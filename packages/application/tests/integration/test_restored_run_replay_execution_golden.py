@@ -42,8 +42,8 @@ from ditto_data.provider import BarQuery, DataProvider, InstrumentQuery
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.audit import ExecutionAuditService
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.strategy import RiskScope, RunStatus
-from ditto_risk.post_trade import RiskAction, RiskActionType, RiskSeverity
+from ditto_kernel.strategy import RunStatus
+from ditto_risk.drawdown.rules import DrawdownStateSnapshot, MaxDrawdownRule
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.parameters import (
@@ -646,19 +646,8 @@ def test_catalog_execution_options_reject_orders_and_restore_risk_state(tmp_path
         False, None, reason_code="case_rejection", reason="fixture risk limit"
     )
     risk.snapshot_state_json.return_value = '{"observed_limit":0.1}'
-    guard = MagicMock()
-    guard.scan.return_value = [
-        RiskAction(
-            RiskActionType.ALERT,
-            None,
-            RiskScope.PORTFOLIO,
-            RiskSeverity.WARNING,
-            "case_guard",
-            "fixture guard",
-            0.25,
-            0.20,
-        )
-    ]
+    guard = MaxDrawdownRule()
+    guard.restore(DrawdownStateSnapshot(peak_nav=1_300_000.0))
     options = BacktestServiceOptions(
         artifact_dir=str(tmp_path),
         portfolio_constructor=constructor,
@@ -679,7 +668,7 @@ def test_catalog_execution_options_reject_orders_and_restore_risk_state(tmp_path
     assert root.fill_log == ()
     assert root.target_turnover == ((TRADE_DATES[0], 0.10),)
     assert root.alpha_stats.total_turnover == 0.0
-    assert root.risk_log[0].rule_id == "case_guard"
+    assert root.risk_log[0].rule_id == "max_drawdown"
     assert "case_rejection" in (root.pre_trade_log[0].reason or "")
 
     child_id = ResumeRunHandler(
@@ -688,15 +677,17 @@ def test_catalog_execution_options_reject_orders_and_restore_risk_state(tmp_path
     ).handle(ResumeRunCommand(run_id="risk-root"))
     record = control.get_run(child_id)
     assert record is not None
+    restored_guard = MaxDrawdownRule()
     child = factory.build_backtest_service_from_catalog(
         config=_config_from_record(record),
-        options=options,
+        options=replace(options, post_trade_guard=restored_guard),
     ).run()
     risk.restore_state_json.assert_called_once()
     assert risk.restore_state_json.call_args.args[0] == '{"observed_limit":0.1}'
     assert child.target_turnover == root.target_turnover
     assert risk.daily_scan.call_count == len(TRADE_DATES)
     assert {row.trade_date for row in child.risk_log} == set(TRADE_DATES)
+    assert restored_guard.snapshot().peak_nav == 1_300_000.0
     assert child.fill_log == ()
 
 

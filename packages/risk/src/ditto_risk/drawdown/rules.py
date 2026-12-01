@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from math import isfinite
 
 from ditto_kernel.strategy import RiskScope
 from ditto_portfolio.accounting import AccountView
@@ -72,6 +74,31 @@ class MaxDrawdownRule:
     def restore(self, state: DrawdownStateSnapshot) -> None:
         """从快照恢复 peak NAV 状态。"""
         self._peak_nav = state.peak_nav
+
+    def checkpoint_state(self) -> dict[str, object]:
+        """Retain the peak and the rule thresholds used to interpret it."""
+        return {
+            "rule": "max_drawdown",
+            "warning_threshold": self._warning_threshold,
+            "emergency_threshold": self._emergency_threshold,
+            "peak_nav": self.snapshot().peak_nav,
+        }
+
+    def restore_checkpoint_state(self, payload: Mapping[str, object]) -> None:
+        """Restore the peak only for the original drawdown rule configuration."""
+        previous = dict(payload)
+        expected = self.checkpoint_state()
+        peak = previous.pop("peak_nav", None)
+        expected.pop("peak_nav")
+        if (
+            previous != expected
+            or not isinstance(peak, int | float)
+            or isinstance(peak, bool)
+            or not isfinite(peak)
+            or peak < 0.0
+        ):
+            raise ValueError("drawdown checkpoint configuration or peak is invalid")
+        self.restore(DrawdownStateSnapshot(peak_nav=float(peak)))
 
     def scan(
         self,

@@ -255,6 +255,30 @@ class TestLaunchPortfolioControls:
         assert turnover == pytest.approx(0.20)
         assert "max_turnover" in " ".join(result["reason_codes"][0])
 
+    @pytest.mark.parametrize("turnover_priority", [0, 100])
+    def test_turnover_spends_budget_reducing_an_overweight_holding_first(
+        self,
+        turnover_priority: int,
+    ) -> None:
+        frame = pl.DataFrame({"instrument_id": range(2, 12), "weight": [0.1] * 10})
+        checker = ConstraintChecker(
+            (
+                MaxWeightConstraint(max_weight=0.1),
+                MaxTurnoverConstraint(max_turnover=0.30, priority=turnover_priority),
+            )
+        )
+        weights = _weights_dict(checker.check(frame, account_weights={1: 0.15}))
+        assert 0 < weights[1] <= 0.10
+        buys = sum(weights[iid] for iid in range(2, 12))
+        assert buys > 0
+        assert 0.15 - weights[1] + buys == pytest.approx(0.30)
+
+        constrained = checker.check(frame, account_weights={1: 0.60})
+        weights = _weights_dict(constrained)
+        assert weights[1] == pytest.approx(0.30)
+        assert all(weights[iid] == 0.0 for iid in range(2, 12))
+        assert "infeasible" in " ".join(constrained["reason_codes"][0])
+
 
 # ---------------------------------------------------------------------------
 # ConstraintChecker -- Boundary Tests

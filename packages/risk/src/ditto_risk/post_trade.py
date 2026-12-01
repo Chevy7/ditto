@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.strategy import RiskScope as _RiskScope
@@ -23,6 +23,7 @@ from ditto_portfolio.accounting import AccountView
 
 __all__ = [
     "BarSlice",
+    "CheckpointablePostTradeGuard",
     "CompositePostTradeGuard",
     "PostTradeRiskGuard",
     "RiskAction",
@@ -131,6 +132,19 @@ class PostTradeRiskGuard(Protocol):
 
     def reset(self) -> None:
         """重置内部状态，确保跨回测隔离。"""
+        ...
+
+
+@runtime_checkable
+class CheckpointablePostTradeGuard(PostTradeRiskGuard, Protocol):
+    """A guard that can verify and restore its exact running state."""
+
+    def checkpoint_state(self) -> Mapping[str, object]:
+        """Encode configuration identity and mutable state."""
+        ...
+
+    def restore_checkpoint_state(self, payload: Mapping[str, object]) -> None:
+        """Verify configuration and restore the saved state."""
         ...
 
 

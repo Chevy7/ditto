@@ -209,7 +209,15 @@ def _target_turnover_from_payload(
     data: Mapping[str, object],
 ) -> tuple[tuple[str, float], ...]:
     rows = payload_mapping(data.get("target_turnover", {}))
-    return tuple((day, payload_float(rows, day)) for day in sorted(rows))
+    series = tuple((day, payload_float(rows, day)) for day in sorted(rows))
+    if "target_turnover" in data and not series:
+        raise ValueError("empty checkpoint target turnover must be omitted")
+    for day, value in series:
+        if date.fromisoformat(day).isoformat() != day:
+            raise ValueError("checkpoint target turnover requires an ISO trade date")
+        if value < 0:
+            raise ValueError("checkpoint target turnover must be non-negative")
+    return series
 
 
 def _daily_payloads(

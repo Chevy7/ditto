@@ -809,6 +809,14 @@ class ResumeRunHandler:
         config_data = _load_config_json(record.config_json)
         if self._workbench_only and "data_catalog_identities" in config_data:
             raise AppCommandError("Cannot resume without a saved workbench request")
+        code_version = command.workbench_code_version
+        if (
+            code_version is not None
+            and config_data.get("workbench_code_version") != code_version
+        ):
+            raise AppCommandError(
+                "Checkpoint code identity differs. Use the original build."
+            )
         config_data["start_date"] = checkpoint.resume_from
         config_data.pop("decision_dates", None)
         config_data["resume_from_run_id"] = run_id
@@ -827,8 +835,6 @@ class ResumeRunHandler:
             "resume_runtime_state_hash": checkpoint.runtime_state_hash,
         }
         config_data.update({key: value for key, value in state.items() if value})
-        if command.workbench_code_version is not None:
-            config_data["workbench_code_version"] = command.workbench_code_version
         config_json = orjson.dumps(config_data).decode("utf-8")
 
         new_run_id = uuid.uuid4().hex[:8]

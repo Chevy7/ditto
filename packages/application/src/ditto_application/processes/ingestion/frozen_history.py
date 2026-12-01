@@ -4530,6 +4530,9 @@ class FrozenHistoryProvider:
                         for event in self.cash_dividends
                     ),
                 )
+                factors = self._reviewed_huangtai_suspension_factors(
+                    bars, factors, query
+                )
             except ValueError as error:
                 raise AppBuilderError(str(error)) from error
         if self.restricted_suspension_valuation:
@@ -4557,6 +4560,76 @@ class FrozenHistoryProvider:
             self._apply_suspended_stock_references(bars)
             if self._asset_class == "stock"
             else bars
+        )
+
+    def _reviewed_huangtai_suspension_factors(
+        self, bars: pl.DataFrame, factors: pl.DataFrame, query: BarQuery
+    ) -> pl.DataFrame:
+        """Recover two verified native factors omitted from later market pulls."""
+        ticker = "000995.SZ"
+        iid = InstrumentId(1000410)
+        anchor_close = 7.47
+        native_factor = 1.686
+        sessions = (date(2019, 5, 13), date(2019, 5, 14))
+        reviewed_at = datetime.fromisoformat("2026-12-01T03:05:00Z")
+        if (
+            ticker not in query.instruments
+            or self._ticker_ids.get(ticker) != iid
+            or self.frozen_at < reviewed_at
+            or query.start > sessions[-1].isoformat()
+            or query.end < sessions[0].isoformat()
+        ):
+            return factors
+        keys = ["instrument_id", "trade_date"]
+        targets = bars.filter(
+            pl.col("instrument_id") == iid,
+            pl.col("trade_date").is_in(sessions),
+            pl.col("is_valuation_only") & pl.col("is_suspended"),
+            (pl.col("volume") == 0) & (pl.col("amount") == 0),
+            pl.col("valuation_date") == date(2019, 4, 25),
+            pl.col("close") == anchor_close,
+            pl.col("source_snapshot_id").str.starts_with(
+                "snapshot:tushare:stock_daily:"
+            ),
+            pl.col("status_source_snapshot_id").is_not_null(),
+        ).join(factors.select(keys), on=keys, how="anti")
+        if targets.is_empty():
+            return factors
+        source_id = (
+            "snapshot:tushare:adj_factor:sha256:"
+            "6901ce534a895bcd8e57f01f6636c26ab2a19f1147df1fd252979f1cee5be88c"
+        )
+        snapshot = next(
+            (
+                item
+                for item in self._list_sources(
+                    dataset_id="adj_factor", source="tushare"
+                )
+                if item.snapshot_id == source_id
+                and item.snapshot_id in self._completed_ids
+            ),
+            None,
+        )
+        if snapshot is None:
+            return factors
+        recovered = self._read_selected_snapshot(
+            snapshot,
+            targets.select("source_ticker", "trade_date").with_columns(
+                pl.lit(source_id).alias("source_snapshot_id")
+            ),
+            {ticker: iid},
+            "trade_date",
+        ).filter(
+            pl.col("knowledge_date") == pl.col("trade_date"),
+            pl.col("adj_factor") == native_factor,
+        )
+        if recovered.height != targets.height:
+            return factors
+        self._source_evidence(snapshot)["suspension_valuation_recovered_dates"] = [
+            str(day) for day in sorted(recovered["trade_date"])
+        ]
+        return pl.concat(
+            [factors, recovered.select(factors.columns)], how="vertical_relaxed"
         )
 
     @staticmethod

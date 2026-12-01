@@ -68,6 +68,7 @@ class EngineRuntimeCapture:
     audit_collector: ExecutionAuditCollector | None
     portfolio_construction_evidence_json: str | None = None
     risk_state_json: str | None = None
+    post_trade_guard_state_json: str | None = None
     r4_enabled: bool = False
 
 
@@ -119,8 +120,6 @@ def capture_runtime_state(
     capture: EngineRuntimeCapture,
 ) -> BacktestRuntimeStateSnapshot:
     """Capture all mutable state that affects a resumed research backtest."""
-    # Research construction currently rejects post_trade_guard, so stateful
-    # MaxDrawdownRule peak state is not reachable on this Task's resume path.
     planner_counter = _snapshot_planner_counter(capture.planner)
     brokerage_counter = _snapshot_brokerage_counter(capture.brokerage)
     audit_state_json = (
@@ -142,6 +141,7 @@ def capture_runtime_state(
                 capture.portfolio_construction_evidence_json
             ),
             risk_state_json=capture.risk_state_json,
+            post_trade_guard_state_json=capture.post_trade_guard_state_json,
             r4_enabled=capture.r4_enabled,
             attest_exact=(
                 planner_counter is not None

@@ -453,6 +453,7 @@ class BacktestRuntimeStateCapture:
     audit_state_json: str | None = None
     portfolio_construction_evidence_json: str | None = None
     risk_state_json: str | None = None
+    post_trade_guard_state_json: str | None = None
     r4_enabled: bool = False
     attest_exact: bool = True
 
@@ -474,6 +475,7 @@ class BacktestRuntimeStateSnapshot:
     portfolio_construction_evidence_json: str | None = None
     risk_state_json: str | None = None
     runtime_state_version: int | None = None
+    post_trade_guard_state_json: str | None = None
 
     def __post_init__(self) -> None:
         """Reject invalid persisted counter values at the DTO boundary."""
@@ -505,6 +507,7 @@ class BacktestRuntimeStateSnapshot:
                 self.portfolio_construction_evidence_json,
             ),
             ("risk_state_json", self.risk_state_json),
+            ("post_trade_guard_state_json", self.post_trade_guard_state_json),
         ):
             if payload_json is not None:
                 require_canonical_json(name, payload_json)
@@ -542,6 +545,7 @@ class BacktestRuntimeStateSnapshot:
                 state.portfolio_construction_evidence_json
             ),
             risk_state_json=state.risk_state_json,
+            post_trade_guard_state_json=state.post_trade_guard_state_json,
             runtime_state_version=(
                 (
                     _R4_EXACT_RUNTIME_STATE_VERSION
@@ -601,6 +605,8 @@ class BacktestRuntimeStateSnapshot:
             "delayed_signals": [signal.to_payload() for signal in self.delayed_signals],
             "pending_orders": [order.to_payload() for order in self.pending_orders],
         }
+        if self.post_trade_guard_state_json is not None:
+            payload["post_trade_guard_state_json"] = self.post_trade_guard_state_json
         if self.runtime_state_version is not None:
             return self._versioned_payload(payload)
         if self.rebalance_calendar_start is not None:
@@ -684,6 +690,11 @@ class BacktestRuntimeStateSnapshot:
                     "pending_orders",
                     "planner_id_counter",
                     *(("portfolio_construction_evidence_json",) if is_r4 else ()),
+                    *(
+                        ("post_trade_guard_state_json",)
+                        if "post_trade_guard_state_json" in data
+                        else ()
+                    ),
                     "rebalance_calendar_start",
                     *(("risk_state_json",) if is_r4 else ()),
                     "runtime_state_version",
@@ -754,6 +765,9 @@ class BacktestRuntimeStateSnapshot:
                 else payload_optional_str(data, "risk_state_json")
             ),
             runtime_state_version=version_payload,
+            post_trade_guard_state_json=payload_optional_str(
+                data, "post_trade_guard_state_json"
+            ),
         )
 
     @classmethod

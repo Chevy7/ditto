@@ -15,6 +15,7 @@ from __future__ import annotations
 import operator
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
+from math import fsum
 from typing import Protocol
 
 import polars as pl
@@ -337,6 +338,7 @@ class MaxTurnoverConstraint:
         frame: pl.DataFrame,
         *,
         account_weights: Mapping[Hashable, float] | None = None,
+        max_weight: float = 1.0,
     ) -> ConstraintAdjustment:
         """Limit total target-weight movement from supplied previous holdings."""
         previous = (
@@ -351,14 +353,12 @@ class MaxTurnoverConstraint:
         if not previous:
             return ConstraintAdjustment(self.constraint_id, dict(weights), ())
 
-        requested = (
-            dict.fromkeys(previous, 0.0) | weights
-            if account_weights is not None
-            else weights
-        )
+        if account_weights is not None:
+            return self._fit_account_turnover(weights, account_weights, max_weight)
+
         turnover = sum(
             abs(weight - _lookup_previous_weight(previous, iid))
-            for iid, weight in requested.items()
+            for iid, weight in weights.items()
         )
         max_turnover = max(self.max_turnover, 0.0)
         if turnover <= max_turnover or turnover == 0.0:
@@ -368,13 +368,51 @@ class MaxTurnoverConstraint:
         adjusted = {
             iid: _lookup_previous_weight(previous, iid)
             + (weight - _lookup_previous_weight(previous, iid)) * scale
-            for iid, weight in requested.items()
+            for iid, weight in weights.items()
         }
         reason = (
             f"{self.constraint_id}: turnover {turnover:.4f} "
             f"> {max_turnover:.4f}, scaled by {scale:.4f}"
         )
         return ConstraintAdjustment(self.constraint_id, adjusted, (reason,))
+
+    def _fit_account_turnover(
+        self,
+        desired: dict[Hashable, float],
+        previous: Mapping[Hashable, float],
+        max_weight: float,
+    ) -> ConstraintAdjustment:
+        """Spend the available turnover first on holdings over the weight cap."""
+        target = dict.fromkeys(previous, 0.0) | desired
+        anchors = {iid: min(previous.get(iid, 0.0), max_weight) for iid in target}
+        reduction = fsum(
+            previous.get(iid, 0.0) - weight for iid, weight in anchors.items()
+        )
+        limit = max(self.max_turnover, 0.0)
+        if reduction > limit:
+            # The two limits are jointly infeasible. Use only the permitted
+            # reductions and leave any remaining overweight for a later decision.
+            scale = limit / reduction
+            weights = {
+                iid: previous.get(iid, 0.0) + (anchor - previous.get(iid, 0.0)) * scale
+                for iid, anchor in anchors.items()
+            }
+            reason = (
+                f"{self.constraint_id}: weight cap infeasible "
+                f"within turnover {limit:.4f}"
+            )
+            return ConstraintAdjustment(self.constraint_id, weights, (reason,))
+        movement = fsum(abs(weight - anchors[iid]) for iid, weight in target.items())
+        budget = limit - reduction
+        if movement <= budget:
+            return ConstraintAdjustment(self.constraint_id, dict(desired), ())
+        scale = budget / movement
+        weights = {
+            iid: anchors[iid] + (weight - anchors[iid]) * scale
+            for iid, weight in target.items()
+        }
+        reason = f"{self.constraint_id}: target changes limited to {limit:.4f}"
+        return ConstraintAdjustment(self.constraint_id, weights, (reason,))
 
 
 class ConstraintChecker:
@@ -413,11 +451,27 @@ class ConstraintChecker:
         selected = weights.keys()
         all_reasons: list[str] = []
 
-        for constraint in sorted(
-            self._constraints, key=operator.attrgetter("priority")
-        ):
+        max_weight = min(
+            (
+                constraint.max_weight
+                for constraint in self._constraints
+                if isinstance(constraint, MaxWeightConstraint)
+            ),
+            default=1.0,
+        )
+        ordered = sorted(self._constraints, key=operator.attrgetter("priority"))
+        if account_weights is not None:
+            ordered.sort(
+                key=lambda constraint: isinstance(constraint, MaxTurnoverConstraint)
+            )
+        for constraint in ordered:
             result = (
-                constraint.check(weights, frame, account_weights=account_weights)
+                constraint.check(
+                    weights,
+                    frame,
+                    account_weights=account_weights,
+                    max_weight=max_weight,
+                )
                 if isinstance(constraint, MaxTurnoverConstraint)
                 else constraint.check(weights, frame)
             )

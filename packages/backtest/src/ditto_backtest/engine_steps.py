@@ -276,6 +276,7 @@ def _build_strategy_step(deps: StepDeps) -> StrategyStep:
         strategy_id=deps.config.strategy_id,
         strategy_run_id=deps.config.strategy_run_id,
         input_bundle_builder=builder,
+        use_account_weights=deps.config.research_snapshot_id is None,
     )
 
 

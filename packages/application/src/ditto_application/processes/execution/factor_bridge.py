@@ -59,7 +59,6 @@ from ditto_application.processes.execution._factor_bundle import (
     build_prediction_aware_bundle_builder as _build_prediction_aware_bundle_builder,
 )
 from ditto_application.processes.execution._factor_bundle import (
-    factor_history_days,
     uses_observed_close_row,
 )
 
@@ -89,6 +88,7 @@ def build_backtest_input_bundle_builder(
     strategy_id: str,
     run_id: str,
     prediction_signals: pl.DataFrame | None = None,
+    observed_close_returns: bool = True,
 ) -> Callable[[StepContext], StrategyInputBundle] | None:
     """Select the factor, prediction, stock-exposure, or engine-default path."""
     if compiled is not None and prediction_signals is not None:
@@ -101,7 +101,7 @@ def build_backtest_input_bundle_builder(
         )
     if compiled is not None:
         return build_factor_aware_bundle_builder(
-            bridge=FactorBridge(),
+            bridge=FactorBridge(observed_close_returns=observed_close_returns),
             compiled=compiled,
             data_feed=data_feed,
             strategy_id=strategy_id,
@@ -380,7 +380,7 @@ def compiled_expressions_actual_max_lookback(
                 "reason": "compiled_factor_lookback_state_drift",
             },
         )
-    return factor_history_days(compiled.expressions)
+    return max(lookbacks, default=0)
 
 
 class FactorBridge:
@@ -393,6 +393,7 @@ class FactorBridge:
         factor_registry: Mapping[str, FactorSpec] | None = None,
         factor_versions: Mapping[str, int] | None = None,
         require_registered_factor_ids: bool = False,
+        observed_close_returns: bool = True,
     ) -> None:
         self._compiler = compiler if compiler is not None else ExpressionCompiler()
         # 因子 ID → 真实表达式的解析 registry。默认用 ALL_FACTOR_SPECS，
@@ -412,6 +413,7 @@ class FactorBridge:
             }
         )
         self._require_registered_factor_ids = require_registered_factor_ids
+        self.observed_close_returns = observed_close_returns
 
     def _resolve_expression(self, expr_or_id: str) -> str:
         """Resolve a factor ID while preserving legacy raw-expression behavior."""
@@ -648,7 +650,7 @@ class FactorBridge:
                 factor_columns, compiled.expressions, strict=True
             ):
                 enriched = expression.evaluate(enriched, name)
-        if "quote_trade_date" in enriched.columns:
+        if self.observed_close_returns and "quote_trade_date" in enriched.columns:
             enriched = enriched.with_columns(
                 pl.when(pl.col("quote_trade_date").is_not_null())
                 .then(pl.col(name).shift(1).over("instrument_id"))

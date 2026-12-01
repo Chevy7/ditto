@@ -63,6 +63,9 @@ class _CompiledExpressionSet(Protocol):
 class _FactorSignalComputer[CompiledT: _CompiledExpressionSet](Protocol):
     """Structural signal-computation seam that keeps this module cycle-free."""
 
+    @property
+    def observed_close_returns(self) -> bool: ...
+
     def compute_signals(
         self,
         df: pl.DataFrame,
@@ -201,10 +204,13 @@ def build_factor_aware_bundle_builder[CompiledT: _CompiledExpressionSet](
     run_id: str,
 ) -> Callable[[StepContext], StrategyInputBundle]:
     """Build a reusable factor-aware input-bundle factory for one run."""
+    required = (
+        factor_history_days(compiled.expressions)
+        if bridge.observed_close_returns
+        else max((expr.analysis.lookback for expr in compiled.expressions), default=0)
+    )
     lookback_days = (
-        max(1, factor_history_days(compiled.expressions))
-        if compiled.expressions
-        else REGIME_DEFAULT_LOOKBACK
+        max(1, required) if compiled.expressions else REGIME_DEFAULT_LOOKBACK
     )
 
     def _build(ctx: StepContext) -> StrategyInputBundle:

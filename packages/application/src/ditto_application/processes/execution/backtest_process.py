@@ -647,6 +647,7 @@ class BacktestService:
             strategy_id=self._config.strategy_id,
             run_id=run_id,
             prediction_signals=self._options.prediction_signals,
+            observed_close_returns=self._config.research_snapshot_id is None,
         )
         run_svc = self._options.run_service
         should_stop: Callable[[], bool] | None = None
