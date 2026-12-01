@@ -473,11 +473,22 @@ export async function fetchBacktestBenchmark(runId: string): Promise<BacktestBen
 	};
 }
 
-export async function fetchBacktestTrades(runId: string): Promise<BacktestTradeRecord[]> {
-	const rows = await apiClient.get("/api/v1/backtests/runs/{run_id}/trades", {
-		params: { path: { run_id: runId } },
+export async function fetchBacktestTrades(runId: string, offset: number, limit = 20, signal?: AbortSignal) {
+	const { data: rows, pagination } = await apiClient.getPayload("/api/v1/backtests/runs/{run_id}/trades", {
+		params: { path: { run_id: runId }, query: { offset, limit } },
+		...(signal ? { signal } : {}),
 	});
-	return rows.map((row) => ({
+	if (
+		!pagination ||
+		pagination.offset !== offset ||
+		pagination.limit !== limit ||
+		!Number.isSafeInteger(pagination.total) ||
+		pagination.total < offset ||
+		rows.length !== Math.min(limit, pagination.total - offset)
+	) {
+		throw new Error("成交分页与记录总数不一致。");
+	}
+	const trades: BacktestTradeRecord[] = rows.map((row) => ({
 		tradeDate: row.trade_date,
 		instrumentId: row.instrument_id,
 		direction: row.direction,
@@ -488,6 +499,17 @@ export async function fetchBacktestTrades(runId: string): Promise<BacktestTradeR
 		quantity: row.quantity,
 		pnl: row.pnl,
 	}));
+	return { trades, total: pagination.total, offset, limit };
+}
+
+export async function fetchAllBacktestTrades(runId: string, total: number): Promise<BacktestTradeRecord[]> {
+	const trades: BacktestTradeRecord[] = [];
+	while (trades.length < total) {
+		const page = await fetchBacktestTrades(runId, trades.length, 100);
+		if (page.total !== total) throw new Error("导出期间成交记录发生变化，请刷新后重试。");
+		trades.push(...page.trades);
+	}
+	return trades;
 }
 
 export async function fetchBacktestAudit(runId: string): Promise<BacktestAuditRecord[]> {

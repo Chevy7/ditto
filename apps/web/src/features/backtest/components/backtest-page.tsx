@@ -275,7 +275,7 @@ export function BacktestPage() {
 										) : null}
 										{reportQuery.data ? <BacktestFeeStatementView statement={reportQuery.data.feeStatement} /> : null}
 										{reportQuery.data ? <BacktestDividends statement={reportQuery.data.dividendStatement} /> : null}
-										<BacktestTrades jobId={runId} />
+										<BacktestTrades key={runId} jobId={runId} />
 									</div>
 								</WorkbenchPanel>
 							</TabsContent>

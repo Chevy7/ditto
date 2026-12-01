@@ -129,7 +129,7 @@ test.describe
 		await expect(records.first()).toBeVisible();
 		const tableRows = await records.count();
 
-		const exportButton = page.getByRole("button", { name: "导出成交 CSV" });
+		const exportButton = page.getByRole("button", { name: "导出全部成交 CSV" });
 		await exportButton.focus();
 		const downloaded = page.waitForEvent("download");
 		await page.keyboard.press("Enter");

@@ -8,7 +8,7 @@ function csvCell(value: string | number): string {
 }
 
 /**
- * 成交记录表的同源 CSV 导出：行数据直接来自成交表消费的同一读取结果，
+ * 成交记录表的同源 CSV 导出：行数据来自成交记录接口的全部分页，
  * 不重算、不排序、不补列；身份以注释行携带，便于导出物独立归因。
  */
 export function toTradesCsv(runId: string, trades: readonly BacktestTradeRecord[]): string {
@@ -40,7 +40,7 @@ export function toTradesCsv(runId: string, trades: readonly BacktestTradeRecord[
 	);
 	return [
 		`# run_id=${runId}`,
-		`# source=GET /api/v1/backtests/runs/${runId}/trades（与成交记录表同一读取结果）`,
+		`# source=GET /api/v1/backtests/runs/${runId}/trades（全部分页）`,
 		header.join(","),
 		...rows,
 	].join("\r\n");

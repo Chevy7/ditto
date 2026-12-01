@@ -119,6 +119,7 @@ function registerHandlers() {
 		),
 		http.get("/api/v1/backtests/runs/bt-live-001/trades", () =>
 			HttpResponse.json({
+				pagination: { total: 1, offset: 0, limit: 20, has_more: false },
 				data: [
 					{
 						trade_date: "2025-04-03",
