@@ -2032,6 +2032,55 @@ def test_recent_history_matches_full_adjustment_with_sparse_and_late_factors():
     ).equals(expected.filter(pl.col("instrument_id") == int(_IID)))
 
 
+@pytest.mark.parametrize("stock", [True, False])
+def test_frozen_adjustment_uses_mode_specific_factor_lineage(stock):
+    provider, _, _ = _provider(stock=stock, future_close=200.0)
+    dataset = "adj_factor" if stock else "fund_adj"
+    factors = provider._frame_view(dataset).collect()
+    factors = factors.with_columns(
+        pl.when(pl.col("trade_date") < date(2014, 10, 16))
+        .then(2.0)
+        .otherwise(4.0)
+        .alias("adj_factor"),
+        pl.when(pl.col("trade_date") < date(2014, 10, 16))
+        .then(pl.lit("before-action"))
+        .otherwise(pl.lit("after-action"))
+        .alias("source_snapshot_id"),
+    )
+    late_revision = factors.tail(1).with_columns(
+        pl.lit(5.0).alias("adj_factor"),
+        pl.lit("revised-factor").alias("source_snapshot_id"),
+    )
+    provider._frames[dataset] = pl.concat([factors.head(4), late_revision])
+    query = BarQuery(
+        instruments=("000001.SZ" if stock else "510300.SH",),
+        start="2014-10-13",
+        end="2014-10-17",
+        asof="2014-10-17",
+        adj="hfq",
+    )
+
+    hfq = provider.get_bars(query)
+    assert hfq["close"].to_list() == [20.0, 20.0, 20.0, 40.0]
+    assert hfq["adjustment_source_snapshot_id"].to_list() == [
+        "before-action",
+        "before-action",
+        "before-action",
+        "after-action",
+    ]
+    later = provider.get_bars(replace(query, asof="2014-10-18"))
+    assert later["close"][-1] == 1000.0
+    assert later["adjustment_source_snapshot_id"][-1] == "revised-factor"
+
+    qfq = provider.get_bars(replace(query, adj="qfq"))
+    assert qfq["close"].to_list() == [5.0, 5.0, 5.0, 10.0]
+    assert (
+        qfq["adjustment_baseline_source_snapshot_id"].to_list() == ["after-action"] * 4
+    )
+    assert qfq["adjustment_source_snapshot_id"][0].startswith("snapshot-set:")
+    assert qfq["adjustment_source_snapshot_id"][-1] == "after-action"
+
+
 def test_issuer_restructuring_reference_requires_same_anchor_and_native_factors():
     provider, _, _ = _provider(stock=True)
     days = [date(2014, 10, day) for day in range(13, 18)]

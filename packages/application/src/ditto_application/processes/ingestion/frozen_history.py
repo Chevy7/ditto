@@ -4383,13 +4383,10 @@ class FrozenHistoryProvider:
         bars = self._range(dataset, query)
         if dataset == "index_daily":
             return bars
-        if dataset == "stock_daily":
-            self._reject_post_exit_quotes(bars, asset_class="stock")
-        if dataset == "etf_daily":
-            # ETF termination facts get the same conflict guard as stock
-            # delistings: a retained quote on/after the frozen exit day is a
-            # contradiction, not an executable price (#764).
-            self._reject_post_exit_quotes(bars, asset_class="etf")
+        if dataset in {"stock_daily", "etf_daily"}:
+            self._reject_post_exit_quotes(
+                bars, asset_class=dataset.removesuffix("_daily")
+            )
         factors = self._range(
             "fund_adj" if self._asset_class == "etf" else "adj_factor", query
         )
@@ -4407,6 +4404,8 @@ class FrozenHistoryProvider:
             adjusted = adjust_retained_bars(
                 bars, factors, adj=AdjType(query.adj), asof=cutoff
             )
+            if query.adj == "hfq":
+                return adjusted
             return adjusted.with_columns(
                 pl.struct(
                     "adjustment_source_snapshot_id",
