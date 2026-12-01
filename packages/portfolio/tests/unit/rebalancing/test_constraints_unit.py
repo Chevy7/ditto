@@ -307,6 +307,30 @@ class TestLaunchPortfolioControls:
             <= limit + 1e-12
         )
 
+    def test_account_turnover_rechecks_position_count_and_industry_together(
+        self,
+    ) -> None:
+        frame = pl.DataFrame(
+            {
+                "instrument_id": [1, 2, 3, 4],
+                "weight": [0.25] * 4,
+                "industry": ["X", "X", "Y", "Z"],
+            }
+        )
+        checker = ConstraintChecker(
+            (
+                IndustryMaxWeightConstraint(max_industry_weight=0.15),
+                MaxPositionsConstraint(max_positions=1),
+                MaxTurnoverConstraint(),
+            )
+        )
+        weights = _weights_dict(
+            checker.check(frame, account_weights={1: 0.17, 2: 0.17, 3: 0.10})
+        )
+        assert {
+            iid: weight for iid, weight in weights.items() if weight > 0
+        } == pytest.approx({1: 0.15})
+
 
 # ---------------------------------------------------------------------------
 # ConstraintChecker -- Boundary Tests

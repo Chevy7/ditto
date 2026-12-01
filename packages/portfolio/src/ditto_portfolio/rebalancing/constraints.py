@@ -535,8 +535,10 @@ class ConstraintChecker:
         """Keep other configured limits after interpolation retains old holdings."""
         reasons: list[str] = []
 
-        def apply(candidate: dict[Hashable, float]) -> dict[Hashable, float]:
-            for rule in constraints:
+        def apply(
+            candidate: dict[Hashable, float], rules: Sequence[Constraint] = constraints
+        ) -> dict[Hashable, float]:
+            for rule in rules:
                 result = rule.check(candidate, frame)
                 candidate = result.adjusted_weights
                 reasons.extend(result.reason_codes)
@@ -566,14 +568,22 @@ class ConstraintChecker:
 
         # If the planned exits exceed the budget, prioritize reductions in
         # existing holdings and skip new purchases for this decision.
+        retained_rules = sorted(
+            constraints, key=lambda rule: isinstance(rule, IndustryMaxWeightConstraint)
+        )
         clipped = apply(
-            {iid: min(weight, max_weight) for iid, weight in previous.items()}
+            {iid: min(weight, max_weight) for iid, weight in previous.items()},
+            retained_rules,
         )
         fallback = turnover.check(
             clipped, frame, account_weights=previous, max_weight=max_weight
         )
+        if apply(fallback.adjusted_weights) != fallback.adjusted_weights:
+            raise ValueError(
+                f"{turnover.constraint_id}: no compliant target within {limit:.4f}"
+            )
         reasons.extend(fallback.reason_codes)
-        reasons.append(f"{turnover.constraint_id}: sell budget exhausted, no new buys")
+        reasons.append(f"{turnover.constraint_id}: planned exits exceed budget")
         return fallback.adjusted_weights, tuple(reasons)
 
 
