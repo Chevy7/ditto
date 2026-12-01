@@ -1956,7 +1956,14 @@ class FrozenHistoryProvider:
         """Read a verified supplement only for the requesting replay."""
         strict = self._frame_view("stock_execution")
         self._frames["stock_execution"] = pl.concat(
-            [strict, resolved.select(strict.collect_schema().names())]
+            [
+                strict,
+                resolved.match_to_schema(
+                    strict.collect_schema(),
+                    missing_columns="insert",
+                    extra_columns="ignore",
+                ),
+            ]
         )
         keys = ["instrument_id", "trade_date"]
         gaps = self._frame_view("execution_gaps")
@@ -4171,12 +4178,16 @@ class FrozenHistoryProvider:
                     "verified": True,
                 }
             )
-        self._append_evidence(
-            "reconstructed_paid_rights",
-            quotes.with_columns(
-                pl.lit(None, dtype=pl.String).alias("execution_gap"),
-                pl.lit(identity).alias("rights_source_snapshot_id"),
-            ),
+        dataset = "reconstructed_paid_rights"
+        quotes = quotes.with_columns(
+            pl.lit(None, dtype=pl.String).alias("execution_gap"),
+            pl.lit(identity).alias("rights_source_snapshot_id"),
+        )
+        existing = self._frames.get(dataset)
+        self._frames[dataset] = (
+            pl.concat([existing.lazy(), quotes.lazy()], how="diagonal_relaxed")
+            if existing is not None
+            else quotes
         )
 
     def _record_paid_rights(self, issue: PaidRightsIssue) -> None:

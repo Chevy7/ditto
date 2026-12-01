@@ -29,3 +29,9 @@ Top 20 和 Top 10 同用 20 段收益、30% 目标换手上限、同一份原始
 在两处已核配股的固定版上，Top 20 到 2018-03-27 完成 1,033 日，次日被广汇能源的停牌除权估值阻断。Top 10 到 2017-05-02 完成 811 日，因可用磁盘触及回放保护线取消。读回两条归档的共同 811 个基准点，逐日一致。 [部分报告对账](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/final-sequential/partial-pair-readback.json) · [检查点](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/final-sequential/checkpoint-readback.json)
 
 广汇能源 3 月 28 日的境内结果已确认获配及除权，同时继续停牌。3 月 28 日至 4 月 9 日的七个交易日以既有发行人除权参考机制计算仅估值价格 3.81 元，原生因子及停牌状态均相符。4 月 10 日按正式复牌及原始收盘 4.03 元恢复交易，4 月 20 日新增股份解除卖出限制。停牌参考不得延伸到已确认复牌日，报告按最后有净值的交易日展示配股阶段，持有人成本批次在到账时登记。 [境内发行结果](https://static.cninfo.com.cn/finalpage/2018-03-28/1204527139.PDF) · [最终发行结果](https://static.cninfo.com.cn/finalpage/2018-04-10/1204597968.PDF) · [上市公告](https://static.cninfo.com.cn/finalpage/2018-04-17/1204641643.PDF) · [第三处补证回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/guanghui/publication-receipt.json)
+
+### 复用已有配股数据
+
+长窗的第四个断点是 2019-02-28 的东信和平。Tushare 已有当日原生报价、涨跌停和复权因子，Fuyao 的留存事件已有配股比例和价格。Fuyao 此前只被收盘对账消费，历史准备层缺少纯配股事件类型，导致持仓日的行情被隔离。2026-11-30 留存原件的 SHA-256 为 `bd03ea8beaa038fa0912d3fa891c29465058aa0d8e982315a9f4f7dedf0fef77`。当时的键级普查中，原窗 99 条配股事件有 98 条与原冻结版的公司行为缺口重合。
+
+准备层自动按回执时点固定辅源版本。纯配股经证券有效代码、原生参考前收、复权因子及正常行情规则核对后，发布已验证的行情补充。报价保留原始可知日，认购所需的登记、缴款、获配和上市仍须完整证据。补充只供显式放弃认购的普通历史重建使用。晚到、缺失、损坏及字段无效的辅源原件保留原缺口。变更此辅源只更新整体准备身份，未变的原生分区仍可复用。东信和平通过同一流程重开，前收 11.64 元、收盘 12.80 元，原生涨跌停 12.80／10.48 元，行情可知日仍为 2019-03-01。 [留存源及窄窗回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/prepare-retained-narrow.json)
