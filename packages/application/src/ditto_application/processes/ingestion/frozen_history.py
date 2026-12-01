@@ -4173,6 +4173,10 @@ class FrozenHistoryProvider:
                     "source": "fuyao",
                     "dataset": "reconstructed_paid_rights",
                     "checksum": snapshot.checksum,
+                    # The market-wide dump has no date parameters.
+                    "request_start": str(snapshot.events["trade_date"].min()),
+                    "request_end": str(snapshot.events["trade_date"].max()),
+                    "rows": snapshot.events.height,
                     "received_at": snapshot.observed_at.isoformat(),
                     "observed_at": snapshot.observed_at.isoformat(),
                     "verified": True,

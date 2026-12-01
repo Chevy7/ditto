@@ -669,7 +669,16 @@ class IssuerNoticeResponse(_HistoricalSourceIdentity):
     reference_close: float | None = None
 
 
-_HISTORICAL_SOURCES = TypeAdapter(list[HistoricalSourceResponse | IssuerNoticeResponse])
+class _LegacyPaidRightsSource(_HistoricalSourceIdentity):
+    """An earlier retained dump receipt with no stored coverage metadata."""
+
+    source: Literal["fuyao"]
+    dataset: str = Field(pattern=r"^reconstructed_paid_rights$")
+
+
+_HISTORICAL_SOURCES = TypeAdapter(
+    list[HistoricalSourceResponse | IssuerNoticeResponse | _LegacyPaidRightsSource]
+)
 
 
 class DailyParticipationResponse(BaseModel):
@@ -751,8 +760,23 @@ class BacktestRequestResponse(BaseModel):
 
     @classmethod
     def from_saved_request(cls, request: dict[str, object]) -> BacktestRequestResponse:
-        sources = _HISTORICAL_SOURCES.validate_python(request["sources"])
-        return cls.model_validate(
+        saved_sources = request["sources"]
+        if isinstance(saved_sources, list):
+            # Expose receipt fields while keeping recovery proof in the artifact.
+            recovery_fields = {
+                "suspension_valuation_recovered_dates",
+                "suspension_valuation_factor_overlap",
+            }
+            saved_sources = [
+                {key: value for key, value in row.items() if key not in recovery_fields}
+                if isinstance(row, dict)
+                and row.get("source") == "tushare"
+                and row.get("dataset") == "adj_factor"
+                else row
+                for row in saved_sources
+            ]
+        sources = _HISTORICAL_SOURCES.validate_python(saved_sources)
+        response = cls.model_validate(
             {
                 **request,
                 "sources": [
@@ -763,3 +787,9 @@ class BacktestRequestResponse(BaseModel):
                 ],
             }
         )
+        response.limitations[:0] = [
+            f"配股快照 {row.snapshot_id} 的早期回执未记录覆盖区间和行数。"
+            for row in sources
+            if isinstance(row, _LegacyPaidRightsSource)
+        ]
+        return response

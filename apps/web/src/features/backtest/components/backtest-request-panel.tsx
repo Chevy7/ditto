@@ -295,8 +295,9 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 											{request.sources.slice(receiptOffset, receiptOffset + RECEIPTS_PER_PAGE).map((source) => (
 												<li key={source.snapshotId} className="break-all">
 													{source.source} / {source.dataset}
-													{source.ticker ? ` · ${source.ticker}` : ""} · 业务请求区间 {source.startDate} →{" "}
-													{source.endDate} · {source.rows.toLocaleString("zh-CN")} 行 ·{" "}
+													{source.ticker ? ` · ${source.ticker}` : ""} ·{" "}
+													{source.dataset === "reconstructed_paid_rights" ? "留存事件日期范围" : "业务请求区间"}{" "}
+													{source.startDate} → {source.endDate} · {source.rows.toLocaleString("zh-CN")} 行 ·{" "}
 													{source.isVerifiedEmpty
 														? "已核验的空回执"
 														: source.verified

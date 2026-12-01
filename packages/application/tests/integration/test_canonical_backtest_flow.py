@@ -519,6 +519,16 @@ def test_frozen_paid_rights_quotes_reopen_only_for_declining_replay(tmp_path):
                     reconstruct_declined_rights=decline,
                 )
             )
+            (receipt,) = [
+                row
+                for row in provider.sources
+                if row["snapshot_id"] == source.source_snapshot_id
+            ]
+            assert (
+                receipt["request_start"],
+                receipt["request_end"],
+                receipt["rows"],
+            ) == (str(day), str(day), 1)
             assert provider.published_execution_view(None, "2014-10-13").filter(
                 affected
             ).collect().height == int(decline)
