@@ -13,7 +13,6 @@ from collections.abc import Callable
 from collections.abc import Mapping as MappingABC
 from contextlib import AbstractContextManager
 from datetime import UTC, date, datetime
-from functools import partial
 from importlib import import_module
 from pathlib import Path
 from typing import Protocol, cast
@@ -25,9 +24,6 @@ from ditto_application.processes.experiments.r2_live_gate_evidence import (
     NullR2LiveGateEvidenceReader,
     R2LiveGateEvidenceReader,
     R2LiveGateEvidenceSource,
-)
-from ditto_application.processes.ingestion.prepare_history import (
-    PaidRightsSnapshotReader,
 )
 from ditto_application.queries.source import SourceDataPort
 from ditto_data.quality.golden import GoldenDatasetSpec
@@ -73,7 +69,6 @@ from ditto_features.compile_cache import SQLiteCompileCacheBackend
 from ditto_platform.foundation import SQLiteClient, logger
 
 from ditto_apps.r2_live_evidence_source import load_r2_live_gate_source
-from ditto_apps.registry.infra.retained_fuyao import read_fuyao_paid_rights
 
 
 def latest_fuyao_dump(data_root: Path, kind: str) -> Path | None:
@@ -295,11 +290,6 @@ class ProtocolAdapterProvider(Provider):
     """Bridges concrete infrastructure types to Protocol interfaces."""
 
     scope = Scope.APP
-
-    @provide
-    def paid_rights_snapshot_reader(self, data_root: Path) -> PaidRightsSnapshotReader:
-        """Read the retained rights observations through the configured state root."""
-        return partial(read_fuyao_paid_rights, data_root)
 
     @provide
     def secondary_bars_source_protocol(

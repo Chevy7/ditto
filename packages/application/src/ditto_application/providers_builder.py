@@ -186,6 +186,11 @@ class AppBuilderFactory(Provider):
         )
 
     @provide
+    def default_paid_rights_snapshot_reader(self) -> PaidRightsSnapshotReader:
+        """Keep native preparation available in containers without a Fuyao reader."""
+        return lambda _cutoff: None
+
+    @provide
     def prepare_canonical_history(
         self,
         metadata: MetadataService,

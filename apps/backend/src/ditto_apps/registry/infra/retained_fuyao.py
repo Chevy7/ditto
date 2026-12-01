@@ -1,12 +1,17 @@
 """Read exact Fuyao bytes retained by the close reconciliation chain."""
 
 from datetime import datetime
+from functools import partial
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from re import fullmatch
 
 import polars as pl
+from dishka import Provider, Scope, provide
+from ditto_application.processes.ingestion.prepare_history import (
+    PaidRightsSnapshotReader,
+)
 from ditto_data.services.paid_rights import RetainedPaidRightsSnapshot
 from ditto_data.sources.base import SourceFetchError
 from ditto_data.sources.fuyao.source import FuyaoSource
@@ -77,3 +82,14 @@ def read_fuyao_paid_rights(
         logger.exception("Unusable Fuyao paid-rights snapshot", checksum=digest)
         return None
     return RetainedPaidRightsSnapshot(digest, observed, events)
+
+
+class RetainedPaidRightsProvider(Provider):
+    """Bind history preparation to the configured retained observations."""
+
+    scope = Scope.APP
+
+    @provide
+    def paid_rights_snapshot_reader(self, data_root: Path) -> PaidRightsSnapshotReader:
+        """Load exact data from the selected host state root."""
+        return partial(read_fuyao_paid_rights, data_root)
