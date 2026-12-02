@@ -172,3 +172,9 @@
 | 次开市日 09:50 两融 | 09:50:11 验证沪深京齐套，4,492 行。回执归属 11 月 30 日，首抓为 `complete`。 |
 
 本次核了首日原件。三日自动发布、用途五日、两融五次及通知到件继续按原条件验收。ETF 2027 假期安排截至本次查阅尚待交易所公布，规则声明仍按现有截止约束。 [收盘与两融回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/formal-first-window-20261130.json) · [正式 Prefect 实例](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/formal-prefect-window.json) · [上交所休市安排](https://www.sse.com.cn/disclosure/dealinstruc/closed/) · [深交所交易日历](https://investor.szse.cn/English/services/trading/calendar/index.html)
+
+## 2026-12-02 按用途登记
+
+- **历史持仓估值。** 正式 A 股冻结版已通过皇台停牌估值、零成交和宁科重整的股数、现金、市值及可见截止复验，完成 [local-120](local-120.md#2026-12-02-正式冻结版验收)。[local-116](local-116.md#2026-12-02-研究与工作台回执) 已登记 Top 10 停止依据与同版正式短窗操作证据，操作样本裁决及本人使用继续沿原票。
+- **基金持仓覆盖。** 已登记的 35 个公告日中，2022-03-30 仍缺全市场覆盖证据。该日已验证华夏成长 `000001.OF` 的 2021-12-31 年报，142 只股票的集合、逐只股数和市值均对平，市值总额 2,498,470,826.56 元。单基金研究按基金、报告期、公告与实际可见截止取证。具名研究需要全市场重仓排名或覆盖率时，以当期应披露名册、各基金分页末页和去重验分母。旧 `RetryError/FETCH_ERROR` 原样留档，日用价格动量队列按此使用条件收口。 [样本和原始失败](../../../research/2026-12-02-ditto-five-open-decisions.md#5-2022-03-30-的公募基金持仓)
+- **ETF、复权与下一次名册刷新。** 实施及隔离证据集中于 [local-123](local-123.md)，正式配置摄取和同版读回沿获准候选。交易所正式年历、`688845.SH` 下一次例行刷新及后续用途条件按该票追踪。
