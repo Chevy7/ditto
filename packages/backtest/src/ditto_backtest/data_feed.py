@@ -696,9 +696,12 @@ class ProviderBackedDataFeed:
                 "trade_date",
             )
             expected = pl.concat([expected, benchmark.lazy()], how="diagonal")
-        self._validate_market_window(
-            expected, require_complete_benchmark=require_complete_benchmark
+        optional_index = (
+            self._benchmark_id
+            if self.report_only_benchmark and not require_complete_benchmark
+            else None
         )
+        self._validate_market_window(expected, optional_index=optional_index)
         initial_ids = list(self._id_map.values())
         if self.participation is not None:
             # A mature listing with missing observations must not evade history
@@ -755,14 +758,9 @@ class ProviderBackedDataFeed:
         return self._bars_df
 
     def _validate_market_window(
-        self, expected: pl.LazyFrame, *, require_complete_benchmark: bool
+        self, expected: pl.LazyFrame, *, optional_index: InstrumentId | None = None
     ) -> None:
         view = self._execution
-        optional_index = (
-            self._benchmark_id
-            if self.report_only_benchmark and not require_complete_benchmark
-            else None
-        )
         if view is None:
             _validate_input_rows(
                 self._load_bars(), expected.collect(), optional_index=optional_index
