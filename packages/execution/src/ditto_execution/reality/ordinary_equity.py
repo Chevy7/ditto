@@ -872,21 +872,21 @@ def _etf_execution_bounds(
     percentage: float,
 ) -> dict[str, float | bool | None]:
     expected = _price_limit_bounds(previous, percentage, definition)
-    if row.get("limit_source_snapshot_id") is None:
-        return {**expected, "is_suspended": False}
-    low, high = row.get("low"), row.get("high")
+    native = row.get("limit_source_snapshot_id") is not None
+    quoted = (row.get(field) for field in ("open", "high", "low", "close"))
     lower, upper = expected["limit_down"], expected["limit_up"]
     if (
-        any(row.get(name) != value for name, value in expected.items())
-        or (isinstance(low, (int, float)) and not lower <= low)
-        or (isinstance(high, (int, float)) and not high <= upper)
+        native and any(row.get(name) != value for name, value in expected.items())
+    ) or any(
+        isinstance(price, (int, float)) and not lower <= price <= upper
+        for price in quoted
     ):
         raise ExecutionInputConflict(
             "unverified_price_limit",
-            "ETF native price limits conflict with dated rule or quotes: "
+            "ETF price limits conflict with dated rule or quotes: "
             + f"{definition.instrument_id} {row['trade_date']}",
         )
-    return {"is_suspended": False}
+    return {"is_suspended": False} if native else {**expected, "is_suspended": False}
 
 
 def stock_execution_bounds(

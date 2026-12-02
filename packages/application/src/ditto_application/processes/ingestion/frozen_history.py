@@ -4673,7 +4673,11 @@ class FrozenHistoryProvider:
             "unverified_price_limit": "limit_source_snapshot_id",
         }.get(reason)
         if observed is not None:
-            rows = rows.with_columns(frame[observed].alias("source_snapshot_id"))
+            source = frame[observed]
+            # A quote outside a historical fallback band remains its own evidence.
+            if reason == "unverified_price_limit" and self._asset_class == "etf":
+                source = source.fill_null(frame["source_snapshot_id"])
+            rows = rows.with_columns(source.alias("source_snapshot_id"))
         else:
             snapshots = self._dataset_candidates(
                 dataset,

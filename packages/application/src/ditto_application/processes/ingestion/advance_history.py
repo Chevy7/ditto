@@ -343,14 +343,15 @@ class PublishCloseHistory:
                 str(row.get("source_ticker", row["instrument_id"]))
                 for row in missing[:5]
             )
+            pending = all(
+                row.get("execution_gap") != "unverified_price_limit" for row in missing
+            )
             raise AppBuilderError(
                 f"ETF 当日原生涨跌停价未通过核验 · {len(missing)} 只"
                 + f" · {day} · {affected}",
                 details={
-                    "close_inputs_pending": all(
-                        row.get("execution_gap") != "unverified_price_limit"
-                        for row in missing
-                    ),
+                    "close_inputs_pending": pending,
+                    "missing_etf_limit_day": day.isoformat() if pending else None,
                 },
             )
 

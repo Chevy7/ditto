@@ -323,14 +323,22 @@ def _publish_close_scope(
     try:
         return close.run_scope(trade_date, scope_key, qualify)
     except AppBuilderError as error:
-        if scope_key == CLOSE_ETF_HISTORY and error.details.get(
-            "missing_quote_days"
-        ) == [trade_date]:
-            log = container.get(IngestionLogStore).get_log(
-                "etf_daily", "tushare", trade_date
-            )
-            if log is not None and close_source_input_pending(log.error_code):
-                error.details["close_inputs_pending"] = True
+        if scope_key == CLOSE_ETF_HISTORY:
+            missing_limits = error.details.get("missing_etf_limit_day") == trade_date
+            missing_quotes = error.details.get("missing_quote_days") == [trade_date]
+            if missing_limits or missing_quotes:
+                log = container.get(IngestionLogStore).get_log(
+                    "etf_limit" if missing_limits else "etf_daily",
+                    "tushare",
+                    trade_date,
+                )
+                if log is not None and close_source_input_pending(log.error_code):
+                    error.details["close_inputs_pending"] = True
+                elif missing_limits and log is not None and log.error_code:
+                    raise AppBuilderError(
+                        f"{error} · {log.error_code}",
+                        details={**error.details, "close_inputs_pending": False},
+                    ) from error
         raise
 
 

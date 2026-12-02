@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import ANY, Mock, call
 
 import pytest
+from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.ingestion.advance_history import CLOSE_ETF_HISTORY
 from ditto_application.processes.ingestion.eod_readiness import (
     EodDatasetReadiness,
@@ -638,3 +639,26 @@ def test_close_repairs_etf_limits_separately_from_qualified_stock(
         )
     else:
         coordinator.ingest_date.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("provider_code", "pending"),
+    [("EMPTY_DATA_UNEXPECTED", True), ("SOURCE_PERMISSION_DENIED", False)],
+)
+def test_close_reports_permanent_etf_limit_failure(provider_code, pending):
+    trade_date = "2026-12-02"
+    publisher = Mock()
+    publisher.run_scope.side_effect = AppBuilderError(
+        "ETF limits missing",
+        details={"missing_etf_limit_day": trade_date, "close_inputs_pending": True},
+    )
+    container = Mock()
+    log = container.get.return_value.get_log
+    log.return_value = SimpleNamespace(error_code=provider_code)
+    with pytest.raises(AppBuilderError) as raised:
+        ingestion._publish_close_scope(
+            container, publisher, trade_date, CLOSE_ETF_HISTORY, Mock()
+        )
+    assert raised.value.details["close_inputs_pending"] is pending
+    assert (provider_code in str(raised.value)) is not pending
+    log.assert_called_once_with("etf_limit", "tushare", trade_date)
