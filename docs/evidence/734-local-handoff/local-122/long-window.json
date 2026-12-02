@@ -1,0 +1,352 @@
+{
+  "summary": {
+    "before": {
+      "form": {
+        "median_seconds": 1.313,
+        "market_bytes": 686157486,
+        "market_partitions": 81,
+        "calendar_bytes": 116206
+      },
+      "first_submission": {
+        "median_seconds": 1.205,
+        "market_bytes": 686157486,
+        "market_partitions": 81,
+        "calendar_bytes": 0
+      }
+    },
+    "after": {
+      "form": {
+        "median_seconds": 0.468,
+        "market_bytes": 0,
+        "market_partitions": 0,
+        "calendar_bytes": 116206
+      },
+      "first_submission": {
+        "median_seconds": 1.239,
+        "market_bytes": 686157486,
+        "market_partitions": 81,
+        "calendar_bytes": 0
+      }
+    }
+  },
+  "runs": [
+    {
+      "label": "before",
+      "fixed_version": "14c9a45ccc5c936e3267ba8c3e358136d0322eaa3e91082f4fc6e24ce2207f76",
+      "strategy": "seed_stock_price_momentum",
+      "strategy_version": 1,
+      "spec_hash": "9abab832cba7c1627cedcd552da90c6ac8010a4d9a76634f7472ea445a46488f",
+      "cache": "fresh application service before form, shared with submission, no OS-cache flush",
+      "window": {
+        "start_date": "2014-01-01",
+        "end_date": "2026-11-11"
+      },
+      "results": [
+        {
+          "stage": "form",
+          "seconds": 1.172,
+          "partitions": {
+            "calendar": 30,
+            "stock_daily": 14,
+            "stock_execution": 14,
+            "adj_factor": 14,
+            "execution_gaps": 14,
+            "issuer_suspensions": 11,
+            "factor_precision_differences": 1,
+            "index_daily": 13
+          },
+          "bytes": {
+            "calendar": 116206,
+            "stock_daily": 314288723,
+            "stock_execution": 368123075,
+            "adj_factor": 3113112,
+            "execution_gaps": 250035,
+            "issuer_suspensions": 103480,
+            "factor_precision_differences": 18644,
+            "index_daily": 260417
+          }
+        },
+        {
+          "stage": "first_submission",
+          "seconds": 1.147,
+          "partitions": {
+            "stock_daily": 14,
+            "stock_execution": 14,
+            "adj_factor": 14,
+            "execution_gaps": 14,
+            "issuer_suspensions": 11,
+            "factor_precision_differences": 1,
+            "index_daily": 13
+          },
+          "bytes": {
+            "stock_daily": 314288723,
+            "stock_execution": 368123075,
+            "adj_factor": 3113112,
+            "execution_gaps": 250035,
+            "issuer_suspensions": 103480,
+            "factor_precision_differences": 18644,
+            "index_daily": 260417
+          }
+        }
+      ]
+    },
+    {
+      "label": "after",
+      "fixed_version": "14c9a45ccc5c936e3267ba8c3e358136d0322eaa3e91082f4fc6e24ce2207f76",
+      "strategy": "seed_stock_price_momentum",
+      "strategy_version": 1,
+      "spec_hash": "9abab832cba7c1627cedcd552da90c6ac8010a4d9a76634f7472ea445a46488f",
+      "cache": "fresh application service before form, shared with submission, no OS-cache flush",
+      "window": {
+        "start_date": "2014-01-01",
+        "end_date": "2026-11-11"
+      },
+      "results": [
+        {
+          "stage": "form",
+          "seconds": 0.468,
+          "partitions": {
+            "calendar": 30
+          },
+          "bytes": {
+            "calendar": 116206
+          }
+        },
+        {
+          "stage": "first_submission",
+          "seconds": 1.239,
+          "partitions": {
+            "stock_daily": 14,
+            "stock_execution": 14,
+            "adj_factor": 14,
+            "execution_gaps": 14,
+            "issuer_suspensions": 11,
+            "factor_precision_differences": 1,
+            "index_daily": 13
+          },
+          "bytes": {
+            "stock_daily": 314288723,
+            "stock_execution": 368123075,
+            "adj_factor": 3113112,
+            "execution_gaps": 250035,
+            "issuer_suspensions": 103480,
+            "factor_precision_differences": 18644,
+            "index_daily": 260417
+          }
+        }
+      ]
+    },
+    {
+      "label": "after",
+      "fixed_version": "14c9a45ccc5c936e3267ba8c3e358136d0322eaa3e91082f4fc6e24ce2207f76",
+      "strategy": "seed_stock_price_momentum",
+      "strategy_version": 1,
+      "spec_hash": "9abab832cba7c1627cedcd552da90c6ac8010a4d9a76634f7472ea445a46488f",
+      "cache": "fresh application service before form, shared with submission, no OS-cache flush",
+      "window": {
+        "start_date": "2014-01-01",
+        "end_date": "2026-11-11"
+      },
+      "results": [
+        {
+          "stage": "form",
+          "seconds": 0.468,
+          "partitions": {
+            "calendar": 30
+          },
+          "bytes": {
+            "calendar": 116206
+          }
+        },
+        {
+          "stage": "first_submission",
+          "seconds": 1.179,
+          "partitions": {
+            "stock_daily": 14,
+            "stock_execution": 14,
+            "adj_factor": 14,
+            "execution_gaps": 14,
+            "issuer_suspensions": 11,
+            "factor_precision_differences": 1,
+            "index_daily": 13
+          },
+          "bytes": {
+            "stock_daily": 314288723,
+            "stock_execution": 368123075,
+            "adj_factor": 3113112,
+            "execution_gaps": 250035,
+            "issuer_suspensions": 103480,
+            "factor_precision_differences": 18644,
+            "index_daily": 260417
+          }
+        }
+      ]
+    },
+    {
+      "label": "before",
+      "fixed_version": "14c9a45ccc5c936e3267ba8c3e358136d0322eaa3e91082f4fc6e24ce2207f76",
+      "strategy": "seed_stock_price_momentum",
+      "strategy_version": 1,
+      "spec_hash": "9abab832cba7c1627cedcd552da90c6ac8010a4d9a76634f7472ea445a46488f",
+      "cache": "fresh application service before form, shared with submission, no OS-cache flush",
+      "window": {
+        "start_date": "2014-01-01",
+        "end_date": "2026-11-11"
+      },
+      "results": [
+        {
+          "stage": "form",
+          "seconds": 1.318,
+          "partitions": {
+            "calendar": 30,
+            "stock_daily": 14,
+            "stock_execution": 14,
+            "adj_factor": 14,
+            "execution_gaps": 14,
+            "issuer_suspensions": 11,
+            "factor_precision_differences": 1,
+            "index_daily": 13
+          },
+          "bytes": {
+            "calendar": 116206,
+            "stock_daily": 314288723,
+            "stock_execution": 368123075,
+            "adj_factor": 3113112,
+            "execution_gaps": 250035,
+            "issuer_suspensions": 103480,
+            "factor_precision_differences": 18644,
+            "index_daily": 260417
+          }
+        },
+        {
+          "stage": "first_submission",
+          "seconds": 1.245,
+          "partitions": {
+            "stock_daily": 14,
+            "stock_execution": 14,
+            "adj_factor": 14,
+            "execution_gaps": 14,
+            "issuer_suspensions": 11,
+            "factor_precision_differences": 1,
+            "index_daily": 13
+          },
+          "bytes": {
+            "stock_daily": 314288723,
+            "stock_execution": 368123075,
+            "adj_factor": 3113112,
+            "execution_gaps": 250035,
+            "issuer_suspensions": 103480,
+            "factor_precision_differences": 18644,
+            "index_daily": 260417
+          }
+        }
+      ]
+    },
+    {
+      "label": "before",
+      "fixed_version": "14c9a45ccc5c936e3267ba8c3e358136d0322eaa3e91082f4fc6e24ce2207f76",
+      "strategy": "seed_stock_price_momentum",
+      "strategy_version": 1,
+      "spec_hash": "9abab832cba7c1627cedcd552da90c6ac8010a4d9a76634f7472ea445a46488f",
+      "cache": "fresh application service before form, shared with submission, no OS-cache flush",
+      "window": {
+        "start_date": "2014-01-01",
+        "end_date": "2026-11-11"
+      },
+      "results": [
+        {
+          "stage": "form",
+          "seconds": 1.313,
+          "partitions": {
+            "calendar": 30,
+            "stock_daily": 14,
+            "stock_execution": 14,
+            "adj_factor": 14,
+            "execution_gaps": 14,
+            "issuer_suspensions": 11,
+            "factor_precision_differences": 1,
+            "index_daily": 13
+          },
+          "bytes": {
+            "calendar": 116206,
+            "stock_daily": 314288723,
+            "stock_execution": 368123075,
+            "adj_factor": 3113112,
+            "execution_gaps": 250035,
+            "issuer_suspensions": 103480,
+            "factor_precision_differences": 18644,
+            "index_daily": 260417
+          }
+        },
+        {
+          "stage": "first_submission",
+          "seconds": 1.205,
+          "partitions": {
+            "stock_daily": 14,
+            "stock_execution": 14,
+            "adj_factor": 14,
+            "execution_gaps": 14,
+            "issuer_suspensions": 11,
+            "factor_precision_differences": 1,
+            "index_daily": 13
+          },
+          "bytes": {
+            "stock_daily": 314288723,
+            "stock_execution": 368123075,
+            "adj_factor": 3113112,
+            "execution_gaps": 250035,
+            "issuer_suspensions": 103480,
+            "factor_precision_differences": 18644,
+            "index_daily": 260417
+          }
+        }
+      ]
+    },
+    {
+      "label": "after",
+      "fixed_version": "14c9a45ccc5c936e3267ba8c3e358136d0322eaa3e91082f4fc6e24ce2207f76",
+      "strategy": "seed_stock_price_momentum",
+      "strategy_version": 1,
+      "spec_hash": "9abab832cba7c1627cedcd552da90c6ac8010a4d9a76634f7472ea445a46488f",
+      "cache": "fresh application service before form, shared with submission, no OS-cache flush",
+      "window": {
+        "start_date": "2014-01-01",
+        "end_date": "2026-11-11"
+      },
+      "results": [
+        {
+          "stage": "form",
+          "seconds": 0.494,
+          "partitions": {
+            "calendar": 30
+          },
+          "bytes": {
+            "calendar": 116206
+          }
+        },
+        {
+          "stage": "first_submission",
+          "seconds": 1.261,
+          "partitions": {
+            "stock_daily": 14,
+            "stock_execution": 14,
+            "adj_factor": 14,
+            "execution_gaps": 14,
+            "issuer_suspensions": 11,
+            "factor_precision_differences": 1,
+            "index_daily": 13
+          },
+          "bytes": {
+            "stock_daily": 314288723,
+            "stock_execution": 368123075,
+            "adj_factor": 3113112,
+            "execution_gaps": 250035,
+            "issuer_suspensions": 103480,
+            "factor_precision_differences": 18644,
+            "index_daily": 260417
+          }
+        }
+      ]
+    }
+  ]
+}

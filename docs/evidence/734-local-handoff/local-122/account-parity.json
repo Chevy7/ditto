@@ -1,0 +1,28 @@
+{
+  "baseline_code": "198b90f54",
+  "full_version": "20498625b3059e99908c995a58099b794d56ec941c422073e01d11954fd31696",
+  "gap_version": "3398392ca5ea2ba312fc25228514a826686192c3658f4d13ed4f47a721652045",
+  "runs": [
+    "1b826cfa452225a45191d6a39d45753b1bfa685899c9a5a85111f2bf2c4b1b5b",
+    "17b7684f6aff0bdc5765b47a2488ab43fc29a3c8b8e6e15ae3625f372d27838c",
+    "6cc6123d55ed4468666b8ca31cf869ed374c3c0521f66f3395f54e7bbc674823"
+  ],
+  "matching_days": 11,
+  "matching_fills": 2,
+  "matching_closed_trades": 1,
+  "matched_fields": [
+    "cash_and_positions",
+    "nav",
+    "fees_and_fills",
+    "trades"
+  ],
+  "economic_result_sha256": "8c5cbcf72220c0d22f063e8e689331fee2694821e63b43ea4ddf72f597a5c188",
+  "archived_gap": {
+    "benchmark_id": 3000001,
+    "benchmark_ticker": "000300.SH",
+    "missing_dates": [
+      "2026-10-15"
+    ],
+    "reason": "missing_benchmark_close"
+  }
+}

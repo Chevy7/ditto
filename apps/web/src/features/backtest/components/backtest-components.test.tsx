@@ -246,7 +246,9 @@ describe("BacktestOverview", () => {
 			),
 		);
 		render(<BacktestOverview jobId="bt-empty-bench" />, { wrapper: createWrapper() });
-		await expect(screen.findByText(/基准 000300\.SH.*2026-11-17/)).resolves.toBeInTheDocument();
+		await expect(
+			screen.findByText(/基准 000300\.SH.*2026-11-17.*基准收益、年化 Alpha、Beta、跟踪误差和信息比率不可用/),
+		).resolves.toBeInTheDocument();
 		expect(screen.getByTestId("chart-cockpit-stub")).toBeInTheDocument();
 	});
 

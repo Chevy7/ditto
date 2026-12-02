@@ -108,7 +108,9 @@ describe("BacktestMultiRunCompare", () => {
 			),
 		);
 		render(<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} />, { wrapper: createWrapper() });
-		await expect(screen.findByText(/基准 000300\.SH.*2026-01-05/)).resolves.toBeInTheDocument();
+		await expect(
+			screen.findByText(/基准 000300\.SH.*2026-01-05.*基准收益、年化 Alpha、Beta、跟踪误差和信息比率不可用/),
+		).resolves.toBeInTheDocument();
 		await expect(screen.findByText("未配置基准")).resolves.toBeInTheDocument();
 	});
 

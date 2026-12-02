@@ -475,6 +475,7 @@ def _assert_corrupt_report_and_misindexed_participation_are_rejected(
         "missing_nav_digest",
         "missing_benchmark",
         "gap",
+        "gap_with_complete_curve",
         "gap_wrong_id",
         "gap_explicit_none",
         "gap_derived_id",
@@ -517,9 +518,7 @@ def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
     dates = ["2026-11-16", "2026-11-17"]
     if evidence != "empty":
         frame = pl.DataFrame({"trade_date": dates, "nav": [100.0, 105.0]})
-        if evidence not in {"legacy", "missing_benchmark"} and not evidence.startswith(
-            "gap"
-        ):
+        if evidence in {"frozen", "missing_nav_digest", "gap_with_complete_curve"}:
             frame = frame.with_columns(pl.Series("benchmark_nav", [100.0, 110.0]))
         frame.write_parquet(nav)
     digests = {
@@ -554,7 +553,12 @@ def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
 
 def _assert_saved_report_readback(client: TestClient, nav: Path, evidence: str) -> None:
     url = "/api/v1/backtests/runs/saved"
-    if evidence in {"gap_wrong_id", "gap_explicit_none", "missing_benchmark"}:
+    if evidence in {
+        "gap_wrong_id",
+        "gap_explicit_none",
+        "gap_with_complete_curve",
+        "missing_benchmark",
+    }:
         for endpoint in ("report", "benchmark"):
             response = client.get(f"{url}/{endpoint}")
             assert response.status_code == 400, response.text

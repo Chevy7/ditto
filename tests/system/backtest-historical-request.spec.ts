@@ -509,9 +509,11 @@ test("a report-only index gap preserves the stock account when submitted and reo
 		await form.getByLabel("结束日期").fill("2026-10-28");
 		const preview = page.waitForResponse((response) => {
 			const url = new URL(response.url());
-			return url.pathname.endsWith("/historical-coverage") &&
+			return (
+				url.pathname.endsWith("/historical-coverage") &&
 				url.searchParams.get("data_version_id") === version &&
-				url.searchParams.get("preview") === "true";
+				url.searchParams.get("preview") === "true"
+			);
 		});
 		await form.getByLabel("规范数据版本（选填）").fill(version);
 		expect((await (await preview).json()).data).toMatchObject({ data_version_id: version, preview_only: true });
@@ -525,11 +527,27 @@ test("a report-only index gap preserves the stock account when submitted and reo
 	}
 	const completeRun = await submit(full, false);
 	const gapRun = await submit(gap, true);
+	// Publish the restored price through the same preparation entry point as the user.
+	const repaired = await page.request.post(`${apiOrigin}/system-fixture/history/prepare`, {
+		data: { ...stockPreparation, end: "2026-10-29", trading_from: "2026-10-13", include_fundamentals: false },
+	});
+	expect(repaired.ok(), await repaired.text()).toBeTruthy();
+	const repairedVersion = (await repaired.json()).data_version_id;
+	expect([gap, full]).not.toContain(repairedVersion);
+	const current = await page.request.get(`${apiOrigin}/api/v1/backtests/historical-coverage`, {
+		params: {
+			strategy_id: "mainboard_momentum_fixture",
+			strategy_version: 1,
+			preview: true,
+			start_date: "2026-10-14",
+			end_date: "2026-10-28",
+		},
+	});
+	expect((await current.json()).data).toMatchObject({ data_version_id: repairedVersion, eligible: true });
 	await page.reload();
 	await expect(page.getByText(/基准 000300\.SH.*2026-10-15/).first()).toBeVisible();
-	const runNav = async (id: string) => (await (
-		await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/nav`)
-	).json()).data;
+	const runNav = async (id: string) =>
+		(await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/nav`)).json()).data;
 	const completeNav = await runNav(completeRun);
 	expect(completeNav.length).toBeGreaterThan(1);
 	expect(await runNav(gapRun)).toEqual(completeNav);
@@ -539,5 +557,10 @@ test("a report-only index gap preserves the stock account when submitted and reo
 		await page.getByRole("checkbox", { name: `加入对比 ${id}` }).check();
 	}
 	await page.getByRole("button", { name: "回测对比" }).click();
-	await expect(page.getByRole("dialog", { name: "回测对比" }).getByText(/基准 000300\.SH.*2026-10-15/).first()).toBeVisible();
+	await expect(
+		page
+			.getByRole("dialog", { name: "回测对比" })
+			.getByText(/基准 000300\.SH.*2026-10-15/)
+			.first(),
+	).toBeVisible();
 });

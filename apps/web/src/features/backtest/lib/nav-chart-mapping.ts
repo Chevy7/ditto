@@ -146,7 +146,7 @@ export const formatSignedPercent = (value: number): string => {
 export function archivedBenchmarkLabel(report: BacktestReport | undefined): string | null {
 	const gap = report?.benchmarkGap;
 	if (gap)
-		return `基准 ${gap.benchmarkTicker ?? gap.benchmarkId} 在 ${gap.missingDates.join("、")} 缺收盘价，整窗基准及相对指标不可用。`;
+		return `基准 ${gap.benchmarkTicker ?? gap.benchmarkId} 在 ${gap.missingDates.join("、")} 缺收盘价，整窗基准曲线、基准收益、年化 Alpha、Beta、跟踪误差和信息比率不可用。`;
 	if (report?.benchmarkStatus === "complete") return "基准完整";
 	if (report?.benchmarkStatus === "not_configured") return "未配置基准";
 	return null;

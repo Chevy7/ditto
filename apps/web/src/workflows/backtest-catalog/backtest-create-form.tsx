@@ -364,7 +364,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 					/>
 				</label>
 				<p id="backtest-data-version-help" className="text-xs text-(--color-foreground-secondary)">
-					留空使用当前发布。选择上方候选可固定到合格版本。
+					留空使用当前发布。选择上方候选可固定本次提交的版本。
 				</p>
 				<label className="block">
 					初始资金（元）

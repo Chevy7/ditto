@@ -834,20 +834,20 @@ class BacktestQueryFacade:
         rows = self._read_nav(record)
         captured = _captured_benchmark_levels(rows)
         indexed = "report_files" in record.metadata
-        if captured is None and indexed:
+        if indexed:
             run = self._run_model.get_run(run_id)
-            request = _benchmark_request(run) if run is not None else None
             if rows:
                 report = self._read_report(record)
                 if report is None:
                     raise AppQueryError(
                         "stored backtest report is missing or has changed"
                     )
-                if _has_archived_benchmark_gap(report, rows, run):
+                if (
+                    _archived_benchmark_status(report, rows, run, captured)
+                    == "unavailable"
+                ):
                     return [], True
-            if request is not None:
-                if rows:
-                    raise AppQueryError("stored backtest benchmark is missing")
+            elif run is not None and _benchmark_request(run) is not None:
                 return [], True
         return captured, indexed
 
@@ -868,14 +868,14 @@ def _benchmark_return(captured: list[tuple[str, float]] | None) -> float | None:
 def _archived_benchmark_status(
     report: Mapping[str, Any],
     rows: list[dict[str, object]],
-    run: StrategyRunRecord,
+    run: StrategyRunRecord | None,
     captured: list[tuple[str, float]] | None,
 ) -> Literal["unavailable", "complete", "not_configured"]:
     if _has_archived_benchmark_gap(report, rows, run):
         return "unavailable"
     if captured:
         return "complete"
-    if _benchmark_request(run) is not None:
+    if run is not None and _benchmark_request(run) is not None:
         raise AppQueryError("stored backtest benchmark is missing")
     return "not_configured"
 
