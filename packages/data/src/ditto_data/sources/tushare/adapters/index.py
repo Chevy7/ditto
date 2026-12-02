@@ -454,20 +454,6 @@ class IndexTushareAdapter(BaseTushareAdapter):
             continuation_start = max(start_date, _CSI_ALL_SHARE_CONTINUATION)
             continuation = self._query_daily("000985.CSI", continuation_start, end_date)
             if not continuation.is_empty():
-                if continuation.filter(
-                    pl.col("ts_code").ne_missing("000985.CSI")
-                    | ~pl.col("trade_date")
-                    .cast(pl.String)
-                    .is_between(pl.lit(continuation_start), pl.lit(end_date))
-                    .fill_null(False)
-                ).height:
-                    raise SourceFetchError(
-                        message=(
-                            "CSI All Share response falls outside the requested "
-                            "identity or range"
-                        ),
-                        source="tushare",
-                    )
                 continuation = continuation.with_columns(
                     pl.lit(source_ticker).alias("ts_code")
                 )
@@ -488,6 +474,22 @@ class IndexTushareAdapter(BaseTushareAdapter):
             end_date=end_date,
             fields=_SW_DAILY_FIELDS if api_name == "sw_daily" else _INDEX_DAILY_FIELDS,
         )
+        if (
+            source_ticker in {"000985.SH", "000985.CSI"}
+            and not response.is_empty()
+            and response.filter(
+                pl.col("ts_code").ne_missing(source_ticker)
+                | ~pl.col("trade_date")
+                .cast(pl.String)
+                .is_between(pl.lit(start_date), pl.lit(end_date))
+                .fill_null(False)
+            ).height
+        ):
+            message = (
+                f"{source_ticker} response falls outside the requested identity "
+                f"or range {start_date}..{end_date}"
+            )
+            raise ValueError(message)
         if api_name != "sw_daily" or response.is_empty():
             return response
         return self._normalize_sw_daily(response)

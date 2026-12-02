@@ -131,6 +131,16 @@ class MacroTushareAdapter(BaseTushareAdapter):
             if normalized["date"].null_count() > 0:
                 msg = "Failed to parse shibor date column into Date type"
                 raise ValueError(msg)
+            if normalized.filter(
+                ~pl.col("date").is_between(
+                    date.fromisoformat(start_date), date.fromisoformat(end_date)
+                )
+            ).height:
+                msg = (
+                    f"SHIBOR response outside the requested date range "
+                    f"{start_date}..{end_date}"
+                )
+                raise ValueError(msg)
 
             result = normalized.select(
                 pl.lit("SHIBOR_ON").alias("indicator_code"),

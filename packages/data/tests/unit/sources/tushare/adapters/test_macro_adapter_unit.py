@@ -57,6 +57,15 @@ class TestMacroTushareAdapterFetchIndicators:
             end_date="20241231",
         )
 
+    def test_daily_shibor_rejects_rows_from_a_later_date(self) -> None:
+        from ditto_data.errors.network import SourceFetchError
+        from ditto_data.sources.tushare.adapters.macro import MacroTushareAdapter
+
+        client = MagicMock()
+        client.query.return_value = pl.DataFrame({"date": ["20261125"], "on": [1.5]})
+        with pytest.raises(SourceFetchError, match="outside the requested date range"):
+            MacroTushareAdapter(_client=client).fetch_macro_indicators("2026-11-23")
+
     def test_fetch_indicators_uses_correct_api_and_field(self) -> None:
         """Uses correct API name and field from metadata."""
         from ditto_data.sources.tushare.adapters.macro import MacroTushareAdapter

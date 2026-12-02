@@ -364,6 +364,25 @@ class TestIndexDailyPerCodeTolerance:
             ]
         )
 
+    def test_csi_all_share_rejects_legacy_rows_past_cutover(self) -> None:
+        from ditto_data.errors.network import SourceFetchError
+        from ditto_data.sources.tushare.adapters.index import IndexTushareAdapter
+
+        client = MagicMock()
+
+        def provider(**request: str) -> pl.DataFrame:
+            return self._row(request["ts_code"]).with_columns(
+                pl.lit("20261123").alias("trade_date")
+            )
+
+        client.query.side_effect = provider
+        with pytest.raises(SourceFetchError, match="outside the requested"):
+            IndexTushareAdapter(_client=client).fetch_daily(
+                source_ticker="000985.SH",
+                start_date="2026-11-20",
+                end_date="2026-11-23",
+            )
+
     def test_single_code_failure_fails_the_day(self) -> None:
         """单码失败不得静默跳过——整日拒绝，游标不前进（#511/#1861）."""
         from ditto_data.errors.network import SourceFetchError
