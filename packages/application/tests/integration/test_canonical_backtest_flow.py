@@ -440,7 +440,10 @@ def test_gap_isolated_to_held_account_and_its_actual_decision_window(tmp_path, r
 
 @pytest.mark.integration
 @pytest.mark.pit
-def test_frozen_paid_rights_quotes_reopen_only_for_declining_replay(tmp_path):
+@pytest.mark.parametrize("historical_reconstruction", [False, True])
+def test_frozen_paid_rights_quotes_reopen_only_for_declining_replay(
+    tmp_path, historical_reconstruction
+):
     day = date(2014, 10, 15)
     affected = pl.col("trade_date") == day
     frames = _frames()
@@ -551,12 +554,21 @@ def test_frozen_paid_rights_quotes_reopen_only_for_declining_replay(tmp_path):
             == source.source_snapshot_id
         )
 
-        _assert_paid_rights_preflight(tmp_path, canonical, metadata, pool, revised)
+        _assert_paid_rights_preflight(
+            tmp_path,
+            canonical,
+            metadata,
+            pool,
+            revised,
+            historical_reconstruction=historical_reconstruction,
+        )
     finally:
         pool.close()
 
 
-def _assert_paid_rights_preflight(tmp_path, canonical, metadata, pool, revised):
+def _assert_paid_rights_preflight(
+    tmp_path, canonical, metadata, pool, revised, *, historical_reconstruction
+):
     writer = SQLiteStrategyArtifactWriter(pool)
     writer.init_schema()
     artifacts = StrategyArtifactService(SQLiteStrategyArtifactReader(pool), writer)
@@ -565,11 +577,11 @@ def _assert_paid_rights_preflight(tmp_path, canonical, metadata, pool, revised):
             asset_class="stock", template="stock_selection", universe="cn_stock"
         ),
         benchmark=None,
-        params={"rights_issue_policy": "decline"},
     )
     builder = MagicMock()
     candidate = replace(
         runtime_support._make_published_strategy_runtime(spec, version=1),
+        pipeline=StrategyPipeline((_HoldHalf(),)),
         compiled_expressions=FactorBridge().compile_and_validate(
             expressions=("close",), weights=(1.0,)
         ),
@@ -588,9 +600,43 @@ def _assert_paid_rights_preflight(tmp_path, canonical, metadata, pool, revised):
         revised.version_id,
         date(2014, 10, 13),
         date(2014, 10, 17),
-        historical_reconstruction=True,
+        historical_reconstruction=historical_reconstruction,
     )
     assert runtime_builder.qualify_publication(proposed).eligible
+    runtime = runtime_builder.build_published_runtime(
+        config=BacktestCatalogRequestConfig(
+            strategy_id=spec.strategy_id,
+            run_id="default-decline",
+            data_catalog_identities=(f"canonical:{revised.version_id}",),
+            start_date="2014-10-13",
+            end_date="2014-10-17",
+            initial_cash=100_000,
+            historical_reconstruction=historical_reconstruction,
+        )
+    )
+    bars = runtime.data_feed.get_slice("2014-10-15").bars
+    assert InstrumentId(1000001) in bars
+    assert bars[InstrumentId(1000001)].close == 9.5
+    service = BacktestService(
+        runtime.config,
+        runtime.pipeline,
+        runtime.planner,
+        runtime.brokerage,
+        runtime.pre_trade_check,
+        runtime.data_feed,
+        BacktestServiceOptions(
+            fee_model=runtime.fee_model,
+            rule_provider=runtime.rule_provider,
+            compiled_expressions=runtime.compiled_expressions,
+            validate_inputs=runtime.validate_inputs,
+            frozen_inputs_release=runtime.frozen_inputs_release,
+            artifact_service=artifacts,
+            artifact_dir=str(tmp_path / "default-decline"),
+        ),
+    )
+    report = service.run()
+    assert report.fill_log[0].event_time.date() < date(2014, 10, 15)
+    assert report.nav_series[-1][0] == "2014-10-17"
     part = revised.manifest.datasets["reconstructed_paid_rights"].files[0]
     (canonical.root / "objects" / f"{part.sha256}.parquet").write_bytes(b"corrupt")
     assert not runtime_builder.qualify_publication(proposed).eligible
